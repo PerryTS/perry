@@ -14,8 +14,8 @@
 //! result string. POSIX reads each argument's bytes in place; win32 copies
 //! the parts it keeps.
 
-use super::join::{args_slice, is_win32_sep, with_out, Normalizer};
-use crate::string::{with_string_value_bytes, StringHeader};
+use super::join::{Normalizer, args_slice, is_win32_sep, with_out};
+use crate::string::{StringHeader, with_string_value_bytes};
 
 /// Node's `validateString(paths[i], \`paths[${i}]\`)`, then `read`. A
 /// non-string throws a TypeError naming `paths[i]`

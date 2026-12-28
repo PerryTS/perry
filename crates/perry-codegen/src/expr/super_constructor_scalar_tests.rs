@@ -2,7 +2,7 @@
 //! whole heritage chain is proven unrelinked: the inlined construction runs
 //! the named parents, and GetSuperConstructor (ECMA-262 13.3.7.2) reads the
 //! live [[Prototype]] of the active function.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SOURCE: &str = "
 class A { x: any = { zz: 1 }; }

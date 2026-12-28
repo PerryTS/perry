@@ -497,11 +497,7 @@ extern "C" fn date_get_year(
     this: crate::closure::JsThis,
 ) -> f64 {
     let fy = crate::date_hook_slots::js_date_get_full_year(require_date_timestamp(this));
-    if fy.is_nan() {
-        fy
-    } else {
-        fy - 1900.0
-    }
+    if fy.is_nan() { fy } else { fy - 1900.0 }
 }
 
 /// Install the brand-checked `Date.prototype` getter thunks. Called from
@@ -1003,8 +999,8 @@ mod to_primitive_fast_path_tests {
 /// Typed native publication reuses the current Date algorithms and their real
 /// fixed/rest ABIs. Each realm allocates fresh functions from these records.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_prototype_specs(
-) -> [(&'static str, &'static crate::closure::JsFunctionInfo, u32); 42] {
+pub(crate) fn native_prototype_specs()
+-> [(&'static str, &'static crate::closure::JsFunctionInfo, u32); 42] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_STRICT | crate::closure::FN_NON_CONSTRUCTOR;
     [

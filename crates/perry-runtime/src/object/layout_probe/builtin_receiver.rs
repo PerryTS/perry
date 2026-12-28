@@ -13,8 +13,8 @@
 
 use super::chain_glue::{self, ChainNode};
 use super::*;
-use crate::object::builtin_proto::{primitive_family, BuiltinProto, FAMILIES};
 use crate::object::BuiltinConstructorIdentity as Identity;
+use crate::object::builtin_proto::{BuiltinProto, FAMILIES, primitive_family};
 use std::cell::Cell;
 
 /// The chain node of each family's prototype, null until a read has asked for

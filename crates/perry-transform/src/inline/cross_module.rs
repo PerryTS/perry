@@ -1477,8 +1477,8 @@ mod graph_budget_tests;
 mod native_lineage_tests {
     use super::*;
     use perry_hir::{
-        types::Type, Expr, Function, FunctionSourceLocation, NativeFunctionSource,
-        NativeFunctionTransform, Stmt,
+        Expr, Function, FunctionSourceLocation, NativeFunctionSource, NativeFunctionTransform,
+        Stmt, types::Type,
     };
     fn function(id: u32, is_async: bool, is_generator: bool) -> Function {
         Function {
@@ -1592,9 +1592,11 @@ mod native_lineage_tests {
             assert_eq!(edge.child, id);
             assert_eq!(origin.location.line, edge.parent);
         }
-        assert!(destination
-            .native_function_kinds
-            .values()
-            .any(|&kind| kind == 1));
+        assert!(
+            destination
+                .native_function_kinds
+                .values()
+                .any(|&kind| kind == 1)
+        );
     }
 }

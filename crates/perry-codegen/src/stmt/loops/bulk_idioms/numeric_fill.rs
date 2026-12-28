@@ -54,19 +54,23 @@ pub(in crate::stmt::loops) fn match_numeric_bulk_fill_loop(
         _ => return None,
     };
     let (object, index, value) = match body {
-        [Stmt::Expr(perry_hir::Expr::IndexSet {
-            object,
-            index,
-            value,
-            ..
-        })] => (object, index, value),
-        [Stmt::Expr(perry_hir::Expr::PutValueSet {
-            target,
-            key,
-            value,
-            receiver,
-            ..
-        })] if matches!(
+        [
+            Stmt::Expr(perry_hir::Expr::IndexSet {
+                object,
+                index,
+                value,
+                ..
+            }),
+        ] => (object, index, value),
+        [
+            Stmt::Expr(perry_hir::Expr::PutValueSet {
+                target,
+                key,
+                value,
+                receiver,
+                ..
+            }),
+        ] if matches!(
             (target.as_ref(), receiver.as_ref()),
             (perry_hir::Expr::LocalGet(a), perry_hir::Expr::LocalGet(b)) if a == b
         ) =>

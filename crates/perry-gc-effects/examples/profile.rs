@@ -16,6 +16,12 @@ fn main() -> anyhow::Result<()> {
     let classify_time = start.elapsed();
     let start = std::time::Instant::now();
     let shadow = shadowed_symbols(&workspace_root())?;
-    println!("rules={rules_time:?} graph={graph_time:?} classify={classify_time:?} shadow={:?} nodes={} rows={} shadow_names={}",start.elapsed(),g.nodes.len(),res.table.len(),shadow.len());
+    println!(
+        "rules={rules_time:?} graph={graph_time:?} classify={classify_time:?} shadow={:?} nodes={} rows={} shadow_names={}",
+        start.elapsed(),
+        g.nodes.len(),
+        res.table.len(),
+        shadow.len()
+    );
     Ok(())
 }

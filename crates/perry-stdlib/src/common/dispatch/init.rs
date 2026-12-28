@@ -563,6 +563,7 @@ pub(super) unsafe fn install_streams_registrations() {
             crate::streams::js_writable_stream_new,
             crate::streams::js_readable_stream_get_reader,
             crate::streams::js_reader_read,
+            crate::streams::js_reader_cancel,
             crate::streams::js_writable_stream_get_writer,
             crate::streams::js_writer_write,
             crate::streams::js_writer_close,

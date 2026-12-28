@@ -112,10 +112,18 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
 
 /// A member with no JSON text: `undefined`, a function, a symbol, or a proxy
 /// that wraps a callable. Shared with the root, which serializes to `undefined`.
-pub(super) unsafe fn serializable_member(value: f64) -> bool {
+#[inline(always)]
+pub(in crate::json) unsafe fn serializable_member(value: f64) -> bool {
     let bits = value.to_bits();
-    !(bits == TAG_UNDEFINED
-        || is_closure_value(bits)
+    if crate::value::is_reference_bits(bits) || crate::value::is_js_handle(value) {
+        return serializable_reference(value);
+    }
+    bits != TAG_UNDEFINED
+}
+
+unsafe fn serializable_reference(value: f64) -> bool {
+    let bits = value.to_bits();
+    !(is_closure_value(bits)
         || super::super::stringify::is_symbol_value(bits)
         || crate::proxy_hooks::proxy_wraps_callable(value))
 }
@@ -125,7 +133,8 @@ pub(super) unsafe fn serializable_member(value: f64) -> bool {
 /// the top-level one — so a plain object recurses through
 /// `stringify_object_with_array_replacer` and an array through
 /// `stringify_array_with_array_replacer`. Scalars, boxed primitive wrappers,
-/// buffers, Map/Set, etc. defer to the ordinary (whitelist-agnostic) serializer.
+/// buffers, etc. defer to the ordinary (whitelist-agnostic) serializer. The
+/// caller has run the value's `toJSON`.
 pub(crate) unsafe fn stringify_value_with_array_replacer(
     val: f64,
     allowed_keys: &[Vec<u8>],
@@ -142,13 +151,22 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
             indent,
             depth,
             super::super::stringify_proxy::Replacer::Keys(allowed_keys),
-            false,
+            true,
         ) {
             return;
         }
-        if !crate::buffer::is_registered_buffer(ptr as usize)
-            && crate::builtins::boxed_primitive_json_value(val).is_none()
-        {
+        if super::is_buffer_family(ptr) {
+            super::super::stringify_proxy::try_stringify_view(
+                ptr,
+                buf,
+                indent,
+                depth,
+                super::super::stringify_proxy::Replacer::Keys(allowed_keys),
+                true,
+            );
+            return;
+        }
+        if crate::builtins::boxed_primitive_json_value(val).is_none() {
             match gc_obj_type(ptr) {
                 crate::gc_array_type_pat!() => {
                     stringify_array_with_array_replacer(
@@ -174,14 +192,14 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
                 }
                 // An Error: the PropertyList's keys read through [[Get]]
                 // (own expandos and inherited `name`/`message` alike).
-                crate::gc::GC_TYPE_ERROR => {
-                    super::super::stringify_proxy::stringify_error(
+                kind if super::super::stringify_proxy::keeps_properties_in_bag(kind) => {
+                    super::super::stringify_proxy::stringify_bagged(
                         val,
                         buf,
                         indent,
                         depth,
                         super::super::stringify_proxy::Replacer::Keys(allowed_keys),
-                        false,
+                        true,
                     );
                     return;
                 }
@@ -197,6 +215,8 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
     } else {
         stringify_value(val, TYPE_UNKNOWN, buf);
     }
+    // The indented writer of a boxed primitive leaves the guard armed.
+    super::super::end_to_json_verdict();
 }
 
 /// Array walk under an active array replacer. Every element is serialized (the
@@ -307,6 +327,29 @@ pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<Vec<u8>> {
     collect_property_list_keys(keys.into_iter())
 }
 
+/// The key list of a Proxy around an array, read through its traps; `None` for
+/// any other value. A revoked Proxy throws, as in `IsArray`.
+pub(super) unsafe fn proxied_property_list(replacer: f64) -> Option<Vec<Vec<u8>>> {
+    use crate::proxy_hooks as proxy;
+    if proxy::proxy_is_proxy(replacer) == 0 || !super::super::reviver::json_is_array(replacer) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(replacer);
+    let len = crate::array::array_like_length_f64(list.get_nanbox_f64());
+    let mut keys = Vec::new();
+    let mut index = 0.0;
+    while index < len {
+        let key = crate::string::js_number_to_string(index);
+        let key = crate::value::js_nanbox_string(key as i64);
+        if let Some(key) = json_property_list_key(proxy::proxy_get(list.get_nanbox_f64(), key)) {
+            keys.push(key);
+        }
+        index += 1.0;
+    }
+    Some(collect_property_list_keys(keys.into_iter()))
+}
+
 /// Keep the first occurrence of each coerced key without changing read order.
 /// Membership is indexed separately so distinct keys do not scan the prefix.
 fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
@@ -326,7 +369,7 @@ fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
 /// it). String/Number values and `Number`/`String` wrapper objects qualify; all
 /// other types (booleans, null, plain objects, symbols, …) are skipped.
 pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<Vec<u8>> {
-    let bits = elem.to_bits();
+    let bits = crate::value::flat_string_bits(elem.to_bits());
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         return bytes_from_header(str_ptr).map(<[u8]>::to_vec);

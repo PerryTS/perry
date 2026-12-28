@@ -243,7 +243,7 @@ mod tests {
                 count += 1;
             }
             assert_eq!(count, 1); // The private iteration Set.
-                                  // `process.allowedNodeEnvironmentFlags` and its `node:` alias.
+            // `process.allowedNodeEnvironmentFlags` and its `node:` alias.
             assert_eq!(custom, 2);
             let ir = module.to_ir();
             assert!(ir.contains("_index = private constant"));

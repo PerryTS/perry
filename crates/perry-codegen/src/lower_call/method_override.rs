@@ -7,12 +7,12 @@
 //! body.
 
 use crate::expr::{
-    emit_typed_feedback_register_site, i32_bool_to_nanbox, i32_to_nanbox, FnCtx,
-    TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
+    i32_bool_to_nanbox, i32_to_nanbox,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::direct_method_guard::{
     class_chain_may_declare_method_field, emit_inline_direct_method_shape_guard, family_clone_word,
@@ -229,12 +229,7 @@ fn total_value_truthy(ctx: &mut FnCtx<'_>, value: &str) -> String {
 fn method_inline_probe_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_METHOD_INLINE_PROBE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_METHOD_INLINE_PROBE"))
 }
 
 /// Resolve the live receiver identity and admission predicate for packed

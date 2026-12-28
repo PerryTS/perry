@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::string::{js_string_from_bytes, js_string_materialize_to_heap, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes, js_string_materialize_to_heap};
 
 /// Helper to extract string from StringHeader pointer
 unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
@@ -568,11 +568,7 @@ crate::realm_decl! { "node:path/posix.isAbsolute", effects = { stores(fresh); re
 /// win32 rules when the runtime is built for Windows.)
 pub(crate) fn js_path_posix_is_absolute(path_ptr: *const StringHeader) -> i32 {
     let path_str = string_from_header_or_throw(path_ptr);
-    if path_str.starts_with('/') {
-        1
-    } else {
-        0
-    }
+    if path_str.starts_with('/') { 1 } else { 0 }
 }
 
 /// Normalize a path: collapse `.` segments, resolve `..`, dedupe separators.

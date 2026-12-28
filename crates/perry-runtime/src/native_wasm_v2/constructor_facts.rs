@@ -271,9 +271,11 @@ mod tests {
             assert_ne!(fact.info.flags & crate::closure::FN_BUILTIN, 0);
             assert_ne!(fact.info.flags & crate::closure::FN_STRICT, 0);
             assert_eq!(fact.info.flags & crate::closure::FN_NON_CONSTRUCTOR, 0);
-            assert!(!crate::object::GLOBAL_THIS_BUILTIN_CONSTRUCTORS
-                .iter()
-                .any(|public| public.identity == fact.identity));
+            assert!(
+                !crate::object::GLOBAL_THIS_BUILTIN_CONSTRUCTORS
+                    .iter()
+                    .any(|public| public.identity == fact.identity)
+            );
         }
         assert_eq!(identity_from_id(111), None);
         assert_eq!(identity_from_id(120), None);

@@ -33,9 +33,9 @@
 
 use perry_hir::Expr;
 
-use crate::expr::byte_cell::Owners;
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::expr::byte_cell::Owners;
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 /// One of the nine element operations.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,12 +113,7 @@ pub(crate) fn element_receiver(expr: &Expr) -> Option<&Expr> {
 /// On unless `PERRY_ATOMICS_INLINE` is `0`, `off` or `false`.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_ATOMICS_INLINE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_ATOMICS_INLINE"))
 }
 
 const KIND_BIGINT64: u8 = 9;
@@ -427,12 +422,7 @@ fn lane_i32(blk: &mut crate::block::LlBlock, kind: u8, lane_reg: &str) -> String
 /// On unless `PERRY_ATOMICS_I32` is `0`, `off` or `false`.
 fn i32_leaf_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_ATOMICS_I32").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_ATOMICS_I32"))
 }
 
 /// R-ATOMICS-I32: `Atomics.load(r, i)` (the bare static call, or the
@@ -493,12 +483,7 @@ fn load_call<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<&'e [Expr]> {
 /// On unless `PERRY_ATOMICS_REGION` is `0`, `off` or `false`.
 fn region_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_ATOMICS_REGION").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_ATOMICS_REGION"))
 }
 
 /// R-ATOMICS-REGION: `Atomics.load(r, i)` with exactly its two arguments

@@ -25,19 +25,19 @@
 // the Map/Set number-key guards (`key_guard=js_typed_f64_arg_guard`) are
 // call-site key specialization, not a typed public entry.
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type, TypeParam};
 use perry_hir::{
-    monomorphize_module, ArgumentsObjectMeta, BinaryOp, CallArg, Class, ClassComputedMember,
-    ClassComputedMemberKind, ClassField, CompareOp, Expr, Function, LogicalOp, Module,
-    ModuleInitKind, Param, Stmt, UnaryOp, UpdateOp, TYPED_ARRAY_KIND_UINT8,
+    ArgumentsObjectMeta, BinaryOp, CallArg, Class, ClassComputedMember, ClassComputedMemberKind,
+    ClassField, CompareOp, Expr, Function, LogicalOp, Module, ModuleInitKind, Param, Stmt,
+    TYPED_ARRAY_KIND_UINT8, UnaryOp, UpdateOp, monomorphize_module,
 };
 
 #[path = "native_proof_support/mod.rs"]
 mod native_proof_support;
 use native_proof_support::{
-    artifact_env_lock, artifact_for_module, assert_native_buffer_element_access, probe_body,
-    NativeRepsEnv,
+    NativeRepsEnv, artifact_env_lock, artifact_for_module, assert_native_buffer_element_access,
+    probe_body,
 };
 
 /// A real compile installs the static prototype shape ids (the driver runs
@@ -402,6 +402,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -3709,6 +3710,7 @@ fn masked_window_dense_store_rejects_unproven_rhs() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         Type::Number,
@@ -3945,7 +3947,8 @@ fn packed_i32_loop_store_update_versions_with_side_exit() {
         .unwrap_or(ir.len());
     let store_fast = &ir[store_fast_start..store_fast_end];
     assert!(
-        store_fast.contains("store double") && !store_fast.contains("js_array_numeric_value_to_raw_f64"),
+        store_fast.contains("store double")
+            && !store_fast.contains("js_array_numeric_value_to_raw_f64"),
         "packed-i32 fast store should write the exact f64 slot without f64 canonicalization:\n{store_fast}"
     );
 
@@ -6136,7 +6139,10 @@ fn artifact_records_map_number_key_helper_selection_and_rejection() {
             record["expr_kind"] == "MapSet"
                 && record["consumer"] == "collection_string_key.map_set_generic"
                 && record_has_note(record, "generic_helper=js_map_set")
-                && record_has_note(record, "typed_collection_rejected=receiver_or_key_not_static_string")
+                && record_has_note(
+                    record,
+                    "typed_collection_rejected=receiver_or_key_not_static_string",
+                )
         }),
         "unproven numeric-key map path should still record generic fallback evidence:\n{rejected_artifact:#}"
     );
@@ -7313,8 +7319,7 @@ fn artifact_records_array_push_value_bits_before_slot_store() {
                 && record["native_value_state"] == "region_local"
                 && record["notes"].as_array().is_some_and(|notes| {
                     notes.iter().any(|note| {
-                        note.as_str()
-                            == Some("boxed_at=array_push_slot_or_runtime_helper_edge")
+                        note.as_str() == Some("boxed_at=array_push_slot_or_runtime_helper_edge")
                     })
                 })
         }),
@@ -7949,6 +7954,7 @@ fn boxed_param_capture_module(name: &str) -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,
@@ -8702,12 +8708,9 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     )
     .unwrap();
 
-    // The subject is the word "unguarded". An annotation is still not a proof:
-    // the body reached by an unvalidated caller must keep the live JSValue.
-    // (#8094) A guarded clone may hold a raw slot, but only behind the entry
-    // guard that established it, so the negative moves from "nowhere in the
-    // module" to "nowhere on the unguarded path" — and gains a positive that
-    // pins where the raw slot IS allowed to appear.
+    // An annotation is no proof: the slot takes the live JSValue in the body
+    // that an unvalidated caller reaches, and in the guarded clone too, whose
+    // parameter is no canonical double by construction.
     let symbol = "perry_fn_compiler_private_async_iter_result_annotated_numeric_param_ts__probe";
     let body = body_ir_section(&ir, symbol);
     assert!(
@@ -8720,20 +8723,20 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     );
     let clone = spec_clone_ir_section(&ir, symbol).expect("guarded clone");
     assert!(
-        clone.contains("call double @js_iter_result_set_f64")
-            && !clone.contains("call double @js_iter_result_set("),
-        "the guarded clone should consume its descriptor proof:\n{clone}"
+        clone.contains("call double @js_iter_result_set(")
+            && !clone.contains("call double @js_iter_result_set_f64"),
+        "the guarded clone stores the parameter as its JSValue:\n{clone}"
     );
     let entry = function_ir_section(&ir, symbol);
     // (#8079) A scalar (Number) descriptor is decided by the typed-abi leaf
     // guard — same predicate as the validator's OP_NUMBER, no interpretive
-    // per-call cost. The invariant is unchanged: the raw-f64 clone is only
-    // reachable through the entry guard, with the generic body as fallback.
+    // per-call cost. The clone is only reachable through the entry guard, with
+    // the generic body as fallback.
     assert!(
         guards_number_arg(&entry)
             && !entry.contains("call i32 @js_param_type_guard(")
             && entry.contains(&format!("@{symbol}$generic(")),
-        "the raw-f64 clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
+        "the clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
     );
 }
 
@@ -8802,8 +8805,7 @@ fn compiler_private_async_iter_result_annotated_i32_payload_stays_generic() {
     );
     let entry = function_ir_section(&ir, symbol);
     assert!(
-        guards_i32_arg(&entry)
-            && entry.contains(&format!("@{symbol}$generic(double ")),
+        guards_i32_arg(&entry) && entry.contains(&format!("@{symbol}$generic(double ")),
         "the raw-i32 clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
     );
 }
@@ -13101,7 +13103,8 @@ fn typed_i1_numeric_predicate_function_uses_f64_params_and_public_wrapper() {
         "public wrapper should retain a generic JSValue fallback:\n{wrapper_ir}"
     );
     assert!(
-        guards_number_arg_banded(&caller_ir) && !tests_int32_tag(&caller_ir)
+        guards_number_arg_banded(&caller_ir)
+            && !tests_int32_tag(&caller_ir)
             && caller_ir.contains(&format!("call i1 @{typed}(double ")),
         "direct FuncRef lowering should use the mixed-signature typed-i1 clone after f64 guards:\n{caller_ir}"
     );
@@ -13869,7 +13872,8 @@ fn typed_i1_numeric_predicate_method_uses_f64_params_and_guarded_direct_call() {
     );
     assert!(
         contains_inline_direct_method_shape_guard(caller_ir)
-            && guards_number_arg_banded(&caller_ir) && !tests_int32_tag(&caller_ir)
+            && guards_number_arg_banded(&caller_ir)
+            && !tests_int32_tag(&caller_ir)
             && caller_ir.contains(&format!("call i1 @{typed}(double ")),
         "exact direct method call should use the mixed-signature typed-i1 clone after f64 guards:\n{caller_ir}"
     );
@@ -13894,9 +13898,8 @@ fn typed_i1_numeric_predicate_method_uses_f64_params_and_guarded_direct_call() {
                 && record["consumer"] == "typed_i1_method_direct_call"
                 && record["notes"].as_array().is_some_and(|notes| {
                     notes.iter().any(|note| {
-                        note.as_str().is_some_and(|text| {
-                            text.contains(&format!("typed_clone={typed}"))
-                        })
+                        note.as_str()
+                            .is_some_and(|text| text.contains(&format!("typed_clone={typed}")))
                     }) && notes.iter().any(|note| {
                         note.as_str().is_some_and(|text| {
                             text.contains(&format!("generic_method={generic_body}"))
@@ -14477,8 +14480,7 @@ fn typed_f64_closure_clone_accepts_immutable_numeric_capture() {
         "typed-f64 captured closure should load immutable numeric capture as JSValue bits inline from the closure handle:\n{typed_ir}"
     );
     assert!(
-        loads_entry_capture_word(wrapper_ir, 0)
-            && guards_number_arg(&wrapper_ir),
+        loads_entry_capture_word(wrapper_ir, 0) && guards_number_arg(&wrapper_ir),
         "public typed-f64 wrapper must validate capture bits before entering the raw clone:\n{wrapper_ir}"
     );
     assert!(
@@ -14619,8 +14621,7 @@ fn typed_i32_closure_clone_accepts_immutable_i32_capture() {
         "typed-i32 captured closure should load immutable Int32 capture through the closure handle:\n{typed_ir}"
     );
     assert!(
-        loads_entry_capture_word(wrapper_ir, 0)
-            && guards_i32_arg(&wrapper_ir),
+        loads_entry_capture_word(wrapper_ir, 0) && guards_i32_arg(&wrapper_ir),
         "public typed-i32 wrapper must validate capture bits before entering the raw clone:\n{wrapper_ir}"
     );
     assert!(
@@ -14819,7 +14820,8 @@ fn typed_i1_numeric_predicate_closure_uses_f64_params_and_guarded_direct_call() 
         "numeric-predicate typed closure clone should use f64 params and i1 return:\n{ir}"
     );
     assert!(
-        guards_number_arg(&wrapper_ir) && !tests_int32_tag(&wrapper_ir)
+        guards_number_arg(&wrapper_ir)
+            && !tests_int32_tag(&wrapper_ir)
             && wrapper_ir.contains(&format!("call i1 @{typed}(i64 %this_closure")),
         "public closure wrapper should guard/unbox numeric JSValue args and call the typed clone:\n{wrapper_ir}"
     );
@@ -14889,8 +14891,7 @@ fn typed_i1_closure_clone_accepts_immutable_boolean_capture() {
         "typed-i1 captured closure should load immutable boolean capture as JSValue bits through the closure handle:\n{typed_ir}"
     );
     assert!(
-        loads_entry_capture_word(wrapper_ir, 0)
-            && guards_bool_arg(&wrapper_ir),
+        loads_entry_capture_word(wrapper_ir, 0) && guards_bool_arg(&wrapper_ir),
         "public typed-i1 wrapper must validate capture bits before entering the raw clone:\n{wrapper_ir}"
     );
     assert!(
@@ -15030,8 +15031,7 @@ fn typed_string_closure_clone_accepts_immutable_string_capture() {
         "typed-string captured closure should load immutable string capture as guarded JSValue bits through the closure handle:\n{typed_ir}"
     );
     assert!(
-        loads_entry_capture_word(wrapper_ir, 0)
-            && guards_string_arg(&wrapper_ir),
+        loads_entry_capture_word(wrapper_ir, 0) && guards_string_arg(&wrapper_ir),
         "public typed-string closure wrapper should guard immutable string captures before entering the raw clone:\n{wrapper_ir}"
     );
     assert!(
@@ -15494,27 +15494,36 @@ fn scalar_method_boolean_predicate_rejects_unproven_numeric_arguments() {
     );
     let records = artifact["records"].as_array().unwrap();
     assert!(
-        records.iter().filter(|record| {
-            record["expr_kind"] == "ScalarReceiverMaterializeField"
-                && record["consumer"] == "scalar_receiver_materialize.direct_field_store"
-                && record["local_id"] == 20
-                && record["access_mode"] == "checked_native"
-                && record["materialization_reason"] == "runtime_api"
-                && record_has_note(record, "receiver_materialization=direct_slot")
-                && record_has_note(record, "field_layout=fixed_slot_array")
-                && record_has_note(record, "raw_f64_field=1")
-                && record_has_note(record, "pointer_bitmap=non_pointer")
-        }).count() == 2,
+        records
+            .iter()
+            .filter(|record| {
+                record["expr_kind"] == "ScalarReceiverMaterializeField"
+                    && record["consumer"] == "scalar_receiver_materialize.direct_field_store"
+                    && record["local_id"] == 20
+                    && record["access_mode"] == "checked_native"
+                    && record["materialization_reason"] == "runtime_api"
+                    && record_has_note(record, "receiver_materialization=direct_slot")
+                    && record_has_note(record, "field_layout=fixed_slot_array")
+                    && record_has_note(record, "raw_f64_field=1")
+                    && record_has_note(record, "pointer_bitmap=non_pointer")
+            })
+            .count()
+            == 2,
         "fallback materialization should restore both scalar numeric fields through direct fixed slots:\n{artifact:#}"
     );
     assert!(
-        records.iter().filter(|record| {
-            record["expr_kind"] == "WriteBarrierElided"
-                && record["consumer"] == "write_barrier.elided_scalar_receiver_materialize_raw_f64"
-                && record["local_id"] == 20
-                && record_has_note(record, "reason=scalar_receiver_raw_f64_field_pointer_free")
-                && record_has_note(record, "pointer_bitmap=non_pointer")
-        }).count() == 2,
+        records
+            .iter()
+            .filter(|record| {
+                record["expr_kind"] == "WriteBarrierElided"
+                    && record["consumer"]
+                        == "write_barrier.elided_scalar_receiver_materialize_raw_f64"
+                    && record["local_id"] == 20
+                    && record_has_note(record, "reason=scalar_receiver_raw_f64_field_pointer_free")
+                    && record_has_note(record, "pointer_bitmap=non_pointer")
+            })
+            .count()
+            == 2,
         "fallback materialization should record raw-f64 pointer-free barrier elision for both fields:\n{artifact:#}"
     );
     assert!(
@@ -15727,7 +15736,11 @@ fn scalar_method_boolean_predicate_guards_public_numeric_argument_expressions() 
                 && record["consumer"] == "scalar_method_summary_materialized_fallback"
                 && record["access_mode"] == "dynamic_fallback"
                 && record["materialization_reason"] == "runtime_api"
-                && record_has_scalar_method_summary_fact(record, "rejected_facts", "arg_guard_failed")
+                && record_has_scalar_method_summary_fact(
+                    record,
+                    "rejected_facts",
+                    "arg_guard_failed",
+                )
                 && record_has_scalar_method_summary_detail(
                     record,
                     "rejected_facts",
@@ -17143,9 +17156,17 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
     // `is_valid_obj_ptr`'s upper bound, which `gc_header_for_user_addr` applies
     // before the out-of-line guard dereferences anything.
     // The band test measures from the 2 MiB handle band, so the ceiling reads
-    // 2^47 - 2 MiB.
+    // the host target's bound (2^47; 2^48 on Linux-family AArch64) - 2 MiB.
+    let ceiling: u64 = if cfg!(all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "android")
+    )) {
+        1 << 48
+    } else {
+        1 << 47
+    };
     assert!(
-        ir.contains("140737486258176"),
+        ir.contains(&format!(", {}", ceiling - (2 << 20))),
         "the inline tier must bound the receiver address from ABOVE before \
          dereferencing it for a store (#7396):\n{ir}"
     );
@@ -17167,6 +17188,75 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
         "the guard call must sit INSIDE the cold arm, not ahead of the inline \
          tier — otherwise the call is still paid per element (#7396):\n{ir}"
     );
+}
+
+/// The inline store's address ceiling is the TARGET's `is_valid_obj_ptr` bound,
+/// not a fixed 2^47. Linux-family AArch64 maps user memory in the whole low
+/// 48-bit range: with a 2^47 ceiling every array there failed the guard and
+/// every indexed store took the runtime call.
+#[test]
+fn inline_store_guard_ceiling_is_the_target_heap_bound() {
+    const LOW_47: u64 = 1 << 47;
+    const LOW_48: u64 = 1 << 48;
+    let arr = 1u32;
+    for (triple, bound) in [
+        ("x86_64-unknown-linux-gnu", LOW_47),
+        ("x86_64-unknown-linux-musl", LOW_47),
+        ("x86_64-linux-android", LOW_47),
+        ("x86_64-pc-windows-msvc", LOW_47),
+        ("x86_64-apple-darwin", LOW_47),
+        ("aarch64-apple-darwin", LOW_47),
+        ("aarch64-apple-ios", LOW_47),
+        ("aarch64-unknown-linux-ohos", LOW_47),
+        ("aarch64-unknown-linux-gnu", LOW_48),
+        ("aarch64-unknown-linux-musl", LOW_48),
+        ("aarch64-linux-android", LOW_48),
+    ] {
+        let body = vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: arr,
+                name: "arr".to_string(),
+                ty: Type::Array(Box::new(Type::Number)),
+                mutable: false,
+                init: Some(Expr::Array(vec![int(1), int(2), int(3)], None)),
+            },
+            array_set(arr, int(0), index_get(arr, int(2))),
+        ];
+        let mut opts = empty_opts();
+        opts.target = Some(triple.to_string());
+        let ir = compile_ir_with_opts("store_guard_ceiling", body, opts);
+        // The guard's branch: `br i1 %ok, label %idxset.guard.deref…`; `%ok`
+        // is the band compare whose right operand is the ceiling less the
+        // 2 MiB handle band.
+        let branch = ir
+            .lines()
+            .find(|line| {
+                line.trim_start().starts_with("br i1 ")
+                    && line
+                        .split("label %")
+                        .nth(1)
+                        .is_some_and(|l| l.starts_with("idxset.guard.deref"))
+            })
+            .unwrap_or_else(|| panic!("{triple}: no inline store guard branch:\n{ir}"));
+        let ok = branch
+            .trim_start()
+            .trim_start_matches("br i1 ")
+            .split(',')
+            .next()
+            .unwrap();
+        let compare = ir
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{ok} = ")))
+            .unwrap_or_else(|| panic!("{triple}: `{ok}` is not defined:\n{ir}"));
+        assert!(
+            compare.contains("icmp ult i64 ")
+                && compare.ends_with(&format!(", {}", bound - (2 << 20))),
+            "{triple}: the inline store must bound the receiver address by the \
+             target's heap ceiling {bound:#x} less the handle band, got `{compare}`"
+        );
+    }
 }
 
 /// #7288: a SLOPPY-mode `obj.f = <number>` on a declared `number` field of a
@@ -17627,48 +17717,5 @@ fn a_literal_compared_through_a_runtime_helper_is_materialized_at_that_boundary(
     }
 }
 
-/// The versioned packed-f64 loop without the quiet-site facts. Its fast
-/// clone is entered only when no call survived in its emitted blocks, and
-/// that scan, not the length hoist's walker, is its proof: the clone is not
-/// asked (#14537) and keeps its inline range store with the side exit. The
-/// slow clone is an ordinary loop: without the facts' word on its sites the
-/// hoist is refused and its condition reads `values.length` at every step.
-fn assert_facts_less_packed_loop_keeps_the_fast_clone(ir: &str) {
-    assert!(
-        ir.contains("call i32 @js_typed_feedback_packed_f64_array_loop_guard"),
-        "the packed-f64 loop guard does not hang on the quiet-site facts:\n{ir}"
-    );
-    let body = ir
-        .find("\nfor.packed_f64_fast.body.")
-        .map(|at| &ir[at + 1..])
-        .map(|rest| &rest[..rest.find("\n\n").unwrap_or(rest.len())])
-        .unwrap_or_else(|| panic!("expected the packed-f64 fast body:\n{ir}"));
-    assert!(
-        body.contains("label %packed_f64_range_store.fast.")
-            && body.contains("label %packed_f64_range_store.side_exit."),
-        "the fast clone stores through the inline range store with its side exit:\n{body}\n\n{ir}"
-    );
-    let slow_cond = ir
-        .find("\nfor.packed_f64_slow.cond.")
-        .map(|at| &ir[at + 1..])
-        .map(|rest| &rest[..rest.find("\n\n").unwrap_or(rest.len())])
-        .unwrap_or_else(|| panic!("expected the packed-f64 slow condition:\n{ir}"));
-    assert!(
-        slow_cond.contains("label %plen."),
-        "without the facts the slow clone reads its length at every step:\n{slow_cond}\n\n{ir}"
-    );
-}
-
-#[test]
-fn packed_f64_loop_store_update_without_quiet_facts_keeps_the_fast_clone() {
-    let ir =
-        compile_ir_for_module_with_opts(packed_f64_store_update_module(), empty_opts()).unwrap();
-    assert_facts_less_packed_loop_keeps_the_fast_clone(&ir);
-}
-
-#[test]
-fn packed_f64_loop_unary_math_store_without_quiet_facts_keeps_the_fast_clone() {
-    let ir = compile_ir_for_module_with_opts(packed_f64_unary_math_store_module(), empty_opts())
-        .unwrap();
-    assert_facts_less_packed_loop_keeps_the_fast_clone(&ir);
-}
+#[path = "native_proof_regressions/packed_f64.rs"]
+mod packed_f64;

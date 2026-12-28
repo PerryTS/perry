@@ -515,12 +515,13 @@ mod tests {
         let b = make(r#"alias="node:assert.default", members={extra;}"#);
         assert_eq!(a, b);
         assert_eq!(a.get("name").unwrap().string(), Some("node:assert.default"));
-        assert!(a
-            .get("births")
-            .unwrap()
-            .array()
-            .unwrap()
-            .contains(&string("node:assert.default.extra")));
+        assert!(
+            a.get("births")
+                .unwrap()
+                .array()
+                .unwrap()
+                .contains(&string("node:assert.default.extra"))
+        );
         assert_eq!(
             a.get("captures").unwrap().array().unwrap()[1]
                 .get("value")
@@ -597,10 +598,10 @@ mod tests {
             .unwrap()
         )
         .is_err());
-        assert!(nonconstructors(
-            &tokens("native_nonconstructors(m,p); \"fs\" => dynamic()").unwrap()
-        )
-        .is_err());
+        assert!(
+            nonconstructors(&tokens("native_nonconstructors(m,p); \"fs\" => dynamic()").unwrap())
+                .is_err()
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! body at the site; a coloured key's slot word goes to the closure test with
 //! no hole compare. Every other value keeps the complete call.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{CallArg, Expr, Module, Stmt};
 

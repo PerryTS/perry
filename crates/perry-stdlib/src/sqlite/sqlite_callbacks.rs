@@ -15,8 +15,9 @@ use super::*;
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
 use perry_runtime::native_payload::{self, CallbackSite};
 use perry_runtime::{
-    buffer::bytes::{from_slice, Brand},
-    js_array_get, js_array_length, js_string_from_bytes, ArrayHeader, JSValue,
+    ArrayHeader, JSValue,
+    buffer::bytes::{Brand, from_slice},
+    js_array_get, js_array_length, js_string_from_bytes,
 };
 use rusqlite::ffi;
 use std::ffi::CStr;

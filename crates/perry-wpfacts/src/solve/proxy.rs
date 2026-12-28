@@ -321,6 +321,7 @@ impl Model {
                 idx,
                 Cons::TypeIs {
                     mask: prim::STR | prim::SYMBOL,
+                    unknown: true,
                     dst: k,
                 },
             );
@@ -630,6 +631,7 @@ impl Model {
             raw,
             Cons::TypeIs {
                 mask: prim::NULL,
+                unknown: true,
                 dst: pn,
             },
         );
@@ -914,13 +916,17 @@ impl Model {
         if self.proxy_made(p, ProxyOp::DefineDesc(o, key)) {
             return;
         }
-        if self.define_on.insert((o, key, true)) {
+        let fresh = !self.define_en.contains_key(&(o, key));
+        let en = self.define_enumerable(o, key);
+        self.add_prim(en, prim::BOOL);
+        if self.define_on.insert((o, key, true)) || fresh {
             self.cons(
                 o,
                 Cons::DefineKey {
                     key,
                     data: true,
                     reason,
+                    en,
                 },
             );
         }
@@ -1741,6 +1747,10 @@ impl Model {
             Cons::New { call } | Cons::NewProgram { call } => {
                 self.proxy_construct(p, call, NO_NODE)
             }
+            Cons::NewViewSpecies { call, view } => {
+                let pt = self.tok(TokKind::Proxy(p));
+                self.view_species(call, view, pt);
+            }
             // Reflect.construct( p, args, newTarget ) (28.1.2):
             // p.[[Construct]]( args, newTarget ).
             Cons::ReflectNew { call, new_target } => self.proxy_construct(p, call, new_target),
@@ -1915,6 +1925,7 @@ impl Model {
                 given,
                 Cons::TypeIs {
                     mask: prim::UNDEF,
+                    unknown: true,
                     dst: omitted,
                 },
             );

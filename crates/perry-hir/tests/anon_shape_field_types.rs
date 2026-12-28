@@ -26,7 +26,7 @@
 
 use perry_diagnostics::SourceCache;
 use perry_hir::types::Type;
-use perry_hir::{lower_module, Module};
+use perry_hir::{Module, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 /// Lowering is deeply recursive; the default 2 MB test thread SIGABRTs.

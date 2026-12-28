@@ -8,8 +8,8 @@ pub(in crate::commands::compile) use discovery::collect_declared_addons;
 use std::path::PathBuf;
 
 // Parent (`collect_modules`) private imports are visible to this child module.
-use super::has_perry_native_library;
 use super::ModuleWalk;
+use super::has_perry_native_library;
 use crate::commands::compile::NativeAddonModule;
 
 fn nearest_package_root(path: &std::path::Path) -> Option<PathBuf> {

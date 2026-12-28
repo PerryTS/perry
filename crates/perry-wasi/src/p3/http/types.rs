@@ -1,6 +1,6 @@
 // Interface forwarding adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception.
-use crate::http::p2::{WasiHttp, WasiHttpCtxView};
 use crate::http::FieldMap;
+use crate::http::p2::{WasiHttp, WasiHttpCtxView};
 use crate::p3::bindings::clocks::types::Duration;
 use crate::p3::http::bindings::http::types::{
     ErrorCode, FieldName, FieldValue, Fields, HeaderError, Headers, Host, HostFields, HostRequest,

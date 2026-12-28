@@ -1,4 +1,4 @@
-use super::{class_id, fid, run_links, strict, Class3, Ent};
+use super::{Class3, Ent, class_id, fid, run_links, strict};
 use perry_hir::BrowserCodeType;
 
 #[test]

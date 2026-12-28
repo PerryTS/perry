@@ -43,11 +43,11 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::super::ctor_prologue_stores::{prologue_store_plan, PrologueStore};
+use super::super::ctor_prologue_stores::{PrologueStore, prologue_store_plan};
 use super::super::new_helpers::{ctor_chain_uses_new_target, local_constructor_symbol_exists};
 use crate::expr::FnCtx;
 use crate::rooting::RootedGroup;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// A NaN-box no value or lane default can be: the witness's "not written".
 const UNWRITTEN: u64 = 0x7FFC_0000_B1A7_0001;

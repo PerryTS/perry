@@ -166,9 +166,18 @@ fn a_by_value_call_of_an_undeclared_native_trips_its_module() {
     let (tsv, _txt, stdout) = compile(
         dir.path(),
         &[
-            ("sorts.ts", "const box: any[] = [[3, 1, 2], \"s\"];\nexport const ORDER = box[0].sort();\n"),
-            ("pushes.ts", "function grow(x: any, v: number) { x.push(v); return x; }\nexport const LIST = grow([1], 2);\n"),
-            ("main.ts", "import { ORDER } from \"./sorts\";\nimport { LIST } from \"./pushes\";\nconsole.log(ORDER.join(\",\"), LIST.join(\",\"));\n"),
+            (
+                "sorts.ts",
+                "const box: any[] = [[3, 1, 2], \"s\"];\nexport const ORDER = box[0].sort();\n",
+            ),
+            (
+                "pushes.ts",
+                "function grow(x: any, v: number) { x.push(v); return x; }\nexport const LIST = grow([1], 2);\n",
+            ),
+            (
+                "main.ts",
+                "import { ORDER } from \"./sorts\";\nimport { LIST } from \"./pushes\";\nconsole.log(ORDER.join(\",\"), LIST.join(\",\"));\n",
+            ),
         ],
     );
     assert_eq!(stdout, "1,2,3 1,2\n");
@@ -195,8 +204,14 @@ fn a_call_of_an_undeclared_native_value_trips_its_module() {
     let (tsv, _txt, stdout) = compile(
         dir.path(),
         &[
-            ("calls.ts", "function apply(g: (x: number) => string, v: number): string { return g(v); }\nconst o: any = { a: 1 };\nexport const S: string = apply(o.toString, 1);\n"),
-            ("main.ts", "import { S } from \"./calls\";\nconsole.log(S);\n"),
+            (
+                "calls.ts",
+                "function apply(g: (x: number) => string, v: number): string { return g(v); }\nconst o: any = { a: 1 };\nexport const S: string = apply(o.toString, 1);\n",
+            ),
+            (
+                "main.ts",
+                "import { S } from \"./calls\";\nconsole.log(S);\n",
+            ),
         ],
     );
     assert_eq!(stdout, "[object Undefined]\n");
@@ -291,8 +306,14 @@ fn a_throwing_init_trips_only_its_module() {
     let (_tsv, _txt, stdout) = compile(
         dir.path(),
         &[
-            ("table.ts", "export const GRID = [[1, 2], [3]];\nexport const TOTAL = GRID.length + 5;\n"),
-            ("bad.ts", "export const XS: number[] = [1];\nif (XS.length > 0) {\n  throw 7;\n}\n"),
+            (
+                "table.ts",
+                "export const GRID = [[1, 2], [3]];\nexport const TOTAL = GRID.length + 5;\n",
+            ),
+            (
+                "bad.ts",
+                "export const XS: number[] = [1];\nif (XS.length > 0) {\n  throw 7;\n}\n",
+            ),
             (
                 "main.ts",
                 "import { TOTAL } from \"./table\";\nasync function main() {\n  try {\n    await import(\"./bad\");\n    console.log(\"no throw\");\n  } catch (e) {\n    console.log(\"caught\", e);\n  }\n}\nconsole.log(TOTAL);\nmain();\n",
@@ -363,7 +384,9 @@ fn a_literal_worker_turns_cteval_off() {
 #[test]
 fn a_computed_import_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}{NAME}console.log(WIDTHS[3]);\nif (WIDTHS[3] === 0) import(n).then((m: any) => console.log(typeof m));\n"),
+        &format!(
+            "{HEAD}{NAME}console.log(WIDTHS[3]);\nif (WIDTHS[3] === 0) import(n).then((m: any) => console.log(typeof m));\n"
+        ),
         BY_NAME,
     );
 }
@@ -371,7 +394,9 @@ fn a_computed_import_turns_cteval_off() {
 #[test]
 fn a_computed_get_builtin_module_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}{NAME}const wt: any = process.getBuiltinModule(n);\nconsole.log(WIDTHS[3], typeof wt);\n"),
+        &format!(
+            "{HEAD}{NAME}const wt: any = process.getBuiltinModule(n);\nconsole.log(WIDTHS[3], typeof wt);\n"
+        ),
         BY_NAME,
     );
 }
@@ -380,7 +405,9 @@ fn a_computed_get_builtin_module_turns_cteval_off() {
 fn a_loader_held_as_a_value_turns_cteval_off() {
     // A ⊤ callee: the loader is read as a value and called through it.
     assert_off(
-        &format!("{HEAD}{NAME}const load: any = process.getBuiltinModule;\nconsole.log(WIDTHS[3], typeof load.call(process, n));\n"),
+        &format!(
+            "{HEAD}{NAME}const load: any = process.getBuiltinModule;\nconsole.log(WIDTHS[3], typeof load.call(process, n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -389,7 +416,9 @@ fn a_loader_held_as_a_value_turns_cteval_off() {
 fn a_computed_global_read_turns_cteval_off() {
     // A ⊤ callee reached through the global object by a run-time key.
     assert_off(
-        &format!("{HEAD}{NAME}const key = [\"pro\", \"cess\"].join(\"\");\nconst p: any = (globalThis as any)[key];\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
+        &format!(
+            "{HEAD}{NAME}const key = [\"pro\", \"cess\"].join(\"\");\nconst p: any = (globalThis as any)[key];\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -397,7 +426,9 @@ fn a_computed_global_read_turns_cteval_off() {
 #[test]
 fn a_create_require_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}import {{ createRequire }} from \"node:module\";\n{NAME}const r = createRequire(import.meta.url);\nconsole.log(WIDTHS[3], typeof r(n));\n"),
+        &format!(
+            "{HEAD}import {{ createRequire }} from \"node:module\";\n{NAME}const r = createRequire(import.meta.url);\nconsole.log(WIDTHS[3], typeof r(n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -421,7 +452,9 @@ fn perry_thread_agents_turn_cteval_off() {
 #[test]
 fn process_held_as_a_value_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}{NAME}const p: any = process;\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"),
+        &format!(
+            "{HEAD}{NAME}const p: any = process;\nconsole.log(WIDTHS[3], typeof p.getBuiltinModule(n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -429,7 +462,9 @@ fn process_held_as_a_value_turns_cteval_off() {
 #[test]
 fn the_global_object_held_as_a_value_turns_cteval_off() {
     assert_off(
-        &format!("{HEAD}{NAME}const g: any = globalThis;\nconsole.log(WIDTHS[3], typeof g.process.getBuiltinModule(n));\n"),
+        &format!(
+            "{HEAD}{NAME}const g: any = globalThis;\nconsole.log(WIDTHS[3], typeof g.process.getBuiltinModule(n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -438,7 +473,9 @@ fn the_global_object_held_as_a_value_turns_cteval_off() {
 fn the_function_constructor_by_value_turns_cteval_off() {
     // Dynamic code reached without naming `eval` or `Function`.
     assert_off(
-        &format!("{HEAD}{NAME}const F: any = (() => 0).constructor;\nconsole.log(WIDTHS[3], typeof F(\"return process\")().getBuiltinModule(n));\n"),
+        &format!(
+            "{HEAD}{NAME}const F: any = (() => 0).constructor;\nconsole.log(WIDTHS[3], typeof F(\"return process\")().getBuiltinModule(n));\n"
+        ),
         BY_NAME,
     );
 }
@@ -711,8 +748,7 @@ throw new Error("top level");
 fn a_large_typed_array_of_an_imaged_module_is_read_where_it_is() {
     let dir = tempfile::tempdir().expect("tempdir");
     let main = "import { get, put, sum } from \"./t.ts\";\nconsole.log(get(7), sum());\nput(9, 200);\nconsole.log(get(9), get(6000), sum());\n";
-    let table =
-        "const T = new Uint8Array(6000);\nfor (let i = 0; i < 6000; i++) T[i] = (i * 3) & 255;\n\
+    let table = "const T = new Uint8Array(6000);\nfor (let i = 0; i < 6000; i++) T[i] = (i * 3) & 255;\n\
 export function get(i: number): number { return T[i]; }\n\
 export function put(i: number, v: number): void { T[i] = v; }\n\
 export function sum(): number { let s = 0; for (let i = 0; i < 6000; i++) s += T[i]; return s; }\n";

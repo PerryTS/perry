@@ -63,10 +63,12 @@ fn check_event_symbols() {
             child_after, before,
             "the symbol slot must mark and rewrite its child"
         );
-        assert!(crate::value::addr_class::try_read_tracked_gc_header(
-            (child_after & POINTER_MASK) as usize
-        )
-        .is_some());
+        assert!(
+            crate::value::addr_class::try_read_tracked_gc_header(
+                (child_after & POINTER_MASK) as usize
+            )
+            .is_some()
+        );
         js_shadow_slot_set(0, 0);
     }
 }

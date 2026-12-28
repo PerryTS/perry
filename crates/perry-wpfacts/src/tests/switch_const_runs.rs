@@ -140,7 +140,11 @@ fn fallthrough_from_s_runs_b() {
 // shared run is taken and the Array clause is there.
 #[test]
 fn later_unknown_string_rebinds() {
-    let pf = facts(&src(TA, &["'number'", "'quaternion'"], "class Z { T = process.argv[2]; }\nconst z: any = mk(new Z()); console.log(z.c.p, z.b.length);"));
+    let pf = facts(&src(
+        TA,
+        &["'number'", "'quaternion'"],
+        "class Z { T = process.argv[2]; }\nconst z: any = mk(new Z()); console.log(z.c.p, z.b.length);",
+    ));
     let c = recv(&pf, "p");
     assert!(c.contains(&"B".to_string()), "{c:?}");
     assert!(has_array(&recv(&pf, "length")));

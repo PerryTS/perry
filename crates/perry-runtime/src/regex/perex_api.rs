@@ -1,9 +1,9 @@
 //! Perry's public RegExp execution boundary. JS throws are caught below native
 //! owners and rethrown only after those owners have been released normally.
+use super::RegExpHeader;
 use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_owner::{BuildError, GcProgram, HeapSubject};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
-use super::RegExpHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
 use perex::binding::{
@@ -12,7 +12,7 @@ use perex::binding::{
 use perex::compiler::CompileError;
 use perex::executor::ExecError;
 use perex::input::Position;
-use perex::{span::Span, Budget};
+use perex::{Budget, span::Span};
 
 // One explicit host policy; no retained scratch cache or alternate engine.
 /// A RegExp operation's work allowance: effectively unlimited (#10164).

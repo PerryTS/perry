@@ -1,7 +1,9 @@
 //! R-INTERP-NS (owner 2026-12-13): interpreted code replaces, deletes,
 //! redefines and relinks no built-in member of a namespace holder, of the
-//! realm global or of a node module namespace; it may add members. Compiled
-//! code keeps writing them, also when a built-in runs it for interpreted code.
+//! realm global or of a node module namespace, and adds none to a built-in
+//! prototype, namespace or constructor (owner 2026-12-28); it may add members
+//! to the realm global and to its own objects. Compiled code keeps writing
+//! them, also when a built-in runs it for interpreted code.
 
 use super::*;
 
@@ -37,7 +39,7 @@ fn interp_value(body: &str) -> f64 {
 }
 
 const WHY: &str = ": interpreted code (eval, new Function, vm) does not change built-in objects \
-                   in a compiled program (adding a new member is allowed)";
+                   in a compiled program";
 
 #[test]
 fn interpreted_replace_of_a_namespace_member_throws() {
@@ -112,22 +114,124 @@ fn interpreted_relink_of_a_namespace_throws() {
 }
 
 #[test]
-fn interpreted_add_of_a_new_member_is_allowed() {
-    let v = interp_value("Math.clampIns = 5; Math.clampIns = 6; return Math.clampIns");
-    assert_eq!(v, 6.0);
-    let v =
-        interp_value("Object.defineProperty(JSON, 'insAdded', { value: 7 }); return JSON.insAdded");
-    assert_eq!(v, 7.0);
-    let v = interp_value("delete Math.clampIns; return typeof Math.clampIns");
-    assert_eq!(as_str(v), "undefined");
+fn interpreted_add_to_a_builtin_object_throws() {
+    for (stmt, member) in [
+        ("Math.addIns = 5", "Math.addIns"),
+        ("Map.addIns = 5", "Map.addIns"),
+        ("Map.prototype.addIns = 5", "Map.prototype.addIns"),
+        (
+            "Array.prototype['add' + 'Ins'] = 5",
+            "Array.prototype.addIns",
+        ),
+        (
+            "TypeError.prototype.addIns = 5",
+            "TypeError.prototype.addIns",
+        ),
+        (
+            "Uint8Array.prototype.addIns = 5",
+            "Uint8Array.prototype.addIns",
+        ),
+        (
+            "Object.defineProperty(JSON, 'addIns', { value: 7 })",
+            "JSON.addIns",
+        ),
+        (
+            "Object.defineProperty.call(Object, JSON, 'addIns', { value: 7 })",
+            "JSON.addIns",
+        ),
+        (
+            "Reflect.apply(Object.assign, Object, [Set.prototype, { addIns: 7 }])",
+            "Set.prototype.addIns",
+        ),
+        (
+            "Object.defineProperty.bind(Object, JSON)('addIns', { value: 7 })",
+            "JSON.addIns",
+        ),
+        (
+            "Array.prototype.push.call(Set.prototype, 7)",
+            "Set.prototype.0",
+        ),
+        (
+            "Error.captureStackTrace(Set.prototype)",
+            "Set.prototype.stack",
+        ),
+        (
+            "Intl.NumberFormat.prototype.addIns = 5",
+            "Intl.NumberFormat.prototype.addIns",
+        ),
+        ("Date.prototype.return = 5", "Date.prototype.return"),
+        (
+            "new Proxy(Set.prototype, {}).addIns = 5",
+            "Set.prototype.addIns",
+        ),
+        ("console.addIns = 5", "console.addIns"),
+    ] {
+        assert_eq!(
+            interp_message(stmt),
+            format!("Cannot add member {member}{WHY}"),
+            "{stmt}"
+        );
+    }
+    let v = interp_value(
+        "return [Math, Map, Map.prototype, Array.prototype, TypeError.prototype, \
+         Uint8Array.prototype, JSON, Set.prototype, console].some(function (o) { \
+         return 'addIns' in o; })",
+    );
+    assert_eq!(v.to_bits(), crate::value::TAG_FALSE);
+    // `Reflect` reports a refused write of a prototype.
+    let v = interp_value("return Reflect.set(Map.prototype, 'addIns', 1)");
+    assert_eq!(v.to_bits(), crate::value::TAG_FALSE);
 }
 
 #[test]
-fn interpreted_console_patch_keeps_todays_treatment() {
+fn interpreted_add_to_any_other_object_is_allowed() {
+    for stmt in [
+        "globalThis.addInsG = 1; globalThis.addInsG = 2; delete globalThis.addInsG",
+        "var m = [1]; m.addIns = 1; if (m.addIns !== 1) throw new Error('lost')",
+        "function A() {} A.prototype = Object.create(Map.prototype); \
+         A.prototype.addIns = 1; if (new A().addIns !== 1) throw new Error('lost')",
+        "function F() {} F.prototype.addIns = 1; F.addIns = 2",
+        "var it = [1][Symbol.iterator](); it.addIns = 1",
+        "Reflect.set(Map.prototype, 'addIns', 1, {})",
+        "Map.prototype.constructor = Map.prototype.constructor",
+        // Replacing a member of a prototype whose own lock admits it.
+        "var p = URL.prototype, f = p.toString; p.toString = f; \
+         if (p.toString !== f) throw new Error('lost')",
+    ] {
+        assert_eq!(interp_message(stmt), "ok", "{stmt}");
+    }
+}
+
+/// The lock on replacing covers direct writes of a namespace holder; through
+/// `call`, `bind`, `Reflect.apply`, a Proxy or an explicit receiver only adds
+/// are refused.
+#[test]
+fn interpreted_indirect_replace_is_allowed() {
+    for write in [
+        "Object.defineProperty.call(Object, Math, 'cosh', { value: f, configurable: true })",
+        "Object.defineProperty.bind(Object, Math)('cosh', { value: f, configurable: true })",
+        "Reflect.apply(Object.assign, Object, [Math, { cosh: f }])",
+        "new Proxy(Math, {}).cosh = f",
+        "Reflect.set({}, 'cosh', f, Math)",
+    ] {
+        let stmt = format!(
+            "var d = Object.getOwnPropertyDescriptor(Math, 'cosh'), f = function () {{}}; \
+             {write}; var ok = Math.cosh === f; \
+             Object.defineProperty.call(Object, Math, 'cosh', d); \
+             if (!ok || Math.cosh !== d.value) throw new Error('lost')"
+        );
+        assert_eq!(interp_message(&stmt), "ok", "{write}");
+    }
+    let direct = interp_message("Math.cosh = function () {}");
     assert_eq!(
-        interp_message("console.insProbe = console.log; console.log = console.insProbe"),
-        "ok"
+        direct,
+        format!("Cannot replace built-in member Math.cosh{WHY}")
     );
+}
+
+#[test]
+fn interpreted_console_replace_keeps_todays_treatment() {
+    assert_eq!(interp_message("console.log = console.log"), "ok");
 }
 
 fn math_key(name: &str) -> (f64, f64) {

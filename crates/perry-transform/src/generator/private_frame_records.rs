@@ -26,7 +26,12 @@ fn mode(e: &Expr, id: u32) -> bool {
 }
 fn payload_shape(e: &Expr, record: u32, flag: u32) -> Option<u32> {
     let a = rt(e, "arrayRecordPayload")?;
-    let [source, Expr::LocalSet(payload, value), Expr::LocalSet(clear, undefined)] = a else {
+    let [
+        source,
+        Expr::LocalSet(payload, value),
+        Expr::LocalSet(clear, undefined),
+    ] = a
+    else {
         return None;
     };
     if !get(source, record) || *clear != record || !matches!(undefined.as_ref(), Expr::Undefined) {

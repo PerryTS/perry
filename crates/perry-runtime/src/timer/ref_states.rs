@@ -168,7 +168,7 @@ pub(crate) fn test_ref_state_counts() -> (usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{TimerRefStates, TIMER_REF_STATES_CAP};
+    use super::{TIMER_REF_STATES_CAP, TimerRefStates};
 
     fn scheduled_then_retired(
         s: &mut TimerRefStates,

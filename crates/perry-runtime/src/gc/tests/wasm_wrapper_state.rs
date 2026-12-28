@@ -1,7 +1,7 @@
 //! Each trusted binding follows its wrapper, never copied public properties.
 use crate::gc::tests::support::*;
 use crate::gc::*;
-use crate::object::test_wasm_wrapper_state::{attach, handle, Kind};
+use crate::object::test_wasm_wrapper_state::{Kind, attach, handle};
 #[test]
 fn module_state_follows_moving_wrapper_and_is_collectible() {
     check(Kind::Module);

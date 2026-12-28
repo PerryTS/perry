@@ -6,7 +6,7 @@ use swc_ecma_ast as ast;
 
 use crate::lower_types::{extract_ts_type_with_ctx, is_native_arena_constructor_ident};
 
-use super::super::super::{lower_expr, LoweringContext};
+use super::super::super::{LoweringContext, lower_expr};
 
 fn pod_layout_intrinsic_is_shadowed(ctx: &LoweringContext, name: &str) -> bool {
     ctx.shadows_unqualified_global(name)

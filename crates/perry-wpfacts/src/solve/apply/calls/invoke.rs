@@ -48,6 +48,15 @@ impl Model {
                     self.construct(call, t);
                 }
             }
+            Cons::NewViewSpecies { call, view } => {
+                for &t in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
+                    self.prov_tok(pv, t);
+                    self.view_species(call, view, t);
+                }
+            }
             Cons::NewProgram { call } => {
                 for &t in toks {
                     self.construct_program(call, t);
@@ -160,56 +169,6 @@ impl Model {
                     l.leave(r);
                 }
                 self.chain_escape = saved;
-            }
-            Cons::OwnOnly { f, dst } => {
-                self.add_prim(dst, prim);
-                for &t in toks {
-                    let flow = self.is_arg_marker(t)
-                        || self
-                            .param_marker
-                            .get(&t)
-                            .is_some_and(|&(g, j)| g == f && j != u32::MAX);
-                    if !flow {
-                        self.add_tok(dst, t);
-                    }
-                }
-            }
-            Cons::CallerValue { dst, reason } => {
-                self.add_prim(dst, prim);
-                for &t in toks {
-                    if self.is_marker(t) {
-                        self.add_top(dst, |m| m.reasons[reason as usize].clone());
-                        self.add_prim(dst, prim::ALL);
-                    } else {
-                        self.add_tok(dst, t);
-                    }
-                }
-            }
-            Cons::HandOver { reason, ctor, arg } => {
-                for &t in toks {
-                    if self.is_marker(t) {
-                        self.handed.insert((t, ctor, arg));
-                        self.hand_over_marker(t, reason);
-                        continue;
-                    }
-                    let stand_in = matches!(self.toks[t as usize], TokKind::Obj(tm, _)
-                        if self.foreign.contains_key(&tm));
-                    // DECISIONS 149e: an array leaves by its element cell,
-                    // a primitive method's container too (184).
-                    let arr = self.is_cell_arr(t);
-                    // A literal layout of this unit is handed over as one
-                    // handed to a closed function is: the argument contract
-                    // describes it key by key (`ctor_args_out`); it escapes
-                    // once a census report broke its layout
-                    // (`Gen::closed_ctor_literals`).
-                    let lit = !stand_in
-                        && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
-                            if matches!(self.tmpls[tm as usize].kind,
-                                TmplKind::Class { literal_shape: true, .. }));
-                    if !stand_in && !arr && !lit {
-                        self.escape(t, reason);
-                    }
-                }
             }
             _ => unreachable!(),
         }

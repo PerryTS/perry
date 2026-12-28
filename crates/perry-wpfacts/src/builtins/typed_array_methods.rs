@@ -43,6 +43,20 @@ fn species(
     args: Vec<NodeId>,
     arg_list: ArgList,
 ) -> (NodeId, NodeId) {
+    let (ctor, sp, made) = species_call(m, t, call, args, arg_list);
+    m.cons(sp, Cons::New { call: made });
+    (ctor, sp)
+}
+
+/// The two reads of [`species`] and its construct call; the caller puts the
+/// construct on the `@@species` node (the second of the three).
+fn species_call(
+    m: &mut Model,
+    t: Tok,
+    call: CallId,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+) -> (NodeId, NodeId, CallId) {
     let recv = m.node_l("typed-exemplar");
     m.add_tok(recv, t);
     let ca = m.atom("constructor");
@@ -69,8 +83,7 @@ fn species(
             fwd_of: None,
         },
     );
-    m.cons(sp, Cons::New { call: made });
-    (ctor, sp)
+    (ctor, sp, made)
 }
 
 /// `ArrayBuffer.prototype.slice` / `SharedArrayBuffer.prototype.slice`
@@ -214,11 +227,22 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                     let out = same_memory(m, call, recv);
                     note_view(m, out, true, t);
                     m.cons(recv, Cons::ShareBuffer { ta: out });
-                    // Internal [[ViewedArrayBuffer]], offset and length:
-                    // represented by the same shared owner token.
-                    // A length-tracking view can omit length.
-                    let sp = species(m, t, call, vec![recv, num, num], ArgList::Projected);
-                    crate::ta_slice::note_view_species(m, out, sp);
+                    // TypedArraySpeciesCreate (step 19) with « buffer,
+                    // beginByteOffset, newLength ». For the intrinsic
+                    // constructors the receiver stands for the internal
+                    // slots; any other species gets the viewed buffer
+                    // itself (`Cons::NewViewSpecies`). A length-tracking
+                    // view omits the length.
+                    let args = vec![recv, num, num];
+                    let (ctor, sp, made) = species_call(m, t, call, args, ArgList::Projected);
+                    m.cons(
+                        sp,
+                        Cons::NewViewSpecies {
+                            call: made,
+                            view: t,
+                        },
+                    );
+                    crate::ta_slice::note_view_species(m, out, (ctor, sp));
                 }
             }
         }

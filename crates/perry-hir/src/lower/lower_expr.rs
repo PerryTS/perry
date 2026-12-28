@@ -14,7 +14,7 @@
 //! were `pub(super)` — bumped to `pub(crate)` so the mod.rs named
 //! re-exports can propagate them.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 

@@ -1,6 +1,6 @@
 //! #10105: callers can report the native module-loading boundary and recover.
 use super::*;
-use crate::promise::{js_promise_reason, js_promise_state, Promise};
+use crate::promise::{Promise, js_promise_reason, js_promise_state};
 
 fn rejection_message(value: f64) -> String {
     assert_ne!(crate::promise::js_value_is_promise(value), 0);

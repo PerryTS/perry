@@ -7,9 +7,9 @@
 use super::source_prep::{PrepClass, PreparedSources, ReadSource, WalkSources};
 use super::walk_config::WalkConfig;
 use super::{collect_modules, collect_modules_with_sources};
+use crate::OutputFormat;
 use crate::commands::compile::CompilationContext;
 use crate::commands::progress::VerboseProgress;
-use crate::OutputFormat;
 use perry_parser::reads::Evidence;
 use std::collections::HashSet;
 use std::path::Path;
@@ -351,9 +351,11 @@ fn source_prepared_after_the_rewrite_is_reused_only_for_the_same_rewrite_output(
     assert!(sources.take(&path, class).is_none());
     assert_eq!(sources.len(), 1);
     // Another rewrite output: taken and not used.
-    assert!(sources
-        .take_after_rewrite(&path, class, &format!("{raw}\n"))
-        .is_none());
+    assert!(
+        sources
+            .take_after_rewrite(&path, class, &format!("{raw}\n"))
+            .is_none()
+    );
     assert_eq!(sources.len(), 0);
     sources.keep_after_rewrite(&path, class, raw.clone(), &prepared, Evidence::default());
     let (taken, _) = sources
@@ -424,15 +426,17 @@ fn commonjs_worker_entries_survive_preparation_and_reuse() {
             "missing {}",
             target.display()
         );
-        assert!(ctx
-            .worker_url_entries
-            .iter()
-            .any(|(_, path)| path == &target));
+        assert!(
+            ctx.worker_url_entries
+                .iter()
+                .any(|(_, path)| path == &target)
+        );
         let module = &ctx.native_modules[&root.join(importer)];
-        assert!(module
-            .imports
-            .iter()
-            .any(|edge| { edge.resolved_path.as_deref() == target.to_str() && edge.is_dynamic }));
+        assert!(
+            module.imports.iter().any(|edge| {
+                edge.resolved_path.as_deref() == target.to_str() && edge.is_dynamic
+            })
+        );
         assert!(format!("{module:?}").contains("NewDynamic"));
     }
     let (fresh, _, _) = collect_twice(&root, 0, false);

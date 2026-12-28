@@ -2,8 +2,8 @@
 //! those are held in place, so the common node allocates nothing for its
 //! successors; a longer list is a `Vec`. Either way the list reads as one
 //! slice in insertion order.
-use super::id_set::NodeSet;
 use super::NodeId;
+use super::id_set::NodeSet;
 use std::ops::Deref;
 
 const INLINE: usize = 3;
@@ -58,6 +58,12 @@ fn push(v: &mut Vec<NodeId>, b: NodeId) {
 }
 
 impl SuccList {
+    pub(crate) fn release_index(&mut self) {
+        if let Self::Hub(hub) = self {
+            *self = Self::Heap(std::mem::take(&mut hub.list));
+        }
+    }
+
     pub fn linked(&self, b: NodeId) -> bool {
         match self {
             SuccList::Hub(h) => h.set.contains(b),

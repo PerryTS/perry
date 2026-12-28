@@ -1129,8 +1129,20 @@ fn strict_eq_between_any_locals_calls_js_eq_only_for_content_or_forwarding_pairs
     }
     let term = tag.lines().last().unwrap();
     assert!(
-        term.contains("anyeq.slow") && term.contains("anyeq.false"),
-        "the tag test must split helper pairs from inline-false pairs:\n{tag}"
+        term.contains("anyeq.slow") && term.contains("anyeq.bit47"),
+        "the tag test must split helper pairs from the rest:\n{tag}"
+    );
+    // Two growing strings share the inline tag: asked only after that no.
+    assert!(
+        !tag.contains(crate::nanbox::GROWING_STRING_TOP17_I64),
+        "{tag}"
+    );
+    let growing = block_text(&ir, "anyeq.growing").join("\n");
+    assert!(
+        growing.contains(crate::nanbox::GROWING_STRING_TOP17_I64)
+            && growing.contains("anyeq.slow")
+            && growing.contains("anyeq.false"),
+        "{growing}"
     );
     assert_eq!(ir.matches(JS_EQ_CALL).count(), 1, "{ir}");
 }

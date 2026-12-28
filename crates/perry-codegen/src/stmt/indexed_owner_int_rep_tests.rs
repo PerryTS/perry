@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 const PATH: &str = r#"

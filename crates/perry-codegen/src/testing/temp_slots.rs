@@ -729,7 +729,7 @@ pub fn assert_temp_rooting_count(fn_ir: &str, expected: usize, what: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{slot_traffic, SlotEvent};
+    use super::{SlotEvent, slot_traffic};
 
     fn alias_is_load(fn_ir: &str) -> bool {
         slot_traffic(fn_ir).get("%r1").is_some_and(|events| {

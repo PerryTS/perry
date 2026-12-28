@@ -53,7 +53,12 @@ unsafe fn parameter(value: f64, name: &str, encoding: f64) -> Parameter {
 /// The prime and the generator of `(sizeOrKey[, keyEncoding][, generator][,
 /// generatorEncoding])`, or the throw Node makes for them.
 pub(super) unsafe fn dh_parameters(args: [f64; 4]) -> (Vec<u8>, Vec<u8>) {
-    let [size_or_key, mut key_encoding, mut generator, mut generator_encoding] = args;
+    let [
+        size_or_key,
+        mut key_encoding,
+        mut generator,
+        mut generator_encoding,
+    ] = args;
     if number(size_or_key) {
         validate_int32(size_or_key, "sizeOrKey", i32::MIN, i32::MAX);
     } else if js_string_bytes(size_or_key.to_bits()).is_none()

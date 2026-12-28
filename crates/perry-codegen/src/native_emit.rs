@@ -34,7 +34,7 @@
 //! the remaining per-LINE formatting; the `instructions=` counter logged per
 //! module is that migration's ratchet.
 
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow};
 use inkwell::context::Context;
 use inkwell::module::Module;
 
@@ -755,7 +755,11 @@ fn compile_module_units_native_with_workers(
                         "[perry] codegen: {module_prefix}: unit {}/{unit_total}: {} fns, ~{:.1} MiB estimated IR, widest {} (~{:.1} MiB)",
                         i + 1,
                         part.funcs.len(),
-                        part.funcs.iter().map(|f| f.estimated_ir_bytes).sum::<usize>() as f64 / 1_048_576.0,
+                        part.funcs
+                            .iter()
+                            .map(|f| f.estimated_ir_bytes)
+                            .sum::<usize>() as f64
+                            / 1_048_576.0,
                         widest.name,
                         widest.estimated_ir_bytes as f64 / 1_048_576.0
                     );

@@ -2,7 +2,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode, NSToolbarItem, NSWindow};
 use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSString};
 use perry_ffi::copy_string_from_raw as str_from_header;

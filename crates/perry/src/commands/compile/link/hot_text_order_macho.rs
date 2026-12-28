@@ -357,7 +357,9 @@ mod tests {
         let file = order_file(&placement);
         assert_eq!(
             file,
-            format!("# perry default hot-text order (ld64): listed=3 resolved=2 core=1/2 symbols=2\n{rt}\n_js_one\n")
+            format!(
+                "# perry default hot-text order (ld64): listed=3 resolved=2 core=1/2 symbols=2\n{rt}\n_js_one\n"
+            )
         );
         // Every symbol line carries the Mach-O underscore; the stale key
         // wrote nothing.

@@ -9,7 +9,7 @@
 //! Controls: the subject from `new Function(..)()`, and an enumerable key
 //! the program writes onto `Array.prototype`.
 
-use super::box_computed_read::{run, SETUP_ARGV};
+use super::box_computed_read::{SETUP_ARGV, run};
 
 fn body(subject: &str, key: &str) -> String {
     format!(

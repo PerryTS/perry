@@ -80,9 +80,10 @@ fn a_closed_program_is_complete_and_lists_its_obligations() {
         pf.member_ops
     );
     let dump = pf.dump_text();
-    assert!(dump
-        .lines()
-        .any(|l| l.starts_with("# native_dispatch complete obligations=")));
+    assert!(
+        dump.lines()
+            .any(|l| l.starts_with("# native_dispatch complete obligations="))
+    );
     assert!(
         dump.lines()
             .any(|l| l.starts_with("# member_op ") && l.contains("ArrayIndexOf key=indexOf")),
@@ -171,19 +172,6 @@ fn an_unknown_value_keeps_the_fact_open() {
     assert!(why.starts_with("O1:L1:"), "{why}");
 }
 
-#[test]
-fn a_per_unit_run_has_no_fact() {
-    let path = "main.ts".to_string();
-    let module = perry_parser::parse_typescript(CLOSED, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
-    let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
-    let cfg = FactsConfig {
-        unit: true,
-        ..FactsConfig::default()
-    };
-    assert!(crate::compute(&list, &cfg).native_dispatch.is_none());
-}
-
 /// The Static keys are the real JS member names; a sub-object member has the
 /// sub-object as its namespace (the names runtime method names match).
 #[test]
@@ -259,18 +247,45 @@ fn native_dispatch_direct_this_certificate_requires_the_lowered_route() {
 fn native_dispatch_named_negative_controls_keep_the_generic_route() {
     for (key, src) in [
         ("m", "const x = external(); x.m();"),
-        ("get", "const x: any = new Map(); x.get = function() { return 7; }; console.log(x.get('a'));"),
-        ("get", "(Map.prototype as any).get = function() { return 7; }; const x: any = new Map(); console.log(x.get('a'));"),
-        ("call", "const f = 'abc'.charCodeAt; console.log(f.call('abc', 0));"),
-        ("apply", "const f = 'abc'.charCodeAt; console.log(f.apply('abc', [0]));"),
-        ("charCodeAt", "const x: any = process.argv.length > 9 ? 'abc' : { charCodeAt(i: number) { return 7; } }; console.log(x.charCodeAt(0));"),
+        (
+            "get",
+            "const x: any = new Map(); x.get = function() { return 7; }; console.log(x.get('a'));",
+        ),
+        (
+            "get",
+            "(Map.prototype as any).get = function() { return 7; }; const x: any = new Map(); console.log(x.get('a'));",
+        ),
+        (
+            "call",
+            "const f = 'abc'.charCodeAt; console.log(f.call('abc', 0));",
+        ),
+        (
+            "apply",
+            "const f = 'abc'.charCodeAt; console.log(f.apply('abc', [0]));",
+        ),
+        (
+            "charCodeAt",
+            "const x: any = process.argv.length > 9 ? 'abc' : { charCodeAt(i: number) { return 7; } }; console.log(x.charCodeAt(0));",
+        ),
         ("log", "console.log = function(x: any) {}; console.log(7);"),
     ] {
         let (pf, _) = dispatch(src);
-        let calls: Vec<_> = pf.sites.iter().filter(|s| s.is_call && s.key == key).collect();
-        assert!(!calls.is_empty(), "missing {key}: {src}\n{}", pf.dump_text());
+        let calls: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.is_call && s.key == key)
+            .collect();
+        assert!(
+            !calls.is_empty(),
+            "missing {key}: {src}\n{}",
+            pf.dump_text()
+        );
         for s in calls {
-            assert!(s.dispatch_obligation().unwrap().redispatch, "{src}\n{}", pf.dump_text());
+            assert!(
+                s.dispatch_obligation().unwrap().redispatch,
+                "{src}\n{}",
+                pf.dump_text()
+            );
         }
     }
 }
@@ -282,21 +297,31 @@ fn native_dispatch_computed_and_spread_calls_have_no_direct_this_certificate() {
         "class P { m(...a: number[]) { return a.length; } run() { return this.m(...[1, 2]); } } console.log(new P().run());",
     ] {
         let (pf, _) = dispatch(src);
-        assert!(pf.sites.iter().filter(|s| s.is_call).all(|s| s.dispatch_obligation().unwrap().redispatch), "{}", pf.dump_text());
+        assert!(
+            pf.sites
+                .iter()
+                .filter(|s| s.is_call)
+                .all(|s| s.dispatch_obligation().unwrap().redispatch),
+            "{}",
+            pf.dump_text()
+        );
     }
 }
 
 #[test]
 fn native_dispatch_push_has_one_record_and_the_js_key() {
-    let (pf, _) = dispatch("class Bag { items: number[] = []; add() { return this.items.push(7); } } const b = new Bag(); console.log(b.add());");
+    let (pf, _) = dispatch(
+        "class Bag { items: number[] = []; add() { return this.items.push(7); } } const b = new Bag(); console.log(b.add());",
+    );
     let pushes: Vec<_> = pf.member_ops.iter().filter(|o| o.key == "push").collect();
     assert_eq!(pushes.len(), 1, "{}", pf.dump_text());
     assert_eq!(pushes[0].op, "NativeMethodCall");
     assert!(!pushes[0].redispatch, "{}", pf.dump_text());
-    assert!(!pf
-        .member_ops
-        .iter()
-        .any(|o| o.key == "push_single" || o.key == "push_field_single"));
+    assert!(
+        !pf.member_ops
+            .iter()
+            .any(|o| o.key == "push_single" || o.key == "push_field_single")
+    );
 }
 
 #[test]
@@ -306,7 +331,9 @@ fn native_dispatch_push_receiver_and_override_controls_remain_open() {
         "(b.items as any).push = function(x: number) { return 9; };",
         "Object.setPrototypeOf(b.items, { push(x: number) { return 9; } });",
     ] {
-        let (pf, _) = dispatch(&format!("class Bag {{ items: number[] = []; add() {{ return this.items.push(7); }} }} const b = new Bag(); {update} console.log(b.add());"));
+        let (pf, _) = dispatch(&format!(
+            "class Bag {{ items: number[] = []; add() {{ return this.items.push(7); }} }} const b = new Bag(); {update} console.log(b.add());"
+        ));
         let pushes: Vec<_> = pf.member_ops.iter().filter(|o| o.key == "push").collect();
         assert_eq!(pushes.len(), 1, "{update}\n{}", pf.dump_text());
         assert!(pushes[0].redispatch, "{update}\n{}", pf.dump_text());
@@ -315,7 +342,9 @@ fn native_dispatch_push_receiver_and_override_controls_remain_open() {
 
 #[test]
 fn native_dispatch_fill_push_uses_the_fill_certificate() {
-    let (pf, _) = dispatch("class T { private tab: number[] = []; constructor() { for (let i = 0; i < 16; i++) this.tab.push(i | 0); } get(k: number) { return this.tab[k & 15] | 0; } } console.log(new T().get(7));");
+    let (pf, _) = dispatch(
+        "class T { private tab: number[] = []; constructor() { for (let i = 0; i < 16; i++) this.tab.push(i | 0); } get(k: number) { return this.tab[k & 15] | 0; } } console.log(new T().get(7));",
+    );
     let bindings = pf.bindings_for("main.ts").unwrap();
     assert!(
         !bindings.rest_pushes.is_empty(),
@@ -362,9 +391,11 @@ fn native_dispatch_refused_twin_clears_every_certificate() {
     ] {
         crate::derive::dispatch::agree(&mut twins);
         assert!(twins.iter().all(|s| s.method_call_certificate().is_none()));
-        assert!(twins
-            .iter()
-            .all(|s| s.dispatch_obligation().unwrap().redispatch));
+        assert!(
+            twins
+                .iter()
+                .all(|s| s.dispatch_obligation().unwrap().redispatch)
+        );
     }
 }
 

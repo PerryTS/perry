@@ -47,13 +47,13 @@
 //! `perry_codegen::temp_root_coverage` (#6988), in `src/`, so it runs in
 //! the per-PR `cargo-test` gate rather than the nightly-only integration tier.
 
-use perry_codegen::testing::temp_slots::{
-    assert_no_temp_rooting, assert_rooted_across, assert_temp_rooting_count, call_operands,
-    derives_from_slot_load, first_call_result, slot_holding, slot_traffic, temp_root_slots,
-    SlotEvent,
-};
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::testing::temp_slots::{
+    SlotEvent, assert_no_temp_rooting, assert_rooted_across, assert_temp_rooting_count,
+    call_operands, derives_from_slot_load, first_call_result, slot_holding, slot_traffic,
+    temp_root_slots,
+};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Class, Expr, Module, ModuleInitKind, Stmt};
 
 fn entry_opts() -> CompileOptions {
@@ -1647,140 +1647,99 @@ fn line_may_collect(line: &str) -> bool {
         && !t.contains("@llvm.")
 }
 
-/// #7200, for every per-source link (`entry`) of an `Object.assign`: the
-/// accumulator operand is re-read from its root below the previous link and
-/// the previous source's lowering (never carried in a register), and the
-/// root is republished after each link with the helper's result (the
-/// helper returns the target's POST-collection address).
-fn assert_assign_links_reread_and_republished(f: &str, entry: &str, links: usize) {
+/// Every source is evaluated before the first copy. The first call roots its
+/// result for the remaining copies, each of which can run a getter or setter.
+fn assert_assign_chain(f: &str, entry: &str, source: &Expr, fresh: bool) {
+    let alloc = match source {
+        Expr::Object(_) => "js_object_alloc_plain",
+        Expr::MapNew => "js_map_alloc",
+        _ => unreachable!(),
+    };
+    let first = if fresh {
+        "js_object_assign_fresh"
+    } else {
+        entry
+    };
+    let before = f.split_once(&format!("@{first}(")).expect("first copy").0;
+    assert_eq!(calls_to(before, alloc).len(), 3, "{f}");
+    let first_source = first_call_result(f, alloc).unwrap();
+    assert_rooted_across(f, &first_source, first, "first source across later sources");
+
     let calls = calls_to(f, entry);
-    assert_eq!(
-        calls.len(),
-        links,
-        "expected one {entry} per rooted link in:\n{f}"
-    );
-    for call in &calls {
-        // `call double @<entry>(double %acc, double %src)`.
-        let acc = call
-            .split_once(&format!("@{entry}("))
-            .expect("argument list")
-            .1
-            .split(", ")
-            .next()
-            .and_then(|a| a.trim().strip_prefix("double "))
-            .unwrap_or_else(|| panic!("no accumulator operand in `{call}`"))
-            .to_string();
-        assert!(
-            derives_from_slot_load(f, &acc, 4),
-            "the Object.assign accumulator passed to `{call}` must be re-read \
-             from its root below the previous source's lowering, not carried \
-             in a register (#7200). Slot traffic: {:#?}\n{f}",
-            slot_traffic(f)
+    assert_eq!(calls.len(), if fresh { 2 } else { 3 }, "{f}");
+    let result = first_call_result(f, first).unwrap();
+    let accumulator = slot_holding(f, &result).expect("root for first copy result");
+    for call in calls {
+        let (result, _) = call.split_once(" = ").expect("copy result");
+        let operands = call_operands(call, entry).unwrap();
+        assert_eq!(operands.len(), 2, "{call}");
+        for operand in operands {
+            assert!(
+                derives_from_slot_load(f, &operand, 4),
+                "{operand} in {call} must be reloaded after source evaluation or an earlier copy:\n{f}"
+            );
+        }
+        assert_eq!(
+            slot_holding(f, result).as_ref(),
+            Some(&accumulator),
+            "each copy returns the relocated target and must update the accumulator:\n{f}"
         );
     }
-    // Each link's result goes back into the accumulator's root: one store
-    // for the initial accumulator plus one per link, in one slot.
-    let republished = temp_root_slots(f).into_iter().any(|slot| {
-        slot_traffic(f)[&slot]
-            .iter()
-            .filter(|e| matches!(e, SlotEvent::Store { .. }))
-            .count()
-            > links
-    });
+    assert_no_argument_is_evaluated_between_the_links(f);
+}
+
+/// ECMA-262 20.1.2.1: every argument is evaluated before the first copy, so
+/// between the first and the last link only links may collect.
+fn assert_no_argument_is_evaluated_between_the_links(f: &str) {
+    let lines: Vec<&str> = f.lines().collect();
+    let is_link = |l: &str| l.contains("@js_object_assign_");
+    let first = lines.iter().position(|l| is_link(l)).expect("a link");
+    let last = lines.iter().rposition(|l| is_link(l)).expect("a link");
     assert!(
-        republished,
-        "each {entry} result must be written back into the \
-         accumulator's root (the initial accumulator and {links} link results) — \
-         the helper returns the moved target (#7200). Slot traffic: {:#?}\n{f}",
-        slot_traffic(f)
+        lines[first..=last]
+            .iter()
+            .all(|l| is_link(l) || !line_may_collect(l)),
+        "{f}"
     );
 }
 
-/// #7200: `Object.assign(t, …sources)` threads its accumulator through a bare
-/// SSA register across every source's lowering AND across every
-/// `js_object_assign_one` call.
-///
-/// The helper reads every own key of the source, so an accessor there runs
-/// arbitrary user code *inside* the helper — the route #7198 accepted, having
-/// declined "a helper's own allocation initiates a moving collection" on
-/// evidence. `Expr::Object` roots its accumulator (#6951), and this arm must too.
-///
-/// The target here is a non-empty literal, so it takes the general lowering
-/// (`js_object_assign_validate_target`, then one link per source). An EMPTY
-/// literal target takes the fresh-target lowering of #14499, guarded by
-/// `the_fresh_object_assign_target_is_born_after_its_first_source_and_rooted_across_the_rest`.
-///
-/// Negative control: drop the `with_rooted_accumulator` wrapper in the
-/// `Expr::ObjectAssign` arm and the accumulator operand stops being a slot
-/// load.
 #[test]
 fn the_object_assign_accumulator_is_rooted_across_each_source() {
     for (entry, source) in object_assign_entries() {
-        // Two sources so the accumulator is provably live across a second
-        // lowering as well as across the first helper call.
         let target = Expr::Object(vec![("k".to_string(), Expr::Number(1.0))]);
-        let ir = object_assign_ir(target, &source, 2);
+        let ir = object_assign_ir(target, &source, 3);
         let f = init_ir(&ir);
-        assert_eq!(
-            calls_to(f, "js_object_assign_fresh").len(),
-            0,
-            "a non-empty target literal is no fresh target:\n{f}"
-        );
-        let target = first_call_result(f, "js_object_assign_validate_target")
-            .unwrap_or_else(|| panic!("the general lowering validates its target:\n{f}"));
-        // The validated target is parked before the first source is lowered and
-        // re-read for the first link.
-        assert_rooted_across(
-            f,
-            &target,
-            entry,
-            "Object.assign's validated target across the first source",
-        );
-        assert_assign_links_reread_and_republished(f, entry, 2);
+        assert!(calls_to(f, "js_object_assign_fresh").is_empty(), "{f}");
+        let target = first_call_result(f, "js_object_alloc_with_shape").expect("literal target");
+        assert_rooted_across(f, &target, entry, "target across source evaluation");
+        assert_assign_chain(f, entry, &source, false);
     }
 }
 
-/// #14499: `Object.assign({}, s1, s2, s3)` creates its empty target after
-/// `s1` is evaluated (`js_object_assign_fresh(s1)`, born with room for
-/// `s1`'s keys). The rooting contract of #7200 for this lowering:
-///
-/// - nothing is live across `s1`'s lowering (the target does not exist yet),
-///   and `s1`'s value reaches `js_object_assign_fresh` with no call that can
-///   collect in between; the callee roots it (a runtime handle) before it
-///   allocates the target, and roots the target in `js_object_assign_one`
-///   before anything that can run code or allocate;
-/// - the fresh call's result is the accumulator: parked in a root before
-///   `s2` is lowered, re-read for every later link, and republished after
-///   each link, exactly as the general lowering's accumulator.
-///
-/// Negative controls: lower the target before `s1` and the first source is no longer the
-/// fresh call's operand; drop the
-/// `with_rooted_accumulator` wrapper and the links' accumulator stops being
-/// a slot load.
 #[test]
-fn the_fresh_object_assign_target_is_born_after_its_first_source_and_rooted_across_the_rest() {
+fn a_sourceless_object_assign_still_validates_the_target() {
+    let ir = object_assign_ir(Expr::Null, &Expr::MapNew, 0);
+    assert_eq!(
+        calls_to(init_ir(&ir), "js_object_assign_validate_target").len(),
+        1
+    );
+}
+
+#[test]
+fn the_fresh_object_assign_target_is_born_after_all_sources_and_rooted_across_copies() {
     for (entry, source) in object_assign_entries() {
         let ir = object_assign_ir(Expr::Object(Vec::new()), &source, 3);
         let f = init_ir(&ir);
-        let fresh = calls_to(f, "js_object_assign_fresh");
-        assert_eq!(
-            fresh.len(),
-            1,
-            "an empty target literal is born by the fresh link:\n{f}"
-        );
+        assert_eq!(calls_to(f, "js_object_assign_fresh").len(), 1, "{f}");
         assert!(
             calls_to(f, "js_object_assign_validate_target").is_empty(),
-            "the fresh target is not lowered as an expression of its own:\n{f}"
+            "{f}"
         );
-        assert_first_source_reaches_the_fresh_link_without_a_safepoint(f);
-        let acc = first_call_result(f, "js_object_assign_fresh").expect("the fresh link's result");
-        assert_rooted_across(
-            f,
-            &acc,
-            entry,
-            "the fresh Object.assign target across the second source",
-        );
-        assert_assign_links_reread_and_republished(f, entry, 2);
+        let first = call_operands(f, "js_object_assign_fresh").expect("its operand");
+        assert!(derives_from_slot_load(f, &first[0], 4), "{f}");
+        let acc = first_call_result(f, "js_object_assign_fresh").unwrap();
+        assert_rooted_across(f, &acc, entry, "fresh target across the second copy");
+        assert_assign_chain(f, entry, &source, true);
     }
 }
 

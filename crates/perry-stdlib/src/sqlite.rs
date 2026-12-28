@@ -11,8 +11,8 @@
 use crate::common::Handle;
 use rusqlite::Connection;
 use std::collections::HashSet;
-use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 mod backup;
 mod better;

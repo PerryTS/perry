@@ -10,8 +10,8 @@
 //! Scheduling decides only when a module compiles. Each job's result lands in
 //! its module's slot, and the caller reads them in module order.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use perry_codegen::workers::CodegenBudget;
 
@@ -38,13 +38,15 @@ pub(super) fn run_module_jobs<T: Send>(
     let next = AtomicUsize::new(0);
     pool.scope(|scope| {
         for _ in 0..threads.clamp(1, order.len().max(1)) {
-            scope.spawn(|_| loop {
-                let Some(&module) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                    break;
-                };
-                let _grant = budget.acquire(estimates[module]);
-                let result = job(module);
-                *slots[module].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+            scope.spawn(|_| {
+                loop {
+                    let Some(&module) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                        break;
+                    };
+                    let _grant = budget.acquire(estimates[module]);
+                    let result = job(module);
+                    *slots[module].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                }
             });
         }
     });

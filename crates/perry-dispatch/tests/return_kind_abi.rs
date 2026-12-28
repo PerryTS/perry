@@ -8,7 +8,7 @@
 //! said `F64`, and callers saw `4.25e-314` / `0` while capture was running.
 //! Integer-returning symbols must use `I64AsF64` (or `I64AsBool`).
 
-use perry_dispatch::{MethodRow, ReturnKind, PERRY_SYSTEM_TABLE};
+use perry_dispatch::{MethodRow, PERRY_SYSTEM_TABLE, ReturnKind};
 use std::path::{Path, PathBuf};
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

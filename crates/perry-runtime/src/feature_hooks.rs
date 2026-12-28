@@ -205,7 +205,9 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_iterator_helpers();
     js_runtime_install_string_dispatch();
     js_runtime_install_collection_dispatch();
+    js_runtime_install_object_statics();
     js_runtime_install_native_globals();
+    js_runtime_install_object_values();
     #[cfg(feature = "dyn-eval")]
     js_runtime_install_dyn_eval();
     #[cfg(feature = "bun-cli-utils")]
@@ -704,8 +706,18 @@ pub extern "C" fn js_runtime_install_collection_dispatch() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_object_statics() {
+    crate::object::global_this::member_slots::install_object();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_native_globals() {
     crate::object::native_module::global_hooks::install();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_object_values() {
+    crate::object_value_doors::install();
 }
 
 #[cfg(test)]

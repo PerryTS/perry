@@ -7,7 +7,7 @@ use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, lower_expr};
 use crate::types::Type;
 
 /// Build the registration expression for one computed-key class member

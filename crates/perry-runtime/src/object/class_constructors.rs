@@ -10,8 +10,8 @@ use crate::object::class_image::{ConstructorFlagTable, ConstructorTable, ImageTa
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use super::class_registry::call_vtable_method;
 use super::ObjectHeader;
+use super::class_registry::call_vtable_method;
 
 mod entry;
 use entry::{call_class_object_captured_entry, call_class_object_constructor_entry};

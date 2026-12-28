@@ -19,6 +19,7 @@ fn a_last_use_typed_array_is_live_across_the_specialized_call() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,

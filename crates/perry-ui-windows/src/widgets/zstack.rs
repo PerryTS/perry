@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{register_widget_with_layout, WidgetKind};
+use super::{WidgetKind, register_widget_with_layout};
 
 static ZSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 

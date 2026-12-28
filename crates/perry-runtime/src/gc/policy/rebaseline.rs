@@ -276,7 +276,13 @@ fn gc_rebaseline_arena_trigger_after_collection(
         if matches!(arm, ArenaRebaselineArm::ArenaBytes) && crate::gc::diagnostic_hooks::enabled() {
             eprintln!(
                 "[gc-step] pre_in_use={} post_in_use={} sweep_freed={} block_reclaim={} pct={}% step={}→{}",
-                pre_in_use, post_in_use, sweep_freed_bytes, block_reclaim, pct_freed, old_step, step
+                pre_in_use,
+                post_in_use,
+                sweep_freed_bytes,
+                block_reclaim,
+                pct_freed,
+                old_step,
+                step
             );
         }
     }

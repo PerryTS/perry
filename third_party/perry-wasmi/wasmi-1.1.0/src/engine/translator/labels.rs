@@ -1,4 +1,4 @@
-use crate::{engine::translator::utils::Instr, ir::BranchOffset, Error};
+use crate::{Error, engine::translator::utils::Instr, ir::BranchOffset};
 use alloc::vec::Vec;
 use core::{
     fmt::{self, Display},

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    WasiCtx, WasiCtxView, WasiView,
     io::sync::wasi::io::{
         poll::HostPollable,
         streams::{HostInputStream, HostOutputStream},
@@ -9,7 +10,6 @@ use crate::{
         sync::sockets::tcp::{HostTcpSocket, ShutdownType},
     },
     sockets::WasiSocketsCtxView,
-    WasiCtx, WasiCtxView, WasiView,
 };
 use std::{
     io::{Read, Write},
@@ -96,11 +96,12 @@ fn tcp_wit_capabilities_network_identity_and_start_finish_states() {
             instance_network::Host::instance_network(&mut view(&mut other, &mut table)).unwrap();
         let address = "127.0.0.1:0".parse::<SocketAddr>().unwrap().into();
         let mut v = view(&mut ctx, &mut table);
-        assert!(v
-            .start_bind(borrow(&socket), Resource::new_borrow(u32::MAX), address)
-            .unwrap_err()
-            .downcast()
-            .is_err());
+        assert!(
+            v.start_bind(borrow(&socket), Resource::new_borrow(u32::MAX), address)
+                .unwrap_err()
+                .downcast()
+                .is_err()
+        );
         assert_eq!(
             code(v.start_bind(borrow(&socket), borrow(&foreign), address)),
             ErrorCode::InvalidArgument
@@ -263,11 +264,13 @@ fn tcp_wit_accept_pollables_options_and_stream_drop_lifetimes() {
                 .unwrap(),
             9_000_000_000
         );
-        assert!(HostTcpSocket::drop(
-            &mut view(&mut ctx, &mut table),
-            Resource::new_own(listener.rep())
-        )
-        .is_err());
+        assert!(
+            HostTcpSocket::drop(
+                &mut view(&mut ctx, &mut table),
+                Resource::new_own(listener.rep())
+            )
+            .is_err()
+        );
         HostPollable::drop(&mut table, poll).unwrap();
         HostTcpSocket::drop(&mut view(&mut ctx, &mut table), listener).unwrap();
         HostOutputStream::check_write(&mut table, borrow(&output)).unwrap();
@@ -401,10 +404,12 @@ fn tcp_wit_driver_loss_is_repeatable_poll_trap() {
             .unwrap();
         drop(ctx);
         for _ in 0..2 {
-            assert!(HostPollable::block(&mut table, borrow(&poll))
-                .unwrap_err()
-                .to_string()
-                .contains("TCP native driver failed"));
+            assert!(
+                HostPollable::block(&mut table, borrow(&poll))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("TCP native driver failed")
+            );
         }
         HostPollable::drop(&mut table, poll).unwrap();
         table.delete(socket).unwrap();

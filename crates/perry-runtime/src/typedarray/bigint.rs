@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use super::{store_at, typed_array_alloc, TypedArrayHeader, KIND_BIGINT64, KIND_BIGUINT64};
+use super::{KIND_BIGINT64, KIND_BIGUINT64, TypedArrayHeader, store_at, typed_array_alloc};
 
 #[inline]
 pub(super) fn validate_copy_kinds(dst_kind: u8, src_kind: u8) {

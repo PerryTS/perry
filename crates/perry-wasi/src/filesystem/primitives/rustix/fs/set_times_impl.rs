@@ -2,7 +2,7 @@
 //! This module consists of helper types and functions for dealing
 //! with setting the file times.
 
-use crate::filesystem::primitives::{open, OpenOptions};
+use crate::filesystem::primitives::{OpenOptions, open};
 use rustix::io::Errno;
 use std::path::Path;
 use std::time::SystemTime;

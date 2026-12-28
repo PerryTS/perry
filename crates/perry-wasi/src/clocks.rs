@@ -5,7 +5,7 @@ mod p3;
 mod system;
 pub(crate) use datetime::{Datetime, DatetimeError};
 
-use crate::io::poll::{subscribe, DynPollable, Pollable};
+use crate::io::poll::{DynPollable, Pollable, subscribe};
 use crate::p2::bindings::clocks::{monotonic_clock, wall_clock};
 use perry_component_io::{Request, Submitter};
 use std::time::{Duration, Instant, SystemTime};

@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::loop_head_cells::{each_part_mut, Part};
+use super::loop_head_cells::{Part, each_part_mut};
 use crate::ir::*;
 use crate::types::{FuncId, LocalId};
 use crate::walker::{module_for_each_code_root_mut, walk_expr_children_mut};

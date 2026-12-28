@@ -39,6 +39,7 @@
 //! must fail under it.
 
 use super::super::ir_line::{Body, Line, Name, Op, Ty};
+use perry_hir::fact_flags;
 use std::collections::HashMap;
 
 /// LLVM intrinsics that never lower to a call into the runtime. Anything with
@@ -85,15 +86,6 @@ const PURE_INTRINSIC_PREFIXES: &[&str] = &[
     "llvm.lifetime.",
     "llvm.prefetch",
 ];
-
-/// `PERRY_UNBOXED_CLASS_FIELDS` value -> whether the pass runs.
-fn switch_allows(value: Option<&str>) -> bool {
-    !matches!(value, Some("0") | Some("off") | Some("false"))
-}
-
-pub(super) fn enabled() -> bool {
-    switch_allows(std::env::var("PERRY_UNBOXED_CLASS_FIELDS").ok().as_deref())
-}
 
 /// `(X.rs4o, R)` when `line` and `next` are the parent lowering's reload,
 /// `X.rs4p = load ptr addrspace(1), ptr R` and its launder.
@@ -229,21 +221,22 @@ fn walk(
 /// Rewrite one lowered function body. Leaves it unchanged when the pass is
 /// off or finds nothing to reuse.
 pub(in crate::function) fn reuse_root_reloads(body: &mut Body) {
-    if !enabled() {
-        return;
-    }
-    let sabotage = std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref() == Ok("sabotage");
-    reuse_with(body, sabotage)
+    let setting = std::env::var(fact_flags::UNBOXED_CLASS_FIELDS);
+    reuse_with(body, setting.as_deref().ok());
 }
 
 #[cfg(test)]
 fn reuse(ir: &str) -> String {
     let mut body = Body::parse(ir.to_string());
-    reuse_with(&mut body, false);
+    reuse_with(&mut body, None);
     body.into_text()
 }
 
-fn reuse_with(body: &mut Body, sabotage: bool) {
+fn reuse_with(body: &mut Body, setting: Option<&str>) {
+    if !fact_flags::enabled_value(setting) {
+        return;
+    }
+    let sabotage = setting == Some("sabotage");
     let lines = body.lines();
     if !lines
         .iter()

@@ -6,7 +6,7 @@
 //! `ucs2.encode` array helpers (sub-namespace + array marshalling) are a
 //! separate follow-up.
 
-use crate::string::{string_data, StringHeader};
+use crate::string::{StringHeader, string_data};
 use crate::url::{create_string_f64, get_string_content};
 use crate::value::JSValue;
 use std::slice;

@@ -15,10 +15,10 @@ use std::hash::Hasher;
 use std::io::Write;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// The most one target's store keeps on disk after a build ([`UnitStore::trim`]),
 /// unless `PERRY_UNIT_CACHE_MAX_MB` says otherwise.

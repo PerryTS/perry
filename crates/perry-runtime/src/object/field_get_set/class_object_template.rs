@@ -44,6 +44,9 @@ enum Fill {
     /// closure-convention entry (its `JsFunctionInfo`), at home in the class
     /// object.
     Method(usize),
+    /// The pair of this ClassBody static accessor, its halves at home in the
+    /// class object. Its raw entries are the class's registration.
+    Accessor,
     /// The evaluation's pinned parent (`__perry_parent_class`).
     Parent,
 }
@@ -104,6 +107,7 @@ const TAG_NAME: u64 = 2;
 const TAG_METHOD: u64 = 3;
 const TAG_PARENT: u64 = 4;
 const TAG_CONSTRUCTOR: u64 = 5;
+const TAG_ACCESSOR: u64 = 6;
 
 #[thread_local]
 static THREAD_TOKEN: std::cell::Cell<u64> = std::cell::Cell::new(0);
@@ -180,6 +184,7 @@ impl TemplateCell {
             TAG_NAME => Fill::Name,
             TAG_METHOD => Fill::Method(value as usize),
             TAG_PARENT => Fill::Parent,
+            TAG_ACCESSOR => Fill::Accessor,
             _ => Fill::Bits(value),
         }
     }
@@ -632,6 +637,13 @@ unsafe fn class_object_in_template_shape(
     crate::object::field_get_set::note_private_template_evaluated(class_id);
     crate::object::class_registry::class_object_value_root_store(class_id, obj);
     let class = scope.root_raw_mut_ptr(obj);
+    let key_name = |slot: usize| {
+        class.with_const_ptr::<ObjectHeader, _>(|class| {
+            let stored = crate::object::object_keys(class).get(slot as u32);
+            let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            crate::string::js_string_key_bytes(stored, &mut short).map(|bytes| bytes.to_vec())
+        })
+    };
     for slot in 0..fills {
         let bits = match cell.class_fill(slot) {
             // Written with the allocation above.
@@ -644,15 +656,7 @@ unsafe fn class_object_in_template_shape(
                     crate::value::TAG_UNDEFINED
                 } else {
                     let f = scope.root_raw_mut_ptr(f);
-                    let name = class.with_const_ptr::<ObjectHeader, _>(|class| {
-                        let stored = crate::object::object_keys(class as *const ObjectHeader)
-                            .get(slot as u32);
-                        let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-                        unsafe {
-                            crate::string::js_string_key_bytes(stored, &mut short)
-                                .map(|bytes| bytes.to_vec())
-                        }
-                    });
+                    let name = key_name(slot);
                     // Home first: the name gives the closure its own-property
                     // bag, ending the fresh pointer-free birth the home install
                     // requires.
@@ -671,6 +675,25 @@ unsafe fn class_object_in_template_shape(
                         crate::value::js_nanbox_pointer(f as i64).to_bits()
                     })
                 }
+            }
+            Fill::Accessor => {
+                use super::super::class_registry as registry;
+                let name = key_name(slot).unwrap_or_default();
+                let home = class.with_const_ptr::<ObjectHeader, _>(|class| {
+                    crate::value::js_nanbox_pointer(class as i64)
+                });
+                // The declaration is the class's for good: a recorded one is
+                // still registered.
+                let pair = registry::evaluation_static_accessor(
+                    home,
+                    &name,
+                    registry::class_registered_static_accessor_ptrs_bytes(class_id, &name)
+                        .unwrap_or_default(),
+                    registry::class_own_setter_length_bytes(class_id, &name, true),
+                    crate::object::accessor_pair::Accessor::default(),
+                );
+                let pair = crate::object::accessor_pair::pair_new(pair);
+                crate::value::js_nanbox_pointer(pair as i64).to_bits()
             }
             Fill::Parent => {
                 // `js_class_evaluation_object`'s ordering rule: arm before
@@ -746,19 +769,19 @@ unsafe fn record_class_object_template(
             saw_parent = true;
             Fill::Parent
         } else if let Some(name) = statics.iter().find(|name| is(name)) {
-            // A static method's own function object (a static accessor of
-            // this name leaves an accessor, which no template records).
-            let Some(code) =
-                super::super::class_registry::parent_static::class_own_static_method_code_bytes(
-                    class_id, name,
-                )
-            else {
-                return;
-            };
-            if !static_method_value_runs(bits, code, obj) {
-                return;
+            // A static method's own function object, or an accessor's pair.
+            match super::super::class_registry::parent_static::class_own_static_method_code_bytes(
+                class_id, name,
+            ) {
+                Some(code) if static_method_value_runs(bits, code, obj) => Fill::Method(code),
+                None if crate::object::key_attrs::object_key_entry(obj, name)
+                    & crate::object::key_attrs::ENTRY_ACCESSOR
+                    != 0 =>
+                {
+                    Fill::Accessor
+                }
+                _ => return,
             }
-            Fill::Method(code)
         } else if (is(b"length") || is(b"name")) && bits == crate::value::TAG_UNDEFINED {
             // The placeholder a static field of this name stores over.
             if static_field_mask == 0 {
@@ -787,6 +810,7 @@ unsafe fn record_class_object_template(
             Fill::Bits(bits) => (TAG_BITS, bits),
             Fill::Name => (TAG_NAME, 0),
             Fill::Method(code) => (TAG_METHOD, code as u64),
+            Fill::Accessor => (TAG_ACCESSOR, 0),
             Fill::Parent => (TAG_PARENT, 0),
         };
         cell.set(W_FILLS + 2 * i, tag);

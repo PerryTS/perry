@@ -1,5 +1,5 @@
 use super::*;
-use objc2::rc::{autoreleasepool, Weak};
+use objc2::rc::{Weak, autoreleasepool};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::MainThreadMarker;
 use perry_runtime as _;

@@ -16,8 +16,8 @@ use crate::buffer::BufferBrand;
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub const CLASS_ID_TLS_SECURE_CONTEXT: u32 = 0xFFFF_00B5;
 
@@ -418,7 +418,7 @@ fn cached_heap_array(cache: &'static TlsCacheKey, build: impl FnOnce() -> f64) -
     arr
 }
 
-type TlsCacheKey = std::thread::LocalKey<AtomicU64>;
+type TlsCacheKey = crate::tls_hot::LocalKey<AtomicU64>;
 
 fn cached_owned_cert_array(cache: &'static TlsCacheKey, certs: &[String]) -> f64 {
     cached_heap_array(cache, || owned_string_array(certs))

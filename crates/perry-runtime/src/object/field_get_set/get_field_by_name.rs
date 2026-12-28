@@ -369,7 +369,7 @@ pub(crate) fn class_value_get_field(
             // reified Promise static (so `X.resolve.bind(X)` works). Only
             // fires when no user static shadowed it above.
             if super::super::promise_parent_in_chain(class_id)
-                && super::super::promise_static_function_spec(name).is_some()
+                && super::super::is_promise_static_function(name)
             {
                 let v = super::super::js_promise_static_function_value(name_ptr, name_len);
                 if v.to_bits() != crate::value::TAG_UNDEFINED {
@@ -552,7 +552,7 @@ pub(crate) fn get_field_by_name_after_site_miss(
     // reading its ordinary backing would skip the live outer and its policy:
     // the settled read declines a NativeHost shape, and the host's Get answers
     // at the head of `get_field_by_name_past_data_probe`.
-    use super::super::native_get::{try_settled_get_by_name, NamedRead};
+    use super::super::native_get::{NamedRead, try_settled_get_by_name};
     match unsafe { try_settled_get_by_name(obj, key) } {
         Some(NamedRead::Value(value)) => return value,
         Some(NamedRead::InstanceAccessor { holder, position }) => unsafe {
@@ -1326,33 +1326,17 @@ fn get_field_by_name_past_data_probe(
                 // A static accessor the class body declares is this class's
                 // own property, so it answers before the pinned parent too
                 // (#15178: `static get min()` on a function-local
-                // `class Second extends ns.Field` ran Field's getter). The
-                // per-evaluation object carries no key for it; the class's
-                // registration is the own property.
+                // `class Second extends ns.Field` ran Field's getter).
                 let class_id = (*obj).class_id;
-                if class_id != 0
-                    && !want.starts_with(b"#")
-                    && !crate::object::class_registry::class_static_key_deleted_bytes(
-                        class_id, want,
-                    )
-                {
-                    if let Some((get, _)) =
-                        crate::object::class_registry::class_registered_static_accessor_ptrs_bytes(
-                            class_id, want,
+                if class_id != 0 && !want.starts_with(b"#") {
+                    let receiver =
+                        f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
+                    if let Some(v) =
+                        crate::object::class_registry::class_dynamic_static_accessor_getter_value_bytes(
+                            class_id, want, receiver,
                         )
                     {
-                        if get == 0 {
-                            return JSValue::undefined();
-                        }
-                        let receiver =
-                            f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-                        if let Some(v) =
-                            crate::object::class_registry::class_static_accessor_getter_value_bytes(
-                                class_id, want, receiver,
-                            )
-                        {
-                            return JSValue::from_bits(v.to_bits());
-                        }
+                        return JSValue::from_bits(v.to_bits());
                     }
                 }
                 if want != b"name" && want != b"prototype" {
@@ -1489,7 +1473,7 @@ fn get_field_by_name_past_data_probe(
                     // statics as ClassRef receivers (`P.all`, `P.resolve`, ...).
                     if let Some(name) = name.filter(|name| !name.is_empty()) {
                         if super::super::promise_parent_in_chain(class_id)
-                            && super::super::promise_static_function_spec(name).is_some()
+                            && super::super::is_promise_static_function(name)
                         {
                             let value =
                                 super::super::js_promise_static_function_value(name_ptr, name_len);

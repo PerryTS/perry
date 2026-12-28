@@ -7,21 +7,21 @@ mod tests;
 mod wire;
 
 use super::{
-    body::{BodyReceiver, IncomingBody},
     Error, FieldMap,
+    body::{BodyReceiver, IncomingBody},
 };
 use futures_channel::oneshot;
-use futures_util::future::{select, Either};
+use futures_util::future::{Either, select};
 use perry_component_io::{Request, Submitter};
 use std::{
     future::Future,
     net::{IpAddr, SocketAddr},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use turnloop::{backend::Platform, ExecutorHandle, Instant};
+use turnloop::{ExecutorHandle, Instant, backend::Platform};
 use turnloop_tls::{
-    asynchronous::{TlsStream, Transport},
     ClientConfig, ClientOptions,
+    asynchronous::{TlsStream, Transport},
 };
 
 /// Exact address grants are checked *after* resolution, immediately before each
@@ -130,11 +130,7 @@ impl Endpoint {
         }
         let port_suffix = &authority.as_str()[authority.host().len()..];
         let port = if port_suffix.is_empty() {
-            if tls {
-                443
-            } else {
-                80
-            }
+            if tls { 443 } else { 80 }
         } else {
             port_suffix
                 .strip_prefix(':')

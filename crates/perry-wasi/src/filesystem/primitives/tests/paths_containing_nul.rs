@@ -12,8 +12,8 @@
 
 use super::sys_common::io::tmpdir;
 use crate::filesystem::primitives::{
-    create_dir, hard_link, open, open_ambient_dir, read_link, remove_dir, remove_file, rename,
-    stat, DirOptions, FollowSymlinks, OpenOptions,
+    DirOptions, FollowSymlinks, OpenOptions, create_dir, hard_link, open, open_ambient_dir,
+    read_link, remove_dir, remove_file, rename, stat,
 };
 use std::io;
 use std::path::Path;

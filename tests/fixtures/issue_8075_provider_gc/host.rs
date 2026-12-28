@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

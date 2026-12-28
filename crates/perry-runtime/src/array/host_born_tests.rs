@@ -8,7 +8,7 @@
 //! Every test runs in its own child process on a fresh thread with the test
 //! host heap: publication, the prototype-index facts and the realm cells are
 //! per thread or per process and must start unset.
-use super::iterator_method::{array_iterator_method, IteratorMethod};
+use super::iterator_method::{IteratorMethod, array_iterator_method};
 use super::*;
 use crate::object::builtin_proto::{BuiltinProto, FAMILIES};
 use crate::object::global_this::host_core_intrinsics as hci;

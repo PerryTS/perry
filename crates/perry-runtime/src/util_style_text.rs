@@ -5,8 +5,8 @@
 //! `{ validateStream: false }` forces ANSI output, which is the stable way
 //! tests and libraries request coloring independent of stdout TTY state.
 
-use crate::array::{js_array_get_f64, js_array_length, ArrayHeader};
-use crate::object::{js_object_get_field_by_name_f64, ObjectHeader};
+use crate::array::{ArrayHeader, js_array_get_f64, js_array_length};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64};
 use crate::string::js_string_from_bytes;
 use crate::value::{JSValue, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED};
 

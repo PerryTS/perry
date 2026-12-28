@@ -303,8 +303,6 @@ impl<'a> Gen<'a> {
             ctor_phase_of,
             birth,
             ctor_fn: None,
-            rooted: false,
-            deep: false,
             key_value: None,
             proto_named: false,
             assign: false,
@@ -313,6 +311,7 @@ impl<'a> Gen<'a> {
             proto_checked: self.set_checked,
             proto_of: None,
             in_loop: self.order_ok.then_some(self.loop_depth > 0),
+            run_own: RunOwn::No,
             define_attrs: None,
         });
         id

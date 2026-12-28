@@ -292,10 +292,12 @@ fn cyclic_homes_do_not_clear_a_value_needed_on_the_backedge() {
     let module = parse_ir_text(&context, &ir, "cyclic_home_access").unwrap();
     retain(&module);
     module.verify().unwrap();
-    assert!(!module
-        .print_to_string()
-        .to_string()
-        .contains("store volatile ptr addrspace(1) null"));
+    assert!(
+        !module
+            .print_to_string()
+            .to_string()
+            .contains("store volatile ptr addrspace(1) null")
+    );
 }
 
 #[test]

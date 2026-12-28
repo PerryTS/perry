@@ -5,8 +5,8 @@
 //! nothing. An answer that such a cut went into holds for this request only,
 //! so it is kept no longer than the request that was cut is open.
 
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::hash::Hash;
 
 /// The answers of one graph.

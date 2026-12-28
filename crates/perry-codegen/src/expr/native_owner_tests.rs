@@ -1,6 +1,6 @@
 //! Native owners must reach the existing typed fast tiers through their
 //! header's data word. Inline-only address derivation is a planted fault.
-use perry_hir::{types::Type, BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 fn param(id: u32, ty: Type) -> Param {
     Param {
@@ -11,6 +11,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

@@ -1,6 +1,6 @@
 //! Summarization: indexing, slicing, planning and building the summaries.
 
-use super::body::{encode_body, BodyCall, BodyCons, BodyInput, CallOperand, Operand};
+use super::body::{BodyCall, BodyCons, BodyInput, CallOperand, Operand, encode_body};
 use super::*;
 
 /// Index of the constraints and calls that mention owned nodes.
@@ -591,7 +591,12 @@ fn key_birth_roots(
                 continue;
             }
             for &(h, ci) in ix.call_refs.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if own(h) && matches!(m.nodes[h as usize].cons[ci as usize], Cons::New { .. }) {
+                if own(h)
+                    && matches!(
+                        m.nodes[h as usize].cons[ci as usize],
+                        Cons::New { .. } | Cons::NewViewSpecies { .. }
+                    )
+                {
                     out.push(h);
                 }
             }
@@ -1912,9 +1917,9 @@ fn args_index_reads(
         }
         let nd = &nodes[n as usize];
         (labels[n as usize] == "NUMLIT"
-            && nd.range.lo == nd.range.hi
-            && (0..=u32::MAX as i64).contains(&{ nd.range.lo }))
-        .then_some(nd.range.lo as u32)
+            && nd.range().lo == nd.range().hi
+            && (0..=u32::MAX as i64).contains(&{ nd.range().lo }))
+        .then_some(nd.range().lo as u32)
     };
     let mut reads = Vec::new();
     for (ci, (h, c)) in s.cons.iter().enumerate() {

@@ -626,7 +626,7 @@ fn lower_declarator(
 /// yields: a bare `ClassRef`/`ClassExprFresh`, or the tail of the sequence
 /// `lower_class_expr` wraps it in (parent registration, computed names, the
 /// #6654 capture-owner `LocalSet(owner, fresh), LocalGet(owner)` pair).
-fn class_expr_value_key(expr: &Expr) -> Option<&str> {
+pub(crate) fn class_expr_value_key(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::ClassRef(key) => Some(key),
         Expr::ClassExprFresh { template, .. } => Some(template),

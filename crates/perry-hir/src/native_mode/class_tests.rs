@@ -1,6 +1,6 @@
 use super::ir::Machine;
 use super::lower_tests::{hir, lower, lower_files, refuses, text};
-use super::{call_native_object, native_module, SourceFile};
+use super::{SourceFile, call_native_object, native_module};
 
 const ITEM: &str = "class Item {
     value: u64 = 0n
@@ -242,7 +242,7 @@ fn a_condition_on_an_object_is_no_number_test() {
 #[test]
 fn an_entry_names_the_class_and_its_file() {
     use super::ir::Scalar;
-    use super::{entries, EntryType};
+    use super::{EntryType, entries};
     let first = native_module(&hir("import { type B as Other } from \"./b.ts\"
         class A { x: u32 = 0 }
         function inner(a: A): void {}

@@ -143,7 +143,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
 use crate::bigint::BIGINT_LIMBS;
-use crate::closure::{self, real_capture_count, ClosureHeader};
+use crate::closure::{self, ClosureHeader, real_capture_count};
 use crate::gc;
 #[cfg(test)]
 use crate::value::JSValue;
@@ -190,6 +190,9 @@ fn is_truthy_bits(bits: u64) -> bool {
     // pattern, so the f64 fallthrough below would call every one falsy.
     if crate::value::JSValue::from_bits(bits).is_short_string() {
         return crate::value::JSValue::from_bits(bits).short_string_len() > 0;
+    }
+    if crate::value::is_growing_string_bits(bits) {
+        return true;
     }
     // Pointer (object/array/closure): always truthy
     if (bits & TAG_MASK) == POINTER_TAG || (bits & TAG_MASK) == BIGINT_TAG {

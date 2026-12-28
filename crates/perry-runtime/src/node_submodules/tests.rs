@@ -703,7 +703,11 @@ fn stream_promises_finished_rejects_with_the_error_of_a_closed_stream() {
         string_value("error"),
         boxed_ptr(noop as *const u8),
     );
-    let _ = crate::node_stream::js_node_stream_method_destroy(handle, err);
+    let _ = crate::node_stream::js_node_stream_method_destroy(
+        handle,
+        err,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let _ = crate::promise::js_promise_run_microtasks();
 
     let promise_value = thunk_streamP_finished(
@@ -737,7 +741,11 @@ fn stream_promises_finished_rejects_later_destroy_error() {
 
     let err = string_value("later-error");
     let handle = object_ptr_from_value(stream).expect("stream object") as i64;
-    let _ = crate::node_stream::js_node_stream_method_destroy(handle, err);
+    let _ = crate::node_stream::js_node_stream_method_destroy(
+        handle,
+        err,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let _ = crate::promise::js_promise_run_microtasks();
 
     assert_eq!(crate::promise::js_promise_state(promise), 2);
@@ -1160,11 +1168,13 @@ fn statics2_readable_from_installed_on_constructor_shapes() {
         );
         // Registration writes nothing to the lazy constructor; the first
         // observation of its own keys births the family, which installs `from`.
-        assert!(crate::closure::closure_get_own_dynamic_prop(
-            crate::value::js_nanbox_get_pointer(ctor) as usize,
-            "from",
-        )
-        .is_some());
+        assert!(
+            crate::closure::closure_get_own_dynamic_prop(
+                crate::value::js_nanbox_get_pointer(ctor) as usize,
+                "from",
+            )
+            .is_some()
+        );
         assert_eq!(
             crate::object::get_property_attrs(
                 crate::value::js_nanbox_get_pointer(ctor) as usize,

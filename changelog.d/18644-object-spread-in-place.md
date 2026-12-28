@@ -1,0 +1,1 @@
+An object literal with a spread creates its result once, with the keys around the spread, and copies a source whose layout it met before without a call to the runtime. `{ ...o, z: 1 }` no longer adds `z` to the finished copy.

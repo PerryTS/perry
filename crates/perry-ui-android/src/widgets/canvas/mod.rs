@@ -7,8 +7,8 @@ mod text;
 pub use images::load as load_image;
 
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::canvas::Recording;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

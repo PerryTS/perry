@@ -16,9 +16,9 @@
 //! the kind. All three are traced fields.
 
 use crate::gc::RuntimeHandleScope;
-use crate::iter_result::{emit_iter_result, IterResultOrder, IterResultTarget, IteratorStep};
-use crate::object::{js_object_get_field, js_object_set_field, ObjectHeader};
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+use crate::iter_result::{IterResultOrder, IterResultTarget, IteratorStep, emit_iter_result};
+use crate::object::{ObjectHeader, js_object_get_field, js_object_set_field};
+use crate::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// Brand of a URLSearchParams iterator, in the runtime class band.
 pub const URL_SEARCH_PARAMS_ITERATOR_CLASS_ID: u32 = 0xFFFF_000D;

@@ -3,7 +3,7 @@
 //! ResolveExport). A declaration its module assigns is therefore exported as
 //! its mutable module local, a variable export, and not as the declaration.
 
-use perry_hir::{lower_module, Export, Expr, Module, Stmt};
+use perry_hir::{Export, Expr, Module, Stmt, lower_module};
 use perry_parser::parse_typescript;
 
 fn lower(source: &str) -> Module {
@@ -86,8 +86,14 @@ fn an_export_clause_names_the_assigned_binding() {
     ] {
         let m = lower(source);
         assert!(!class_is_exported(&m, "Ev"), "{source}");
-        assert!(!function_is_exported(&m, "f") && !function_export(&m, "g"), "{source}");
-        assert!(exports(&m, "Ev", "Base") && exports(&m, "f", "g"), "{source}");
+        assert!(
+            !function_is_exported(&m, "f") && !function_export(&m, "g"),
+            "{source}"
+        );
+        assert!(
+            exports(&m, "Ev", "Base") && exports(&m, "f", "g"),
+            "{source}"
+        );
         for name in ["Ev", "Base", "f", "g"] {
             assert!(variable(&m, name), "{name}: {source}");
         }

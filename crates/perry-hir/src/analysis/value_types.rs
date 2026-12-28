@@ -1926,11 +1926,7 @@ fn unify_types(types: impl IntoIterator<Item = Type>) -> Type {
 }
 
 fn same_type_or_any(left: Type, right: Type) -> Type {
-    if left == right {
-        left
-    } else {
-        Type::Any
-    }
+    if left == right { left } else { Type::Any }
 }
 
 #[cfg(test)]

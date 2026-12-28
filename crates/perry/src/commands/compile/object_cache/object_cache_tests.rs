@@ -3,6 +3,7 @@
 //! cap (CI `check_file_size.sh`). `super::*` still resolves to the
 //! `object_cache` module, so every test reaches the same private items.
 
+use super::reads::KeptEntries;
 use super::*;
 use perry_codegen::{CompileOptions, ImportedClass, NamespaceEntry, NamespaceEntryKind};
 use tempfile::tempdir;
@@ -431,6 +432,7 @@ fn key_stable_for_nested_type_hashmap_order() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["row".into()],
         unlisted_fields: vec![],
         field_types: vec![field_type],
@@ -505,6 +507,7 @@ fn key_changes_with_imported_class_signature() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![],
@@ -541,6 +544,7 @@ fn key_changes_with_imported_class_signature() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![],
@@ -585,6 +589,7 @@ fn key_changes_with_imported_class_codegen_surface() {
         getter_return_types: vec![perry_hir::types::Type::Number],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![perry_hir::types::Type::Number],
@@ -1556,7 +1561,7 @@ fn path_reaches_the_object_key_only_through_the_tools_it_resolves() {
 #[test]
 fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     use perry_codegen::layout_ordinals::*;
-    use perry_codegen::read_log::{changed_read, Query};
+    use perry_codegen::read_log::{Query, changed_read};
     let dir = tempfile::tempdir().unwrap();
     let cache = ObjectCache::new(dir.path(), "host", true);
     let with_families = |family_count: u32| {
@@ -1599,10 +1604,19 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
         cache.remember(key, &entry);
         entry
     };
+    // The entries a session keeps find what the file's do.
+    let kept = KeptEntries::default();
     let found = |n: u32| {
-        cache
-            .lookup_told(key, &with_families(n), &Default::default())
-            .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
+        let find = |kept| {
+            let module = Path::new("/m.ts");
+            let opts = with_families(n);
+            let told = cache.lookup_told(kept, module, key, &opts, &Default::default());
+            told.unwrap()
+                .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
+        };
+        let object = find(None);
+        assert_eq!(find(Some(&kept)), object);
+        object
     };
     assert_eq!(found(0), None);
     let first = store(0);
@@ -1623,6 +1637,48 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     assert!(first.check(&first, dir.path(), b"", "m").is_ok());
     let error = first.check(&other, dir.path(), b"", "m").unwrap_err();
     assert!(error.contains("module 'm'"), "{error}");
+}
+
+#[test]
+fn kept_entries_are_those_of_the_file_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || ObjectCache::new(dir.path(), "t", true);
+    let (cache, other_process) = (open(), open());
+    let kept = KeptEntries::default();
+    let module = Path::new("/m.ts");
+    let units = |key: u64| -> Vec<String> {
+        let entries = cache.entries_of(Some(&kept), module, key).unwrap();
+        entries.iter().flat_map(|e| e.units().to_vec()).collect()
+    };
+    let entry = |unit: &str| {
+        ToldEntry::new(
+            1,
+            vec![unit.into()],
+            vec![(perry_codegen::read_log::Query::FamilyBlock, 1)],
+        )
+    };
+
+    // No file is an answer too, and stops to be it.
+    assert!(units(1).is_empty());
+    assert!(units(1).is_empty());
+    cache.remember(1, &entry("a"));
+    assert_eq!(units(1), ["a"]);
+
+    // The same file is not read again.
+    let first = cache.entries_of(Some(&kept), module, 1).unwrap();
+    let again = cache.entries_of(Some(&kept), module, 1).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first[0], &again[0]));
+
+    // A write of the same length by another process.
+    other_process.remember(1, &entry("b"));
+    assert_eq!(units(1), ["b"]);
+
+    // Another key of the module, and the file gone.
+    cache.remember(2, &entry("c"));
+    assert_eq!(units(2), ["c"]);
+    assert_eq!(units(1), ["b"]);
+    fs::remove_dir_all(dir.path()).unwrap();
+    assert!(units(1).is_empty());
 }
 
 #[test]

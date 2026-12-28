@@ -59,8 +59,8 @@ pub use birth::{BirthMemo, OwnAccessor};
 mod callback_slots;
 use crate::codegen_abi::LayoutWord;
 pub use crate::native_payload_buffer::{PayloadBuffer, PayloadBufferOwner};
+pub(crate) use callback_slots::{NativeCallbackCell, callback_slot_address};
 pub use callback_slots::{call_callback, callback_at, callback_from_link};
-pub(crate) use callback_slots::{callback_slot_address, NativeCallbackCell};
 use callback_slots::{store_callbacks, sync_callbacks};
 
 /// A family: one class id, one payload type, one prototype per realm.
@@ -659,8 +659,8 @@ pub fn prototype_value(family: &'static NativePayloadFamily) -> f64 {
 #[path = "native_payload_class.rs"]
 mod class;
 pub use class::{
-    alloc_with_descriptors, define_birth_properties, ordinary_function, private_prototype,
-    require_brand, BirthProperty,
+    BirthProperty, alloc_with_descriptors, define_birth_properties, ordinary_function,
+    private_prototype, require_brand,
 };
 
 /// [`alloc`] with the instance's JS state built at birth: `state` lists its
@@ -785,11 +785,11 @@ fn alloc_with_cell(
 mod attach;
 #[path = "native_payload_state_slots.rs"]
 mod state_slots;
-pub(crate) use attach::{any_object, attach_external_rooted, attach_transport_rooted, set_own};
 pub use attach::{
-    attach_stream_to_object, attach_to_object, define_own_accessor, iter_result_done_value,
-    iterator_prototype, prototype, state_get, state_set, PayloadCell,
+    PayloadCell, attach_stream_to_object, attach_to_object, define_own_accessor,
+    iter_result_done_value, iterator_prototype, prototype, state_get, state_set,
 };
+pub(crate) use attach::{any_object, attach_external_rooted, attach_transport_rooted, set_own};
 use attach::{link_cell, new_cell, store_payload_word};
 pub use state_slots::{
     js_perry_intrinsic_prototype, js_perry_object_class_id, js_perry_slots, js_perry_slots_init,

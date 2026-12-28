@@ -89,20 +89,50 @@ fn without_the_rule_the_step_closure_ran_as_a_function() {
 
 /// The protocol still runs the body, through `call` and `apply` too.
 const PROTOCOL: &[(&str, &str)] = &[
-    ("next", "function* b(): any { hit(); yield 1; } console.log(b().next().value);"),
-    ("next.call", "function* b(): any { hit(); yield 1; } const g: any = b(); console.log(g.next.call(g).value);"),
+    (
+        "next",
+        "function* b(): any { hit(); yield 1; } console.log(b().next().value);",
+    ),
+    (
+        "next.call",
+        "function* b(): any { hit(); yield 1; } const g: any = b(); console.log(g.next.call(g).value);",
+    ),
     (
         "Reflect.apply of next",
         "function* b(): any { hit(); yield 1; } const g: any = b(); console.log(Reflect.apply(g.next, g, []).value);",
     ),
-    ("return", "function* b(): any { try { yield 1; } finally { hit(); } } const g: any = b(); g.next(); g.return(2);"),
-    ("throw", "function* b(): any { try { yield 1; } catch (e) { hit(); } } const g: any = b(); g.next(); g.throw(2);"),
-    ("for-of", "function* b(): any { hit(); yield 1; } for (const x of b()) console.log(x);"),
-    ("spread", "function* b(): any { hit(); yield 1; } console.log([...b()].length);"),
-    ("destructuring", "function* b(): any { hit(); yield 1; } const [x] = b(); console.log(x);"),
-    ("yield*", "function* b(): any { hit(); yield 1; } function* o(): any { yield* b(); } for (const x of o()) console.log(x);"),
-    ("a computed key", "function* b(): any { hit(); yield 1; } const g: any = b(); const k: string = process.argv[2]; g[k]();"),
-    ("async next", "async function* b(): any { hit(); yield 1; } b().next();"),
+    (
+        "return",
+        "function* b(): any { try { yield 1; } finally { hit(); } } const g: any = b(); g.next(); g.return(2);",
+    ),
+    (
+        "throw",
+        "function* b(): any { try { yield 1; } catch (e) { hit(); } } const g: any = b(); g.next(); g.throw(2);",
+    ),
+    (
+        "for-of",
+        "function* b(): any { hit(); yield 1; } for (const x of b()) console.log(x);",
+    ),
+    (
+        "spread",
+        "function* b(): any { hit(); yield 1; } console.log([...b()].length);",
+    ),
+    (
+        "destructuring",
+        "function* b(): any { hit(); yield 1; } const [x] = b(); console.log(x);",
+    ),
+    (
+        "yield*",
+        "function* b(): any { hit(); yield 1; } function* o(): any { yield* b(); } for (const x of o()) console.log(x);",
+    ),
+    (
+        "a computed key",
+        "function* b(): any { hit(); yield 1; } const g: any = b(); const k: string = process.argv[2]; g[k]();",
+    ),
+    (
+        "async next",
+        "async function* b(): any { hit(); yield 1; } b().next();",
+    ),
     (
         "for await",
         "async function* b(): any { hit(); yield 1; } async function run() { for await (const x of b()) console.log(x); } run();",

@@ -11,7 +11,7 @@
 //! Unless you need to be interoperable with web browsers,
 //! you probably want to use `Url` method instead.
 
-use crate::parser::{default_port, Context, Input, Parser, SchemeType};
+use crate::parser::{Context, Input, Parser, SchemeType, default_port};
 use crate::{Host, ParseError, Position, Url};
 use alloc::string::String;
 use alloc::string::ToString;
@@ -328,9 +328,5 @@ pub fn set_hash(url: &mut Url, new_hash: &str) {
 }
 
 fn trim(s: &str) -> &str {
-    if s.len() == 1 {
-        ""
-    } else {
-        s
-    }
+    if s.len() == 1 { "" } else { s }
 }

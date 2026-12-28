@@ -851,7 +851,9 @@ mod tests {
     }
 
     fn redirect_to(location: &str) -> String {
-        format!("HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+        format!(
+            "HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+        )
     }
 
     fn reply(status: &str, body: &str) -> String {

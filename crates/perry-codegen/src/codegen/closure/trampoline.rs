@@ -1,6 +1,6 @@
 //! Raw-return branches of typed closure entry trampolines.
-use super::super::typed_abi::{emit_typed_arg_to_raw, TypedFunctionTrampolineKind, TypedParamRep};
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use super::super::typed_abi::{TypedFunctionTrampolineKind, TypedParamRep, emit_typed_arg_to_raw};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 
 pub(super) fn emit_typed_closure_trampoline_fast_value(
     blk: &mut crate::block::LlBlock,

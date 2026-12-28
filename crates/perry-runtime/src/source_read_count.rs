@@ -1,7 +1,7 @@
 //! Opt-in reflection census. These diagnostic counters own no source or heap edges.
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     OnceLock,
+    atomic::{AtomicU64, Ordering},
 };
 
 static COUNTERS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
@@ -44,8 +44,12 @@ pub(crate) fn report_before_immediate_exit() {
 }
 
 extern "C" fn report() {
-    eprintln!("PERRY_SOURCE_READ_COUNT function_to_string={} class_source={} retained_info={} class_error={} framed={}",
-        COUNTERS[0].load(Ordering::Relaxed), COUNTERS[1].load(Ordering::Relaxed),
-        COUNTERS[2].load(Ordering::Relaxed), COUNTERS[3].load(Ordering::Relaxed),
-        COUNTERS[4].load(Ordering::Relaxed));
+    eprintln!(
+        "PERRY_SOURCE_READ_COUNT function_to_string={} class_source={} retained_info={} class_error={} framed={}",
+        COUNTERS[0].load(Ordering::Relaxed),
+        COUNTERS[1].load(Ordering::Relaxed),
+        COUNTERS[2].load(Ordering::Relaxed),
+        COUNTERS[3].load(Ordering::Relaxed),
+        COUNTERS[4].load(Ordering::Relaxed)
+    );
 }

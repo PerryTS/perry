@@ -31,13 +31,13 @@ use crate::ir::*;
 use crate::types::{FuncId, FunctionType, GlobalId, LocalId, ObjectType, Type};
 use crate::walker::walk_expr_children;
 
-use super::value_types::{infer_expr_type, HirTypeFacts};
+use super::value_types::{HirTypeFacts, infer_expr_type};
 
 mod apply;
 mod callee;
 mod layout;
-pub use apply::{apply_param_types, ApplyPolicy};
-pub use callee::{CalleeFacts, CalleeId, Callees, CALLEE_CAP};
+pub use apply::{ApplyPolicy, apply_param_types};
+pub use callee::{CALLEE_CAP, CalleeFacts, CalleeId, Callees};
 pub use layout::{Layout, LayoutFacts};
 
 /// Union members kept before widening to `Any`.

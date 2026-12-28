@@ -574,18 +574,22 @@ mod root_shape_tests {
             let ptr = perry_runtime::js_array_push_f64(array.get_raw_mut_ptr(), boxed);
             array.set_raw_mut_ptr(ptr);
             super::tests::collect();
-            assert!(BLOB_REGISTRY
-                .lock()
-                .unwrap()
-                .contains_key(&handle_id(boxed)));
+            assert!(
+                BLOB_REGISTRY
+                    .lock()
+                    .unwrap()
+                    .contains_key(&handle_id(boxed))
+            );
             assert!(BLOB_REGISTRY.lock().unwrap().contains_key(&handle_id(raw)));
             array.set_raw_mut_ptr(std::ptr::null_mut::<perry_runtime::ArrayHeader>());
             raw_root.set_raw_mut_ptr(std::ptr::null_mut::<u8>());
             super::tests::collect();
-            assert!(!BLOB_REGISTRY
-                .lock()
-                .unwrap()
-                .contains_key(&handle_id(boxed)));
+            assert!(
+                !BLOB_REGISTRY
+                    .lock()
+                    .unwrap()
+                    .contains_key(&handle_id(boxed))
+            );
             assert!(!BLOB_REGISTRY.lock().unwrap().contains_key(&handle_id(raw)));
         })
         .join()

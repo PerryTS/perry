@@ -13,8 +13,8 @@
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-use super::super::expr_call::report_written_builtin;
 use super::super::LoweringContext;
+use super::super::expr_call::report_written_builtin;
 use super::{
     global_name_has_user_binding, global_property_new_dynamic,
     is_reified_global_builtin_constructor, lower_new_spread_args, lower_optional_args,

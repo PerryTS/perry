@@ -4,8 +4,8 @@
 //! class-field store precheck.
 
 use super::typed_shape_bake_tests::{emit, loop_new_module, loop_new_module_unproven};
-use perry_hir::types::Type;
 use perry_hir::Expr;
+use perry_hir::types::Type;
 
 /// The last argument of the first call to `callee` in `ir`.
 fn mint_rep(ir: &str, callee: &str) -> String {

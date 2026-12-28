@@ -157,7 +157,7 @@ fn corpus_batch_kernel() {
 // than the instance: it compiles a real module through the real emitters and
 // re-parses every function it produced, so the NEXT new form fails here.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Expr, Module, ModuleInitKind, Stmt};
 
@@ -909,7 +909,7 @@ entry:
 // written down here.
 
 use crate::module::LlModule;
-use crate::types::{LlvmType, DOUBLE, F32, I1, I128, I16, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, I128, LlvmType, PTR, VOID};
 use inkwell::values::AnyValue;
 
 /// `(type, token)` for every constant operand form perry-codegen emits in a

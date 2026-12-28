@@ -1,7 +1,7 @@
 use crate::{AsyncImport, Driver, DriverCall, DriverClient, Host, Options};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -19,7 +19,7 @@ fn setup() -> (Driver, DriverClient, Gates) {
 }
 fn setup_kind(stream: bool) -> (Driver, DriverClient, Gates) {
     let kind = if stream { "stream" } else { "future" };
-    let source="package test:producer; interface gate { wait: async func(); } interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; writes: func() -> u32; consume: func(value: own<thing>); } world plugin { import gate; export data; }";
+    let source = "package test:producer; interface gate { wait: async func(); } interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; writes: func() -> u32; consume: func(value: own<thing>); } world plugin { import gate; export data; }";
     let world = perry_wit::parse(
         &source.replace("future<own<thing>>", &format!("{kind}<own<thing>>")),
         None,
@@ -118,16 +118,20 @@ fn pending_read_close_wakes_control_and_reuses_store_after_producer_finishes() {
         assert!(block_on(poll_once(&mut driver)).is_none());
         assert!(block_on(poll_once(&mut read)).is_none());
         let mut duplicate = client.read_async_value(&value, None).unwrap();
-        assert!(result(&mut driver, &mut duplicate)
-            .unwrap_err()
-            .to_string()
-            .contains("pending read"));
+        assert!(
+            result(&mut driver, &mut duplicate)
+                .unwrap_err()
+                .to_string()
+                .contains("pending read")
+        );
         let mut close = client.close_async_value(&value).unwrap();
         assert!(result(&mut driver, &mut close).is_ok());
-        assert!(result(&mut driver, &mut read)
-            .unwrap_err()
-            .to_string()
-            .contains("cancelled"));
+        assert!(
+            result(&mut driver, &mut read)
+                .unwrap_err()
+                .to_string()
+                .contains("cancelled")
+        );
         assert_eq!(
             result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
             Some(json!(expected - 1))
@@ -230,22 +234,26 @@ fn rejected_close_at_mailbox_quota_does_not_cancel_a_pending_read() {
     let queued: Vec<_> = (0..63)
         .map(|_| client.call(NS, "drops", &[]).unwrap())
         .collect();
-    assert!(client
-        .close_async_value(&value)
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("too many pending"));
+    assert!(
+        client
+            .close_async_value(&value)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("too many pending")
+    );
     gates.lock().unwrap().pop_front().unwrap().send(()).unwrap();
     let owned = result(&mut driver, &mut read).unwrap().unwrap();
     for mut call in queued {
         assert!(result(&mut driver, &mut call).is_ok());
     }
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))

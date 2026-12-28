@@ -19,15 +19,21 @@ pub fn resolve(name: &str) -> Option<Resolved> {
         "web" => (WEB, None),
         "web-runtime" => (
             WEB,
-            Some("warning: `web-runtime` is now called `web`; the old name still works and will be removed in a later release."),
+            Some(
+                "warning: `web-runtime` is now called `web`; the old name still works and will be removed in a later release.",
+            ),
         ),
         "wasm" => (
             WEB,
-            Some("warning: `wasm` is now called `web` and writes a page directory; the old name still works and will be removed in a later release."),
+            Some(
+                "warning: `wasm` is now called `web` and writes a page directory; the old name still works and will be removed in a later release.",
+            ),
         ),
         "web-legacy" => (
             WEB_LEGACY,
-            Some("warning: `web-legacy` is the previous browser backend and goes away in the next release; use `web`."),
+            Some(
+                "warning: `web-legacy` is the previous browser backend and goes away in the next release; use `web`.",
+            ),
         ),
         _ => return None,
     };

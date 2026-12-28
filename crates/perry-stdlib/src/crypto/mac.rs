@@ -213,13 +213,13 @@ fn throw_mac_option(option: &str, reason: &str) -> ! {
 }
 
 #[cfg(not(target_os = "wasi"))]
-pub(super) use openssl_backend::{mac_names, MacContext};
+pub(super) use openssl_backend::{MacContext, mac_names};
 
 #[cfg(not(target_os = "wasi"))]
 mod openssl_backend {
     use super::*;
     use openssl_sys as ffi;
-    use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
+    use std::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 
     unsafe extern "C" {
         fn ERR_error_string_n(e: c_ulong, buf: *mut c_char, len: usize);

@@ -7,10 +7,10 @@ use crate::common::async_bridge::pool_for_promise_deferred;
 use crate::common::async_bridge::reject_promise_later;
 use crate::common::string_from_header_lossy as string_from_header;
 use argon2::{
-    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
-use perry_runtime::{js_promise_new_cross_thread, js_string_from_bytes, Promise, StringHeader};
+use perry_runtime::{Promise, StringHeader, js_promise_new_cross_thread, js_string_from_bytes};
 
 /// argon2.hash(password) -> Promise<string>
 ///

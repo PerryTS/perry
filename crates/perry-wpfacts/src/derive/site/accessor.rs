@@ -74,7 +74,7 @@ pub(in crate::derive) fn accessor_one(
     while let Some(h) = todo.pop() {
         let protos: Vec<Tok> = match m.proto_node.get(&h) {
             Some(&pn) if m.nodes[pn as usize].prim != 0 => {
-                return Err("the chain may end at a null prototype".into())
+                return Err("the chain may end at a null prototype".into());
             }
             Some(&pn) => m.nodes[pn as usize].pts.to_sorted(),
             None => Vec::new(),
@@ -87,7 +87,7 @@ pub(in crate::derive) fn accessor_one(
             if !seen.insert(p) {
                 continue;
             }
-            if p == TOP || m.is_marker(p) {
+            if p == TOP {
                 return Err("a prototype from unmodeled code".into());
             }
             if may_gain(p) {

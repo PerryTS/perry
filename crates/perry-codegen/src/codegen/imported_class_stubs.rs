@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use perry_hir::Module as HirModule;
 
-use super::{namespace_member_class_key, CompileOptions};
+use super::{CompileOptions, namespace_member_class_key};
 
 /// The imported-class metadata `lower_module` builds before its dispatch
 /// tables, each field named for the local it binds.
@@ -204,7 +204,16 @@ pub(super) fn build_imported_class_stubs(
             specialized_from: None,
             type_params: Vec::new(),
             extends: None,
-            extends_name: ic.effective_parent_name(),
+            // A global parent that a local class shadows keeps a name, one no
+            // class has: without it the stub is a base class, and its `new`
+            // skips the parent's own construction.
+            extends_name: ic.effective_parent_name().map(|parent| {
+                if ic.parent_is_global && hir.classes.iter().any(|local| local.name == parent) {
+                    namespace_member_class_key("globalThis", &parent)
+                } else {
+                    parent
+                }
+            }),
             native_extends: None,
             extends_expr: None,
             heritage_lexically_shadowed: false,
@@ -316,6 +325,7 @@ pub(super) fn build_imported_class_stubs(
                                 default: None,
                                 decorators: Vec::new(),
                                 is_rest: is_user_rest || is_synthetic_rest || is_legacy_rest,
+                                optional: false,
                                 arguments_object: (is_last && last_is_synthetic_arguments).then(
                                     || perry_hir::ArgumentsObjectMeta {
                                         strict: true,

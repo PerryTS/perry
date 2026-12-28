@@ -10,7 +10,7 @@
 //! instead ([`super::dev_session`]), and a module whose record is taken over is
 //! not parsed. Only a session without records keeps the ASTs across rebuilds.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -307,18 +307,26 @@ mod tests {
         }
         assert_eq!(cache.entries.len(), 3, "cap must hold");
         // Files 0-2 (oldest) should have been evicted; 3-5 should remain.
-        assert!(!cache
-            .entries
-            .contains_key(&PathBuf::from("/virtual/file0.ts")));
-        assert!(!cache
-            .entries
-            .contains_key(&PathBuf::from("/virtual/file2.ts")));
-        assert!(cache
-            .entries
-            .contains_key(&PathBuf::from("/virtual/file3.ts")));
-        assert!(cache
-            .entries
-            .contains_key(&PathBuf::from("/virtual/file5.ts")));
+        assert!(
+            !cache
+                .entries
+                .contains_key(&PathBuf::from("/virtual/file0.ts"))
+        );
+        assert!(
+            !cache
+                .entries
+                .contains_key(&PathBuf::from("/virtual/file2.ts"))
+        );
+        assert!(
+            cache
+                .entries
+                .contains_key(&PathBuf::from("/virtual/file3.ts"))
+        );
+        assert!(
+            cache
+                .entries
+                .contains_key(&PathBuf::from("/virtual/file5.ts"))
+        );
     }
 
     #[test]

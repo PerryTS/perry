@@ -35,8 +35,8 @@
 //! Protocol := ToPrimitive | Iterate | IterNext | IterResult | AsyncIterate | Json | HasInstance | OwnKeys | ShallowInspect
 //! kind     := undefined | null | bool | num | str | bigint | symbol
 //! ```
-use super::info;
 use super::Token;
+use super::info;
 use crate::realm_json::Value;
 
 fn object(entries: Vec<(&str, Value)>) -> Value {
@@ -79,21 +79,32 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
         ("arg" | "rest" | "returned" | "thrown" | "local", Some(_)) => {
             (tagged(name, index(name, inner)?), Vec::new())
         }
-        ("native", Some(inner)) => (tagged("native", Value::String(super::facts::path(inner)?)), Vec::new()),
+        ("native", Some(inner)) => (
+            tagged("native", Value::String(super::facts::path(inner)?)),
+            Vec::new(),
+        ),
         ("pool", Some(inner)) => {
             let name = string(inner).ok_or("pool(\"node:<module>:<what>\") takes one string")?;
             (tagged("pool", Value::String(name)), Vec::new())
         }
         (step @ ("elems" | "got" | "iterated" | "values" | "proto"), Some(inner)) => {
-            let Value::Object(mut base) = slot(inner)? else { unreachable!() };
-            let Some(Value::Array(mut steps)) = base.remove("steps") else { unreachable!() };
+            let Value::Object(mut base) = slot(inner)? else {
+                unreachable!()
+            };
+            let Some(Value::Array(mut steps)) = base.remove("steps") else {
+                unreachable!()
+            };
             let tag = if step == "values" { "own_values" } else { step };
             steps.push(Value::String(tag.into()));
             (base.remove("root").unwrap(), steps)
         }
         ("strkey", Some(inner)) => {
-            let Value::Object(mut base) = slot(inner)? else { unreachable!() };
-            let Some(Value::Array(mut steps)) = base.remove("steps") else { unreachable!() };
+            let Value::Object(mut base) = slot(inner)? else {
+                unreachable!()
+            };
+            let Some(Value::Array(mut steps)) = base.remove("steps") else {
+                unreachable!()
+            };
             steps.push(Value::String("str_key".into()));
             (base.remove("root").unwrap(), steps)
         }
@@ -105,20 +116,38 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
             let field = match key {
                 [t] => {
                     let key = t.string.clone().unwrap_or_else(|| t.text.to_owned());
-                    if key.is_empty() { return Err("field key is empty".into()); }
-                    tagged(if step == "field" { "field" } else { "internal" }, Value::String(key))
-                }
-                _ if step == "field" => {
-                    match call(key)? {
-                        ("arg", Some(inner)) => tagged("field_arg", index("arg", Some(inner))?),
-                        ("symbol", Some([atom])) => tagged("field_symbol_atom", Value::String(atom.text.to_owned())),
-                        _ => return Err("computed field key must be arg(N) or a declared symbol atom".into()),
+                    if key.is_empty() {
+                        return Err("field key is empty".into());
                     }
+                    tagged(
+                        if step == "field" { "field" } else { "internal" },
+                        Value::String(key),
+                    )
                 }
-                _ => return Err(format!("internal slot name must be literal, got `{}`", info::text(key))),
+                _ if step == "field" => match call(key)? {
+                    ("arg", Some(inner)) => tagged("field_arg", index("arg", Some(inner))?),
+                    ("symbol", Some([atom])) => {
+                        tagged("field_symbol_atom", Value::String(atom.text.to_owned()))
+                    }
+                    _ => {
+                        return Err(
+                            "computed field key must be arg(N) or a declared symbol atom".into(),
+                        );
+                    }
+                },
+                _ => {
+                    return Err(format!(
+                        "internal slot name must be literal, got `{}`",
+                        info::text(key)
+                    ));
+                }
             };
-            let Value::Object(mut base) = slot(of)? else { unreachable!() };
-            let Some(Value::Array(mut steps)) = base.remove("steps") else { unreachable!() };
+            let Value::Object(mut base) = slot(of)? else {
+                unreachable!()
+            };
+            let Some(Value::Array(mut steps)) = base.remove("steps") else {
+                unreachable!()
+            };
             steps.push(field);
             (base.remove("root").unwrap(), steps)
         }
@@ -126,7 +155,7 @@ fn slot(ts: &[Token<'_>]) -> Result<Value, String> {
             return Err(format!(
                 "unknown effect slot `{}` (this, result, callee, arg(N), rest(N), returned(N), thrown(N), pool(\"name\"), elems(slot), got(slot), iterated(slot), values(slot), proto(slot), strkey(slot), field(slot, key), islot(slot, name))",
                 info::text(ts)
-            ))
+            ));
         }
     };
     Ok(object(vec![("root", root), ("steps", Value::Array(steps))]))
@@ -250,7 +279,7 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                             _ => {
                                 return Err(format!(
                                     "fresh {which} must be a {{key: operand, ...}} block"
-                                ))
+                                ));
                             }
                         };
                         let mut keys: Vec<String> = Vec::new();
@@ -373,7 +402,7 @@ fn value(ts: &[Token<'_>]) -> Result<Value, String> {
                             _ => {
                                 return Err(format!(
                                     "{usage}: fields must be a {{key: operand, ...}} block"
-                                ))
+                                ));
                             }
                         };
                         let mut keys: Vec<String> = Vec::new();
@@ -498,36 +527,71 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         "same_object" | "strict_equal" | "greater_than" | "is_integer" => {
             let parts = info::split(inner()?, ",");
-            let [left, right] = parts.as_slice() else { return Err(format!("{verb} takes two operands")); };
+            let [left, right] = parts.as_slice() else {
+                return Err(format!("{verb} takes two operands"));
+            };
             if verb != "is_integer" {
-                tagged(verb, object(vec![("left", slot(left)?), ("right", slot(right)?)]))
+                tagged(
+                    verb,
+                    object(vec![("left", slot(left)?), ("right", slot(right)?)]),
+                )
             } else {
-                let value: i32 = info::text(right).parse().map_err(|_| "is_integer requires an integer literal")?;
-                tagged(verb, object(vec![("slot", slot(left)?), ("value", Value::Number(value.to_string()))]))
+                let value: i32 = info::text(right)
+                    .parse()
+                    .map_err(|_| "is_integer requires an integer literal")?;
+                tagged(
+                    verb,
+                    object(vec![
+                        ("slot", slot(left)?),
+                        ("value", Value::Number(value.to_string())),
+                    ]),
+                )
             }
         }
         "choose" => tagged("choose", parse(inner()?)?),
         "yield" => tagged("yield", operand(inner()?)?),
         "bind" => tagged("bind", operand(inner()?)?),
-        op @ ("increment" | "decrement") => tagged("numeric_step", object(vec![
-            ("slot", slot(inner()?)?),
-            ("increment", Value::Bool(op == "increment")),
-        ])),
+        op @ ("increment" | "decrement") => tagged(
+            "numeric_step",
+            object(vec![
+                ("slot", slot(inner()?)?),
+                ("increment", Value::Bool(op == "increment")),
+            ]),
+        ),
         "when" => {
             let parts = info::split(inner()?, ",");
             let [bound, kind, body] = parts.as_slice() else {
                 return Err("when(local(N), kind, { effects }) takes three parts".into());
             };
-            let ("local", n) = call(bound)? else { return Err("when needs a bound local".into()); };
+            let ("local", n) = call(bound)? else {
+                return Err("when needs a bound local".into());
+            };
             let kind = info::text(kind);
-            if !matches!(kind.as_str(), "undefined" | "defined" | "nullish" | "non_nullish" | "truthy" | "falsy" | "true" | "false" | "callable" | "array" | "other" | "other_defined") {
+            if !matches!(
+                kind.as_str(),
+                "undefined"
+                    | "defined"
+                    | "nullish"
+                    | "non_nullish"
+                    | "truthy"
+                    | "falsy"
+                    | "true"
+                    | "false"
+                    | "callable"
+                    | "array"
+                    | "other"
+                    | "other_defined"
+            ) {
                 return Err(format!("unknown when kind {kind}"));
             }
-            tagged("when", object(vec![
-                ("local", index("local", n)?),
-                ("kind", Value::String(kind)),
-                ("effects", parse(body)?),
-            ]))
+            tagged(
+                "when",
+                object(vec![
+                    ("local", index("local", n)?),
+                    ("kind", Value::String(kind)),
+                    ("effects", parse(body)?),
+                ]),
+            )
         }
         "get_once" => tagged("get_once", slot(inner()?)?),
         "escapes" => tagged("escapes", slot(inner()?)?),
@@ -558,7 +622,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 p => {
                     return Err(format!(
                         "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Inspect, Clone)"
-                    ))
+                    ));
                 }
             };
             tagged(
@@ -617,7 +681,13 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 "calls",
                 object(vec![
                     ("callee", slot(callee)?),
-                    ("this", tagged("prim", Value::Array(vec![Value::String("undefined".into())]))),
+                    (
+                        "this",
+                        tagged(
+                            "prim",
+                            Value::Array(vec![Value::String("undefined".into())]),
+                        ),
+                    ),
                     ("args", Value::Array(args)),
                     ("host", Value::Bool(host)),
                     ("construct", Value::Bool(true)),
@@ -633,14 +703,22 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 return Err(format!("{method} requires a bound receiver"));
             }
             let recv = slot(receiver)?;
-            let Value::Object(mut callee) = recv.clone() else { unreachable!() };
-            callee.insert("steps".into(), Value::Array(vec![tagged("field", Value::String(method.into()))]));
-            tagged("calls", object(vec![
-                ("callee", Value::Object(callee)),
-                ("this", tagged("slot", recv)),
-                ("args", Value::Array(vec![operand(item)?])),
-                ("host", Value::Bool(false)),
-            ]))
+            let Value::Object(mut callee) = recv.clone() else {
+                unreachable!()
+            };
+            callee.insert(
+                "steps".into(),
+                Value::Array(vec![tagged("field", Value::String(method.into()))]),
+            );
+            tagged(
+                "calls",
+                object(vec![
+                    ("callee", Value::Object(callee)),
+                    ("this", tagged("slot", recv)),
+                    ("args", Value::Array(vec![operand(item)?])),
+                    ("host", Value::Bool(false)),
+                ]),
+            )
         }
         "stores" => {
             let inner = inner()?;
@@ -660,10 +738,7 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             };
             tagged(
                 "stores",
-                object(vec![
-                    ("src", src),
-                    ("dst", slot(&inner[arrow + 2..])?),
-                ]),
+                object(vec![("src", src), ("dst", slot(&inner[arrow + 2..])?)]),
             )
         }
         // `sets_proto(obj, proto)`: Object.setPrototypeOf(obj, proto).
@@ -681,17 +756,14 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         // `util_format(rest(N))`: the body formats its arguments from N with
         // `js_util_format` (console.log).
         "util_format" => match call(inner()?)? {
-            ("rest", Some(i)) => tagged(
-                "util_format",
-                tagged("rest", index("rest", Some(i))?),
-            ),
+            ("rest", Some(i)) => tagged("util_format", tagged("rest", index("rest", Some(i))?)),
             _ => return Err("util_format(rest(N)) names the first formatted argument".into()),
         },
         _ => {
             return Err(format!(
                 "unknown effect `{}` (reads, coerce, calls, stores, sets_proto, returns, throws, identity, open, path)",
                 info::text(ts)
-            ))
+            ));
         }
     })
 }
@@ -946,9 +1018,11 @@ mod tests {
             parse_text("{ path(arg(0)); returns(prim(bool)) }").unwrap(),
             parse_text(long).unwrap()
         );
-        assert!(parse_text("{ path(self) }")
-            .unwrap_err()
-            .contains("path: unknown effect slot `self`"));
+        assert!(
+            parse_text("{ path(self) }")
+                .unwrap_err()
+                .contains("path: unknown effect slot `self`")
+        );
     }
 
     #[test]

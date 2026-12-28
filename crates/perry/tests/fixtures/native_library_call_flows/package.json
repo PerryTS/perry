@@ -31,6 +31,10 @@
       "f64"
      ],
      "returns": "jsvalue"
+    }, {
+     "name": "js_natfix_word",
+     "params": ["jsvalue"],
+     "returns": "f64"
     },
     {
      "name": "js_natfix_later",

@@ -7,7 +7,7 @@
 //! file only holds the outer dispatch `match`.
 use super::*;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use crate::native_value::MaterializationReason;
@@ -943,12 +943,7 @@ pub(crate) fn math_intrinsic_operands(e: &Expr) -> Option<&[Expr]> {
 /// of `expr_is_inert_primitive` and everything that reads it).
 pub(crate) fn inert_math_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INERT_MATH").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INERT_MATH"))
 }
 
 /// The operand lowers to a plain double by construction.

@@ -585,7 +585,7 @@ pub const MATRIX: &[MatrixRow] = &[
 /// mode and by the `styling_matrix_drift` integration test. Kept in the
 /// library so both callers share one canonical scanner implementation.
 pub mod drift {
-    use super::{Platform, Status, MATRIX};
+    use super::{MATRIX, Platform, Status};
     use std::collections::{BTreeSet, HashSet};
     use std::fs;
     use std::path::{Path, PathBuf};

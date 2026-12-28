@@ -1,8 +1,8 @@
 //! Expand attributed macro calls before their modules enter the runtime graph.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
-use swc_common::{Globals, Mark, Span, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, Span, SyntaxContext};
 use swc_ecma_ast::{self as ast, Pass};
 use swc_ecma_transforms_base::resolver;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};

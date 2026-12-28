@@ -1,5 +1,5 @@
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -7,8 +7,8 @@ use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
 use crate::lower::{
-    collect_for_of_pattern_leaves, dead_zone, emit_for_of_pattern_binding,
-    labeled_body_targets_loop, lower_expr, LoweringContext,
+    LoweringContext, collect_for_of_pattern_leaves, dead_zone, emit_for_of_pattern_binding,
+    labeled_body_targets_loop, lower_expr,
 };
 use crate::lower_patterns::*;
 
@@ -266,7 +266,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             }
         }
         ast::Stmt::Decl(ast::Decl::Class(class_decl)) => {
-            return class_stmt::lower_class_decl_stmt(ctx, stmt, class_decl)
+            return class_stmt::lower_class_decl_stmt(ctx, stmt, class_decl);
         }
         ast::Stmt::Decl(ast::Decl::Fn(fn_decl)) => {
             // Inner function declarations are compiled as closures and assigned to local variables.
@@ -328,6 +328,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 let func = lower_fn_decl(ctx, fn_decl)?;
                 let func_id = func.id;
                 ctx.register_func(func_name.clone(), func_id);
+                ctx.note_in_class_bodies(&func_id.to_string());
                 ctx.pending_functions.push(func);
                 // Also bind the local name so a downstream `LocalGet(name)`
                 // resolves to the FuncRef. We use a Let with `init: Some(FuncRef)`

@@ -1,7 +1,7 @@
 //! HIR-backed type facts for codegen type analysis.
 
 use perry_hir::types::Type as HirType;
-use perry_hir::{infer_expr_type, infer_refinable_expr_type, Expr, HirTypeFacts};
+use perry_hir::{Expr, HirTypeFacts, infer_expr_type, infer_refinable_expr_type};
 
 use crate::expr::FnCtx;
 

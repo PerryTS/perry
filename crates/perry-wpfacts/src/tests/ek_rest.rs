@@ -52,7 +52,9 @@ fn ek_rest_control() {
 /// RED on 1080f9b211: a rest destructuring of a split result.
 #[test]
 fn ek_rest_split() {
-    let (ok, why) = c_kept("const xs = \"a b c\".split(\" \");\n        const [x0, ...rest] = xs;\n        console.log(x0, rest.join(\" \"));");
+    let (ok, why) = c_kept(
+        "const xs = \"a b c\".split(\" \");\n        const [x0, ...rest] = xs;\n        console.log(x0, rest.join(\" \"));",
+    );
     assert!(ok, "the global C keeps its value: {why}");
 }
 

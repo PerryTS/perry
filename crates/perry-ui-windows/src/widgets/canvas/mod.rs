@@ -7,7 +7,7 @@ mod window;
 
 pub use images::load as load_image;
 
-use super::{register_widget_with_layout, set_fixed_height, set_fixed_width, WidgetKind};
+use super::{WidgetKind, register_widget_with_layout, set_fixed_height, set_fixed_width};
 use perry_ui::canvas::Recording;
 use std::cell::RefCell;
 use std::collections::HashMap;

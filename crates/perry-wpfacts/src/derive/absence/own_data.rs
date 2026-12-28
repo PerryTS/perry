@@ -52,7 +52,6 @@ pub(in crate::derive) fn not_unit_why(m: &Model, t: Tok, key: &str, a: Atom, cal
     };
     match &m.tmpls[tm as usize].kind {
         TmplKind::BObj { what: "json", .. } if call => format!("{base} (json: a call)"),
-        TmplKind::BObj { what: "json", .. } if m.is_marker(t) => format!("{base} (json: marker)"),
         TmplKind::BObj { what: "json", .. } => match own_data_or_absent_why(m, t, key, a) {
             Err(why) => format!("{base} (json: {why})"),
             Ok(()) => format!("{base} (json)"),

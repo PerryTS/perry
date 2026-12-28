@@ -326,7 +326,21 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors<const DIAGNOSTICS: bool>(
     {
         return;
     }
+    #[cfg(target_family = "wasm")]
+    if !DIAGNOSTICS {
+        let mut visit = visit;
+        return object_support::visit_slot_descriptors(header, &mut visit);
+    }
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, false>(header, visit);
+}
+
+/// The whole decoder, for the slot in `object_support`.
+#[cfg(target_family = "wasm")]
+pub(super) unsafe fn visit_every_kind(
+    header: *mut GcHeader,
+    visit: &mut dyn FnMut(GcMutableSlotDescriptor),
+) {
+    visit_gc_rewrite_slot_descriptors_with::<false, true>(header, visit);
 }
 
 /// The one body of [`visit_gc_rewrite_slot_descriptors`]. `INLINE_LAYOUT`
@@ -643,6 +657,9 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
             // leaf, or null while the capacity is 0.
             visit(pointer_slot(crate::record_array::elems_slot(user_ptr)));
         }
+        GcRewriteDescriptorKind::GrowingString => {
+            visit(pointer_slot(crate::string::growing::buffer_slot(user_ptr)));
+        }
         GcRewriteDescriptorKind::Scope => {
             let slots = user_ptr as *mut u64;
             for i in 0..crate::r#box::scope::scope_slot_count(header) {
@@ -739,6 +756,10 @@ pub(super) unsafe fn visit_gc_rewrite_slot_descriptors_shared<const DIAGNOSTICS:
         && crate::native_payload::callback_sabotage("rewrite")
     {
         return;
+    }
+    #[cfg(target_family = "wasm")]
+    if !DIAGNOSTICS {
+        return object_support::visit_slot_descriptors(header, visit);
     }
     visit_gc_rewrite_slot_descriptors_with::<DIAGNOSTICS, true>(header, visit);
 }

@@ -133,7 +133,9 @@ fn ranked_case(suffix_count: usize) -> (usize, usize) {
         (prefix, excluded, suffix),
         ("fixed", !(alphabet_mask | suffix_mask), "")
     );
-    println!("COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}");
+    println!(
+        "COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}"
+    );
     (count, work)
 }
 #[test]
@@ -225,51 +227,8 @@ fn observed_base64_dimensions_keep_every_incomparable_pair() {
 }
 
 #[test]
-fn fallback_tag_join_settles_without_growing_the_atom_table() {
+fn joining_constants_preserves_spelling_without_interning_more_atoms() {
     let mut m = Model::default();
-    m.finite_fallback = true;
-    let tag = m.atom("[object Object]");
-    let suffix = m.atom("x");
-    let left = model_node(&mut m, vec![tag], prim::STR | prim::UNDEF);
-    let right = model_node(&mut m, vec![suffix], prim::STR);
-    let atoms = m.atoms.len();
-    let (first, _) = m.plus_strs(left, right, [false; 2]);
-    assert!(m.join_strs(left, first));
-    let (next, _) = m.plus_strs(left, right, [false; 2]);
-    assert!(!m.join_strs(left, next));
-    assert!(m.strs_can_spell(next, "prototype"));
-    assert_eq!(m.atoms.len(), atoms);
-}
-
-#[test]
-fn fallback_doubling_and_substring_never_materialize_prefixes() {
-    use crate::model::Iv;
-    let mut m = Model::default();
-    m.finite_fallback = true;
-    let a = m.atom("a");
-    let mut recv = model_node(&mut m, vec![a], prim::STR);
-    let atoms = m.atoms.len();
-    for _ in 0..32 {
-        let (s, _) = m.plus_strs(recv, recv, [false; 2]);
-        recv = model_node(&mut m, vec![], prim::STR);
-        m.nodes[recv as usize].strs = s;
-    }
-    let start = m.node_l("start");
-    let end = m.node_l("end");
-    let dst = m.node_l("substring-result");
-    for (n, hi) in [(start, 0), (end, 1_i64 << 32)] {
-        m.nodes[n as usize].prim = prim::NUM;
-        m.nodes[n as usize].range = Iv::int(0, hi);
-    }
-    m.str_substring(dst, recv, start, end);
-    assert_eq!(m.nodes[dst as usize].strs, STRS_ALL);
-    assert_eq!(m.atoms.len(), atoms);
-}
-
-#[test]
-fn fallback_join_keeps_the_spellings_of_both_sides() {
-    let mut m = Model::default();
-    m.finite_fallback = true;
     let a = m.atom("a");
     let b = m.atom("b");
     let sa = m.str_set(&[a]);
@@ -279,7 +238,7 @@ fn fallback_join_keeps_the_spellings_of_both_sides() {
     assert_eq!(m.str_atoms(ab), &[a, b]);
     assert!(!m.strs_can_spell(ab, "prototype"));
     assert_eq!(m.strs_join(ab, sa), ab);
-    assert_eq!(m.strs_join(ab, STRS_TOP), STRS_ALL);
+    assert_eq!(m.strs_join(ab, STRS_TOP), STRS_TOP);
     assert_eq!(m.atoms.len(), atoms);
 }
 fn texts(m: &Model, s: StrSet) -> Vec<String> {
@@ -341,9 +300,11 @@ fn named_primitive_parts_are_their_texts() {
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
     let (s, _) = m.plus_strs(l, num, [false; 2]);
-    assert!(texts(&m, s)
-        .iter()
-        .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+    assert!(
+        texts(&m, s)
+            .iter()
+            .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom))
+    );
 }
 
 /// The galloping union and the chunked shared-run walk give what a merge
@@ -427,7 +388,7 @@ fn substring_span_is_the_listed_set_for_every_reader() {
                             let mut p = 0;
                             if let Some((lo, hi)) = iv {
                                 p |= prim::NUM;
-                                m.nodes[n as usize].range = Iv::int(lo, hi);
+                                m.nodes[n as usize].set_range(Iv::int(lo, hi));
                             }
                             if u {
                                 p |= prim::UNDEF;
@@ -548,7 +509,7 @@ fn substring_of_a_long_constant_by_a_counter_is_one_entry() {
     let (start, end) = (m.node_l("start"), m.node_l("end"));
     for (n, lo) in [(start, -1), (end, 0)] {
         m.nodes[n as usize].prim = prim::NUM;
-        m.nodes[n as usize].range = Iv::int(lo, 1_i64 << 40);
+        m.nodes[n as usize].set_range(Iv::int(lo, 1_i64 << 40));
     }
     let atoms = m.atoms.len();
     let dst = m.node_l("substring-result");
@@ -634,9 +595,10 @@ fn product_past_the_prefix_limit_keeps_the_common_head() {
     let lost = head_product(&mut control, &["C:"], &[]);
     assert_eq!(lost.len(), entries.len());
     assert_eq!(lost.iter().filter(|e| e.0.is_none()).count(), 136);
-    assert!(lost
-        .iter()
-        .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into()))));
+    assert!(
+        lost.iter()
+            .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into())))
+    );
     // Same (E, s) parts either way: the rule only adds the head.
     assert_eq!(bare(&lost), bare(&entries));
 }
@@ -662,12 +624,14 @@ fn product_of_no_common_head_is_unchanged() {
         let (rule, control) = (run(false), run(true));
         assert_eq!(rule, control);
         // Every entry that had a suffix is a bare exclusion entry.
-        assert!(rule
-            .iter()
-            .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":")));
-        assert!(rule
-            .iter()
-            .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty())));
+        assert!(
+            rule.iter()
+                .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":"))
+        );
+        assert!(
+            rule.iter()
+                .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty()))
+        );
     }
 }
 

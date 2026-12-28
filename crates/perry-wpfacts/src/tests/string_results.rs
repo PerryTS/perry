@@ -23,28 +23,20 @@ fn proven(v: &Verdict) -> bool {
     !matches!(v, Verdict::No(_))
 }
 
-/// `body` defines `f`; the site of `key` after `marker` is proven in both
-/// modes (per unit never stronger than whole).
 fn proves(body: &str, marker: &str, key: &str) {
     let src = format!("{body}\nconsole.log(f(\" a,b \"), f(\"c\"));\n");
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(&src, per_unit), &src, marker, key);
-        assert!(proven(&v), "per_unit={per_unit} {marker} .{key}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(&src), &src, marker, key);
+    assert!(proven(&v), "{marker} .{key}: {v:?}");
 }
 
 fn proven_src(src: &str, marker: &str, key: &str) {
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, marker, key);
-        assert!(proven(&v), "per_unit={per_unit} {marker} .{key}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(src), src, marker, key);
+    assert!(proven(&v), "{marker} .{key}: {v:?}");
 }
 
 fn unproven(src: &str, marker: &str, key: &str) {
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, marker, key);
-        assert!(!proven(&v), "per_unit={per_unit} {marker} .{key}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(src), src, marker, key);
+    assert!(!proven(&v), "{marker} .{key}: {v:?}");
 }
 
 #[test]
@@ -110,14 +102,12 @@ fn string_replace_result_length() {
     );
 }
 
-/// Control: `Array.prototype.slice` already births an exact Array (whole
-/// program; per unit the literal argument is another unit's value: CHB2's
-/// cause C).
+/// `Array.prototype.slice` creates an exact Array.
 #[test]
 fn array_slice_result_length() {
     let src =
         "function f(a: number[]) { return a.slice(1).length; }\nconsole.log(f([1, 2]), f([3]));\n";
-    let v = verdict_at(&facts_of(src, false), src, "a.slice", "length");
+    let v = verdict_at(&facts_of(src), src, "a.slice", "length");
     assert!(proven(&v), "{v:?}");
 }
 
@@ -152,21 +142,16 @@ fn receiver_that_may_be_a_host_value_is_unknown() {
 fn number_or_string_receiver_result_is_a_string() {
     let src = "function f(v: string | number) { return (typeof v === \"number\" ? v.toFixed(1) : v.trim()).length; }\n\
                console.log(f(1), f(\" a \"));\n";
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, "(typeof", "length");
-        assert!(proven(&v), "per_unit={per_unit}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(src), src, "(typeof", "length");
+    assert!(proven(&v), "{v:?}");
 }
 
-fn facts_of(src: &str, per_unit: bool) -> ProgramFacts {
+fn facts_of(src: &str) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "main", &path).expect("lowers"));
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }

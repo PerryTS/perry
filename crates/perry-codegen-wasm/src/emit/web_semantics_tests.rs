@@ -1,6 +1,6 @@
 //! Language results the web target must share with Node and the native targets.
 
-use super::{run_web_modules_with_dom, run_web_source, run_web_source_then, STUB_DOM};
+use super::{STUB_DOM, run_web_modules_with_dom, run_web_source, run_web_source_then};
 
 // `a || b`, `a && b` and `a ?? b` evaluate `a` once: the value they return is the
 // one they tested, so a call on the left runs once. Expected output is Node's.

@@ -1,4 +1,5 @@
-//! `for (… of e)` over a source annotated `Map` or `Set`: one loop.
+//! `for (… of e)` over a source annotated or constructed as a `Map` or `Set`,
+//! and `for (… of a.entries())` over an array: one loop.
 //!
 //! A TypeScript type is erased, so the loop asks the value once, at entry
 //! (`collectionWalkIterator`, `js_collection_walk_iterator`): `undefined` when
@@ -23,11 +24,11 @@
 //! pays the entry question and tests of a loop constant: a Boolean, which
 //! needs no root as `it` does. Closing the intrinsic
 //! iterator is unobservable: its prototype has no `return` and is locked.
+use super::LoweringContext;
 use super::for_head::map_set_delete_safe_for_of;
 use super::stmt_loops::{
     iterator_next_method_call, iterator_step_call, wrap_lazy_for_of_body_close_on_throw,
 };
-use super::LoweringContext;
 use crate::iterator_record::runtime;
 use crate::types::{LocalId, Type};
 use crate::{CompareOp, Expr, Stmt, UpdateOp};
@@ -38,17 +39,21 @@ use swc_ecma_ast as ast;
 /// `for (x of m.keys())` into the entry head `[x]`: an iterator's own item is
 /// then `x` itself, not an entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
 pub(crate) enum CollectionView {
-    Default = 0,
-    Entries = 1,
-    Keys = 2,
-    Values = 3,
+    Default = perry_abi::WALK_VIEW_DEFAULT,
+    Entries = perry_abi::WALK_VIEW_ENTRIES,
+    Keys = perry_abi::WALK_VIEW_KEYS,
+    Values = perry_abi::WALK_VIEW_VALUES,
+    /// `for (… of a.entries())` over a source typed as an array: the entry of
+    /// index `i` is `[i, a[i]]` while `i < a.length` (ECMA-262 23.1.5.1).
+    ArrayEntries = perry_abi::WALK_VIEW_ARRAY_ENTRIES,
 }
 
 impl CollectionView {
     /// The view the source loop of a rewritten head called; `Default` for a
     /// loop over the collection itself (`rewritten` false).
-    pub(crate) fn of(stmt: &ast::ForOfStmt, rewritten: bool) -> Self {
+    pub(crate) fn of(ctx: &LoweringContext, stmt: &ast::ForOfStmt, rewritten: bool) -> Self {
         let ast::Expr::Call(call) = stmt.right.as_ref() else {
             return Self::Default;
         };
@@ -57,13 +62,51 @@ impl CollectionView {
         };
         match callee.as_ref() {
             ast::Expr::Member(m) if rewritten => match &m.prop {
-                ast::MemberProp::Ident(p) if &*p.sym == "entries" => Self::Entries,
+                ast::MemberProp::Ident(p) if &*p.sym == "entries" => {
+                    match super::resolve_for_of_iterable_type(ctx, &m.obj) {
+                        Some(ty) if array_element(&ty).is_some() => Self::ArrayEntries,
+                        _ => Self::Entries,
+                    }
+                }
                 ast::MemberProp::Ident(p) if &*p.sym == "keys" => Self::Keys,
                 ast::MemberProp::Ident(p) if &*p.sym == "values" => Self::Values,
                 _ => Self::Default,
             },
             _ => Self::Default,
         }
+    }
+}
+
+impl CollectionView {
+    /// The type the loop's source has as a collection of entries.
+    pub(crate) fn source_type(self, ty: Option<Type>) -> Option<Type> {
+        match (self, ty.as_ref().and_then(array_element)) {
+            (Self::ArrayEntries, Some(of)) => Some(Type::Generic {
+                base: "Map".to_string(),
+                type_args: vec![Type::Number, of.clone()],
+            }),
+            _ => ty,
+        }
+    }
+
+    /// The type of the local that holds the source, whose entries are `entries`.
+    pub(crate) fn holder_type(self, entries: Vec<Type>) -> Type {
+        match (self, entries.get(1)) {
+            (Self::ArrayEntries, Some(of)) => Type::Array(Box::new(of.clone())),
+            _ => Type::Generic {
+                base: "Map".to_string(),
+                type_args: entries,
+            },
+        }
+    }
+}
+
+/// The element type of an array type.
+pub(super) fn array_element(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Array(of) => Some(of),
+        Type::Generic { base, type_args } if base == "Array" => type_args.first(),
+        _ => None,
     }
 }
 
@@ -184,6 +227,18 @@ impl CollectionWalk {
         }
     }
 
+    /// Slot `slot` of the entry at the cursor.
+    fn entry_slot(&self, slot: usize) -> Expr {
+        let of = Box::new(Expr::LocalGet(self.collection));
+        let idx = Box::new(Expr::LocalGet(self.index));
+        match (self.view, slot) {
+            (CollectionView::ArrayEntries, 0) => *idx,
+            (CollectionView::ArrayEntries, _) => Expr::index_get_at(of, idx, self.byte_offset),
+            (_, 0) => Expr::MapEntryKeyAt { map: of, idx },
+            _ => Expr::MapEntryValueAt { map: of, idx },
+        }
+    }
+
     /// The item of this step: the iterator's value, or the collection's
     /// element (a fresh `[key, value]` pair for a Map).
     pub(crate) fn item(&self) -> Expr {
@@ -193,7 +248,7 @@ impl CollectionWalk {
                 idx: Box::new(Expr::LocalGet(self.index)),
             }
         } else {
-            super::map_entry_pair(self.collection, self.index)
+            Expr::Array(vec![self.entry_slot(0), self.entry_slot(1)], None)
         };
         runtime(
             "arrayRecordForValue",
@@ -225,13 +280,7 @@ impl CollectionWalk {
             out.extend(pulled.map(Stmt::Expr));
         }
         for (slot, name, id, ty) in slots {
-            let map = Box::new(Expr::LocalGet(self.collection));
-            let idx = Box::new(Expr::LocalGet(self.index));
-            let own = if slot == 0 {
-                Expr::MapEntryKeyAt { map, idx }
-            } else {
-                Expr::MapEntryValueAt { map, idx }
-            };
+            let own = self.entry_slot(slot);
             let init = if whole_item {
                 runtime(
                     "arrayRecordForValue",
@@ -292,9 +341,25 @@ impl CollectionWalk {
                 else_branch: None,
             };
         }
-        let (mut out, cursor, prefix) =
-            map_set_delete_safe_for_of(ctx, self.collection, self.index, self.is_set, at);
-        debug_assert!(prefix.is_empty());
+        let (mut out, cursor) = if self.view == CollectionView::ArrayEntries {
+            let live = Expr::Compare {
+                byte_offset: at,
+                op: CompareOp::Lt,
+                left: Box::new(Expr::LocalGet(self.index)),
+                right: Box::new(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: at,
+                    object: Box::new(Expr::LocalGet(self.collection)),
+                    property: "length".to_string(),
+                }),
+            };
+            (Vec::new(), live)
+        } else {
+            let (lets, cursor, prefix) =
+                map_set_delete_safe_for_of(ctx, self.collection, self.index, self.is_set, at);
+            debug_assert!(prefix.is_empty());
+            (lets, cursor)
+        };
         let next = ctx.fresh_local();
         let next_name = format!("__walk_next_{next}");
         ctx.locals.push((next_name.clone(), next, Type::Any));

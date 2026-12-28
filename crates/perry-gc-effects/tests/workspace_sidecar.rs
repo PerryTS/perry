@@ -13,7 +13,7 @@
 //! When a fact goes red, `perry-gc-effects why --archive <runtime.a>
 //! --archive <stdlib.a> <symbol>` prints what now taints it.
 
-use perry_gc_effects::sidecar::{archive_key, combination_name, Sidecar};
+use perry_gc_effects::sidecar::{Sidecar, archive_key, combination_name};
 use perry_gc_effects::{Class, Table};
 use std::path::{Path, PathBuf};
 

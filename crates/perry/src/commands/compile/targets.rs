@@ -13,7 +13,7 @@
 //! `compile.rs` (Apple-specific link command construction reads
 //! `apple_sdk_version` etc.).
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -243,7 +243,9 @@ pub(super) fn compile_for_ios_widget(
     }
 
     if widgets.is_empty() {
-        return Err(anyhow!("No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."));
+        return Err(anyhow!(
+            "No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."
+        ));
     }
 
     match format {
@@ -557,7 +559,9 @@ pub(super) fn compile_for_watchos_widget(
     }
 
     if widgets.is_empty() {
-        return Err(anyhow!("No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."));
+        return Err(anyhow!(
+            "No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."
+        ));
     }
 
     match format {
@@ -651,8 +655,12 @@ pub(super) fn compile_for_watchos_widget(
                 println!("    -o {}/WidgetExtension", output_dir.display());
             }
             OutputFormat::Json => {
-                println!("{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"watchos-widget\", \"built\": false}}",
-                    output_dir.display(), widgets.len(), total_size);
+                println!(
+                    "{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"watchos-widget\", \"built\": false}}",
+                    output_dir.display(),
+                    widgets.len(),
+                    total_size
+                );
             }
         }
     } else {
@@ -927,7 +935,7 @@ pub(super) fn compile_metallib_for_bundle(
             return Err(anyhow!(
                 "metal_sources is only supported on ios/tvos/watchos/visionos (got {:?})",
                 other
-            ))
+            ));
         }
     };
 
@@ -1004,7 +1012,9 @@ pub(super) fn compile_for_android_widget(
     }
 
     if widgets.is_empty() {
-        return Err(anyhow!("No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."));
+        return Err(anyhow!(
+            "No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."
+        ));
     }
 
     let app_package = args.app_bundle_id.as_deref().unwrap_or("com.perry.widget");
@@ -1079,11 +1089,17 @@ pub(super) fn compile_for_android_widget(
             );
             println!("  2. Copy xml/ to app/src/main/res/xml/");
             println!("  3. Merge AndroidManifest_snippet.xml into your AndroidManifest.xml");
-            println!("  4. Add Glance dependency: implementation \"androidx.glance:glance-appwidget:1.1.0\"");
+            println!(
+                "  4. Add Glance dependency: implementation \"androidx.glance:glance-appwidget:1.1.0\""
+            );
         }
         OutputFormat::Json => {
-            println!("{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"android-widget\"}}",
-                output_dir.display(), widgets.len(), total_size);
+            println!(
+                "{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"android-widget\"}}",
+                output_dir.display(),
+                widgets.len(),
+                total_size
+            );
         }
     }
 
@@ -1269,7 +1285,9 @@ pub(super) fn compile_for_wearos_tile(
     }
 
     if widgets.is_empty() {
-        return Err(anyhow!("No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."));
+        return Err(anyhow!(
+            "No Widget() declarations found. Import {{ Widget }} from 'perry/widget' and call Widget({{...}})."
+        ));
     }
 
     let app_package = args.app_bundle_id.as_deref().unwrap_or("com.perry.tile");
@@ -1335,8 +1353,12 @@ pub(super) fn compile_for_wearos_tile(
             println!("     implementation \"androidx.wear.tiles:tiles-material:1.4.0\"");
         }
         OutputFormat::Json => {
-            println!("{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"wearos-tile\"}}",
-                output_dir.display(), widgets.len(), total_size);
+            println!(
+                "{{\"output\": \"{}\", \"widgets\": {}, \"size\": {}, \"target\": \"wearos-tile\"}}",
+                output_dir.display(),
+                widgets.len(),
+                total_size
+            );
         }
     }
 

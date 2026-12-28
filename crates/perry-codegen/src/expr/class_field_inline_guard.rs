@@ -13,7 +13,7 @@
 //! The exact ShapeId carries the raw-f64 lane rep, so a representation change
 //! must move to a different ShapeId before a check against it can pass again.
 
-use crate::types::{I1, I16, I32, I64, I8};
+use crate::types::{I1, I8, I16, I32, I64};
 
 use super::FnCtx;
 

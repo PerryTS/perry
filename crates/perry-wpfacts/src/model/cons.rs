@@ -439,29 +439,7 @@ pub enum Cons {
     /// aside at its index until the body activates (`Act::foreign`): no
     /// flow, no effect.
     Detached,
-    /// The node is the value a contract function `f` stores under `key`
-    /// into its parameter `dst`'s argument (`reach`: into what it reaches)
-    /// (DECISIONS 118; `dst` `u32::MAX`: into what its receiver reaches,
-    /// and `Key::Any` a computed key, DECISIONS 149): a marker of one of
-    /// `f`'s parameters is that argument, which the reader stores; any
-    /// other value escapes.
-    StoreOut {
-        f: FnIdx,
-        dst: u32,
-        reach: bool,
-        /// A keyed reach (design §18.4): what the argument holds under it.
-        via: Opt32,
-        /// The key: `Key::Named(key)` when `named`, else `Key::Any(key)`
-        /// (`Key::of_parts`).
-        named: bool,
-        key: u32,
-        reason: u32,
-        /// The receiver's reach marker stored into (`dst` `u32::MAX`).
-        at: Tok,
-        /// What the store met: `at`, or (a receiver-rooted store, DECISIONS
-        /// 149b) another function's marker or ⊤.
-        to: Tok,
-    },
+
     /// dst ⊇ read(read(t, `prototype`), key) for every t in the node
     /// (`E.prototype.key`): a builtin namespace whose prototype's own
     /// member `key` is final reads the native it names
@@ -588,6 +566,15 @@ pub enum Cons {
     CallThis { call: CallId, this: Tok },
     /// The node is a `new` callee.
     New { call: CallId },
+    /// The node holds the species `subarray` constructs its result with
+    /// (ECMA-262 23.2.3.30 steps 14-19, TypedArraySpeciesCreate) for the
+    /// view `view`. An intrinsic typed-array constructor is `new` by
+    /// `call`, whose arguments stand for the view's internal slots: it
+    /// hands them to no program code. Every other value is constructed
+    /// with the list the clause gives, « buffer, beginByteOffset,
+    /// newLength », buffer the view's [[ViewedArrayBuffer]]
+    /// (`Model::view_species`).
+    NewViewSpecies { call: CallId, view: Tok },
     /// The node holds the constructor a built-in makes its result with
     /// (the `this` of `Array.from`/`Array.of`, an array's species): a
     /// program constructor (a class or function of the program's code) is
@@ -599,7 +586,7 @@ pub enum Cons {
     /// New-target values paired with one target, rebuilt from ReflectNew.
     ReflectNewTarget { call: CallId, target: Tok },
     /// `new Name(...)` of a builtin constructor named in the source: runs
-    /// once per call (the holder holds one marker token), so an instance
+    /// once per call, so an instance
     /// that renames the call constructs its own object.
     NewNamed { name: Atom, call: CallId },
     /// The node is a method-call receiver (`recv.key(...)`).
@@ -630,52 +617,7 @@ pub enum Cons {
     /// A realm field already retains its canonical value. Storing it again
     /// exposes no new reach; every other alternative takes the usual sink.
     RuntimeStore { reason: u32, retained: Tok },
-    /// A parameter of a closed class's stand-in constructor (design §18.13,
-    /// DECISIONS 109): an instance of another unit's contract (a stand-in)
-    /// goes to the defining unit's constructor through the argument
-    /// contract, which describes it there as the same stand-in, so that
-    /// unit's census covers what the constructor does with it; an array
-    /// leaves by its element cell (DECISIONS 94, 149e: the parameter is
-    /// checked as a published value, `Gen::check_value`, and the argument
-    /// contract names it); any other token escapes, with the reason.
-    /// DECISIONS 152: a parameter marker of this unit's function (its
-    /// callers' value) is handed over by that function's contract
-    /// (`FnContract::param_handovers`): the callers' units pass what they
-    /// hold to argument `arg` of the constructor `ctor` themselves.
-    HandOver { reason: u32, ctor: Tok, arg: u32 },
-    /// DECISIONS 149d: what a receiver-rooted store of function `f` puts
-    /// into an object of this unit: every value but `f`'s parameter and
-    /// argument markers, which are `f`'s receiver flow (`Cons::StoreOut`).
-    OwnOnly { f: FnIdx, dst: NodeId },
-    /// SHC6 h4: what a store into a published method's receiver marker
-    /// puts into this unit's own instances (`store_into_own_instances`):
-    /// every value, a marker (a caller's value, relative to a caller that
-    /// may run the method unseen) as ⊤.
-    CallerValue { dst: NodeId, reason: u32 },
-    /// The `this` of a contract stand-in of another unit's class `tmpl`
-    /// (design §11.2): its instances are inside the contract; any other
-    /// receiver escapes (that unit runs the method on it unseen).
-    /// `this` of another unit's method: only that class's instances (and,
-    /// for a static method, its class object); any other receiver escapes.
-    /// `this` (`Model::this_contracts`, `u32::MAX`: none) is the method's
-    /// receiver contract (DECISIONS 57): a token of a subclass of `tmpl` is
-    /// admitted with the published effects on it.
-    ContractThis {
-        tmpl: TmplId,
-        reason: u32,
-        statics: bool,
-        this: u32,
-    },
-    /// `this` of the override token of (`tmpl`, `key`) (DECISIONS 97): a
-    /// method's receiver marker records the call (`Model::this_calls`);
-    /// `tmpl`'s receiver token passes (it stands for the class's own
-    /// instances, which no subclass key reaches); any other receiver
-    /// escapes with `reason`, as for an unknown callee.
-    OverrideThis {
-        tmpl: TmplId,
-        key: Atom,
-        reason: u32,
-    },
+
     /// Once anything (a token or a primitive) reaches the node, `dst` holds
     /// ⊤ and everything `from` holds: the result of a call that exists only
     /// when an argument reaches it.
@@ -699,7 +641,7 @@ pub enum Cons {
     /// `type` may pick a data loader.
     ImportSpec { call: CallId, loaders: bool },
     /// Once ⊤ reaches the node, `dst` holds ⊤ (all kinds) for `reason`; a
-    /// data value or a marker leaves it inert (an instance's ⊤ arrives as
+    /// data value leaves it inert (an instance's ⊤ arrives as
     /// ⊤). The result of a rule that is unknown only when the node is: an
     /// accessor walk over a holder whose any-key node holds ⊤.
     TopIfTop { dst: NodeId, reason: u32 },
@@ -726,9 +668,9 @@ pub enum Cons {
     /// read of `key` (own field, prototype chain, unknown-key field,
     /// accessor; `Model::load_from`) holds only `undefined`/`null`. One
     /// predicate (`guard::TRUTHY` on that read): any object, function,
-    /// marker, ⊤ or primitive kind other than `undefined`/`null` in the read
-    /// passes the token, re-checked as the read grows (monotone). ⊤ and
-    /// markers in `x` always pass. A rule of the program text, like
+    /// ⊤ or primitive kind other than `undefined`/`null` in the read
+    /// passes the token as the read grows. TOP always passes. A rule of the program
+    /// text, like
     /// `NotNullish`. `test` is the read's guard: `guard::TRUTHY` (rule G2,
     /// `x.key` truthy) or one of `guard::IS_FALSE`/`NOT_FALSE`/`IS_TRUE`/
     /// `NOT_TRUE` (rule G1, `x.key === false`/`true` decided).
@@ -736,7 +678,7 @@ pub enum Cons {
     /// A value a promise is resolved with (Promise Resolve Functions,
     /// ECMA-262 27.2.1.3.2 steps 7-15; a then-callback's result,
     /// `Promise.resolve`, `await`): it fulfils the promise as itself only
-    /// when its `then` read is not callable. Its primitives, ⊤ and markers
+    /// when its `then` read is not callable. Its primitives, ⊤
     /// flow into `dst`; an object token flows once its read of `then` (own
     /// field, chain, accessor; `Model::load_from`) may hold a value no call
     /// takes (`guard::NOT_CALLABLE`: a primitive, `undefined` of a missing
@@ -751,7 +693,7 @@ pub enum Cons {
     /// `undefined` (perry-runtime symbol/iterator.rs `iterator_from_method`;
     /// any other non-callable value throws, and a method whose closure
     /// pointer is null, a non-pointer callable such as a class ref, also
-    /// leaves the value). Its primitives, ⊤, markers and array-likes (the
+    /// leaves the value). Its primitives, ⊤ and array-likes (the
     /// array arm's, or a for-of record's payload) flow into `dst`; an
     /// object token flows once its `@@iterator` read (own field, chain,
     /// accessor; `Model::load_from`) may hold a value that is no program,
@@ -760,9 +702,7 @@ pub enum Cons {
     IterSelf { dst: NodeId },
     /// The left operand of `l && r`: its falsy part flows into `dst` (the
     /// result is `l` only when it is falsy, and every object is truthy):
-    /// its primitive kinds that have a falsy value, ⊤ as those kinds only,
-    /// and its parameter or argument markers (a caller's value). No object
-    /// or function token. A rule of the program text, like `NotNullish`.
+    /// primitive kinds that admit falsy values. TOP contributes only those kinds.
     Falsy { dst: NodeId },
     /// The argument of a defaulted parameter: its values but `undefined`
     /// flow into the parameter's local `dst` (the default replaces
@@ -784,7 +724,7 @@ pub enum Cons {
     /// Rule RP2-false (`solve/record_entry.rs`): the values the array arm of
     /// a guarded iterator record may see: only those
     /// `arrayRecordNeedsIterator` may answer false for
-    /// (`Model::array_arm_may_see`: an Array object, ⊤, a marker).
+    /// (`Model::array_arm_may_see`: an Array object, ⊤).
     ArrayRecordEntry { dst: NodeId },
     /// Rule SPREAD-POS (`solve/record_entry.rs`): what the joined
     /// parameters of a spread call take from the spread value: every value
@@ -799,12 +739,12 @@ pub enum Cons {
     /// Rule EE-ADD (node's `_addListener`, `builtins::program_events_add`):
     /// one part of the values a registration reads off an emitter.
     /// `events_part::MAP`: the `_events` maps the program may hold, every
-    /// object or function token and marker, no ⊤ (the runtime-born map of
+    /// object or function token, no ⊤ (the runtime-born map of
     /// an emitter, or an escaped value: no program state to model) and no
     /// primitive. `events_part::FN`: of `events[type]`, the values whose
     /// `typeof` is "function" (`builtins::surely_callable`, a callable
     /// Proxy). `events_part::LIST`: of `events[type]`, the other objects.
-    /// ⊤ and markers pass `FN` and `LIST`. Per token (monotone).
+    /// ⊤ pass `FN` and `LIST`. Per token (monotone).
     /// `events_part::PRIM`: the primitives of `_events` alone (rule EE-NEW).
     EventsPart { part: u8, dst: NodeId },
     /// Rule SPREAD-POS: the tokens of a call's spread node other than the
@@ -831,10 +771,16 @@ pub enum Cons {
     /// "string", "number", "boolean" or "undefined": only its primitives
     /// of `mask` (the one type with that typeof result, ECMA-262 13.5.3)
     /// flow into `dst`; no object or function token (typeof gives
-    /// "object" / "function"), but ⊤ and markers (unknown values, which
+    /// "object" / "function"), but ⊤ (unknown values, which
     /// may be of that type) pass. A rule of the program text, like
-    /// `NotNullish`.
-    TypeIs { mask: u16, dst: NodeId },
+    /// `NotNullish`. `unknown` false: ⊤ does not pass either, only
+    /// the primitives (`Cons::NoGetter`: the caller gives what an unknown
+    /// value stands for).
+    TypeIs {
+        mask: u16,
+        unknown: bool,
+        dst: NodeId,
+    },
     /// A failed `x instanceof ArrayBuffer` (`shared`: `SharedArrayBuffer`)
     /// of the intrinsic binding: the values but the built-in buffer objects
     /// of that kind flow into `dst`. The compiled program answers the bare
@@ -860,7 +806,7 @@ pub enum Cons {
     /// `%C.prototype%` (a native object of the family, an instance of a
     /// program class whose `extends` chain ends at the built-in `C` (for
     /// `Error` also a NativeError); `Model::not_instance_drops`) flow into
-    /// `dst`; ⊤, a Proxy, a marker and every primitive pass. The compiled
+    /// `dst`; ⊤, a Proxy and every primitive pass. The compiled
     /// program answers the bare name by the native brand and by the class
     /// chain (perry-runtime `object/instanceof.rs`), OrdinaryHasInstance
     /// (ECMA-262 7.3.22). `hook` holds what `C[@@hasInstance]` may find: a
@@ -894,7 +840,7 @@ pub enum Cons {
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
     /// Get, no ToString). Every value but a token of the RegExp family
     /// (a literal's or a constructor's birth, the objects with that slot)
-    /// flows into `dst`: other objects, ⊤, markers and every primitive.
+    /// flows into `dst`: other objects, ⊤ and every primitive.
     NotRegExp { dst: NodeId },
     /// A value given as a prototype (`__proto__` store, `setPrototypeOf`,
     /// `Object.create`): dst ⊇ the node's objects (⊤ included) and `null`.
@@ -903,7 +849,7 @@ pub enum Cons {
     /// throw (20.1.2.23, 20.1.2.2).
     ProtoObjects { dst: NodeId },
     /// ToObject of the node's values (ECMA-262 7.1.18) for what is an
-    /// object already: its object and function tokens, ⊤ and its markers
+    /// object already: its object and function tokens, ⊤
     /// flow into `dst`; no primitive does (ToObject never returns one). A
     /// primitive's wrapper is a separate `Guard` of the caller, one per
     /// kind (`guard::BOXED_NUM` .. `BOXED_OTHER`, `builtins::to_object_into`). A rule of the program text, like
@@ -914,7 +860,7 @@ pub enum Cons {
     /// typeof table: an Object without [[Call]] is "object", one with
     /// [[Call]] "function"). "object" drops every token that is surely
     /// callable (`Model::typeof_function_tok`), "function" every token that
-    /// is never callable (`builtins::never_callable`); ⊤, markers and a
+    /// is never callable (`builtins::never_callable`); ⊤ and a
     /// token of unknown kind flow into `dst`. No primitive does (the
     /// caller's `TypeIs` adds `null` under "object"). A rule of the program
     /// text, like `Objects`.
@@ -923,7 +869,7 @@ pub enum Cons {
     /// conversion to interface type I (a platform object implementing I,
     /// else a TypeError). Only the host-born objects whose declared chain
     /// reaches `proto` (the atom of `I.prototype`; an interface inheriting
-    /// from I included), ⊤ and markers flow into `dst`; no primitive, no
+    /// from I included), ⊤ flow into `dst`; no primitive, no
     /// Proxy (`host::effects::branded`). A program class instance flows
     /// once `super()` into the [[Construct]] of such an interface made it
     /// a platform object (HOSTCTOR, `host::construct::brand_slot`); no
@@ -931,10 +877,6 @@ pub enum Cons {
     Brand { proto: Atom, dst: NodeId },
     /// Every object token reaches a HARD operation.
     Hard { kind: Hard, reason: u32 },
-    /// DECISIONS 242 (contract half): another unit's function reads `key`
-    /// on the argument this node holds (`FnContract::reach_keys`): a miss
-    /// site without a value (`Model::note_chain_miss` on every token).
-    Miss { key: Key },
     /// `delete o.key`: E7 HARD on every object token; on ⊤ (which may be a
     /// builtin prototype) a write of `key` only.
     DeleteKey { key: Atom, reason: u32 },
@@ -973,7 +915,23 @@ pub enum Cons {
     /// whose attributes are the descriptor's), as a class getter is; the
     /// value is stored by the caller. Any other token (a key it holds as
     /// data, a class instance, ⊤, a data descriptor on a literal): E5 HARD.
-    DefineKey { key: Atom, data: bool, reason: u32 },
+    /// `en`: the node of the descriptor's `enumerable` (`NO_NODE`: not
+    /// known), for a member the prototype was born with
+    /// (`Model::member_defs`).
+    DefineKey {
+        key: Atom,
+        data: bool,
+        reason: u32,
+        en: NodeId,
+    },
+    /// The node holds the objects an accessor descriptor defines `key` on,
+    /// and `get` holds its [[Get]]. An accessor property whose [[Get]] is
+    /// undefined reads `undefined` (ECMA-262 10.1.8.1 OrdinaryGet step 6):
+    /// where `get` may be `undefined`, so may the property's value, for
+    /// every read of it: by name, as an element, by an algorithm that takes
+    /// all own values. A descriptor that is no accessor literal stores its
+    /// `value`, absent ones included, and needs no such rule.
+    NoGetter { key: Atom, get: NodeId },
     /// `Object.defineProperties(o, map)`: the node holds the maps. A literal
     /// with exactly its birth keys defines each of them by the descriptor
     /// under it (`DefineDesc`); any other map defines its own values
@@ -1380,11 +1338,12 @@ pub enum Cons {
     },
     /// The node is the key of `defineProperty(o, k, desc)` in a for-in body:
     /// a run's one key defines it as a constant key does (`DefineKey`);
-    /// any other key is E5 HARD.
+    /// any other key is E5 HARD. `en`: as in `DefineKey`.
     DefineKeyed {
         o: NodeId,
         reason: u32,
         accessor: bool,
+        en: NodeId,
     },
     /// DEL-KEY: the node is the key of `delete o[k]` (ECMA-262 13.5.1.2:
     /// [[Delete]] of the one own property ToPropertyKey(k) names, 10.1.10).
@@ -1445,9 +1404,10 @@ pub enum Cons {
     /// global object returns join the global's any-key field. Any other
     /// receiver or key: E5 HARD, a store of `value` under any key and the
     /// computed-key accessors, as before.
-    /// `desc`: the descriptor node of a call of `Object.defineProperty` as a
-    /// value (`NO_NODE`: the direct call): a key of String constants defines
-    /// each by name as the direct call does (`Cons::DefineDesc`).
+    /// `by_value`: a call of `Object.defineProperty` as a value, whose
+    /// descriptor node `desc` is: a key of String constants defines each by
+    /// name as the direct call does (`Cons::DefineDesc`). Of the direct call
+    /// `desc` is the node of the descriptor's `enumerable` (`DefineAny::en`).
     DefineAnyKey {
         o: NodeId,
         key: NodeId,
@@ -1460,6 +1420,7 @@ pub enum Cons {
         accessor: bool,
         /// `DefineAny::annexb`.
         annexb: bool,
+        by_value: bool,
         desc: NodeId,
     },
     /// The node is the key of a store into `o` in a for-in body: a run's one
@@ -1695,7 +1656,7 @@ pub enum Cons {
     /// `ta` B1. Otherwise the node holds the viewed buffer: each of its
     /// objects has the getters under those keys and `@@toStringTag` (read
     /// by `Object.prototype.toString`, 20.1.3.6) looked up into `look`,
-    /// and ⊤, a marker or a Proxy marks `ta` B1.
+    /// and ⊤, a Proxy marks `ta` B1.
     ConvBufferWatch { ta: Tok, look: NodeId },
     /// The node holds the source of view `view`'s [[ViewedArrayBuffer]]
     /// (`VIEWED_BUFFER`). `share`: a view of the same memory (`subarray`,
@@ -1715,15 +1676,7 @@ pub enum Cons {
     /// nodes its receivers found): arguments and result bind once per
     /// (call, function) (the argument half of `CallThis`).
     CallArgs { call: CallId },
-    /// The node is the result of run `run` (`Node::frame`), bound to
-    /// `call`: the call's result takes each value, except that the family
-    /// of the run's argument marker for a parameter is the caller's own
-    /// argument there (DECISIONS 44 (b), `Model::ret_into`).
-    RetInto { call: CallId, run: u32 },
-    /// The node is argument `i` of `call`, bound to run `run`: each marker
-    /// it gains is what the run's result returns of that parameter's marker
-    /// family (DECISIONS 44 (b), `Model::arg_into`).
-    ArgInto { call: CallId, run: u32, i: u32 },
+
     /// The node is the source of an object spread / `Object.assign` into
     /// the values of `into`: each source object copies its own keys, key
     /// by key, into each target (`Model::spread_into`), never through one
@@ -1777,10 +1730,6 @@ pub enum Cons {
     /// (`f.call(x)`): each value runs the native with it as `this`
     /// (`Model::native_this`).
     NativeThis { call: CallId, f: Tok },
-    /// FB-WALK-SITE: the node is a walk's (`Model::shared_act`) in the
-    /// fallback: its first value makes the edges its sites wait for
-    /// (`Model::walk_live`). It copies nothing itself.
-    WalkLive,
     /// The node is a method node some call sites bound through: a builtin
     /// namespace value in it runs per (call, receiver) (`callee_sites`).
     BuiltinCallee,
@@ -1986,7 +1935,6 @@ impl Cons {
                 | Cons::CopyLen { .. }
                 | Cons::ElemUndef { .. }
                 | Cons::StoreIndexed { .. }
-                | Cons::RetInto { .. }
                 | Cons::Defined { .. }
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
@@ -2038,6 +1986,7 @@ impl Cons {
             Cons::Call { .. } => "call",
             Cons::CallThis { .. } => "callthis",
             Cons::New { .. } => "new",
+            Cons::NewViewSpecies { .. } => "newviewspecies",
             Cons::NewProgram { .. } => "newprogram",
             Cons::FromArrayLike { .. } => "fromarraylike",
             Cons::ReflectNew { .. } => "reflectnew",
@@ -2049,12 +1998,6 @@ impl Cons {
             Cons::InterpRuns { .. } => "interpruns",
             Cons::Raise { .. } => "raise",
             Cons::HandRaise { .. } => "handraise",
-            Cons::HandOver { .. } => "handover",
-            Cons::OwnOnly { .. } => "ownonly",
-            Cons::CallerValue { .. } => "callervalue",
-            Cons::StoreOut { .. } => "storeout",
-            Cons::ContractThis { .. } => "contractthis",
-            Cons::OverrideThis { .. } => "overridethis",
             Cons::TopIfAny { .. } => "topifany",
             Cons::RequireSpec { .. } => "requirespec",
             Cons::ImportSpec { .. } => "importspec",
@@ -2096,7 +2039,6 @@ impl Cons {
             Cons::TypeofObject { .. } => "typeofobject",
             Cons::Brand { .. } => "brand",
             Cons::Hard { .. } => "hard",
-            Cons::Miss { .. } => "miss",
             Cons::DeleteKey { .. } => "deletekey",
             Cons::HasProp { .. } => "hasprop",
             Cons::OwnProp { .. } => "ownprop",
@@ -2104,6 +2046,7 @@ impl Cons {
             Cons::Meta { .. } => "meta",
             Cons::AddsKeys => "addskeys",
             Cons::DefineKey { .. } => "definekey",
+            Cons::NoGetter { .. } => "nogetter",
             Cons::DefineAll { .. } => "defineall",
             Cons::DefineDesc { .. } => "definedesc",
             Cons::Implicit { .. } => "implicit",
@@ -2194,8 +2137,6 @@ impl Cons {
             Cons::ViewedBuffer { .. } => "viewedbuffer",
             Cons::ThisTo { .. } => "thisto",
             Cons::CallArgs { .. } => "callargs",
-            Cons::RetInto { .. } => "retinto",
-            Cons::ArgInto { .. } => "arginto",
             Cons::Spread { .. } => "spread",
             Cons::JsonCopy { .. } => "jsoncopy",
             Cons::SpreadFrom { .. } => "spreadfrom",
@@ -2203,7 +2144,6 @@ impl Cons {
             Cons::OwnProtoKey { .. } => "ownprotokey",
             Cons::ThisInst { .. } => "thisinst",
             Cons::NativeThis { .. } => "nativethis",
-            Cons::WalkLive => "walklive",
             Cons::BuiltinCallee => "builtincallee",
             Cons::ProxyCallee { .. } => "proxycallee",
             Cons::HolderStep { .. } => "holderstep",
@@ -2296,10 +2236,6 @@ impl Cons {
             | Cons::StrSplit { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
-            | Cons::ArgInto { .. }
-            | Cons::RetInto { .. }
-            // Rule JSON-TOJSON: the Proxy as the value of `toJSON`: the rule only
-            // asks whether it is callable; its [[Call]] is the touch's own call.
             | Cons::JsonOwn { .. }
             | Cons::UnnamedSet { .. } => ProxyOperand::Value,
             // No internal method of the Proxy runs, and the rule does nothing on it
@@ -2312,7 +2248,6 @@ impl Cons {
             | Cons::Identity { .. }
             | Cons::MapKeyed { .. }
             | Cons::Detached
-            | Cons::WalkLive
             | Cons::Raise { .. }
             | Cons::HandRaise { .. }
             | Cons::ProtoMethods { .. }
@@ -2346,13 +2281,6 @@ impl Cons {
             // A refutation marker: its replay adds the ordinary read on the object
             // node (`own_gate`), where a Proxy reaches the IdxLoad arm.
             Cons::OwnGate { .. } => ProxyOperand::Value,
-            // Values a store puts into own instances, OwnOnly's receiver-rooted store
-            // and StoreOut's contract store: value flows, no internal method of the
-            // stored value runs. StoreOut's publication to the reader is the contract
-            // check's (`publish_result`), as for every value of this unit.
-            Cons::CallerValue { .. } | Cons::OwnOnly { .. } | Cons::StoreOut { .. } => {
-                ProxyOperand::Value
-            }
             // The `this` of a literal's method closures: a Proxy is no closure; its
             // [[Call]] (10.5.12) binds thisArg at each call (`bind_via`, `proxy_call`).
             Cons::ThisFrom { .. } => ProxyOperand::Value,
@@ -2387,6 +2315,7 @@ impl Cons {
             | Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::FromArrayLike { .. }
             | Cons::ReflectNew { .. }
@@ -2402,6 +2331,7 @@ impl Cons {
             | Cons::DeleteIdx { .. }
             | Cons::Meta { .. }
             | Cons::DefineKey { .. }
+            | Cons::NoGetter { .. }
             | Cons::DefineAll { .. }
             | Cons::Implicit { .. }
             | Cons::HasInstance { .. }
@@ -2484,14 +2414,8 @@ impl Cons {
             | Cons::RequireSpec { .. }
             | Cons::ImportSpec { .. }
             | Cons::CjsPublish { .. } => ProxyOperand::Trap,
-            // The operand reaches code the solve does not see (a bound target called
-            // with unknown arguments, another unit's method or constructor, another
-            // unit's read): the escape is the rule.
-            Cons::BoundCall { .. }
-            | Cons::ContractThis { .. }
-            | Cons::OverrideThis { .. }
-            | Cons::HandOver { .. }
-            | Cons::Miss { .. } => ProxyOperand::Contract,
+            // A bound target called with unknown arguments escapes.
+            Cons::BoundCall { .. } => ProxyOperand::Contract,
         }
     }
 }

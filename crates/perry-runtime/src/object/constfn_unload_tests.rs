@@ -82,10 +82,12 @@ fn constfn_refuses_real_unloadable_image_before_dlclose() {
             shapes::object_shape_stamp(final_obj as usize as *mut _),
             old
         );
-        assert!(shapes::shape_descriptor_for_word(old)
-            .unwrap()
-            .constfn_infos()
-            .is_empty());
+        assert!(
+            shapes::shape_descriptor_for_word(old)
+                .unwrap()
+                .constfn_infos()
+                .is_empty()
+        );
         // Revoke the only caller and its borrowed info before unmapping it.
         crate::object::js_object_set_field_by_name(
             obj,

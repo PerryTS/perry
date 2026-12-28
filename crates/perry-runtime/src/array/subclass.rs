@@ -10,7 +10,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::generic::{al_get, al_length, nanbox_arr};
-use crate::array::{js_array_alloc_with_length, note_array_slot, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc_with_length, note_array_slot};
 use crate::object::ObjectHeader;
 use crate::value::JSValue;
 

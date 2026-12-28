@@ -1,0 +1,1 @@
+In an async generator, a read past the end of an array of numbers was taken for a Number: `a[i] === undefined` gave `false`, and `Math.abs(a[i])` gave `undefined`. The test now sees `undefined`, and the conversion gives `NaN`.

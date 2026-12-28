@@ -63,11 +63,7 @@ fn concat_of_unknown_or_inherited_elements_stays_unproven() {
             "[() => payload.bump()].concat({ length: 1, 0: external(3), [Symbol.isConcatSpreadable]: true } as any)",
         ),
     ] {
-        let src = program(make).replacen(
-            "const targets",
-            &format!("{pre}\nconst targets"),
-            1,
-        );
+        let src = program(make).replacen("const targets", &format!("{pre}\nconst targets"), 1);
         match payload_proven(&src) {
             Ok(false) => {}
             Ok(true) => failures.push(make.to_string()),

@@ -9,10 +9,12 @@ fn byte_owner_lifetime_uses_follow_only_actual_calls() {
     block.add(I32, "1", "2");
     block.call_void("js_shadow_slot_set", &[]);
     block.call(PTR, "js_native_buffer_data_ptr", &[]);
-    assert!(!block
-        .insts()
-        .iter()
-        .any(|i| i.scan_str().contains("asm sideeffect")));
+    assert!(
+        !block
+            .insts()
+            .iter()
+            .any(|i| i.scan_str().contains("asm sideeffect"))
+    );
     block.call(DOUBLE, "collecting_callee", &[]);
     block.call_void("collecting_void_callee", &[]);
     let mut continuation = super::LlBlock::new("next", counter);
@@ -185,9 +187,10 @@ fn call_with_args() {
     let mut b = fresh();
     let r = b.call(DOUBLE, "js_nanbox_string", &[(I64, "%handle")]);
     assert_eq!(r, "%r1");
-    assert!(b
-        .to_ir()
-        .contains("call double @js_nanbox_string(i64 %handle)"));
+    assert!(
+        b.to_ir()
+            .contains("call double @js_nanbox_string(i64 %handle)")
+    );
 }
 
 #[test]
@@ -262,9 +265,9 @@ fn indirect_invoke_uses_opaque_pointer_syntax() {
     let r = b.call_indirect(DOUBLE, "%callback", &[(I64, "%closure"), (DOUBLE, "%arg")]);
     assert_eq!(r, "%r1");
     assert_eq!(
-            b.to_ir(),
-            "entry.0:\n  %r1 = invoke double %callback(i64 %closure, double %arg) to label %eh.cont2 unwind label %catch.0\neh.cont2:"
-        );
+        b.to_ir(),
+        "entry.0:\n  %r1 = invoke double %callback(i64 %closure, double %arg) to label %eh.cont2 unwind label %catch.0\neh.cont2:"
+    );
 }
 
 #[test]
@@ -274,9 +277,9 @@ fn indirect_gc_leaf_invoke_places_the_attribute_before_the_successor() {
     let r = b.call_indirect_gc_leaf(DOUBLE, "%callback", &[(I64, "%closure"), (DOUBLE, "%arg")]);
     assert_eq!(r, "%r1");
     assert_eq!(
-            b.to_ir(),
-            "entry.0:\n  %r1 = invoke double %callback(i64 %closure, double %arg) \"gc-leaf-function\" to label %eh.cont2 unwind label %catch.0\neh.cont2:"
-        );
+        b.to_ir(),
+        "entry.0:\n  %r1 = invoke double %callback(i64 %closure, double %arg) \"gc-leaf-function\" to label %eh.cont2 unwind label %catch.0\neh.cont2:"
+    );
 }
 
 #[test]

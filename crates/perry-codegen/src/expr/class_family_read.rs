@@ -4,7 +4,7 @@
 
 use super::FnCtx;
 use crate::layout_families::ProgramLayouts;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 use perry_hir::Expr;
 
 const MAX_ARMS: usize = 8;

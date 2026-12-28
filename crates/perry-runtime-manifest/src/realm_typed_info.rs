@@ -1,6 +1,6 @@
 //! Existing named JsFunctionInfo declarations remain the callable ABI owner.
 //! A realm_decl block can name a shared static without introducing another one.
-use super::{info, tokens, Token};
+use super::{Token, info, tokens};
 use std::collections::BTreeMap;
 
 fn initializer<'a, 's>(ts: &'a [Token<'s>], name: &str) -> Result<&'a [Token<'s>], String> {
@@ -184,17 +184,19 @@ mod tests {
     use super::*;
     #[test]
     fn named_infos_derive_native_arguments_and_reject_unowned_bindings() {
-        let source="static EMIT: JsFunctionInfo = JsFunctionInfo::of_native_args(emit,1).with_declared(2);";
+        let source = "static EMIT: JsFunctionInfo = JsFunctionInfo::of_native_args(emit,1).with_declared(2);";
         let info = named(source, "EMIT", super::super::abi_constants()).unwrap();
         assert_eq!(info.params, 0);
         assert_eq!(info.rest_fixed, 1);
         assert_eq!(info.declared, 2);
         assert!(named(source, "MISSING", super::super::abi_constants()).is_err());
-        assert!(named(
-            &format!("{source}{source}"),
-            "EMIT",
-            super::super::abi_constants()
-        )
-        .is_err());
+        assert!(
+            named(
+                &format!("{source}{source}"),
+                "EMIT",
+                super::super::abi_constants()
+            )
+            .is_err()
+        );
     }
 }

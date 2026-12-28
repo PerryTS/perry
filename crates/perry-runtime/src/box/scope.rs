@@ -17,7 +17,7 @@
 //! byte of a slot whose high half keeps the special-constant tag, so no slot
 //! ever holds a word the collector could mistake for a pointer.
 
-use crate::gc::{GcHeader, GC_HEADER_SIZE, GC_TYPE_SCOPE};
+use crate::gc::{GC_HEADER_SIZE, GC_TYPE_SCOPE, GcHeader};
 
 /// Upper bound on one group's slot count. Codegen splits larger groups.
 pub const SCOPE_MAX_SLOTS: usize = 4096;

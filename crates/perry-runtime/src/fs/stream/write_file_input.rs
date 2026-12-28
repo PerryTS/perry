@@ -103,7 +103,7 @@ fn write_file_chunk_bytes(value: f64, encoding_tag: i32) -> Result<ReadLease, f6
 }
 
 fn write_file_raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let js = JSValue::from_bits(bits);
     if js.is_pointer() || js.is_string() || js.is_bigint() {
         return (bits & crate::value::POINTER_MASK) as usize;

@@ -7,8 +7,8 @@
 //! gate. Pure code movement — no logic changes.
 
 use super::{
-    find_export, js_node_submod_install_stream_promises, js_node_submodule_export_as_function,
-    js_node_submodule_namespace_member, special_export_value, SubmoduleSpec,
+    SubmoduleSpec, find_export, js_node_submod_install_stream_promises,
+    js_node_submodule_export_as_function, js_node_submodule_namespace_member, special_export_value,
 };
 
 /// #6692: the `node:stream/promises` `pipeline` / `finished` callable — the

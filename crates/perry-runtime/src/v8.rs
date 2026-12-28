@@ -11,12 +11,12 @@ use std::cell::{Cell, RefCell};
 use std::ptr;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_call1, js_closure_call2, js_closure_get_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call1, js_closure_call2, js_closure_get_capture_ptr,
 };
-use crate::object::{js_object_get_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_get_field_by_name};
 use crate::promise::Promise;
 use crate::registry_latch::RegistryLatch;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_MASK, TAG_UNDEFINED};
 
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(TAG_UNDEFINED);

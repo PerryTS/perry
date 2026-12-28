@@ -503,7 +503,7 @@ mod declaration_sidecar_tests {
 /// import silently came up empty, and every chalk style table was blank
 /// (ink's `<Text dimColor>` rendered `[object Object]`).
 mod subpath_imports_tests {
-    use super::super::{resolve_import, ModuleKind};
+    use super::super::{ModuleKind, resolve_import};
     use std::collections::{BTreeSet, HashSet};
     use std::path::PathBuf;
 

@@ -15,8 +15,8 @@
 
 use super::cldr::{self, NUMBERS, UNITS};
 use super::number_format::{
-    compact_round, decimal_msd_exponent, grouping_enabled, push_grouped_integer,
-    round_fraction_or_increment, round_to_significant, set_round_ctx, DecimalGrouping, NfResolved,
+    DecimalGrouping, NfResolved, compact_round, decimal_msd_exponent, grouping_enabled,
+    push_grouped_integer, round_fraction_or_increment, round_to_significant, set_round_ctx,
 };
 
 pub(crate) type Part = (&'static str, String);

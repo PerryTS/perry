@@ -8,7 +8,7 @@
 //! on top of the paths we open.
 
 use crate::filesystem::primitives::OpenOptionsExt;
-use crate::filesystem::primitives::{open, set_times_follow_unchecked, OpenOptions};
+use crate::filesystem::primitives::{OpenOptions, open, set_times_follow_unchecked};
 use rustix::fd::AsFd;
 use rustix::fs::OFlags;
 use rustix::path::DecInt;

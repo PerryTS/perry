@@ -44,7 +44,7 @@ pub fn take_index_walks(module: &mut Module, proven: &BTreeSet<u32>, check: bool
 
 /// Hand `f` every statement list of `module`, an outer list before those in
 /// it.
-fn each_list(module: &mut Module, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
+pub(crate) fn each_list(module: &mut Module, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
     let mut pick = Lists(f);
     pick.list(&mut module.init);
     for global in &mut module.globals {
@@ -160,15 +160,19 @@ impl Pick<'_> {
     /// and what replaces it), if they are the ones `CollectionWalk` makes:
     /// the question, `foreign`, then declarations up to the guarded loop.
     fn index_walk(&self, list: &[Stmt]) -> Option<(usize, Vec<Stmt>)> {
-        let [Stmt::Let {
-            id: iterator,
-            init: Some(question),
-            ..
-        }, Stmt::Let {
-            id: foreign,
-            init: Some(Expr::Compare { left, .. }),
-            ..
-        }, ..] = list
+        let [
+            Stmt::Let {
+                id: iterator,
+                init: Some(question),
+                ..
+            },
+            Stmt::Let {
+                id: foreign,
+                init: Some(Expr::Compare { left, .. }),
+                ..
+            },
+            ..,
+        ] = list
         else {
             return None;
         };
@@ -383,11 +387,13 @@ fn reads_flag(e: &Expr, flags: &BTreeSet<LocalId>) -> bool {
 fn rethrows(body: &[Stmt], error: LocalId) -> bool {
     match body {
         [Stmt::Throw(Expr::LocalGet(id))] => *id == error,
-        [Stmt::If {
-            condition: Expr::Compare { left, right, .. },
-            then_branch,
-            else_branch: Some(else_branch),
-        }] => {
+        [
+            Stmt::If {
+                condition: Expr::Compare { left, right, .. },
+                then_branch,
+                else_branch: Some(else_branch),
+            },
+        ] => {
             quiet(left)
                 && quiet(right)
                 && rethrows(then_branch, error)
@@ -614,23 +620,26 @@ fn split_pair(
 /// test between the two reads would make the second one check the Map's
 /// header again. The collection's arm has no other use of `item`.
 fn join_entry_reads(lets: &mut [Stmt], item: LocalId) {
-    let [Stmt::Let {
-        init:
-            Some(Expr::Conditional {
-                condition: first,
-                else_expr: key,
-                ..
-            }),
-        ..
-    }, Stmt::Let {
-        init:
-            Some(Expr::Conditional {
-                condition: second,
-                else_expr: value,
-                ..
-            }),
-        ..
-    }] = lets
+    let [
+        Stmt::Let {
+            init:
+                Some(Expr::Conditional {
+                    condition: first,
+                    else_expr: key,
+                    ..
+                }),
+            ..
+        },
+        Stmt::Let {
+            init:
+                Some(Expr::Conditional {
+                    condition: second,
+                    else_expr: value,
+                    ..
+                }),
+            ..
+        },
+    ] = lets
     else {
         return;
     };

@@ -23,6 +23,10 @@ perry app.ts -o app.wasm --target web-legacy
 
 `-o app.html` and `-o app.wasm` with `--target web` are refused before anything is compiled, and so is an existing file at the `-o` path. Serve the directory over HTTP or run `perry run web app.ts`.
 
+A program that only prints constant strings links no runtime with `--target web` or `--target wasi --wasi-preview 1`: its module is a few hundred bytes. See [Automatic tiny programs](../runtime/tiny-programs.md#webassembly) for what qualifies. Every other program carries the runtime parts it reaches.
+
+A program that holds only primitives (numbers, strings, booleans, `null` and `undefined`) also links without the part of the runtime that works on objects. The collector it links knows only strings and the argument list of `console.log`, and the property names of the built-in objects are left out too. The linker step reads which runtime functions the compiled code calls; an object, an array, a class, a closure used as a value or a `try` statement calls one that needs that part, and the program then links it. `-v` prints the decision and the functions that caused it.
+
 `--target web-legacy` writes a single `.html` file containing a base64-embedded WASM binary, the `wasm_runtime.js` bridge, and a `bootPerryWasm()` call that instantiates the module.
 
 > **Note**: Apps that use `fetch()` or other web platform APIs that depend on a real origin must be served over HTTP (file:// URLs run into CORS / "Failed to fetch" errors). Any local static server works:
@@ -168,6 +172,11 @@ wasi` with either `--wasi-preview` does the same.
 
 ## UI Mapping
 
+A row created by `ForEach` owns its widgets, listeners and text bindings.
+A count-based rebuild releases the widgets from the preceding pass. A keyed
+list keeps the widgets for surviving rows and releases those whose keys leave
+the list. Detaching a widget from the DOM alone keeps its callbacks alive.
+
 Perry widgets map to HTML elements:
 
 | Perry Widget | HTML Element |
@@ -256,8 +265,9 @@ The program uses a handle as it would the page's object. A property read (`h.x`,
 `h[0]`, `h.length`) and `in` ask the page, unless the program's own objects answer: a property
 the program set on the handle (also when it holds `undefined`), its `toString`, `toJSON` and
 `then`, and those of `Object.prototype`. A getter the program defined on the handle reads the
-page like any other code. A method call runs on the page with the handle as `this`, and so do
-`call`, `apply` and `bind`, which the page's function provides. A page function can be called,
+page like any other code. A method call runs on the page with the handle as `this`.
+The page function provides `call`, `apply` and `bind`. For example, `h.greet.call(h, "Sam")`
+passes the original page object as `this`. A page function can be called,
 and a page constructor constructed with `new`; `typeof` says `"function"` for both. A
 `new.target` other than the page constructor itself is not passed to the page.
 `for...of`, spread and destructuring take the page's iterator, unless the program gave the

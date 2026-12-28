@@ -19,6 +19,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use crate::lower_decl::{collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt};
+use crate::patched_builtins::code::is_erased_namespace;
 
 #[derive(Debug, Default)]
 pub(crate) struct AssignedBindings {
@@ -88,6 +89,10 @@ struct Scan {
     /// assignments. A write that keeps or depends on the old value counts twice.
     writes: std::collections::HashMap<Binding, u32>,
     class_values: Vec<(u32, Binding)>,
+    /// Inside a function or a class body, which run at another time.
+    deferred: u32,
+    /// Bindings that module code constructs above their first value.
+    constructed_early: HashSet<Binding>,
     out: AssignedBindings,
 }
 
@@ -136,6 +141,7 @@ fn decl_names(decl: &ast::Decl, lexical_only: bool, out: &mut HashSet<String>) {
         ast::Decl::TsEnum(e) => {
             out.insert(e.id.sym.to_string());
         }
+        ast::Decl::TsModule(m) if is_erased_namespace(m) => {}
         ast::Decl::TsModule(m) => {
             if let ast::TsModuleName::Ident(id) = &m.id {
                 out.insert(id.sym.to_string());
@@ -356,6 +362,23 @@ impl Visit for Scan {
         update.visit_children_with(self);
     }
 
+    fn visit_var_decl(&mut self, var: &ast::VarDecl) {
+        // A `var` holds `undefined` until its first value; a lexical binding
+        // throws instead.
+        if var.kind == ast::VarDeclKind::Var {
+            let mut names = HashSet::new();
+            var.decls
+                .iter()
+                .for_each(|d| pat_names(&d.name, &mut names));
+            for name in names {
+                if self.constructed_early.contains(&self.binding(&name)) {
+                    self.count_write(&name, 1);
+                }
+            }
+        }
+        var.visit_children_with(self);
+    }
+
     fn visit_var_declarator(&mut self, decl: &ast::VarDeclarator) {
         if let Some(init) = &decl.init {
             self.count_pat(&decl.name);
@@ -364,6 +387,22 @@ impl Visit for Scan {
             }
         }
         decl.visit_children_with(self);
+    }
+
+    fn visit_new_expr(&mut self, new: &ast::NewExpr) {
+        if let ast::Expr::Ident(ident) = new.callee.as_ref()
+            && self.deferred == 0
+            && !self.writes.contains_key(&self.binding(&ident.sym))
+        {
+            self.constructed_early.insert(self.binding(&ident.sym));
+        }
+        new.visit_children_with(self);
+    }
+
+    fn visit_class(&mut self, class: &ast::Class) {
+        self.deferred += 1;
+        class.visit_children_with(self);
+        self.deferred -= 1;
     }
 
     fn visit_fn_decl(&mut self, function: &ast::FnDecl) {
@@ -376,12 +415,14 @@ impl Visit for Scan {
             function.params.iter().map(|p| &p.pat),
             function.body.as_ref().map(|b| b.stmts.as_slice()),
         );
+        self.deferred += 1;
         self.scoped(names, |s| {
             for param in &function.params {
                 s.count_pat(&param.pat);
             }
             function.visit_children_with(s)
         });
+        self.deferred -= 1;
     }
 
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
@@ -390,12 +431,14 @@ impl Visit for Scan {
             _ => None,
         };
         let names = function_names(arrow.params.iter(), body);
+        self.deferred += 1;
         self.scoped(names, |s| {
             for param in &arrow.params {
                 s.count_pat(param);
             }
             arrow.visit_children_with(s)
         });
+        self.deferred -= 1;
     }
 
     fn visit_constructor(&mut self, ctor: &ast::Constructor) {

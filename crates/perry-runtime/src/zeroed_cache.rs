@@ -45,11 +45,7 @@ impl<T: ZeroEmpty, const N: usize> ZeroPages<T, N> {
     #[inline(always)]
     pub(crate) fn get(&self) -> *mut [T; N] {
         let table = self.table.get();
-        if table.is_null() {
-            self.map()
-        } else {
-            table
-        }
+        if table.is_null() { self.map() } else { table }
     }
 
     /// The table if it was ever used.

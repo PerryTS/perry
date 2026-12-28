@@ -52,7 +52,9 @@ fn method_call_publication_keeps_dispatch_scope_narrow() {
 
 #[test]
 fn method_call_publication_refuses_an_ineligible_twin() {
-    let mut hir = module(&format!("{SOURCE} class Q {{ async m() {{ return 8; }} run() {{ return this.m(); }} }} new Q().run();"));
+    let mut hir = module(&format!(
+        "{SOURCE} class Q {{ async m() {{ return 8; }} run() {{ return this.m(); }} }} new Q().run();"
+    ));
     let pf = facts(&hir);
     let m: Vec<_> = pf
         .sites
@@ -97,12 +99,14 @@ fn method_call_publication_refuses_an_ineligible_twin() {
         .filter(|s| s.is_call && s.key == "m")
         .collect();
     assert!(!m.is_empty());
-    assert!(m
-        .iter()
-        .all(|s| s.byte_offset == offset && s.method_call_certificate().is_none()));
-    assert!(m
-        .iter()
-        .all(|s| s.dispatch_obligation().unwrap().redispatch));
+    assert!(
+        m.iter()
+            .all(|s| s.byte_offset == offset && s.method_call_certificate().is_none())
+    );
+    assert!(
+        m.iter()
+            .all(|s| s.dispatch_obligation().unwrap().redispatch)
+    );
     assert!(!out.method_calls.contains_key(&(offset, "m".into())));
 }
 

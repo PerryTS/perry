@@ -12,6 +12,7 @@ fn fixture(records: usize, fields: usize) -> Module {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();

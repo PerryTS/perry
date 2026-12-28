@@ -1,10 +1,10 @@
 //! The head of a grown array, back into the field the push read it from.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::rooting;
 use crate::types::DOUBLE;
 
@@ -102,13 +102,11 @@ pub(crate) fn try_lower_with_owner(ctx: &mut FnCtx<'_>, push: &Expr) -> Result<O
 /// Is `object`, the object of a pushed field, one [`lower_field_owner`] can
 /// read a second time without running program code?
 fn field_owner_rereads(object: &Expr) -> bool {
-    match object {
-        Expr::This | Expr::LocalGet(_) => true,
-        Expr::PrivateGuard { object, .. } | Expr::PropertyGet { object, .. } => {
-            field_owner_rereads(object)
-        }
-        _ => false,
+    let mut owner = object;
+    while let Expr::PrivateGuard { object, .. } | Expr::PropertyGet { object, .. } = owner {
+        owner = object;
     }
+    matches!(owner, Expr::This | Expr::LocalGet(_))
 }
 
 /// The object of a pushed field, read again after the push: each link as an

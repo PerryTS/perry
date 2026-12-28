@@ -2,7 +2,7 @@ use perry_parser::reads::{self, AskPath};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_api_manifest::{
     NativeAbiType, NativeHandleAbi, NativeHandleOwnership, NativeHandleThreadAffinity,
     NativePodAbi, NativePodFieldAbi, NativePromiseAbi, NativePromiseCompletion,
@@ -10,8 +10,8 @@ use perry_api_manifest::{
 };
 
 use super::super::{
-    android_target, is_android_target, NativeBackend, NativeBackendConfig,
-    NativeBackendPackageMetadata, NativeFunctionDecl, NativeLibraryManifest, TargetNativeConfig,
+    NativeBackend, NativeBackendConfig, NativeBackendPackageMetadata, NativeFunctionDecl,
+    NativeLibraryManifest, TargetNativeConfig, android_target, is_android_target,
 };
 
 pub(crate) fn validate_native_library_manifest_value(
@@ -196,7 +196,7 @@ pub(crate) fn parse_native_library_manifest(
             return Err(anyhow::anyhow!(
                 "{}: perry.nativeLibrary.programAccess is {v}; the one value is \"handed\"",
                 package_json.display()
-            ))
+            ));
         }
     };
 
@@ -946,7 +946,9 @@ fn parse_source_pod_contract(
     let (source_path, export_name) = match source_reference.rsplit_once('#') {
         Some((path, export)) if !path.is_empty() && !export.is_empty() => (path, export),
         Some(_) => {
-            return Err("pod descriptor `source` must use `<relative-path>#<exported-type>`".into())
+            return Err(
+                "pod descriptor `source` must use `<relative-path>#<exported-type>`".into(),
+            );
         }
         None => (
             source_reference,

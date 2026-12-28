@@ -19,8 +19,8 @@
 use perry_parser::swc_ecma_ast as ast;
 
 use super::bridge::{self, throw_unsupported};
-use super::interp::{bind_pattern, make_function_value, Ctx};
-use super::{env, root_get, root_push, roots_truncate, InterpBody};
+use super::interp::{Ctx, bind_pattern, make_function_value};
+use super::{InterpBody, env, root_get, root_push, roots_truncate};
 
 pub(crate) fn eval_expr(ctx: &Ctx, expr: &ast::Expr, env_idx: usize) -> f64 {
     // #7803: the interpreter's cooperative GC safepoint. Inert unless

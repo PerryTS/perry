@@ -14,7 +14,7 @@
 //! `PERRY_FACTS_REACH_GEN_MEMBERS=0` (`reach::gen_members`) turns the
 //! rules off.
 
-use super::collections::{iter_over, iterator_method, WK_ITERATOR};
+use super::collections::{WK_ITERATOR, iter_over, iterator_method};
 use super::*;
 
 const WK_ASYNC_DISPOSE: &str = "@@__perry_wk_asyncDispose";

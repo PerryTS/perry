@@ -520,7 +520,7 @@ fn decl_init_is_proxy_new(decl: &ast::VarDeclarator) -> bool {
             ast::Expr::TsTypeAssertion(a) => e = &a.expr,
             ast::Expr::TsConstAssertion(a) => e = &a.expr,
             ast::Expr::New(new_expr) => {
-                return matches!(new_expr.callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Proxy")
+                return matches!(new_expr.callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Proxy");
             }
             _ => return false,
         }
@@ -837,7 +837,7 @@ pub fn lower_module_full_with_class_ids(
     // Class definitions evaluated at most once keep their captured
     // environment with the class (`synthesize_class_captures`).
     ctx.run_once_class_spans = super::run_once::run_once_class_spans(ast_module);
-    ctx.type_only_names = super::type_only_names::find(ast_module);
+    (ctx.type_only_names, ctx.type_only_namespaces) = super::type_only_names::find(ast_module);
     let early = super::early_class_use::spans(ast_module);
     ctx.run_once_class_spans
         .retain(|span| !early.contains(span));
@@ -1073,7 +1073,14 @@ pub fn lower_module_full_with_class_ids(
                 // Lexical declarations use the same source-position lowering,
                 // but need a slot for pre-declaration references so module
                 // TDZ rewriting can check them (#12007).
-                if decl_init_is_class_expr(decl) {
+                // A `var` whose binding is also read as `undefined` is an
+                // ordinary hoisted variable.
+                let hoisted_class_var = var_decl.kind == ast::VarDeclKind::Var
+                    && decl
+                        .init
+                        .as_ref()
+                        .is_some_and(|init| ctx.assigned_bindings.is_rebound_class(init));
+                if decl_init_is_class_expr(decl) && !hoisted_class_var {
                     if var_decl.kind != ast::VarDeclKind::Var {
                         if let ast::Pat::Ident(ident) = &decl.name {
                             let name = ident.id.sym.to_string();
@@ -1151,6 +1158,7 @@ pub fn lower_module_full_with_class_ids(
                         if ctx.proxy_locals.contains(&name) && decl_init_is_proxy_new(decl) {
                             ctx.register_proxy_local(pre_id);
                         }
+                        ctx.note_new_map_local(pre_id, decl.init.as_deref());
                         ctx.pre_registered_module_vars.insert(name);
                         if var_decl.kind == ast::VarDeclKind::Var {
                             // A nested `var` of the name writes this binding
@@ -1850,6 +1858,7 @@ pub fn lower_module_full_with_class_ids(
             nested_vars: &nested_vars,
         },
     );
+    super::class_tdz::apply_local(&mut module, &ctx.class_bodies);
 
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
     super::module_decl::static_import_bindings::init_replaced_default_cells(&mut module);

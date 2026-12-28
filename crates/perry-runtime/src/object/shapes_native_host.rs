@@ -2,9 +2,9 @@
 //! current shape and changes only its kind, so the kind is the brand that routes
 //! its internal methods to the traced native peer (`host_objects`).
 use super::shapes::{
-    debug_assert_object_shape_parity, object_shape_descriptor, publish_shape_result,
-    receiver_facts_of_current, shape_descriptor_ensure_with_generation, shape_word_is_writable,
-    stamp_object_shape_id_with_carrier_note, ShapeObjectKind,
+    ShapeObjectKind, debug_assert_object_shape_parity, object_shape_descriptor,
+    publish_shape_result, receiver_facts_of_current, shape_descriptor_ensure_with_generation,
+    shape_word_is_writable, stamp_object_shape_id_with_carrier_note,
 };
 use crate::codegen_abi::LayoutWord;
 

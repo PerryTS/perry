@@ -47,9 +47,9 @@ fn one_tied_register_crosses_the_root_representation_boundary() {
             )
         });
         assert!(
-        compiled.is_ok(),
-        "{word_type}: removing only redundant IR must make this function fit the enforced budget: {compiled:?}"
-    );
+            compiled.is_ok(),
+            "{word_type}: removing only redundant IR must make this function fit the enforced budget: {compiled:?}"
+        );
     }
 }
 

@@ -341,7 +341,7 @@ fn byte_cells_stay_where_they_were_born() {
     }
     // Every brand, also those without a constructor of their own.
     for brand in 0..=18u8 {
-        use crate::buffer::store::{store_alloc, Init};
+        use crate::buffer::store::{Init, store_alloc};
         let shared = crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER;
         let brand = crate::codegen_abi::BYTES_TYPE_BASE | brand;
         if brand != shared {

@@ -27,8 +27,8 @@
 //!    only plain parameters, none of which the body writes, declares no type
 //!    parameters, has no mutable captures and no `new.target` capture, and a
 //!    single `return <expr>` body,
-//!    and where every use of `f` in the rest of the list is a direct call
-//!    with exactly the declared number of stable arguments;
+//!    and where every use of `f` is in the rest of the list and is a direct
+//!    call with exactly the declared number of stable arguments;
 //! 3. replaces each such call with the arrow's return expression, parameters
 //!    substituted by the arguments, and deletes the `let`.
 //!
@@ -46,11 +46,7 @@
 //! Module init is handled too, in the statement lists nested inside its
 //! statements (loop bodies, blocks, branches) and in closure bodies there,
 //! never in the top-level init list itself, whose bindings are module
-//! globals that any function may read. A function declared in such a list
-//! is hoisted out of `module.init` into `module.functions`, so a scan of the
-//! list does not see its uses: there a candidate must occur nowhere outside
-//! `module.init` by the census, which makes every occurrence one of the
-//! list's own, all counted by the scan. A module with top-level await is
+//! globals that any function may read. A module with top-level await is
 //! left alone, because its init becomes an async body.
 //!
 //! Because the arrow is lexically scoped, `this`, captured locals and
@@ -59,14 +55,14 @@
 //! was. Any other use — a read that is not a callee, a write, a capture by a
 //! nested closure, a self-reference — leaves the binding untouched.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use perry_hir::types::LocalId;
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{CompareOp, Expr, Function, Module, Stmt};
 
 use crate::inline::substitute_locals;
-use crate::local_occurrences::{count_list_occurrences, count_module_occurrences, WriteCensus};
+use crate::local_occurrences::{WriteCensus, locals_used_outside_their_list};
 
 /// What the list rewrite knows about the module.
 struct Census {
@@ -74,17 +70,13 @@ struct Census {
     /// that write only locals already counted, and it never reduces an arrow
     /// whose parameter is written.
     writes: WriteCensus,
-    /// In module init only: occurrences outside `module.init` (whole-module
-    /// census minus the init census, taken before init is rewritten; init
-    /// rewrites do not change it). A candidate with any is kept.
-    outside_init: Option<HashMap<LocalId, usize>>,
+    /// A candidate among these is kept: its other uses are not in the list.
+    outside_list: HashSet<LocalId>,
 }
 
 impl Census {
     fn used_outside_list(&self, set: &[LocalId]) -> bool {
-        self.outside_init
-            .as_ref()
-            .is_some_and(|outside| set.iter().any(|id| outside.contains_key(id)))
+        set.iter().any(|id| self.outside_list.contains(id))
     }
 }
 
@@ -92,7 +84,7 @@ pub fn run(module: &mut Module) {
     let mut next_local_id = crate::generator::compute_max_local_id(module).saturating_add(1);
     let census = Census {
         writes: WriteCensus::of(module),
-        outside_init: None,
+        outside_list: locals_used_outside_their_list(module),
     };
     for f in &mut module.functions {
         run_function(f, &census, &mut next_local_id);
@@ -114,36 +106,20 @@ pub fn run(module: &mut Module) {
             run_function(s, &census, &mut next_local_id);
         }
     }
-    run_init(module, census.writes, &mut next_local_id);
+    run_init(module, &census, &mut next_local_id);
 }
 
 /// The lists nested in module init and the closure bodies there; the
-/// top-level list stays as it is. Census taken after the bodies above were
-/// rewritten, so `outside_init` is exact.
-fn run_init(module: &mut Module, writes: WriteCensus, next_local_id: &mut LocalId) {
+/// top-level list stays as it is.
+fn run_init(module: &mut Module, census: &Census, next_local_id: &mut LocalId) {
     if module.has_top_level_await {
         return;
     }
-    let mut outside = count_module_occurrences(module);
-    for (id, n) in count_list_occurrences(&module.init) {
-        if let Some(total) = outside.get_mut(&id) {
-            *total -= n;
-            if *total == 0 {
-                outside.remove(&id);
-            }
-        }
-    }
-    let census = Census {
-        writes,
-        outside_init: Some(outside),
-    };
     for s in module.init.iter_mut() {
         for inner in nested_stmt_lists(s) {
-            process_stmts(inner, &census, next_local_id);
+            process_stmts(inner, census, next_local_id);
         }
-        for_each_expr_in_stmt_mut(s, &mut |e| {
-            process_closure_bodies(e, &census, next_local_id)
-        });
+        for_each_expr_in_stmt_mut(s, &mut |e| process_closure_bodies(e, census, next_local_id));
     }
 }
 
@@ -804,8 +780,8 @@ fn nested_stmt_lists_ref(s: &Stmt) -> Vec<&Vec<Stmt>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::Param;
+    use perry_hir::types::Type;
 
     /// Run the list rewrite with the write census of a module whose only
     /// code is `stmts`, as `run` computes it for the whole module.
@@ -814,7 +790,7 @@ mod tests {
         module.init = stmts.clone();
         let census = Census {
             writes: WriteCensus::of(&module),
-            outside_init: None,
+            outside_list: locals_used_outside_their_list(&module),
         };
         process_stmts(stmts, &census, next);
     }
@@ -828,6 +804,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }
     }

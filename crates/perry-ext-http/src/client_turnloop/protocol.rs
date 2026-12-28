@@ -3,7 +3,7 @@
 //! retirement guards here. The rooted Socket runner performs copied effects
 //! after this borrow ends, using its existing generational handle capability.
 
-use super::{tls, wire, Outbound, PoolKey};
+use super::{Outbound, PoolKey, tls, wire};
 use crate::PendingHttpEvent;
 use bytes::Bytes;
 use perry_ffi::Handle;
@@ -580,11 +580,12 @@ fn fail_coded(conn: &mut Conn, message: String, code: &str, fx: &mut Vec<Effect>
 }
 
 fn fail_protocol(conn: &mut Conn, error: turnloop_http::Error, fx: &mut Vec<Effect>) {
+    let (code, reason) = perry_ffi::refused_response(error.code, error.message, &conn.inbuf);
     if let Some(ex) = take_exchange(conn, fx) {
         fx.push(Effect::Push(PendingHttpEvent::CodedError {
             request_handle: ex.out.request_handle,
-            message: format!("Parse Error: {}", error.message),
-            code: error.code.to_string(),
+            message: format!("Parse Error: {reason}"),
+            code: code.to_string(),
         }));
     }
     close(conn, fx);

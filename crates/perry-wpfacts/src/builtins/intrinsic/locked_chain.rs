@@ -55,10 +55,12 @@ pub(crate) fn family_chain_lacks(fam: NativeFamily, name: &str) -> bool {
 /// any of them is a write this lookup sees, with or without the realm held.
 pub(crate) fn native_chain(holder: &str) -> Vec<String> {
     // Each prototype under its constructor's name (`realm_proto_value`).
-    let mut out = vec![holder
-        .strip_suffix(".prototype")
-        .unwrap_or(holder)
-        .to_string()];
+    let mut out = vec![
+        holder
+            .strip_suffix(".prototype")
+            .unwrap_or(holder)
+            .to_string(),
+    ];
     let own = native_chain_start(holder);
     let mut at = own.and_then(|e| e.proto).and_then(members::realm_entry);
     while let Some(e) = at {
@@ -247,7 +249,7 @@ pub(crate) fn lock_key(
     name: &str,
     image: bool,
 ) -> perry_abi::lock::LockKey {
-    use perry_abi::lock::{read_by_close, read_by_protocol, LockKey};
+    use perry_abi::lock::{LockKey, read_by_close, read_by_protocol};
     match image {
         _ if name == "constructor" => LockKey::Constructor,
         true if members::replaceable(holder, name)
@@ -271,7 +273,7 @@ pub(crate) fn lock_key(
 fn lock_family(m: &Model, t: Tok) -> Option<Family> {
     match &m.toks[t as usize] {
         TokKind::ClassObj(c) => program_class_chain(m, *c).then_some(Family::Function),
-        TokKind::Obj(tm, _) if !m.virt_protos.contains_key(&t) => match &m.tmpls[*tm as usize] {
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize] {
             tm if matches!(tm.kind, TmplKind::Class { .. }) => {
                 (tm.parent.is_none() && tm.native_parent.is_none() && tm.parent_value.is_none())
                     .then_some(Family::Object)

@@ -16,7 +16,7 @@ pub(crate) mod life;
 pub(crate) mod life_measure;
 pub(crate) mod zero_sign;
 pub use coverage::take_manifest;
-pub(crate) use coverage::{consumed, Fact};
+pub(crate) use coverage::{Fact, consumed};
 #[cfg(feature = "llvm-inprocess")]
 pub(crate) use coverage::{emitted, optimized};
 
@@ -173,7 +173,7 @@ use perry_hir::Expr;
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{LlvmType, DOUBLE, I64};
+use crate::types::{DOUBLE, I64, LlvmType};
 
 /// The facts-verification build was asked for.
 pub fn enabled() -> bool {

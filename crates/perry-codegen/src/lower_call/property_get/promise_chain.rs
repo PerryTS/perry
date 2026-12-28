@@ -4,7 +4,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
 use crate::type_analysis::{is_global_constructor_expr, is_promise_expr};
 use crate::types::{DOUBLE, I64};

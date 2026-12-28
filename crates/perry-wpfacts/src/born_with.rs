@@ -25,7 +25,7 @@
 //! but `e` and the closures, which escape only into the fresh objects'
 //! stored slots), and the keys the calls on `e` store are born with it.
 
-use crate::model::{Atom, NodeId, Tok, TokKind, NO_CTX};
+use crate::model::{Atom, NO_CTX, NodeId, Tok, TokKind};
 use perry_hir::types::LocalId;
 use perry_hir::{Expr, Function, Stmt};
 

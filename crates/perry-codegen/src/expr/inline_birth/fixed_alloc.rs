@@ -2,13 +2,13 @@
 //! incremental mark's live birth color) takes the existing collecting helper.
 //! No managed pointer crosses that helper except through its original ABI.
 use crate::expr::FnCtx;
-use crate::types::{I1, I32, I64, I8, PTR};
+use crate::types::{I1, I8, I32, I64, PTR};
 
 /// Keep the existing allocator on targets without a little-endian header
 /// image and for cells outside the nursery's small-object contract. The
 /// emitted fast path writes the target's header words (wasm32: 4-byte
 /// pointers, the arena cell's i32 words).
-pub(super) fn eligible(target: &str, size: u64) -> bool {
+pub(crate) fn eligible(target: &str, size: u64) -> bool {
     let arch = target.split('-').next().unwrap_or_default();
     // Packed header words use the shipped little-endian LP64 ABIs and the
     // wasm32 WASI lowering. Other targets keep the runtime's field-wise

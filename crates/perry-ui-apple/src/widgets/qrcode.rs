@@ -2,11 +2,11 @@
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
-use objc2::{class, msg_send, Encoding, RefEncode};
+use objc2::{Encoding, RefEncode, class, msg_send};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::NSString;
 
-use super::{get_widget, register_widget, NativeView};
+use super::{NativeView, get_widget, register_widget};
 
 #[repr(C)]
 struct CGImage([u8; 0]);

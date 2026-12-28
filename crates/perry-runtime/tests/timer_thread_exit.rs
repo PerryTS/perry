@@ -4,7 +4,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use perry_runtime::closure::{js_closure_alloc, ClosureHeader, JsThis};
+use perry_runtime::closure::{ClosureHeader, JsThis, js_closure_alloc};
 use perry_runtime::timer::{
     js_clear_timeout_value, js_set_timeout_callback, js_set_timeout_value, js_timer_has_pending,
     js_timer_next_deadline,

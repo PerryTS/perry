@@ -5,8 +5,8 @@ use super::perex_output::Offsets;
 use super::perex_owner::HeapSubject;
 use super::perex_replace_storage::Units;
 use super::perex_runtime::{self as host, EngineError};
-use perex::binding::BoundSubject;
 use perex::Budget;
+use perex::binding::BoundSubject;
 
 /// A literal-search coordinate is supplied by the host string representation.
 /// Both readers must use the same domain: UTF-16 units or original raw bytes.

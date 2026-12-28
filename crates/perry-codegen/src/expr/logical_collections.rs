@@ -35,11 +35,11 @@
 pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
 
-use anyhow::{bail, Result};
-use perry_hir::{Expr, ObjectPart};
+use anyhow::{Result, bail};
+use perry_hir::Expr;
 
 use crate::lower_conditional::lower_logical;
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::string_value_is_runtime_guaranteed;
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -49,10 +49,10 @@ pub(super) mod array_callback_loop;
 
 use super::math_simple::{is_static_number_key_map, is_static_string_key_map};
 use super::{
-    emit_string_literal_global, lower_expr, lower_js_args_array, nanbox_pointer_inline,
+    FnCtx, emit_string_literal_global, lower_expr, lower_js_args_array, nanbox_pointer_inline,
     nanbox_string_result, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
-    record_collection_string_key_selected, unbox_str_handle, unbox_to_i64, FnCtx,
+    record_collection_string_key_selected, unbox_str_handle, unbox_to_i64,
 };
 
 /// Emit one immortal identity slot for a regex optimization site.
@@ -1021,81 +1021,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 ],
             ))
         }
-        Expr::PrivateGuard {
-            class_name,
-            class_id: declaring_class_id,
-            field_name,
-            kind,
-            op,
-            receiver_is_brand_owner,
-            object,
-        } => {
+        Expr::PrivateGuard { object, .. } => {
             // Evaluate the receiver once, brand+kind check it, and return it
             // unchanged (or throw TypeError). The enclosing PropertyGet /
             // PropertySet / method-call lowering then operates on the result.
             let obj = lower_expr(ctx, object)?;
-            // The rooting window between these two operands is empty:
-            // loading the lexical brand context cannot collect.
-            let brand_owner = if *receiver_is_brand_owner {
-                obj.clone()
-            } else {
-                super::this_super_call::load_private_brand_owner(ctx)
-            };
-            // Prefer the declaring class's unique HIR id carried on the node.
-            // Resolving `class_name` through `class_ids` is ambiguous: that map
-            // is keyed by name (last-writer-wins), so a minified bundle that
-            // reuses a class name would bind the brand to the wrong same-named
-            // class and reject a legal `this.#x`. Fall back to the name lookup
-            // only when the id is absent (0 = unresolved → no-op guard).
-            let class_id = if *declaring_class_id != 0 {
-                *declaring_class_id
-            } else {
-                ctx.class_ids.get(class_name).copied().unwrap_or(0)
-            };
-            let key_label = emit_string_literal_global(ctx, field_name);
-            // #10501: an instance FIELD access (kind 0, op 0/1) records no
-            // member hint, so it can own a per-site cache of its last proven
-            // receiver shape; every other kind keeps the plain guard.
-            if *kind == 0 && *op < 2 && class_id != 0 {
-                let site = emit_private_site_cache(ctx, 1);
-                let (kind, op) = (*kind, *op);
-                return Ok(emit_private_site_guard(
-                    ctx,
-                    &obj,
-                    class_id,
-                    &site,
-                    None,
-                    |ctx| {
-                        ctx.block().call(
-                            DOUBLE,
-                            "js_private_guard_site",
-                            &[
-                                (DOUBLE, &obj),
-                                (DOUBLE, &brand_owner),
-                                (I32, &class_id.to_string()),
-                                (PTR, &key_label),
-                                (I32, &field_name.len().to_string()),
-                                (I32, &kind.to_string()),
-                                (I32, &op.to_string()),
-                                (PTR, &site),
-                            ],
-                        )
-                    },
-                ));
-            }
-            Ok(ctx.block().call(
-                DOUBLE,
-                "js_private_guard",
-                &[
-                    (DOUBLE, &obj),
-                    (DOUBLE, &brand_owner),
-                    (I32, &class_id.to_string()),
-                    (PTR, &key_label),
-                    (I32, &field_name.len().to_string()),
-                    (I32, &kind.to_string()),
-                    (I32, &op.to_string()),
-                ],
-            ))
+            emit_private_guard(ctx, expr, &obj)
         }
 
         // -------- fs.writeFileSync(path, content) --------
@@ -1177,107 +1108,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             })
         }
 
-        // -------- ObjectSpread literal --------
-        Expr::ObjectSpread { parts } => {
-            // A leading spread births its result directly. Otherwise the
-            // source-ordered prefix is built before the spread expression is
-            // evaluated. The fresh accumulator cannot escape during building.
-            let initial = if matches!(parts.first(), Some(ObjectPart::Spread(_))) {
-                double_literal(f64::from_bits(TAG_UNDEFINED))
-            } else {
-                let count = parts
-                    .iter()
-                    .filter(|part| part.defines_key())
-                    .count()
-                    .to_string();
-                let handle = ctx
-                    .block()
-                    .call(I64, "js_object_alloc_plain", &[(I32, &count)]);
-                nanbox_pointer_inline(ctx.block(), &handle)
-            };
-            rooting::with_rooted_accumulator(
-                ctx,
-                Repr::Boxed,
-                &initial,
-                true,
-                |ctx, acc| {
-                    for (index, part) in parts.iter().enumerate() {
-                        match part {
-                            ObjectPart::Define(key, value_expr) => {
-                                let value = lower_expr(ctx, value_expr)?;
-                                let key_idx = ctx.strings.intern(key);
-                                let global =
-                                    format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                                let key_box = ctx.block().load(DOUBLE, &global);
-                                acc.call(
-                                    ctx,
-                                    DOUBLE,
-                                    "js_object_literal_define",
-                                    &[Arg::Plain(DOUBLE, &key_box), Arg::Plain(DOUBLE, &value)],
-                                );
-                            }
-                            ObjectPart::Computed {
-                                key,
-                                value: value_expr,
-                            } => {
-                                // `[key]: value`: the key, its ONE ToPropertyKey
-                                // (a user `toString` / `Symbol.toPrimitive` runs
-                                // here, before the value), the value, then the
-                                // definition on the path static keys take. The
-                                // property key (a string or a symbol) is rooted
-                                // across the value's lowering.
-                                let key_value = lower_expr(ctx, key)?;
-                                let property_key = ctx.block().call(
-                                    DOUBLE,
-                                    "js_object_literal_to_property_key",
-                                    &[(DOUBLE, &key_value)],
-                                );
-                                rooting::with_rooted_accumulator(
-                                    ctx,
-                                    Repr::Boxed,
-                                    &property_key,
-                                    true,
-                                    |ctx, pk| {
-                                        let value = lower_expr(ctx, value_expr)?;
-                                        acc.call(
-                                            ctx,
-                                            DOUBLE,
-                                            "js_object_literal_define",
-                                            &[pk.as_arg(), Arg::Plain(DOUBLE, &value)],
-                                        );
-                                        Ok(())
-                                    },
-                                    |_ctx, _| Ok(()),
-                                )?;
-                            }
-                            ObjectPart::Spread(value_expr) => {
-                                let value = lower_expr(ctx, value_expr)?;
-                                // The helper returns the current (possibly new or
-                                // evacuated) accumulator; publish it in the root.
-                                // It is born with room for the keys the literal
-                                // defines after this part, static or computed.
-                                let tail = parts[index + 1..]
-                                    .iter()
-                                    .filter(|part| part.defines_key())
-                                    .count()
-                                    .to_string();
-                                acc.advance(
-                                    ctx,
-                                    if index == 0 {
-                                        "js_object_spread_fresh_leading"
-                                    } else {
-                                        "js_object_spread_fresh"
-                                    },
-                                    &[Arg::Plain(DOUBLE, &value), Arg::Plain(I32, &tail)],
-                                );
-                            }
-                        }
-                    }
-                    Ok(())
-                },
-                |_ctx, value| Ok(value.to_string()),
-            )
-        }
+        Expr::ObjectSpread { parts } => super::object_spread::lower_object_spread(ctx, parts),
 
         // -------- Object.assign(target, ...sources) --------
         // Per ECMAScript spec, Object.assign mutates `target` by copying each
@@ -1499,4 +1330,83 @@ fn lower_object_assign(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             |_ctx, acc| Ok(acc.to_string()),
         )
     })
+}
+
+/// The brand and kind check of `guard` (a `PrivateGuard`) on its evaluated
+/// receiver `obj`; gives the receiver back, or throws TypeError.
+pub(super) fn emit_private_guard(ctx: &mut FnCtx<'_>, guard: &Expr, obj: &str) -> Result<String> {
+    let Expr::PrivateGuard {
+        class_name,
+        class_id: declaring_class_id,
+        field_name,
+        kind,
+        op,
+        receiver_is_brand_owner,
+        ..
+    } = guard
+    else {
+        anyhow::bail!("a private member access without its guard");
+    };
+    // The rooting window between these two operands is empty:
+    // loading the lexical brand context cannot collect.
+    let brand_owner = if *receiver_is_brand_owner {
+        obj.to_string()
+    } else {
+        super::this_super_call::load_private_brand_owner(ctx)
+    };
+    // Prefer the declaring class's unique HIR id carried on the node.
+    // Resolving `class_name` through `class_ids` is ambiguous: that map
+    // is keyed by name (last-writer-wins), so a minified bundle that
+    // reuses a class name would bind the brand to the wrong same-named
+    // class and reject a legal `this.#x`. Fall back to the name lookup
+    // only when the id is absent (0 = unresolved → no-op guard).
+    let class_id = if *declaring_class_id != 0 {
+        *declaring_class_id
+    } else {
+        ctx.class_ids.get(class_name).copied().unwrap_or(0)
+    };
+    let key_label = emit_string_literal_global(ctx, field_name);
+    // #10501: an instance FIELD access (kind 0, op 0/1) records no
+    // member hint, so it can own a per-site cache of its last proven
+    // receiver shape; every other kind keeps the plain guard.
+    if *kind == 0 && *op < 2 && class_id != 0 {
+        let site = emit_private_site_cache(ctx, 1);
+        let (kind, op) = (*kind, *op);
+        return Ok(emit_private_site_guard(
+            ctx,
+            obj,
+            class_id,
+            &site,
+            None,
+            |ctx| {
+                ctx.block().call(
+                    DOUBLE,
+                    "js_private_guard_site",
+                    &[
+                        (DOUBLE, obj),
+                        (DOUBLE, &brand_owner),
+                        (I32, &class_id.to_string()),
+                        (PTR, &key_label),
+                        (I32, &field_name.len().to_string()),
+                        (I32, &kind.to_string()),
+                        (I32, &op.to_string()),
+                        (PTR, &site),
+                    ],
+                )
+            },
+        ));
+    }
+    Ok(ctx.block().call(
+        DOUBLE,
+        "js_private_guard",
+        &[
+            (DOUBLE, obj),
+            (DOUBLE, &brand_owner),
+            (I32, &class_id.to_string()),
+            (PTR, &key_label),
+            (I32, &field_name.len().to_string()),
+            (I32, &kind.to_string()),
+            (I32, &op.to_string()),
+        ],
+    ))
 }

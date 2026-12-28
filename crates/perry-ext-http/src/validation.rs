@@ -10,7 +10,7 @@
 //! `ERR_OUT_OF_RANGE`). Throwing unwinds through the codegen call site back
 //! to the JS `try` / `assert.throws` frame.
 
-use perry_ffi::{throw_with_code, ErrorKind};
+use perry_ffi::{ErrorKind, throw_with_code};
 
 /// Node HTTP token bytes (RFC 7230 `tchar`, mirrored from
 /// `lib/_http_common.js` `tokenRegExp`). Used for both method names and

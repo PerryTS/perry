@@ -84,7 +84,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         method: "destroy",
         class_filter: Some("IncomingMessage"),
         runtime: "js_node_http_im_destroy",
-        args: &[NA_F64],
+        args: &[NA_F64, NA_F64],
         ret: NR_F64,
     },
     NativeModSig {

@@ -48,8 +48,8 @@
 //! targets up front.
 
 use super::types::*;
-use crate::value::bool_value;
 use crate::value::JSValue;
+use crate::value::bool_value;
 
 pub(crate) const MAX_FLOAT_ARGS: usize = 8;
 /// Total JS-visible parameter cap (drives the per-arity closure thunks).

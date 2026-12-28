@@ -1,6 +1,6 @@
 //! Immutable class-template ownership. Fresh evaluation objects retain upstream semantics.
 use crate::module::LlModule;
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Module;
 
 pub(super) fn emit(llmod: &mut LlModule, hir: &Module, prefix: &str) -> Result<()> {
@@ -81,9 +81,10 @@ mod tests {
     fn empty_member_keeps_image_end_and_malformed_ownership_fails_closed() {
         let mut ll = LlModule::new("x86_64-pc-windows-msvc");
         emit(&mut ll, &image(&[], 45), "empty").unwrap();
-        assert!(ll
-            .to_ir()
-            .contains("ptr null, i64 0, i32 41, i32 90, i32 45, i32 0"));
+        assert!(
+            ll.to_ir()
+                .contains("ptr null, i64 0, i32 41, i32 90, i32 45, i32 0")
+        );
         for ids in [&[41, 41][..], &[0][..], &[45][..]] {
             assert!(emit(&mut ll, &image(ids, 45), "bad").is_err());
         }

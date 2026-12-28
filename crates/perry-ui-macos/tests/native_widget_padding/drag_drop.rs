@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ClassBuilder, Sel};
-use objc2::{msg_send, sel, ClassType};
+use objc2::{ClassType, msg_send, sel};
 use objc2_app_kit::{NSButton, NSView};
 use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui_macos::{drag_drop, widgets};

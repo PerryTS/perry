@@ -16,7 +16,7 @@
 //! thread from `tls_hot::fill`, which every agent runs before its first
 //! allocation (on the main thread, during `js_gc_init`).
 
-use crate::agent_ptrs::{publish, AGENT_PTR_STACK_LIMIT};
+use crate::agent_ptrs::{AGENT_PTR_STACK_LIMIT, publish};
 use std::cell::Cell;
 #[cfg(target_vendor = "apple")]
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

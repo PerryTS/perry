@@ -23,12 +23,11 @@ use crate::native_value::{
     BoundsProof, BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep,
     SemanticKind,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::{
-    array_kind_fact, emit_typed_feedback_register_site, raw_f64_layout_fact,
-    typed_feedback_emission_enabled, FnCtx, PackedF64LoopFact, TypedFeedbackContract,
-    TypedFeedbackKind,
+    FnCtx, PackedF64LoopFact, TypedFeedbackContract, TypedFeedbackKind, array_kind_fact,
+    emit_typed_feedback_register_site, raw_f64_layout_fact, typed_feedback_emission_enabled,
 };
 
 /// Load one generic JavaScript array element through a handle admitted by a
@@ -209,11 +208,13 @@ const ARRAY_READ_GUARD_EXPECT_I32: &str = "1";
 /// The array STORE's guard mask: the read's, plus the integrity bits a
 /// write must respect, `FROZEN | SEALED | NO_EXTEND` (0x1..0x4 in `_reserved`).
 pub(in crate::expr) const ARRAY_STORE_GUARD_MASK_I32: &str = "491775"; // 0x0007_80FF
-/// The STORE's band: `is_valid_obj_ptr`'s 2^47 ceiling, less the 1 MiB the
-/// band is measured from. A store keeps the ceiling the runtime guard applies
-/// before it dereferences anything (#7396), at no extra instruction.
-pub(in crate::expr) const HEAP_POINTER_STORE_BAND_SPAN_I64: &str =
-    crate::expr::receiver_range::STORE_SPAN_LITERAL;
+/// The STORE's band: `is_valid_obj_ptr`'s ceiling for the target, less the
+/// floor the band is measured from. A store keeps the ceiling the runtime
+/// guard applies before it dereferences anything (#7396), at no extra
+/// instruction.
+pub(in crate::expr) fn heap_pointer_store_band_span_i64(target_triple: &str) -> String {
+    crate::expr::receiver_range::store_span(target_triple).to_string()
+}
 /// The masked word of a writable array (the read's expectation).
 pub(in crate::expr) const ARRAY_STORE_GUARD_EXPECT_I32: &str = ARRAY_READ_GUARD_EXPECT_I32;
 
@@ -1365,7 +1366,7 @@ pub(crate) fn lower_record_next(
 }
 #[cfg(test)]
 mod compact_read_tests {
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{Expr, Function, Module, Param, Stmt};
 
@@ -1385,6 +1386,7 @@ mod compact_read_tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -1395,6 +1397,7 @@ mod compact_read_tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
             ],

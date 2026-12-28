@@ -1,5 +1,5 @@
 //! Conservative capabilities for values whose member names are computed.
-use perry_hir::analysis::{infer_expr_type, HirTypeEnv};
+use perry_hir::analysis::{HirTypeEnv, infer_expr_type};
 use perry_hir::ir::ImportSpecifier;
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
@@ -883,7 +883,8 @@ mod tests {
             "function f(a: unknown[], b: unknown[]) { a.forEach((v, i) => console.log(b[i])); }",
         ] {
             let mut ctx = context();
-            let source = format!("console.log(new Date(0).getTime(), process.argv.length); {lookup}");
+            let source =
+                format!("console.log(new Date(0).getTime(), process.argv.length); {lookup}");
             detect(&mut ctx, &source, "numeric.ts");
             assert!(ctx.uses_date, "{source}");
             assert!(!ctx.temporal_reached(), "{source}");
@@ -1089,7 +1090,8 @@ mod tests {
     fn known_array_receiver_with_string_key_does_not_select_temporal() {
         let (ctx, module) = detect_transformed(
             "function f(a: unknown[], k: string) { return a[k]; } console.log(new Date(0).getTime());",
-            "array.ts");
+            "array.ts",
+        );
         assert!(super::scan(&module, &super::Producers::of(&Default::default())).opaque_members);
         assert!(ctx.uses_date);
         assert!(!ctx.temporal_reached());
@@ -1114,7 +1116,8 @@ mod tests {
     fn private_generator_numeric_key_does_not_select_diagnostics() {
         let (ctx, module) = detect_transformed(
             "class C { #items = []; *[Symbol.iterator]() { for (let i = this.#items.length - 1; i >= 0; i--) yield this.#items[i]; } } console.log(process.argv.length, new Date(0).getTime());",
-            "generator.ts");
+            "generator.ts",
+        );
         assert!(!super::scan(&module, &super::Producers::of(&Default::default())).opaque_members);
         assert!(!ctx.diagnostics_reached());
         assert!(!ctx.temporal_reached());

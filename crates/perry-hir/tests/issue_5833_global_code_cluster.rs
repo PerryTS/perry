@@ -11,7 +11,7 @@
 //!   entry module compiled as a Script.
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, lower_module_with_class_id_types_seed_and_entry, Expr, Stmt};
+use perry_hir::{Expr, Stmt, lower_module, lower_module_with_class_id_types_seed_and_entry};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> anyhow::Result<perry_hir::Module> {

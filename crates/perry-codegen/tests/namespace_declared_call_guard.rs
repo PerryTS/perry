@@ -1,4 +1,4 @@
-use perry_codegen::{assign_static_shape_ids, compile_module, module_birth_shapes, CompileOptions};
+use perry_codegen::{CompileOptions, assign_static_shape_ids, compile_module, module_birth_shapes};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;
@@ -20,9 +20,11 @@ fn namespace_declared_callee_survives_mutation_and_uses_a_spill_guard() {
         ..Default::default()
     };
     let births = module_birth_shapes(&module, options.clone()).unwrap();
-    assert!(births
-        .iter()
-        .any(|b| b.shape.key_count == 3 && b.shape.live == 2));
+    assert!(
+        births
+            .iter()
+            .any(|b| b.shape.key_count == 3 && b.shape.live == 2)
+    );
     options.static_shape_ids = assign_static_shape_ids(births.iter().map(|b| &b.shape))
         .into_iter()
         .collect();
@@ -84,10 +86,11 @@ fn exported_namespace_publishes_a_structural_call_capability() {
         .as_ref()
         .expect("structural namespace contents");
     assert_eq!((shape.key_count, shape.live), (3, 2));
-    assert!(cap
-        .methods
-        .iter()
-        .any(|method| method.name == "f" && method.field_index == 2));
+    assert!(
+        cap.methods
+            .iter()
+            .any(|method| method.name == "f" && method.field_index == 2)
+    );
 }
 
 #[test]

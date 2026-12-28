@@ -4,15 +4,24 @@ use super::*;
 
 mod budgeted;
 #[cfg(test)]
+use budgeted::GC_BUDGETED_CYCLE_ACTIVE;
+#[cfg(test)]
 pub(crate) use budgeted::gc_runtime_safepoint;
 #[cfg(test)]
 pub(in crate::gc) use budgeted::test_start_budgeted_minor_fallback_state_with_trace;
-#[cfg(test)]
-use budgeted::GC_BUDGETED_CYCLE_ACTIVE;
 pub(in crate::gc) use budgeted::{
-    ask_open_full_limit, gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out,
-    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_try_start,
-    gc_park_try_start_old_reclaim, pace_open_full_after_minor, BudgetedGcTrigger, LimitAsk,
+    BudgetedGcTrigger, LimitAsk, ask_open_full_limit, gc_budgeted_full_cycle_active,
+    gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
+    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim, pace_open_full_after_minor,
+};
+use budgeted::{
+    GC_BUDGETED_STEP_ACTIVE, defer_nursery_cap_to_precise_safepoint,
+    gc_mutator_assist_step_work_units_inner_with_progress,
+};
+pub use budgeted::{
+    JS_GC_STEP_STATUS_ACTIVE, JS_GC_STEP_STATUS_COMPLETED, JS_GC_STEP_STATUS_IDLE,
+    JS_GC_STEP_STATUS_SKIPPED, JsGcStepResult, js_gc_safepoint, js_gc_step_status, js_gc_step_us,
+    js_gc_step_work_units,
 };
 #[cfg(test)]
 pub(in crate::gc) use budgeted::{
@@ -21,18 +30,9 @@ pub(in crate::gc) use budgeted::{
     test_open_full_goal, test_open_full_pacer, test_open_full_remaining,
     test_open_old_full_at_safepoint, test_set_full_bytes_per_work_unit,
 };
-use budgeted::{
-    defer_nursery_cap_to_precise_safepoint, gc_mutator_assist_step_work_units_inner_with_progress,
-    GC_BUDGETED_STEP_ACTIVE,
-};
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
     open_full_assist_quantum,
-};
-pub use budgeted::{
-    js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
-    JS_GC_STEP_STATUS_ACTIVE, JS_GC_STEP_STATUS_COMPLETED, JS_GC_STEP_STATUS_IDLE,
-    JS_GC_STEP_STATUS_SKIPPED,
 };
 
 mod due_trigger;
@@ -42,21 +42,21 @@ pub(crate) use due_trigger::note_young_leaf_born_old;
 #[cfg(test)]
 pub(crate) use due_trigger::trigger_path_hot_slot_indices;
 pub(in crate::gc) use due_trigger::{
-    gc_budgeted_due_trigger, gc_old_reclaim_debt_bytes, DueTriggerMemo,
+    DueTriggerMemo, gc_budgeted_due_trigger, gc_old_reclaim_debt_bytes,
 };
 use due_trigger::{gc_budgeted_due_trigger_probe, gc_budgeted_young_due_probe};
 
 mod external_side;
 #[cfg(test)]
+use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
+#[cfg(test)]
 pub(in crate::gc) use external_side::external_side_parse_pressure_due_with;
 #[cfg(test)]
 pub(in crate::gc) use external_side::test_set_external_side_live_bytes;
-#[cfg(test)]
-use external_side::GC_EXTERNAL_SIDE_LIVE_BYTES;
 pub(in crate::gc) use external_side::{
+    GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL, GC_LAST_COLLECTION_EXTERNAL_SIDE_BYTES,
     external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
     external_side_parse_band_bytes, external_side_parse_pressure_due,
-    GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL, GC_LAST_COLLECTION_EXTERNAL_SIDE_BYTES,
 };
 pub(crate) use external_side::{gc_note_external_side_alloc, gc_note_external_side_free};
 
@@ -65,8 +65,8 @@ mod knobs;
 pub(crate) use knobs::moving_loop_polls_enabled_from_env;
 #[cfg(test)]
 pub(in crate::gc) use knobs::{
-    force_alloc_point_minor_pacing, force_legacy_gc_pacing, force_moving_gc_pacing,
     LegacyGcPacingGuard, MovingLoopPollsGuard, TestGcTraceCaptureGuard,
+    force_alloc_point_minor_pacing, force_legacy_gc_pacing, force_moving_gc_pacing,
 };
 pub(crate) use knobs::{
     gc_incremental_enabled, gc_moving_loop_polls_enabled, gc_moving_safepoint_enabled,
@@ -80,6 +80,10 @@ pub(in crate::gc) use leaf_window::leaf_service_precedes_copying_cap;
 pub(in crate::gc) use leaf_window::leaf_window_due;
 
 mod major_pacing;
+use major_pacing::{
+    MAJOR_PACING_PRODUCTIVE_YIELD_PCT, MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER,
+    MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE, pacing_old_in_use_bytes, update_major_pacing_backoff,
+};
 pub(in crate::gc) use major_pacing::{
     arena_growth_full_escalation_due, major_pacing_live_growth_multiplier,
     note_collection_finished_arena_occupancy, old_gen_growth_since_last_full_bytes,
@@ -94,10 +98,6 @@ pub(in crate::gc) use major_pacing::{
 pub(in crate::gc) use major_pacing::{
     major_pacing_retaining, major_pacing_snapshot, pacing_escalation_reading_bytes,
 };
-use major_pacing::{
-    pacing_old_in_use_bytes, update_major_pacing_backoff, MAJOR_PACING_PRODUCTIVE_YIELD_PCT,
-    MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER, MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE,
-};
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
     test_major_pacing_pre_in_use_bytes, test_note_full_cycle_reclaimed,
@@ -107,34 +107,34 @@ pub(in crate::gc) use major_pacing::{
 
 mod malloc_trigger;
 pub use malloc_trigger::gc_bump_malloc_trigger;
-pub(crate) use malloc_trigger::{
-    gc_bump_json_malloc_trigger_deferred, gc_schedule_malloc_sweep_after_json_output,
-    gc_service_json_output_sweep, JsonOutputSweep,
-};
 pub(in crate::gc) use malloc_trigger::{
     GC_MALLOC_COUNT_STEP, GC_MALLOC_COUNT_STEP_MAX, GC_MALLOC_COUNT_STEP_MIN,
 };
+pub(crate) use malloc_trigger::{
+    JsonOutputSweep, gc_bump_json_malloc_trigger_deferred,
+    gc_schedule_malloc_sweep_after_json_output, gc_service_json_output_sweep,
+};
 
 mod manual_collect;
+#[cfg(test)]
+pub(in crate::gc) use manual_collect::GC_UNSAFE_WARNED;
 use manual_collect::manual_gc_collect_now;
 #[cfg(test)]
 pub(in crate::gc) use manual_collect::unsafe_zone_test_override;
-#[cfg(test)]
-pub(in crate::gc) use manual_collect::GC_UNSAFE_WARNED;
+pub use manual_collect::{
+    GC_UNSAFE_ZONES, js_gc_collect, js_gc_enter_unsafe_zone, js_gc_exit_unsafe_zone,
+    js_gc_module_collect, js_gc_module_idle_hint, js_gc_module_minor,
+};
 pub(in crate::gc) use manual_collect::{
     gc_blocked_by_unsafe_zone, manual_gc_blocked_by_unsafe_zone,
 };
-pub use manual_collect::{
-    js_gc_collect, js_gc_enter_unsafe_zone, js_gc_exit_unsafe_zone, js_gc_module_collect,
-    js_gc_module_idle_hint, js_gc_module_minor, GC_UNSAFE_ZONES,
-};
 
 mod nursery_cap;
-pub(crate) use nursery_cap::young_generation_holds_a_nursery;
-#[cfg(test)]
-pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
 #[cfg(test)]
 use nursery_cap::GC_NURSERY_CAP_TEST_SUPPRESSED;
+#[cfg(test)]
+pub(in crate::gc) use nursery_cap::ScavengeNurseryCapTestGuard;
+pub(crate) use nursery_cap::young_generation_holds_a_nursery;
 pub(in crate::gc) use nursery_cap::{
     effective_next_arena_trigger, gc_scavenge_nursery_cap_bytes, next_arena_trigger_base,
     young_scavenge_cap_due,
@@ -144,12 +144,12 @@ use nursery_cap::{scavenge_nursery_cap_dueness_bytes, young_scavenge_cap_probe};
 mod old_reclaim;
 pub use old_reclaim::js_gc_old_reclaim_valve_test_override;
 pub(in crate::gc) use old_reclaim::{
+    GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     finish_full_old_reclaim_baseline, gc_old_reclaim_growth_band_bytes,
     maybe_schedule_old_reclaim_after_copied_minor, old_gen_reclaimable_pressure_bytes,
     old_reclaim_pressure_due, request_old_reclaim_for_untraced_promotions,
-    GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
 };
-use old_reclaim::{old_reclaim_at_allocation_point, OldReclaimReentryGuard};
+use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
@@ -165,57 +165,57 @@ pub(in crate::gc) use old_reclaim::{
 mod parse_pressure;
 #[cfg(test)]
 pub(in crate::gc) use parse_pressure::force_tiny_parse_pressure_due_for_test;
-use parse_pressure::{diag_tiny_parse_forced_collection, tiny_parse_in_use_trigger_for_mode};
+#[cfg(test)]
 pub(in crate::gc) use parse_pressure::{
-    gc_bump_arena_trigger_target, gc_schedule_json_construction_grace, gc_suppressed_parse_is_tiny,
-    tiny_parse_generational_collection_due, tiny_parse_pressure_due,
+    GC_SUPPRESSED_TINY_PARSE_BYTES, tiny_parse_boundary_poll_next, tiny_parse_pressure_due_with,
+    tiny_parse_pressure_headroom_bytes,
+};
+pub(in crate::gc) use parse_pressure::{
     GC_SUPPRESSED_TINY_PARSE_FULL_GC_IN_USE_TRIGGER_BYTES,
     GC_SUPPRESSED_TINY_PARSE_IN_USE_TRIGGER_BYTES, GC_TINY_PARSE_BOUNDARY_POLL_INTERVAL,
+    gc_bump_arena_trigger_target, gc_schedule_json_construction_grace, gc_suppressed_parse_is_tiny,
+    tiny_parse_generational_collection_due, tiny_parse_pressure_due,
 };
+use parse_pressure::{diag_tiny_parse_forced_collection, tiny_parse_in_use_trigger_for_mode};
 pub use parse_pressure::{
     gc_collect_pending_suppressed_parse, gc_schedule_parse_boundary_collection_if_pressure,
     gc_schedule_tiny_parse_boundary_collection_if_pressure,
-};
-#[cfg(test)]
-pub(in crate::gc) use parse_pressure::{
-    tiny_parse_boundary_poll_next, tiny_parse_pressure_due_with,
-    tiny_parse_pressure_headroom_bytes, GC_SUPPRESSED_TINY_PARSE_BYTES,
 };
 
 mod promotion_handoff;
 #[cfg(test)]
 pub(in crate::gc) use promotion_handoff::survivor_promotion_handoff_suppressions;
+pub(in crate::gc) use promotion_handoff::{
+    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES, copied_minor_promotion_handoff_due,
+    credit_promoted_bytes_to_old_baseline, note_copying_minor_completed,
+    note_copying_minor_young_survival, note_survivor_promotion_handoff_full,
+    note_sweep_measured_young_survival_for_pacing,
+};
 #[cfg(test)]
 pub(in crate::gc) use promotion_handoff::{
     copied_minor_promotable_active_survivor_bytes, copied_minor_promotion_handoff_pressure_due,
     survivor_promotion_handoff_awaiting_minor,
 };
-pub(in crate::gc) use promotion_handoff::{
-    copied_minor_promotion_handoff_due, credit_promoted_bytes_to_old_baseline,
-    note_copying_minor_completed, note_copying_minor_young_survival,
-    note_survivor_promotion_handoff_full, note_sweep_measured_young_survival_for_pacing,
-    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
-};
 
 mod rebaseline;
-pub(in crate::gc) use rebaseline::gc_bump_malloc_trigger_with_snapshot;
 #[cfg(test)]
 pub(in crate::gc) use rebaseline::ArenaRebaselineAllTestGuard;
+pub(in crate::gc) use rebaseline::gc_bump_malloc_trigger_with_snapshot;
 use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_collection};
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
-pub(crate) use safepoint::{
-    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
-    set_safepoint_pending,
-};
 pub(in crate::gc) use safepoint::{
-    contract_scan_heal_guard, moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES,
+    GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{
-    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
-    test_safepoint_moving_minor_with, SafepointOnlyContract,
+    SafepointOnlyContract, run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
+    test_safepoint_moving_minor_with,
+};
+pub(crate) use safepoint::{
+    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
+    set_safepoint_pending,
 };
 
 #[cfg(feature = "external-gc")]
@@ -224,7 +224,7 @@ pub(in crate::gc) use safepoint::host_precise_safepoint_allowed;
 mod suppress;
 #[cfg(test)]
 pub(crate) use suppress::window_exit_probe;
-pub(crate) use suppress::{gc_is_suppressed, GcSuppressScope};
+pub(crate) use suppress::{GcSuppressScope, gc_is_suppressed};
 pub use suppress::{gc_suppress, gc_unsuppress};
 
 pub(super) const GC_FLAG_IN_ALLOC: u8 = 0b01;
@@ -1187,8 +1187,8 @@ pub extern "C" fn gc_check_trigger_export() {
     gc_check_trigger();
 }
 
-pub(crate) use super::byte_store_placement::{byte_store_placement, ByteStorePlacement};
+pub(crate) use super::byte_store_placement::{ByteStorePlacement, byte_store_placement};
 #[cfg(test)]
 pub(crate) use super::byte_store_placement::{
-    byte_store_test_collection_count, byte_store_test_external_live_bytes, ByteStorePolicyTestGuard,
+    ByteStorePolicyTestGuard, byte_store_test_collection_count, byte_store_test_external_live_bytes,
 };

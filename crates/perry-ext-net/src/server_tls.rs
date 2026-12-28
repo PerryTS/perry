@@ -19,8 +19,8 @@ use rustls::{
     CipherSuite, DigitallySignedStruct, ServerConfig, SignatureAlgorithm, SignatureScheme,
 };
 
-use crate::tls::identity::{certified_keys, from_hex, Current, Identity};
-use crate::tls::{self, permissive, Algorithms, NodeVerifier, PeerIssuers};
+use crate::tls::identity::{Current, Identity, certified_keys, from_hex};
+use crate::tls::{self, Algorithms, NodeVerifier, PeerIssuers, permissive};
 use tickets::Tickets;
 
 mod choice;
@@ -431,7 +431,9 @@ impl Context {
         if let Some(name) = options.unsupported.filter(|_| options.request_cert) {
             return Err((
                 "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
-                format!("Perry does not support the \"{name}\" option of a server with requestCert: it would accept clients that Node refuses"),
+                format!(
+                    "Perry does not support the \"{name}\" option of a server with requestCert: it would accept clients that Node refuses"
+                ),
             ));
         }
         let versions = tls::protocol_versions(options.version_mask);

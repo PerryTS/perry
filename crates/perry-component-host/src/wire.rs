@@ -3,8 +3,8 @@
 //! the component's actual canonical type before entering guest code.
 #[cfg(test)]
 use crate::resources::Resources;
-use anyhow::{bail, ensure, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[cfg(test)]
 use wasmtime::component::ResourceType;

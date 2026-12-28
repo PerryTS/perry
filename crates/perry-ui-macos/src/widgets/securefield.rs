@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, Sel};
-use objc2::{define_class, msg_send, ClassType};
+use objc2::{ClassType, define_class, msg_send};
 use objc2_app_kit::{NSSecureTextField, NSTextView, NSView};
 use objc2_foundation::{MainThreadMarker, NSEdgeInsets, NSRange, NSString};
 use perry_ui::geisterhand::{self, Event, Widget};

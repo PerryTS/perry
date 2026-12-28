@@ -36,7 +36,7 @@
 //! (the label would name the `if`, not the loop); for a non-literal source, a
 //! body of at most 2 KiB of source (both arms lower it). `PERRY_LITERAL_FOR_OF=0`
 //! keeps the IteratorRecord loop only (A/B control).
-use super::{lower_expr, stmt_loops::lower_stmt_for_of_inner, LoweringContext};
+use super::{LoweringContext, lower_expr, stmt_loops::lower_stmt_for_of_inner};
 use crate::iterator_record::runtime;
 use crate::lower_decl::lower_body_stmt;
 use crate::types::Type;
@@ -480,11 +480,7 @@ fn walk_site_key(binding: &ast::BindingIdent) -> u32 {
         std::env::var("PERRY_FACTS_ELEM_UNDEF").as_deref(),
         Ok("0") | Ok("off") | Ok("false")
     );
-    if off {
-        0
-    } else {
-        binding.id.span.lo.0
-    }
+    if off { 0 } else { binding.id.span.lo.0 }
 }
 
 /// How many rewritten loops may enclose another rewrite. Each rewrite lowers

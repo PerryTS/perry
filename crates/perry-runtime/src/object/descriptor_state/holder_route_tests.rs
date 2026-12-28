@@ -176,9 +176,11 @@ fn native_payload_descriptor_holder_uses_its_record() {
         super::super::handle_expando::handle_expando_data_get(handle, "lane12201"),
         Some(42.0)
     );
-    assert!(!get_property_attrs(handle as usize, "lane12201")
-        .unwrap()
-        .writable());
+    assert!(
+        !get_property_attrs(handle as usize, "lane12201")
+            .unwrap()
+            .writable()
+    );
     super::super::handle_expando::handle_expando_clear(handle);
     assert!(
         matches!(unsafe { super::owner_key_target(handle as usize) }, super::KeyTarget::Object(o) if o.is_null()),

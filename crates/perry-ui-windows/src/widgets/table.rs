@@ -40,7 +40,7 @@ use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -794,9 +794,11 @@ mod tests {
             );
         });
         assert_eq!(drain_cell_contents(handle).len(), 2);
-        assert!(TABLES.with(|tables| tables
-            .borrow()
-            .get(&handle)
-            .is_some_and(|entry| entry.cell_cache.is_empty())));
+        assert!(TABLES.with(|tables| {
+            tables
+                .borrow()
+                .get(&handle)
+                .is_some_and(|entry| entry.cell_cache.is_empty())
+        }));
     }
 }

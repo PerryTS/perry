@@ -1,7 +1,7 @@
 //! Check mode of a for-of that reads a Map's or Set's entries without asking
 //! (wpfacts `collection_walks`).
 
-use super::{check, covered, site_arg, tick, Fact};
+use super::{Fact, check, covered, site_arg, tick};
 use crate::expr::FnCtx;
 use crate::types::{DOUBLE, I32, I64};
 

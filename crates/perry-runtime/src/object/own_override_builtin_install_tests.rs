@@ -2,7 +2,7 @@
 //! guard unless their owner is a Map, Set or Date cell; user installs do.
 
 use super::own_override::ARMS_NOTED;
-use crate::object::descriptor_state::{define_builtin_data_property, PropertyAttrs};
+use crate::object::descriptor_state::{PropertyAttrs, define_builtin_data_property};
 
 extern "C" fn intrinsic_fixture(
     _closure: *const crate::closure::ClosureHeader,

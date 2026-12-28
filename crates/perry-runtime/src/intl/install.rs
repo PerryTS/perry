@@ -7,7 +7,7 @@
 //! private helpers it leans on (`set_field`, `install_function`, …) stay in the
 //! parent and are reachable here as a descendant module.
 
-use crate::object::{js_object_alloc, ObjectHeader, PropertyAttrs};
+use crate::object::{ObjectHeader, PropertyAttrs, js_object_alloc};
 use crate::value::js_nanbox_pointer;
 
 use super::{

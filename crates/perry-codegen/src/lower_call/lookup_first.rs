@@ -14,8 +14,8 @@
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
-use crate::expr::{lower_expr, FnCtx};
-use crate::rooting::{operand_may_collect, with_rooted_group, Repr};
+use crate::expr::{FnCtx, lower_expr};
+use crate::rooting::{Repr, operand_may_collect, with_rooted_group};
 use crate::types::{DOUBLE, I1, I64, PTR};
 
 /// Where the method key comes from.

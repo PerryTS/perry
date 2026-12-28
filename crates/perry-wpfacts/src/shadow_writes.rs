@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Key, Model, TmplKind, TokKind, TOP};
+use crate::model::{Key, Model, TOP, TmplKind, TokKind};
 use crate::pts::FxHashMap;
 
 /// The blockers of one class id (`ProgramFacts::shadow_writes`).
@@ -103,9 +103,6 @@ impl ShadowWrites {
 
 pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLists) {
     let mut out: BTreeMap<u32, ShadowWrites> = BTreeMap::new();
-    if m.unit_mode {
-        return (out, ShadowLists::default());
-    }
     // The names a computed key may stand for that matter here: the keys of
     // the class prototypes.
     let mut proto_keys: BTreeSet<crate::model::Atom> = BTreeSet::new();
@@ -124,11 +121,7 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         m.push_fill_sites.contains_key(&site)
             || m.stores[site as usize].key_value.is_some_and(|n| {
                 let n = &m.nodes[n as usize];
-                n.prim == crate::model::prim::NUM
-                    && n.pts
-                        .to_sorted()
-                        .into_iter()
-                        .all(|v| v != TOP && m.beside_values(v))
+                n.prim == crate::model::prim::NUM && n.pts.is_empty()
             })
     };
     let atom = |a: crate::model::Atom| m.atoms[a as usize].clone();
@@ -167,7 +160,6 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
     // One object's blockers (`names`, `top`: the ⊤ list, `any`); `relinked`
     // its [[Prototype]].
     let object = |t: u32,
-                  escaped_class: bool,
                   names: &mut BTreeSet<String>,
                   top: &mut bool,
                   any: &mut Option<String>,
@@ -199,7 +191,7 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         if m.proxy_nt_toks.contains(&t) && !m.birth_proto_sabotage {
             ShadowWrites::any(relinked, || "made with a given prototype".to_string());
         }
-        if escaped_class || m.is_escaped(t) {
+        if m.is_escaped(t) {
             *top = true;
             if top_any {
                 ShadowWrites::any(any, || "top store under a computed key".to_string());
@@ -217,12 +209,11 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         let TmplKind::Class { class_id, .. } = tpl.kind else {
             continue;
         };
-        if m.foreign.contains_key(&tm) || m.parent_unsettled.contains(&tm) {
+        if m.parent_unsettled.contains(&tm) {
             out.remove(&class_id);
             continue;
         }
         let w = out.entry(class_id).or_default();
-        let escaped_class = m.virt_escaped.contains(&tm);
         // Instances.
         for (&(owner, a), fw) in m.writers.iter() {
             if owner == tm && (!fw.ctor.is_empty() || !fw.post.is_empty()) {
@@ -297,14 +288,7 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         }
         let (mut names, mut top, mut any, mut relinked) = (BTreeSet::new(), false, None, None);
         for &t in insts.get(&tm).map(|v| v.as_slice()).unwrap_or(&[]) {
-            object(
-                t,
-                escaped_class,
-                &mut names,
-                &mut top,
-                &mut any,
-                &mut relinked,
-            );
+            object(t, &mut names, &mut top, &mut any, &mut relinked);
         }
         w.inst_names.extend(names);
         w.inst_top |= top;
@@ -316,14 +300,7 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         }
         if let Some(&p) = m.tok_index.get(&TokKind::Proto(tm)) {
             let (mut names, mut top, mut any, mut relinked) = (BTreeSet::new(), false, None, None);
-            object(
-                p,
-                escaped_class,
-                &mut names,
-                &mut top,
-                &mut any,
-                &mut relinked,
-            );
+            object(p, &mut names, &mut top, &mut any, &mut relinked);
             w.proto_names.extend(names);
             w.proto_top |= top;
             if let Some(a) = any {
@@ -374,7 +351,7 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
     // A class id one of whose templates was dropped above is no proof.
     for (tm, tpl) in m.tmpls.iter().enumerate() {
         if let TmplKind::Class { class_id, .. } = tpl.kind {
-            if m.foreign.contains_key(&(tm as u32)) || m.parent_unsettled.contains(&(tm as u32)) {
+            if m.parent_unsettled.contains(&(tm as u32)) {
                 out.remove(&class_id);
             }
         }

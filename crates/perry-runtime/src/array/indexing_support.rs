@@ -4,7 +4,7 @@
 //! the dense keys-array slot helpers. Pure move except for the `use` lines and
 //! `pub(super)` visibility on items `indexing.rs` still calls.
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 /// Largest hole (`index - length`) an extending write may create while still
 /// growing the dense backing store once the array is large. Sparse storage is

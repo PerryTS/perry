@@ -7,7 +7,7 @@
 //! The `any` receiver below is the control: it must keep the generic chain, so
 //! the body extraction and the call spellings are proven to see it.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
@@ -20,6 +20,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

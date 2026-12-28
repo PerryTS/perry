@@ -9,10 +9,10 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, DOUBLE};
+use crate::types::{DOUBLE, LlvmType};
 
 use super::temp_root;
-use super::{call_void_with_roots, call_with_roots, read_slot, Arg, Repr, RootedSlot};
+use super::{Arg, Repr, RootedSlot, call_void_with_roots, call_with_roots, read_slot};
 
 // ---------------------------------------------------------------------------
 // The multi-point re-read scope (#7615 slice 6).
@@ -367,6 +367,20 @@ impl<'a> RootedGroup<'a> {
         self.note_slot(Some(slot.clone()));
         self.accs.push(slot);
         AccArray(self.accs.len() - 1)
+    }
+
+    /// [`Self::begin_array`] for the `count` arguments of a console call.
+    pub(crate) fn begin_console_args(&mut self, ctx: &mut FnCtx<'_>, count: &str) -> AccArray {
+        let slot = temp_root::rooted_console_args_begin(ctx, count);
+        self.note_slot(Some(slot.clone()));
+        self.accs.push(slot);
+        AccArray(self.accs.len() - 1)
+    }
+
+    /// Append one argument to an array of [`Self::begin_console_args`].
+    pub(crate) fn push_console_arg(&mut self, ctx: &mut FnCtx<'_>, acc: AccArray, value: &str) {
+        let slot = self.accs[acc.0].clone();
+        temp_root::rooted_console_args_push(ctx, &slot, value);
     }
 
     /// Root an array this group did not allocate — the inline-constructed

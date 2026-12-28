@@ -33,14 +33,15 @@ mod top_level_await;
 mod visitors;
 mod worker_entries;
 mod worker_paths;
-use binding_origin::{resolve_binding_origin, BindingOrigin};
+pub use binding_origin::local_definitions;
+use binding_origin::{BindingOrigin, resolve_binding_origin};
 pub use export_bindings::ExportBindings;
 pub use top_level_await::detect_top_level_await;
 pub use visitors::{
     for_each_dynamic_import, for_each_dynamic_import_mut, for_each_module_expr,
     for_each_worker_new, for_each_worker_new_mut,
 };
-pub use worker_entries::{module_uses_worker_threads, worker_url_literals, WorkerUrl};
+pub use worker_entries::{WorkerUrl, module_uses_worker_threads, worker_url_literals};
 pub use worker_paths::{resolve_worker_eval_source, resolve_worker_path};
 
 /// The result of const-folding a dynamic `import()` path argument.
@@ -1658,8 +1659,7 @@ fn resolve_registry_value_union<V: Borrow<Expr>>(
 
 /// Shared "couldn't statically resolve this dynamic import() specifier"
 /// message used by the resolver's fall-through arms.
-const NOT_STATICALLY_RESOLVABLE: &str =
-    "path argument is not statically resolvable (supported: string literals, \
+const NOT_STATICALLY_RESOLVABLE: &str = "path argument is not statically resolvable (supported: string literals, \
      ternaries of resolvable arms, template literals with const-local \
      interpolations, const object-literal registries indexed by a known or \
      computed key, and references to module-level const string locals)";

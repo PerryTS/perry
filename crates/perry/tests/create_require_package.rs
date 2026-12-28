@@ -429,8 +429,10 @@ console.log('esm', esm.default, esm.named);
 "#,
     )
     .unwrap();
-    assert_eq!(compile_and_run(root, &entry),
-        "entry\nclass loaded\nfunction deep\nidentity true true\nfactory:ok\nobject inner 42\nnumber 17\nesm esm-default esm-named\n");
+    assert_eq!(
+        compile_and_run(root, &entry),
+        "entry\nclass loaded\nfunction deep\nidentity true true\nfactory:ok\nobject inner 42\nnumber 17\nesm esm-default esm-named\n"
+    );
 }
 
 #[test]

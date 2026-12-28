@@ -49,9 +49,9 @@ use perry_ffi::turnloop_net as tl;
 use turnloop_http::http1::Header;
 use turnloop_http::http2::{HeadersKind, Role};
 
-use super::conn::{flush, H2Conn};
-use crate::server::http2_server::stream_state::Transport;
+use super::conn::{H2Conn, flush};
 use crate::server::http2_server::Http2PendingEvent;
+use crate::server::http2_server::stream_state::Transport;
 use crate::server::response::ResponseShape;
 
 /// Node's `http2.constants.NGHTTP2_*` error codes used here.

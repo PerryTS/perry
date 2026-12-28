@@ -2,7 +2,7 @@
 //! (Windows runs a path, Linux opens a file), and a relative `href` has no page to
 //! resolve against.
 
-use perry_ffi::{closure_capture_f64, js_function_info, JsThis, JsValue, RawClosureHeader};
+use perry_ffi::{JsThis, JsValue, RawClosureHeader, closure_capture_f64, js_function_info};
 use url::Url;
 
 /// A backend's `perry_system_open_url`.

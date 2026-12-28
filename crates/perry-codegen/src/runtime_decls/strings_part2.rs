@@ -414,12 +414,16 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_object_literal_spread", DOUBLE, &[DOUBLE, DOUBLE]);
     // `Object.assign({}, source)`: the fresh target born for the source.
     module.declare_function("js_object_assign_fresh", DOUBLE, &[DOUBLE]);
-    // Spread parts: (accumulator, source, literal keys after this part).
-    module.declare_function("js_object_spread_fresh", DOUBLE, &[DOUBLE, DOUBLE, I32]);
+    // A spread and the static keys around it (`expr::object_spread`).
     module.declare_function(
-        "js_object_spread_fresh_leading",
+        "js_object_spread_keys",
         DOUBLE,
-        &[DOUBLE, DOUBLE, I32],
+        &[DOUBLE, DOUBLE, PTR, PTR, PTR],
+    );
+    module.declare_function(
+        "js_object_literal_store",
+        VOID,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
     );
     // String extras (already in string.rs; expr.rs was stubbing or missing dispatch).
     module.declare_function("js_string_at", DOUBLE, &[I64, I32]);
@@ -954,7 +958,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_clear_interval_value", VOID, &[DOUBLE]);
     module.declare_function("js_clear_immediate_value", VOID, &[DOUBLE]);
     module.declare_function("js_buffer_from_array", I64, &[I64]);
-    module.declare_function("js_buffer_from_arraybuffer_slice", I64, &[I64, I32, I32]);
+    module.declare_function("js_buffer_from_args", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_buffer_length", I32, &[I64]);
     module.declare_function("js_buffer_get", I32, &[I64, I32]);
     module.declare_function("js_buffer_index_get_value", DOUBLE, &[I64, I32]);

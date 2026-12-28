@@ -2,7 +2,7 @@
 //! instance owners. No process-global capability table or ambient context.
 use super::*;
 use crate::webassembly::host::*;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 const TYPE_ID: u64 = 0xa31e_b47d_d211_1021;
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_context,

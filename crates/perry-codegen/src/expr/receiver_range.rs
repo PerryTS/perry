@@ -30,7 +30,7 @@
 //! of the constants.
 
 use crate::block::LlBlock;
-use crate::types::{I32, I64, I8};
+use crate::types::{I8, I32, I64};
 
 /// Payloads below this are native-registry handles, never heap cells
 /// (`js_native_call_method`'s small-handle test, `addr_class::HANDLE_BAND_MAX`).
@@ -43,8 +43,15 @@ pub(crate) const RECEIVER_SPAN: u64 = (1u64 << 48) - HANDLE_FLOOR;
 
 const _: () = assert!(RECEIVER_BIAS == 0x7FFD_0000_0020_0000);
 const _: () = assert!(RECEIVER_SPAN == 0x0000_FFFF_FFE0_0000);
-/// `2^47 - HANDLE_FLOOR`: the user-address span above the handle band.
-pub(crate) const STORE_SPAN: u64 = (1u64 << 47) - HANDLE_FLOOR;
+
+/// The span of the guards that keep the runtime's `is_valid_obj_ptr` ceiling
+/// (#7396): the target's heap address bound less [`HANDLE_FLOOR`]. The bound
+/// is the target's, not 2^47: Linux-family AArch64 maps user memory in the
+/// whole low 48-bit range, and a fixed 2^47 there sends every array above it
+/// to the runtime call.
+pub(crate) fn store_span(target_triple: &str) -> u64 {
+    crate::target_layout::heap_addr_upper_bound_exclusive(target_triple) - HANDLE_FLOOR
+}
 
 // Format LLVM decimal operands at compile time from the shared constants.
 const fn decimal_len(mut value: u64) -> usize {
@@ -82,7 +89,6 @@ pub(crate) const HANDLE_FLOOR_LITERAL: &str = decimal_literal!(HANDLE_FLOOR);
 pub(crate) const HANDLE_BAND_TOP_LITERAL: &str = decimal_literal!(HANDLE_FLOOR - 1);
 pub(crate) const RECEIVER_BIAS_LITERAL: &str = decimal_literal!(RECEIVER_BIAS);
 pub(crate) const RECEIVER_SPAN_LITERAL: &str = decimal_literal!(RECEIVER_SPAN);
-pub(crate) const STORE_SPAN_LITERAL: &str = decimal_literal!(STORE_SPAN);
 
 /// The receiver test's two outputs: the biased value (`bits - RECEIVER_BIAS`)
 /// every address on the pointer edge is derived from, and the `i1` that is
@@ -329,10 +335,31 @@ mod tests {
     }
 
     #[test]
+    fn store_span_follows_the_target_heap_bound() {
+        let low_47 = (1u64 << 47) - HANDLE_FLOOR;
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-linux-android",
+            "x86_64-pc-windows-msvc",
+            "aarch64-apple-darwin",
+            "aarch64-apple-ios",
+            "aarch64-unknown-linux-ohos",
+        ] {
+            assert_eq!(store_span(triple), low_47, "{triple}");
+        }
+        for triple in [
+            "aarch64-unknown-linux-gnu",
+            "aarch64-unknown-linux-musl",
+            "aarch64-linux-android",
+        ] {
+            assert_eq!(store_span(triple), RECEIVER_SPAN, "{triple}");
+        }
+    }
+
+    #[test]
     fn emitted_literals_are_the_constants() {
         assert_eq!(RECEIVER_BIAS_LITERAL, (RECEIVER_BIAS as i64).to_string());
         assert_eq!(RECEIVER_SPAN_LITERAL, (RECEIVER_SPAN as i64).to_string());
-        assert_eq!(STORE_SPAN_LITERAL, (STORE_SPAN as i64).to_string());
         assert_eq!(HANDLE_FLOOR_LITERAL, HANDLE_FLOOR.to_string());
         assert_eq!(HANDLE_BAND_TOP_LITERAL, (HANDLE_FLOOR - 1).to_string());
     }

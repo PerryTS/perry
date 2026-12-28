@@ -20,8 +20,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use super::names::Names;
 use super::reach::{is_constructor, member_of};
 use super::{
-    peel, prop_name_key, static_member_name, str_arg, PatchedBuiltins, ANY_MEMBER,
-    BUILTIN_NAMESPACES,
+    ANY_MEMBER, BUILTIN_NAMESPACES, PatchedBuiltins, peel, prop_name_key, static_member_name,
+    str_arg,
 };
 
 /// Pseudo-namespace of a member that a store may write on a builtin
@@ -659,6 +659,7 @@ fn is_well_known_symbol(e: &ast::Expr) -> bool {
 
 impl Visit for StoreScan<'_> {
     only_code!();
+    aliases_are_vars!();
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
         match &a.left {

@@ -276,11 +276,7 @@ pub extern "C" fn js_proxy_is_revoked(proxy_boxed: f64) -> i32 {
 /// Query whether the given NaN-boxed value is a Proxy instance. Returns 1/0.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_is_proxy(value: f64) -> i32 {
-    if lookup(value).is_some() {
-        1
-    } else {
-        0
-    }
+    if lookup(value).is_some() { 1 } else { 0 }
 }
 
 /// `IsArray`'s Proxy branch (ECMA-262 §7.2.2). If `value` is a live Proxy,
@@ -400,13 +396,17 @@ fn call_trap(handler: f64, trap: f64, args: &[f64]) -> f64 {
     let undef = f64::from_bits(TAG_UNDEFINED);
     let a = |i: usize| -> f64 { args.get(i).copied().unwrap_or(undef) };
     let this = crate::closure::JsThis::from_f64(handler.get_nanbox_f64());
-    match args.len() {
+    // R-INTERP-NS: a program trap is its own writer.
+    let word = crate::dyn_eval_hooks::suspend_write_target(closure);
+    let result = match args.len() {
         0 => crate::closure::js_closure_call0(closure, this),
         1 => crate::closure::js_closure_call1(closure, this, a(0)),
         2 => crate::closure::js_closure_call2(closure, this, a(0), a(1)),
         3 => crate::closure::js_closure_call3(closure, this, a(0), a(1), a(2)),
         _ => crate::closure::js_closure_call4(closure, this, a(0), a(1), a(2), a(3)),
-    }
+    };
+    crate::dyn_eval_hooks::resume_write_target(word);
+    result
 }
 
 /// Resolve the ultimate target when a Proxy wraps a class constructor. Used
@@ -540,6 +540,46 @@ mod tests {
     fn obj_value() -> f64 {
         let obj = crate::object::js_object_alloc(0, 0);
         f64::from_bits(POINTER_TAG | ((obj as u64) & POINTER_MASK))
+    }
+
+    extern "C" fn body(
+        _closure: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+
+    /// A function without [[Construct]] gives none to its Proxy, whether or
+    /// not a trap would answer.
+    #[test]
+    fn a_proxy_constructs_only_over_a_constructor() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let handler = scope.root_nanbox_f64(obj_value());
+        let infos = [
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_ARROW)),
+                false,
+            ),
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_ASYNC)),
+                false,
+            ),
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_GENERATOR)),
+                false,
+            ),
+            (crate::fn_info!(body, 0; with_declared(0)), true),
+        ];
+        for (info, constructs) in infos {
+            let function = crate::closure::js_closure_alloc(info, 0) as i64;
+            let proxy = scope.root_nanbox_f64(js_proxy_new(
+                crate::value::js_nanbox_pointer(function),
+                handler.get_nanbox_f64(),
+            ));
+            assert_eq!(proxy_is_constructor(proxy.get_nanbox_f64()), constructs);
+            let outer = js_proxy_new(proxy.get_nanbox_f64(), handler.get_nanbox_f64());
+            assert_eq!(proxy_is_constructor(outer), constructs);
+        }
     }
 
     #[test]

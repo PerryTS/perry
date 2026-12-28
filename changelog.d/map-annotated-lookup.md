@@ -1,0 +1,1 @@
+- `get`, `has`, `set` and `delete` on a variable annotated `Map<K, V>` are as fast as without the annotation where the program only puts Maps into it: the call goes to the direct entry without testing the receiver again.

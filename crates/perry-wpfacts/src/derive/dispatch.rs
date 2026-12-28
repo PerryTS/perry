@@ -1,6 +1,6 @@
 //! Shared method-call elision and exact dispatcher-route certificates.
-use crate::{derive::Access, r#gen::Gen, DispatchObligation, ProgramFacts, SiteFacts, Verdict};
-use perry_hir::{walker, Class, Expr, Function};
+use crate::{DispatchObligation, ProgramFacts, SiteFacts, Verdict, derive::Access, r#gen::Gen};
+use perry_hir::{Class, Expr, Function, walker};
 use std::collections::HashMap;
 
 mod builtin;
@@ -197,7 +197,7 @@ pub(crate) fn agree(sites: &mut [SiteFacts]) {
 }
 
 pub(crate) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConfig) {
-    if cfg.unit || pf.stats.aborted || !elide_enabled() {
+    if pf.stats.aborted || !elide_enabled() {
         return;
     }
     // Witness routes and sabotage can still use lookup elisions, but cannot

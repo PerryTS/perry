@@ -5,7 +5,7 @@
 //! `crate::expr::X` call paths resolve unchanged.
 use super::*;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 

@@ -25,15 +25,19 @@ fn utf16_index_follows_a_moved_string_without_retaining_dead_strings() {
     let live = scope.root_string_ptr(original);
     assert_eq!(js_string_char_code_at(original, 1279), 214.0);
     let before = test_utf16_index_entries();
-    assert!(before
-        .iter()
-        .any(|&(owner, checkpoints)| owner == original as usize && checkpoints > 0));
+    assert!(
+        before
+            .iter()
+            .any(|&(owner, checkpoints)| owner == original as usize && checkpoints > 0)
+    );
 
     let dead = js_string_from_str(&"界🦀".repeat(256));
     assert_eq!(js_string_char_code_at(dead, 767), 0xdd80 as f64);
-    assert!(test_utf16_index_entries()
-        .iter()
-        .any(|&(owner, _)| owner == dead as usize));
+    assert!(
+        test_utf16_index_entries()
+            .iter()
+            .any(|&(owner, _)| owner == dead as usize)
+    );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);

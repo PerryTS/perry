@@ -1,5 +1,5 @@
 use crate::{callback, jni_bridge};
-use jni::{objects::JObject, JValue};
+use jni::{JValue, objects::JObject};
 
 pub fn create(on_select: f64) -> i64 {
     jni_bridge::with_env(|env| {

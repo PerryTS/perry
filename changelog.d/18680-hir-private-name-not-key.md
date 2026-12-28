@@ -1,0 +1,1 @@
+- Fixed: a store to a private field was read as a write under an unknown key by the built-in write scan, so it could assume writes that never happen.

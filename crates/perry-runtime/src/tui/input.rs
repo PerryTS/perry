@@ -12,10 +12,10 @@
 
 #[cfg(not(unix))]
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
-use crate::closure::{js_closure_call1, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_call1};
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 

@@ -23,15 +23,15 @@
 //! Issue #2153.
 
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, js_object_alloc_with_shape, ArrayHeader, JsValue,
-    StringHeader,
+    ArrayHeader, JsValue, StringHeader, alloc_string, get_handle, get_handle_mut,
+    js_object_alloc_with_shape,
 };
 
-use crate::server::http2_server::{async_iterator, emitter, server_stream, Http2SecureServer};
+use crate::server::http2_server::{Http2SecureServer, async_iterator, emitter, server_stream};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
-use crate::server::types::{read_string_header, POINTER_TAG, PTR_MASK, TAG_NULL, TAG_UNDEFINED};
+use crate::server::types::{POINTER_TAG, PTR_MASK, TAG_NULL, TAG_UNDEFINED, read_string_header};
 
 #[repr(C)]
 struct ErrorHeader {
@@ -113,10 +113,10 @@ unsafe extern "C" {
     // #6432: perry-runtime helper — an async iterator that yields `value` once.
     fn js_node_http_im_pause(handle: i64);
     fn js_node_http_im_resume(handle: i64);
-    fn js_node_http_im_destroy(handle: i64, error: f64) -> f64;
+    fn js_node_http_im_destroy(handle: i64, error: f64, callback: f64) -> f64;
     fn js_node_http_im_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
     fn js_node_http_im_once(handle: i64, event_name_ptr: *const StringHeader, callback: i64)
-        -> f64;
+    -> f64;
     fn js_node_http_im_set_encoding(handle: i64, encoding_ptr: *const StringHeader) -> i64;
     fn js_node_http_im_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64;
     fn js_node_http_im_read(handle: i64, size: f64) -> f64;
@@ -810,11 +810,13 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             {
                 let error = args.first().copied();
                 let error = error.filter(|error| server_stream::truthy(*error));
-                crate::server::request::destroy_compat(handle, error);
+                let callback = args.get(1).copied().unwrap_or(undef);
+                crate::server::request::destroy_compat(handle, error, callback);
                 self_ref
             }
             "destroy" => {
-                js_node_http_im_destroy(handle, args.first().copied().unwrap_or(undef));
+                let arg = |i: usize| args.get(i).copied().unwrap_or(undef);
+                js_node_http_im_destroy(handle, arg(0), arg(1));
                 self_ref
             }
             "unref" => self_ref,
@@ -1124,7 +1126,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
                 "readableEnded" => return bool_value(im.end_emitted),
                 "closed" => return bool_value(im.closed),
                 "errored" if im.error.to_bits() == TAG_UNDEFINED => {
-                    return f64::from_bits(TAG_NULL)
+                    return f64::from_bits(TAG_NULL);
                 }
                 "errored" => return im.error,
                 // For `finished()`, which also takes one with nothing left to read.
@@ -1847,7 +1849,9 @@ mod server_probe_tests {
             .args(["--exact", "server::handle_dispatch::server_probe_tests::heap_receivers_do_not_probe_the_server_registry", "--nocapture"])
             .env("PERRY_TEST_HTTP_SERVER_PROBE", "1").output().unwrap();
         assert!(!out.status.success(), "registry-probe sabotage must fail");
-        assert!(String::from_utf8_lossy(&out.stderr)
-            .contains("heap receiver must not probe the server registry"));
+        assert!(
+            String::from_utf8_lossy(&out.stderr)
+                .contains("heap receiver must not probe the server registry")
+        );
     }
 }

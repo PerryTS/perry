@@ -5,16 +5,17 @@
 //! `lower_expr`'s outer dispatch.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::nanbox::double_literal;
-use crate::rooting::{with_rooted_accumulator, with_rooted_group, Arg, Repr};
+use crate::rooting::{Arg, Repr, with_rooted_accumulator, with_rooted_group};
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    emit_string_literal_global, import_origin_suffix, is_global_this_builtin_name, lower_expr,
-    nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64, FnCtx, I18nLowerCtx,
+    FnCtx, I18nLowerCtx, emit_string_literal_global, import_origin_suffix,
+    is_global_this_builtin_name, lower_expr, nanbox_pointer_inline, nanbox_string_inline,
+    unbox_to_i64,
 };
 
 #[path = "worker_new.rs"]

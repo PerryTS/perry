@@ -200,6 +200,7 @@ impl Shallow for Vec<Param> {
                     default: default.as_ref().map(|_| hole(n)),
                     decorators: decorators.clone(),
                     is_rest: *is_rest,
+                    optional: p.optional,
                     arguments_object: arguments_object.clone(),
                 }
             })

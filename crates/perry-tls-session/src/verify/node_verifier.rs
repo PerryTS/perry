@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName, UnixTime};
-use rustls::server::{danger::ClientCertVerifier, ParsedCertificate, WebPkiClientVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime, pem::PemObject};
+use rustls::server::{ParsedCertificate, WebPkiClientVerifier, danger::ClientCertVerifier};
 use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 use turnloop_tls::rustls;
 use x509_cert::der::Decode;
@@ -257,7 +257,7 @@ struct Rejection(Cause);
 
 impl std::fmt::Display for Rejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0 .1)
+        f.write_str(self.0.1)
     }
 }
 

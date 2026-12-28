@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 
 use crate::OutputFormat;
 
-use super::resolve::resolve_import_with_context;
 use super::CompilationContext;
+use super::resolve::resolve_import_with_context;
 
 /// Issue #753: reachability classification for eager vs deferred init.
 /// Modules reachable from the entry through any static-import or

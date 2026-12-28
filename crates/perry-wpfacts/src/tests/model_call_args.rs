@@ -1,7 +1,7 @@
 //! A callback has its own argument list. Inspect entry nodes before
 //! defaulting and body observations separately, including synthetic callees.
 use super::*;
-use crate::model::{prim, ArgList, CallSite, FuncInfo, Model, Node, ThisArg, TOP};
+use crate::model::{ArgList, CallSite, FuncInfo, Model, Node, TOP, ThisArg, prim};
 
 fn solved(src: &str) -> Model {
     solve_with_summaries(src, true)
@@ -134,7 +134,9 @@ fn projected_and_undeclared_positions_remain_open() {
     {
         let (src, last) = (r#"parse("[1]", f)"#, 2);
         let m = solve_with_summaries(
-            &format!("const parse = JSON.parse; function f(a,b,c,d,e,g,h) {{console.log(arguments.length,c,h); return b;}} console.log({src});"),
+            &format!(
+                "const parse = JSON.parse; function f(a,b,c,d,e,g,h) {{console.log(arguments.length,c,h); return b;}} console.log({src});"
+            ),
             false,
         );
         let fun = function(&m, "f");
@@ -193,11 +195,12 @@ fn summary_and_returned_parameter() {
         schedule(function other(x:any) { console.log(x); });
     "#,
     );
-    assert!(m
-        .funcs
-        .iter()
-        .enumerate()
-        .any(|(i, f)| f.name.ends_with(":schedule") && m.summarized(i as u32)));
+    assert!(
+        m.funcs
+            .iter()
+            .enumerate()
+            .any(|(i, f)| f.name.ends_with(":schedule") && m.summarized(i as u32))
+    );
     undefined(param(&m, "relay", 0));
     undefined(&m.nodes[function(&m, "relay").ret as usize]);
 }
@@ -450,17 +453,4 @@ fn incomplete_forward_into_a_timer_does_not_close_the_suffix() {
         assert!(p.pts.contains_tok(TOP));
         assert_eq!(p.prim, prim::ALL);
     }
-}
-
-#[test]
-fn projecting_a_fixed_list_revokes_its_end() {
-    let mut m = solved("");
-    let mut call = empty(&mut m, ArgList::Complete);
-    let id = call.site;
-    m.calls.push(call.clone());
-    call.args.push(m.node_l("one"));
-    m.finite_arity = Some(0);
-    let projected = m.finite_call_list(id, call);
-    assert_eq!(projected.arg_list, ArgList::Projected);
-    assert_eq!(projected.spread.len(), 1);
 }

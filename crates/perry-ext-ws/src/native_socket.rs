@@ -4,9 +4,9 @@
 
 use crate::codec::{Codec, Incoming, Role};
 use perry_ext_net::native_transport::{self as net, RootedSocket};
+use perry_ffi::TransientRootScope;
 use perry_ffi::native_payload::{self as np, PayloadFamily};
 use perry_ffi::turnloop_net as tl;
-use perry_ffi::TransientRootScope;
 
 const LINK_SUBSYSTEM: u8 = 13;
 struct SocketCodec {

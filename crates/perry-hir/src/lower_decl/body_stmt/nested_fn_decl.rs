@@ -113,6 +113,7 @@ pub(super) fn lower_nested_fn_decl(
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);

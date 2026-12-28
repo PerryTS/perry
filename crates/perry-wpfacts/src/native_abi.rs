@@ -1,6 +1,6 @@
 //! Manifest calls. Arguments have already been evaluated in source order.
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{Export, Import, ImportSpecifier};
 use std::collections::BTreeMap;
 

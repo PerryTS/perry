@@ -6,7 +6,7 @@ use super::*;
 use crate::session::TlsSession;
 use std::time::{SystemTime, UNIX_EPOCH};
 use turnloop_tls::rustls::crypto::ring::default_provider;
-use turnloop_tls::rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
+use turnloop_tls::rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
 use turnloop_tls::rustls::version::{TLS12, TLS13};
 
 const TEST_CERT: &str = include_str!("../../tests/test-cert.pem");
@@ -120,10 +120,12 @@ fn signature_algorithms_are_rings_and_the_ecdsa_it_lacks() {
 #[test]
 fn the_client_provider_loads_no_private_key() {
     let key = PrivateKeyDer::from_pem_slice(TEST_KEY.as_bytes()).unwrap();
-    assert!(client_provider()
-        .key_provider
-        .load_private_key(key)
-        .is_err());
+    assert!(
+        client_provider()
+            .key_provider
+            .load_private_key(key)
+            .is_err()
+    );
     let mut bytes = [0u8; 32];
     secure_random(&mut bytes).unwrap();
     assert_ne!(bytes, [0u8; 32]);
@@ -340,8 +342,7 @@ fn a_shared_configuration_follows_the_default_roots() {
 }
 
 /// Self-signed for `localhost`, with a P-521 key and with an Ed448 one.
-const P521_CERT: &str =
-    "MIIB/DCCAV2gAwIBAgIUZ8ExCxVLLWnwJS7iociMoKyZcZEwCgYIKoZIzj0EAwIwFDESMBAGA1UE\
+const P521_CERT: &str = "MIIB/DCCAV2gAwIBAgIUZ8ExCxVLLWnwJS7iociMoKyZcZEwCgYIKoZIzj0EAwIwFDESMBAGA1UE\
     AwwJbG9jYWxob3N0MCAXDTI2MTIyNDExNTMzM1oYDzIxMjYxMTMwMTE1MzMzWjAUMRIwEAYDVQQD\
     DAlsb2NhbGhvc3QwgZswEAYHKoZIzj0CAQYFK4EEACMDgYYABABKGdOo43DRJvCHatPgB1iVgJjI\
     DWaJOGX8YOzu9SWhrAnEBOtNS/tjBPt5d3bunAnPsOvVAsuuvZd/bNyWTZoOMQCTsukCtHkHIDev\
@@ -350,8 +351,7 @@ const P521_CERT: &str =
     BA0wC4IJbG9jYWxob3N0MAoGCCqGSM49BAMCA4GMADCBiAJCAK8+0ZMo4YyboBZLnakAveXA9p0n\
     1mUT1RQsgnNiN9Td56b2oH977k4ZxbV4/aKZhfAlyX9hWcQk3C6pclRXwwxAAkIBnVrHfqNImU6U\
     lGH03HtLKuUkv2GaxEfFNRLBeWMxnPF2iH0oDR1m068HzQqi6k2s4F5JIiHr2lpBKtVLnw8CyJA=";
-const ED448_CERT: &str =
-    "MIIBfjCB/6ADAgECAhQCuXKmhTC++LCJuIYhzfdtgfBZNTAFBgMrZXEwFDESMBAGA1UEAwwJbG9j\
+const ED448_CERT: &str = "MIIBfjCB/6ADAgECAhQCuXKmhTC++LCJuIYhzfdtgfBZNTAFBgMrZXEwFDESMBAGA1UEAwwJbG9j\
     YWxob3N0MCAXDTI2MTIyNDExNTMzM1oYDzIxMjYxMTMwMTE1MzMzWjAUMRIwEAYDVQQDDAlsb2Nh\
     bGhvc3QwQzAFBgMrZXEDOgAg/SRfXNafirljzTeb3lJfGQAwDmx6dUxiKrUjza/ma8WYdw9sDqj/\
     A+UXqKiRVLxAMrTEWm/tn4CjSDBGMB0GA1UdDgQWBBTI7D1bRbYkkNOxXwWLQzia9CAk/zAPBgNV\
@@ -359,8 +359,7 @@ const ED448_CERT: &str =
     PTdfFbQRtQJojVsMixddDGmcC1jkDyXzJJfB9+0JEc8VEDVOCRHC/4B304Bn+j2xBb0xbQvLE/+J\
     6s6ZMpOt5S1OqOnxz47uitqiPo73ne4omlfGk2NXsKss9wj7QZ2xnesDHQA=";
 /// The private key of [`P521_CERT`].
-const P521_KEY: &str =
-    "012c47d2764a3b7b784be4b957d1ba61e3b52778cd7a3554ded4ce5930a92388af0a1f271958\
+const P521_KEY: &str = "012c47d2764a3b7b784be4b957d1ba61e3b52778cd7a3554ded4ce5930a92388af0a1f271958\
     4eb3b0f71113a106bf5e5a604d91d7ff3e0e83d00edef766bbf43308";
 
 /// A server's key that signs with `scheme` whatever its certificate says.
@@ -387,7 +386,7 @@ impl SigningKey for Signs {
 
 impl rustls::sign::Signer for Signs {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
-        use p521::ecdsa::{signature::Signer, Signature, SigningKey};
+        use p521::ecdsa::{Signature, SigningKey, signature::Signer};
         let key = SigningKey::from_slice(&self.key).unwrap();
         let signature: Signature = key.sign(message);
         Ok(signature.to_der().as_bytes().to_vec())

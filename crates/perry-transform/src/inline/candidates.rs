@@ -1,9 +1,9 @@
 //! What a module offers for inlining: method and function candidates, and the
 //! lookup of the cross-module ones.
 
-use super::cross_module::rewrite_candidate_function;
 use super::ImportOrigin;
-use perry_hir::lexical_frames::{relocated_class, FrameIds};
+use super::cross_module::rewrite_candidate_function;
+use perry_hir::lexical_frames::{FrameIds, relocated_class};
 use perry_hir::source_positions::ForeignPositions;
 use perry_hir::types::{FuncId, LocalId};
 use perry_hir::walker::{function_for_each_expr, module_for_each_expr, walk_expr_children};

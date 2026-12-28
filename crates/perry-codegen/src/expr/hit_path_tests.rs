@@ -6,10 +6,11 @@
 //! reached — fails here rather than only in the gap suite.
 
 use crate::temp_root_coverage::main_ir_for;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
-    BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, SwitchCase, UnaryOp, UpdateOp,
+    BinaryOp, CompareOp, Expr, Function, Module, ObjectPart, Param, Stmt, SwitchCase, UnaryOp,
+    UpdateOp,
 };
 
 const X: u32 = 1;
@@ -80,6 +81,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -591,4 +593,79 @@ fn empty_literal_builders_start_with_an_ordinary_shape() {
     );
     assert!(ir.contains("call i64 @js_object_alloc_plain("), "{ir}");
     assert!(!ir.contains("call i64 @js_object_alloc("), "{ir}");
+}
+
+/// `{ k: 1, ...x, <key>: <last> }`.
+fn spread(key: &str, last: Expr) -> Stmt {
+    let parts = vec![
+        ObjectPart::Define("k".into(), Expr::Integer(1)),
+        ObjectPart::Spread(Expr::LocalGet(X)),
+        ObjectPart::Define(key.into(), last),
+    ];
+    let_any(R, "r", Expr::ObjectSpread { parts })
+}
+
+fn spread_ir(key: &str, last: Expr) -> String {
+    init_ir("spread_around.ts", vec![spread(key, last)])
+}
+
+/// The value after the spread collects: its store owes the barrier. The census
+/// reads the functions that follow a line break.
+pub(super) fn spread_after_ir() -> String {
+    let ir = spread_ir("m", Expr::Array(vec![Expr::LocalGet(Y)], None));
+    format!("\n{ir}")
+}
+
+/// One copy with the keys around the spread, looked up in the agent's table.
+/// The place of the spread owns a constant and no state.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
+    let ir = spread_ir("m", Expr::Integer(2));
+    assert_eq!(
+        ir.matches("call i64 @perry_object_spread_copy(").count(),
+        1,
+        "{ir}"
+    );
+    let fallback = block_body(&ir, "spread.runtime");
+    assert!(fallback.contains("@js_object_spread_keys("), "{fallback}");
+    let foreign = block_body(&ir, "spread.foreign");
+    assert!(!foreign.contains("call "), "{foreign}");
+    assert!(!ir.contains("call i64 @js_object_alloc_plain("), "{ir}");
+    let constant = ir.lines().find(|line| line.contains("_spread = "));
+    assert!(
+        constant.is_none_or(|line| line.contains(" constant ")),
+        "{ir}"
+    );
+}
+
+/// An image that can be unloaded names no keys by an address of its own.
+#[test]
+fn a_spread_in_an_unloadable_image_defines_its_keys_by_name() {
+    let mut module = Module::new("spread_unloadable.ts");
+    module.init = vec![
+        let_any(X, "x", Expr::Undefined),
+        spread("m", Expr::Integer(2)),
+    ];
+    for (unloadable, defined) in [(false, 0), (true, 2)] {
+        let mut options = super::class_field_barrier_tests::ir_opts();
+        options.unloadable_image = unloadable;
+        let ir = compile_module(&module, options).expect("module compiles");
+        let ir = String::from_utf8(ir).expect("LLVM IR is UTF-8");
+        let calls = ir.matches("call double @js_object_literal_define(").count();
+        assert_eq!(calls, defined, "{ir}");
+        let unnamed = ir.contains("_spread = private constant { ptr, i64 } { ptr null,");
+        assert_eq!(unnamed, unloadable, "{ir}");
+    }
+}
+
+/// A copy takes 65,535 bytes of names, `k`, the terminators and the key after
+/// the spread together. A key past that is defined by name.
+#[test]
+fn a_spread_leaves_a_key_that_its_name_bytes_cannot_hold() {
+    for (length, by_name) in [(65_532, false), (65_533, true)] {
+        let ir = spread_ir(&"m".repeat(length), Expr::Integer(2));
+        let defined = ir.contains("call double @js_object_literal_define(");
+        assert_eq!(defined, by_name, "a key of {length} bytes");
+    }
 }

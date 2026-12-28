@@ -7,15 +7,15 @@
 
 use super::statics::{get_iterator_method, is_js_object};
 use super::{
-    alloc_helper, call, field, get, get_iterator_direct, get_iterator_flattenable, helper_step,
-    helper_step_done, is_nullish, set_field, type_error, undefined, F_ARG, F_ITERATED, F_NEXT,
-    F_STATE, OP_ZIP,
+    F_ARG, F_ITERATED, F_NEXT, F_STATE, OP_ZIP, alloc_helper, call, field, get,
+    get_iterator_direct, get_iterator_flattenable, helper_step, helper_step_done, is_nullish,
+    set_field, type_error, undefined,
 };
 use crate::array::ArrayHeader;
 use crate::closure::{ClosureHeader, JsThis};
-use crate::exception::{catch_thrown, rethrow_caught, Caught};
+use crate::exception::{Caught, catch_thrown, rethrow_caught};
 use crate::gc::RuntimeHandleScope;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, TAG_NULL};
+use crate::value::{TAG_NULL, js_nanbox_get_pointer, js_nanbox_pointer};
 
 const SHORTEST: f64 = 0.0;
 const LONGEST: f64 = 1.0;

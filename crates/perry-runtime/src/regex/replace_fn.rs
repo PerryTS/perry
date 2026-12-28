@@ -2,7 +2,7 @@ use super::*;
 // `js_nanbox_string` is re-exported from the parent only when the regex engine
 // is on (it's part of the gated engine `use` cluster). The string-replacement
 // helpers below are always compiled, so import it directly here.
-use crate::string::wtf8::{match_positions, Wtf8Str};
+use crate::string::wtf8::{Wtf8Str, match_positions};
 use crate::value::js_nanbox_string;
 
 pub(super) unsafe fn call_replace_callback(callback: f64, args: &[f64]) -> Vec<u8> {

@@ -320,12 +320,9 @@ pub(crate) fn set_integer_indexed_exotic(target: f64, key: f64, value: f64) -> b
     // #8149: `ArrayBuffer` / `SharedArrayBuffer` / `DataView` are registered
     // buffers, but they are NOT integer-indexed exotic objects — `dv[0] = 7`
     // creates an ORDINARY own property in node and leaves the byte at 0.
-    // Answering `false` here hands the write back to `js_put_value_set`'s
-    // ordinary `[[Set]]` walk, which would bit-cast the `BufferHeader`, so
-    // store the expando directly and claim the write.
+    // `set_nonindexed_buffer_named_self` does that.
     if crate::buffer::is_non_indexed_buffer_view(raw) {
-        crate::buffer::buffer_set_own_prop(raw, &index.to_string(), value);
-        return true;
+        return false;
     }
     if crate::buffer::is_registered_buffer(raw) {
         crate::buffer::js_buffer_set_value(raw as *mut crate::buffer::BufferHeader, index, value);
@@ -732,6 +729,22 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     if crate::object::obj_value_has_own_key(target, key) {
         return Some(OwnSetDescriptor::Data { writable: true });
     }
+    // An Error's `message`, `stack`, `cause` and `errors` are own properties in
+    // its cell, which is no key list.
+    use crate::object::exotic_expando::{ExoticKind, exotic_expando_kind_of_value};
+    // The own-key probe can collect.
+    let target = f64::from_bits(target_handle.get_nanbox_u64());
+    if let Some((addr, ExoticKind::Error)) = exotic_expando_kind_of_value(target) {
+        // SAFETY: the kind names a live Error cell, and nothing collects here.
+        unsafe {
+            if crate::error::js_error_has_builtin_own_property(addr as *mut _, &key_name) {
+                let attrs = crate::error::builtin_slot_attrs(addr as *const _);
+                return Some(OwnSetDescriptor::Data {
+                    writable: attrs.writable(),
+                });
+            }
+        }
+    }
     None
 }
 
@@ -957,8 +970,27 @@ pub(crate) fn set_nonindexed_buffer_named_self(target: f64, key: f64, value: f64
         current = prototype_of_for_set(proto);
     }
 
+    if crate::typedarray_props::typed_array_owner_no_extend(raw) {
+        return Some(false);
+    }
     crate::buffer::buffer_set_own_prop(raw, &name, value);
     Some(true)
+}
+
+/// An index store on an ArrayBuffer, SharedArrayBuffer or DataView: an ordinary
+/// property named `key`. A strict store that the object refuses throws.
+pub(crate) fn set_buffer_index_property(raw: usize, key: &str, value: f64, strict: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::js_string_from_str(key) as i64,
+    ));
+    let owner = crate::value::js_nanbox_pointer(raw as i64);
+    let stored =
+        set_nonindexed_buffer_named_self(owner, key.get_nanbox_f64(), value.get_nanbox_f64());
+    if strict && stored == Some(false) {
+        crate::error::throw_refused_write(owner, key.get_nanbox_f64());
+    }
 }
 
 /// #5129: build a fresh data property descriptor
@@ -1134,23 +1166,36 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
         // (trap-less: reads its target) and returns a completed plain
         // descriptor object, or `undefined` when absent. A throwing/invariant-
         // violating trap unwinds via `js_throw` and never returns here.
-        let existing = js_reflect_get_own_property_descriptor(receiver, key);
-        let desc = if reflect_value_is_object(existing) {
+        // The traps, and each descriptor built here, can collect.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
+        let key = scope.root_nanbox_f64(key);
+        let value = scope.root_nanbox_f64(value);
+        let existing = scope.root_nanbox_f64(js_reflect_get_own_property_descriptor(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        ));
+        let desc = if reflect_value_is_object(existing.get_nanbox_f64()) {
             let is_accessor = unsafe {
-                reflect::descriptor_field_present(existing, b"get")
-                    || reflect::descriptor_field_present(existing, b"set")
+                reflect::descriptor_field_present(existing.get_nanbox_f64(), b"get")
+                    || reflect::descriptor_field_present(existing.get_nanbox_f64(), b"set")
             };
             // A completed data descriptor always carries `writable`; treat a
             // missing flag as non-writable (reject) to stay on the safe side.
-            let writable = unsafe { reflect::descriptor_bool_field(existing, b"writable") };
+            let writable =
+                unsafe { reflect::descriptor_bool_field(existing.get_nanbox_f64(), b"writable") };
             if is_accessor || writable != Some(true) {
                 return false;
             }
-            unsafe { build_value_only_descriptor(value) }
+            unsafe { build_value_only_descriptor(value.get_nanbox_f64()) }
         } else {
-            unsafe { build_create_data_descriptor(value) }
+            unsafe { build_create_data_descriptor(value.get_nanbox_f64()) }
         };
-        return crate::value::js_is_truthy(js_reflect_define_property(receiver, key, desc)) != 0;
+        return crate::value::js_is_truthy(js_reflect_define_property(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            desc,
+        )) != 0;
     }
     if let Some(desc) = own_set_descriptor(receiver, key) {
         match desc {
@@ -1512,8 +1557,17 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
         }
     }
 
-    set_interceptor(target, key, value, receiver)
-        .unwrap_or_else(|| create_or_update_receiver_property(receiver, key, value))
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key_h = scope.root_nanbox_f64(key);
+    let value_h = scope.root_nanbox_f64(value);
+    let receiver_h = scope.root_nanbox_f64(receiver);
+    set_interceptor(target, key, value, receiver).unwrap_or_else(|| {
+        create_or_update_receiver_property(
+            receiver_h.get_nanbox_f64(),
+            key_h.get_nanbox_f64(),
+            value_h.get_nanbox_f64(),
+        )
+    })
 }
 
 /// #11201: `[[Set]]` reaching a class-backed link — a declared or

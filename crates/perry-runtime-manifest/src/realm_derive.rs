@@ -6,8 +6,8 @@
 //! therefore carry their facts until [`finish`] has seen every declaration.
 use crate::realm_json::Value;
 use perry_abi::realm_header::{
-    array_reserved, closure_reserved, members_need_descriptors, object_reserved, ArrayElements,
-    ClosureBirth, Integrity, MemberAttrs, ObjectBirth, ObjectExotic, ObjectLayout, PrototypeMark,
+    ArrayElements, ClosureBirth, Integrity, MemberAttrs, ObjectBirth, ObjectExotic, ObjectLayout,
+    PrototypeMark, array_reserved, closure_reserved, members_need_descriptors, object_reserved,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

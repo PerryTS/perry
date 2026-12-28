@@ -275,8 +275,12 @@ fn is_incoming_message_property(name: &str) -> bool {
                 | "req"
                 | "readable"
                 | "readableEnded"
+                | "readableDidRead"
+                | "readableAborted"
+                | "aborted"
                 | "closed"
                 | "destroyed"
+                | "errored"
         )
 }
 
@@ -335,6 +339,9 @@ pub(crate) unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f6
                 args.first()
                     .copied()
                     .filter(|error| !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL)),
+                args.get(1)
+                    .copied()
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             ),
             "removeListener" | "off" if args.len() >= 2 => {
                 let event = perry_ffi::JsValue::from_bits(args[0].to_bits())
@@ -464,7 +471,8 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
                 );
                 js_class_method_bind(receiver, name.as_ptr(), name.len())
             }
-            "readable" | "readableEnded" | "closed" | "destroyed" => {
+            "readable" | "readableEnded" | "readableDidRead" | "readableAborted" | "aborted"
+            | "closed" | "destroyed" | "errored" => {
                 crate::client_incoming_read::state_property(handle, name)
             }
             "statusCode" => im::js_http_status_code(handle),
@@ -507,7 +515,7 @@ mod tests {
     use super::*;
 
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    use crate::{with_handle_mut, IncomingMessageHandle};
+    use crate::{IncomingMessageHandle, with_handle_mut};
     use std::collections::HashMap;
 
     fn incoming_message() -> i64 {
@@ -704,9 +712,10 @@ mod tests {
             rest.iter().map(|(_, this, _)| *this).collect::<Vec<_>>(),
             vec![a.get().to_bits(), c.get().to_bits()]
         );
-        assert!(rest
-            .iter()
-            .all(|(event, _, src)| event == "unpipe" && *src == response_value(handle)));
+        assert!(
+            rest.iter()
+                .all(|(event, _, src)| event == "unpipe" && *src == response_value(handle))
+        );
         perry_ffi::drop_handle(handle);
     }
 
@@ -821,10 +830,12 @@ mod tests {
             im.listeners
                 .insert("error".to_string(), vec![listener.get()]);
         });
-        assert!(thrown_by(|| {
-            call(handle, "emit", &[event.get(), error.get()]);
-        })
-        .is_none());
+        assert!(
+            thrown_by(|| {
+                call(handle, "emit", &[event.get(), error.get()]);
+            })
+            .is_none()
+        );
         perry_ffi::drop_handle(handle);
     }
 

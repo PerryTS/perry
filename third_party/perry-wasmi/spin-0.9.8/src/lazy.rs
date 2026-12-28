@@ -3,7 +3,7 @@
 //! Implementation adapted from the `SyncLazy` type of the standard library. See:
 //! <https://doc.rust-lang.org/std/lazy/struct.SyncLazy.html>
 
-use crate::{once::Once, RelaxStrategy, Spin};
+use crate::{RelaxStrategy, Spin, once::Once};
 use core::{cell::Cell, fmt, ops::Deref};
 
 /// A value which is initialized on the first access.

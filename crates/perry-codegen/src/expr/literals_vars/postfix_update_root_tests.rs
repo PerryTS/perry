@@ -5,7 +5,7 @@
 //! A prefix update and a discarded postfix update keep no such root. The
 //! static-field update (`member_update.rs`) shares the same rooted step.
 use crate::expr::class_field_barrier_tests::ir_opts;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp};
 
@@ -76,6 +76,7 @@ fn probe(body: Vec<Stmt>) -> Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

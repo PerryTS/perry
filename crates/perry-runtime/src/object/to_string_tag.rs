@@ -523,30 +523,12 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
-    // Heap-allocated pointers: discriminate Array / Error from generic
-    // Object via the GC header type byte.
-    //
-    // A handle-band value (`< 0x200000`: Web Fetch `Headers`/`Request`/
-    // `Response`/`Blob` ids, net/http small handles, …) is a registry id, NOT a
-    // heap pointer. It reaches here when the SDK coerces such a handle to a
-    // string — e.g. an implicit `ToString(headers)` while assembling a request —
-    // and the bare id lands in `raw_addr`. The `>= GC_HEADER_SIZE + 0x1000`
-    // floor below only rejects sub-`0x1008` addresses, so a fetch handle
-    // (`0x40000`+) sails through and the `(*gc_header).obj_type` back-read
-    // dereferences `id - 8` (the unmapped `0x3FFFB` in the `claude -p` SIGSEGV).
-    // Treat the whole handle band as a non-heap value so it falls through to the
-    // generic `[object Object]` tag instead of being dereferenced (same
-    // #5559/#5560 family as `string_from_header` / `gc_obj_type`).
-    let raw_ptr = raw_addr as *const u8;
-    if !raw_ptr.is_null()
-        && (raw_ptr as usize) >= crate::gc::GC_HEADER_SIZE + 0x1000
-        && !crate::value::addr_class::is_handle_band(raw_addr)
-    {
+    // A native handle can reach this path as a bare id and has no GC header.
+    if let Some(header) = crate::value::addr_class::try_read_gc_header(raw_addr) {
+        let gc_type = header.obj_type;
         if let Some(tag) = arguments_object_to_string_tag(value) {
             return tag;
         }
-        let gc_header = raw_ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        let gc_type = (*gc_header).obj_type;
         if crate::gc_type_is_array!(gc_type) || gc_type == crate::gc::GC_TYPE_LAZY_ARRAY {
             // #3553: a function's `arguments` object is represented as an array
             // carrying the GC_ARRAY_ARGUMENTS_OBJECT flag. Node tags it
@@ -609,7 +591,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             if let Some(func_ptr) = lookup_to_string_tag_hook(class_id) {
                 let getter = crate::closure::body_call::js_bare_body_fn!(func_ptr as *const u8; a0);
                 let result_f64 = getter(value);
-                let rbits = result_f64.to_bits();
+                let rbits = crate::value::flat_string_bits(result_f64.to_bits());
                 if crate::value::is_heap_string_bits(rbits) {
                     let str_ptr = (rbits & POINTER_MASK) as *const crate::string::StringHeader;
                     if !str_ptr.is_null() {

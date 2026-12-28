@@ -14,23 +14,20 @@ use perry_runtime::turnloop_net as tl;
 use turnloop_http::client::{self as tlc, Acquire, PoolKey};
 use turnloop_http::http1;
 
-use super::content_decoding::{apply_default_accept_encoding, ContentDecoder};
+use super::content_decoding::{ContentDecoder, apply_default_accept_encoding};
 use super::{
-    deliver, flush_emissions, Conn, Delivery, Engine, Outcome, Req, ResponseOut, BODY_LIMIT,
-    CONNECTED, DECODED, ENGINE, REDIRECTS, REUSED, SUBSYSTEM, TUNNELS,
+    BODY_LIMIT, CONNECTED, Conn, DECODED, Delivery, ENGINE, Engine, Outcome, REDIRECTS, REUSED,
+    Req, ResponseOut, SUBSYSTEM, TUNNELS, deliver, flush_emissions,
 };
 
 /// A transport failure in the shape `fetch` reports it: Node's `cause.code`,
 /// the message, and the `syscall` when one is known.
 #[derive(Clone, Debug)]
 pub(crate) struct ClientError {
-    /// Node's `cause.code`. `&'static str` because that is what
-    /// `register_error_code_pub` takes, and every producer on this path —
-    /// `turnloop::Error`, `turnloop_net::NodeError`, `turnloop_tls::
-    /// node_error_code` — already has one.
-    pub(crate) code: &'static str,
+    /// Native transports use static names. A page may report arbitrary strings.
+    pub(crate) code: std::borrow::Cow<'static, str>,
     pub(crate) message: String,
-    pub(crate) syscall: Option<&'static str>,
+    pub(crate) syscall: Option<std::borrow::Cow<'static, str>>,
     /// Set for an `AbortSignal` cancellation, which rejects with the
     /// signal's reason rather than a `TypeError` with a cause.
     pub(crate) aborted: bool,
@@ -40,9 +37,12 @@ pub(crate) struct ClientError {
 }
 
 impl ClientError {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(
+        code: impl Into<std::borrow::Cow<'static, str>>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
             syscall: None,
             aborted: false,
@@ -52,7 +52,7 @@ impl ClientError {
 
     pub(super) fn aborted(abort_reason: usize) -> Self {
         Self {
-            code: "ABORT_ERR",
+            code: "ABORT_ERR".into(),
             message: "This operation was aborted".into(),
             syscall: None,
             aborted: true,
@@ -194,11 +194,15 @@ fn start_locked(engine: &mut Engine, id: u64) {
             cancel_idle_timer(engine, conn_id);
             let _ = tl::set_ref(conn_id, true);
             attach(engine, conn_id, id);
-            // As undici does, let the loop poll once more first: a server that
-            // ended the connection behind its response is seen then, and the
-            // request goes out on another connection.
-            let ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
-            if tl::check_phases() >= ready {
+            // Poll an idle connection before sending if the peer may have closed it.
+            let now = tl::check_phases();
+            let mut ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
+            if now >= ready && tl::has_unread(conn_id) {
+                ready = now + POLLED;
+            }
+            // Preview 2 can advance check phases without polling the host and
+            // cannot peek at the socket. Hold the request until the pump reads it.
+            if !cfg!(all(target_os = "wasi", target_env = "p2")) && now >= ready {
                 send_head(engine, conn_id);
             } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
                 conn.held = true;
@@ -387,6 +391,11 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
     // that negotiates compression never compresses for Perry, which is what
     // hid the missing decoding for so long.
     apply_default_accept_encoding(&mut head, req.request.url.scheme() == "https");
+    let declared_empty = head.headers.iter().any(|h| {
+        h.name.eq_ignore_ascii_case("content-length")
+            && !h.value.is_empty()
+            && h.value.iter().all(|b| *b == b'0')
+    });
     // Let the encoder synthesize framing: a caller-supplied `content-length` or
     // `transfer-encoding` either duplicates it or conflicts with the body we
     // actually hold, and `Encoder::start` rejects the conflict outright.
@@ -404,7 +413,7 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
         // the real handshake instead; that is `continue_client.rs`.
     });
     let body = std::mem::take(&mut req.request.body);
-    let length = body_length(&req.request.method, body.len());
+    let length = body_length(&req.request.method, body.len(), declared_empty);
     let result = conn
         .http
         .start(&head, length, None, None)
@@ -426,16 +435,22 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
     flush(engine, conn_id);
 }
 
-fn body_length(method: &str, len: usize) -> http1::BodyLength {
-    if len > 0 {
-        return http1::BodyLength::Known(len as u64);
-    }
-    // A bodyless GET/HEAD/OPTIONS/DELETE sends no `content-length`; a bodyless
-    // POST/PUT/PATCH sends `content-length: 0`. That is what both Node's fetch
-    // and reqwest put on the wire.
-    match method {
-        "GET" | "HEAD" | "OPTIONS" | "DELETE" | "TRACE" => http1::BodyLength::Empty,
-        _ => http1::BodyLength::Known(0),
+/// The methods undici gives a payload (`expectsPayload` in its HTTP/1 writer).
+/// Names are case-sensitive: `patch` is not `PATCH`.
+pub(crate) fn expects_payload(method: &str) -> bool {
+    matches!(
+        method,
+        "PUT" | "POST" | "PATCH" | "QUERY" | "PROPFIND" | "PROPPATCH"
+    )
+}
+
+/// The framing Node's fetch puts on the wire. `declared_empty`: the caller set
+/// `content-length: 0`.
+fn body_length(method: &str, len: usize, declared_empty: bool) -> http1::BodyLength {
+    match (len, expects_payload(method)) {
+        (0, false) => http1::BodyLength::Empty,
+        (1.., false) if declared_empty => http1::BodyLength::Chunked,
+        _ => http1::BodyLength::Known(len as u64),
     }
 }
 
@@ -977,7 +992,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
                     };
                     Ok((consumed, produced))
                 }
-                Err(e) => Err(ClientError::new(e.code, e.message)),
+                Err(e) => {
+                    let (code, reason) =
+                        perry_ffi::refused_response(e.code, e.message, &input[pos..]);
+                    Err(ClientError::new(code, reason))
+                }
             }
         })();
         let (consumed, produced) = match step {
@@ -1002,6 +1021,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
         // timeout closing the socket: every fetch took five seconds and no
         // connection was ever reusable.
         match produced {
+            Produced::Head(head) if head.status == 101 => {
+                let error = ClientError::new("UND_ERR_SOCKET", "bad upgrade");
+                fail_conn(engine, conn_id, error);
+                return pos;
+            }
             Produced::Head(head) => {
                 if let Err(error) = on_head(engine, conn_id, *head) {
                     fail_conn(engine, conn_id, error);
@@ -1635,13 +1659,13 @@ pub(super) fn abort(req_id: u64, abort_reason: usize) {
 
 fn from_node_error(code: &'static str, syscall: &'static str) -> ClientError {
     ClientError {
-        code,
+        code: code.into(),
         message: if syscall.is_empty() {
             code.to_string()
         } else {
             format!("{syscall} {code}")
         },
-        syscall: (!syscall.is_empty()).then_some(syscall),
+        syscall: (!syscall.is_empty()).then_some(syscall.into()),
         aborted: false,
         abort_reason: 0,
     }
@@ -1654,8 +1678,12 @@ fn from_node_error(code: &'static str, syscall: &'static str) -> ClientError {
 // workload.
 
 #[cfg(test)]
-pub(super) fn body_length_for_test(method: &str, len: usize) -> http1::BodyLength {
-    body_length(method, len)
+pub(super) fn body_length_for_test(
+    method: &str,
+    len: usize,
+    declared_empty: bool,
+) -> http1::BodyLength {
+    body_length(method, len, declared_empty)
 }
 
 #[cfg(test)]

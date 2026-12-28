@@ -31,18 +31,21 @@
 //! * `Reflect.construct`'s capture write-back reads the call's own result, so
 //!   it needs no operand root — it is below every lowering.
 
+#[cfg(test)]
+mod constant_key_store_tests;
+
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::MaterializationReason;
-use crate::rooting::{any_operand_may_collect, with_operands_rooted, with_rooted_group, Repr};
-use crate::type_analysis::{is_array_expr, is_string_expr, receiver_class_name};
-use crate::types::{LlvmType, DOUBLE, I32, I64, PTR};
+use crate::rooting::{Repr, any_operand_may_collect, with_operands_rooted, with_rooted_group};
+use crate::type_analysis::{is_array_expr, reads_as_string, receiver_class_name};
+use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_str_handle,
-    unbox_to_i64, FnCtx,
+    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_str_handle,
+    unbox_to_i64,
 };
 
 /// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
@@ -232,7 +235,7 @@ pub(crate) fn try_lower_proxy_method_call(
     downgrade_unknown_call_args(ctx, args);
     // #11910: the `get` trap runs before arguments that can observe it.
     if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
-        use crate::lower_call::lookup_first::{lower, Args, Key};
+        use crate::lower_call::lookup_first::{Args, Key, lower};
         return lower(
             ctx,
             proxy,
@@ -429,7 +432,10 @@ pub(crate) fn lower_put_value_dyn_ic_inline(
     strict_i32: &str,
     named: bool,
 ) -> Result<String> {
-    let _decision = crate::fallback_diag::decision("computed-key store has no fixed key/slot; runtime layout and ordinary Set dispatch required", "runtime key coercion/layout/presence/store admission");
+    let _decision = crate::fallback_diag::decision(
+        "computed-key store has no fixed key/slot; runtime layout and ordinary Set dispatch required",
+        "runtime key coercion/layout/presence/store admission",
+    );
     // The shape directory first, as `perry_probe_get_keyed` takes it.
     let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
         ctx,
@@ -462,6 +468,25 @@ pub(crate) fn static_string_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<Str
             .filter(|p| super::proto_key_guard::const_key_admitted(p))
             .cloned(),
         _ => None,
+    }
+}
+
+/// The value operand of the store `o[key] = value` that a
+/// [`static_write_key`] turned into a store by name. The key is evaluated
+/// after the receiver and before the value, so the dead-zone check of a key
+/// whose read can throw stands in front of the value.
+pub(crate) fn value_after_static_key<'a>(
+    ctx: &FnCtx<'_>,
+    key: &Expr,
+    value: &'a Expr,
+) -> std::borrow::Cow<'a, Expr> {
+    match key {
+        Expr::LocalGet(id) if super::tdz_module_check::read_can_throw(ctx, *id) => {
+            let name = &ctx.strings.tdz_binding_names[id];
+            let check = perry_hir::tdz_check::check(*id, name, 0);
+            std::borrow::Cow::Owned(Expr::Sequence(vec![check, value.clone()]))
+        }
+        _ => std::borrow::Cow::Borrowed(value),
     }
 }
 
@@ -692,7 +717,7 @@ pub(crate) fn put_value_index_fast_path(
     let key_is_static_string_or_symbol = matches!(
         key,
         Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
-    ) || is_string_expr(ctx, key);
+    ) || reads_as_string(ctx, key);
     // Representation-selection Phase 2: a receiver statically typed as a
     // numeric typed array also belongs on `index_set::lower`'s typed-array
     // arm — that file carries the proven-view / checked-native element-store
@@ -1106,9 +1131,11 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             // reshapes the receiver is handled by order, not refused. A
             // computed key never reaches here (`static_write_key` admits only
             // a literal, an immutable `const` string local, or an integer
-            // literal — none of which has evaluation-order side effects).
+            // literal; the read of a local that can throw is kept in its
+            // place by `value_after_static_key`).
             if let Some(property) = static_write_key(ctx, key) {
                 if same_put_value_receiver_expr(target, receiver) {
+                    let value = value_after_static_key(ctx, key, value);
                     // CLS D3: a receiver the facts prove (prefix-stable
                     // classes, a definite data birth field, no accessor)
                     // stores into the proven slot; the proven store is the
@@ -1126,7 +1153,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                             &Expr::PropertySet {
                                 object: target.clone(),
                                 property,
-                                value: value.clone(),
+                                value: Box::new(value.into_owned()),
                                 byte_offset: 0,
                                 byte_end: 0,
                             },
@@ -1134,10 +1161,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                         );
                     }
                     downgrade_unknown_call_expr(ctx, target);
-                    downgrade_unknown_call_expr(ctx, value);
+                    downgrade_unknown_call_expr(ctx, &value);
                     downgrade_unknown_call_expr(ctx, receiver);
                     return super::property_set::lower_put_value_property_set_by_name(
-                        ctx, target, &property, value, *strict,
+                        ctx, target, &property, &value, *strict,
                     );
                 }
             }

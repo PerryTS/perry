@@ -31,7 +31,7 @@ unsafe fn join_elements(
     len: usize,
     current: usize,
 ) -> *mut crate::string::StringHeader {
-    use crate::string::{js_string_from_bytes, StringHeader};
+    use crate::string::{StringHeader, js_string_from_bytes};
     if len == 0 {
         return js_string_from_bytes(ptr::null(), 0);
     }
@@ -235,11 +235,7 @@ pub extern "C" fn js_typed_array_fill(
             let n = jsvalue_to_f64(x);
             let n = if n.is_nan() { 0.0 } else { n };
             let mut idx = if !n.is_finite() {
-                if n > 0.0 {
-                    len
-                } else {
-                    0
-                }
+                if n > 0.0 { len } else { 0 }
             } else {
                 n.trunc() as isize
             };
@@ -342,11 +338,7 @@ pub extern "C" fn js_typed_array_subarray(
                 return 0;
             }
             let mut x = if !n.is_finite() {
-                if n > 0.0 {
-                    len
-                } else {
-                    i32::MIN
-                }
+                if n > 0.0 { len } else { i32::MIN }
             } else {
                 n.trunc() as i32
             };

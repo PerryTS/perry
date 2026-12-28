@@ -224,7 +224,7 @@ pub(crate) unsafe fn key_position(
     let atom = key.atom as u64;
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     for i in (0..n).rev() {
-        let bits = (*slots.add(i)).to_bits();
+        let bits = crate::value::flat_string_bits((*slots.add(i)).to_bits());
         match () {
             _ if crate::value::is_heap_string_bits(bits) => {
                 let sp = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;

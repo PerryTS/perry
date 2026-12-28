@@ -8,15 +8,15 @@
 use crate::common::Handle;
 use crate::sqlite::*;
 use perry_runtime::{
+    ArrayHeader, JSValue, Promise,
     closure::{
-        closure_set_dynamic_prop, js_closure_alloc, js_closure_call1, js_closure_call2,
-        js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+        ClosureHeader, closure_set_dynamic_prop, js_closure_alloc, js_closure_call1,
+        js_closure_call2, js_closure_get_capture_f64, js_closure_set_capture_f64,
     },
     exception::catch_thrown as js_call_catching,
     gc::RuntimeHandleScope,
     js_array_get, js_array_is_array, js_array_length, js_nanbox_get_pointer, js_promise_resolved,
     promise::{js_promise_reject, js_promise_resolved_catching, js_promise_then},
-    ArrayHeader, JSValue, Promise,
 };
 
 const CLIENT_HANDLE_CAPTURE: u32 = 0;

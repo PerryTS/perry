@@ -4,7 +4,7 @@
 use super::own_override::{
     array_owning_push_for_test, js_array_push_f64_spec_or_method, js_array_push_f64_spec_or_own,
 };
-use crate::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 
 fn pushed(values: &[f64]) -> *mut ArrayHeader {
     let mut arr = js_array_alloc(values.len() as u32);

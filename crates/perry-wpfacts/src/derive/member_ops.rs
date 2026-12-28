@@ -1,5 +1,5 @@
 //! Dispatcher obligations of HIR-specialized member operations.
-use super::{element, exact_array, receiver_set, DispatchObligation};
+use super::{DispatchObligation, element, exact_array, receiver_set};
 
 impl crate::MemberOpFacts {
     /// The op's obligation (`member_ops`).
@@ -27,12 +27,7 @@ pub(crate) fn member_op_facts(
 ) -> Vec<crate::MemberOpFacts> {
     let m = &g.m;
     let copies = &g.copies;
-    let elisions = !m.aborted
-        && !m.unit_mode
-        && !matches!(
-            std::env::var("PERRY_FACTS_ELIDE").as_deref(),
-            Ok("0" | "off" | "false")
-        );
+    let elisions = !m.aborted && crate::elide_enabled();
     g.member_ops
         .iter()
         .map(|o| {

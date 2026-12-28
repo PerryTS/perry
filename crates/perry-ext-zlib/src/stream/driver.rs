@@ -729,7 +729,7 @@ impl Encoder {
                 return Err(io::Error::new(
                     ErrorKind::InvalidInput,
                     "decoder used as encoder",
-                ))
+                ));
             }
         })
     }
@@ -792,7 +792,7 @@ impl Encoder {
                 Ok((input_offset, output_offset, status))
             }
             Self::Zstd(ctx) => {
-                use zstd::zstd_safe::{zstd_sys::ZSTD_EndDirective, InBuffer, OutBuffer};
+                use zstd::zstd_safe::{InBuffer, OutBuffer, zstd_sys::ZSTD_EndDirective};
                 let directive = if final_op {
                     ZSTD_EndDirective::ZSTD_e_end
                 } else if op.op == StreamOp::FLUSH {

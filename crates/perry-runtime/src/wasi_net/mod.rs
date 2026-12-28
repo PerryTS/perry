@@ -23,8 +23,8 @@ mod sink;
 pub mod transport;
 pub use errors::NodeError;
 pub use sink::{
-    register_link_sink, register_sink, sink_installed, NetCompletion, MAX_LINK_ROUTES,
-    MAX_SUBSYSTEMS,
+    MAX_LINK_ROUTES, MAX_SUBSYSTEMS, NetCompletion, register_link_sink, register_sink,
+    sink_installed,
 };
 // The completion kinds, as the native `turnloop_net` exports them.
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
@@ -33,7 +33,7 @@ pub use sink::{
     NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_HANDLE_PARTS,
     NET_FLAG_LINK, NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN, NET_TIMER, NET_WROTE,
 };
-pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
+pub use transport::{TRANSPORT_CORE_WORDS, TransportCore, TransportPayload};
 type NetResult<T> = Result<T, NodeError>;
 
 unsafe extern "C" {
@@ -580,6 +580,10 @@ pub fn wake_at_phase(id: i64, subsystem: u8, phase: u64) {
     initialize();
     STATE.with(|s| s.borrow_mut().wakes.push((phase, subsystem, id)));
 }
+/// Whether the peer sent something unread: this transport cannot ask.
+pub fn has_unread(_id: i64) -> bool {
+    false
+}
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
         h.referenced = referenced;
@@ -709,11 +713,7 @@ pub(crate) fn next_wake_ms() -> f64 {
                 next = next.min(d.saturating_duration_since(now).as_secs_f64() * 1000.0);
             }
         }
-        if next.is_finite() {
-            next
-        } else {
-            -1.0
-        }
+        if next.is_finite() { next } else { -1.0 }
     })
 }
 fn completion(
@@ -765,7 +765,18 @@ fn advance_attempt(h: &mut Handle) -> bool {
 extern "C" fn pump() -> i32 {
     #[cfg(all(target_os = "wasi", target_env = "p1"))]
     drain_signals();
-    poll_stdin();
+    // A phase wake keeps the loop from parking. Preview 2's asynchronous
+    // input stream needs a poll with a live deadline to observe peer EOF
+    // before the wake releases a request onto the idle connection.
+    let due = STATE.with(|s| {
+        let s = s.borrow();
+        s.wakes.iter().any(|&(at, _, _)| at <= s.phase)
+    });
+    if cfg!(target_env = "p2") && due {
+        park(Duration::from_millis(1));
+    } else {
+        poll_stdin();
+    }
     let mut events = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let State {

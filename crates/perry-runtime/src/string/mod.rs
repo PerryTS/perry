@@ -113,16 +113,17 @@ mod json_construction;
 pub(crate) use json_construction::string_from_json_bytes;
 mod append;
 mod base64_codec;
-mod char_ops;
+pub(crate) mod char_ops;
 mod compare;
 mod compare_value_eq;
+pub(crate) mod growing;
 #[cfg(test)]
 pub(crate) use compare::test_key_byte_reads;
 pub(crate) mod concat;
 mod concat_boundary;
 pub(crate) mod concat_parts;
 pub(crate) mod concat_site;
-mod format;
+pub(crate) mod format;
 mod html;
 pub(crate) mod intern;
 mod io;
@@ -189,7 +190,7 @@ pub use alloc::{
     js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes, js_string_length,
     js_string_materialize_to_heap, js_string_new_sso,
 };
-pub use append::{js_string_append, js_string_append_known_heap};
+pub use append::{js_string_append, js_string_append_known_heap, js_string_append_short};
 pub use base64_codec::{forgiving_base64_decode, js_atob, js_btoa};
 #[cfg(test)]
 pub(crate) use char_ops::test_string_to_char_array_with_pre_element_alloc_hook;
@@ -233,7 +234,7 @@ pub use concat_parts::{
     js_string_concat_lit_value_box, js_string_concat_parts, js_string_concat_parts_2,
     js_string_concat_parts_3, js_string_concat_parts_4, js_string_concat_parts_5,
 };
-pub use concat_site::{js_string_concat_site_value, CONCAT_SITE_SLOTS};
+pub use concat_site::{CONCAT_SITE_SLOTS, js_string_concat_site_value};
 pub(crate) use format::ascii_char_string;
 pub(crate) use format::js_format_f64;
 
@@ -277,6 +278,8 @@ pub use html::{
     js_string_fontcolor, js_string_fontsize, js_string_italics, js_string_link, js_string_small,
     js_string_strike, js_string_sub, js_string_sup,
 };
+pub(crate) use intern::IMAGE_ATOM_FLAGS;
+pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::discard_weak_interns;
 pub(crate) use intern::existing_property_atom;
 pub(crate) use intern::existing_property_atom_of_value;
@@ -287,8 +290,6 @@ pub(crate) use intern::property_atom_from_bytes;
 pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
-pub(crate) use intern::IMAGE_ATOM_FLAGS;
-pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
     agent_atoms_born, atom_colour, atom_for_key, atom_lookup, program_colour_image, set_atom_colour,
 };
@@ -297,7 +298,7 @@ pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_in
 pub use io::{js_string_error, js_string_warn};
 pub(crate) use iter_object::dispatch_string_iterator_method_builtin;
 pub use iter_object::{
-    dispatch_string_iterator_method, string_values_iter, STRING_ITERATOR_CLASS_ID,
+    STRING_ITERATOR_CLASS_ID, dispatch_string_iterator_method, string_values_iter,
 };
 pub use locale::{
     js_string_resolve_collator_args, js_string_to_locale_lower_case, js_string_to_locale_upper_case,
@@ -426,6 +427,8 @@ pub fn is_valid_string_ptr(p: *const StringHeader) -> bool {
     // The lower bound already excludes null and every NaN-unboxed sentinel.
     (p as usize) >= 0x1000
 }
+
+pub(crate) use crate::value::string_word::with_string_value_bytes as with_string_bytes;
 
 /// Borrowed byte view for a Perry string-like dispatch key.
 ///
@@ -946,6 +949,20 @@ pub(crate) unsafe fn init_string_header(
     refcount: u32,
     flags: u32,
 ) {
+    write_string_header(ptr, utf16_len, byte_len, capacity, refcount, flags);
+    // Write first so even an unreachable allocation is safe to walk after a throw.
+    check_string_length(utf16_len as usize);
+}
+
+#[inline]
+unsafe fn write_string_header(
+    ptr: *mut StringHeader,
+    utf16_len: u32,
+    byte_len: u32,
+    capacity: u32,
+    refcount: u32,
+    flags: u32,
+) {
     debug_assert!(byte_len <= capacity);
     (*ptr).utf16_len = utf16_len;
     (*ptr).byte_len = byte_len;
@@ -957,12 +974,6 @@ pub(crate) unsafe fn init_string_header(
         & (STRING_FLAG_HAS_LONE_SURROGATES
             | STRING_FLAG_JSON_ESCAPE_FREE
             | STRING_FLAG_WTF8_VALIDATED);
-    // Every heap string is born here, so this one check bounds `.length` of
-    // every string a program can observe. It runs after the header is
-    // written: the unreachable block stays a well-formed string for any heap
-    // walk. The only direct header writers (in-place appends, join) check
-    // before they write.
-    check_string_length(utf16_len as usize);
 }
 
 /// Node's `Error [ERR_STRING_TOO_LONG]`: a byte decode (`Buffer#toString`,
@@ -1315,22 +1326,22 @@ pub(crate) fn intern_table_census() -> (usize, usize) {
 
 pub(crate) use iter_object::dispatch_string_iterator_step;
 
+#[cfg(test)]
+pub(crate) use intern::{
+    ImageStorageSabotage, sabotage_image_storage, test_atom_storage, test_atom_table_names,
+    test_move_atoms_to_image_storage,
+};
+pub(crate) use intern::{
+    KEY_WORD_MIN, key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom,
+    short_key_atom_indexed,
+};
 pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
-pub(crate) use intern::{
-    key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
-    KEY_WORD_MIN,
-};
 #[cfg(feature = "external-gc")]
 pub(crate) use intern::{
     native_program_atom_directory_is_empty, reset_native_program_atom_directory,
-};
-#[cfg(test)]
-pub(crate) use intern::{
-    sabotage_image_storage, test_atom_storage, test_atom_table_names,
-    test_move_atoms_to_image_storage, ImageStorageSabotage,
 };
 
 pub(crate) mod byte_scan;

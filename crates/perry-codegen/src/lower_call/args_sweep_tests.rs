@@ -16,7 +16,7 @@
 //! slot and that the consuming call read it back out of that slot.
 
 use crate::testing::temp_slots::{assert_rooted_across, first_call_result};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 

@@ -69,8 +69,20 @@ macro_rules! only_code {
     };
 }
 
+/// The part of `impl Visit` that reads `import B = Buffer` as the `var` the
+/// lowering makes of it, for a scan that follows values.
+macro_rules! aliases_are_vars {
+    () => {
+        fn visit_ts_import_equals_decl(&mut self, d: &ast::TsImportEqualsDecl) {
+            if let Some(var) = $crate::lower::import_alias_as_var(d) {
+                var.visit_with(self);
+            }
+        }
+    };
+}
+
 /// `import type ..`, `export type { .. }`, `import type X = ..`.
-pub(super) fn is_type_only(d: &ast::ModuleDecl) -> bool {
+pub(crate) fn is_type_only(d: &ast::ModuleDecl) -> bool {
     match d {
         ast::ModuleDecl::Import(i) => i.type_only,
         ast::ModuleDecl::ExportNamed(e) => e.type_only,
@@ -80,7 +92,7 @@ pub(super) fn is_type_only(d: &ast::ModuleDecl) -> bool {
 }
 
 /// `type A` in `import { type A, b }`.
-pub(super) fn is_type_import(s: &ast::ImportSpecifier) -> bool {
+pub(crate) fn is_type_import(s: &ast::ImportSpecifier) -> bool {
     matches!(s, ast::ImportSpecifier::Named(n) if n.is_type_only)
 }
 
@@ -91,7 +103,11 @@ pub(super) fn is_this_param(p: &ast::Param) -> bool {
 
 /// Does the declaration make no binding and run no code? The declarators of a
 /// `declare const` are asked one by one ([`declarator_binds_nothing`]).
-pub(super) fn is_erased(d: &ast::Decl) -> bool {
+///
+/// A namespace that holds only a `const enum` is not erased: an object is made
+/// for it. tsc makes none by default, but does under `isolatedModules` and
+/// `preserveConstEnums`.
+pub(crate) fn is_erased(d: &ast::Decl) -> bool {
     match d {
         ast::Decl::Class(c) => c.declare,
         // Without a body: an overload.
@@ -100,21 +116,36 @@ pub(super) fn is_erased(d: &ast::Decl) -> bool {
         ast::Decl::Using(_) => false,
         ast::Decl::TsInterface(_) | ast::Decl::TsTypeAlias(_) => true,
         ast::Decl::TsEnum(e) => e.declare,
-        ast::Decl::TsModule(m) => {
-            m.declare || m.global || m.body.as_ref().is_none_or(is_erased_body)
-        }
+        ast::Decl::TsModule(m) => is_erased_namespace(m),
     }
 }
 
-/// A namespace that holds only erased declarations is no object.
-fn is_erased_body(body: &ast::TsNamespaceBody) -> bool {
+/// Is there no object for this block of a namespace? The scans and the
+/// lowering both ask here, so a name is the global for both or for neither.
+pub(crate) fn is_erased_namespace(m: &ast::TsModuleDecl) -> bool {
+    m.declare || m.global || m.body.as_ref().is_none_or(holds_only_types)
+}
+
+/// TypeScript makes no object for a namespace that holds only types. An
+/// ambient value in one (`export declare const a: T`) is a value to it.
+fn holds_only_types(body: &ast::TsNamespaceBody) -> bool {
+    let is_type = |d: &ast::Decl| match d {
+        ast::Decl::TsInterface(_) | ast::Decl::TsTypeAlias(_) => true,
+        ast::Decl::TsModule(m) => m.body.as_ref().is_some_and(holds_only_types),
+        _ => false,
+    };
     match body {
-        ast::TsNamespaceBody::TsNamespaceDecl(n) => n.declare || is_erased_body(&n.body),
+        ast::TsNamespaceBody::TsNamespaceDecl(n) => holds_only_types(&n.body),
         ast::TsNamespaceBody::TsModuleBlock(b) => b.body.iter().all(|item| match item {
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(d)) => is_erased(d),
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(d)) => is_type(d),
             ast::ModuleItem::Stmt(_) => false,
-            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(e)) => is_erased(&e.decl),
-            ast::ModuleItem::ModuleDecl(d) => is_type_only(d),
+            ast::ModuleItem::ModuleDecl(d) => match d {
+                ast::ModuleDecl::ExportDecl(e) => is_type(&e.decl),
+                // An alias that is not exported is emitted for a use only.
+                ast::ModuleDecl::TsImportEquals(i) => !i.is_export,
+                ast::ModuleDecl::ExportNamed(e) => e.type_only || e.specifiers.is_empty(),
+                _ => false,
+            },
         }),
     }
 }

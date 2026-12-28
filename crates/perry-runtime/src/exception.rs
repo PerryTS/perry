@@ -37,7 +37,7 @@ pub(crate) use native_call::catch_native_callback;
 pub(crate) mod throw_leaf;
 use throw_leaf::ThrowKind;
 pub use throw_leaf::{
-    rethrow_caught, throw_core, throw_open, throw_program_value, Caught, CoreError, RootedCaught,
+    Caught, CoreError, RootedCaught, rethrow_caught, throw_core, throw_open, throw_program_value,
 };
 
 struct ExceptionState {
@@ -639,13 +639,7 @@ pub extern "C" fn js_get_exception() -> f64 {
 /// Check if there's an active exception
 #[unsafe(no_mangle)]
 pub extern "C" fn js_has_exception() -> i32 {
-    with_exception_state(|s| unsafe {
-        if (*s).has_exception {
-            1
-        } else {
-            0
-        }
-    })
+    with_exception_state(|s| unsafe { if (*s).has_exception { 1 } else { 0 } })
 }
 
 /// Clear the current exception
@@ -787,6 +781,14 @@ fn uncaught_member_text(value: f64) -> String {
 /// through the generic `js_jsvalue_to_string` (which handles strings,
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
+    use crate::object_value_doors::object_door;
+    if let Some(print) = object_door!(PRINT_UNCAUGHT, print_uncaught_value) {
+        print(value);
+    }
+}
+
+/// The body of [`print_uncaught`].
+pub(crate) fn print_uncaught_value(value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(crate::builtins::key_as_text(value));
     let bits = value.get_nanbox_u64();
@@ -884,8 +886,8 @@ pub(crate) fn test_set_exception(value: f64) {
 mod tests {
     use super::*;
     use crate::gc::{
-        js_shadow_frame_pop, js_shadow_frame_push, js_shadow_slot_set, shadow_stack_depth,
-        RuntimeHandleScope,
+        RuntimeHandleScope, js_shadow_frame_pop, js_shadow_frame_push, js_shadow_slot_set,
+        shadow_stack_depth,
     };
 
     /// A trap restores the shadow stack it was entered with: the frames

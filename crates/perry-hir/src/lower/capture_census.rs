@@ -227,12 +227,15 @@ impl<'a> CensusWalker<'a> {
                     let mut body = c.body.as_slice();
                     // The declaration of the parameter: a `var` of its name can
                     // only stand in the rest of the body.
-                    if let [Stmt::Let {
-                        id,
-                        name,
-                        init: Some(Expr::LocalGet(caught)),
-                        ..
-                    }, rest @ ..] = body
+                    if let [
+                        Stmt::Let {
+                            id,
+                            name,
+                            init: Some(Expr::LocalGet(caught)),
+                            ..
+                        },
+                        rest @ ..,
+                    ] = body
                     {
                         if c.param.as_ref().is_some_and(|(param, _)| param == caught) {
                             self.declare(*id, name, scope, true);

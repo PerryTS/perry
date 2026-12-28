@@ -14,8 +14,8 @@
 
 use std::ffi::c_void;
 use std::os::raw::c_ulong;
-use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Once;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 // Opaque libdispatch handles.
 type DispatchSourceType = *const c_void;

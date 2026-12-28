@@ -2,7 +2,7 @@
 //! Button/TextField/ScrollView state ops, continuous events,
 //! and view-driven animations.
 
-use crate::{full, Category::*, Feature, Support::Stub, S, U};
+use crate::{Category::*, Feature, S, Support::Stub, U, full};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── Button Ops ───────────────────────────────────────────────────────

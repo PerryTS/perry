@@ -15,11 +15,11 @@ pub use keyed::{
     js_array_get_index_or_string, js_array_set_index_or_string, js_array_set_string_key,
 };
 use proto_chain::array_oob_prototype_get;
+use proto_chain::{ArrayCustomProto, array_object_proto_index_owner};
 pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_own_index_present, array_spec_get,
     array_spec_has_index,
 };
-use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) use read_cold::cteval_read_runs_no_code;
 pub(crate) use read_cold::perry_array_read_cold_shared;
@@ -690,12 +690,18 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
         // short of the live tail. `js_set_value_at` compacts when
         // `used != size`, after which raw index == live index again; it is the
         // same accessor `console.table` and the Set iterators already use.
-        return crate::set::js_set_value_at(raw_ptr as *const crate::set::SetHeader, index);
+        return crate::collection_hook_slots::js_set_value_at(
+            raw_ptr as *const crate::set::SetHeader,
+            index,
+        );
     }
     if receiver_tag.0 == crate::gc::GC_TYPE_MAP && crate::map::is_registered_map(raw_ptr as usize) {
         // Same defect, same fix. This arm exposes the entry KEY at a raw pair
         // index; `js_map_entry_key_at` is its live-index twin.
-        return crate::map::js_map_entry_key_at(raw_ptr as *const crate::map::MapHeader, index);
+        return crate::collection_hook_slots::js_map_entry_key_at(
+            raw_ptr as *const crate::map::MapHeader,
+            index,
+        );
     }
 
     // A %TypedArray% receiver reaching the generic element read (an untyped

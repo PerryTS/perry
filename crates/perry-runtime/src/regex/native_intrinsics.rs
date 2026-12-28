@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     gc::{RuntimeHandle, RuntimeHandleScope},
-    value::{js_nanbox_pointer, js_nanbox_string, TAG_UNDEFINED},
+    value::{TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string},
 };
 
 /// The native constructor's source/flags access precedes newTarget.prototype;

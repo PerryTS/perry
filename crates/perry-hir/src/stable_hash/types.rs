@@ -1,8 +1,8 @@
 //! `SH` implementations for HIR type definitions.
 //! Split out of `stable_hash.rs` (no behavior change).
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::types::{FunctionType, ObjectType, PropertyInfo, Type, TypeParam};
 
 // --- HIR type system -------------------------------------------------------

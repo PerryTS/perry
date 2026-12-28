@@ -15,7 +15,7 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::copying_parent_facts::{copy_hoist_sabotage, ParentRemembering};
+use crate::gc::copying_parent_facts::{ParentRemembering, copy_hoist_sabotage};
 
 /// A young target reachable ONLY through a rooted `WeakRef`'s weak slot.
 /// A copying minor must not evacuate through that slot, so the target dies

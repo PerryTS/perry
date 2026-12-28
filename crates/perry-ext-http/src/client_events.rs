@@ -359,6 +359,7 @@ unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Hand
             // from 'error' skips 'close'.
             let thrown = emit_incoming_event(incoming, "aborted", None);
             let error = thrown.unwrap_or_else(|| error.get());
+            client_incoming_read::set_errored(incoming, error);
             if fire_incoming_event(incoming, "error", Some(error)) {
                 fire_incoming_event(incoming, "close", None);
             }
@@ -404,6 +405,7 @@ pub(crate) unsafe fn handle_response_destroyed_event(request_handle: Handle) {
             },
             |error| error.get(),
         );
+        client_incoming_read::set_errored(incoming, error);
         if fire_incoming_event(incoming, "error", Some(error)) {
             fire_incoming_event(incoming, "close", None);
         }

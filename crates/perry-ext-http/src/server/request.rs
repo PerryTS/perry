@@ -8,13 +8,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    JsClosure, JsValue, RawClosureHeader, StringHeader, alloc_string, register_handle,
 };
 
 use crate::response_headers::is_single_value_header;
 use crate::server::http2_server::client_stream::READ_AHEAD;
 use crate::server::http2_server::stream_state::Transport;
-use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
+use crate::server::types::{PTR_MASK, STRING_TAG, jsvalue_to_owned_string, read_string_header};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
 /// the perry-ffi handle registry; both Rust (request dispatch path)
@@ -474,11 +474,7 @@ pub(crate) fn incoming_http_version_part(handle: i64, minor: bool) -> f64 {
         .next()
         .and_then(|p| p.parse::<f64>().ok())
         .unwrap_or(1.0);
-    if minor {
-        minor_v
-    } else {
-        major
-    }
+    if minor { minor_v } else { major }
 }
 
 /// `req.headers` — JSON-stringify the lowercase-keyed header map.
@@ -784,21 +780,23 @@ pub extern "C" fn js_node_http_im_resume_self(handle: i64) -> i64 {
     handle
 }
 
-/// `message.destroy([error])`: destroy a request handle, or the transport
-/// behind an accepted socket. Returns the message.
+/// `message.destroy([error[, callback]])`: destroy a request handle, or the
+/// transport behind an accepted socket. Returns the message.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_destroy(handle: i64, error: f64) -> f64 {
-    if let Some(message) = crate::server::request_payload::call(handle, b"destroy", &[error]) {
+pub extern "C" fn js_node_http_im_destroy(handle: i64, error: f64, callback: f64) -> f64 {
+    let args = [error, callback];
+    if let Some(message) = crate::server::request_payload::call(handle, b"destroy", &args) {
         return message;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         let error = perry_ffi::JsValue::from_bits(error.to_bits());
         let error = (!error.is_undefined() && !error.is_null()).then(|| error.to_abi());
         // SAFETY: `handle` is a live client IncomingMessage (checked above).
-        return unsafe { crate::client_incoming_read::destroy(handle, error) };
+        return unsafe { crate::client_incoming_read::destroy(handle, error, callback) };
     }
     if message(handle).is_some_and(|im| im.http2_compat) {
-        destroy_compat(handle, None);
+        let error = Some(error).filter(|error| super::http2_server::server_stream::truthy(*error));
+        destroy_compat(handle, error, callback);
         return handle_to_pointer_f64(handle);
     }
     let message = handle_to_pointer_f64(handle);
@@ -1393,12 +1391,14 @@ pub(crate) fn read_to_end(handle: i64) -> bool {
 }
 
 /// Node's `Readable.destroy()` of a compat request. Its stream goes on.
-pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
+pub(crate) fn destroy_compat(handle: i64, error: Option<f64>, callback: f64) {
+    let given = error.unwrap_or(f64::from_bits(crate::server::types::TAG_UNDEFINED));
     let Some(im) = message_mut(handle).filter(|im| !im.destroyed) else {
-        return;
+        return perry_ffi::call_destroy_callback(callback, true, given);
     };
     im.destroyed = true;
     im.error = error.unwrap_or(im.error);
+    perry_ffi::call_destroy_callback(callback, false, given);
     next_tick(handle, |handle| {
         let Some(im) = message_mut(handle) else {
             return;
@@ -2201,9 +2201,9 @@ mod add_header_line_tests {
         standalone_fixture();
         let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
         let handle = js_node_http_incoming_message_standalone_new(undefined);
-        js_node_http_im_destroy(handle, undefined);
+        js_node_http_im_destroy(handle, undefined, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
-        js_node_http_im_destroy(handle, undefined);
+        js_node_http_im_destroy(handle, undefined, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
     }
 }

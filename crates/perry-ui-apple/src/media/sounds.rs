@@ -1438,11 +1438,7 @@ pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
                 Some(e) => e.sound_idx == idx && e.is_playing && !e.is_paused,
                 None => false,
             });
-            if any {
-                1.0
-            } else {
-                0.0
-            }
+            if any { 1.0 } else { 0.0 }
         }),
         _ => 0.0,
     }

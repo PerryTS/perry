@@ -1,7 +1,7 @@
 //! The array families' receiver proof on an array with a named layout
 //! (#12607): the layout says whether the array owns the site's key.
 use super::*;
-use crate::array::{js_array_alloc, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_push_f64};
 
 fn atom(name: &'static [u8]) -> u64 {
     JSValue::string_ptr(crate::string::static_key_atom(name)).bits()

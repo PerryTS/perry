@@ -1,5 +1,5 @@
 use super::{LocalIdx, LocalsHead, Operand, Reset};
-use crate::{core::TypedVal, engine::translator::utils::Instr, Error, ValType};
+use crate::{Error, ValType, core::TypedVal, engine::translator::utils::Instr};
 use alloc::vec::Vec;
 use core::{num::NonZero, slice};
 

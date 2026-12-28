@@ -1,7 +1,7 @@
 //! Reconstruct final ConstFn facts in the receiver's own shape table.
 //! The wire owns scalar facts and permanent image-info addresses, as closure
 //! serialization already does. It carries neither heap edges nor ShapeIds.
-use crate::object::{field_rep, shapes, static_shapes, ObjectHeader};
+use crate::object::{ObjectHeader, field_rep, shapes, static_shapes};
 
 #[derive(Debug, Clone)]
 pub struct ConstFnTransferFacts {

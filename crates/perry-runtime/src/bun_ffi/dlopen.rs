@@ -421,7 +421,7 @@ fn validate_signature_checked(sym: &str, args: &[u8], ret: u8) -> Result<(), Str
         T_BUFFER => {
             return Err(reject(
                 "FFIType.buffer is not yet supported (use ptr / toArrayBuffer)",
-            ))
+            ));
         }
         _ => {}
     }

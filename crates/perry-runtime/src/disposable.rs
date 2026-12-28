@@ -31,8 +31,8 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::closure::{
-    is_closure_ptr, js_closure_alloc, js_closure_call0, js_closure_get_capture_ptr,
-    js_closure_set_capture_ptr, native_call_value_this, ClosureHeader, JsThis,
+    ClosureHeader, JsThis, is_closure_ptr, js_closure_alloc, js_closure_call0,
+    js_closure_get_capture_ptr, js_closure_set_capture_ptr, native_call_value_this,
 };
 use crate::object::{
     js_object_alloc, js_object_get_field_f64, js_object_set_field_by_name, js_object_set_field_f64,
@@ -40,8 +40,8 @@ use crate::object::{
 };
 use crate::string::js_string_from_bytes;
 use crate::value::{
-    js_is_truthy, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, JSValue, TAG_FALSE,
-    TAG_TRUE, TAG_UNDEFINED,
+    JSValue, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED, js_is_truthy, js_nanbox_get_pointer,
+    js_nanbox_pointer, js_nanbox_string,
 };
 use crate::{ArrayHeader, ObjectHeader};
 

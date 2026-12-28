@@ -1,5 +1,5 @@
 use super::*;
-use futures_util::future::{select, Either};
+use futures_util::future::{Either, select};
 #[test]
 fn p3_http_cancelled_send_and_dropped_response_stop_native_io() {
     for after_headers in [false, true] {

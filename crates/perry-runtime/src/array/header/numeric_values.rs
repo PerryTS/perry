@@ -46,9 +46,5 @@ pub(crate) fn value_bits_to_number(value_bits: u64) -> Option<f64> {
 /// `perry-codegen::type_analysis::expr_produces_canonical_raw_f64` documents.
 #[inline]
 pub(crate) fn canonical_raw_f64(value: f64) -> f64 {
-    if value.is_nan() {
-        f64::NAN
-    } else {
-        value
-    }
+    if value.is_nan() { f64::NAN } else { value }
 }

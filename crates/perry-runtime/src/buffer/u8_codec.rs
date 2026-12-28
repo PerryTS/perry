@@ -25,7 +25,7 @@ fn codec_output_alloc(len: u32) -> *mut BufferHeader {
 
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use crate::string::{
-    compute_utf16_len_wtf8, js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader,
+    StringHeader, compute_utf16_len_wtf8, js_string_alloc_ascii_uninit, js_string_from_ascii_bytes,
 };
 use crate::value::JSValue;
 

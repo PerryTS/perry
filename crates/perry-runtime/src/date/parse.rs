@@ -721,11 +721,7 @@ fn parse_slash_date(s: &str) -> Option<f64> {
                 return None;
             }
             hour = if is_pm {
-                if hour == 12 {
-                    12
-                } else {
-                    hour + 12
-                }
+                if hour == 12 { 12 } else { hour + 12 }
             } else if hour == 12 {
                 0
             } else {

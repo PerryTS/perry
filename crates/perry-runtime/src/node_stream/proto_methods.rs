@@ -27,8 +27,8 @@
 //! same ordinary shape and own-property order.
 
 use super::*;
-use crate::object::runtime_layouts as layouts;
 use crate::object::ObjectHeader;
+use crate::object::runtime_layouts as layouts;
 
 /// Which stream prototype.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -520,7 +520,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PASSTHROUGH_TRANSFORM
 crate::realm_decl! { info crate::fn_info!(export static NS_TRANSFORM_FINAL_INFO = crate::node_stream::proto_methods::ns_transform_final1, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)); realm { "node:stream.Transform.prototype._final", provider = closure, receiver = undefined; } }
 
 /// Call `callback(arg)` with an undefined receiver, when it is callable.
-fn call_callback(callback: f64, args: &[f64]) {
+pub(super) fn call_callback(callback: f64, args: &[f64]) {
     if !is_callable_value(callback) {
         return;
     }
@@ -1001,7 +1001,7 @@ impl Prop {
             Prop::ReadableLength => data(StateData::ReadableBuffered),
             Prop::ReadableHwm => data(StateData::ReadableHwm),
             Prop::ReadableObjectMode => slot(Slot::ReadableObjectMode),
-            Prop::ReadableFlowing => slot(Slot::ReadableFlowing),
+            Prop::ReadableFlowing => readable_from_iterator::reported_flowing(stream),
             Prop::Readable => match slot(Slot::Readable) {
                 on if on.to_bits() == TAG_TRUE => flag(!stream_destroyed(stream)),
                 other => other,
@@ -1466,7 +1466,7 @@ mod transform_symbol_tests {
 
     #[test]
     fn public_transform_methods_park_the_supplied_callback_by_identity() {
-        use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+        use crate::object::runtime_layouts::{NP_SYMBOL_TRANSFORM_CALLBACK, runtime_symbol_value};
         crate::gc::initialize_runtime_fixture();
         let scope = crate::gc::RuntimeHandleScope::new();
         let opts = scope.root_nanbox_f64(crate::object::js_object_create(f64::from_bits(TAG_NULL)));

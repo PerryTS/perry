@@ -282,9 +282,11 @@ mod tests {
         );
         let (bytes, protocol) = accept(&head, &["superchat", "chat"]).unwrap();
         assert_eq!(protocol.as_deref(), Some("superchat"));
-        assert!(String::from_utf8(bytes)
-            .unwrap()
-            .contains("sec-websocket-protocol: superchat"));
+        assert!(
+            String::from_utf8(bytes)
+                .unwrap()
+                .contains("sec-websocket-protocol: superchat")
+        );
     }
 
     #[test]

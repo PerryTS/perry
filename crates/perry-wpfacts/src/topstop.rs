@@ -12,10 +12,7 @@
 //!   exists (a rule applied to a node that holds ⊤, an escape into unknown
 //!   code, a throw by unknown code that runs because of ⊤).
 //!
-//! - (M) marker: the second representation of "unknown": a marker that
-//!   reads as ⊤ (`Model::set_marker_top`, DECISIONS 42/119) is made, or a
-//!   token is marked escaped so that beside ⊤ it is that ⊤
-//!   (`escaped_beside_top`, `mark_escaped`).
+//! - (M) A token escapes and may be subsumed by TOP.
 //!
 //! Every block names a program line: every node carries, from its
 //! creation, the program position of the expression it stands for
@@ -43,7 +40,7 @@
 //! `PERRY_FACTS_STOP_ON_ANYKEY_SKIP=<n>` passes the first n. Alone it stops
 //! on no ⊤ creation; with `PERRY_FACTS_STOP_ON_TOP=1` it stops on both.
 
-use crate::model::{CallId, Cons, Model, NodeId, Tok, NO_NODE, TOP};
+use crate::model::{CallId, Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::FxHashMap;
 use std::panic::Location;
 use std::sync::Mutex;
@@ -569,8 +566,7 @@ impl Model {
     }
 
     /// The any-key check's provenance lines: the node the rule runs on
-    /// (its label, the solver line that made it, whether a widened builtin
-    /// run shares it: NATIVE-SITE), the native call in progress, the phase,
+    /// (its label and creation site), the native call in progress, the phase,
     /// and the nodes that sent `t` to the rule's node.
     fn push_anykey_origin(&self, b: &mut String, t: crate::model::Tok) {
         let s = self.stop_top.as_ref().unwrap();
@@ -608,15 +604,10 @@ impl Model {
                     .get(root as usize)
                     .map_or(NOPOS, |rc| self.node_program_pos(rc.ret));
                 b.push_str(&format!(
-                    "  made:    by {}:{} under root call {root} at {}{}\n",
+                    "  made:    by {}:{} under root call {root} at {}\n",
                     k.1.file(),
                     k.1.line(),
                     self.pos_text(rp),
-                    if self.finite_fallback {
-                        " (finite fallback)"
-                    } else {
-                        ""
-                    }
                 ));
             }
             for (i, &a) in cs.args.iter().enumerate().take(3) {
@@ -680,10 +671,7 @@ impl Model {
                 ));
             }
         }
-        b.push_str(&format!(
-            "  phase:   {} widened={}\n",
-            s.phase, self.widened
-        ));
+        b.push_str(&format!("  phase:   {} widened=false\n", s.phase));
         let Some((rn, _)) = s.rule else {
             return;
         };
@@ -694,10 +682,9 @@ impl Model {
             )
         };
         b.push_str(&format!(
-            "  node:    {rn} `{}` made at {} native_shared={} ({} values)\n",
+            "  node:    {rn} `{}` made at {} native_shared=false ({} values)\n",
             self.labels[rn as usize],
             made(rn),
-            self.nodes[rn as usize].native_shared(),
             self.nodes[rn as usize].pts.len()
         ));
         let mut k = 0;
@@ -709,10 +696,9 @@ impl Model {
                 }
                 let a = a as NodeId;
                 b.push_str(&format!(
-                    "  from:    node {a} `{}` made at {} native_shared={} at {}\n",
+                    "  from:    node {a} `{}` made at {} native_shared=false at {}\n",
                     self.labels[a as usize],
                     made(a),
-                    nd.native_shared(),
                     self.pos_text(self.node_program_pos(a))
                 ));
             }
@@ -1325,15 +1311,6 @@ impl Model {
             }
             K::ClassObj(tm) => format!("class {}", self.tmpls[*tm as usize].display),
             K::Proto(tm) => format!("prototype of class {}", self.tmpls[*tm as usize].display),
-            K::Obj(tm, _) if self.param_marker.contains_key(&t) => {
-                let (f, i) = self.param_marker[&t];
-                format!(
-                    "marker {} (parameter #{} of `{}`)",
-                    self.tmpls[*tm as usize].display,
-                    i + 1,
-                    self.funcs[f as usize].name
-                )
-            }
             K::Obj(tm, _) => format!("object {}", self.tmpls[*tm as usize].display),
             K::Builtin(b) => format!("builtin {b:?}"),
             K::BuiltinFn(_) => format!(
@@ -1345,8 +1322,7 @@ impl Model {
         }
     }
 
-    /// Class M: a marker that reads as ⊤ is made (`what`: the rule), or a
-    /// token is marked escaped so that beside ⊤ it is that ⊤.
+    /// Class M records escaped tokens.
     pub(crate) fn top_marker_created(
         &mut self,
         t: Tok,
@@ -1386,20 +1362,6 @@ impl Model {
             at.line(),
             self.tok_words(t)
         );
-        // Where: a parameter marker's function; else the node the running
-        // rule (or the escape in progress) works on.
-        if let Some(&(f, i)) = self.param_marker.get(&t) {
-            let pn = self.funcs[f as usize]
-                .params
-                .get(i as usize)
-                .copied()
-                .unwrap_or(NO_NODE);
-            let p = self.stop_top.as_ref().unwrap().origins.node_pos(pn);
-            b.push_str(&format!(
-                "  param:   {} (the parameter's declaration)\n",
-                self.pos_text(p)
-            ));
-        }
         let mut inputs: Vec<NodeId> = Vec::new();
         if let Some((rn, _)) = rule {
             inputs.push(rn);

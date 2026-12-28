@@ -285,6 +285,8 @@ pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
         "js_runtime_install_collection_dispatch",
         &["collection-dispatch"],
     ),
+    ("js_runtime_install_object_statics", &["object-statics"]),
+    ("js_runtime_install_object_values", &["object-values"]),
     ("js_runtime_install_native_globals", &["native-globals"]),
     ("js_runtime_install_global_reflect", &["global-reflect"]),
     ("js_runtime_install_global_atomics", &["global-atomics"]),
@@ -429,7 +431,7 @@ fn callees_by_fact(
     witnessed: bool,
     mode: FamilyLink,
 ) -> (Vec<String>, u64) {
-    use perry_runtime_manifest::families::{family_bit, install_symbol, RUNTIME_FAMILIES};
+    use perry_runtime_manifest::families::{RUNTIME_FAMILIES, family_bit, install_symbol};
     let detector = runtime_installer_callees(installs);
     let (FeatureInstalls::Selected(_), Some(live), false) = (installs, live, witnessed) else {
         return (detector, 0);
@@ -491,8 +493,8 @@ mod tests {
     /// the fact says is never used; a removed family is the image's claim.
     #[test]
     fn the_fact_removes_the_byte_cell_install() {
-        use perry_runtime_manifest::families::{all_families, family_bit};
         use FamilyLink::{Full, Off, Shrink};
+        use perry_runtime_manifest::families::{all_families, family_bit};
         let bytes = family_bit("typedarray");
         let typedarray = "js_runtime_install_typedarray".to_string();
         let date = "js_runtime_install_date".to_string();
@@ -804,7 +806,7 @@ mod tests {
     /// this table's order: one list of install groups.
     #[test]
     fn runtime_families_are_the_runtime_installs() {
-        use perry_runtime_manifest::families::{install_symbol, RUNTIME_FAMILIES};
+        use perry_runtime_manifest::families::{RUNTIME_FAMILIES, install_symbol};
         let families: Vec<String> = RUNTIME_FAMILIES.iter().map(install_symbol).collect();
         let installs: Vec<String> = RUNTIME_INSTALLS
             .iter()

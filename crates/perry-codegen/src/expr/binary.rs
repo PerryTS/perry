@@ -13,19 +13,19 @@ use crate::lower_string_concat::{
     lower_string_concat_chain,
 };
 use crate::native_value::{
-    materialize_small_bigint_pointer_to_js_value, BufferAccessMode, LoweredValue,
-    MaterializationReason,
+    BufferAccessMode, LoweredValue, MaterializationReason,
+    materialize_small_bigint_pointer_to_js_value,
 };
 use crate::type_analysis::{
     add_operands_have_pod_materialization_hazard,
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bigint_expr, is_bool_expr,
     is_numeric_expr, numeric_proof_is_declared_only,
 };
-use crate::types::{DOUBLE, I1, I128, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, I128};
 
-use crate::rooting::{self, with_operands_rooted, EmittedValue, Repr, RootedGroup};
+use crate::rooting::{self, EmittedValue, Repr, RootedGroup, with_operands_rooted};
 
-use super::{is_known_i32_range, lower_expr, FnCtx};
+use super::{FnCtx, is_known_i32_range, lower_expr};
 
 /// `helper(left, right)` with each operand rooted across the other's lowering
 /// and the group released on every path out (#6951).
@@ -611,11 +611,7 @@ pub(super) fn guarded_bitwise_enabled() -> bool {
 /// `PERRY_GUARDED_ARITH=0` restores the unconditional dynamic helper for
 /// `-`, `*`, `/` and the bitwise operators, as does a body that never runs.
 fn guarded_arith_enabled() -> bool {
-    !crate::verify_facts::in_cold_body()
-        && !matches!(
-            std::env::var("PERRY_GUARDED_ARITH").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
+    !crate::verify_facts::in_cold_body() && perry_hir::fact_flags::switch_on("PERRY_GUARDED_ARITH")
 }
 
 /// Recognize `(value === null ? 0 : value) + 1` and its operand-reversed form.
@@ -743,10 +739,7 @@ fn add_tree_leaves<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
 /// Correct and slower beats fast and wrong; step 4b's region guard (#10884) is
 /// what buys it back.
 fn dynamic_add_tree_benefits_shared_guard(expr: &Expr) -> bool {
-    if matches!(
-        std::env::var("PERRY_DYNAMIC_ADD_PAIR_GUARD").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) {
+    if !perry_hir::fact_flags::switch_on("PERRY_DYNAMIC_ADD_PAIR_GUARD") {
         let mut leaves = Vec::new();
         add_tree_leaves(expr, &mut leaves);
         return leaves.len() >= 3;
@@ -1302,10 +1295,7 @@ fn lower_numeric_logical_for_number_context(
         // is `l` and `r` is never evaluated. (An in-window read under a
         // packed-loop index fact, a proven raw-f64 field, a numeric local.)
         if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, left)
-            && !matches!(
-                std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::unboxed_class_fields()
         {
             return lower_expr(ctx, left);
         }
@@ -1462,10 +1452,7 @@ fn is_bitwise_op(op: BinaryOp) -> bool {
 /// fast paths (the object cache keys this var so a warm cache can't serve an
 /// object built under the other setting).
 fn inline_nonbigint_bitwise_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_INLINE_NONBIGINT_BITWISE").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_INLINE_NONBIGINT_BITWISE")
 }
 
 fn bigint_dynamic_helper(op: BinaryOp) -> &'static str {

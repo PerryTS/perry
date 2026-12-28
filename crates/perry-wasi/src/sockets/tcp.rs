@@ -3,11 +3,11 @@
 //! Address checks run on the caller. Only owned sockets, addresses, options and
 //! byte buffers cross to the context's Turnloop thread.
 use super::{SocketAddrUse, SocketPolicy, WasiSocketsCtx};
-use crate::p2::{bindings::sockets::network::ErrorCode, SocketError, SocketResult};
+use crate::p2::{SocketError, SocketResult, bindings::sockets::network::ErrorCode};
 use perry_component_io::{Resource, ResourceRequest, Submitter};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{net::SocketAddr, time::Duration};
-use turnloop::{backend::Platform, AsyncIo, SocketOption, SocketOptionKind};
+use turnloop::{AsyncIo, SocketOption, SocketOptionKind, backend::Platform};
 
 mod native;
 pub use native::Failure;

@@ -5,7 +5,7 @@
 //! program (no own store, no any-key store, no accessor, relink, escape or
 //! hard operation on it) and nothing stored into ⊤.
 use crate::derive::Verdict;
-use crate::model::{prim, Atom, BuiltinNs, Key, Model, NodeId, TmplKind, Tok, TokKind};
+use crate::model::{Atom, BuiltinNs, Key, Model, NodeId, TmplKind, Tok, TokKind, prim};
 use perry_hir::realm_manifest::{RealmEntry, RealmKind, RealmOwnValue};
 
 /// What a host site does with the member it resolves.
@@ -26,7 +26,7 @@ fn start(
     name: &str,
 ) -> Option<&'static RealmEntry> {
     match &m.toks[t as usize] {
-        TokKind::Obj(tm, _) if !m.is_marker(t) => match m.tmpls[*tm as usize].kind {
+        TokKind::Obj(tm, _) => match m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } => h.entry(what),
             _ => None,
         },
@@ -152,7 +152,7 @@ pub(crate) fn site(
             nullable: nullable != 0,
         },
         (Op::Read, RealmOwnValue::Accessor { get: None, .. }) | (Op::Store, _) | (Op::Call, _) => {
-            return None
+            return None;
         }
         (Op::Read, _) => Verdict::HostMember {
             nullable: nullable != 0,

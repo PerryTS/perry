@@ -7,8 +7,8 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
-    component::{Destination, StreamProducer, StreamResult, VecBuffer},
     StoreContextMut,
+    component::{Destination, StreamProducer, StreamResult, VecBuffer},
 };
 
 type Next = (BodyReceiver, Result<Option<BodyFrame>, Error>);

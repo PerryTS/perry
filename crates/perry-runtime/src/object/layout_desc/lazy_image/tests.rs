@@ -1,6 +1,6 @@
 use super::*;
 use crate::codegen_abi::{
-    LayoutRow, PerryLayoutImageV1, PerryProgramTableV1, ShapeObjectKind, NATIVE_LAYOUT_ROWS,
+    LayoutRow, NATIVE_LAYOUT_ROWS, PerryLayoutImageV1, PerryProgramTableV1, ShapeObjectKind,
 };
 
 // Existing unit fixtures own rows below 4096; this image has a separate span.

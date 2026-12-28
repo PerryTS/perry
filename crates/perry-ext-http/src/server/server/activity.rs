@@ -1,6 +1,6 @@
 //! Server liveness is maintained when its existing state changes. No handle
 //! enumeration and no remembered active bit: the state is the authority.
-use super::{deferred_events::server_is_active, HttpServer};
+use super::{HttpServer, deferred_events::server_is_active};
 use crate::server::client_error::ClientError;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn a_cancelled_exchange_gives_its_ids_back_once_no_value_names_them() {
         use super::super::in_flight::finalize_request_handles;
-        use crate::server::request::{message, timer_response, IncomingMessage};
+        use crate::server::request::{IncomingMessage, message, timer_response};
         use crate::server::response::ServerResponse;
         use perry_ffi::handle_lifecycle::{is_parked, observe_for_tests, trace_phase_for_tests};
         let boxed = |id: i64| crate::server::request::handle_to_pointer_f64(id);

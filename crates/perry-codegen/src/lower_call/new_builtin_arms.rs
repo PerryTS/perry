@@ -7,7 +7,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::lower_builtin_new;
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
 use crate::types::DOUBLE;

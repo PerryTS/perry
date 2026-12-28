@@ -110,7 +110,7 @@ fn run_with_timeout(
     env: &[(&str, &str)],
     timeout: Duration,
 ) -> Option<(i32, String, String)> {
-    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::mpsc::{RecvTimeoutError, channel};
     let bin_owned = bin.to_path_buf();
     let bin_for_panic = bin.to_path_buf();
     let env_owned: Vec<(String, String)> = env

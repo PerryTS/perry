@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::body::{position, FileError, Signature, SourceFile};
+use super::body::{FileError, Signature, SourceFile, position};
 use super::ir::Scalar;
 use crate::error::LowerError;
 use crate::ir as hir;
@@ -225,7 +225,7 @@ pub(super) fn check_result(function: &hir::Function, signature: &Signature) -> a
 pub(super) mod tests {
     use super::super::ir::NativeModule;
     use super::super::lower_tests::hir;
-    use super::super::{lower_program, native_module, FileError, SourceFile};
+    use super::super::{FileError, SourceFile, lower_program, native_module};
     use super::Library;
 
     /// Lowers a library whose entry file is the first one.

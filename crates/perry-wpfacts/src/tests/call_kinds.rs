@@ -1,8 +1,8 @@
 //! `call_kinds`: the primitive kinds of a call's result, joined over the
 //! copies of the call.
 
-use crate::model::prim;
 use crate::FactsConfig;
+use crate::model::prim;
 
 /// The kinds of the call that starts at `at` (SWC offsets are 1-based).
 fn kinds(src: &str, at: &str, cfg: &FactsConfig) -> Option<u16> {

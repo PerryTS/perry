@@ -7,7 +7,7 @@
 //! on the buffer (a program method or getter under `valueOf`, `toString`,
 //! `@@toPrimitive`, or `@@toStringTag`, read by `toString`), when the read's
 //! value also reaches anything else, and on a named `.buffer` read.
-use crate::{compute, FactsConfig, ProgramFacts};
+use crate::{FactsConfig, ProgramFacts, compute};
 
 fn run(src: &str) -> (perry_hir::Module, ProgramFacts) {
     let ast = perry_parser::parse_typescript(src, "conv.ts").unwrap();

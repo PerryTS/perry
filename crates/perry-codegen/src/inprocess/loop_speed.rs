@@ -19,8 +19,8 @@
 
 use inkwell::module::Module;
 use inkwell::values::{AsValueRef, FunctionValue};
-use llvm_sys::core::*;
 use llvm_sys::LLVMAttributeFunctionIndex;
+use llvm_sys::core::*;
 use std::collections::HashMap;
 
 /// Whether `opt` at `effective_target` is the level this rule refines.

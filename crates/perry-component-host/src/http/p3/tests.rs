@@ -114,18 +114,19 @@ fn decode(bytes: &[u8]) -> (Vec<u8>, &[u8]) {
     }
 }
 fn assert_empty(host: &mut Host) {
-    assert!(host
-        .live
-        .as_mut()
-        .unwrap()
-        .store
-        .data_mut()
-        .wasi
-        .as_mut()
-        .unwrap()
-        .view()
-        .table
-        .is_empty());
+    assert!(
+        host.live
+            .as_mut()
+            .unwrap()
+            .store
+            .data_mut()
+            .wasi
+            .as_mut()
+            .unwrap()
+            .view()
+            .table
+            .is_empty()
+    );
 }
 #[test]
 fn p3_http_host_streams_large_native_bodies_and_trailers_then_reuses_store() {
@@ -257,11 +258,13 @@ fn p3_http_host_checks_nominal_resource_signature_before_entering_guest() {
         let server = server();
         let peer = peer(&server, Vec::new(), false);
         let (request, done) = block_on(server.accept().unwrap().receive()).unwrap();
-        assert!(format!(
-            "{:#}",
-            block_on(host.handle_http_async(INTERFACE, request, done)).unwrap_err()
-        )
-        .contains("signature"));
+        assert!(
+            format!(
+                "{:#}",
+                block_on(host.handle_http_async(INTERFACE, request, done)).unwrap_err()
+            )
+            .contains("signature")
+        );
         assert!(peer.join().unwrap().starts_with(b"HTTP/1.1 500"));
         assert_empty(&mut host);
     });
@@ -311,9 +314,11 @@ fn p3_http_host_peer_disconnect_retires_streaming_store() {
             peer.shutdown(Shutdown::Both).unwrap();
         });
         let (request, done) = block_on(server.accept().unwrap().receive()).unwrap();
-        assert!(block_on(host.handle_http_async(INTERFACE, request, done))
-            .unwrap()
-            .is_err());
+        assert!(
+            block_on(host.handle_http_async(INTERFACE, request, done))
+                .unwrap()
+                .is_err()
+        );
         assert!(host.live.is_none());
         peer.join().unwrap();
     });

@@ -30,7 +30,7 @@ use crate::collectors::SpecParamRep;
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::nanbox::double_literal;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 use crate::verify_facts::Fact;
 
 thread_local! {
@@ -265,7 +265,7 @@ fn typed_plan_or(
         None if sig.ret.encoding() == FactsEnc::Boxed
             && sig.params.iter().all(|r| r.encoding() == FactsEnc::Boxed) =>
         {
-            return Err("every slot is Boxed")
+            return Err("every slot is Boxed");
         }
         None => (sig.clone(), None),
     };
@@ -535,10 +535,7 @@ pub(crate) fn signed_index_params() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         crate::expr::index_key::unsigned_bound()
-            && !matches!(
-                std::env::var("PERRY_SIG_SIGNED_INDEX").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::switch_on("PERRY_SIG_SIGNED_INDEX")
     })
 }
 
@@ -555,11 +552,7 @@ pub(crate) fn signed_index_params() -> bool {
 pub(crate) fn number_index_params() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        signed_index_params()
-            && !matches!(
-                std::env::var("PERRY_SIG_NUMBER_INDEX").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+        signed_index_params() && perry_hir::fact_flags::switch_on("PERRY_SIG_NUMBER_INDEX")
     })
 }
 

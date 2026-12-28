@@ -1,16 +1,19 @@
 use super::*;
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
-use inkwell::OptimizationLevel;
 
 /// `prepare`, `always-inline`, `stamp` over `ir`: the chain lines and the
 /// module's IR afterwards.
 fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
+    chains_for(ir, module_name, "x86_64-unknown-linux-gnu")
+}
+
+fn chains_for(ir: &str, module_name: &str, target_name: &str) -> Result<(String, String)> {
     super::super::global_init(&[]);
     let context = Context::create();
     let module = super::super::parse_ir_text(&context, ir, module_name)?;
-    let target_name = "x86_64-unknown-linux-gnu";
     let triple = TargetTriple::create(target_name);
     let target = Target::from_triple(&triple).map_err(|e| anyhow!("{e}"))?;
     let tm = target
@@ -38,6 +41,25 @@ fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
     Ok((lines, module.print_to_string().to_string()))
+}
+
+#[test]
+fn coff_keeps_the_physical_frame_of_a_recording_body() {
+    let ir = r#"
+declare void @may_collect()
+define double @body(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @body(double %x)
+  ret double %v
+}
+"#;
+    let (lines, after) = chains_for(ir, "coff_frame", "x86_64-pc-windows-msvc").unwrap();
+    assert!(lines.is_empty(), "{lines}");
+    assert!(after.contains("call double @body("), "{after}");
+    assert!(!chains_of(ir, "elf_frame").unwrap().0.is_empty());
 }
 
 /// Every generated body of `F` whose calls are all inlined is deleted;

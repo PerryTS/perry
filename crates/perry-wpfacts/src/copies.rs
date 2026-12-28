@@ -7,7 +7,7 @@
 //! derive asks for them; the instances are final by then, so one table
 //! (`Gen::copies`, built when the derive starts) answers them all.
 
-use crate::model::{FnIdx, Model, NodeId, NO_NODE};
+use crate::model::{FnIdx, Model, NO_NODE, NodeId};
 use crate::pts::FxHashMap;
 
 #[derive(Default)]

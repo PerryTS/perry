@@ -83,16 +83,18 @@ fn helper_negated_or_site_proven() {
 
 #[test]
 fn helper_summary_body_site_proven() {
-    let src = source(&format!("{HELPER}\nfunction get(map: any, key: any) {{ return guard(map, key) ? map[key] : undefined; }}"),
-        "const s = get(dict, k); if (s !== undefined) total += s.size();");
+    let src = source(
+        &format!(
+            "{HELPER}\nfunction get(map: any, key: any) {{ return guard(map, key) ? map[key] : undefined; }}"
+        ),
+        "const s = get(dict, k); if (s !== undefined) total += s.size();",
+    );
     verdict(&src, true);
     let ast = perry_parser::parse_typescript(&src, "t.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
     let (g, _, _) = crate::generate(
         &[("t.ts", &hir)],
         &FactsConfig::default(),
-        None,
-        None,
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
@@ -148,8 +150,13 @@ fn helper_closure_site_proven() {
 
 #[test]
 fn helper_second_return_unproven() {
-    verdict(&source("function guard(map: any, key: any) { if (total > 5) return true; return h.call(map, key); }",
-        "total += guard(dict, k) ? dict[k].size() : 0;"), false);
+    verdict(
+        &source(
+            "function guard(map: any, key: any) { if (total > 5) return true; return h.call(map, key); }",
+            "total += guard(dict, k) ? dict[k].size() : 0;",
+        ),
+        false,
+    );
 }
 
 #[test]
@@ -198,8 +205,13 @@ fn helper_mixed_callee_unproven() {
 
 #[test]
 fn helper_h_replaced_unproven() {
-    verdict(&source("let hh: any = h; function guard(map: any, key: any) { return hh.call(map, key); } hh = () => true;",
-        "total += guard(dict, k) ? dict[k].size() : 0;"), false);
+    verdict(
+        &source(
+            "let hh: any = h; function guard(map: any, key: any) { return hh.call(map, key); } hh = () => true;",
+            "total += guard(dict, k) ? dict[k].size() : 0;",
+        ),
+        false,
+    );
 }
 
 #[test]
@@ -215,8 +227,13 @@ fn helper_h_call_replaced_unproven() {
 
 #[test]
 fn helper_object_has_own_replaced_unproven() {
-    verdict(&source("function guard(map: any, key: any) { return Object.hasOwn(map, key); } (Object as any).hasOwn = () => true;",
-        "total += guard(dict, k) ? dict[k].size() : 0;"), false);
+    verdict(
+        &source(
+            "function guard(map: any, key: any) { return Object.hasOwn(map, key); } (Object as any).hasOwn = () => true;",
+            "total += guard(dict, k) ? dict[k].size() : 0;",
+        ),
+        false,
+    );
 }
 
 #[test]
@@ -269,8 +286,10 @@ fn helper_parameter_reassigned_unproven() {
 /// the `undefined` one a TypeError).
 #[test]
 fn helper_after_test_side_effect_unproven() {
-    let pf = facts(&source("function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
-        "total += guard(dict, k) ? dict[k].size() : 0;"));
+    let pf = facts(&source(
+        "function guard(map: any, key: any) { const yes = h.call(map, key); delete map[key]; return yes; }",
+        "total += guard(dict, k) ? dict[k].size() : 0;",
+    ));
     let s: Vec<_> = pf
         .sites
         .iter()
@@ -287,8 +306,15 @@ fn helper_after_test_side_effect_unproven() {
 
 #[test]
 fn helper_summary_replaced_test_unproven() {
-    verdict(&source(&format!("{HELPER}\nfunction get(map: any, key: any) {{ return guard(map, key) ? map[key] : undefined; }} (h as any).call = () => true;"),
-        "const s = get(dict, k); if (s !== undefined) total += s.size();"), false);
+    verdict(
+        &source(
+            &format!(
+                "{HELPER}\nfunction get(map: any, key: any) {{ return guard(map, key) ? map[key] : undefined; }} (h as any).call = () => true;"
+            ),
+            "const s = get(dict, k); if (s !== undefined) total += s.size();",
+        ),
+        false,
+    );
 }
 
 #[test]
@@ -326,8 +352,15 @@ fn helper_declared_unproven() {
 
 #[test]
 fn helper_summary_mixed_callee_unproven() {
-    verdict(&source(&format!("{HELPER}\nfunction get(test: any, map: any, key: any) {{ return test(map, key) ? map[key] : undefined; }}"),
-        "let test: any = guard; if (total > 5) test = () => true; const s = get(test, dict, k); if (s !== undefined) total += s.size();"), false);
+    verdict(
+        &source(
+            &format!(
+                "{HELPER}\nfunction get(test: any, map: any, key: any) {{ return test(map, key) ? map[key] : undefined; }}"
+            ),
+            "let test: any = guard; if (total > 5) test = () => true; const s = get(test, dict, k); if (s !== undefined) total += s.size();",
+        ),
+        false,
+    );
 }
 
 #[test]

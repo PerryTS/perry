@@ -5,12 +5,12 @@
 //! cap; these are the forms Perry's try/catch lowering emits, and they
 //! share the parent reader's state (block map, value map, builder).
 
-use anyhow::{anyhow, bail, Result};
-use inkwell::values::BasicValueEnum;
+use anyhow::{Result, anyhow, bail};
 use inkwell::AddressSpace;
+use inkwell::values::BasicValueEnum;
 
 use super::{
-    basic_type, be, indirect_fn_type, rmatch_paren, split_top_level, ty_and_val, unquote, FnReader,
+    FnReader, basic_type, be, indirect_fn_type, rmatch_paren, split_top_level, ty_and_val, unquote,
 };
 
 impl<'ctx, 'm> FnReader<'ctx, 'm> {

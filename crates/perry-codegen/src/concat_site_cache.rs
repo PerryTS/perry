@@ -284,11 +284,7 @@ pub(crate) fn try_lower_concat_site_cached(
 /// Linkage of a per-site table: under the image build it is a named local
 /// symbol (the image driver names its words); otherwise it stays private.
 fn concat_site_table_linkage(image_build: bool) -> &'static str {
-    if image_build {
-        "internal"
-    } else {
-        "private"
-    }
+    if image_build { "internal" } else { "private" }
 }
 
 #[cfg(test)]

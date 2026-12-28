@@ -3,10 +3,10 @@
 
 use super::*;
 
-use perry_ffi::{alloc_string, get_handle, get_handle_mut, StringHeader};
+use perry_ffi::{StringHeader, alloc_string, get_handle, get_handle_mut};
 
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::types::{read_string_header, TAG_UNDEFINED};
+use crate::server::types::{TAG_UNDEFINED, read_string_header};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {

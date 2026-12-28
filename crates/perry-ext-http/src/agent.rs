@@ -21,8 +21,8 @@
 
 use crate::ensure_gc_scanner_registered;
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, iter_handles_of_mut, register_handle, ErrorKind,
-    GcRootVisitor, Handle, JsString, JsValue, ObjectHeader, RawClosureHeader, StringHeader,
+    ErrorKind, GcRootVisitor, Handle, JsString, JsValue, ObjectHeader, RawClosureHeader,
+    StringHeader, alloc_string, get_handle, get_handle_mut, iter_handles_of_mut, register_handle,
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -31,13 +31,13 @@ pub(crate) mod env_proxy;
 pub(crate) mod pool;
 mod session_cache;
 mod tls_compat;
-pub(crate) use connect::{install_http_prototype, Connection};
+pub(crate) use connect::{Connection, install_http_prototype};
 pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
-    default_https_agent_handle, emit_client_keylog, has_ca,
+    TlsSessionEntry, default_https_agent_handle, emit_client_keylog, has_ca,
     invalidate_tls_sessions_for_server_port, merge_tls_defaults, parsed_pfx_identity,
     refresh_tls_defaults, resumption, set_max_cached_sessions, set_tls_session_authorized,
-    tls_session_authorized, tls_session_for_request, TlsSessionEntry,
+    tls_session_authorized, tls_session_for_request,
 };
 
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;

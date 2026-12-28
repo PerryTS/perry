@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 use super::format::{
-    MintRec, MINT_ROUTE_DYNAMIC, MINT_ROUTE_LAZY, MINT_ROUTE_RUNTIME, MINT_ROUTE_STATIC,
+    MINT_ROUTE_DYNAMIC, MINT_ROUTE_LAZY, MINT_ROUTE_RUNTIME, MINT_ROUTE_STATIC, MintRec,
 };
 #[cfg(test)]
 use crate::object::layout_desc as ld;

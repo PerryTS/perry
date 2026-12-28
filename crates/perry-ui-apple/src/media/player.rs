@@ -28,8 +28,8 @@ use objc2::{msg_send, sel};
 use perry_ui::media::{Activity, Engine, Players};
 use std::cell::Cell;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct AvPlayer {
     player: Retained<AnyObject>,
@@ -292,11 +292,7 @@ fn seconds(time: CMTime) -> f64 {
         fn CMTimeGetSeconds(time: CMTime) -> f64;
     }
     let seconds = unsafe { CMTimeGetSeconds(time) };
-    if seconds.is_finite() {
-        seconds
-    } else {
-        0.0
-    }
+    if seconds.is_finite() { seconds } else { 0.0 }
 }
 
 #[repr(C)]

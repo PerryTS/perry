@@ -16,7 +16,7 @@
 //! `watchos_source` is still skipped with a deprecation warning
 //! (follow-up issue #676 watchOS slice).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};

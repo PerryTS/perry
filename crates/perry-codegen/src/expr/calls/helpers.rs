@@ -1,7 +1,7 @@
 use super::*;
 
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::type_analysis::static_type_of;
 use crate::types::{DOUBLE, I32, I64, PTR};

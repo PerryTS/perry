@@ -10,8 +10,8 @@
 //! - builtin data structures (arrays, maps, sets, promises …): modeled flows;
 //! - everything else fails closed (operands escape, result ⊤).
 
+use crate::r#gen::{Fx, Gen, variant_name};
 use crate::model::*;
-use crate::r#gen::{variant_name, Fx, Gen};
 use perry_hir::{Expr, Stmt};
 
 #[path = "gen/accessor_descriptor.rs"]
@@ -26,22 +26,12 @@ mod web;
 /// `PERRY_PUSH_METHOD_TIERS=0` (`off`, `false`): the native array push
 /// (`perry_hir::folded_call::native_array_push`) is an element store with no
 /// method call, as codegen then lowers it (no test of the receiver).
-fn push_method_tiers() -> bool {
-    !matches!(
-        std::env::var("PERRY_PUSH_METHOD_TIERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+use perry_hir::fact_flags::push_method_tiers;
 
 /// `PERRY_ARRAY_METHOD_TIERS=0` (`off`, `false`): `Expr::ArrayPop` is the
 /// builtin's own effects with no method call, as codegen then lowers it (the
 /// builtin runs whatever `pop` the receiver holds).
-fn array_method_tiers() -> bool {
-    !matches!(
-        std::env::var("PERRY_ARRAY_METHOD_TIERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+use perry_hir::fact_flags::array_method_tiers;
 
 fn kids(e: &Expr) -> Vec<&Expr> {
     let mut v = Vec::new();

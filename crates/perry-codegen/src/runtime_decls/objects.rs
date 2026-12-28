@@ -476,6 +476,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_process_stdout_on_discard", DOUBLE, &[I64, I64]);
     module.declare_function("js_global_unbuilt_get", DOUBLE, &[I32]);
     module.declare_function("perry_shape_dir_cell", PTR, &[]);
+    module.declare_function("perry_spreads_cell", PTR, &[]);
     // Object model step 5: the unknown-receiver probe (agent directory,
     // receiver payload minus the handle floor, key atom bits, atom hash).
     // A GC leaf; `TAG_HOLE` = declined.
@@ -633,6 +634,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     );
     module.declare_function(
         "js_typed_feedback_array_set_f64_extend",
+        I64,
+        &[I64, I64, I32, DOUBLE],
+    );
+    module.declare_function(
+        "js_typed_feedback_array_set_f64_extend_sloppy",
         I64,
         &[I64, I64, I32, DOUBLE],
     );

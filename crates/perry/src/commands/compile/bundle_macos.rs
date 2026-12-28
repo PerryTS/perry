@@ -1,12 +1,12 @@
 //! Local macOS UI application packaging (#10078).
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::bundle_apple::{read_app_display_name, xml_escape};
 use super::CompilationContext;
+use super::bundle_apple::{read_app_display_name, xml_escape};
 use crate::OutputFormat;
 
 fn app_icon_source(input: &Path) -> Option<PathBuf> {
@@ -201,9 +201,11 @@ mod tests {
             (true, "executable", "linux"),
             (true, "executable", "ios-simulator"),
         ] {
-            assert!(layout_for_compile(ui, kind, Some(target), output)
-                .unwrap()
-                .is_none());
+            assert!(
+                layout_for_compile(ui, kind, Some(target), output)
+                    .unwrap()
+                    .is_none()
+            );
         }
         assert!(
             layout_for_compile(true, "executable", Some("macos"), output)

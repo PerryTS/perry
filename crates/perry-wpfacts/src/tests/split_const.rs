@@ -114,17 +114,27 @@ fn split_non_ascii_is_any_string() {
 #[test]
 fn split_follows_constants_that_arrive_later() {
     // The receiver gains a constant: its pieces are added.
-    let b = format!("let s = 'a.b'; if (process.argv.length > 2) s = 'c.d'; for (const r of s.split('.')) {LOOP}");
+    let b = format!(
+        "let s = 'a.b'; if (process.argv.length > 2) s = 'c.d'; for (const r of s.split('.')) {LOOP}"
+    );
     assert!(split_q(&b, None));
-    let b = format!("let s = 'a.b'; if (process.argv.length > 2) s = 'c.a'; for (const r of s.split('.')) {LOOP}");
+    let b = format!(
+        "let s = 'a.b'; if (process.argv.length > 2) s = 'c.a'; for (const r of s.split('.')) {LOOP}"
+    );
     assert!(!split_q(&b, None));
     // The separator gains one: every (receiver, separator) pair.
-    let b = format!("let q = '.'; if (process.argv.length > 2) q = ','; for (const r of 'a.b,d'.split(q)) {LOOP}");
+    let b = format!(
+        "let q = '.'; if (process.argv.length > 2) q = ','; for (const r of 'a.b,d'.split(q)) {LOOP}"
+    );
     assert!(split_q(&b, None));
     // One call site, receivers from an Array.
-    let b = format!("function sp(s: string) {{ return s.split('.'); }} for (const s of ['a.b', 'c.d']) for (const r of sp(s)) {LOOP}");
+    let b = format!(
+        "function sp(s: string) {{ return s.split('.'); }} for (const s of ['a.b', 'c.d']) for (const r of sp(s)) {LOOP}"
+    );
     assert!(split_q(&b, None));
-    let b = format!("function sp(s: string) {{ return s.split('.'); }} for (const s of ['a.b', 'c.a']) for (const r of sp(s)) {LOOP}");
+    let b = format!(
+        "function sp(s: string) {{ return s.split('.'); }} for (const s of ['a.b', 'c.a']) for (const r of sp(s)) {LOOP}"
+    );
     assert!(!split_q(&b, None));
 }
 
@@ -132,10 +142,14 @@ fn split_follows_constants_that_arrive_later() {
 fn split_replaced_or_not_the_builtin() {
     // The runtime refuses to replace String.prototype.split (a TypeError):
     // behind the caught store the built-in still runs.
-    let b = format!("try {{ (String.prototype as any).split = function () {{ return ['zz']; }}; }} catch (e) {{}} for (const r of 'a.b'.split('.')) {LOOP}");
+    let b = format!(
+        "try {{ (String.prototype as any).split = function () {{ return ['zz']; }}; }} catch (e) {{}} for (const r of 'a.b'.split('.')) {LOOP}"
+    );
     assert!(!split_q(&b, None));
     // A receiver that may be an object with its own `split`: its result.
-    let b = format!("const s: any = process.argv.length > 2 ? 'a.b' : {{ split() {{ return ['d']; }} }}; for (const r of s.split('.')) {LOOP}");
+    let b = format!(
+        "const s: any = process.argv.length > 2 ? 'a.b' : {{ split() {{ return ['d']; }} }}; for (const r of s.split('.')) {LOOP}"
+    );
     assert!(split_q(&b, None));
 }
 

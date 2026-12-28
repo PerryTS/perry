@@ -19,22 +19,19 @@ impl Model {
             && self.nodes[recv as usize].pts.contains_tok(r)
     }
 
-    /// Bind `call` to callee token `t`. `this_tok` overrides the call's this.
     /// Run `f` as the native `native` dispatched at `call`: a value it hands
     /// to unknown code may run there, throwing into the call's region
     /// (`Model::cur_native_call`); a STOP report names the native.
-    /// `recv`: the receiver the native runs on, when one token (NATIVE-RUN:
-    /// a runtime object's run keeps its own widened nodes).
     pub(crate) fn native_frame<R>(
         &mut self,
         call: CallId,
         native: Option<Tok>,
-        recv: Option<Tok>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let prev = self.cur_native_call.replace(call);
+        let saved = self.cur_native_callee;
         if let Some(t) = native {
-            self.native_callees.push((call, t, recv));
+            self.cur_native_callee = Some((call, t));
         }
         let pushed = native.is_some_and(|t| {
             self.stop_top
@@ -48,9 +45,7 @@ impl Model {
                 s.natives.pop();
             }
         }
-        if native.is_some() {
-            self.native_callees.pop();
-        }
+        self.cur_native_callee = saved;
         self.cur_native_call = prev;
         r
     }
@@ -128,50 +123,6 @@ impl Model {
         if !self.named_own_member(call, t, this_tok) {
             crate::family_reach::callee(self, t);
         }
-        // A bare marker is another unit's value (DECISIONS 119): its call
-        // is its contract's escape, and the call itself is one of an
-        // unknown function (the reader cannot follow what it is given).
-        if self.bare_marker(t) {
-            // DECISIONS 140: a plain call of a parameter's own marker is a
-            // call the caller's unit runs on the function it passed, with
-            // the arguments as the contract describes them (checked as the
-            // result is, `contract_check`): nothing escapes here. The
-            // result is that unknown function's. An argument marker is a
-            // call of each parameter it stands for (DECISIONS 44); a member
-            // with values beside it (a published method's receiver and what
-            // it reaches, DECISIONS 107) is described by them and adds no
-            // callee of its own (DECISIONS 143): the values are called.
-            let cs = &self.calls[call as usize];
-            // A receiver node of this unit's (`o.k()` with the marker under
-            // `k`) travels to the caller's unit described as the call's
-            // `this` (`ParamCall::this`), as the arguments do; a receiver
-            // token given from outside the call (`this_tok`, `ThisArg::Tok`)
-            // is the escape below.
-            let plain = this_tok.is_none()
-                && matches!(cs.this, ThisArg::Undef | ThisArg::Node(_))
-                && cs.spread.is_empty();
-            if let Some(own) = plain.then(|| self.own_param_members(t)).flatten() {
-                if self.bind_done.insert((call, t, u32::MAX - 3)) {
-                    self.mark_use(t, crate::model::MARK_READ);
-                    let own = own.into_iter().map(|(f, i)| (f, i, None)).collect();
-                    self.marker_call(own, None, call);
-                }
-                return;
-            }
-            let spread = !cs.spread.is_empty();
-            self.mark_escape_why(t, &|m: &Self| {
-                if spread {
-                    "call: spread arguments".into()
-                } else if !plain {
-                    "call: with a receiver".into()
-                } else if m.reach_marker.contains(&t) {
-                    "call: of a reach".into()
-                } else {
-                    "call: of a marker that is no own parameter".into()
-                }
-            });
-            return self.call_tok(call, TOP, this_tok);
-        }
         // A builtin reads its arguments by position: with a spread, it
         // reads the positional view of the argument list (`with_native`
         // gives the same view to the models it runs).
@@ -190,9 +141,7 @@ impl Model {
                 return;
             }
         }
-        let native = self.native_frame(call, Some(t), this_tok, |m| {
-            m.native_call(call, t, this_tok)
-        });
+        let native = self.native_frame(call, Some(t), |m| m.native_call(call, t, this_tok));
         if native {
             return;
         }
@@ -211,8 +160,14 @@ impl Model {
                     let why = format!(
                         "receiver of a call of an unknown function value ({} callee in {}, call {call}{}, receiver {})",
                         self.callee_name(t),
-                        self.funcs.get(f as usize).map_or("(no function)", |f| f.name.as_str()),
-                        if self.protocol_calls.contains(&call) { ", protocol" } else { "" },
+                        self.funcs
+                            .get(f as usize)
+                            .map_or("(no function)", |f| f.name.as_str()),
+                        if self.protocol_calls.contains(&call) {
+                            ", protocol"
+                        } else {
+                            ""
+                        },
                         self.tok_name(x)
                     );
                     self.reason(&why)
@@ -273,17 +228,7 @@ impl Model {
             }
             TokKind::Builtin(ns) => self.with_b(|m| {
                 let prev = std::mem::replace(&mut m.cur_this, this_tok);
-                let pc = m.cur_native_call.replace(call);
-                if let Some(s) = m.stop_top.as_mut() {
-                    s.natives.push((call, t));
-                }
-                m.native_callees.push((call, t, this_tok));
-                builtins::call_builtin_ns(m, ns, call);
-                m.native_callees.pop();
-                if let Some(s) = m.stop_top.as_mut() {
-                    s.natives.pop();
-                }
-                m.cur_native_call = pc;
+                m.native_frame(call, Some(t), |m| builtins::call_builtin_ns(m, ns, call));
                 m.cur_this = prev;
             }),
             // The intrinsic Function prototype has [[Call]] and returns
@@ -298,13 +243,10 @@ impl Model {
             | TokKind::ModNs(_) => {
                 // Not callable (TypeError) — unless it is a builtin object
                 // that is a function (Proxy over a function etc., ⊤ anyway).
-                // A parameter marker stands for the caller's values: one may
-                // be a function.
-                self.mark_escape_why(t, &|_| "call: of a non-callable".into());
                 // Array.prototype.toString (23.1.3.36 step 3): `join` is
                 // called only if IsCallable; otherwise the result is the
                 // String of Object.prototype.toString (20.1.3.6), no throw.
-                if self.tostring_join_calls.contains(&call) && !self.is_marker(t) {
+                if self.tostring_join_calls.contains(&call) {
                     let ret = self.calls[call as usize].ret;
                     self.add_prim(ret, prim::STR);
                 }
@@ -317,106 +259,11 @@ impl Model {
     /// object literal, an array, a plain instance, a class prototype object,
     /// a builtin prototype, a module namespace): calling it, or a builtin
     /// step that requires it to be a constructor, only throws a TypeError.
-    /// A parameter marker stands for the caller's values (one may be a
-    /// function), so it is none.
     pub(crate) fn no_call_tok(&self, t: Tok) -> bool {
         match self.toks[t as usize] {
             TokKind::NativeProto(_, Some(BuiltinNs::Function)) => false,
-            TokKind::NativeProto(..) | TokKind::ModNs(_) => !self.is_marker(t),
+            TokKind::NativeProto(..) | TokKind::ModNs(_) => true,
             _ => builtins::never_callable(self, t),
-        }
-    }
-
-    /// The own parameters marker `t` stands for (DECISIONS 140): its
-    /// members, each a contract function's own parameter marker that has
-    /// not escaped; a member with values beside it adds none (DECISIONS
-    /// 143). `None`: some member is no such marker, or none is left.
-    pub(crate) fn own_param_members(&self, t: Tok) -> Option<Vec<(FnIdx, u32)>> {
-        self.marker_members(t)
-            .into_iter()
-            .map(|m| match self.param_marker.get(&m) {
-                _ if self.beside_values(m) && !self.unrun_param(m) => Some(None),
-                Some(&(f, i))
-                    if i != u32::MAX
-                        && self.marker_of.get(&(f, i)) == Some(&m)
-                        && !self.marker_is_top(m) =>
-                {
-                    Some(Some((f, i)))
-                }
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|v| v.into_iter().flatten().collect::<Vec<_>>())
-            .filter(|v| !v.is_empty())
-    }
-
-    /// DECISIONS 236: the members a method call on `t` is recorded for:
-    /// `own_param_members`, and a receiver marker's keyed reach (`this.f`,
-    /// a path marker under a named key of an unescaped receiver marker) as
-    /// (function, `u32::MAX`, `Some(f)`): each unit holding a receiver runs
-    /// the call on what its object holds under `f` (its own chain, its own
-    /// stores, ⊤ where its object escaped or `f` was written through ⊤).
-    /// `None`: some member is neither, or none is left.
-    pub(crate) fn mcall_members(&self, t: Tok) -> Option<Vec<(FnIdx, u32, Option<Atom>)>> {
-        self.marker_members(t)
-            .into_iter()
-            .map(|m| match self.param_marker.get(&m) {
-                _ if self.beside_values(m) && !self.unrun_param(m) => Some(None),
-                Some(&(f, i))
-                    if i != u32::MAX
-                        && self.marker_of.get(&(f, i)) == Some(&m)
-                        && !self.marker_is_top(m) =>
-                {
-                    Some(Some((f, i, None)))
-                }
-                Some(&(f, u32::MAX)) => match self.path_parent.get(&m) {
-                    Some(&(rm, Some(k)))
-                        if self.marker_of.get(&(f, u32::MAX)) == Some(&rm)
-                            && !self.marker_is_top(rm)
-                            && !self.marker_is_top(m) =>
-                    {
-                        Some(Some((f, u32::MAX, Some(k))))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-            .map(|v| v.into_iter().flatten().collect::<Vec<_>>())
-            .filter(|v| !v.is_empty())
-    }
-
-    /// Records a call through the parameters `own` (`key`: a method of
-    /// theirs; a path: of the receiver's field, DECISIONS 236) for the
-    /// caller's unit to run (DECISIONS 140/144); its result is that
-    /// unknown code's. DECISIONS 165: a parameter of a published method no
-    /// unit runs (`unrun_param`) stands for no value of another unit, so
-    /// a call through it runs nowhere and has no result; the call stays
-    /// recorded for a unit that will run the method, whose run solves this
-    /// unit again with the parameter described or bare.
-    fn marker_call(
-        &mut self,
-        own: Vec<(FnIdx, u32, Option<Atom>)>,
-        key: Option<Atom>,
-        call: CallId,
-    ) {
-        let mut runs = false;
-        for (f, i, path) in own {
-            runs |= path.is_some()
-                || i == u32::MAX
-                || !self
-                    .marker_of
-                    .get(&(f, i))
-                    .is_some_and(|&m| self.unrun_param(m));
-            if !self.marker_calls.contains(&(f, i, path, key, call)) {
-                self.marker_calls.push((f, i, path, key, call));
-            }
-        }
-        if runs {
-            let ret = self.calls[call as usize].ret;
-            crate::family_reach::top_origin(self, None, std::panic::Location::caller());
-            self.add_tok(ret, TOP);
-            self.add_prim(ret, prim::ALL);
         }
     }
 
@@ -582,15 +429,7 @@ impl Model {
             }
         }
         if self.diagnostic.is_some() {
-            let kind = if self.ctor_calls.contains(&call) {
-                "new"
-            } else {
-                "call"
-            };
-            self.diagnostic_reach(f, kind, call);
-        }
-        if !self.ctor_calls.contains(&call) {
-            self.called.insert(f);
+            self.diagnostic_reach(f, "call", call);
         }
         if !self.sum.ready {
             // Summaries do not exist yet: bind once they do.
@@ -739,10 +578,7 @@ impl Model {
         if self.ret_param_into(call, f as FnIdx) {
             return;
         }
-        let params = self.funcs[f].params.clone();
-        if !self.rel_into(call, FN_RUN | f as u32, &params) {
-            self.edge(fret, cret);
-        }
+        self.edge(fret, cret);
     }
 
     /// RULE RP (`gen/ret_param.rs`): `f` returns its unreassigned plain
@@ -762,7 +598,6 @@ impl Model {
         };
         let c = call as usize;
         if self.funcs[f as usize].foreign_params
-            || self.ctor_calls.contains(&call)
             || (!self.calls[c].spread.is_empty() && !self.calls[c].has_shifted_args())
             || i >= self.funcs[f as usize].params.len()
             || self.capture_param(f, i).is_some()
@@ -1257,10 +1092,9 @@ impl Model {
             ctor_phase_of: None,
             birth: true,
             ctor_fn: None,
-            rooted: false,
-            deep: false,
             key_value: None,
             in_loop: None,
+            run_own: RunOwn::No,
             define_attrs: None,
             proto_named: false,
             assign: false,
@@ -1292,7 +1126,7 @@ impl Model {
         // constructed too. Perry lowers a literal builtin name to the
         // intrinsic (below), node constructs the stored value: the union
         // is true of both.
-        if builtins::global_any_names(self, &name) {
+        if builtins::global_any_names(&name) {
             builtins::global_any_new(self, &name, call);
         }
         if builtins::program_global_fn(self, &name) {
@@ -1317,24 +1151,6 @@ impl Model {
     /// The token `new` at `call` gives template `tm`: one per birth site. A
     /// template-wide mark already on the template's own token holds for it.
     pub(crate) fn site_tok(&mut self, tm: TmplId, call: CallId) -> Tok {
-        // Another unit's class: one token for all its instances here (its
-        // facts are its defining unit's). The instance other units construct
-        // of a published class is its own token (DECISIONS 125): what the
-        // constructor does to it happens to the instance its methods run on.
-        let call = if self.foreign.contains_key(&tm) || self.contract_new.contains(&call) {
-            NO_CTX
-        } else {
-            call
-        };
-        // Finite fallback: a birth context is a program call or `BORN`
-        // (`fallback_origin`), whichever call (a forwarded Proxy construct,
-        // a made call) the birth happened under.
-        let call = match call {
-            _ if self.finite_fallback && (call as usize) < self.calls.len() => {
-                self.fallback_origin(call)
-            }
-            _ => call,
-        };
         let k = TokKind::Obj(tm, call);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
@@ -1359,17 +1175,6 @@ impl Model {
         }
     }
 
-    pub(super) fn chain_has_foreign_returning_ctor(&self, tm: TmplId) -> bool {
-        let mut cur = Some(tm);
-        while let Some(c) = cur {
-            if self.foreign_ctor_returns.contains(&c) {
-                return true;
-            }
-            cur = self.tmpls[c as usize].parent;
-        }
-        false
-    }
-
     pub fn construct(&mut self, call: CallId, t: Tok) {
         if self.is_native_value(t) {
             return self.foreign_call(call, t, None);
@@ -1384,11 +1189,6 @@ impl Model {
         }
         // R-DV-READONLY (a): a watched `new DataView` runs another callee.
         crate::dv_watch::construct(self, call, t);
-        // `new` of a bare marker: of an unknown constructor (DECISIONS 119).
-        if self.bare_marker(t) {
-            self.mark_escape_why(t, &|_| "new: of a marker".into());
-            return self.construct(call, TOP);
-        }
         let c = self.calls[call as usize].clone();
         // `new` of a `node:vm` function (`new vm.Script(src)`, its value
         // through the module object): it compiles source text its methods
@@ -1412,49 +1212,11 @@ impl Model {
                 let inst = self.site_tok(tm, ctx);
                 self.class_this_result(call, tm, inst, c.ret);
                 self.run_ctor_chain(call, tm, inst);
-                // Another unit's constructor up the chain returns an object:
-                // `new` yields that value, which this unit cannot name.
-                if self.chain_has_foreign_returning_ctor(tm) {
-                    self.add_top(c.ret, |_| {
-                        "`new` of a class whose constructor (another unit's) returns an object"
-                            .into()
-                    });
-                }
             }
-            // DECISIONS 210: another unit's contract function: its instances
-            // are its owner's `new <f>` layout, which the owner constructs
-            // with what this unit passes (published, `constructed`). The
-            // contract's argument effects happen here; no receiver of this
-            // unit runs the body (a receiver of this unit escaped the
-            // function through the `.constructor` rule and broke it). Until
-            // the owner publishes the layout the result is unknown.
             // Rule R-GEN-NOT-CALLABLE: a generator object has no
             // [[Construct]] (7.3.15 Construct needs IsConstructor): `new`
             // of it throws a TypeError, no instance is made.
             TokKind::Func(..) if self.generator_object(t) => {}
-            TokKind::Func(f, _) if self.foreign_ctor.contains_key(&f) => {
-                self.constructed.insert(f);
-                self.ctor_calls.insert(call);
-                match self.foreign_ctor[&f] {
-                    Some((n, tm)) => {
-                        self.edge(n, c.ret);
-                        // Its owner's function may return an object: `new`
-                        // yields that value, which this unit cannot name.
-                        if self.foreign_ctor_returns.contains(&tm) {
-                            self.add_top(c.ret, |_| {
-                                "`new` of another unit's constructor function that returns an object"
-                                    .into()
-                            });
-                        }
-                    }
-                    None => self.add_top(c.ret, |_| {
-                        "instance of another unit's constructor function (layout not published)"
-                            .into()
-                    }),
-                }
-                self.call_tok(call, t, None);
-                self.ctor_ret_objects(call, t, c.ret);
-            }
             TokKind::Func(f, _) => {
                 let tm = self.fn_inst_template(f);
                 let ctx = self.birth_ctx(call);
@@ -1480,7 +1242,7 @@ impl Model {
             TokKind::BuiltinFn(Native::Member {
                 identity,
                 holder: None,
-            }) if !self.unit_mode && builtins::declared_initializer(identity).is_some() => {
+            }) if builtins::declared_initializer(identity).is_some() => {
                 let body = builtins::declared_initializer(identity).expect("guarded");
                 let inst = builtins::native_new_instance(self, call);
                 let held = self.node_l("native-constructor-receiver");
@@ -1501,7 +1263,7 @@ impl Model {
             // factory its by-name form calls (class_registry/construct/
             // builtin.rs, builtin_alias_construct.rs).
             TokKind::BuiltinFn(Native::Member { identity, .. })
-                if !self.unit_mode && builtins::declared_super_construct(identity).is_some() =>
+                if builtins::declared_super_construct(identity).is_some() =>
             {
                 let e = builtins::declared_super_construct(identity).expect("guarded");
                 self.diagnostic_callee(call, t);
@@ -1517,8 +1279,7 @@ impl Model {
             TokKind::BuiltinFn(Native::Member {
                 identity,
                 holder: None,
-            }) if !self.unit_mode
-                && builtins::native_constructible(self, t)
+            }) if builtins::native_constructible(self, t)
                 && builtins::declared_static(identity).is_some() =>
             {
                 let e = builtins::declared_static(identity).expect("guarded");
@@ -1565,7 +1326,7 @@ impl Model {
                     holder: None,
                 }) = self.toks[t as usize]
                 {
-                    if !self.unit_mode && builtins::realm_global_constructor(identity) {
+                    if builtins::realm_global_constructor(identity) {
                         self.diagnostic_callee(call, t);
                         self.with_native(call, |m, call| {
                             builtins::construct_realm(m, identity, call, false)
@@ -1687,6 +1448,44 @@ impl Model {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// `Cons::NewViewSpecies`: `subarray` of the view `view` constructs `t`
+    /// (ECMA-262 23.2.3.30 step 19). An intrinsic typed-array constructor
+    /// runs no program code on its arguments: `call` constructs it. Every
+    /// other value receives the view's [[ViewedArrayBuffer]] first, as a
+    /// `.buffer` read hands it out (B1), and is constructed by a call of its
+    /// own with the clause's list.
+    pub(crate) fn view_species(&mut self, call: CallId, view: Tok, t: Tok) {
+        if self.view_species_sabotage
+            || matches!(
+                self.toks[t as usize],
+                TokKind::Builtin(BuiltinNs::TypedArrayKind(_))
+            )
+        {
+            self.construct(call, t);
+            return;
+        }
+        let r = self.reason("B1 viewed buffer handed to a species constructor");
+        self.mark_hard(view, crate::model::Hard::B1Exposed, r);
+        let c = self.calls[call as usize].clone();
+        let mut args = c.args.clone();
+        args[0] = crate::builtins::viewed_buffer(self, view);
+        let target = self.node_l("view-species");
+        self.add_tok(target, t);
+        let made = self.solver_call_keyed(
+            call,
+            (crate::summary::MK_VIEW_SPECIES, view, 0),
+            Some(target),
+            CallSite {
+                args,
+                region: self.calls[call as usize].region,
+                ..c
+            },
+        );
+        if let Some(made) = made {
+            self.cons(target, Cons::New { call: made });
         }
     }
 
@@ -2229,103 +2028,15 @@ impl Model {
             self.note_chain_miss(t, key);
         }
         // A method of a published receiver's class (DECISIONS 59).
-        let virt = match key {
-            Key::Named(a) if t != TOP => self.virt_load(t, a),
-            _ => None,
-        };
-        // A builtin protocol call (ToPrimitive, iteration ...) is a touch.
-        // A call of a receiver marker's class method is a read: the callee
-        // runs on the marker, so what it does to it is its own use.
-        let bits = if self.protocol_calls.contains(&call) {
-            crate::model::MARK_TOUCH
-        } else if virt.is_some() {
-            crate::model::MARK_READ
-        } else {
-            crate::model::MARK_ESCAPE
-        };
-        // DECISIONS 144: a method call on a parameter's own marker
-        // (`p.forEach(cb)`, `key.compareTo(k)`) is a call the caller's unit
-        // runs on the value it passed, as a plain call through it is
-        // (DECISIONS 140): its receiver use is a read of the key, the
-        // arguments go to the caller's unit described as the result is.
-        if let (Key::Named(a), None, false) = (key, virt, self.protocol_calls.contains(&call)) {
-            let plain = self.calls[call as usize].spread.is_empty();
-            if let Some(own) = plain.then(|| self.mcall_members(t)).flatten() {
-                if self.bind_done.insert((call, t, u32::MAX - 4)) {
-                    self.mark_use(t, crate::model::MARK_READ);
-                    let r = self.keyed_reach_of(t, a);
-                    self.mark_use(r, crate::model::MARK_READ);
-                    self.marker_call(own, Some(a), call);
-                }
-                return;
-            }
-        }
-        // A marker with its callers' values beside it (decision 13,
-        // DECISIONS 107, 148): the call is made on those values (below),
-        // whose contracts carry what it does to them to their units
-        // (DECISIONS 143). Its own use is a read of the method under the key,
-        // as for a parameter's own marker (DECISIONS 144), not an escape:
-        // nothing of the receiver reaches code the solve does not see. A
-        // reach marker is its own reach under every key (`marker_load`).
-        if bits == crate::model::MARK_ESCAPE
-            && t != TOP
-            && self.is_marker(t)
-            && self.beside_values(t)
-        {
-            self.mark_use(t, crate::model::MARK_READ);
-            let r = match key {
-                Key::Named(a) => self.marker_load(t, Some(a)),
-                Key::Any(_) => self.reach_of(t),
-            };
-            self.mark_use(r, crate::model::MARK_READ);
-            return;
-        }
-        self.mark_use(t, bits);
         if t == TOP {
             self.call_tok(call, TOP, Some(TOP));
-            return;
-        }
-        // A marker is use tracking, not a value (DECISIONS 111): the values
-        // it stands for sit beside it and are called there. It has no chain
-        // and no accessors; its method is what it reaches under the key,
-        // and calling that is an escape of it (`call_tok`). One with its
-        // callers' values beside it (a described parameter: DECISIONS 13,
-        // 107, 148) adds no callee of its own (DECISIONS 143): the call is
-        // made on those values, whose contract carries it to their unit.
-        if self.is_marker(t) {
-            if self.beside_values(t) {
-                return;
-            }
-            let m = match key {
-                Key::Named(a) => self.marker_load(t, Some(a)),
-                Key::Any(_) => self.reach_of(t),
-            };
-            self.mark_escape_why(m, &|mm: &Self| match key {
-                Key::Named(a)
-                    if matches!(mm.atoms[a as usize].as_str(), "call" | "apply" | "bind") =>
-                {
-                    format!("method: .{}", mm.atoms[a as usize])
-                }
-                Key::Named(_) if mm.reach_marker.contains(&t) => "method: of a reach".into(),
-                Key::Named(_) => "method: of a marker that is no own parameter".into(),
-                Key::Any(_) => "method: computed key".into(),
-            });
-            // That method is an unknown function, as a plain call through a
-            // marker is (`call_tok`): the arguments escape, the result is
-            // unknown (DECISIONS 202).
-            if self.bind_done.insert((call, TOP, u32::MAX - 2)) {
-                self.unknown_callee_args(call, TOP, false);
-            }
             return;
         }
         // Native own statics, fields and inherited methods are the same
         // ordinary read whether the source immediately calls the value or
         // saves it first. This also covers constructors without a specialized
         // namespace model.
-        if !self.unit_mode
-            && matches!(self.toks[t as usize], TokKind::BuiltinFn(_))
-            && matches!(key, Key::Named(_))
-        {
+        if matches!(self.toks[t as usize], TokKind::BuiltinFn(_)) && matches!(key, Key::Named(_)) {
             let callee = self.member_value(t, key);
             self.bind_via(callee, call, t);
             return;
@@ -2334,15 +2045,13 @@ impl Model {
         // called with its receiver. Its aliases use the very same model.
         // (A host object's key no rule describes: `builtins::ns_method`'s
         // last arm, `call_read_member`.)
-        if !self.unit_mode {
-            if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
-                if builtins::namespace_native(self, t, *ns, &self.atoms[a as usize]).is_some()
-                    || builtins::namespace_receiver_getter(self, t, &self.atoms[a as usize])
-                {
-                    let callee = self.member_value(t, key);
-                    self.bind_via(callee, call, t);
-                    return;
-                }
+        if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
+            if builtins::namespace_native(self, t, *ns, &self.atoms[a as usize]).is_some()
+                || builtins::namespace_receiver_getter(self, t, &self.atoms[a as usize])
+            {
+                let callee = self.member_value(t, key);
+                self.bind_via(callee, call, t);
+                return;
             }
         }
         if self.ns_prim_call_wrong {
@@ -2386,28 +2095,12 @@ impl Model {
             }
         }
         // Own function-valued fields, then the prototype chain.
-        let own = match (key, virt) {
-            (Key::Named(_), Some(v)) => v,
-            (Key::Named(a), None) => self.field_r(t, a),
-            (Key::Any(_), _) => self.key_fields(t, key),
+        let own = match key {
+            Key::Named(a) => self.field_r(t, a),
+            Key::Any(_) => self.key_fields(t, key),
         };
         self.bind_via(own, call, t);
         self.builtin_field_use(t, key, ChainAct::Call(call));
-        // A key only another unit's subclass defines runs that subclass's
-        // method (DECISIONS 97).
-        if let (Key::Named(a), Some(_)) = (key, virt) {
-            for n in self.virt_call(t, a) {
-                self.bind_via(n, call, t);
-            }
-        }
-        // A parameter marker has no prototype here (DECISIONS 119,
-        // `load_from`); a receiver marker has its classes'.
-        if self.is_marker(t) && !self.virt_protos.contains_key(&t) {
-            return;
-        }
-        // A receiver token / marker is no builtin object: its methods are
-        // its classes' (`virt_protos`).
-        let own_members = !self.virt_protos.contains_key(&t);
         // DECISIONS 234: the callee lookup is a [[Get]]. A key every object
         // `t` denotes holds as an own data property stops it at the object,
         // as for a read: the call binds the program prototypes' methods (a
@@ -2417,10 +2110,6 @@ impl Model {
         // callee; the lookup ends at the object (`surely_own_data`).
         if let Key::Named(a) = key {
             if self.surely_own_data(t, a) {
-                if virt.is_some() {
-                    let f = self.field_r(t, a);
-                    self.bind_via(f, call, t);
-                }
                 self.note_own_stopped(t, t, a, ChainAct::Call(call));
                 return;
             }
@@ -2429,9 +2118,9 @@ impl Model {
             Some(a) => {
                 let cv = self.cv_of(t, key, false);
                 self.bind_via(cv, call, t);
-                self.note_shadowed(t, a, ChainAct::Call(call), own_members);
+                self.note_shadowed(t, a, ChainAct::Call(call));
             }
-            None => self.builtin_members(t, key, ChainAct::Call(call), own_members),
+            None => self.builtin_members(t, key, ChainAct::Call(call)),
         }
         // Getters returning functions (per receiver, accessor keys only).
         self.accessor_walk(t, t, key, ChainAct::Call(call));

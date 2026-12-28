@@ -5,7 +5,7 @@
 
 use super::file_metadata::file_metadata;
 use crate::filesystem::primitives::{
-    manually, open_beneath, FollowSymlinks, Metadata, OpenOptions,
+    FollowSymlinks, Metadata, OpenOptions, manually, open_beneath,
 };
 use rustix::fs::OFlags;
 use std::path::Path;
@@ -18,7 +18,7 @@ pub(crate) fn stat_impl(
     path: &Path,
     follow: FollowSymlinks,
 ) -> io::Result<Metadata> {
-    use crate::filesystem::primitives::{stat_unchecked, OpenOptionsExt};
+    use crate::filesystem::primitives::{OpenOptionsExt, stat_unchecked};
     use std::path::Component;
 
     // Optimization: if path has exactly one component and it's not ".." or

@@ -1,7 +1,7 @@
 //! A class expression's evaluation (rule C: one class object per evaluation).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -202,9 +202,7 @@ impl<'a> Gen<'a> {
                     let v = self.expr(fx, p);
                     let publish = |g: &mut Self| {
                         let tm = g.resolve_class_name(mi, template);
-                        if !g.parent_to_cell(mi, template, tm, v) {
-                            g.feed_parent(v, tm, "E11 class expression with an evaluated parent");
-                        }
+                        g.feed_parent(v, tm, "E11 class expression with an evaluated parent");
                     };
                     #[cfg(test)]
                     self.packet_class_effect(

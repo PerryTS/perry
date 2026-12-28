@@ -127,16 +127,25 @@ fn start_get() -> tlc::Http1Connection {
 /// and reqwest both put on the wire.
 #[test]
 fn body_framing_matches_the_shape_both_engines_send() {
-    let empty_get = exchange::body_length_for_test("GET", 0);
+    let empty_get = exchange::body_length_for_test("GET", 0, false);
     assert!(matches!(empty_get, http1::BodyLength::Empty));
-    let empty_post = exchange::body_length_for_test("POST", 0);
+    let empty_post = exchange::body_length_for_test("POST", 0, false);
     assert!(matches!(empty_post, http1::BodyLength::Known(0)));
-    let sized = exchange::body_length_for_test("POST", 7);
+    let sized = exchange::body_length_for_test("POST", 7, false);
     assert!(matches!(sized, http1::BodyLength::Known(7)));
     // A bodyless DELETE sends no content-length, the same as a GET.
     assert!(matches!(
-        exchange::body_length_for_test("DELETE", 0),
+        exchange::body_length_for_test("DELETE", 0, false),
         http1::BodyLength::Empty
+    ));
+    // A declared 0 is no length for a method without a payload.
+    assert!(matches!(
+        exchange::body_length_for_test("DELETE", 7, true),
+        http1::BodyLength::Chunked
+    ));
+    assert!(matches!(
+        exchange::body_length_for_test("POST", 7, true),
+        http1::BodyLength::Known(7)
     ));
 
     // And the encoder really writes what that implies.
@@ -190,23 +199,31 @@ fn redirects_rewrite_and_strip_the_way_fetch_requires() {
 
     // `manual` exposes the 3xx as-is, and a non-redirect status is never one.
     let mut request = tlc::Request::new("http://a.test/one", "GET").expect("url");
-    assert!(!request
-        .redirect(302, Some("/two"), RedirectMode::Manual, 20)
-        .expect("manual"));
-    assert!(!request
-        .redirect(200, None, RedirectMode::Follow, 20)
-        .expect("not a redirect"));
+    assert!(
+        !request
+            .redirect(302, Some("/two"), RedirectMode::Manual, 20)
+            .expect("manual")
+    );
+    assert!(
+        !request
+            .redirect(200, None, RedirectMode::Follow, 20)
+            .expect("not a redirect")
+    );
 
     // The hop limit is enforced rather than looping.
     let mut request = tlc::Request::new("http://a.test/one", "GET").expect("url");
     for _ in 0..3 {
-        assert!(request
-            .redirect(302, Some("/next"), RedirectMode::Follow, 3)
-            .expect("under the limit"));
+        assert!(
+            request
+                .redirect(302, Some("/next"), RedirectMode::Follow, 3)
+                .expect("under the limit")
+        );
     }
-    assert!(request
-        .redirect(302, Some("/next"), RedirectMode::Follow, 3)
-        .is_err());
+    assert!(
+        request
+            .redirect(302, Some("/next"), RedirectMode::Follow, 3)
+            .is_err()
+    );
 }
 
 /// The pool reuses an idle connection for the same origin, refuses to overbook,
@@ -1121,7 +1138,7 @@ fn abort_keys_follow_a_signal_moved_by_a_copying_minor() {
 /// move the signal, and the engine must be given the address it has afterwards.
 #[test]
 fn a_fetch_submits_its_signals_address_after_the_stream_allocation() {
-    use crate::streams::pipe_gc::{arm, armed, Point};
+    use crate::streams::pipe_gc::{Point, arm, armed};
     let _owner = super::become_the_owner_for_test();
     crate::test_runtime::initialize();
     struct RestoreGc(i32);

@@ -32,7 +32,7 @@ use super::extern_func::{
 };
 use crate::expr::FnCtx;
 use crate::nanbox::double_literal;
-use crate::types::{LlvmType, DOUBLE, F32, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64, LlvmType, PTR};
 
 /// Append a sentinel for every manifest param past `passed_args`. No-op when
 /// the caller passed at least as many args as the manifest declares.

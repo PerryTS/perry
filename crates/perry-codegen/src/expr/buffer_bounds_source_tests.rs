@@ -2,7 +2,7 @@
 //! native typed-array access selects the lowering, and the lowered index is
 //! still checked against the length before it becomes an address.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn function_ir(source: &str, name: &str) -> String {
     let source = source.to_string();

@@ -47,11 +47,11 @@
 //! numeric one does not — is covered by
 //! `perry_codegen::native_root_coverage::mechanics` (#7653).
 
+use perry_codegen::testing::NativeRootsPin;
 use perry_codegen::testing::root_slots::{
     frame_slot_count, temp_root_slot_binds, value_slot_barriers, value_slot_binds,
 };
-use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 

@@ -17,7 +17,7 @@ use crate::ir::Expr;
 use crate::lower_types::extract_ts_type_with_ctx;
 
 use super::expr_new_builtins::{is_reified_global_builtin_constructor, module_constructor_name};
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// `new Error(a, b, c...)` / `new AggregateError(e, m, o, x...)` / spread
 /// arguments: JS evaluates EVERY operand left to right before the constructor
@@ -980,7 +980,15 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     if let Some(expr) =
                         lower_url_encoding_constructor(ctx, &resolved, new_expr.args.as_deref())?
                     {
-                        return Ok(expr);
+                        return Ok(match callee_local_at_entry {
+                            Some(id) => ctx.guard_builtin_alias(
+                                id,
+                                source_class_name,
+                                expr,
+                                new_byte_offset,
+                            ),
+                            None => expr,
+                        });
                     }
                 }
             }
@@ -1109,7 +1117,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             }
 
             // Inline and bound constructors both need their providers.
-            if is_fetch_constructor_name(&class_name)
+            if (is_fetch_constructor_name(&class_name) && !shadowed_by_user_binding)
                 || matches!(
                     class_name.as_str(),
                     "ReadableStream"
@@ -1846,13 +1854,22 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                 new_byte_offset,
                             ));
                         }
-                        return Ok(Expr::New {
+                        let construct = Expr::New {
                             byte_end: 0,
                             class_name: resolved,
                             args,
                             type_args,
                             byte_offset: new_byte_offset,
                             cap_args_appended: 0,
+                        };
+                        return Ok(match callee_local_at_entry {
+                            Some(id) => ctx.guard_builtin_alias(
+                                id,
+                                source_class_name,
+                                construct,
+                                new_byte_offset,
+                            ),
+                            None => construct,
                         });
                     }
                 }
@@ -1885,6 +1902,10 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     Some(key) => {
                         class_name = key.to_string();
                         class_binding = Some(local_id);
+                    }
+                    // The own name of a class expression, in the body of the
+                    // class that `const B = class Named {}` registers as `B`.
+                    None if is_current_class_self && ctx.module_lexical_ids.contains(&local_id) => {
                     }
                     None => {
                         return Ok(Expr::NewDynamic {
@@ -2146,6 +2167,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     .iter()
                     .any(|cid| !ctx.locals.id_set().contains(cid))
             {
+                ctx.uses_fetch |= is_fetch_constructor_name(source_class_name);
                 return Ok(Expr::NewDynamic {
                     cjs_class_ref: None,
                     byte_end: 0,

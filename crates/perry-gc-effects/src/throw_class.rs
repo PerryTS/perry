@@ -3,7 +3,7 @@ use crate::{
     graph::Graph,
     table::{PassSource, ThrowClass},
 };
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::{BTreeSet, VecDeque};
 
 #[derive(Clone, Debug)]

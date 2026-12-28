@@ -30,8 +30,8 @@ use absence::{
 pub(crate) use callee::namespace_callee;
 pub(crate) use callee::ns_binding;
 use callee::{body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export};
-use closed_methods::closed_methods;
 pub use closed_methods::ClassTarget;
+use closed_methods::closed_methods;
 pub(crate) use element::element_facts;
 pub(crate) use element::receiver_set;
 pub use element::{ElementFacts, ElementKey, ElementOp, ReceiverValue};
@@ -43,19 +43,19 @@ use native_member::host_member;
 pub(crate) use native_member::native_member;
 use pure_read::pure_read;
 use site::{
-    accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms, own_length,
-    site_facts, typeerror_arms, AccOne,
+    AccOne, accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms,
+    own_length, site_facts, typeerror_arms,
 };
-pub(crate) use site::{exact_array, why_indexed};
 pub use site::{Access, DispatchObligation, SiteFacts, Verdict};
+pub(crate) use site::{exact_array, why_indexed};
 use store::judge_store;
 pub(crate) use template::late_candidates;
-use template::{accessor_exit, only_proto_first_writers, private_own_slot, template_facts};
 pub use template::{FieldFacts, KindFact, TemplateFacts};
+use template::{accessor_exit, only_proto_first_writers, private_own_slot, template_facts};
 
+use crate::r#gen::Gen;
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
-use crate::r#gen::Gen;
 
 pub(crate) fn derive(
     g: &mut Gen,
@@ -82,23 +82,12 @@ pub(crate) fn derive(
         if m.stopped() {
             break;
         }
-        // Another unit's class: the facts its defining unit published; what
-        // this unit does beyond the contract is its census report (§11.3).
-        if let Some(f) = m.foreign.get(&tm) {
-            out.push(crate::TemplateFacts {
-                id: tm,
-                ..f.clone()
-            });
-            continue;
-        }
         let tf = template_facts(m, tm, &global, &objproto_hard);
         out.push(tf);
     }
     laps.lap("templates");
     let sites = site_facts(g, &out);
     laps.lap("sites");
-    let foreign = &g.m.foreign;
-    out.retain(|t| !foreign.contains_key(&t.id));
     (out, sites)
 }
 

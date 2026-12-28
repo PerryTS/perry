@@ -103,8 +103,7 @@ pub const GNU_TEXT_INSERT: &str = if cfg!(target_arch = "x86_64") {
     "} INSERT AFTER .plt;\n"
 };
 
-pub const JS_TEXT_LINK_RULE: &str =
-    "SECTIONS {\n .perry_tail : ALIGN(16) {\n  *(.perry_tail .perry_tail.*)\n  *(.perry_tail_head.*)\n }\n perry_js_text : ALIGN(16) {\n  *(perry_js_text.start.*)\n  *(perry_js_text perry_js_text.fn.*)\n }\n} INSERT AFTER .text;\n";
+pub const JS_TEXT_LINK_RULE: &str = "SECTIONS {\n .perry_tail : ALIGN(16) {\n  *(.perry_tail .perry_tail.*)\n  *(.perry_tail_head.*)\n }\n perry_js_text : ALIGN(16) {\n  *(perry_js_text.start.*)\n  *(perry_js_text perry_js_text.fn.*)\n }\n} INSERT AFTER .text;\n";
 
 /// The output section of the runtime's tail text on Linux, and the prefix of
 /// its input sections: one per function (`.perry_tail.<name>`, the head's

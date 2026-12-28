@@ -2,8 +2,8 @@
 //! exports by itself, at the other end of the same handshake.
 
 use super::*;
-use crate::session::tests::{client_config, localhost, server_config, server_config_with};
 use crate::TlsSession;
+use crate::session::tests::{client_config, localhost, server_config, server_config_with};
 use rustls::{ClientConnection, ProtocolVersion, ServerConnection};
 
 const LABEL: &[u8] = b"EXPORTER-perry";

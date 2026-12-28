@@ -9,7 +9,7 @@
 //! function into the chain under an unknown key, and a prototype the
 //! program gave the holder (it is read, so its method's effect is seen).
 
-use super::box_computed_read::{mints, run, SETUP_ARGV};
+use super::box_computed_read::{SETUP_ARGV, mints, run};
 
 /// Holder, the generic mint reason its computed read had on main.
 const HOLDERS: &[(&str, &str)] = &[
@@ -31,7 +31,9 @@ const HOLDERS: &[(&str, &str)] = &[
 ];
 
 fn body(holder: &str) -> String {
-    format!("{holder}\nconst f = o[k];\nconst h: any = {{ box }};\nh.m = f;\nh.m(\"_\");\nconsole.log(box.witness);")
+    format!(
+        "{holder}\nconst f = o[k];\nconst h: any = {{ box }};\nh.m = f;\nh.m(\"_\");\nconsole.log(box.witness);"
+    )
 }
 
 #[test]

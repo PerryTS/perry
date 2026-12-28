@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use turnloop::Token;
 
-use super::{try_with_reactor, with_current, with_reactor, Event};
+use super::{Event, try_with_reactor, with_current, with_reactor};
 
 /// Wait until `duration` has elapsed.
 pub fn sleep(duration: Duration) -> Sleep {

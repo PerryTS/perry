@@ -119,11 +119,7 @@ fn compare(op: CompareOp, l: &Const, r: &Const) -> Option<bool> {
             } else {
                 return None;
             };
-            if op == CompareOp::LooseEq {
-                eq
-            } else {
-                !eq
-            }
+            if op == CompareOp::LooseEq { eq } else { !eq }
         }
         CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge => {
             let (Const::Num(a), Const::Num(b)) = (l, r) else {

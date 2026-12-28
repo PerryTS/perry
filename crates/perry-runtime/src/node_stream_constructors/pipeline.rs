@@ -3,7 +3,7 @@
 //! file-size gate, #1987).
 use super::builders::{read_from, set_from_destroy};
 use super::*;
-use crate::closure::{js_closure_get_capture_f64, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_f64};
 
 /// The Duplex of `Duplex.from`. A side it has no body for was never open, as
 /// with the constructor option: the other side's end closes the stream. Its

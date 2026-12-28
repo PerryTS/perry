@@ -74,12 +74,14 @@ fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliase
     assert!(!JSValue::from_bits(moved.to_bits()).is_undefined());
     assert_ne!(moved.to_bits(), before, "the payload must actually move");
     for resource in [&old, &borrowed] {
-        assert!(crate::exception::catch_js_throw(|| read(
-            owner.get_nanbox_f64(),
-            ty.get_nanbox_f64(),
-            resource.get_nanbox_f64()
-        ))
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| read(
+                owner.get_nanbox_f64(),
+                ty.get_nanbox_f64(),
+                resource.get_nanbox_f64()
+            ))
+            .is_err()
+        );
     }
     payload::event(
         owner.get_nanbox_f64(),
@@ -103,12 +105,14 @@ fn host_payload_survives_moving_gc_and_returned_ownership_invalidates_old_aliase
     );
     // Returning the same resource must not revive either old wrapper.
     for resource in [&old, &borrowed] {
-        assert!(crate::exception::catch_js_throw(|| read(
-            owner.get_nanbox_f64(),
-            ty.get_nanbox_f64(),
-            resource.get_nanbox_f64()
-        ))
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| read(
+                owner.get_nanbox_f64(),
+                ty.get_nanbox_f64(),
+                resource.get_nanbox_f64()
+            ))
+            .is_err()
+        );
     }
     payload::event(
         owner.get_nanbox_f64(),
@@ -135,32 +139,40 @@ fn host_resources_reject_foreign_types_instances_forgery_and_expired_borrows() {
         42.0,
         undefined(),
     ));
-    assert!(crate::exception::catch_js_throw(|| read(
-        foreign.get_nanbox_f64(),
-        ty.get_nanbox_f64(),
-        owned.get_nanbox_f64()
-    ))
-    .is_err());
-    assert!(crate::exception::catch_js_throw(|| read(
-        owner.get_nanbox_f64(),
-        other.get_nanbox_f64(),
-        owned.get_nanbox_f64()
-    ))
-    .is_err());
-    assert!(crate::exception::catch_js_throw(|| value::encode_for(
-        owned.get_nanbox_f64(),
-        foreign.get_nanbox_f64()
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| read(
+            foreign.get_nanbox_f64(),
+            ty.get_nanbox_f64(),
+            owned.get_nanbox_f64()
+        ))
+        .is_err()
+    );
+    assert!(
+        crate::exception::catch_js_throw(|| read(
+            owner.get_nanbox_f64(),
+            other.get_nanbox_f64(),
+            owned.get_nanbox_f64()
+        ))
+        .is_err()
+    );
+    assert!(
+        crate::exception::catch_js_throw(|| value::encode_for(
+            owned.get_nanbox_f64(),
+            foreign.get_nanbox_f64()
+        ))
+        .is_err()
+    );
     let forged = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::object::js_object_alloc(0, 0) as i64,
     ));
     set_field(forged.get_nanbox_f64(), b"$hostResource", 1.0);
-    assert!(crate::exception::catch_js_throw(|| value::encode_for(
-        forged.get_nanbox_f64(),
-        owner.get_nanbox_f64()
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| value::encode_for(
+            forged.get_nanbox_f64(),
+            owner.get_nanbox_f64()
+        ))
+        .is_err()
+    );
     // A later invalid transfer must leave the first resource untouched.
     assert!(crate::exception::catch_js_throw(|| payload::event(owner.get_nanbox_f64(), &json!({"kind":"lower","created":[reference(1)],"transferred":[reference(1),{"token":"9","type":"t0","generation":1}]}))).is_err());
     assert_eq!(
@@ -194,12 +206,14 @@ fn host_resources_reject_foreign_types_instances_forgery_and_expired_borrows() {
         42.0
     );
     crate::array::js_array_set_f64(array_pointer(lifetime.get_nanbox_f64()).unwrap(), 0, 0.0);
-    assert!(crate::exception::catch_js_throw(|| read(
-        owner.get_nanbox_f64(),
-        ty.get_nanbox_f64(),
-        borrowed.get_nanbox_f64()
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| read(
+            owner.get_nanbox_f64(),
+            ty.get_nanbox_f64(),
+            borrowed.get_nanbox_f64()
+        ))
+        .is_err()
+    );
     context::finish_disposal(owner.get_nanbox_f64(), perry_abi::component_host::OK);
     context::finish_disposal(foreign.get_nanbox_f64(), perry_abi::component_host::OK);
 }
@@ -265,11 +279,13 @@ fn imported_borrow_capabilities_move_with_their_private_wrapper_and_expire() {
         42.0
     );
     crate::array::js_array_set_f64(array_pointer(lifetime.get_nanbox_f64()).unwrap(), 0, 0.0);
-    assert!(crate::exception::catch_js_throw(|| value::encode_for(
-        borrowed.get_nanbox_f64(),
-        owner.get_nanbox_f64(),
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| value::encode_for(
+            borrowed.get_nanbox_f64(),
+            owner.get_nanbox_f64(),
+        ))
+        .is_err()
+    );
     context::finish_disposal(owner.get_nanbox_f64(), perry_abi::component_host::OK);
 }
 

@@ -15,17 +15,17 @@
 
 use super::generator::*;
 use super::generator_state::{
-    birth_prototype_holder, classify_prototype, default_prototype_bits, owner_ptr,
-    record_birth_shape, shape_held_birth_shape_for, Holder, PROTO_SLOT, STATE_READ,
+    Holder, PROTO_SLOT, STATE_READ, birth_prototype_holder, classify_prototype,
+    default_prototype_bits, owner_ptr, record_birth_shape, shape_held_birth_shape_for,
 };
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::codegen_abi::LayoutWord;
 use crate::promise::{
-    js_promise_attach_settle_listener, js_promise_new, js_promise_reject, js_promise_resolve,
-    js_value_is_promise, Promise, PromiseState,
+    Promise, PromiseState, js_promise_attach_settle_listener, js_promise_new, js_promise_reject,
+    js_promise_resolve, js_value_is_promise,
 };
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, TAG_UNDEFINED};
+use crate::value::{TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// The intrinsic async-generator brand, carried by all own-key transitions.
 /// Sync generators hold `u64::MAX - 2`.

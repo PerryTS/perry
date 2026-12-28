@@ -1,6 +1,6 @@
 use super::*;
-use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;
+use crate::commands::progress::VerboseProgress;
 use std::path::PathBuf;
 
 /// The context after a walk of `files`, whose last one is the entry.
@@ -35,8 +35,14 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
     let (_dir, ctx) = collected(&[
         ("b.ts", BOX),
         ("a.ts", "export class Box { v = 0; get1() { return 7; } }\n"),
-        ("holder.ts", "import { Box } from './b';\nexport class Holder { box: Box = new Box(); }\n"),
-        ("main.ts", "import './a'; import { Holder } from './holder';\nconsole.log(new Holder().box.get1());\n"),
+        (
+            "holder.ts",
+            "import { Box } from './b';\nexport class Holder { box: Box = new Box(); }\n",
+        ),
+        (
+            "main.ts",
+            "import './a'; import { Holder } from './holder';\nconsole.log(new Holder().box.get1());\n",
+        ),
     ]);
     let paths: Vec<&PathBuf> = ctx.native_modules.keys().collect();
     // Whatever order the modules arrive in, the smaller path provides a key.
@@ -74,7 +80,10 @@ fn a_barrel_publishes_its_targets_candidates() {
         ("b.ts", BOX),
         ("star.ts", "export * from './b';\n"),
         ("named.ts", "export { twice as double } from './star';\n"),
-        ("near.ts", "export function thrice(x: number) { return x * 3; }\n"),
+        (
+            "near.ts",
+            "export function thrice(x: number) { return x * 3; }\n",
+        ),
         // Both of its statements publish `twice`: the shorter way wins.
         (
             "two.ts",
@@ -101,6 +110,42 @@ fn a_barrel_publishes_its_targets_candidates() {
     assert_eq!(at("two.ts", "twice").as_deref(), Some("thrice"));
     assert_eq!(at("ring.ts", "twice").as_deref(), Some("thrice"));
     assert_eq!(at("ring.ts", "none"), None);
+}
+
+/// A function that checks a binding of its module is no candidate. Outside
+/// every import cycle no importer needs the check of an exported function.
+#[test]
+fn a_function_with_a_builtin_alias_is_a_candidate_outside_import_cycles() {
+    let library = "import { twice } from './b';\nBUILTIN\n\
+                   export function use(v: any) { return CALL; }\n\
+                   export function other(x: number) { return twice(x); }\n";
+    let offers = |builtin: &str, call: &str, b: &str| {
+        let library = library.replace("BUILTIN", builtin).replace("CALL", call);
+        let (dir, mut ctx) = collected(&[
+            ("b.ts", b),
+            ("library.ts", &library),
+            (
+                "main.ts",
+                "import { use } from './library';\nconsole.log(use('a:'));\n",
+            ),
+        ]);
+        let path = dir.path().canonicalize().unwrap().join("library.ts");
+        sync(&mut ctx).unwrap();
+        let key = (path.to_string_lossy().into_owned(), "use".to_string());
+        ctx.inline_pool.function_candidate(&key).is_some()
+    };
+    let cycle = format!("import './library';\n{BOX}");
+    for (builtin, call) in [
+        ("const isArray = Array.isArray;", "isArray(v)"),
+        ("const keys = Object.keys;", "keys(v).length"),
+        (
+            "const NativeURL = globalThis.URL;",
+            "new NativeURL(v).protocol",
+        ),
+    ] {
+        assert!(offers(builtin, call, BOX), "{call}");
+        assert!(!offers(builtin, call, &cycle), "{call} in a cycle");
+    }
 }
 
 #[test]

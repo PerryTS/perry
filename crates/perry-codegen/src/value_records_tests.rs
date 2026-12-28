@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use perry_hir::{Expr, Module, Stmt};
 
-use super::{rewrite, Census};
+use super::{Census, rewrite};
 use crate::codegen::{ElisionFacts, FactsRecRep, FactsRecordLayout, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn lower(src: &str) -> Module {
     let src = src.to_string();
@@ -364,9 +364,11 @@ fn an_optional_record_parameter_has_a_presence_lane() {
     let (_, c, abi) = rewrite(&m, &on).expect("rewritten");
     assert_eq!((c.params, c.passed, c.materialized), (1, 1, 0), "{c:?}");
     let (fid, _) = function(&m, "use");
-    assert!(abi.fns[&fid].params[0]
-        .as_ref()
-        .is_some_and(|l| l.present.is_some()));
+    assert!(
+        abi.fns[&fid].params[0]
+            .as_ref()
+            .is_some_and(|l| l.present.is_some())
+    );
     let text = ir(&m, on);
     let define = sig_define(&text, "use").expect("use$sig");
     assert_eq!(define.matches("double %arg").count(), 3, "{define}");
@@ -606,14 +608,16 @@ fn the_lanes_of_number_fields_carry_the_fields_facts() {
     assert!(declared > 0);
     let mut installed = Arc::new(on.clone());
     super::rewrite_module(&m, &mut installed).expect("rewritten");
-    assert!(abi
-        .number_lanes
-        .iter()
-        .all(|id| installed.number_inputs.contains(id)));
-    assert!(abi
-        .int32_lanes
-        .iter()
-        .all(|id| installed.int32_inputs.contains(id)));
+    assert!(
+        abi.number_lanes
+            .iter()
+            .all(|id| installed.number_inputs.contains(id))
+    );
+    assert!(
+        abi.int32_lanes
+            .iter()
+            .all(|id| installed.int32_inputs.contains(id))
+    );
     // Negative control: a lane the facts give no Number field stays untyped.
     let mut boxed = with_signature(&m, base, "mk", &[None], Some(false));
     for l in boxed.record_layouts.rows_mut().values_mut() {

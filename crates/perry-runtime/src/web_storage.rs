@@ -569,7 +569,7 @@ fn write_page_storage(op: u8, strings: &[&str]) {
 
 #[cfg(target_os = "wasi")]
 fn load_page_storage() {
-    use crate::web_host::{call, take_string, STORAGE_LOAD};
+    use crate::web_host::{STORAGE_LOAD, call, take_string};
     let Some(reply) = call(STORAGE_LOAD, &[]) else {
         return;
     };

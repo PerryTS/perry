@@ -8,8 +8,8 @@ use crate::array::ArrayHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
-use perex::binding::{BoundProgram, BoundSubject};
 use perex::Budget;
+use perex::binding::{BoundProgram, BoundSubject};
 
 fn null_groups(scope: &RuntimeHandleScope) -> RuntimeHandle<'_> {
     let value = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));

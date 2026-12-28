@@ -149,9 +149,8 @@ fn json_escape_into(s: &str, out: &mut String) {
 /// NaN-boxed pointer tags or a plausible raw 48-bit pointer. Returns 0
 /// for anything that cannot reference a heap object.
 fn decode_slot_target(bits: u64) -> usize {
-    use crate::value::POINTER_MASK;
     if crate::value::is_heap_ref_bits(bits) {
-        return (bits & POINTER_MASK) as usize;
+        return crate::value::heap_ref_addr(bits);
     }
     if (0x1000..=0x0000_FFFF_FFFF_FFFF).contains(&bits) {
         return bits as usize;
@@ -734,10 +733,12 @@ mod thread_metadata_tests {
         let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
         let tid = crate::agent::current_thread_native_id();
         assert_eq!(doc["snapshot"]["thread_id"].as_u64(), Some(tid));
-        assert!(doc["strings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s == &format!("(GC roots, thread {tid})")));
+        assert!(
+            doc["strings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s == &format!("(GC roots, thread {tid})"))
+        );
     }
 }

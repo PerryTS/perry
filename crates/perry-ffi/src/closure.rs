@@ -130,7 +130,7 @@ unsafe extern "C" {
 /// count, and facts such as a rest parameter or `.length`. Build one with
 /// [`js_function_info!`](crate::js_function_info) — the only safe
 /// constructor takes the body's typed pointer.
-pub use perry_abi::{JsFunctionInfo, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT};
+pub use perry_abi::{FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT, JsFunctionInfo};
 
 /// A `&'static JsFunctionInfo` for the native body `body` declaring `n` JS
 /// parameters — checked: the cast to [`JsBody0`]..[`JsBody16`] fails to
@@ -237,7 +237,28 @@ pub unsafe fn call_value(func: f64, this: JsThis, args: &[f64]) -> f64 {
     unsafe { js_native_call_value(func, this, args.as_ptr(), args.len()) }
 }
 
+/// The callback of `destroy(error, callback)` of a native stream. Node calls it
+/// at once: with the error or `null`, and with no argument when the stream was
+/// destroyed before.
+pub fn call_destroy_callback(callback: f64, was_destroyed: bool, error: f64) {
+    if unsafe { js_value_is_closure(callback.to_bits() as i64) } == 0 {
+        return;
+    }
+    let given = crate::JsValue::from_bits(error.to_bits());
+    let error = if given.is_undefined() {
+        f64::from_bits(crate::JsValue::NULL.bits())
+    } else {
+        error
+    };
+    let args = [error];
+    let args = if was_destroyed { &[] } else { &args[..] };
+    let undefined = f64::from_bits(crate::JsValue::UNDEFINED.bits());
+    // SAFETY: the classifier above proved a callable value.
+    unsafe { call_value(callback, JsThis::from_f64(undefined), args) };
+}
+
 unsafe extern "C" {
+    fn js_value_is_closure(value: i64) -> i32;
     /// perry-runtime's runtime trap (`exception::js_trap_call`): pushes a
     /// handler entry, runs `body(ctx)` under the landing-pad shim, pops the
     /// entry. 0 = returned, 1 = a JS throw landed (value in the exception

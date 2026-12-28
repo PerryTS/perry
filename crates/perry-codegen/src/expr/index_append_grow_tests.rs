@@ -4,7 +4,7 @@
 //! every other store still reach the exact store. Each test reads the
 //! emitted IR, and the module must pass the LLVM verifier.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "\
 export function storeAny(a: any[], i: number, v: any): void { a[i] = v; }\n\

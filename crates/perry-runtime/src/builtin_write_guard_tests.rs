@@ -2,7 +2,7 @@
 //! built-in static and global function of the live realm.
 
 use super::*;
-use crate::object::descriptors::{js_object_get_own_property_names, own_property, OwnProperty};
+use crate::object::descriptors::{OwnProperty, js_object_get_own_property_names, own_property};
 
 extern "C" fn program_body(
     _: *const crate::closure::ClosureHeader,

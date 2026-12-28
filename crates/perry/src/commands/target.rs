@@ -11,13 +11,13 @@ use std::io::IsTerminal as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
 
 use crate::commands::compile::target_packages::{
-    self, check_root, discover, install_hint, is_packaged, npm_install, package_name,
-    perry_home_kind, perry_home_root, verify_files, NpmInstall, PackageKind, PerryIdentity,
-    RootSource, TargetRoot, HOST_TRIPLE, NPM_SCOPE, TARGET_JSON,
+    self, HOST_TRIPLE, NPM_SCOPE, NpmInstall, PackageKind, PerryIdentity, RootSource, TARGET_JSON,
+    TargetRoot, check_root, discover, install_hint, is_packaged, npm_install, package_name,
+    perry_home_kind, perry_home_root, verify_files,
 };
 
 /// Where perry's GitHub release assets are downloaded from.
@@ -128,7 +128,9 @@ fn resolve_triple(target: &str) -> Result<String> {
     if triple_shaped {
         return Ok(target.to_string());
     }
-    bail!("unknown target `{target}`: pass a perry --target name (for example android, ios, wasi) or a Rust triple")
+    bail!(
+        "unknown target `{target}`: pass a perry --target name (for example android, ios, wasi) or a Rust triple"
+    )
 }
 
 /// The package a command line names: `<target>` is a target package, `--ext
@@ -365,7 +367,7 @@ fn fetch_package(
         Err(e) => {
             return refused(format!(
                 "which is not installed, and this perry cannot verify a download: {e:#}"
-            ))
+            ));
         }
     };
     let what = match kind {

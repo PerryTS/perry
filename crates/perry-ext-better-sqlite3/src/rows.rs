@@ -1,12 +1,12 @@
 //! Result rows as JS values, in the four forms of better-sqlite3.
 
 use perry_ffi::{
+    ArrayHeader, JsValue, ObjectHeader, TransientRootScope, TransientRootedNanbox,
     alloc_bigint_from_str, alloc_string, bigint_value, build_object_shape, js_array_alloc,
-    js_array_push, js_object_alloc_with_shape, js_object_set_field, ArrayHeader, JsValue,
-    ObjectHeader, TransientRootScope, TransientRootedNanbox,
+    js_array_push, js_object_alloc_with_shape, js_object_set_field,
 };
-use rusqlite::types::{Value as SqliteValue, ValueRef};
 use rusqlite::Statement;
+use rusqlite::types::{Value as SqliteValue, ValueRef};
 
 use crate::bits;
 use crate::error::Failure;

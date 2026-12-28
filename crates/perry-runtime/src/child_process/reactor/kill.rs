@@ -16,7 +16,7 @@ pub(super) fn cp_win_dup_proc_handle(child: &impl std::os::windows::io::AsRawHan
 
 #[cfg(windows)]
 pub(super) fn cp_win_dup_raw_proc_handle(raw: std::os::windows::io::RawHandle) -> isize {
-    use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE};
+    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     let mut dup: HANDLE = std::ptr::null_mut();
     let ok = unsafe {
@@ -30,11 +30,7 @@ pub(super) fn cp_win_dup_raw_proc_handle(raw: std::os::windows::io::RawHandle) -
             DUPLICATE_SAME_ACCESS,
         )
     };
-    if ok != 0 {
-        dup as isize
-    } else {
-        0
-    }
+    if ok != 0 { dup as isize } else { 0 }
 }
 
 /// Terminate (or probe) a live child on Windows through the process handle

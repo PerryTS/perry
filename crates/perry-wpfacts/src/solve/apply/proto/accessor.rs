@@ -3,6 +3,35 @@
 use super::*;
 
 impl Model {
+    /// `Cons::NoGetter` on holder `t`: the `undefined` of `get` is a value
+    /// of the property `key`. An index of an Array is one of its elements
+    /// (`elems_in_any`). A computed key's fields hold everything already.
+    /// Whether the key is one a copy and a for-in list is the definition's
+    /// `enumerable` alone (`Cons::DefineKey`, `define_enum_key`), so the
+    /// field is taken with `field_r`: an accessor with a getter function, or
+    /// one that is not enumerable, lists nothing here. An unknown getter's
+    /// result is `AccessorInstall`'s; its function value is no value of the
+    /// property.
+    fn getter_may_miss(&mut self, t: Tok, key: Atom, get: NodeId) {
+        if t == TOP || self.atoms[key as usize] == crate::STAR_KEY || self.nogetter_sabotage {
+            return;
+        }
+        let index = crate::solve::numeric_key(&self.atoms[key as usize])
+            || self.atoms[key as usize] == NUM_KEY;
+        let dst = match index && self.elems_in_any(t) {
+            true => self.field_any(t),
+            false => self.field_r(t, key),
+        };
+        self.cons(
+            get,
+            Cons::TypeIs {
+                mask: prim::UNDEF,
+                unknown: false,
+                dst,
+            },
+        );
+    }
+
     pub(in crate::solve::apply) fn apply_accessor(
         &mut self,
         n: NodeId,
@@ -30,6 +59,11 @@ impl Model {
                     }
                 }
             }
+            Cons::NoGetter { key, get } => {
+                for &t in toks {
+                    self.getter_may_miss(t, key, get);
+                }
+            }
             // The Annex B rules run `Object.prototype`'s native for the
             // program call `call`, as its dispatch does (`call_tok`): in that
             // native's frame (`Model::native_frame`).
@@ -52,7 +86,7 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, Some(t), |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_define(m, t, call, setter)
                         })
                     });
@@ -68,14 +102,14 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, Some(t), |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_lookup(m, Some(t), call, setter)
                         })
                     });
                 }
                 if prim & !(prim::NULL | prim::UNDEF) != 0 {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, None, |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_lookup_prim(m, prim, call, setter)
                         })
                     });
@@ -157,16 +191,15 @@ impl Model {
                         }
                         continue;
                     }
-                    if let Some(s) = self.shared_of(t) {
-                        let k = self.atoms[key as usize].clone();
-                        if self.explain && !self.shared_replay && s != Shared::Top {
-                            eprintln!(
-                                "perry: wpfacts explain: accessor {} on shared {} key {k:?}",
-                                self.tok_name(f),
-                                self.tok_name(t)
-                            );
-                        }
-                        self.note_shared(SharedWrite::Accessor(s, k));
+                    if t == TOP {
+                        self.top_accessor(key);
+                    } else if self.explain && self.shared_of(t).is_some() {
+                        eprintln!(
+                            "perry: wpfacts explain: accessor {} on shared {} key {:?}",
+                            self.tok_name(f),
+                            self.tok_name(t),
+                            self.atoms[key as usize]
+                        );
                     }
                     self.note_fnproto_write(t, Some(Key::Named(key)), "accessor");
                     self.note_array_member_write(t, Some(Key::Named(key)), None, "accessor");

@@ -1,12 +1,12 @@
 //! Publish command - build, sign, package and distribute via perry-ship build server
 
 use crate::terminal_progress::ProgressBar;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Args;
 use console::style;
 use dialoguer::{Confirm, Input, Select};
-use flate2::write::GzEncoder;
 use flate2::Compression;
+use flate2::write::GzEncoder;
 use perry_http_client::ws::Message;
 use perry_http_client::{Form, Request, WebSocket};
 use serde::{Deserialize, Serialize};
@@ -35,18 +35,18 @@ pub use args::PublishArgs;
 #[cfg(test)]
 pub(crate) use saved_config::IosSavedConfig; // consumed only by tests
 pub(crate) use saved_config::{
-    check_beta_consent, config_path, is_interactive, load_config, prompt_input, report_beta_error,
-    save_config, update_config_file, AndroidSavedConfig, AppleSavedConfig, HarmonyosSavedConfig,
-    PerryConfig,
+    AndroidSavedConfig, AppleSavedConfig, HarmonyosSavedConfig, PerryConfig, check_beta_consent,
+    config_path, is_interactive, load_config, prompt_input, report_beta_error, save_config,
+    update_config_file,
 };
 pub(crate) use tarball::create_project_tarball_with_filters;
 
 // Sibling-only items used by run_async and tests.
-use config_types::{resolve_build_march, PerryToml};
+use config_types::{PerryToml, resolve_build_march};
 use credentials::{
-    drop_apple_flags, prompt_target, remember_apple_credentials, resolve_apple_credentials,
-    resolve_credential, resolve_path_credential, validate_credentials_for_distribute, AppleInputs,
-    LiveAppleSources,
+    AppleInputs, LiveAppleSources, drop_apple_flags, prompt_target, remember_apple_credentials,
+    resolve_apple_credentials, resolve_credential, resolve_path_credential,
+    validate_credentials_for_distribute,
 };
 use preflight::{ios_preflight_validation, macos_preflight_validation, run_security_audit_step};
 use resolve::{resolve_bundle_id, resolve_entry};
@@ -210,7 +210,9 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     } else if interactive {
         prompt_target(saved.default_target.as_deref())
     } else {
-        bail!("No target specified. Use: perry publish <macos|ios|visionos|tvos|watchos|android|linux|windows|web>");
+        bail!(
+            "No target specified. Use: perry publish <macos|ios|visionos|tvos|watchos|android|linux|windows|web>"
+        );
     };
 
     let target_display = target_display_name(&target_name);
@@ -1864,7 +1866,9 @@ fn sanitize_artifact_name(name: &str) -> Result<String> {
         || Path::new(trimmed).file_name().and_then(|s| s.to_str()) != Some(trimmed);
 
     if is_unsafe {
-        bail!("Server sent an unsafe artifact name {name:?}; refusing to write outside the output directory");
+        bail!(
+            "Server sent an unsafe artifact name {name:?}; refusing to write outside the output directory"
+        );
     }
     Ok(trimmed.to_string())
 }

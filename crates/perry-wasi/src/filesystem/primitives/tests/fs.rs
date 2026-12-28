@@ -748,9 +748,11 @@ fn symlinks_work() {
 
     check!(check!(h::create(&start, input)).write("foobar".as_bytes()));
     check!(h::symlink_file(&start, input, out));
-    assert!(check!(h::symlink_metadata(&start, out))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, out))
+            .file_type()
+            .is_symlink()
+    );
     assert_eq!(
         check!(h::metadata(&start, out)).len(),
         check!(h::metadata(&start, input)).len()
@@ -1146,9 +1148,11 @@ fn symlink_hard_link() {
     ));
 
     // "hard_link" should appear as a symlink.
-    assert!(check!(h::symlink_metadata(&start, "hard_link"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, "hard_link"))
+            .file_type()
+            .is_symlink()
+    );
 
     // We sould be able to open "file" via any of the above names.
     let _ = check!(h::open(&start, "file"));
@@ -1192,9 +1196,11 @@ fn symlink_hard_link() {
     assert!(h::open(&start, "hard_link").is_err());
 
     // "hard_link" should still appear as a symlink.
-    assert!(check!(h::symlink_metadata(&start, "hard_link"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, "hard_link"))
+            .file_type()
+            .is_symlink()
+    );
 }
 
 /// Ensure `fs::create_dir` works on Windows with longer paths.

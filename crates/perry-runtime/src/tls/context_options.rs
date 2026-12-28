@@ -441,7 +441,9 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
             if !js.is_undefined() && !js.is_null() {
                 let version = value_to_string(version).unwrap_or_default();
                 crate::fs::validate::throw_type_error_with_code(
-                    &format!("TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""),
+                    &format!(
+                        "TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""
+                    ),
                     "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
                 );
             }

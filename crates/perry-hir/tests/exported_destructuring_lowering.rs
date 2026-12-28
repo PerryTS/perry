@@ -1,5 +1,5 @@
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Export, Module};
+use perry_hir::{Export, Module, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_result(src: &str) -> Result<Module, String> {

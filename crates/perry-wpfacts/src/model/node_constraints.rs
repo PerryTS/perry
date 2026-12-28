@@ -13,9 +13,9 @@
 //! for every run and can only make it again, so a pop walks the other
 //! entries and the open guards of the tests its values admit
 //! (`solve/guard_once.rs`).
+use super::Cons;
 use super::guard::Admit;
 use super::id_set::{find, full, place, table};
-use super::Cons;
 use crate::builtins::DeclaredArm;
 use crate::pts::FxHasher;
 use std::hash::{Hash, Hasher};
@@ -172,6 +172,12 @@ fn hash(rule: &Cons) -> u64 {
 }
 
 impl NodeConstraints {
+    pub(crate) fn release_indexes(&mut self) {
+        if let Rules::Many(many) = &mut self.0 {
+            self.0 = Rules::Few(std::mem::take(&mut many.list));
+        }
+    }
+
     fn list(&self) -> &Vec<Entry> {
         match &self.0 {
             Rules::Few(list) => list,

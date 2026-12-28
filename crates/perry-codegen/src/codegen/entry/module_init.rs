@@ -394,7 +394,7 @@ pub(super) fn compile_module_init(
         for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
-        numeric_order_ready: Default::default(),
+        initialized_lets: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -485,6 +485,7 @@ pub(super) fn compile_module_init(
         closure_captures: HashMap::new(),
         current_closure_ptr: None,
         current_closure_slot: None,
+        step_cells: None,
         enums,
         is_async_fn: false,
         // #9423: an ESM is strict code (ES2024 SS11.2.2) and so is a Script

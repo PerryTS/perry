@@ -48,10 +48,10 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::array_literal::{emit_array_birth, inline_birth_admitted, FillShape};
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use super::array_literal::{FillShape, emit_array_birth, inline_birth_admitted};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// `INT32_TAG` (`0x7FFE_0000_0000_0000`).
 const INT32_TAG_I64: &str = "9222809086901354496";

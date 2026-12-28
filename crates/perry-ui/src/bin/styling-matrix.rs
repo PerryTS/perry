@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use perry_ui::styling_matrix::{drift, Platform, Status, MATRIX};
+use perry_ui::styling_matrix::{MATRIX, Platform, Status, drift};
 
 fn workspace_root() -> PathBuf {
     // CARGO_MANIFEST_DIR points at crates/perry-ui; go up two levels.

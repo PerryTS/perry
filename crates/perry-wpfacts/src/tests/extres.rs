@@ -531,7 +531,9 @@ fn a_native_value_inherits_from_every_prototype_an_allowed_entry_gives() {
                 "v.g;",
             ),
             (
-                format!("({proto}.prototype as any).then = function (res: any) {{ seen(this); res(2); }};"),
+                format!(
+                    "({proto}.prototype as any).then = function (res: any) {{ seen(this); res(2); }};"
+                ),
                 "(async () => { await v; })();",
             ),
         ];

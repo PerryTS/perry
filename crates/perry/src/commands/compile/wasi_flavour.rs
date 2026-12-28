@@ -148,7 +148,7 @@ pub(crate) fn resolve(target: Option<String>, preview: Option<&str>) -> anyhow::
 
 #[cfg(test)]
 mod tests {
-    use super::{require_support_for, resolve, Flavour, WASIP1_WARNING};
+    use super::{Flavour, WASIP1_WARNING, require_support_for, resolve};
 
     fn got(name: &str, preview: Option<&str>) -> anyhow::Result<(Option<String>, bool)> {
         let r = resolve(Some(name.to_string()), preview)?;

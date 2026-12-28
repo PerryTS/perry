@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 use crate::OutputFormat;
 
@@ -415,8 +415,8 @@ mod native_resource_tests {
         NativeLibraryManifest, TargetNativeConfig,
     };
     use super::{
-        copy_native_library_resources, stage_native_library_artifacts,
-        BACKEND_PACKAGE_METADATA_FILE,
+        BACKEND_PACKAGE_METADATA_FILE, copy_native_library_resources,
+        stage_native_library_artifacts,
     };
 
     static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -504,9 +504,11 @@ mod native_resource_tests {
 
         let package_resource_dir = bundle_dir.join("NativeLibraries/_scope_demo");
         assert!(package_resource_dir.join("target-config.json").is_file());
-        assert!(package_resource_dir
-            .join("target-shaders/default.metallib")
-            .is_file());
+        assert!(
+            package_resource_dir
+                .join("target-shaders/default.metallib")
+                .is_file()
+        );
         assert!(package_resource_dir.join("vulkan/vk-config.json").is_file());
         assert!(package_resource_dir.join("vulkan/default.spv").is_file());
         let metadata = fs::read_to_string(

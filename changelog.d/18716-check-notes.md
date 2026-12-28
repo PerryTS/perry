@@ -1,0 +1,1 @@
+Internal cleanup with no change of behaviour: the fast and the general settlement of an `await` share their slot rules, and the view codes of a loop over a collection are named constants in `perry-abi`.

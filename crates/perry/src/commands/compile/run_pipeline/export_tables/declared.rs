@@ -3,6 +3,7 @@
 
 use super::super::super::pass_results::FactsOf;
 use super::super::*;
+use super::{ClassAt, Tables};
 
 pub(super) fn module_exports<'a>(
     native_modules: &'a perry_hir::ModuleMap,
@@ -173,14 +174,18 @@ pub(super) fn variables<'a>(
 pub(super) fn functions<'a>(
     ctx: &CompilationContext,
     native_modules: &'a perry_hir::ModuleMap,
-    exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
-    exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
-    exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
-    exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
-    exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
-    exported_func_receivers: &mut BTreeMap<(String, String), perry_codegen::ExportReceiver>,
+    tables: &mut Tables,
     exported_return_shapes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
 ) -> Result<()> {
+    let Tables {
+        exported_func_param_counts,
+        exported_func_has_rest,
+        exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
+        exported_func_receivers,
+        exported_func_return_types,
+        ..
+    } = tables;
     let kept = ctx.pass_results.clone();
     let kept = kept.as_deref().map(|kept| &kept.facts.return_shapes);
     for (path, hir_module) in native_modules {
@@ -316,21 +321,25 @@ pub(super) fn functions<'a>(
     Ok(())
 }
 
-pub(super) fn classes<'a>(
-    native_modules: &'a perry_hir::ModuleMap,
+pub(super) fn classes(
+    native_modules: &perry_hir::ModuleMap,
     class_canonical_path: &mut HashMap<usize, String>,
-    exported_classes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
+    classes: &mut BTreeMap<(String, String), ClassAt>,
 ) {
-    for (path, hir_module) in native_modules {
+    for (module, (path, hir_module)) in native_modules.iter().enumerate() {
         let path_str = path.to_string_lossy().to_string();
-        for class in &hir_module.classes {
+        for (position, class) in hir_module.classes.iter().enumerate() {
             // A non-exported class can still escape through an exported
             // method/getter return type. Keep canonical provenance for every
             // class; only the public export lookup below remains export-gated.
             class_canonical_path
                 .insert(class as *const perry_hir::Class as usize, path_str.clone());
             if class.is_exported {
-                exported_classes.insert((path_str.clone(), class.name.clone()), class);
+                let at = ClassAt {
+                    module,
+                    class: position,
+                };
+                classes.insert((path_str.clone(), class.name.clone()), at);
             }
         }
         // Issue #485: handle `export { Local as Exported }` for classes.
@@ -352,11 +361,11 @@ pub(super) fn classes<'a>(
                 if let Some(class) = hir_module
                     .classes
                     .iter()
-                    .find(|c| c.name == *local && c.is_exported)
+                    .position(|c| c.name == *local && c.is_exported)
                 {
-                    exported_classes
+                    classes
                         .entry((path_str.clone(), exported.clone()))
-                        .or_insert(class);
+                        .or_insert(ClassAt { module, class });
                 }
             }
         }

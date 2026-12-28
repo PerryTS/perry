@@ -38,12 +38,14 @@ fn check_owned_context() {
         child_after.to_bits() & crate::value::POINTER_MASK,
         child as u64
     );
-    assert!(unsafe {
-        crate::value::addr_class::try_read_tracked_gc_header(
-            (child_after.to_bits() & crate::value::POINTER_MASK) as usize,
-        )
-    }
-    .is_some());
+    assert!(
+        unsafe {
+            crate::value::addr_class::try_read_tracked_gc_header(
+                (child_after.to_bits() & crate::value::POINTER_MASK) as usize,
+            )
+        }
+        .is_some()
+    );
     assert!(token_alive());
     crate::promise::clear_promise_context(moved);
     super::dead_owner_side_tables::full_gc_with_no_block_persistence();

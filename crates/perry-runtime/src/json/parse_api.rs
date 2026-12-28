@@ -5,7 +5,7 @@
 //! fast path used by `JSON.parse<T[]>(blob)`.
 
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 
 crate::cteval!(pure);
 /// ECMA-262 JSON.parse step 1: `JText = ? ToString(text)`. Coerces the
@@ -162,8 +162,10 @@ fn malformed_deep_json_reports_the_iterative_scanners_location() {
     bytes.extend(std::iter::repeat_n(b']', depth - 1));
     let offset = crate::json_tape::malformed_offset(&bytes);
     assert_eq!(offset, depth + 3);
-    assert!(malformed_json_message(&bytes, offset)
-        .ends_with(&format!("position {} (line 2 column 1)", depth + 3)));
+    assert!(
+        malformed_json_message(&bytes, offset)
+            .ends_with(&format!("position {} (line 2 column 1)", depth + 3))
+    );
 }
 
 /// Whole-document nesting classifier for the cold paths only: a direct parse

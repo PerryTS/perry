@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 const SRC: &str = "class Board {\n\

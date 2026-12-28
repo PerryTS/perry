@@ -5,7 +5,7 @@
 //! `pub(crate) use widget_decl::*` in `lower/mod.rs` still resolves it.
 
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 use super::super::*;
@@ -225,6 +225,7 @@ pub(crate) fn try_desugar_reactive_animate(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
 

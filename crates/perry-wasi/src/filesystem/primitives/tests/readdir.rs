@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::primitives::{open_ambient_dir, read_base_dir, DirEntry};
+use crate::filesystem::primitives::{DirEntry, open_ambient_dir, read_base_dir};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;

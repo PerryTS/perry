@@ -142,7 +142,7 @@ macro_rules! bottom_nav {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_ffi::{alloc_closure, js_function_info, ClosureHeader, JsThis};
+    use perry_ffi::{ClosureHeader, JsThis, alloc_closure, js_function_info};
     use std::rc::Rc;
 
     const RED: Color = [1.0, 0.0, 0.0, 1.0];

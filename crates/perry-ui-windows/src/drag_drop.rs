@@ -11,26 +11,26 @@ use std::sync::Once;
 
 mod imp {
     use super::*;
-    use windows::core::{implement, BOOL, PCWSTR};
     use windows::Win32::Foundation::{
         DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, DV_E_FORMATETC,
         DV_E_TYMED, E_NOTIMPL, HGLOBAL, HWND, LPARAM, LRESULT, OLE_E_ADVISENOTSUPPORTED, POINT,
         POINTL, S_OK, WPARAM,
     };
     use windows::Win32::System::Com::{
-        IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA,
-        DVASPECT_CONTENT, FORMATETC, STGMEDIUM, TYMED_HGLOBAL,
+        DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC,
+        IEnumSTATDATA, STGMEDIUM, TYMED_HGLOBAL,
     };
     use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     use windows::Win32::System::Ole::{
-        DoDragDrop, IDropSource, IDropSource_Impl, IDropTarget, IDropTarget_Impl, OleInitialize,
-        RegisterDragDrop, ReleaseStgMedium, CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY,
-        DROPEFFECT_NONE,
+        CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, DoDragDrop,
+        IDropSource, IDropSource_Impl, IDropTarget, IDropTarget_Impl, OleInitialize,
+        RegisterDragDrop, ReleaseStgMedium,
     };
     use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
-    use windows::Win32::UI::Shell::{DefSubclassProc, DragQueryFileW, SetWindowSubclass, HDROP};
+    use windows::Win32::UI::Shell::{DefSubclassProc, DragQueryFileW, HDROP, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN;
+    use windows::core::{BOOL, PCWSTR, implement};
 
     const DRAG_SUBCLASS_ID: usize = 0xDD_4773;
 

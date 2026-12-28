@@ -98,7 +98,7 @@ fn held(m: &crate::model::Model, t: u32) -> std::collections::BTreeSet<String> {
 /// `w` is called from two sites, `w(new A())` and `w(new B())`: each
 /// per-site run's `arguments` object holds only its own call's argument.
 fn per_run(w: &str) {
-    use crate::model::{TokKind, NO_CTX};
+    use crate::model::{NO_CTX, TokKind};
     let src = format!(
         "class A {{ aa = 1; }} class B {{ bb = 1; }}
          {w}
@@ -160,7 +160,9 @@ fn arguments_captured_by_an_arrow_see_only_their_own_call() {
 /// Effect's `dual` (Function.js): `body.apply(this, arguments)`.
 #[test]
 fn arguments_passed_on_by_apply_see_only_their_own_call() {
-    per_run("function body(x: any): any { return x; } function w(this: any): any { return body.apply(this, arguments); }");
+    per_run(
+        "function body(x: any): any { return x; } function w(this: any): any { return body.apply(this, arguments); }",
+    );
 }
 
 // Soundness: what one run writes or passes through its own object is seen.

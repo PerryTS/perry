@@ -191,6 +191,18 @@ impl ReadyCellRoots {
     }
 }
 
+/// What the lowering knows of the declarations that ran before a use.
+#[derive(Default, Debug)]
+pub(crate) struct InitializedLets {
+    /// The bindings a direct statement of an enclosing statement list of this
+    /// function declared.
+    pub ready: ReadyCellRoots,
+    /// The `i1` slot of each binding that a `case` being lowered declares and
+    /// that can be read early: whether its declaration has run in this
+    /// execution of the `switch` (`tdz_module_check::emit_is_declared`).
+    pub flags: std::collections::HashMap<u32, String>,
+}
+
 /// The roots a direct statement declares: a `let`'s binding, a
 /// preallocation's bindings and their groups' representatives.
 pub(crate) fn declared_cell_roots(ctx: &FnCtx<'_>, stmt: &perry_hir::Stmt) -> Vec<u32> {
@@ -198,7 +210,7 @@ pub(crate) fn declared_cell_roots(ctx: &FnCtx<'_>, stmt: &perry_hir::Stmt) -> Ve
         perry_hir::Stmt::Let { id, .. } => vec![*id],
         perry_hir::Stmt::PreallocateBoxes(ids) | perry_hir::Stmt::PreallocateTdzBoxes(ids) => ids
             .iter()
-            .flat_map(|id| [*id, ctx.scope_map.capture_key(*id)])
+            .flat_map(|id| ctx.scope_map.with_capture_key(*id))
             .collect(),
         _ => Vec::new(),
     }

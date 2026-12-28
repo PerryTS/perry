@@ -538,7 +538,7 @@ fn test_string_last_index_of_from() {
     assert_eq!(js_string_last_index_of_from(s, c, 0.0, 1), -1); // no 'c' at/before 0
     assert_eq!(js_string_last_index_of_from(s, c, 100.0, 1), 5); // clamp to end
     assert_eq!(js_string_last_index_of_from(s, c, -5.0, 1), -1); // negative → 0
-                                                                 // Not found.
+    // Not found.
     let z = js_string_from_bytes(b"z".as_ptr(), 1);
     assert_eq!(js_string_last_index_of_from(s, z, 100.0, 1), -1);
     // Empty needle → min(position, length).
@@ -918,7 +918,7 @@ fn string_compare_value_heap_and_sso_mixes() {
     assert_eq!(js_string_compare_value(42.0, sso("42")), 0);
     assert_eq!(js_string_compare_value(sso("41"), 42.0), -1);
     assert_eq!(js_string_compare_value(1.5, 2.5), -1); // both numbers coerce
-                                                       // non-string, non-number operands rank as invalid
+    // non-string, non-number operands rank as invalid
     let undef = f64::from_bits(crate::value::JSValue::undefined().bits());
     assert_eq!(js_string_compare_value(undef, heap("x")), -1);
     assert_eq!(js_string_compare_value(heap("x"), undef), 1);

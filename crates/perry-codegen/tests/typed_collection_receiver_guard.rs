@@ -17,7 +17,7 @@
 //! throwing arm ends in `unreachable` so the check adds no reachable call — and
 //! therefore no collection point — between the receiver and its use.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Stmt};
 

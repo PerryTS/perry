@@ -15,7 +15,7 @@
 //! checks `class_id == RAW_JSON_CLASS_ID` before the generic object path and
 //! writes the stored text directly into the output buffer.
 
-use crate::{js_string_from_bytes, JSValue, ObjectHeader, StringHeader};
+use crate::{JSValue, ObjectHeader, StringHeader, js_string_from_bytes};
 
 /// Reserved class id stamped onto raw-JSON wrapper objects. Kept distinct
 /// from every other reserved id used by `instanceof` / typeof so it can't be
@@ -144,7 +144,7 @@ pub(crate) unsafe fn raw_json_text_bytes(ptr: *const u8) -> Option<&'static [u8]
     }
     let key = raw_json_key();
     let val = crate::object::js_object_get_field_by_name_f64(obj, key);
-    let bits = val.to_bits();
+    let bits = crate::value::flat_string_bits(val.to_bits());
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & crate::value::POINTER_MASK) as *const StringHeader;
         if str_ptr.is_null() {
@@ -234,7 +234,7 @@ fn raw_json_key() -> *const StringHeader {
 /// Returns a NaN-boxed pointer to the wrapper object.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
-    let bits = text.to_bits();
+    let bits = crate::value::flat_string_bits(text.to_bits());
     let s: String = {
         if crate::value::is_heap_string_bits(bits) {
             let str_ptr = (bits & crate::value::POINTER_MASK) as *const StringHeader;

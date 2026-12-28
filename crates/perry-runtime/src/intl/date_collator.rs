@@ -2,14 +2,14 @@ use super::*;
 
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::closure::ClosureHeader;
-use crate::object::{js_object_alloc, ObjectHeader};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::object::{ObjectHeader, js_object_alloc};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 mod compare;
 #[cfg(feature = "intl-collation")]
 mod search_collation;
-use compare::collator_compare_order;
 pub(crate) use compare::CollatorCompareOptions;
+use compare::collator_compare_order;
 mod icu;
 use icu::{
     dtf_locale, icu_component_parts, icu_components, icu_numeric_time_parts, icu_style,
@@ -199,11 +199,7 @@ fn fallback_parts_with_dtf_obj(
 
     let hour12_v = {
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        if v.is_bool() {
-            Some(v.as_bool())
-        } else {
-            None
-        }
+        if v.is_bool() { Some(v.as_bool()) } else { None }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let (hour12_v, hour_cycle) =
@@ -1380,11 +1376,7 @@ fn fallback_format_with_dtf_obj(
     let time_style = get_string_field(obj, KEY_TIME_STYLE);
     let hour12_v = {
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-        if v.is_bool() {
-            Some(v.as_bool())
-        } else {
-            None
-        }
+        if v.is_bool() { Some(v.as_bool()) } else { None }
     };
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
     let locale = dtf_format_locale(obj);
@@ -1651,7 +1643,7 @@ fn opt_string(raw: f64) -> Option<String> {
 }
 
 mod temporal;
-pub(crate) use temporal::{temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx};
+pub(crate) use temporal::{TemporalLocaleCtx, temporal_locale_string, temporal_locale_string_at};
 pub(super) mod range;
 pub(crate) use range::*;
 
@@ -1706,11 +1698,7 @@ pub(crate) fn date_time_format_resolved_options_object(obj: *const ObjectHeader)
         let is_ja = locale == "ja" || locale.starts_with("ja-");
         let raw_h12 = {
             let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
-            if v.is_bool() {
-                Some(v.as_bool())
-            } else {
-                None
-            }
+            if v.is_bool() { Some(v.as_bool()) } else { None }
         };
         let raw_hc = get_string_field(obj, KEY_HOUR_CYCLE);
         let default_12h = if is_ja { "h11" } else { "h12" };

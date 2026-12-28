@@ -14,16 +14,16 @@ use perry_ui::test_mode;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::InitCommonControlsEx;
 use windows::Win32::UI::Controls::ICC_BAR_CLASSES;
 use windows::Win32::UI::Controls::ICC_STANDARD_CLASSES;
 use windows::Win32::UI::Controls::INITCOMMONCONTROLSEX;
+use windows::Win32::UI::Controls::InitCommonControlsEx;
 use windows::Win32::UI::WindowsAndMessaging::*;
 // NOTE: SetProcessDpiAwarenessContext + GetDpiForSystem are deliberately NOT
 // imported from `windows::Win32::UI::HiDpi` here. Hard-importing them produces
@@ -91,11 +91,7 @@ pub fn get_dpi_scale() -> f64 {
     ensure_dpi_initialized();
 
     let bits = DPI_SCALE.load(std::sync::atomic::Ordering::Relaxed);
-    if bits == 0 {
-        1.0
-    } else {
-        f64::from_bits(bits)
-    }
+    if bits == 0 { 1.0 } else { f64::from_bits(bits) }
 }
 
 /// Convert a logical 96-DPI dimension to physical pixels using the active

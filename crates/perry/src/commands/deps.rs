@@ -139,7 +139,7 @@ impl DependencyResolver {
         // spec resolver the compiler uses (see resolve/subpath_imports.rs).
         if import_source.starts_with('#') {
             use super::compile::resolve::subpath_imports::{
-                default_conditions, resolve_subpath_import, SubpathImportOutcome,
+                SubpathImportOutcome, default_conditions, resolve_subpath_import,
             };
             match resolve_subpath_import(import_source, importing_file, default_conditions()) {
                 // Maps to a real file inside the package: resolved.

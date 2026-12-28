@@ -12,7 +12,7 @@
     "reason": "emits the inline test of a hot path"
   },
   "crates/perry-codegen/src/expr/compare.rs": {
-    "count": 13,
+    "count": 11,
     "reason": "emits the inline test of a hot path"
   },
   "crates/perry-codegen/src/expr/compare_typeof_set.rs": {
@@ -20,7 +20,7 @@
     "reason": "emits the inline test of a hot path"
   },
   "crates/perry-codegen/src/expr/element_shape_reads.rs": {
-    "count": 2,
+    "count": 1,
     "reason": "emits the inline test of a hot path"
   },
   "crates/perry-codegen/src/expr/facts_string.rs": {
@@ -35,11 +35,11 @@
     "count": 2,
     "reason": "emits the inline test of a hot path"
   },
-  "crates/perry-codegen/src/expr/index_get/symbol_ic.rs": {
+  "crates/perry-codegen/src/expr/index_get.rs": {
     "count": 2,
     "reason": "emits the inline test of a hot path"
   },
-  "crates/perry-codegen/src/expr/index_get.rs": {
+  "crates/perry-codegen/src/expr/index_get/symbol_ic.rs": {
     "count": 2,
     "reason": "emits the inline test of a hot path"
   },
@@ -139,13 +139,17 @@
     "count": 1,
     "reason": "reads a CloneSlot, whose string tag holds an index into the message and not a value"
   },
+  "crates/perry-runtime/src/typed_feedback.rs": {
+    "count": 2,
+    "reason": "the recorded kind is the exact tag"
+  },
   "crates/perry-runtime/src/typed_feedback/trace.rs": {
     "count": 2,
     "reason": "names the recorded kind, not a value"
   },
-  "crates/perry-runtime/src/typed_feedback.rs": {
-    "count": 2,
-    "reason": "the recorded kind is the exact tag"
+  "crates/perry-runtime/src/wpfacts_check.rs": {
+    "count": 5,
+    "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
   },
   "crates/perry-runtime/src/wpfacts_check/method.rs": {
     "count": 2,
@@ -153,10 +157,6 @@
   },
   "crates/perry-runtime/src/wpfacts_check/native_promise.rs": {
     "count": 2,
-    "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
-  },
-  "crates/perry-runtime/src/wpfacts_check.rs": {
-    "count": 5,
     "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
   },
   "crates/perry-ui-windows/src/widgets/table.rs": {

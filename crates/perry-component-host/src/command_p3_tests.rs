@@ -1,8 +1,8 @@
 use super::*;
 use futures_lite::future::{block_on, poll_once};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 
 fn immediate(status: u8) -> String {

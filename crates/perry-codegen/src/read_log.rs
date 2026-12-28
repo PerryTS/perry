@@ -459,11 +459,7 @@ impl<K: Ord + Hash + AsRowKey, V: Hash, const TABLE: u8, const SITES: bool>
 
     /// How the log names a key.
     fn name(key: RowKey, places: &Places) -> RowKey {
-        if SITES {
-            key.placed(places)
-        } else {
-            key
-        }
+        if SITES { key.placed(places) } else { key }
     }
 
     /// All rows in their order, each under the name of its key.

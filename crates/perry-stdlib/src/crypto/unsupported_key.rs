@@ -206,7 +206,17 @@ fn pkcs8_type(mut der: &[u8]) -> Option<&'static str> {
         [0x2a, 0x86, 0x48, 0xce, 0x3e, 0x02, 0x01] => (numbers(3), ""),
         [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] => (is_rsa_key(key), "rsa"),
         [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a] => (is_rsa_key(key), "rsa-pss"),
-        [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, family @ (3 | 4), id] if bare => {
+        [
+            0x60,
+            0x86,
+            0x48,
+            0x01,
+            0x65,
+            0x03,
+            0x04,
+            family @ (3 | 4),
+            id,
+        ] if bare => {
             let length = key.len();
             match (*family, *id) {
                 (3, 17) => (is_ml_key(length, 32, 2560, 1312), "ml-dsa-44"),

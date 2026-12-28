@@ -1,5 +1,5 @@
 //! Read the ABI facts already declared by fn_info!; no reflected ABI records.
-use super::{tokens, Token};
+use super::{Token, tokens};
 use crate::realm_json::Value;
 use std::collections::BTreeMap;
 

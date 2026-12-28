@@ -3,28 +3,27 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 use crate::collectors::{collect_let_ids, collect_ref_ids_in_stmts};
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 pub(crate) use super::closure_captures::emit_typed_capture_guard;
 use super::closure_captures::{load_typed_capture, supports as capture_values_supported};
 use super::opts::CrossModuleCtx;
 use super::typed_abi::{
-    generic_closure_body_name, lower_typed_f64_body_with_seed_locals_and_reps,
-    lower_typed_i1_body_with_seed_locals, lower_typed_i32_body_with_seed_locals,
-    lower_typed_string_body_with_seed_locals, typed_f64_closure_capture_reps,
-    typed_f64_closure_name, typed_i1_closure_capture_reps, typed_i1_closure_name,
-    typed_i32_closure_capture_reps, typed_i32_closure_name, typed_param_reps_for_params,
-    typed_string_closure_capture_reps, typed_string_closure_name, TypedFunctionTrampolineKind,
-    TypedParamRep,
+    TypedFunctionTrampolineKind, TypedParamRep, generic_closure_body_name,
+    lower_typed_f64_body_with_seed_locals_and_reps, lower_typed_i1_body_with_seed_locals,
+    lower_typed_i32_body_with_seed_locals, lower_typed_string_body_with_seed_locals,
+    typed_f64_closure_capture_reps, typed_f64_closure_name, typed_i1_closure_capture_reps,
+    typed_i1_closure_name, typed_i32_closure_capture_reps, typed_i32_closure_name,
+    typed_param_reps_for_params, typed_string_closure_capture_reps, typed_string_closure_name,
 };
-use super::typed_entry::{emit_tiered_entry_dispatch, typed_entry_arg_guard, EntryArgGuard};
+use super::typed_entry::{EntryArgGuard, emit_tiered_entry_dispatch, typed_entry_arg_guard};
 
 mod trampoline;
 use trampoline::emit_typed_closure_trampoline_fast_value;
@@ -43,7 +42,7 @@ fn emit_public_typed_closure_trampoline(
         _ => {
             return Err(anyhow!(
                 "emit_public_typed_closure_trampoline: expected Expr::Closure"
-            ))
+            ));
         }
     };
     let public_name = crate::fn_info::closure_body_symbol(module_prefix, func_id);
@@ -194,7 +193,7 @@ pub(super) fn compile_typed_string_closure(
         _ => {
             return Err(anyhow!(
                 "compile_typed_string_closure: expected Expr::Closure"
-            ))
+            ));
         }
     };
 
@@ -743,7 +742,7 @@ pub(super) fn compile_closure(
     let mut closure_boxed_vars: HashSet<u32> = closure_relevant_ids
         .iter()
         .filter(|id| module_boxed_vars.contains(id))
-        .copied()
+        .flat_map(|id| cross_module.scope_map.with_capture_key(*id))
         .collect();
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never
@@ -1205,6 +1204,7 @@ pub(super) fn compile_closure(
             slot
         })
     };
+    let step_cells = crate::expr::step_cells::enter(lf, body);
 
     // The private exact-arrow clone is entered only after the runtime has
     // verified the public closure identity and its compiler-installed raw-box
@@ -1372,7 +1372,7 @@ pub(super) fn compile_closure(
         for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
-        numeric_order_ready: Default::default(),
+        initialized_lets: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -1496,6 +1496,7 @@ pub(super) fn compile_closure(
         closure_captures,
         current_closure_ptr: Some("%this_closure".to_string()),
         current_closure_slot,
+        step_cells,
         enums,
         // Async closures (arrow functions declared `async () => ...`)
         // must wrap their return values in `js_promise_resolved` so the

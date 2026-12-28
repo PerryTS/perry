@@ -148,7 +148,7 @@ pub(super) fn build_stream_object_with_write(
         );
         js_object_set_field(obj, 4, JSValue::from_bits(once.to_bits()));
     } else {
-        let on = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.addListener, provider = closure_alloc; process.stderr.destroy, provider = closure_alloc; process.stderr.off, provider = closure_alloc; process.stderr.on, provider = closure_alloc; process.stderr.once, provider = closure_alloc; process.stderr.pause, provider = closure_alloc; process.stderr.removeAllListeners, provider = closure_alloc; process.stderr.removeListener, provider = closure_alloc; process.stderr.resume, provider = closure_alloc; process.stderr.unref, provider = closure_alloc; process.stdout.addListener, provider = closure_alloc; process.stdout.destroy, provider = closure_alloc; process.stdout.off, provider = closure_alloc; process.stdout.on, provider = closure_alloc; process.stdout.once, provider = closure_alloc; process.stdout.pause, provider = closure_alloc; process.stdout.removeAllListeners, provider = closure_alloc; process.stdout.removeListener, provider = closure_alloc; process.stdout.resume, provider = closure_alloc; process.stdout.unref, provider = closure_alloc; })] export crate::os::process_streams::process_stream_on_once_stub, 1), 0);
+        let on = js_closure_alloc(crate::fn_info!(#[realm(realm_decl! { process.stderr.addListener, provider = closure_alloc; process.stderr.off, provider = closure_alloc; process.stderr.on, provider = closure_alloc; process.stderr.once, provider = closure_alloc; process.stderr.pause, provider = closure_alloc; process.stderr.removeAllListeners, provider = closure_alloc; process.stderr.removeListener, provider = closure_alloc; process.stderr.resume, provider = closure_alloc; process.stderr.unref, provider = closure_alloc; process.stdout.addListener, provider = closure_alloc; process.stdout.off, provider = closure_alloc; process.stdout.on, provider = closure_alloc; process.stdout.once, provider = closure_alloc; process.stdout.pause, provider = closure_alloc; process.stdout.removeAllListeners, provider = closure_alloc; process.stdout.removeListener, provider = closure_alloc; process.stdout.resume, provider = closure_alloc; process.stdout.unref, provider = closure_alloc; })] export crate::os::process_streams::process_stream_on_once_stub, 1), 0);
         js_object_set_field(obj, 3 - o, JSValue::pointer(on as *const u8));
         let once = js_closure_alloc(crate::fn_info!(process_stream_on_once_stub, 1), 0);
         js_object_set_field(obj, 4 - o, JSValue::pointer(once as *const u8));
@@ -245,7 +245,7 @@ pub(super) fn build_stream_object_with_write(
             set_field_with_stub(start + 3, on_once);
         }
         set_field_with_stub(start + 4, lifecycle); // pause
-                                                   // resume: real flowing-mode start on stdin, no-op on stdout/stderr.
+        // resume: real flowing-mode start on stdin, no-op on stdout/stderr.
         set_field_with_stub(
             start + 5,
             if is_stdin {
@@ -254,8 +254,8 @@ pub(super) fn build_stream_object_with_write(
                 on_once
             },
         ); // resume
-           // #9676: on stdin, `unref`/`ref` are a SYMMETRIC pair that only moves
-           // the event-loop hold; on stdout/stderr `unref` stays the shared no-op.
+        // #9676: on stdin, `unref`/`ref` are a SYMMETRIC pair that only moves
+        // the event-loop hold; on stdout/stderr `unref` stays the shared no-op.
         set_field_with_stub(
             start + 6,
             if is_stdin {
@@ -307,7 +307,7 @@ pub(super) fn build_stream_object_with_write(
             );
             js_object_set_field(obj, 27, JSValue::from_bits(prepend_once.to_bits()));
         } else {
-            set_field_with_stub(start + 7, lifecycle); // destroy
+            set_field_with_stub(start + 7, crate::fn_info!(#[realm(realm_decl! { process.stderr.destroy, provider = closure_alloc; process.stdout.destroy, provider = closure_alloc; })] export crate::os::process_streams::end::process_stream_destroy_stub, 2; with_declared(2))); // destroy
         }
     }
     if let Some(proto) = stdio_proto {

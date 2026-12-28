@@ -36,25 +36,27 @@ fn start_heartbeat() {
     HEARTBEAT.call_once(|| {
         let spawned = std::thread::Builder::new()
             .name("perry-progress".into())
-            .spawn(|| loop {
-                std::thread::sleep(HEARTBEAT_EVERY);
-                let in_flight = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-                for (_, module, stage, started, phase) in &in_flight.modules {
-                    let elapsed = started.elapsed();
-                    if elapsed < HEARTBEAT_EVERY {
-                        continue;
+            .spawn(|| {
+                loop {
+                    std::thread::sleep(HEARTBEAT_EVERY);
+                    let in_flight = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+                    for (_, module, stage, started, phase) in &in_flight.modules {
+                        let elapsed = started.elapsed();
+                        if elapsed < HEARTBEAT_EVERY {
+                            continue;
+                        }
+                        let label = match phase.load(Ordering::Relaxed) {
+                            0 => "lowering HIR",
+                            1 => "finalizing generated IR",
+                            2 => "partitioning/freezing/LLVM codegen",
+                            3 => "releasing generated IR",
+                            _ => "LLVM optimization and object emission",
+                        };
+                        eprintln!(
+                            "[perry] codegen: {module}: {stage}: {label}, elapsed {:.1} min",
+                            elapsed.as_secs_f64() / 60.0
+                        );
                     }
-                    let label = match phase.load(Ordering::Relaxed) {
-                        0 => "lowering HIR",
-                        1 => "finalizing generated IR",
-                        2 => "partitioning/freezing/LLVM codegen",
-                        3 => "releasing generated IR",
-                        _ => "LLVM optimization and object emission",
-                    };
-                    eprintln!(
-                        "[perry] codegen: {module}: {stage}: {label}, elapsed {:.1} min",
-                        elapsed.as_secs_f64() / 60.0
-                    );
                 }
             });
         // Progress is diagnostic: a compile without a heartbeat still compiles.

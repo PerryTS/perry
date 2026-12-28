@@ -162,7 +162,7 @@ impl Connection {
             Write::Pending(_) => {
                 return Err(StreamError::Trap(wasmtime::format_err!(
                     "write without available permit"
-                )))
+                )));
             }
             Write::Closed => return Err(StreamError::Closed),
             Write::Failed(_) => {

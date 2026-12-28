@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use crate::filesystem::primitives::DirOptions;
-use rustix::fs::{mkdirat, Mode, RawMode};
+use rustix::fs::{Mode, RawMode, mkdirat};
 use std::path::Path;
 use std::{fs, io};
 

@@ -92,12 +92,12 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::index_get::guarded_array::emit_array_guard_word;
-use super::index_get::proven_array::{rep_read, RepRead};
 use super::FnCtx;
+use super::index_get::guarded_array::emit_array_guard_word;
+use super::index_get::proven_array::{RepRead, rep_read};
 use crate::codegen::FactsElemRep;
 use crate::nanbox::{POINTER_MASK_I64, TAG_HOLE_I64};
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 /// `perry_abi::GC_FLAG_FORWARDED` in the header word's second byte.
 const FORWARDED_I32: &str = "32768";
@@ -114,12 +114,7 @@ const SPECIAL_TAG16_I64: &str = "32764"; // 0x7FFC
 /// `PERRY_FACTS_ARRAY_STORE=0` (`off`, `false`) turns the tier off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_ARRAY_STORE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_ARRAY_STORE"))
 }
 
 /// The receiver's rep for the element store `e` (`object[k] = v`), when the

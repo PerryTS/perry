@@ -11,7 +11,7 @@
 
 use object::read::elf::{ElfFile, FileHeader};
 use object::read::macho::{LoadCommandVariant, MachHeader, MachOFile};
-use object::{elf, Endianness};
+use object::{Endianness, elf};
 use perry_parser::reads::AskPath;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};

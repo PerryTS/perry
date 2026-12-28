@@ -1,0 +1,1 @@
+Whole-program facts: a class prototype changed only by definitions under named keys keeps its known list of own names, so `Object.getOwnPropertyDescriptors(C.prototype)` and a copy loop over it are still followed key by key.

@@ -3,7 +3,7 @@
 //! Spawns the native compiler of the `typescript` package (`tsc --api`) and communicates
 //! over stdin/stdout using the msgpack-based IPC protocol.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::types::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

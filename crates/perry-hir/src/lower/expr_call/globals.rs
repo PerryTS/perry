@@ -2,7 +2,7 @@
 //!
 //! Extracted from `expr_call/mod.rs` as a mechanical move.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
@@ -350,7 +350,7 @@ pub(super) fn try_global_builtins(
                         _ => {
                             return Err(anyhow!(
                                 "__perry_declared_keys takes string literal keys only"
-                            ))
+                            ));
                         }
                     }
                 }

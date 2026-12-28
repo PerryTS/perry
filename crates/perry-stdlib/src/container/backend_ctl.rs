@@ -5,8 +5,8 @@ pub use types::{
     ContainerSpec, ImageInfo, ListOrDict,
 };
 
-pub use backend::{detect_backend, ContainerBackend};
-use perry_runtime::{js_promise_new_cross_thread, Promise, StringHeader};
+pub use backend::{ContainerBackend, detect_backend};
+use perry_runtime::{Promise, StringHeader, js_promise_new_cross_thread};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn js_container_setBackends(
                     return Err(format!(
                         "invalid backends JSON (expected JSON-encoded string[]): {}",
                         e
-                    ))
+                    ));
                 }
             };
 

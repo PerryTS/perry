@@ -16,13 +16,14 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, GetCursorPos, GetSystemMetrics, LoadIconW, LoadImageW, SetForegroundWindow, HICON,
-    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_LBUTTONUP, WM_RBUTTONUP,
+    DestroyIcon, GetCursorPos, GetSystemMetrics, HICON, IDI_APPLICATION, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LR_LOADFROMFILE, LoadIconW, LoadImageW, SM_CXSMICON, SM_CYSMICON,
+    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_LBUTTONUP,
+    WM_RBUTTONUP,
 };
 
 /// Per-tray callback message. Multiple trays multiplex through the same

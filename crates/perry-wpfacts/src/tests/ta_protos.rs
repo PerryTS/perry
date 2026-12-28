@@ -105,18 +105,42 @@ fn a_relinked_length_is_no_number() {
 fn a_view_has_the_kind_of_its_species() {
     for k in ["Uint8Array", "Int16Array", "Float64Array"] {
         let src = |pre: &str, mid: &str| {
-            format!("{pre}\nconst a: any = new {k}(16);\n{mid}\nconst v = a.subarray(0, 1);\nconsole.log(v[0]);\n")
+            format!(
+                "{pre}\nconst a: any = new {k}(16);\n{mid}\nconst v = a.subarray(0, 1);\nconsole.log(v[0]);\n"
+            )
         };
         assert!(view_proven(&src("", "")), "{k}: default species");
         for (pre, mid) in [
             ("", "a.constructor = Int32Array;".to_string()),
             ("", "a[process.argv[2]] = Int32Array;".to_string()),
-            ("", "Object.defineProperty(a, \"constructor\", { value: Int32Array });".to_string()),
-            ("", "Object.setPrototypeOf(a, Int32Array.prototype);".to_string()),
-            ("", format!("({k}.prototype as any).constructor = Int32Array;")),
-            ("", format!("Object.setPrototypeOf({k}.prototype, {{ x: 1 }}); delete ({k}.prototype as any).constructor;")),
-            ("", format!("Object.defineProperty({k}, Symbol.species, {{ get() {{ return Int32Array; }} }});")),
-            ("class S { static get [Symbol.species]() { return Int32Array; } }", "a.constructor = S;".to_string()),
+            (
+                "",
+                "Object.defineProperty(a, \"constructor\", { value: Int32Array });".to_string(),
+            ),
+            (
+                "",
+                "Object.setPrototypeOf(a, Int32Array.prototype);".to_string(),
+            ),
+            (
+                "",
+                format!("({k}.prototype as any).constructor = Int32Array;"),
+            ),
+            (
+                "",
+                format!(
+                    "Object.setPrototypeOf({k}.prototype, {{ x: 1 }}); delete ({k}.prototype as any).constructor;"
+                ),
+            ),
+            (
+                "",
+                format!(
+                    "Object.defineProperty({k}, Symbol.species, {{ get() {{ return Int32Array; }} }});"
+                ),
+            ),
+            (
+                "class S { static get [Symbol.species]() { return Int32Array; } }",
+                "a.constructor = S;".to_string(),
+            ),
         ] {
             assert!(!view_proven(&src(pre, &mid)), "{k}: {pre} {mid}");
         }
@@ -126,7 +150,9 @@ fn a_view_has_the_kind_of_its_species() {
 #[test]
 fn a_view_of_a_view_follows_the_species_too() {
     let src = |mid: &str| {
-        format!("const a = new Uint8Array(16);\nconst w: any = a.subarray(1);\n{mid}\nconst v = w.subarray(1);\nconsole.log(v[0]);\n")
+        format!(
+            "const a = new Uint8Array(16);\nconst w: any = a.subarray(1);\n{mid}\nconst v = w.subarray(1);\nconsole.log(v[0]);\n"
+        )
     };
     assert!(view_proven(&src("")));
     assert!(!view_proven(&src("w.constructor = Int32Array;")));
@@ -143,9 +169,13 @@ fn a_subclass_instance_runs_a_method_written_on_its_chain() {
     for k in KINDS {
         for pre in [
             format!("({k}.prototype as any).fill = function (o: any) {{ return o.hit; }};"),
-            format!("(Object.getPrototypeOf({k}.prototype) as any).fill = function (o: any) {{ return o.hit; }};"),
+            format!(
+                "(Object.getPrototypeOf({k}.prototype) as any).fill = function (o: any) {{ return o.hit; }};"
+            ),
             "(X.prototype as any).fill = function (o: any) { return o.hit; };".to_string(),
-            format!("Object.setPrototypeOf({k}.prototype, {{ fill(o: any) {{ return o.hit; }} }});"),
+            format!(
+                "Object.setPrototypeOf({k}.prototype, {{ fill(o: any) {{ return o.hit; }} }});"
+            ),
         ] {
             let pf = solve(&subclass(
                 k,
@@ -183,7 +213,9 @@ fn a_subclass_length_on_a_relinked_chain_is_no_number() {
     for k in KINDS {
         let src = subclass(
             k,
-            &format!("Object.setPrototypeOf({k}.prototype, {{ length: \"abc\" }});\nconst t: any = new X(2);\nconst n: any = t.length;\nconsole.log(n + 1);"),
+            &format!(
+                "Object.setPrototypeOf({k}.prototype, {{ length: \"abc\" }});\nconst t: any = new X(2);\nconst n: any = t.length;\nconsole.log(n + 1);"
+            ),
         );
         assert!(!length_value_quiet(&src), "{k}");
     }

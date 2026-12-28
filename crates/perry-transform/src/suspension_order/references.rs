@@ -6,11 +6,55 @@ use perry_hir::lower::receiver_local_call;
 use perry_hir::stable_hash::same_expr_structure;
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{
-    ArrayElement, CallArg, CompareOp, Expr, ImportSpecifier, Module, ModuleKind, Stmt,
+    ArrayElement, CallArg, CompareOp, Expr, ImportSpecifier, LogicalOp, Module, ModuleKind, Stmt,
+    UnaryOp,
 };
 use perry_hir::{Export, WithSetFallback};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+
+/// `object` is the guarded receiver of a private getter, whose read runs code.
+fn is_private_accessor(object: &Expr) -> bool {
+    matches!(object, Expr::PrivateGuard { kind: 2..=4, .. })
+}
+
+/// `guarded == null || !(#name in guarded)`, for a guarded receiver.
+fn lacks_private_name(guarded: &Expr) -> Option<Expr> {
+    let Expr::PrivateGuard {
+        class_name,
+        class_id,
+        field_name,
+        kind,
+        op,
+        receiver_is_brand_owner,
+        object,
+    } = guarded
+    else {
+        return None;
+    };
+    Some(Expr::Logical {
+        byte_offset: 0,
+        op: LogicalOp::Or,
+        left: Box::new(Expr::Compare {
+            byte_offset: 0,
+            op: CompareOp::LooseEq,
+            left: object.clone(),
+            right: Box::new(Expr::Null),
+        }),
+        right: Box::new(Expr::Unary {
+            op: UnaryOp::Not,
+            operand: Box::new(Expr::PrivateBrandCheck {
+                class_name: class_name.clone(),
+                class_id: *class_id,
+                field_name: field_name.clone(),
+                kind: *kind,
+                is_static: *op >= 2,
+                receiver_is_brand_owner: *receiver_is_brand_owner,
+                object: object.clone(),
+            }),
+        }),
+    })
+}
 
 /// What an import names, and what its module assigns again after declaring it.
 #[derive(Clone, Debug, PartialEq)]
@@ -497,6 +541,7 @@ impl Hoist<'_> {
         let may_change = NAMES.with(|names| {
             let names = names.borrow();
             match callee.as_ref() {
+                Expr::PropertyGet { object, .. } if is_private_accessor(object) => true,
                 Expr::PropertyGet { property, .. } => {
                     names.accessors.contains(property) || names.written.contains(property)
                 }
@@ -512,7 +557,8 @@ impl Hoist<'_> {
             Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }
                 if assigned
                     || may_change
-                        && !matches!(object.as_ref(), Expr::PrivateGuard { kind, .. } if *kind != 0)
+                        && (is_private_accessor(object)
+                            || !matches!(object.as_ref(), Expr::PrivateGuard { kind, .. } if *kind != 0))
                         && (super::is_fixed(object) || !is_static_path(object)) =>
             {
                 object.as_ref().clone()
@@ -572,6 +618,15 @@ impl Hoist<'_> {
         let (Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }) = &member else {
             return;
         };
+        // So does the read of a private name that `object` does not have.
+        if let Some(condition) = lacks_private_name(object) {
+            self.hoisted.push(Stmt::If {
+                condition,
+                then_branch: vec![Stmt::Expr(member)],
+                else_branch: None,
+            });
+            return;
+        }
         // An access path stays by name; only a receiver that is a value of its
         // own can be null.
         let checked = match object.as_ref() {

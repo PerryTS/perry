@@ -43,15 +43,19 @@ mod tests {
     fn every_arity_of_a_name_imports_the_same_function() {
         for arity in [0, 8] {
             let attrs = super::declaration_attrs(&super::symbol("bloom_draw_rect", arity));
-            assert!(attrs
-                .unwrap()
-                .ends_with(r#""wasm-import-name"="bloom_draw_rect""#));
+            assert!(
+                attrs
+                    .unwrap()
+                    .ends_with(r#""wasm-import-name"="bloom_draw_rect""#)
+            );
         }
         assert_eq!(super::parse_alias(&super::alias("a_b")), Some("a_b"));
         let spread = super::declaration_attrs(&super::spread_symbol("bloom_draw_rect"));
-        assert!(spread
-            .unwrap()
-            .contains(r#""ffi_spread" "wasm-import-name"="bloom_draw_rect""#));
+        assert!(
+            spread
+                .unwrap()
+                .contains(r#""ffi_spread" "wasm-import-name"="bloom_draw_rect""#)
+        );
         assert_eq!(super::declaration_attrs("bloom_draw_rect"), None);
     }
 }

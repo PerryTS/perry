@@ -134,8 +134,9 @@ fn scan(ctx: &mut FnCtx<'_>, data: &str, len: &str, slow: &str) {
 }
 
 /// The inline-string bytes of a slot that are not ASCII payload: bit 7 of each
-/// of the five payload bytes (`string::admit` tests the same mask).
-const SHORT_NON_ASCII_MASK: &str = "551911719040";
+/// of the five payload bytes (`string::admit` tests the same mask), and bit 47,
+/// which no inline string has: a growing string is refused with it.
+pub(super) const SHORT_NON_ASCII_MASK: &str = "141289400074368";
 
 /// The UTF-16 length of the element at `index`, as a u32. The slot was proven
 /// by [`scan`] to be a heap string or an inline ASCII string.

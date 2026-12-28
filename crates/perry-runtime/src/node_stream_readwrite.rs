@@ -4,7 +4,7 @@ use crate::closure::{js_closure_alloc, js_closure_set_capture_f64, js_closure_se
 use crate::gc::RuntimeHandle;
 #[cfg(test)]
 use crate::object::js_object_get_field_by_name_f64;
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
 use crate::value::JSValue;
 
 #[path = "node_stream_readwrite/keys.rs"]
@@ -82,10 +82,10 @@ impl StateKey for Slot {
         if std::env::var_os("PERRY_TEST_STREAM_MODE_BY_NAME").is_some() {
             match self {
                 Slot::ReadableObjectMode => {
-                    return StateKey::read(hidden_key(b"readableObjectMode"), value)
+                    return StateKey::read(hidden_key(b"readableObjectMode"), value);
                 }
                 Slot::WritableObjectMode => {
-                    return StateKey::read(hidden_key(b"writableObjectMode"), value)
+                    return StateKey::read(hidden_key(b"writableObjectMode"), value);
                 }
                 _ => {}
             }
@@ -544,7 +544,10 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
-            if held && super::read_more::has_rest(s.get_nanbox_f64()) {
+            if held
+                && super::read_more::has_rest(s.get_nanbox_f64())
+                && super::read_more::read_threw(s.get_nanbox_f64())
+            {
                 let lost = crate::array::js_array_shift_f64(pending());
                 super::readable_from_promises::consume_readable_buffered_front(
                     s.get_nanbox_f64(),

@@ -1,10 +1,9 @@
 //! `perry/ui` Table as an HTML table, selecting and sorting as `NSTableView` does.
-use super::dom::{element, Dom};
-use super::{with_text, Host};
+use super::dom::{Dom, element};
+use super::{Host, with_text};
 use crate::web_state::{self, Callback, Control};
-use crate::{closure, gc, string, value, StringHeader};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use crate::{StringHeader, closure, gc, string, value};
+use std::collections::BTreeSet;
 
 #[cfg(test)]
 use self::sink::*;
@@ -18,7 +17,7 @@ unsafe extern "C" {
 }
 
 #[derive(Default)]
-struct Table {
+pub(super) struct Table {
     columns: usize,
     rows: usize,
     render: Option<Callback>,
@@ -75,13 +74,11 @@ impl Selection {
     }
 }
 
-crate::perry_thread_local! {
-    static TABLES: RefCell<BTreeMap<i64, Table>> = RefCell::default();
-}
-
-/// No borrow is held across `f`, so it must not call into the guest.
 fn table<T>(node: i64, f: impl FnOnce(&mut Table) -> T) -> Option<T> {
-    TABLES.with(|all| all.borrow_mut().get_mut(&node).map(f))
+    crate::web_state::with_widgets(|w| match w.nodes.get_mut(&node)? {
+        super::Widget::Table(state) => Some(f(state)),
+        _ => None,
+    })
 }
 
 fn call2(callback: &Callback, a: f64, b: f64) -> f64 {
@@ -186,8 +183,8 @@ pub extern "C" fn perry_ui_table_create(rows: f64, columns: f64, render: f64) ->
         body: child_element(grid, "tbody"),
         ..Table::default()
     };
-    TABLES.with(|all| all.borrow_mut().insert(node, state));
     let listener = web_state::listener(Control::Widget { widget: node });
+    super::register_widget(node, super::Widget::Table(state), listener);
     unsafe { perry_dom_on_pick(node as i32, listener) };
     reload(node);
     node

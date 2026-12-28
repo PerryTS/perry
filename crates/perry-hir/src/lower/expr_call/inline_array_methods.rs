@@ -7,7 +7,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::*;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 pub(super) fn try_inline_array_methods(
     ctx: &mut LoweringContext,

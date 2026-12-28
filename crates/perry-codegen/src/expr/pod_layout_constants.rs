@@ -1,9 +1,9 @@
-use anyhow::{bail, Result};
-use perry_hir::types::Type;
+use anyhow::{Result, bail};
 use perry_hir::Expr;
+use perry_hir::types::Type;
 
 use crate::nanbox::double_literal;
-use crate::native_value::{layout_decision_for_type, PodLayoutDecision, PodLayoutManifest};
+use crate::native_value::{PodLayoutDecision, PodLayoutManifest, layout_decision_for_type};
 
 use super::FnCtx;
 

@@ -1,5 +1,5 @@
 //! The byte proof's receiver identity is the existing precise root.
-use perry_hir::{types::Type, Expr, Stmt};
+use perry_hir::{Expr, Stmt, types::Type};
 
 #[test]
 fn receiver_identity_after_a_collecting_call_uses_the_relocated_root() {

@@ -30,7 +30,7 @@ use crate::lower_decl::{
 use crate::lower_patterns::{get_pat_name, is_rest_param, lower_param_bindings};
 use crate::lower_types::{extract_param_type_with_ctx, extract_ts_type_with_ctx};
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// Lower an object-literal property *value* with NamedEvaluation: when the
 /// value is an anonymous function / arrow / class expression and the property
@@ -282,6 +282,7 @@ fn lower_method_prop(
             default: None,
             decorators: Vec::new(),
             is_rest: is_rest_param(&param.pat),
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);
@@ -438,6 +439,7 @@ fn lower_method_prop(
         let has_synth_args = params.last().is_some_and(|p| p.arguments_object.is_some());
         ctx.func_defaults
             .push((func_id, defaults, param_ids, rest_idx, has_synth_args));
+        ctx.note_in_class_bodies(&func_id.to_string());
         ctx.pending_functions.push(Function {
             byte_offset: method.function.span.lo.0,
             id: func_id,
@@ -581,6 +583,7 @@ fn lower_accessor_prop(
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
         }
@@ -688,7 +691,7 @@ fn lower_accessor_prop(
         is_arrow: false,
         is_async: false,
         is_generator: false,
-        is_strict: ctx.current_strict,
+        is_strict: accessor_strict,
     };
     Ok(Some((accessor_key, closure)))
 }
@@ -1035,6 +1038,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
 
@@ -1549,6 +1553,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut body: Vec<Stmt> = Vec::with_capacity(computed_post_init.len() * 4 + 1);

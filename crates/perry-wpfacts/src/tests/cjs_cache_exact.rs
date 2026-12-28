@@ -15,7 +15,7 @@ use super::*;
 /// A program with one compiled module record (`/cx-a.js`, exports an `A`)
 /// in the program's cache, installed as `require.cache`, plus `body`.
 fn with_cache(body: &str) -> ProgramFacts {
-    facts(&format!(
+    cjs_facts(&format!(
         r#"
         class A {{ x = 1; }}
         class B {{ y = 2; }}
@@ -34,8 +34,7 @@ fn with_cache(body: &str) -> ProgramFacts {
     ))
 }
 
-/// The cache object is stable (`order.rs` `cjs_cache_stable`): its layout
-/// neither HARD nor escaped.
+/// The cache object is stable: its layout is neither HARD nor escaped.
 fn cache_stable(pf: &ProgramFacts) -> bool {
     pf.templates
         .iter()
@@ -119,7 +118,7 @@ fn computed_requires_share_one_runtime_record() {
         .iter()
         .find(|t| t.display.contains("__PerryDeclaredKeys"))
         .expect("cache template");
-    let slot = field(cache, "/cx-b.js");
+    let slot = field(cache, &format!("{CJS_ROOT}cx-b.js"));
     assert_eq!(slot.kind.builtin_objs, 1, "{:?}", slot.kind.objs);
 }
 
@@ -200,7 +199,7 @@ fn linked_records_reach_module_children() {
 /// the records computed requires cache never reach it.
 #[test]
 fn the_main_record_stays_one_record_beside_computed_requires() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
         class M { m = 1; }
         __perry_cjs_install(__perry_declared_keys("/cm-a.js"), { exports: new M(), __perry_cjs_record: true });

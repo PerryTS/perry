@@ -1,15 +1,12 @@
 use super::*;
 
 pub(in crate::derive) fn own_length(m: &Model, toks: &[Tok], prim: u16) -> Option<Vec<String>> {
-    let (prim, arms) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    let (prim, arms) = nullish_arms(toks, prim).unwrap_or((prim, Vec::new()));
     if prim != 0 && prim != crate::model::prim::STR {
         return None;
     }
     let mut receivers = arms;
     for &t in toks {
-        if m.closed_marker(t) {
-            continue;
-        }
         if !exact_array(m, t) {
             return None;
         }
@@ -46,16 +43,12 @@ pub(in crate::derive) fn indexed_length(
     prim: u16,
 ) -> Option<Vec<String>> {
     use crate::builtins::NativeFamily;
-    let (prim, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    let (prim, mut receivers) = nullish_arms(toks, prim).unwrap_or((prim, Vec::new()));
     // R-NULLISH-FAMILY: nullish beside typed arrays only (no Array, no
     // String): the TypeError arm of each nullish value.
     let nn_obj = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF);
     if nn_obj != 0 {
-        if prim & !nn_obj != 0
-            || toks
-                .iter()
-                .any(|&t| !m.closed_marker(t) && exact_array(m, t))
-        {
+        if prim & !nn_obj != 0 || toks.iter().any(|&t| exact_array(m, t)) {
             return None;
         }
         receivers.extend(typeerror_arms(nn_obj));
@@ -100,15 +93,12 @@ pub(in crate::derive) fn indexed_length(
                 "WHY_INDEXED length @{} refused {} marker={} kind={kind} species={species:?}",
                 s.byte_offset,
                 m.tok_name(t),
-                m.is_marker(t)
+                false
             );
         }
     };
     let mut typed = false;
     for &t in toks {
-        if m.closed_marker(t) {
-            continue;
-        }
         if !exact_array(m, t) {
             let TokKind::Obj(tm, _) = m.toks[t as usize] else {
                 refused(t);
@@ -121,10 +111,7 @@ pub(in crate::derive) fn indexed_length(
                     ..
                 }
             );
-            if !is_typed
-                || m.is_marker(t)
-                || !native_own_free(m, NativeFamily::TypedArray, t, s.key)
-            {
+            if !is_typed || !native_own_free(m, NativeFamily::TypedArray, t, s.key) {
                 if !is_typed {
                     refused(t);
                 }
@@ -133,10 +120,16 @@ pub(in crate::derive) fn indexed_length(
                     eprintln!(
                         "WHY_INDEXED {} marker={} escaped={:?} hard={:?} writers={} relink={} acc={}",
                         m.tok_name(t),
-                        m.is_marker(t),
+                        false,
                         m.escaped.get(&t).map(|r| m.reasons[*r as usize].clone()),
-                        m.hard.get(&t).map(|(k, r)| format!("{} {}", k.code(), m.reasons[*r as usize])),
-                        m.writers.get(&(tm, a)).is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty()),
+                        m.hard.get(&t).map(|(k, r)| format!(
+                            "{} {}",
+                            k.code(),
+                            m.reasons[*r as usize]
+                        )),
+                        m.writers
+                            .get(&(tm, a))
+                            .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty()),
                         m.super_relink.contains(&t),
                         m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()),
                     );
@@ -190,7 +183,6 @@ pub(in crate::derive) fn args_own_length(m: &Model, t: Tok, a: Atom) -> bool {
     };
     let tpl = &m.tmpls[tm as usize];
     matches!(tpl.kind, TmplKind::Args { .. })
-        && !m.is_marker(t)
         && !m.is_escaped(t)
         && !m.hard.contains_key(&t)
         && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
@@ -200,20 +192,13 @@ pub(in crate::derive) fn args_own_length(m: &Model, t: Tok, a: Atom) -> bool {
 
 /// Is every value of token `t` an Array exotic object (ECMA-262 10.4.2)?
 /// An array site of this unit (a literal, a rest parameter, an ArrayCreate
-/// result), an own-keys result (`keys`, `arraybox`), or another unit's
-/// array its owner publishes as an Array (`ValueContract::arrays`,
-/// `arrayboxes`; one it publishes as made, `made_arrays`, has ⊤ for its
-/// constructor). Not the
-/// `arguments` object (`TmplKind::Args`), not a container of primitives,
-/// not a marker. An array made with ArraySpeciesCreate (10.4.2.3) is one
+/// result) or an own-keys result. Arguments objects and primitive containers do not
+/// qualify. An array made with ArraySpeciesCreate (10.4.2.3) is one
 /// only while the constructor the algorithm takes (`Template::species`: the
 /// receivers' `constructor` and its `@@species`, as the solve looked them
 /// up) is `%Array%` or no object: `undefined` (or a `null` species) is an
 /// ArrayCreate, any other primitive throws before an array is made.
 pub(crate) fn exact_array(m: &Model, t: Tok) -> bool {
-    if m.is_marker(t) {
-        return false;
-    }
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
         return false;
     };

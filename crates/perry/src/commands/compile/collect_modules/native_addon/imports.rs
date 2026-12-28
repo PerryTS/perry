@@ -1,10 +1,10 @@
 //! Read addon import names without requiring a named dylib for every symbol.
 
 use anyhow::{Context, Result};
+use object::Object;
 use object::read::elf::{Dyn, ElfFile, FileHeader};
 use object::read::macho::{MachHeader, MachOFile, Nlist};
-use object::Object;
-use perry_runtime_manifest::{node_api_import_reach, NodeApiReach};
+use perry_runtime_manifest::{NodeApiReach, node_api_import_reach};
 use std::collections::BTreeSet;
 
 /// What an addon binary reaches: a native addon reaches what its Node-API

@@ -42,16 +42,13 @@ use crate::model::Model;
 
 /// `PERRY_ARRAY_FILL_BIRTH=0` turns the fill birth off.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_ARRAY_FILL_BIRTH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_ARRAY_FILL_BIRTH")
 }
 
 /// Every fill birth (module docs): `(module, offset, k)`, sorted, one per
 /// offset.
 pub(crate) fn births(m: &Model) -> Vec<(u32, u32, u32)> {
-    if !m.fill_births || !m.array_reps || m.aborted || m.unit_mode {
+    if !m.fill_births || !m.array_reps || m.aborted {
         return Vec::new();
     }
     let dense = i64::from(perry_abi::MAX_FRESH_DENSE_ARRAY_LENGTH);

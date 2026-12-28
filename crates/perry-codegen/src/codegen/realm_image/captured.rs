@@ -12,7 +12,7 @@
 //! the image. The collector treats both as image cells (`gc/image_cells.rs`):
 //! never moved or swept, a later heap store into it remembered.
 
-use super::{program_section, slot_init, Slot, TagFixup, GC_HEADER_SIZE, IMAGE_CELL_FLAGS};
+use super::{GC_HEADER_SIZE, IMAGE_CELL_FLAGS, Slot, TagFixup, program_section, slot_init};
 use crate::module::LlModule;
 
 pub(crate) struct CapturedCell<'a> {

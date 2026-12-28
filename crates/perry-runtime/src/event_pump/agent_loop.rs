@@ -661,11 +661,7 @@ pub(crate) fn take_closed_completions<K: Eq + std::hash::Hash>(
             && !crate::turnloop_proc::owns(c.token)
             && !crate::turnloop_pool::owns(c.token)
             && !crate::turnloop_post::owns(c.token);
-        if net {
-            owner_of(c)
-        } else {
-            None
-        }
+        if net { owner_of(c) } else { None }
     };
     STAGED
         .with(|staged| take_with_retired(&mut staged.borrow_mut(), net_cell, select, retires_with))

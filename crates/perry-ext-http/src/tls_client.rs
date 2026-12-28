@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn verifies_directly_trusted_version_1_certificate() {
-        use rustls::pki_types::{pem::PemObject, CertificateDer};
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
         let endpoint = fixture(include_str!("../tests/fixtures/agent3-cert.pem.b64"));
         let endpoint = CertificateDer::from_pem_slice(&endpoint).unwrap();
         let ca2 = fixture(include_str!("../tests/fixtures/ca2-cert.pem.b64"));

@@ -4,7 +4,7 @@
 //! two things that are the *server's* decisions rather than the codec's — the
 //! subsystem slot and Node's idle-close arithmetic.
 
-use crate::server::server::{idle_close, idle_close_ms, HttpServer};
+use crate::server::server::{HttpServer, idle_close, idle_close_ms};
 
 #[test]
 fn the_subsystem_slot_is_within_the_runtime_registry_and_not_nets() {

@@ -15,7 +15,7 @@
 //! both directions: a `./lib.ts` import must reach the cross-module symbol,
 //! and a genuine `perry/system` import must still reach the native one.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Import, ImportSpecifier, Module, ModuleInitKind, ModuleKind, Stmt};
 

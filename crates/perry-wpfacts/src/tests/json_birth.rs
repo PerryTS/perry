@@ -39,8 +39,7 @@ fn sees_nested(src: &str, cfg: FactsConfig, key: &str) {
 /// vscode-textmate's grammar list: the parsed entries go into a Map a
 /// closure of the same run reads.
 /// node (argv `[{"id":"a","list":["x"]}]`): prints `["x"]`.
-const THROUGH_A_MAP: &str =
-    "const m = new Map<string, any>(); const list: any[] = JSON.parse(text); \
+const THROUGH_A_MAP: &str = "const m = new Map<string, any>(); const list: any[] = JSON.parse(text); \
      for (const g of list) m.set(g.id, g); \
      return { get: (s: string) => { const g = m.get(s); return g ? g.list : undefined; } };";
 

@@ -12,7 +12,7 @@ use crate::ir::Expr;
 use crate::lower_decl::{lower_class_from_ast, prepare_ordered_class_computed_names};
 use crate::lower_types::extract_ts_type_with_ctx;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Non-identifier callee (e.g. `new (condition ? A : B)()` or `new someVar()`),
 /// including the `new (class extends X { ... })()` class-expression form.
@@ -36,7 +36,8 @@ pub(crate) fn lower_new_non_ident(
         // run when the class expression is evaluated, before its constructor
         // is called. Route classes with static initializers through the
         // ordinary class-expression lowering, then construct the resulting
-        // evaluated class value.
+        // evaluated class value. An expression that can run again takes the
+        // same way: each evaluation is a class of its own.
         let has_static_initializers = class_expr.class.body.iter().any(|member| {
             matches!(
                 member,
@@ -55,7 +56,8 @@ pub(crate) fn lower_new_non_ident(
                     })
             )
         });
-        if has_static_initializers {
+        let runs_once = ctx.scope_depth == 0 && ctx.inside_block_scope == 0;
+        if has_static_initializers || !runs_once {
             let class_value = lower_expr(ctx, callee_expr)?;
             let args = new_expr
                 .args

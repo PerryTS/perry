@@ -4,21 +4,22 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use perry_ffi::{
-    alloc_null_proto_object, alloc_string, get_handle, register_handle, ErrorKind, GcRootVisitor,
-    JsClosure, JsValue, RawClosureHeader, StringHeader, TransientRootScope, TransientRootedNanbox,
+    ErrorKind, GcRootVisitor, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    TransientRootScope, TransientRootedNanbox, alloc_null_proto_object, alloc_string, get_handle,
+    register_handle,
 };
 
-use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
+use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
 use crate::server::response::{response_socket, response_state, response_state_mut};
 use crate::server::server::{
-    finalize_or_park_request, js_node_http_server_close, js_node_http_server_close_all_connections,
-    object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
-    HttpPendingRequest, HttpServer,
+    HttpPendingRequest, HttpServer, finalize_or_park_request, js_node_http_server_close,
+    js_node_http_server_close_all_connections, object_handle,
+    synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
 };
 use crate::server::turnloop_route as route;
 use crate::server::types::{
-    js_handle_clear_side_tables, js_promise_run_microtasks, js_value_is_closure,
-    jsvalue_to_owned_string, read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
+    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables, js_promise_run_microtasks,
+    js_value_is_closure, jsvalue_to_owned_string, read_string_header,
 };
 
 mod body_stream;

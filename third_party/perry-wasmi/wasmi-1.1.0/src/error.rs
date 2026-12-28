@@ -2,9 +2,9 @@ use super::errors::{
     EnforcedLimitsError, FuncError, GlobalError, InstantiationError, IrError, LinkerError,
 };
 use crate::{
+    TrapCode,
     engine::{ResumableError, ResumableHostTrapError, ResumableOutOfFuelError, TranslationError},
     module::ReadError,
-    TrapCode,
 };
 use alloc::{boxed::Box, string::String};
 use core::{fmt, fmt::Display};

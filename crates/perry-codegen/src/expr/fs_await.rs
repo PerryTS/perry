@@ -23,10 +23,10 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::double_literal;
-use crate::rooting::{with_rooted_group, Repr};
+use crate::rooting::{Repr, with_rooted_group};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, unbox_to_i64, FnCtx};
+use super::{FnCtx, lower_expr, unbox_to_i64};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {

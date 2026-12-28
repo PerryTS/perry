@@ -4,20 +4,20 @@
 //! uxtheme class, while owner/custom-drawn controls need matching GDI colors.
 
 use crate::wide::to_wide;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, FillRect, GetSysColor, GetSysColorBrush, InvalidateRect,
-    SetBkColor, SetTextColor, COLOR_WINDOW, COLOR_WINDOWTEXT, HBRUSH, HDC,
+    COLOR_WINDOW, COLOR_WINDOWTEXT, CreateSolidBrush, DeleteObject, FillRect, GetSysColor,
+    GetSysColorBrush, HBRUSH, HDC, InvalidateRect, SetBkColor, SetTextColor,
 };
 use windows::Win32::UI::Controls::SetWindowTheme;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, GetClientRect, GetParent, SendMessageW, WM_COMMAND, WM_CONTEXTMENU,
     WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORSTATIC, WM_DRAWITEM, WM_ERASEBKGND,
 };
+use windows::core::{BOOL, PCWSTR};
 
 const MODE_UNKNOWN: u8 = 0;
 const MODE_LIGHT: u8 = 1;

@@ -1768,6 +1768,7 @@ POLL_CAPABLE_RUNTIME = {
     #   js_uint8array_new            -> js_typed_array_get, js_uint8array_from_array
     #   js_typed_array_new_from_array-> js_array_get_f64
     #   js_buffer_from_array         -> js_array_get_f64
+    #   js_buffer_from_args          -> js_buffer_from_value
     #   js_buffer_from_value         -> js_buffer_from_array
     #   js_buffer_alloc_fill_value   -> js_buffer_from_value
     #
@@ -1776,7 +1777,7 @@ POLL_CAPABLE_RUNTIME = {
     # destination as it goes. `Buffer.from(arr)` / `new Uint8Array(arr)` are
     # therefore collection points like any other element-reading builtin.
     "js_uint8array_new", "js_typed_array_new_from_array",
-    "js_buffer_from_array", "js_buffer_from_value",
+    "js_buffer_from_args", "js_buffer_from_array", "js_buffer_from_value",
     "js_buffer_alloc_fill_value",
     "js_string_replace_regex_fn", "js_string_replace_string_fn",
     "js_string_replace_all_regex_fn", "js_string_replace_all_string_fn",
@@ -1885,7 +1886,7 @@ POLL_CAPABLE_RUNTIME = {
     "js_reflect_construct", "js_regexp_construct_call",
     "js_string_concat_box",
     "js_string_from_char_code_array",
-    "js_string_index_get_boxed", "js_string_substr",
+    "js_string_index_get_boxed", "js_string_index_get_number", "js_string_substr",
     "js_super_construct_apply",
     # Class-chain form of the above: it runs the parent constructor through
     # js_class_value_super_construct_site, i.e. user JS.

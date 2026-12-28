@@ -15,8 +15,8 @@
 //! prebuilt runtime (`PERRY_NO_AUTO_OPTIMIZE`) must link its witnesses too.
 //! Release codegen never calls it.
 
-use crate::object::ObjectHeader;
 use crate::StringHeader;
+use crate::object::ObjectHeader;
 
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
@@ -93,6 +93,7 @@ fn string_bytes(ptr: *const StringHeader) -> Option<Vec<u8>> {
 /// The bytes of a key in an object's key list, without materializing or
 /// interning anything (heap string or SSO immediate).
 fn key_value_bytes(bits: u64) -> Option<Vec<u8>> {
+    let bits = crate::value::flat_string_bits(bits);
     match bits & TAG_MASK {
         STRING_TAG => string_bytes((bits & POINTER_MASK) as *const StringHeader),
         SHORT_STRING_TAG => {
@@ -728,6 +729,7 @@ mod report;
 use report::Witness;
 
 fn key_matches(bits: u64, expected: &[u8]) -> bool {
+    let bits = crate::value::flat_string_bits(bits);
     match bits & TAG_MASK {
         STRING_TAG => unsafe {
             let ptr = (bits & POINTER_MASK) as *const StringHeader;

@@ -123,6 +123,7 @@ fn a_call_on_one_branch_moves_the_check_in_front_of_its_block() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }];
     m.functions = vec![

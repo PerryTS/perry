@@ -3,8 +3,8 @@ use crate::{AsyncImport, Host, Options};
 use futures_lite::future::{block_on, poll_once};
 use serde_json::json;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
 
 struct Cleanup {

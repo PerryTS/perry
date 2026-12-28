@@ -21,7 +21,7 @@ impl Model {
             }
             // Rule PXCALL: a value of Proxy `p`'s target that may be
             // callable (not an ordinary object without [[Call]],
-            // `no_call_tok`; a marker, ⊤ or a builtin may be one) gives `p`
+            // `no_call_tok`; ⊤ or a builtin may be one) gives `p`
             // its [[Call]]. A Proxy here reaches `proxy_apply` instead.
             Cons::ProxyCallee { p } => {
                 if toks.iter().any(|&t| !self.no_call_tok(t)) {
@@ -103,18 +103,6 @@ impl Model {
                         TokKind::ClassObj(tm) => {
                             let inst = self.tok(TokKind::Obj(tm, NO_CTX));
                             self.mark_hard(inst, Hard::E11ReflectConstruct, reason);
-                        }
-                        // DECISIONS 210: another unit's constructor function:
-                        // the hard mark lands on its owner's layout (a census
-                        // report); unpublished, the function escapes.
-                        TokKind::Func(f, _) if self.foreign_ctor.contains_key(&f) => {
-                            match self.foreign_ctor[&f] {
-                                Some((_, tm)) => {
-                                    let inst = self.tok(TokKind::Obj(tm, NO_CTX));
-                                    self.mark_hard(inst, Hard::E11ReflectConstruct, reason);
-                                }
-                                None => self.escape(t, reason),
-                            }
                         }
                         TokKind::Func(f, _) => {
                             let tm = self.fn_inst_template(f);

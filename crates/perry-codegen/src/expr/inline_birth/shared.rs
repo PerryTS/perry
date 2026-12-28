@@ -3,7 +3,7 @@
 //! pointer requests slow allocation; no object exists across that call.
 use crate::expr::FnCtx;
 use crate::function::LlFunction;
-use crate::types::{I64, I8, PTR};
+use crate::types::{I8, I64, PTR};
 
 const CLASS: &str = "perry_birth_class";
 const EMPTY: &str = "perry_birth_empty_array";

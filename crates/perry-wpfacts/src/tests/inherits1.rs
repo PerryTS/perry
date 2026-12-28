@@ -52,7 +52,9 @@ fn emit_through_an_inherited_emitter_calls_the_listener() {
 /// constructor `inherits` keeps there): no ⊤.
 #[test]
 fn own_method_and_super_after_inherits_create_no_top() {
-    let src = format!("{P}console.log(s.size());\nconst B: any = (S as any).super_;\nconsole.log(new R(B === EventEmitter).v);\n");
+    let src = format!(
+        "{P}console.log(s.size());\nconst B: any = (S as any).super_;\nconsole.log(new R(B === EventEmitter).v);\n"
+    );
     let stops = stop_blocks(&src);
     assert!(stops.is_empty(), "{stops:#?}");
 }

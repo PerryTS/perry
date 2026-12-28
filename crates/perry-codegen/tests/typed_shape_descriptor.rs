@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, Type};
 use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Stmt};
 

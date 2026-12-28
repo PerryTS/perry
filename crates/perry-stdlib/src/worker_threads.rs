@@ -9,7 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -17,8 +17,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use perry_runtime::agent::AgentId;
 use perry_runtime::closure::ClosureHeader;
 use perry_runtime::messaging::port_transport::{self, Lease};
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::thread::{deserialize_nanbox_on_current_thread, SerializedValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::thread::{SerializedValue, deserialize_nanbox_on_current_thread};
 use perry_runtime::value::JSValue;
 
 // #7764: async-bridge entry points that exist in both feature configurations.

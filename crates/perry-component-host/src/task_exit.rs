@@ -1,7 +1,7 @@
 //! Private callback EXIT notifications. A candidate becomes observable only
 //! after the enclosing VM poll succeeds, including its exit validation.
 mod instrument;
-use crate::{asynchronous::retention::Registry as Origins, InvocationId, StoreData};
+use crate::{InvocationId, StoreData, asynchronous::retention::Registry as Origins};
 use anyhow::Result;
 use futures_channel::oneshot;
 use perry_wit::World;
@@ -21,13 +21,14 @@ pub(crate) struct Registry(Arc<Mutex<State>>);
 impl Registry {
     pub fn wait(&self, origin: InvocationId) -> oneshot::Receiver<()> {
         let (send, receive) = oneshot::channel();
-        assert!(self
-            .0
-            .lock()
-            .unwrap()
-            .waiters
-            .insert(origin, send)
-            .is_none());
+        assert!(
+            self.0
+                .lock()
+                .unwrap()
+                .waiters
+                .insert(origin, send)
+                .is_none()
+        );
         receive
     }
     pub fn candidate(&self, task: GuestTaskId, origin: InvocationId) {

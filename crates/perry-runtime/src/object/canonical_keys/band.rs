@@ -636,8 +636,16 @@ unsafe fn scratch_band_differs(
                 let row = |n: &Node| {
                     format!(
                         "addr={:#x} pub={} parent={} hash={:#x} next={} len={} all_ptr={} backing={} run={} plain={}",
-                        n.addr, n.published, n.parent, n.edge_hash, n.next, n.len, n.all_ptr,
-                        n.backing_slots, n.run, n.image_plain
+                        n.addr,
+                        n.published,
+                        n.parent,
+                        n.edge_hash,
+                        n.next,
+                        n.len,
+                        n.all_ptr,
+                        n.backing_slots,
+                        n.run,
+                        n.image_plain
                     )
                 };
                 return Some(format!(

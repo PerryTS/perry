@@ -345,7 +345,9 @@ mod host {
 
     #[test]
     fn objects_link_to_their_creation_realm_intrinsics() {
-        if run_child("object::object_ops::prototype::creation_realm_tests::host::objects_link_to_their_creation_realm_intrinsics") {
+        if run_child(
+            "object::object_ops::prototype::creation_realm_tests::host::objects_link_to_their_creation_realm_intrinsics",
+        ) {
             return;
         }
         std::thread::Builder::new()

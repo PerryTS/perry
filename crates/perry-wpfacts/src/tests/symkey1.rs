@@ -162,8 +162,7 @@ fn symkey1_string_key_still_writes_the_name() {
 /// Next's bundle as the facts lowering has it: `rf` is a `let` in a closure
 /// initialized with the pair `NamespacePatched(Symbol) ?
 /// globalThis.Symbol.for("next-patch") : Symbol.for("next-patch")`.
-const NEXT_PATCH: &str =
-    "(() => { (() => { let rp = new Set([1]), rf = Symbol.for(\"next-patch\");\n\
+const NEXT_PATCH: &str = "(() => { (() => { let rp = new Set([1]), rf = Symbol.for(\"next-patch\");\n\
      function ry() { if ((globalThis as any)[rf]) return rp;\n\
      const n = function () { (globalThis as any)[rf] = !0; }; n(); return rp; }\n\
      ry(); })(); })();";

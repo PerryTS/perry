@@ -1,5 +1,5 @@
 use super::*;
-use crate::codegen_abi::{WordSplit, LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN, NATIVE_LAYOUT_ROWS};
+use crate::codegen_abi::{LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN, NATIVE_LAYOUT_ROWS, WordSplit};
 
 fn record() -> ShapeRecord {
     ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0)
@@ -10,9 +10,10 @@ fn reservation_and_identity_absence_never_commit_records() {
     let mut slab = ShapeSlab::new();
     assert_eq!(slab.region.committed_bytes(), 0);
     assert!(slab.record_ptr(ShapeId(SHAPE_ID_BASE + 123)).is_none());
-    assert!(slab
-        .record_ptr(ShapeId(EXOTIC_SHAPE_ID_BASE + 17))
-        .is_none());
+    assert!(
+        slab.record_ptr(ShapeId(EXOTIC_SHAPE_ID_BASE + 17))
+            .is_none()
+    );
     assert_eq!(slab.region.committed_bytes(), 0);
     let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
     let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
@@ -66,9 +67,10 @@ fn page_boundary_keeps_partial_page_and_a_slab_without_generations_never_reuses_
     let low = ShapeId(SHAPE_ID_BASE + 100 + boundary - 1);
     slab.remove(low).unwrap();
     assert!(slab.record_ptr(low).is_none());
-    assert!(slab
-        .record_ptr(ShapeId(SHAPE_ID_BASE + 100 + boundary))
-        .is_some());
+    assert!(
+        slab.record_ptr(ShapeId(SHAPE_ID_BASE + 100 + boundary))
+            .is_some()
+    );
 }
 
 #[test]
@@ -629,12 +631,16 @@ fn agents_reuse_only_their_own_rows() {
     }
     for p in &a_again {
         let row = ShapeSlab::<3>::row_of(p.word);
-        assert!(a_words
-            .iter()
-            .any(|q| ShapeSlab::<3>::row_of(q.word) == row));
-        assert!(b_words
-            .iter()
-            .all(|q| ShapeSlab::<3>::row_of(q.word) != row));
+        assert!(
+            a_words
+                .iter()
+                .any(|q| ShapeSlab::<3>::row_of(q.word) == row)
+        );
+        assert!(
+            b_words
+                .iter()
+                .all(|q| ShapeSlab::<3>::row_of(q.word) != row)
+        );
     }
     // Another agent's word is no row of this one's: it is not issued here.
     assert!(a.handle_record_ptr(b_words[0].word).is_none());

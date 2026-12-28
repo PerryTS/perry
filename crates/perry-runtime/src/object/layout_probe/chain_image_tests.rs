@@ -4,7 +4,7 @@
 //! check test fails when the file is stale. Regenerate with
 //! `PERRY_CHAIN_IMAGE_WRITE=1 cargo test -p perry-runtime --lib builtin_chain_image_is_current`.
 use super::*;
-use crate::object::chain_desc::{ChainImage, ImageEntry, IMAGE_OWN};
+use crate::object::chain_desc::{ChainImage, IMAGE_OWN, ImageEntry};
 
 /// The declared layouts that have an image, parents first: (name in the
 /// generated file and in `runtime_layouts`, parent name, live object).

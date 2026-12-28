@@ -6,8 +6,8 @@
 //! preserved (no wildcards) so adding a new HIR variant still forces a
 //! compile error here.
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::ir::*;
 
 fn hash_with_set_fallback<H: StableHasher>(h: &mut H, fallback: &WithSetFallback) {

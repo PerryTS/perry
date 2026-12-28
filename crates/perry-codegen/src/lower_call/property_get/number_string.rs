@@ -5,7 +5,7 @@ use super::*;
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, nanbox_string_result, FnCtx};
+use crate::expr::{FnCtx, lower_expr, nanbox_string_result};
 use crate::nanbox::double_literal;
 use crate::type_analysis::{
     is_array_expr, is_numeric_expr, is_string_expr, is_url_search_params_subclass_expr,

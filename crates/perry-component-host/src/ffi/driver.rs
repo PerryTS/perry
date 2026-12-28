@@ -4,7 +4,7 @@ use super::*;
 use crate::{Driver, DriverClient};
 use perry_abi::component_host::{OriginCallback, OriginResourceCallback, WakeCallback};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, future::Future, pin::Pin, task::Poll};
 
 #[derive(Deserialize)]

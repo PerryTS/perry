@@ -347,7 +347,7 @@ pub extern "C" fn perry_wasm_host_func_call(
                 other => {
                     return Err(WasmHostError::UnsupportedSignature(format!(
                         "arg kind {other}"
-                    )))
+                    )));
                 }
             };
             let Some(value) = coerce_numeric_value(value, expected) else {

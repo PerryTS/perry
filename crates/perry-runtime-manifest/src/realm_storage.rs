@@ -2,7 +2,7 @@
 //! `entries_source` exists only in a source declaration; the emitted manifest
 //! carries ordinary RealmValue entries, consumed identically on every target.
 use crate::realm_json::Value;
-use crate::realm_source::{tokens, Token};
+use crate::realm_source::{Token, tokens};
 use std::collections::BTreeMap;
 
 pub(super) fn resolve(

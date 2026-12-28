@@ -5,7 +5,7 @@ use super::*;
 use crate::closure::ClosureHeader;
 use crate::value::JSValue;
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

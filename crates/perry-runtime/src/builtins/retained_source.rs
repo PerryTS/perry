@@ -1,9 +1,9 @@
 //! Direct source frames: no decoded source, decoder or lookup index survives a call.
 use miniz_oxide::inflate::{
-    core::{
-        decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF, DecompressorOxide,
-    },
     TINFLStatus,
+    core::{
+        DecompressorOxide, decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    },
 };
 
 /// Decode a compiler-owned source range. The first frame and every following

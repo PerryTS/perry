@@ -21,18 +21,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use perry_hir::{Class, Export, Module, ModuleKind};
-use perry_parser::reads::{digest_of, digest_of_text, Digest};
+use perry_parser::reads::{Digest, digest_of, digest_of_text};
 use perry_transform::inline::{
-    collect_anon_refs, copied_shape_class, FunctionCandidates, MethodCandidates, MethodImport,
-    ShapeClasses,
+    FunctionCandidates, MethodCandidates, MethodImport, ShapeClasses, collect_anon_refs,
+    copied_shape_class,
 };
 use perry_transform::{
-    gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
-    gather_cross_module_methods_with_extern_imports, FunctionCandidate, MethodCandidate,
+    FunctionCandidate, MethodCandidate, gather_cross_module_anon_classes,
+    gather_cross_module_functions, gather_cross_module_methods,
+    gather_cross_module_methods_with_extern_imports,
 };
 
-use super::super::resolve::cached_resolve_import;
 use super::super::CompilationContext;
+use super::super::resolve::cached_resolve_import;
 use super::record::WalkRecords;
 use super::walk_view::WalkView;
 

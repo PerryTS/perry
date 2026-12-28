@@ -98,7 +98,10 @@ fn esm_packages_coexist_with_explicit_node_builtins() {
         console.log(typeof nodeSea.isSea, typeof nodeSqlite.DatabaseSync, typeof nodeTest.test, typeof nodeReporters.spec);
     "#,
     );
-    assert_eq!(stdout, "sea sqlite test test/reporters\nobject object object object\nfunction function function function\n");
+    assert_eq!(
+        stdout,
+        "sea sqlite test test/reporters\nobject object object object\nfunction function function function\n"
+    );
 }
 
 #[test]

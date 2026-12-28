@@ -1348,11 +1348,7 @@ pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
             match voices.get(idx).and_then(|o| o.as_ref()) {
                 Some(e) if e.is_playing && !e.is_paused => {
                     let live = unsafe { ma_sound_is_playing(ma_ptr_const(&e.sound)) };
-                    if live != 0 {
-                        1.0
-                    } else {
-                        0.0
-                    }
+                    if live != 0 { 1.0 } else { 0.0 }
                 }
                 _ => 0.0,
             }
@@ -1362,11 +1358,7 @@ pub extern "C" fn perry_audio_is_playing(handle: f64) -> f64 {
                 Some(e) => e.sound_idx == idx && e.is_playing && !e.is_paused,
                 None => false,
             });
-            if any {
-                1.0
-            } else {
-                0.0
-            }
+            if any { 1.0 } else { 0.0 }
         }),
         _ => 0.0,
     }
@@ -1511,7 +1503,7 @@ fn advance_fades() {
 
 #[cfg(test)]
 mod tests {
-    use super::{cancel_fade, fade_volume, Fade, FADES};
+    use super::{FADES, Fade, cancel_fade, fade_volume};
     use std::time::Instant;
 
     #[test]

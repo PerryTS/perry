@@ -315,11 +315,14 @@ fn exports_wrapper(
     }
     let (local, inner) = match body.as_slice() {
         [Stmt::Return(Some(inner), _)] => (None, inner),
-        [Stmt::Let {
-            id,
-            init: None | Some(Expr::Undefined),
-            ..
-        }, Stmt::Return(Some(inner), _)] => (Some(*id), inner),
+        [
+            Stmt::Let {
+                id,
+                init: None | Some(Expr::Undefined),
+                ..
+            },
+            Stmt::Return(Some(inner), _),
+        ] => (Some(*id), inner),
         _ => return None,
     };
     let Expr::Closure {
@@ -335,16 +338,19 @@ fn exports_wrapper(
     let ([], [Stmt::Return(Some(Expr::Sequence(seq)), _)]) = (ip.as_slice(), ib.as_slice()) else {
         return None;
     };
-    let [Expr::Logical {
-        op: LogicalOp::Or,
-        left,
-        right,
-        ..
-    }, Expr::PropertyGet {
-        object: ret,
-        property: ret_key,
-        ..
-    }] = seq.as_slice()
+    let [
+        Expr::Logical {
+            op: LogicalOp::Or,
+            left,
+            right,
+            ..
+        },
+        Expr::PropertyGet {
+            object: ret,
+            property: ret_key,
+            ..
+        },
+    ] = seq.as_slice()
     else {
         return None;
     };
@@ -417,11 +423,13 @@ fn exports_wrapper(
     else {
         return None;
     };
-    let [Expr::New {
-        class_name: inner_shape,
-        args: eargs,
-        ..
-    }] = oargs.as_slice()
+    let [
+        Expr::New {
+            class_name: inner_shape,
+            args: eargs,
+            ..
+        },
+    ] = oargs.as_slice()
     else {
         return None;
     };

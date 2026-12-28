@@ -261,10 +261,12 @@ fn ffi_driver_resource_destructor_failure_retires_store_and_preserves_original_o
         let failed = poll(&mut state, 60);
         assert_eq!(failed["retired"], true);
         assert_eq!(failed["failedOrigins"], json!([id]));
-        assert!(failed["completed"][0]["error"]
-            .as_str()
-            .unwrap()
-            .contains("guest destructor rejected"));
+        assert!(
+            failed["completed"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("guest destructor rejected")
+        );
         assert_eq!(state.guest_drops.len(), 1);
         finish(&mut state);
         assert_eq!(state.guest_drops.len(), 1);
@@ -418,11 +420,13 @@ fn ffi_driver_typed_resource_disposal_separates_colliding_guest_and_host_tokens(
             json!({"op":"call","interface":"","function":"echo-host","args":[host]}),
         );
         assert_eq!(host["$hostResource"], resource["$resource"]);
-        assert!(submit(
-            state.host,
-            json!({"op":"resource-drop","value":{"$resource":collision,"owned":false}})
-        )
-        .is_err());
+        assert!(
+            submit(
+                state.host,
+                json!({"op":"resource-drop","value":{"$resource":collision,"owned":false}})
+            )
+            .is_err()
+        );
         assert!(submit(state.host,json!({"op":"resource-drop","value":{"$resource":collision,"$hostResource":collision,"owned":true}})).is_err());
         completed(&mut state, json!({"op":"resource-drop","value":resource}));
         assert_eq!(state.guest_drops.len(), 1);
@@ -652,10 +656,12 @@ fn ffi_driver_collection_waits_for_all_active_borrows_and_explicit_disposal_reje
         assert_eq!(done["completed"][0]["id"], rejected);
         assert_eq!(done["completed"][0]["ok"], false);
         assert_eq!(done["retired"], false);
-        assert!(done["completed"][0]["error"]
-            .as_str()
-            .unwrap()
-            .contains("borrowed by an active"));
+        assert!(
+            done["completed"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("borrowed by an active")
+        );
         let moved = submit(
             state.host,
             json!({"op":"call","interface":"","function":"echo","args":[resource]}),

@@ -29,10 +29,10 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::layout_desc::{AddPresence, FamilyAdd};
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I8, I32, I64};
 
 /// A family-add access: the add and the receiver's family class.
 pub(crate) struct Site {

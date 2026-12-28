@@ -9,7 +9,7 @@
 //! programs, structurally non-leaf initializers, scalars, or reassigned
 //! bindings.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Export, Expr, Function, Module, Stmt};
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::{llvm_metadata_string, LlModule};
+use super::{LlModule, llvm_metadata_string};
 
 /// The buffer alias scopes one function allocates. A scope owns three
 /// consecutive numbered metadata ids from the module counter: the scope node

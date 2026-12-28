@@ -737,7 +737,7 @@ impl CompileOptions {
 /// needed to emit the value-fetch IR for that key without re-walking
 /// the HIR — the driver resolves Var/Function/Class kind and the
 /// source-module prefix when it builds the list.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NamespaceEntry {
     /// The key as seen by the consumer of `await import("...")`.
     pub name: String,
@@ -746,7 +746,7 @@ pub struct NamespaceEntry {
 }
 
 /// Issue #100: how to materialise the value for a namespace entry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum NamespaceEntryKind {
     /// Local module-level variable. Codegen loads the value directly
     /// from the `@perry_global_<prefix>__<id>` global identified by
@@ -901,6 +901,10 @@ pub struct ImportedClass {
     pub setter_names: Vec<String>,
     /// Parent class name, if any.
     pub parent_name: Option<String>,
+    /// The parent is the bare global of that name (`extends Map` with no
+    /// binding of `Map` in the defining module), never a class an importer
+    /// declares under the same name.
+    pub parent_is_global: bool,
     /// Field names in declaration order (for allocation sizing and field index mapping).
     pub field_names: Vec<String>,
     /// Field types in the same order as `field_names`. Required for

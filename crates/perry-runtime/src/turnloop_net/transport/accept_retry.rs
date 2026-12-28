@@ -13,17 +13,26 @@ const RESOURCE_DELAY_MS: u64 = 100;
 #[cfg(unix)]
 const SHED_LIMIT: usize = 128;
 
-/// A descriptor kept to give up when there are no more (libuv's `emfile_fd`).
 #[cfg(unix)]
-static RESERVE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+crate::perry_thread_local! {
+    // Each loop owns its spare descriptor through teardown, like libuv's emfile_fd.
+    static RESERVE: std::cell::Cell<Option<std::fs::File>> = const { std::cell::Cell::new(None) };
+}
 
 /// Open the spare descriptor. Called when a listener starts.
 #[cfg(unix)]
 pub(in crate::turnloop_net) fn reserve_descriptor() {
-    let mut reserve = RESERVE.lock().unwrap_or_else(|held| held.into_inner());
-    if reserve.is_none() {
-        *reserve = std::fs::File::open("/dev/null").ok();
-    }
+    RESERVE.with(|slot| {
+        slot.set(
+            slot.take()
+                .or_else(|| std::fs::File::open("/dev/null").ok()),
+        );
+    });
+}
+
+#[cfg(unix)]
+pub(super) fn release_descriptor() {
+    RESERVE.with(|slot| slot.set(None));
 }
 
 /// Out of descriptors: accept the waiting connections on the spare one and
@@ -31,8 +40,7 @@ pub(in crate::turnloop_net) fn reserve_descriptor() {
 /// when there was no spare one, or it is lost to another thread.
 #[cfg(unix)]
 fn shed_waiting(listener: std::os::fd::RawFd) -> bool {
-    let mut reserve = RESERVE.lock().unwrap_or_else(|held| held.into_inner());
-    if reserve.take().is_none() {
+    if RESERVE.with(std::cell::Cell::take).is_none() {
         return false;
     }
     for _ in 0..SHED_LIMIT {
@@ -46,8 +54,10 @@ fn shed_waiting(listener: std::os::fd::RawFd) -> bool {
             break;
         }
     }
-    *reserve = std::fs::File::open("/dev/null").ok();
-    reserve.is_some()
+    let replacement = std::fs::File::open("/dev/null").ok();
+    let restored = replacement.is_some();
+    RESERVE.with(|slot| slot.set(replacement));
+    restored
 }
 
 /// Whether the cluster primary closed the channel that brings connections.

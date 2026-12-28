@@ -17,7 +17,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null, FnCtx,
+    FnCtx, lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null,
 };
 use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};

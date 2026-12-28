@@ -1,6 +1,6 @@
 //! Delivery of received bytes to a socket's read buffer or `'data'` listeners.
 
-use super::payload_socket::{flow, link, HIGH_WATER_MARK};
+use super::payload_socket::{HIGH_WATER_MARK, flow, link};
 use super::payload_transport as p;
 use super::{payload_events as events, payload_provider as provider};
 use perry_ffi::native_payload::{self as np, OwnerLink};

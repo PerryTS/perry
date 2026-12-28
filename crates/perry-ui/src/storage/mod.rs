@@ -3,5 +3,5 @@
 mod file;
 mod preference;
 
-pub use file::{app_name, Cipher, FileStore};
+pub use file::{Cipher, FileStore, app_name};
 pub use preference::{FilePreferences, Preference};

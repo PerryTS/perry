@@ -1,7 +1,7 @@
 //! `node:test` property mocks preserve omitted-vs-explicit-undefined at the
 //! native ABI boundary.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn ir_opts() -> CompileOptions {

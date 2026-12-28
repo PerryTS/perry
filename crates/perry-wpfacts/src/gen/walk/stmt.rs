@@ -318,39 +318,6 @@ impl<'a> Gen<'a> {
         self.m.cur_fn = prev;
     }
 
-    /// Per unit: a module-scope TS enum's object (`let E = { … }`, the
-    /// lowering of `enum E`) is named `<module>:enum E`, the same in every
-    /// unit (a site number is not), so another unit can name its contract
-    /// (§18.2). An enum name is one module-scope binding.
-    pub(super) fn name_enum_object(&mut self, mi: u32, s: &Stmt) {
-        let Stmt::Let {
-            name,
-            init: Some(e),
-            ..
-        } = s
-        else {
-            return;
-        };
-        if self.view.is_none()
-            || !self.modules[mi as usize]
-                .1
-                .enums
-                .iter()
-                .any(|x| &x.name == name)
-        {
-            return;
-        }
-        let Some(&(tm, _)) = self.lit_births.get(&(e as *const perry_hir::Expr as usize)) else {
-            return;
-        };
-        let display = format!("{}:enum {name}", self.mods[mi as usize].path_short());
-        let t = &mut self.m.tmpls[tm as usize];
-        if let TmplKind::Lit { enum_image, .. } = &mut t.kind {
-            *enum_image = true;
-            t.display = display;
-        }
-    }
-
     fn stmt_inner(&mut self, fx: &Fx, s: &Stmt) {
         match s {
             Stmt::Let {
@@ -1049,15 +1016,14 @@ fn guarded_for_of_walk(s: &Stmt) -> Option<(u32, u32)> {
     }
     let (array, walk) = match then_branch.as_slice() {
         [walk] => (*t, walk),
-        [Stmt::Let {
-            id,
-            init: Some(Expr::LocalGet(src)),
-            ..
-        }, walk]
-            if src == t =>
-        {
-            (*id, walk)
-        }
+        [
+            Stmt::Let {
+                id,
+                init: Some(Expr::LocalGet(src)),
+                ..
+            },
+            walk,
+        ] if src == t => (*id, walk),
         _ => return None,
     };
     for_of_walk(walk).filter(|(a, _)| *a == array)
@@ -1084,10 +1050,15 @@ fn writes_local(e: &Expr, k: u32, a: u32) -> bool {
 /// arrayRecordForValue(mode, value, element); state = n; let s = value`.
 /// The value local.
 fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
-    let [Stmt::Expr(Expr::LocalSet(value, read)), Stmt::Expr(Expr::LocalSet(state, n)), Stmt::Let {
-        init: Some(Expr::LocalGet(bound)),
-        ..
-    }, ..] = ss
+    let [
+        Stmt::Expr(Expr::LocalSet(value, read)),
+        Stmt::Expr(Expr::LocalSet(state, n)),
+        Stmt::Let {
+            init: Some(Expr::LocalGet(bound)),
+            ..
+        },
+        ..,
+    ] = ss
     else {
         return None;
     };

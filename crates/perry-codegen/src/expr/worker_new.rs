@@ -3,7 +3,7 @@ use crate::expr::FnCtx;
 use crate::nanbox::double_literal;
 use crate::rooting::with_rooted_group;
 use crate::types::{DOUBLE, I64, VOID};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use perry_hir::Expr;
 
 pub(super) fn lower(

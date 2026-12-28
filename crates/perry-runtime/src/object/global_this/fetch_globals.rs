@@ -213,7 +213,9 @@ pub extern "C" fn js_realm_check_global_read(value: f64) {
 #[cold]
 #[inline(never)]
 fn realm_poison_seen(reader: &str) -> ! {
-    eprintln!("PERRY_FALSE_PROOF realm-phase: {reader} saw a phase-B slot of the realm global before phase B bound it");
+    eprintln!(
+        "PERRY_FALSE_PROOF realm-phase: {reader} saw a phase-B slot of the realm global before phase B bound it"
+    );
     std::process::exit(86);
 }
 
@@ -945,12 +947,14 @@ pub(crate) extern "C" fn global_this_response_thunk(
     } else {
         super::super::global_fetch::call_global_body_init_ptr(body.get_nanbox_f64())
     };
-    super::super::global_fetch::call_global_response_new(
-        body_ptr,
-        status.get_nanbox_f64(),
-        status_text.get_raw_const_ptr(),
-        headers.get_nanbox_f64(),
-    )
+    status_text.with_const_ptr(|text| {
+        super::super::global_fetch::call_global_response_new(
+            body_ptr,
+            status.get_nanbox_f64(),
+            text,
+            headers.get_nanbox_f64(),
+        )
+    })
 }
 
 pub(crate) extern "C" fn global_this_request_thunk(
@@ -1373,12 +1377,12 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             };
             match method.as_str() {
                 "EventEmitter" => {
-                    return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options)
+                    return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options);
                 }
                 "EventEmitterAsyncResource" => {
                     return crate::stream_hooks::js_event_emitter_async_resource_subclass_init(
                         this_box, options,
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -1759,13 +1763,13 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     // properties; replacing it would lose derived fields and prototype identity.
     match kind {
         Some("EventTarget") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 0)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 0);
         }
         Some("AbortController") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 1)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 1);
         }
         Some("AbortSignal") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 2)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 2);
         }
         Some("Event") | Some("CustomEvent") => {
             let arg0 = if args_len > 0 { *args_ptr } else { undef };
@@ -1954,12 +1958,14 @@ pub(crate) extern "C" fn global_this_response_json_thunk(
         b"statusText",
     ));
     let headers = global_this_init_headers_handle(init.get_nanbox_f64());
-    super::super::global_fetch::call_global_response_static_json(
-        value.get_nanbox_f64(),
-        status.get_nanbox_f64(),
-        status_text.get_raw_const_ptr(),
-        headers,
-    )
+    status_text.with_const_ptr(|text| {
+        super::super::global_fetch::call_global_response_static_json(
+            value.get_nanbox_f64(),
+            status.get_nanbox_f64(),
+            text,
+            headers,
+        )
+    })
 }
 
 pub(crate) extern "C" fn global_this_response_redirect_thunk(

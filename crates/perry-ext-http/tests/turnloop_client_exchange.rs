@@ -37,8 +37,8 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc;
 use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use perry_ext_http::client_turnloop;
@@ -541,9 +541,11 @@ fn an_agent_with_keep_alive_reuses_one_connection() {
         2,
         "both requests on ONE connection, and no second connection: {heads:?}"
     );
-    assert!(heads
-        .iter()
-        .all(|h| h.starts_with("GET /pooled HTTP/1.1\r\n")));
+    assert!(
+        heads
+            .iter()
+            .all(|h| h.starts_with("GET /pooled HTTP/1.1\r\n"))
+    );
     // Close the parked connection so the binary exits with no open handle.
     unsafe {
         perry_ext_http::js_ext_http_agent_dispatch_method(
@@ -620,7 +622,7 @@ fn a_te_trailers_response_is_decoded_to_its_end() {
 }
 
 fn an_https_request_handshakes_with_the_callers_ca() {
-    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(CERT_PEM)
         .collect::<Result<_, _>>()
         .expect("the fixture certificate parses");

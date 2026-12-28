@@ -23,7 +23,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{this_store_key, walk_stmts, Unit};
+use super::{Unit, this_store_key, walk_stmts};
 use crate::ir::*;
 use crate::types::{FuncId, LocalId, Type};
 
@@ -136,7 +136,7 @@ fn prefix(body: &[Stmt], parent: Option<&Layout>) -> Layout {
                 return Layout {
                     keys,
                     complete: false,
-                }
+                };
             }
         }
     }

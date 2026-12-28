@@ -148,7 +148,9 @@ fn the_seed_unit_defines_each_cell_and_request_once() {
         let word = plan.identity_word(id).unwrap();
         for line in [
             format!("@perry_layout_word_{id} = hidden constant i32 {word}, align 4"),
-            format!("@perry_layout_request_{id} = hidden global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"),
+            format!(
+                "@perry_layout_request_{id} = hidden global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"
+            ),
         ] {
             assert_eq!(ir.matches(&line).count(), 1, "{line}\n{ir}");
         }

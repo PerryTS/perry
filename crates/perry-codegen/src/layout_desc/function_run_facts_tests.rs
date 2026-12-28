@@ -1,7 +1,7 @@
 //! Which function constructors arm a run of `this` stores when the `new` is
 //! in another module (#15161): the bodies the program facts name.
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const ADMITS: &str = "call i32 @perry_function_run_admits(";
 

@@ -20,8 +20,8 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Stmt};
 
-use super::ptr_shape::{chain_admissible, chain_classes, chain_field_names, PtrShapeLocal};
 use super::ModuleDispatchFacts;
+use super::ptr_shape::{PtrShapeLocal, chain_admissible, chain_classes, chain_field_names};
 
 /// One parameter proven by the call-site guard on entry to `$pshape_args`.
 #[derive(Debug, Clone)]

@@ -209,12 +209,14 @@ mod tests {
             Some("8000000000000000")
         );
         assert_eq!(properties[2].get("symbol"), Some(&Value::Bool(true)));
-        assert!(birth(
-            "Math",
-            "MEMBERS",
-            &source.replace("Member::tag", "Member::unknown"),
-            Vec::new()
-        )
-        .is_err());
+        assert!(
+            birth(
+                "Math",
+                "MEMBERS",
+                &source.replace("Member::tag", "Member::unknown"),
+                Vec::new()
+            )
+            .is_err()
+        );
     }
 }

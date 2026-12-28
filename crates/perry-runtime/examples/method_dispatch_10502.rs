@@ -3,7 +3,7 @@
 //! --example method_dispatch_10502`; run with `<own-key count> <iterations>`.
 //! Fit `perf stat -e instructions:u` at two iteration counts to remove startup.
 
-use perry_runtime::{closure, gc::RuntimeHandleScope, object, value, JSValue};
+use perry_runtime::{JSValue, closure, gc::RuntimeHandleScope, object, value};
 
 extern "C" fn method(
     _closure: *const closure::ClosureHeader,

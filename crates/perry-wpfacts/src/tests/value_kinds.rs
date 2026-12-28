@@ -222,7 +222,9 @@ fn a_stream_iterator_gives_the_streams_chunks() {
         (".values()", "next()"),
         (".values({ preventCancel: true })", "return([2])"),
     ] {
-        let src = format!("{MK}async function f() {{\n  const r = await mk(){step}.{open};\n  console.log(r.value, r.done);\n}}\nf();\n");
+        let src = format!(
+            "{MK}async function f() {{\n  const r = await mk(){step}.{open};\n  console.log(r.value, r.done);\n}}\nf();\n"
+        );
         let value = kinds(&src, "value");
         assert_eq!(
             value & (K::ARRAY | K::UNDEFINED),
@@ -232,7 +234,9 @@ fn a_stream_iterator_gives_the_streams_chunks() {
         assert_eq!(value & K::STRING, 0, "{step} {value:#x}");
         assert_eq!(kinds(&src, "done") & K::OBJECTS, 0, "{step}");
     }
-    let src = format!("{MK}async function f() {{\n  for await (const v of mk()) console.log(v.length);\n}}\nf();\n");
+    let src = format!(
+        "{MK}async function f() {{\n  for await (const v of mk()) console.log(v.length);\n}}\nf();\n"
+    );
     assert!(!whole_top(&src, "length"));
 }
 
@@ -241,7 +245,9 @@ fn a_stream_iterator_gives_the_streams_chunks() {
 #[test]
 fn headers_and_form_iterators_hold_strings() {
     for o in ["new Headers({ a: \"1\" })", "new URLSearchParams(\"a=1\")"] {
-        let src = format!("function mk(): any {{ return {o}; }}\nconst o = mk();\nconst v = o.keys().next().value;\nconst p = o.entries().next().value;\nconsole.log(v, p[0], p[1]);\n");
+        let src = format!(
+            "function mk(): any {{ return {o}; }}\nconst o = mk();\nconst v = o.keys().next().value;\nconst p = o.entries().next().value;\nconsole.log(v, p[0], p[1]);\n"
+        );
         assert_eq!(kinds(&src, "[]") & K::OBJECTS, 0, "{o}");
         assert_ne!(kinds(&src, "[]") & K::STRING, 0, "{o}");
     }
@@ -257,7 +263,9 @@ fn the_runtimes_streams_hold_their_chunks() {
         "new Response(\"ab\").body",
         "new Response(\"ab\").clone().body",
     ] {
-        let src = format!("function mk(): any {{ return {stream}; }}\nasync function f() {{\n  const r = await mk().values().next();\n  console.log(r.value);\n}}\nf();\n");
+        let src = format!(
+            "function mk(): any {{ return {stream}; }}\nasync function f() {{\n  const r = await mk().values().next();\n  console.log(r.value);\n}}\nf();\n"
+        );
         assert_ne!(kinds(&src, "value") & K::OBJECTS, 0, "{stream}");
     }
     let src = "async function f() {\n  const s: any = new ReadableStream({ start(c) { c.enqueue([1]); c.close(); } });\n\

@@ -4,12 +4,12 @@
 use crate::wide::{to_wide, window_text};
 use perry_ui::command_palette;
 use std::cell::RefCell;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH, HDC};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
 thread_local! {
     /// The popup, its search field and its list, while the palette is open.

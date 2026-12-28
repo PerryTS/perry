@@ -37,8 +37,8 @@ use perry_hir::{Expr, Stmt};
 
 use crate::codegen::FactsArrRep;
 use crate::collectors::{FieldBase, RegionEnder};
-use crate::expr::index_get::field_base as emit;
 use crate::expr::FnCtx;
+use crate::expr::index_get::field_base as emit;
 use crate::types::I64;
 
 /// The fields a loop installed, for [`end`].
@@ -484,11 +484,7 @@ fn stmt_read(s: &Stmt, trusted: &dyn Fn(&Expr) -> bool) -> Paths {
                 .as_deref()
                 .is_some_and(|i| stmt_read(i, trusted) == Paths::READ)
                 || condition.as_ref().is_some_and(|c| expr_reads(c, trusted));
-            if first {
-                Paths::READ
-            } else {
-                nested(body)
-            }
+            if first { Paths::READ } else { nested(body) }
         }
         Stmt::DoWhile { body, .. } => nested(body),
         Stmt::Switch {

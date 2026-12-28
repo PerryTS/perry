@@ -45,7 +45,7 @@ mod render;
 
 pub(crate) use callbacks::scan_module;
 pub(crate) use emit_types::shape_ts_type;
-pub use emit_types::{annotate_sources, AnnotatedModule, TsSignature};
+pub use emit_types::{AnnotatedModule, TsSignature, annotate_sources};
 pub use render::{render_json, render_text};
 
 use std::cell::RefCell;

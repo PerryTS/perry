@@ -1,7 +1,7 @@
 //! A function's `prototype` object and its methods.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

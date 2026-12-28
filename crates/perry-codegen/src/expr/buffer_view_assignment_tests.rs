@@ -2,8 +2,8 @@
 //! (`expr/buffer_views.rs`). A declaration fills them in front of every read
 //! in its scope; an assignment does not, so it must not start a view.
 use crate::testing::root_slots::function_slice;
-use crate::{compile_module, CompileOptions};
-use perry_hir::{types::Type, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use crate::{CompileOptions, compile_module};
+use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 const V: u32 = 10;
 const I: u32 = 11;
@@ -79,6 +79,7 @@ fn witness(mut body: Vec<Stmt>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

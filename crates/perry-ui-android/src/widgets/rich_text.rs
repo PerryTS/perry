@@ -12,10 +12,10 @@
 
 use crate::app::str_from_header;
 use crate::jni_bridge;
+use jni::JValue;
 use jni::objects::JObject;
 use jni::signature::RuntimeMethodSignature;
 use jni::strings::JNIString;
-use jni::JValue;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 

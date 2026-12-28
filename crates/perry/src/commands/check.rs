@@ -1,6 +1,6 @@
 //! Check command - validates TypeScript compatibility without compiling
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use clap::Args;
 use perry_diagnostics::{
     Diagnostic, DiagnosticCode, DiagnosticEmitter, Diagnostics, JsonEmitter, SourceCache, Span,
@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::deps::{
-    check_node_builtin_imports, compatibility_to_diagnostics, scan_project_file_for_issues,
-    unresolved_imports_to_diagnostics, CompatibilityIssue, DependencyResolver, IssueKind,
+    CompatibilityIssue, DependencyResolver, IssueKind, check_node_builtin_imports,
+    compatibility_to_diagnostics, scan_project_file_for_issues, unresolved_imports_to_diagnostics,
 };
 use super::fix_applier::FixApplier;
 use super::fixer::{Confidence, Fixer};
@@ -455,7 +455,9 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                     );
                 } else {
                     println!("[OK] Parsing, HIR lowering, and dependency checks passed");
-                    println!("     (codegen not verified — run `perry compile` for end-to-end validation)");
+                    println!(
+                        "     (codegen not verified — run `perry compile` for end-to-end validation)"
+                    );
                 }
             } else if args.check_deps {
                 println!();

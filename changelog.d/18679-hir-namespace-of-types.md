@@ -1,0 +1,1 @@
+- Fixed: a write to a built-in could fail when the file had a namespace of the same name that holds only types. Such a namespace now declares no value, as in TypeScript.

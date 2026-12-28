@@ -6,7 +6,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureAlgorithm, SignatureScheme};
 use turnloop_tls::rustls;
-use x509_cert::der::{asn1::AnyRef, Decode, Encode};
+use x509_cert::der::{Decode, Encode, asn1::AnyRef};
 
 /// Accepts any chain it can read and any name. The peer must still prove it holds the
 /// leaf's key, or `authorized` would vouch for a replayed certificate.

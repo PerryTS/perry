@@ -1,7 +1,7 @@
 //! The typeface a canvas font names.
 
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::canvas::font::CanvasFont;
 
 fn create_typeface<'local>(

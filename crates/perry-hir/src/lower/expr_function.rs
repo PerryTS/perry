@@ -284,6 +284,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
     }
@@ -697,6 +698,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);
@@ -825,6 +827,16 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         // shared synthetic class id on the instance and dispatch finds
         // the prototype methods. Same shallow-walk policy as the
         // codegen-side `referenced_from_fn` pre-scan.
+        nested_var_prologue = crate::lower_decl::separate_vars_from_parameters(
+            ctx,
+            &block.stmts,
+            outer_locals_len,
+            fn_expr.function.span.lo.0,
+        );
+        hoisted_id_set.extend(nested_var_prologue.iter().filter_map(|stmt| match stmt {
+            Stmt::Let { id, .. } => Some(*id),
+            _ => None,
+        }));
         let mut builtin_aliases_in_var_decl = std::collections::HashSet::new();
         for stmt in &block.stmts {
             if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt {

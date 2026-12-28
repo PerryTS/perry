@@ -6,7 +6,7 @@
 //! `code` / `syscall` / `path` (= cwd, the *source*) / `dest` (= target) /
 //! `errno` (negative libuv code) populated.
 
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 /// process.chdir(directory) — change working directory. Throws a Node-shaped
 /// `Error` when the target can't be entered.

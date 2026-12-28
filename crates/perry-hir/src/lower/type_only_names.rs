@@ -7,11 +7,14 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::lower_expr::is_known_global_identifier_name;
+use crate::patched_builtins::code::is_erased_namespace;
 
 /// The names of interfaces, type aliases and type imports of `module` that name
 /// no value of it as well. An imported type with the name of a global is left
 /// out: tsc drops its default export, other compilers export the global.
-pub(super) fn find(module: &ast::Module) -> HashSet<String> {
+///
+/// The second set has the names that are only namespaces of types.
+pub(super) fn find(module: &ast::Module) -> (HashSet<String>, HashSet<String>) {
     let mut names = Names::default();
     for item in &module.body {
         match item {
@@ -45,13 +48,20 @@ pub(super) fn find(module: &ast::Module) -> HashSet<String> {
             _ => {}
         }
     }
-    names.types.retain(|name| !names.values.contains(name));
-    names.types
+    let Names {
+        mut types,
+        mut namespaces,
+        values,
+    } = names;
+    types.retain(|name| !values.contains(name));
+    namespaces.retain(|name| !values.contains(name) && !types.contains(name));
+    (types, namespaces)
 }
 
 #[derive(Default)]
 struct Names {
     types: HashSet<String>,
+    namespaces: HashSet<String>,
     values: HashSet<String>,
 }
 
@@ -73,7 +83,12 @@ impl Names {
             ast::Decl::TsEnum(it) => self.add(&it.id, false),
             ast::Decl::TsModule(it) => {
                 if let ast::TsModuleName::Ident(name) = &it.id {
-                    self.add(name, false);
+                    // An ambient one describes a value of the host.
+                    if !it.declare && is_erased_namespace(it) {
+                        self.namespaces.insert(name.sym.to_string());
+                    } else {
+                        self.add(name, false);
+                    }
                 }
             }
             ast::Decl::Var(_) | ast::Decl::Using(_) => decl.visit_with(self),
@@ -101,9 +116,26 @@ impl Visit for Names {
 mod tests {
     fn find(source: &str) -> Vec<String> {
         let module = perry_parser::parse_typescript(source, "names.ts").expect("parses");
-        let mut names: Vec<String> = super::find(&module).into_iter().collect();
+        sorted(super::find(&module).0)
+    }
+
+    fn sorted(names: std::collections::HashSet<String>) -> Vec<String> {
+        let mut names: Vec<String> = names.into_iter().collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_namespace_of_types_is_its_own_kind_of_type_only_name() {
+        let source = "namespace A { export type T = 1; } namespace B.C { interface I {} }
+            namespace D { type T = 1; } namespace D { export const a = 1; }
+            namespace E { type T = 1; } function E() {} interface F {} namespace F { type T = 1; }
+            declare namespace G { const a: number; } namespace H { export declare const a: number; }
+            namespace J {}";
+        let module = perry_parser::parse_typescript(source, "names.ts").expect("parses");
+        let (types, namespaces) = super::find(&module);
+        assert_eq!(sorted(types), ["F"]);
+        assert_eq!(sorted(namespaces), ["A", "B", "J"]);
     }
 
     #[test]

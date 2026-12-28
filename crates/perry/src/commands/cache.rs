@@ -11,7 +11,7 @@
 //! cache they can reach for `perry cache clean` rather than digging into a
 //! hidden directory.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand};
 use std::fs;
 use std::path::{Path, PathBuf};

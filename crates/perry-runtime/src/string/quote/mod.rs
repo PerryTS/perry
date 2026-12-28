@@ -2,7 +2,7 @@
 //! by received-value descriptions as well as the JSON serializer.
 use super::byte_scan as simd;
 use super::short_copy as stringify_copy;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use escaping::write_escaped_string;
 pub(crate) mod escaping;
 pub(crate) mod stringify_escaped_output;

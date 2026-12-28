@@ -14,7 +14,7 @@
 //! dominates the arm; the arm rejoins through a phi.
 
 use super::FnCtx;
-use crate::types::{LlvmType, DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I1, I64, LlvmType};
 
 /// `fast(fast_args)`; when it answers `TAG_HOLE`, a cold arm calls
 /// `slow(slow_args)`. Returns the joined DOUBLE.

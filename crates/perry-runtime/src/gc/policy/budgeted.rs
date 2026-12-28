@@ -1259,7 +1259,9 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
     }
     log(steps);
     if crate::gc::diagnostic_hooks::enabled() {
-        eprintln!("[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection");
+        eprintln!(
+            "[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection"
+        );
     }
 }
 

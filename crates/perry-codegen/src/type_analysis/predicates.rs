@@ -4,8 +4,8 @@
 
 use super::*;
 
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::expr::FnCtx;
 use crate::type_analysis_facts::{function_type_from_decl, hir_inferred_static_type};
@@ -145,7 +145,7 @@ pub(crate) fn is_promise_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                                 match &m.return_type {
                                     HirType::Promise(_) => return true,
                                     HirType::Generic { base, .. } if base == "Promise" => {
-                                        return true
+                                        return true;
                                     }
                                     _ => {}
                                 }
@@ -765,7 +765,7 @@ pub(crate) fn static_type_of(ctx: &FnCtx<'_>, e: &Expr) -> Option<HirType> {
                 callee.as_ref(),
                 Expr::PropertyGet { property, object, .. } if matches!(
                     property.as_str(), "split" | "match"
-                ) && is_string_expr(ctx, object)
+                ) && reads_as_string(ctx, object)
             ) =>
         {
             Some(HirType::Array(Box::new(HirType::String)))

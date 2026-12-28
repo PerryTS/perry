@@ -9,9 +9,8 @@
 use std::sync::{Arc, OnceLock};
 
 use turnloop_tls::rustls::{
-    self,
+    self, SupportedCipherSuite, Tls12CipherSuite, Tls13CipherSuite,
     crypto::tls13::{HkdfExpander, OkmBlock},
-    SupportedCipherSuite, Tls12CipherSuite, Tls13CipherSuite,
 };
 
 const RECORD_HANDSHAKE: u8 = 22;

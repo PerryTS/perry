@@ -8,14 +8,14 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::lower_call::{bind_inline_constructor_params, restore_inline_constructor_scope};
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::rooting::{self, Repr};
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
+    FnCtx, lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
     lower_event_emitter_subclass_init, lower_expr, lower_node_stream_super_init,
-    lower_stream_super_init, nanbox_pointer_inline, FnCtx,
+    lower_stream_super_init, nanbox_pointer_inline,
 };
 
 /// Enter one derived constructor's `super()` binding scope.

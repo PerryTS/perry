@@ -907,7 +907,7 @@ impl<'a> FuncEmitCtx<'a> {
                                     ));
                                     let method_bits = (STRING_TAG << 48) | (method_id as u64);
                                     self.emit_store_const(func, 1, f64::from_bits(method_bits)); // slot 1 = method name
-                                                                                                 // Build args array
+                                    // Build args array
                                     self.emit_frame_begin(func, 0);
                                     self.emit_memcall(func, "array_new", 0); // get new array handle
                                     for arg in args {

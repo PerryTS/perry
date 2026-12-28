@@ -17,7 +17,7 @@
 //! commitment — and this wrapper re-runs the cycle as an ordinary copying
 //! minor.
 
-use super::copying::{run_copied_minor_attempt, CopiedMinorEligibility};
+use super::copying::{CopiedMinorEligibility, run_copied_minor_attempt};
 use super::*;
 
 /// How a copied-minor attempt ended. `RolledBack` is only ever produced by the

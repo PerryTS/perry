@@ -512,9 +512,20 @@ fn port_listener_admission_rejects_primitives_without_changing_valid_delivery() 
             for (key, expected) in [
                 ("name", "TypeError"),
                 ("code", "ERR_INVALID_ARG_TYPE"),
-                ("message", "The \"listener\" argument must be an instance of EventListener. Received type number (1)"),
+                (
+                    "message",
+                    "The \"listener\" argument must be an instance of EventListener. Received type number (1)",
+                ),
             ] {
-                assert_eq!(string_value_to_string(get_object_field_from_value(error.get_nanbox_f64(), key)).as_deref(), Some(expected), "{method}: {key}");
+                assert_eq!(
+                    string_value_to_string(get_object_field_from_value(
+                        error.get_nanbox_f64(),
+                        key
+                    ))
+                    .as_deref(),
+                    Some(expected),
+                    "{method}: {key}"
+                );
             }
             for listener in [
                 js_null(),

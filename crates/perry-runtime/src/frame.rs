@@ -107,11 +107,7 @@ pub extern "C" fn js_cancel_frame(id: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_frame_has_pending() -> i32 {
     let q = FRAME_CALLBACKS.lock().unwrap();
-    if q.iter().any(|t| !t.cleared) {
-        1
-    } else {
-        0
-    }
+    if q.iter().any(|t| !t.cleared) { 1 } else { 0 }
 }
 
 /// Fire all pending frame callbacks once with the supplied vsync timestamp

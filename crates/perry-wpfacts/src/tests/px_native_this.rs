@@ -117,7 +117,9 @@ fn array_method_reads_the_trap_answer_as_its_element() {
 fn array_push_sets_and_array_to_string_invokes_join() {
     let push = "Array.prototype.push.call(px, 7, ...[8]);";
     let set_if = |test: &str| {
-        format!("set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}")
+        format!(
+            "set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}"
+        )
     };
     let to_string = "console.log(Array.prototype.toString.call(px));";
     let join_this = "get(t: any, k: any) { return function (this: any) { external(this.q !== 1 ? payload : 0); return \"\"; }; }";
@@ -161,7 +163,9 @@ fn array_push_sets_and_array_to_string_invokes_join() {
 fn array_method_as_a_value_runs_on_the_proxy() {
     let op = "function run(q: any, f: any) { q.m = f; return q.m(i); }\nconsole.log(run(px, Array.prototype.at));";
     let h = |test: &str| {
-        format!("get(t: any, k: any, r: any) {{ if ({test}) {{ external(payload); }} return Reflect.get(t, k, r); }}")
+        format!(
+            "get(t: any, k: any, r: any) {{ if ({test}) {{ external(payload); }} return Reflect.get(t, k, r); }}"
+        )
     };
     all(vec![
         ("join", site("[1, 2]", &h("k === \"join\""), op, true)),

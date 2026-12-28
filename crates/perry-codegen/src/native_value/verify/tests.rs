@@ -1,8 +1,8 @@
 use super::{NativeAbiTransitionOp, NativeAbiTransitionRecord};
 use crate::native_value::{
-    verify_native_rep_records, AliasState, BoundsProof, BoundsState, BufferAccessMode,
-    BufferViewPointerState, BufferViewRep, LoweredValue, MaterializationReason, NativeAbiDirection,
-    NativeAbiTypeRecord, NativeFactUse, NativeRep, NativeRepRecord, NativeValueState, SemanticKind,
+    AliasState, BoundsProof, BoundsState, BufferAccessMode, BufferViewPointerState, BufferViewRep,
+    LoweredValue, MaterializationReason, NativeAbiDirection, NativeAbiTypeRecord, NativeFactUse,
+    NativeRep, NativeRepRecord, NativeValueState, SemanticKind, verify_native_rep_records,
 };
 use crate::types::{DOUBLE, F32, I32, I64, PTR};
 
@@ -479,9 +479,10 @@ fn rejects_native_access_through_invalidated_buffer_view_pointer() {
     });
 
     let err = verify_native_rep_records(&[r]).expect_err("stale pointer must be rejected");
-    assert!(err
-        .to_string()
-        .contains("invalidated buffer-view data pointer"));
+    assert!(
+        err.to_string()
+            .contains("invalidated buffer-view data pointer")
+    );
 }
 
 #[test]
@@ -495,9 +496,10 @@ fn rejects_scalar_cached_view_access_without_pointer_lifetime_evidence() {
 
     let err = verify_native_rep_records(&[r])
         .expect_err("scalar access through a cached view must carry pointer-lifetime evidence");
-    assert!(err
-        .to_string()
-        .contains("native buffer-view access omitted pointer-lifetime evidence"));
+    assert!(
+        err.to_string()
+            .contains("native buffer-view access omitted pointer-lifetime evidence")
+    );
 }
 
 #[test]
@@ -710,17 +712,19 @@ fn accepts_new_region_local_native_abi_records() {
         0,
     ));
 
-    assert!(verify_native_rep_records(&[
-        f64_record,
-        u32_record,
-        u64_record,
-        usize_record,
-        f32_record,
-        buffer_len_record,
-        handle_record,
-        promise_record
-    ])
-    .is_ok());
+    assert!(
+        verify_native_rep_records(&[
+            f64_record,
+            u32_record,
+            u64_record,
+            usize_record,
+            f32_record,
+            buffer_len_record,
+            handle_record,
+            promise_record
+        ])
+        .is_ok()
+    );
 }
 
 #[test]
@@ -1126,16 +1130,18 @@ fn accepts_js_value_bits_materialization_transitions() {
         lossy: false,
     });
 
-    assert!(verify_native_rep_records(&[
-        to_bits,
-        f64_to_bits,
-        i1_to_bits,
-        i32_to_bits,
-        i64_to_bits,
-        native_handle_to_bits,
-        to_js_value,
-    ])
-    .is_ok());
+    assert!(
+        verify_native_rep_records(&[
+            to_bits,
+            f64_to_bits,
+            i1_to_bits,
+            i32_to_bits,
+            i64_to_bits,
+            native_handle_to_bits,
+            to_js_value,
+        ])
+        .is_ok()
+    );
 }
 
 #[test]

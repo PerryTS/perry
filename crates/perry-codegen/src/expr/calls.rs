@@ -16,8 +16,8 @@ use crate::nanbox::double_literal;
 use crate::types::DOUBLE;
 
 use super::{
-    emit_string_literal_global, lower_expr, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_ffi_str_arg, unbox_str_handle, FnCtx,
+    FnCtx, emit_string_literal_global, lower_expr, nanbox_pointer_inline, nanbox_string_inline,
+    unbox_ffi_str_arg, unbox_str_handle,
 };
 
 mod crypto_hash;

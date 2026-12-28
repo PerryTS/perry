@@ -52,11 +52,11 @@ pub use runtime_state_key::{runtime_call, runtime_get, runtime_get_for, runtime_
 
 mod async_runtime;
 pub use async_runtime::{
-    nanbox_string_bits, run_pending, spawn_blocking, JsNativeAsyncCompletion, JsPromise,
-    PERRY_NATIVE_ASYNC_ALREADY_COMPLETED, PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL,
-    PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT, PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS,
-    PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK, PERRY_NATIVE_ASYNC_THREAD_MAIN,
-    PERRY_NATIVE_ASYNC_WRONG_THREAD,
+    JsNativeAsyncCompletion, JsPromise, PERRY_NATIVE_ASYNC_ALREADY_COMPLETED,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL, PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS, PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK,
+    PERRY_NATIVE_ASYNC_THREAD_MAIN, PERRY_NATIVE_ASYNC_WRONG_THREAD, nanbox_string_bits,
+    run_pending, spawn_blocking,
 };
 
 pub mod turnloop_net;
@@ -80,13 +80,13 @@ pub mod pool;
 
 mod tls_environment;
 pub use tls_environment::{
-    node_tls_client_environment, replaced_default_ca, NodeTlsClientEnvironment,
+    NodeTlsClientEnvironment, node_tls_client_environment, replaced_default_ca,
 };
 
 mod types;
 pub use types::{
-    ArrayHeader, BigIntHeader, BufferHeader, ClosureHeader, NativeAsyncCompletion, ObjectHeader,
-    Promise, StringHeader, BIGINT_LIMBS, OBJECT_HEADER_ABI_REVISION, STRING_HEADER_ABI_REVISION,
+    ArrayHeader, BIGINT_LIMBS, BigIntHeader, BufferHeader, ClosureHeader, NativeAsyncCompletion,
+    OBJECT_HEADER_ABI_REVISION, ObjectHeader, Promise, STRING_HEADER_ABI_REVISION, StringHeader,
 };
 
 pub use perry_native_registration::{
@@ -101,35 +101,36 @@ pub mod handle_lifecycle;
 #[allow(deprecated)]
 pub use handle::gc_register_root_scanner;
 pub use handle::{
-    acquire_handle_registration, clear_native_handle_props_in_ranges, drain_quarantined_handles,
-    drop_handle, free_handle_id, free_handle_id_until, gc_register_mutable_root_scanner,
-    gc_register_mutable_root_scanner_named, get_handle, get_handle_mut, handle_exists,
-    handle_registration, handle_registry_domain, index_handle_type, iter_handle_entries_of_mut,
-    iter_handle_ids_of, iter_handles_of, iter_handles_of_mut, native_handle_props,
-    park_reclaimable_ffi, register_handle, release_reclaimed_payload, reserve_handle_id,
-    reserve_handle_id_in_domain, set_native_handle_props, shared_handle_id_pool, take_handle,
-    with_handle, with_handle_mut, GcMutableRootScanner, GcRootVisitor, Handle, HandleIdBuildHasher,
-    HandleIdHasher, INVALID_HANDLE,
+    GcMutableRootScanner, GcRootVisitor, Handle, HandleIdBuildHasher, HandleIdHasher,
+    INVALID_HANDLE, acquire_handle_registration, clear_native_handle_props_in_ranges,
+    drain_quarantined_handles, drop_handle, free_handle_id, free_handle_id_until,
+    gc_register_mutable_root_scanner, gc_register_mutable_root_scanner_named, get_handle,
+    get_handle_mut, handle_exists, handle_registration, handle_registry_domain, index_handle_type,
+    iter_handle_entries_of_mut, iter_handle_ids_of, iter_handles_of, iter_handles_of_mut,
+    native_handle_props, park_reclaimable_ffi, register_handle, release_reclaimed_payload,
+    reserve_handle_id, reserve_handle_id_in_domain, set_native_handle_props, shared_handle_id_pool,
+    take_handle, with_handle, with_handle_mut,
 };
 #[doc(hidden)]
-pub use handle::{gc_register_standalone_mutable_root_scanner, StandaloneRootScanner};
+pub use handle::{StandaloneRootScanner, gc_register_standalone_mutable_root_scanner};
 
 mod jsvalue;
 pub use jsvalue::{
-    alloc_null_proto_object, alloc_object, alloc_set, build_object_shape, js_array_alloc,
-    js_array_get, js_array_length, js_array_push, js_array_remove_value, js_array_set,
-    js_object_alloc_with_shape, js_object_get_field, js_object_live_slot_count,
-    js_object_set_field, object_field_by_name, object_record_field, object_record_set,
-    optional_number, set_add, set_delete, string_arg_ptr, JsValue, SHORT_STRING_MAX_LEN,
+    JsValue, SHORT_STRING_MAX_LEN, alloc_null_proto_object, alloc_object, alloc_set,
+    build_object_shape, js_array_alloc, js_array_get, js_array_length, js_array_push,
+    js_array_remove_value, js_array_set, js_object_alloc_with_shape, js_object_get_field,
+    js_object_live_slot_count, js_object_set_field, object_field_by_name, object_record_field,
+    object_record_set, optional_number, set_add, set_delete, string_arg_ptr,
 };
 
 mod closure;
 mod transient_roots;
 pub use closure::{
-    alloc_closure, call_value, catch_throw, closure_capture_f64, set_closure_capture_f64, JsBody,
-    JsBody0, JsBody1, JsBody10, JsBody11, JsBody12, JsBody13, JsBody14, JsBody15, JsBody16,
-    JsBody2, JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsClosure,
-    JsFunctionInfo, JsThis, RawClosureHeader, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT,
+    FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT, JsBody, JsBody0, JsBody1, JsBody2,
+    JsBody3, JsBody4, JsBody5, JsBody6, JsBody7, JsBody8, JsBody9, JsBody10, JsBody11, JsBody12,
+    JsBody13, JsBody14, JsBody15, JsBody16, JsClosure, JsFunctionInfo, JsThis, RawClosureHeader,
+    alloc_closure, call_destroy_callback, call_value, catch_throw, closure_capture_f64,
+    set_closure_capture_f64,
 };
 pub use transient_roots::{TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
@@ -151,16 +152,18 @@ pub use stream_text::{decode_bytes, take_decodable};
 
 mod error;
 pub use error::{
-    emit_warning, error_value_with_code, system_error_value, throw_program_value, throw_with_code,
-    value_byte_slice, warn_stub, ErrorKind,
+    ErrorKind, emit_warning, error_value_with_code, system_error_value, throw_program_value,
+    throw_with_code, value_byte_slice, warn_stub,
 };
 
 mod event_pump;
+mod http_refusal;
 pub use event_pump::{notify_main_thread, register_agent_event_pump, register_aux_event_pump};
+pub use http_refusal::refused_response;
 
 mod raw_net;
 pub use raw_net::{
-    raw_net, raw_net_notify, register_raw_net, register_raw_net_notify, RawNetNotify, RawNetVtable,
+    RawNetNotify, RawNetVtable, raw_net, raw_net_notify, register_raw_net, register_raw_net_notify,
 };
 
 // `runtime-link` gates this `extern crate` so external npm-packaged
@@ -418,8 +421,8 @@ mod tests {
 
 /// Class ids shared by runtime and binding crates.
 pub use perry_abi::{
-    native_class_ids, HANDLE_METHOD_NOT_RUN, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END,
-    UI_STATE_ID_BAND_START, UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+    HANDLE_METHOD_NOT_RUN, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START,
+    UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START, native_class_ids,
 };
 
 mod native_handle_record;

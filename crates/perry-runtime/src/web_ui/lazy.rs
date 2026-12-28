@@ -2,14 +2,13 @@
 //!
 //! Native lists release a row that scrolls out. A page never frees a widget's node or callbacks,
 //! so building the row again on each return would grow without bound.
-use super::dom::{element, Dom};
-use super::{owners, Host, Kind};
+use super::dom::{Dom, element};
+use super::{Host, Kind, owners};
 use crate::ui_text_registry::{js_ui_owner_pop, js_ui_owner_push};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
 use perry_ui_model::scroll_end::ScrollEnd;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 #[cfg(test)]
@@ -27,7 +26,7 @@ const DEFAULT_ROW_HEIGHT: f64 = 44.0;
 /// Rows created beyond each edge, ready before a scroll reaches them.
 const OVERSCAN: f64 = 10.0;
 
-struct List {
+pub(super) struct List {
     count: u32,
     row_height: f64,
     render: Option<Callback>,
@@ -41,13 +40,11 @@ struct List {
     scroll_end: Option<(ScrollEnd, Callback)>,
 }
 
-crate::perry_thread_local! {
-    static LISTS: RefCell<BTreeMap<i64, List>> = RefCell::default();
-}
-
-/// No borrow is held across `f`, so it must not call into the guest.
 fn list<T>(node: i64, f: impl FnOnce(&mut List) -> T) -> Option<T> {
-    LISTS.with(|all| all.borrow_mut().get_mut(&node).map(f))
+    crate::web_state::with_widgets(|w| match w.nodes.get_mut(&node)? {
+        super::Widget::List(state) => Some(f(state)),
+        _ => None,
+    })
 }
 
 /// The rows to have on the page when `from..to` of the body can be seen.
@@ -156,7 +153,7 @@ pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
         visible: (0.0, 0.0),
         scroll_end: None,
     };
-    LISTS.with(|all| all.borrow_mut().insert(node, state));
+    super::register_widget(node, super::Widget::List(state), listener);
     reload(node);
     unsafe { perry_dom_on_visible(body as i32, listener) };
     node

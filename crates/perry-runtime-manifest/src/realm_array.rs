@@ -1,5 +1,5 @@
 //! Fixed array births derive length, index descriptors and their GC kind.
-use super::{facts, info, Token};
+use super::{Token, facts, info};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{ArrayElements, Integrity};
 use std::collections::BTreeMap;
@@ -212,7 +212,7 @@ pub(super) fn realm(expression: &str, entry: &[Token<'_>], source: &str) -> Resu
                 return Err(format!(
                     "{name}: unknown array birth fact {}",
                     clause[0].text
-                ))
+                ));
             }
         }
     }
@@ -256,7 +256,7 @@ pub(super) fn realm(expression: &str, entry: &[Token<'_>], source: &str) -> Resu
                 return Err(format!(
                     "{name}: unknown allocator element kind {}",
                     args[1]
-                ))
+                ));
             }
         }
     };
@@ -346,7 +346,7 @@ pub(super) fn realm(expression: &str, entry: &[Token<'_>], source: &str) -> Resu
         None => {
             return Err(format!(
                 "{name}: array birth needs its elements or value = dynamic"
-            ))
+            ));
         }
     };
     // Integrity lives in the header (the elements' attributes follow from
@@ -425,15 +425,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d.get("own_key_order").unwrap().encode(), r#"["length"]"#);
-        assert!(empty(
-            "module_array_value(&[dynamic])",
-            &super::super::tokens("Example.empty").unwrap()
-        )
-        .is_err());
-        assert!(empty(
-            "module_array_value(&[])",
-            &super::super::tokens("Example.empty, length=0").unwrap()
-        )
-        .is_err());
+        assert!(
+            empty(
+                "module_array_value(&[dynamic])",
+                &super::super::tokens("Example.empty").unwrap()
+            )
+            .is_err()
+        );
+        assert!(
+            empty(
+                "module_array_value(&[])",
+                &super::super::tokens("Example.empty, length=0").unwrap()
+            )
+            .is_err()
+        );
     }
 }

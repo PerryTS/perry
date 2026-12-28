@@ -35,9 +35,8 @@ use crate::turnloop_client::{self, ClientError, Outcome, RequestSpec, ResponseOu
 use perry_runtime::gc::RuntimeHandle;
 
 use super::{
-    alloc_fetch_handle_id, handle_to_f64,
+    FETCH_RESPONSES, FetchResponse, alloc_fetch_handle_id, handle_to_f64,
     transport_error::{FetchFailure, Rejection},
-    FetchResponse, FETCH_RESPONSES,
 };
 
 /// One fetch, as the entry points describe it.
@@ -190,7 +189,11 @@ pub(crate) fn dispatch(
     }
     // Refused before the request is built, so the answer does not depend on
     // the transport. See `forbidden_header_failure`.
-    if let Some(failure) = super::forbidden_header_failure(&dispatch.headers) {
+    if let Some(failure) = super::forbidden_header_failure(
+        &dispatch.method,
+        &dispatch.headers,
+        dispatch.body.as_ref().map(Vec::len),
+    ) {
         queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
         return;
     }
@@ -237,6 +240,12 @@ fn bind_dropped_consumers(ctx: usize) {
     crate::streams::bind_native_dropped(ctx, turnloop_client::dropped_consumers());
 }
 
+pub(super) fn register_response(response: FetchResponse) -> usize {
+    let id = alloc_fetch_handle_id();
+    FETCH_RESPONSES.lock().unwrap().insert(id, response);
+    id
+}
+
 fn response_head(ctx: usize, response: &ResponseOut) {
     let Some(stream) = crate::streams::native_stream(ctx) else {
         return;
@@ -249,36 +258,32 @@ fn response_head(ctx: usize, response: &ResponseOut) {
         // Node lowercases the names of a network response.
         headers.append(&name.to_ascii_lowercase(), value);
     }
-    let id = alloc_fetch_handle_id();
-    FETCH_RESPONSES.lock().unwrap().insert(
-        id,
-        FetchResponse {
-            props: 0,
-            status: response.status,
-            status_text: response.status_text.clone(),
-            headers,
-            body: Vec::new(),
-            body_present: response.body_present,
-            body_used: false,
-            type_name: if response.cross_origin_redirect {
-                "cors"
-            } else {
-                "basic"
-            }
-            .into(),
-            url: response
-                .final_url
-                .split('#')
-                .next()
-                .unwrap_or_default()
-                .to_owned(),
-            redirected: response.redirected,
-            cached_headers: 0,
-            cached_body_stream: response.body_present.then_some(stream.bits()),
-            body_stream: response.body_present.then_some(stream.bits()),
-            file_error: None,
-        },
-    );
+    let id = register_response(FetchResponse {
+        props: 0,
+        status: response.status,
+        status_text: response.status_text.clone(),
+        headers,
+        body: Vec::new(),
+        body_present: response.body_present,
+        body_used: false,
+        type_name: if response.cross_origin_redirect {
+            "cors"
+        } else {
+            "basic"
+        }
+        .into(),
+        url: response
+            .final_url
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
+        redirected: response.redirected,
+        cached_headers: 0,
+        cached_body_stream: response.body_present.then_some(stream.bits()),
+        body_stream: response.body_present.then_some(stream.bits()),
+        file_error: None,
+    });
     queue_promise_resolution(promise as usize, true, handle_to_f64(id).to_bits());
 }
 
@@ -347,7 +352,7 @@ fn failure_for(error: ClientError) -> FetchFailure {
     // real transport failure (`ENOTFOUND`, …), whose cause does carry one.
     // turnloop-http's text already matches the second message; the first
     // needs remapping from "redirect mode is error" to Node's wording.
-    match (error.code, error.message.as_str()) {
+    match (error.code.as_ref(), error.message.as_str()) {
         ("ERR_BAD_PORT", "bad port") => FetchFailure::refused("bad port", None),
         ("UND_ERR_REQ_RETRY", "redirect mode is error") => {
             FetchFailure::refused("unexpected redirect", None)

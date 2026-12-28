@@ -1,7 +1,7 @@
 use super::*;
 use object::{
-    write::{Object as Writer, Relocation},
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind,
+    write::{Object as Writer, Relocation},
 };
 
 // One section, distinct function addends. The immediate in the leaf looks
@@ -276,7 +276,7 @@ fn only_targets_whose_walk_aborts_on_a_hole_are_compacted() {
 #[cfg(feature = "analyzer")]
 #[test]
 fn a_sidecar_key_tells_the_compacted_archive_from_the_original() {
-    use crate::sidecar::{archive_key, Combination, Mismatch, Sidecar};
+    use crate::sidecar::{Combination, Mismatch, Sidecar, archive_key};
     let obj = fixture(&[0x53, 0xe8, 0, 0, 0, 0], PUSHED);
     let mut original = b"!<arch>\n".to_vec();
     original.extend(

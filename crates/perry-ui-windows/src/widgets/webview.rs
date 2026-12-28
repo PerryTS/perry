@@ -36,13 +36,13 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, Interface, PCWSTR, PWSTR};
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -67,7 +67,7 @@ fn pcwstr_to_string(ptr: PWSTR) -> String {
 /// which are fine for our purposes (we just need an STA to exist).
 fn ensure_com_sta() {
     use std::sync::Once;
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
     static COM_INIT: Once = Once::new();
     COM_INIT.call_once(|| unsafe {
         // Result intentionally ignored: S_OK on first init, S_FALSE if already

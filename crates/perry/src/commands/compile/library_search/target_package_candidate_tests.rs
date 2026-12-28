@@ -2,8 +2,8 @@
 //! and only a root whose target.json matches this perry adds candidates.
 
 use super::super::target_packages::{
-    package_name, perry_home_root, PackageKind, PerryIdentity, TargetFile, TargetJson, HOST_TRIPLE,
-    TARGET_JSON,
+    HOST_TRIPLE, PackageKind, PerryIdentity, TARGET_JSON, TargetFile, TargetJson, package_name,
+    perry_home_root,
 };
 use super::{
     collect_library_candidates_from, locate_among, locate_or_fetch_from, package_kind_for,

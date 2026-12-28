@@ -21,8 +21,8 @@
 //! a value of another kind, a view the facts took for an owner, a view whose
 //! buffer the program detached, transferred, resized or re-wrapped, a held
 //! extent gone stale. Nothing is emitted outside a verify build.
-use super::typed_element::Proof;
 use super::FnCtx;
+use super::typed_element::Proof;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// The check before a proven site addresses its element. `boxed`: the

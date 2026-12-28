@@ -1,5 +1,5 @@
 //! Private acceptance generator; does not enable async public CLI output.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use std::path::Path;
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();

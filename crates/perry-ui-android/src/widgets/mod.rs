@@ -41,8 +41,8 @@ pub mod wheel_picker;
 pub mod zstack;
 
 use crate::jni_bridge::GlobalRef;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::ControlSize;
 use std::sync::Mutex;
 

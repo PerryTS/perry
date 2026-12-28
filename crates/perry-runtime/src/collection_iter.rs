@@ -16,7 +16,7 @@
 //! `js_set_from_iterable`, `js_weakmap_init_iterable`, `js_weakset_init_iterable`)
 //! call into here so the throw-vs-empty-vs-consume decision lives in one place.
 
-use crate::value::{js_jsvalue_to_string, js_nanbox_get_pointer, JSValue, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_NULL, TAG_UNDEFINED, js_jsvalue_to_string, js_nanbox_get_pointer};
 
 /// `typeof`-style word for a non-iterable value, used to build the Node
 /// "<type> is not iterable" message. `null`/`undefined` are handled by the
@@ -224,9 +224,9 @@ pub(crate) fn constructor_adder_declared(
     receiver_addr: usize,
     adder: &[u8],
 ) -> bool {
-    use crate::object::builtin_proto::{prototype_unwritten, BuiltinProto};
-    use crate::object::runtime_layouts as rl;
     use crate::object::BuiltinConstructorIdentity as I;
+    use crate::object::builtin_proto::{BuiltinProto, prototype_unwritten};
+    use crate::object::runtime_layouts as rl;
     let (atoms, proto_family) = match family {
         I::Map => (rl::MAP_PROTOTYPE::ATOMS, BuiltinProto::Map),
         I::Set => (rl::SET_PROTOTYPE::ATOMS, BuiltinProto::Set),

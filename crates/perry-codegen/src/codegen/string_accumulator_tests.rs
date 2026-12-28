@@ -12,7 +12,7 @@
 //! literal is selected, a numeric one is not; an ordinary read of the
 //! accumulator demotes the unique owner, a `.length` read does not.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, LogicalOp, Module, ModuleInitKind, Stmt};
 
@@ -195,6 +195,21 @@ fn an_untyped_accumulator_given_a_string_selects_the_in_place_append() {
     assert!(
         ir.contains(APPEND),
         "`output += s` on an untyped string accumulator must reach the amortized append:\n{ir}"
+    );
+}
+
+#[test]
+fn a_short_piece_is_appended_from_its_word() {
+    let ir = probe_ir(module(
+        Expr::String(String::new()),
+        vec![
+            self_append(Expr::String("tok".to_string())),
+            Stmt::Return(None, 0),
+        ],
+    ));
+    assert!(
+        ir.contains("call i64 @js_string_append_short("),
+        "making a heap string of each short piece costs more than the append:\n{ir}"
     );
 }
 

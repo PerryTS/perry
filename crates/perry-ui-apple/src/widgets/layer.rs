@@ -1,7 +1,7 @@
 //! Borders, corners and shadows: the `CALayer` behind a widget.
 
 use super::graphics::{CgColor, Color};
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;

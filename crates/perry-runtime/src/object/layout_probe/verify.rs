@@ -113,12 +113,12 @@ pub(crate) unsafe fn accessor(
     let bad = BAD.fetch_add(1, Relaxed) + 1;
     if bad <= 40 {
         eprintln!(
-                "PROBE_VERIFY_BAD #{bad} (of {n}) key={} accessor get={:#x} raw={:#x} lookup={reference:#x} chain={}",
-                key_text(key_bits),
-                acc.get,
-                acc.raw_get,
-                chain(obj as *const ObjectHeader, key_bits)
-            );
+            "PROBE_VERIFY_BAD #{bad} (of {n}) key={} accessor get={:#x} raw={:#x} lookup={reference:#x} chain={}",
+            key_text(key_bits),
+            acc.get,
+            acc.raw_get,
+            chain(obj as *const ObjectHeader, key_bits)
+        );
     }
 }
 
@@ -157,10 +157,10 @@ pub(crate) unsafe fn slot(obj_bits: u64, key_bits: u64, slot: u32) {
     let bad = BAD.fetch_add(1, Relaxed) + 1;
     if bad <= 40 {
         eprintln!(
-                "PROBE_VERIFY_BAD #{bad} (of {n}) family slot key={} compiled={slot} record={} word={word:#x}",
-                key_text(key_bits),
-                found.map_or("absent".into(), |s| s.to_string())
-            );
+            "PROBE_VERIFY_BAD #{bad} (of {n}) family slot key={} compiled={slot} record={} word={word:#x}",
+            key_text(key_bits),
+            found.map_or("absent".into(), |s| s.to_string())
+        );
     }
 }
 

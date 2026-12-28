@@ -3,9 +3,9 @@
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
+use super::DeclaredVariables;
 use super::body::{File, Signature};
 use super::ir::Scalar;
-use super::DeclaredVariables;
 use crate::ir as hir;
 use crate::types::Type;
 use crate::{Export, Expr, ImportSpecifier, Stmt, TypeExport};

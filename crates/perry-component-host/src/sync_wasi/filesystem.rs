@@ -1,10 +1,10 @@
 use super::{
+    State,
     bindings::wasi::{
         clocks::wall_clock::Datetime,
         filesystem::{preopens, types::*},
     },
     errors::{FsError, FsResult, IoError},
-    State,
 };
 use cap_fs_ext::{
     DirExt, FileTypeExt, FollowSymlinks, MetadataExt, OpenOptionsFollowExt, OpenOptionsMaybeDirExt,
@@ -620,15 +620,17 @@ mod tests {
         let mut state = tmp.state(true);
         let root = root(&mut state);
         for path in ["../", "/etc/passwd"] {
-            assert!(state
-                .open_at(
-                    borrow(&root),
-                    PathFlags::SYMLINK_FOLLOW,
-                    path.into(),
-                    OpenFlags::empty(),
-                    DescriptorFlags::READ
-                )
-                .is_err());
+            assert!(
+                state
+                    .open_at(
+                        borrow(&root),
+                        PathFlags::SYMLINK_FOLLOW,
+                        path.into(),
+                        OpenFlags::empty(),
+                        DescriptorFlags::READ
+                    )
+                    .is_err()
+            );
         }
         assert!(matches!(
             state.open_at(
@@ -652,9 +654,11 @@ mod tests {
             b"kept"
         );
         assert!(state.set_size(borrow(&file), 0).is_err());
-        assert!(state
-            .set_times(borrow(&file), NewTimestamp::Now, NewTimestamp::Now)
-            .is_err());
+        assert!(
+            state
+                .set_times(borrow(&file), NewTimestamp::Now, NewTimestamp::Now)
+                .is_err()
+        );
         assert_eq!(std::fs::read(tmp.0.join("data")).unwrap(), b"kept");
     }
     #[cfg(unix)]
@@ -668,24 +672,28 @@ mod tests {
         std::fs::write(inside.0.join("data"), b"local").unwrap();
         let mut state = inside.state(false);
         let root = root(&mut state);
-        assert!(state
-            .open_at(
-                borrow(&root),
-                PathFlags::SYMLINK_FOLLOW,
-                "escape/secret".into(),
-                OpenFlags::empty(),
-                DescriptorFlags::READ
-            )
-            .is_err());
-        assert!(state
-            .open_at(
-                borrow(&root),
-                PathFlags::empty(),
-                "local".into(),
-                OpenFlags::empty(),
-                DescriptorFlags::READ
-            )
-            .is_err());
+        assert!(
+            state
+                .open_at(
+                    borrow(&root),
+                    PathFlags::SYMLINK_FOLLOW,
+                    "escape/secret".into(),
+                    OpenFlags::empty(),
+                    DescriptorFlags::READ
+                )
+                .is_err()
+        );
+        assert!(
+            state
+                .open_at(
+                    borrow(&root),
+                    PathFlags::empty(),
+                    "local".into(),
+                    OpenFlags::empty(),
+                    DescriptorFlags::READ
+                )
+                .is_err()
+        );
         let file = open(&mut state, &root, "local", DescriptorFlags::READ);
         assert_eq!(
             HostDescriptor::read(&mut state, borrow(&file), 100, 0)
@@ -791,9 +799,11 @@ mod tests {
             )
             .unwrap();
         let linked = open(&mut state, &root, "linked", DescriptorFlags::READ);
-        assert!(state
-            .is_same_object(borrow(&file), borrow(&linked))
-            .unwrap());
+        assert!(
+            state
+                .is_same_object(borrow(&file), borrow(&linked))
+                .unwrap()
+        );
         HostDescriptor::drop(&mut state, file).unwrap();
         HostDescriptor::drop(&mut state, linked).unwrap();
         state
@@ -808,10 +818,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(entry.name, "linked");
-        assert!(state
-            .read_directory_entry(borrow(&entries))
-            .unwrap()
-            .is_none());
+        assert!(
+            state
+                .read_directory_entry(borrow(&entries))
+                .unwrap()
+                .is_none()
+        );
         HostDirectoryEntryStream::drop(&mut state, entries).unwrap();
     }
     #[test]
@@ -823,12 +835,10 @@ mod tests {
         super::super::bindings::wasi::io::poll::HostPollable::drop(&mut state, pollable).unwrap();
         HostInputStream::drop(&mut state, input).unwrap();
         let output: Resource<Output> = state.table.push(Output::Sink).unwrap();
-        assert!(HostOutputStream::blocking_write_zeroes_and_flush(
-            &mut state,
-            borrow(&output),
-            4097
-        )
-        .is_err());
+        assert!(
+            HostOutputStream::blocking_write_zeroes_and_flush(&mut state, borrow(&output), 4097)
+                .is_err()
+        );
         assert_eq!(
             HostOutputStream::check_write(&mut state, borrow(&output)).unwrap(),
             65536

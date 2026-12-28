@@ -216,7 +216,9 @@ fn link(
             if let Some(reads) = own_reads.get(path) {
                 class_tdz::guard_own_classes(module, reads);
             }
-            class_tdz::apply_local(module, cyclic);
+            if cyclic {
+                class_tdz::apply_in_cycle(module);
+            }
             class_tdz::strip_unused_markers(module);
         }
     }
@@ -421,7 +423,7 @@ impl<'a> Graph<'a> {
                 Resolved::NotClass => return (Resolved::NotClass, cut),
                 Resolved::Class(origin) => match &found {
                     Some(f) if (&f.module, &f.class) != (&origin.module, &origin.class) => {
-                        return (Resolved::NotClass, cut)
+                        return (Resolved::NotClass, cut);
                     }
                     Some(_) => {}
                     None => found = Some(origin),

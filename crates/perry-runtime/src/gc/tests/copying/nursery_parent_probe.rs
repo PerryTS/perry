@@ -118,7 +118,7 @@ fn a_growing_nursery_does_not_promote_a_parent_before_rating_its_first_round() {
 // The owner-authorized alternative to an extra young round is a complete
 // speculative trace, with the ordinary 950-permille criterion and rollback.
 fn run_current_parent_probe(commit: bool) {
-    use crate::gc::promote_in_place::{parent_probe_promotion_holds_up, InPlacePromotionTestGuard};
+    use crate::gc::promote_in_place::{InPlacePromotionTestGuard, parent_probe_promotion_holds_up};
     let _guard = CopyingNurseryTestGuard::new(ROOTS);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _promote = InPlacePromotionTestGuard::enabled(333);

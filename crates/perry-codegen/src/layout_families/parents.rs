@@ -47,8 +47,16 @@ mod tests {
 
     #[test]
     fn named_and_default_imports_include_the_exporters_constructor() {
-        let base = module("/base", "export default class Base { constructor() { this.base = 1; } } export { Base as Named };", 100);
-        let leaf = module("/leaf", "import Parent, {Named} from '/base'; class Leaf extends Parent { constructor() { super(); this.leaf = 2; } } class Other extends Named { constructor() { super(); this.other = 3; } }", 200);
+        let base = module(
+            "/base",
+            "export default class Base { constructor() { this.base = 1; } } export { Base as Named };",
+            100,
+        );
+        let leaf = module(
+            "/leaf",
+            "import Parent, {Named} from '/base'; class Leaf extends Parent { constructor() { super(); this.leaf = 2; } } class Other extends Named { constructor() { super(); this.other = 3; } }",
+            200,
+        );
         let modules = [("/base", &base), ("/leaf", &leaf)];
         let families = program_families(&modules, &BTreeMap::new(), &mut BTreeMap::new());
         let f = child(&families, &leaf, "Leaf");
@@ -65,7 +73,11 @@ mod tests {
             100,
         );
         let bridge = module("/bridge", "export {Base as Parent} from '/base';", 200);
-        let leaf = module("/leaf", "import {Parent} from '/bridge'; class Leaf extends Parent { constructor() { super(); this.leaf = 2; } }", 300);
+        let leaf = module(
+            "/leaf",
+            "import {Parent} from '/bridge'; class Leaf extends Parent { constructor() { super(); this.leaf = 2; } }",
+            300,
+        );
         let unrelated = module(
             "/unrelated",
             "export class Base { constructor() { this.wrong = 9; } }",
@@ -86,13 +98,21 @@ mod tests {
     fn cjs_requires_closed_single_export_and_counts_cross_module_writes() {
         // Original syntax is attached before CJS wrapping. This fixture's
         // lowered module stands in for that wrapper, including its marker.
-        let mut base = module("/base", "import {createRequire as __perry_cjs_create_require} from 'module'; class Base { constructor() { this.base = 1; } }", 100);
+        let mut base = module(
+            "/base",
+            "import {createRequire as __perry_cjs_create_require} from 'module'; class Base { constructor() { this.base = 1; } }",
+            100,
+        );
         base.class_family_syntax = Some(perry_hir::ir::ClassFamilySyntax {
             exports: [("Base".into(), "Base".into())].into(),
             writes: vec![(None, "Base".into())],
             ..Default::default()
         });
-        let mut leaf = module("/leaf", "import req from '/base'; class Leaf extends req { constructor() { super(); this.leaf = 2; } }", 200);
+        let mut leaf = module(
+            "/leaf",
+            "import req from '/base'; class Leaf extends req { constructor() { super(); this.leaf = 2; } }",
+            200,
+        );
         leaf.classes[0].extends_name = Some("ImportedBase".into());
         leaf.class_family_syntax = Some(perry_hir::ir::ClassFamilySyntax {
             parents: [("Leaf".into(), ("/base".into(), "Base".into()))].into(),
@@ -133,7 +153,11 @@ mod tests {
             200,
         );
         let bridge = module("/bridge", "export * from '/a'; export * from '/b';", 300);
-        let leaf = module("/leaf", "import {Base} from '/bridge'; class Leaf extends Base { constructor() { super(); this.leaf = 3; } }", 400);
+        let leaf = module(
+            "/leaf",
+            "import {Base} from '/bridge'; class Leaf extends Base { constructor() { super(); this.leaf = 3; } }",
+            400,
+        );
         let modules = [
             ("/a", &a),
             ("/b", &b),
@@ -265,30 +289,122 @@ var require_sub = __commonJS(function(exports) {
     #[test]
     fn an_export_not_written_once_with_a_class_names_nothing() {
         let cases: &[(&str, &str, &str)] = &[
-            ("exports", "exports.Vector = Vector; exports.Vector = Vector;", "twice"),
-            ("exports", "if (globalThis.x) exports.Vector = Vector;", "conditionally"),
-            ("exports", "for (;;) { exports.Vector = Vector; break; }", "in a loop"),
-            ("exports", "try { exports.Vector = Vector; } finally {}", "in a try"),
-            ("exports", "(() => { exports.Vector = Vector; })();", "in a nested function"),
-            ("exports", "exports.Vector = Vector; (() => { exports.Vector = Other; });", "again in a nested function"),
-            ("exports", "exports.Vector = Vector; exports[globalThis.k] = Other;", "computed key"),
-            ("exports", "exports.Vector = Vector; Object.assign(exports, { Vector: Other });", "Object.assign"),
-            ("exports", "Object.defineProperty(exports, 'Vector', { get() { return Vector; } });", "getter"),
-            ("exports", "exports.Vector = Vector; Object.defineProperty(exports, 'Vector', { get() { return Other; } });", "getter after"),
-            ("exports", "exports.Vector = Vector; delete exports.Vector;", "deleted"),
-            ("exports", "exports.Vector = Vector; globalThis.e = exports;", "escapes"),
-            ("exports, module", "exports.Vector = Vector; module.exports = { Vector: Other };", "module.exports replaced"),
-            ("exports, module", "exports.Vector = Vector; module.exports.Vector = Other;", "module used"),
-            ("exports, module", "module.exports = { Vector }; module.exports = { Vector };", "module.exports twice"),
-            ("exports, module", "module.exports = { Vector, Vector: Other };", "literal key twice"),
-            ("exports, module", "module.exports = { Vector }; exports.Vector = Other;", "both forms"),
-            ("exports", "exports.Vector = () => Vector;", "function returning a class"),
-            ("exports", "exports.Vector = (function () { return Vector; })();", "call returning a class"),
-            ("exports", "exports.Vector = globalThis.x ? Vector : Other;", "class chosen at run time"),
+            (
+                "exports",
+                "exports.Vector = Vector; exports.Vector = Vector;",
+                "twice",
+            ),
+            (
+                "exports",
+                "if (globalThis.x) exports.Vector = Vector;",
+                "conditionally",
+            ),
+            (
+                "exports",
+                "for (;;) { exports.Vector = Vector; break; }",
+                "in a loop",
+            ),
+            (
+                "exports",
+                "try { exports.Vector = Vector; } finally {}",
+                "in a try",
+            ),
+            (
+                "exports",
+                "(() => { exports.Vector = Vector; })();",
+                "in a nested function",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; (() => { exports.Vector = Other; });",
+                "again in a nested function",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; exports[globalThis.k] = Other;",
+                "computed key",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; Object.assign(exports, { Vector: Other });",
+                "Object.assign",
+            ),
+            (
+                "exports",
+                "Object.defineProperty(exports, 'Vector', { get() { return Vector; } });",
+                "getter",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; Object.defineProperty(exports, 'Vector', { get() { return Other; } });",
+                "getter after",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; delete exports.Vector;",
+                "deleted",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; globalThis.e = exports;",
+                "escapes",
+            ),
+            (
+                "exports, module",
+                "exports.Vector = Vector; module.exports = { Vector: Other };",
+                "module.exports replaced",
+            ),
+            (
+                "exports, module",
+                "exports.Vector = Vector; module.exports.Vector = Other;",
+                "module used",
+            ),
+            (
+                "exports, module",
+                "module.exports = { Vector }; module.exports = { Vector };",
+                "module.exports twice",
+            ),
+            (
+                "exports, module",
+                "module.exports = { Vector, Vector: Other };",
+                "literal key twice",
+            ),
+            (
+                "exports, module",
+                "module.exports = { Vector }; exports.Vector = Other;",
+                "both forms",
+            ),
+            (
+                "exports",
+                "exports.Vector = () => Vector;",
+                "function returning a class",
+            ),
+            (
+                "exports",
+                "exports.Vector = (function () { return Vector; })();",
+                "call returning a class",
+            ),
+            (
+                "exports",
+                "exports.Vector = globalThis.x ? Vector : Other;",
+                "class chosen at run time",
+            ),
             ("exports", "exports.Vector = 5;", "non-class"),
-            ("exports", "var V = Vector; V = Other; exports.Vector = V;", "rebound class local"),
-            ("exports", "exports.Vector = Vector; arguments[0][globalThis.k] = Other;", "arguments aliases exports"),
-            ("exports", "exports.Vector = Vector; globalThis.o = {}; globalThis.o.Vector = Other;", "key written on another object"),
+            (
+                "exports",
+                "var V = Vector; V = Other; exports.Vector = V;",
+                "rebound class local",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; arguments[0][globalThis.k] = Other;",
+                "arguments aliases exports",
+            ),
+            (
+                "exports",
+                "exports.Vector = Vector; globalThis.o = {}; globalThis.o.Vector = Other;",
+                "key written on another object",
+            ),
         ];
         for (params, export, why) in cases {
             let hir = bundle_with(params, "", export, "");
@@ -402,7 +518,11 @@ var require_sub = __commonJS(function(exports) {
 
     #[test]
     fn an_extends_call_is_refused_by_reason() {
-        let hir = module("/leaf", "class Base {} function choose() { return Base; } class Leaf extends choose() { constructor() { super(); this.leaf = 2; } }", 100);
+        let hir = module(
+            "/leaf",
+            "class Base {} function choose() { return Base; } class Leaf extends choose() { constructor() { super(); this.leaf = 2; } }",
+            100,
+        );
         let mut refused = BTreeMap::new();
         program_families(&[("/leaf", &hir)], &BTreeMap::new(), &mut refused);
         assert_eq!(refused["dynamic-heritage"], 1);

@@ -182,7 +182,7 @@ fn has_index_keys(record: &ShapeRecord) -> bool {
 /// # Safety
 /// Both are live slab records of this agent.
 unsafe fn keeps_the_list(from: &ShapeRecord, to: &ShapeRecord) -> bool {
-    use crate::object::key_attrs::{key_storage_slot, keys_entry, ENTRY_OPTIONAL};
+    use crate::object::key_attrs::{ENTRY_OPTIONAL, key_storage_slot, keys_entry};
     if !from.object_kind().is_ordinary_family()
         || !to.object_kind().is_ordinary_family()
         || from.proto_id != to.proto_id

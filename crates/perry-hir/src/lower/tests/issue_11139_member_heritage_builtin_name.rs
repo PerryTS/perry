@@ -124,8 +124,14 @@ fn same_named_member_parent_never_resolves_to_the_child() {
         let hir = lower(source);
         let child = hir.classes.last().expect("child class is lowered");
         assert_eq!(child.extends, None, "{source}: no static self-link");
-        assert_eq!(child.extends_name, None, "{source}: no name-based self-link");
-        assert!(child.extends_expr.is_some(), "{source}: retain evaluated member parent");
+        assert_eq!(
+            child.extends_name, None,
+            "{source}: no name-based self-link"
+        );
+        assert!(
+            child.extends_expr.is_some(),
+            "{source}: retain evaluated member parent"
+        );
     }
 }
 

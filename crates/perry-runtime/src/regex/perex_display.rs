@@ -1,14 +1,14 @@
 //! Source display streams original UTF-16 units into final GC storage. Only
 //! integer escape/class state survives a poll; no native pattern copy exists.
+use super::RegExpHeader;
 use super::perex_api::{OUTPUT_BYTES, QUANTUM, WORK};
 use super::perex_owner::HeapSubject;
 use super::perex_runtime::{self as host, EngineError};
-use super::RegExpHeader;
 use crate::gc::RuntimeHandleScope;
 use crate::string::StringHeader;
+use perex::Budget;
 use perex::binding::BoundSubject;
 use perex::span::{BoundSpan, ReadError, ReadProgress, Span};
-use perex::Budget;
 
 #[derive(Default)]
 struct Escape {

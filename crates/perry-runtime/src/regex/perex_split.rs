@@ -8,14 +8,14 @@ use super::perex_output::Output;
 use super::perex_owner::GcProgram;
 use super::perex_owner::HeapSubject;
 use super::perex_replace::{callable, index_property};
-use super::perex_replace_storage::{boxed, call_values, length, text, List, Units};
+use super::perex_replace_storage::{List, Units, boxed, call_values, length, text};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::value::{js_nanbox_pointer, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer};
+use perex::Budget;
 use perex::binding::{BoundProgram, BoundSubject, SubjectError};
 use perex::input::Position;
-use perex::Budget;
 
 /// Literal String operations also accept Perry's raw Buffer/FFI payloads.
 /// An encoding error selects byte coordinates for that host operation only;

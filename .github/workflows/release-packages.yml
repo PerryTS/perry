@@ -1322,8 +1322,9 @@ jobs:
         if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
         run: |
           for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
-            mbx build --profile prod --target "$triple" -p perry-runtime -p perry-runtime-static
-            mbx build --profile prod --target "$triple" -p perry-stdlib -p perry-stdlib-static
+            # One invocation: see scripts/check_stdlib_runtime_build.sh.
+            mbx build --profile prod --target "$triple" -p perry-runtime-static -p perry-stdlib-static
+            ./scripts/check_stdlib_runtime_build.sh "target/$triple/prod"
             # lto=false: see "Build UI library (macOS)".
             CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target "$triple" -p perry-ui-ios
           done
@@ -1449,12 +1450,11 @@ jobs:
           $env:PATH = "$(Split-Path $ninja);$env:PATH"
           $env:CMAKE_GENERATOR_aarch64_linux_android = "Ninja"
           Write-Host "Android CMake generator: Ninja ($ninja)"
-          # pwsh has no `set -e`; these two are mandatory, so fail the step on a
+          # pwsh has no `set -e`; this one is mandatory, so fail the step on a
           # non-zero exit (otherwise the best-effort UI build below, which resets
           # $LASTEXITCODE, could mask a runtime/stdlib failure).
-          cargo build --profile prod --target aarch64-linux-android -p perry-runtime -p perry-runtime-static
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --profile prod --target aarch64-linux-android -p perry-stdlib -p perry-stdlib-static
+          # One invocation: see scripts/check_stdlib_runtime_build.sh.
+          cargo build --profile prod --target aarch64-linux-android -p perry-runtime-static -p perry-stdlib-static
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # #4823 (option 1): the Android UI backend so a WinGet/Scoop-installed
           # perry can link `perry/ui` apps for android without a source tree.
@@ -1511,6 +1511,11 @@ jobs:
           done
           if [ "$RUNNER_OS" = "Windows" ]; then
             ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+            android=target/aarch64-linux-android/prod
+            if [ "$RUNNER_ARCH" = "X64" ]; then
+              ./scripts/check_stdlib_runtime_build.sh "$android"
+              ./scripts/check_stdlib_runtime_build.sh "$android" libperry_ui_android.a
+            fi
           fi
 
       - name: Verify runtime archives are fresh (#4856)
@@ -2243,10 +2248,14 @@ jobs:
             # One invocation: see scripts/check_ui_runtime_build.sh.
             cargo build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static -p ${{ matrix.ui_crate }}
           else
-            mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
-            mbx build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
+            # One invocation: see scripts/check_stdlib_runtime_build.sh.
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static
+            ./scripts/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod"
             # lto=false: see "Build UI library (macOS)" in the build job.
             CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
+            case "${{ matrix.target }}" in
+              *-linux-android) ./scripts/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod" "${{ matrix.ui_lib }}" ;;
+            esac
           fi
 
       # #4856 — defense in depth behind the cache eviction above: a stale

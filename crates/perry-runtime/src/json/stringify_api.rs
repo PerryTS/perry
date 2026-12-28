@@ -3,7 +3,7 @@
 //! `js_json_get_*` accessors used by legacy callers.
 
 use super::*;
-use crate::{js_string_from_bytes, StringHeader};
+use crate::{StringHeader, js_string_from_bytes};
 
 /// Return one validated JSON number token and its exclusive end offset.
 /// The tape builder already accepted this input; the checks here keep the
@@ -193,51 +193,30 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
     if let Some(ptr) = try_stringify_lazy_array(value) {
         return ptr;
     }
-    // Non-reentrant fast path (issue #67): skip the shape_cache save/restore
-    // round-trip (two RefCell.borrow_mut's + a Vec mem::take/assign) for the
-    // common outermost call. The count of calls in flight identifies
-    // reentrant calls (toJSON callbacks); only those pay for the save.
-    let prior_depth = stringify_enter();
-    // Defensive: a throw (circular-ref TypeError) during a prior stringify
-    // could longjmp past the arm/disarm pair around a `toJSON`-result recursion
-    // and leave `SUPPRESS_NEXT_TO_JSON` set. Clear it at the outermost entry so
-    // it can't leak across top-level calls.
-    if prior_depth == 0 {
-        super::SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        // #10696: this entry used to force-invalidate the cached
-        // `Object.prototype`-has-`toJSON` verdict, on the grounds that
-        // arbitrary user code ran since the last stringify. That made the
-        // FIRST probe of every call a guaranteed recompute (a measured 245
-        // Ir/call in `compute_object_proto_tojson_state`, plus ~145 Ir/call
-        // re-recording the signature) — and it was redundant, because
-        // "arbitrary user code ran" is exactly what the live signature
-        // comparison in `object_proto_may_have_to_json` detects, on every
-        // probe rather than only at entry:
-        //
-        //   `Object.prototype.toJSON = fn`  -> `object/field_set_by_name.rs`
-        //       bumps the SEMANTIC property epoch for this one key by name,
-        //       and the new own key also changes the keys array's identity
-        //       or its length;
-        //   `Object.defineProperty`         -> descriptor install bumps the
-        //       semantic epoch, and registers the key in the keys array;
-        //   `delete Object.prototype.toJSON`-> `js_object_delete_field` bumps
-        //       the semantic epoch (and only makes the verdict MORE true);
-        //   `Object.setPrototypeOf(Object.prototype, x)` -> instance-override
-        //       recording bumps the semantic epoch;
-        //   a moving collection                 -> `CACHED_OBJECT_PROTO_BITS`
-        //       is a GC mutable root, so a relocation rewrites it and the
-        //       re-derived address stops matching the recorded one.
-        //
-        // The invalidations around user CALLBACKS (`object_get_to_json`,
-        // `array_get_to_json`, the replacer walk) stay: they are cold, and
-        // they keep a `toJSON` that rewrites `Object.prototype` mid-walk from
-        // ever being answered from a verdict computed before it ran.
-    }
-    let saved_cache = if prior_depth > 0 {
-        Some(take_shape_cache())
-    } else {
-        None
-    };
+    stringify_enter();
+    // #10696: the cached `Object.prototype`-has-`toJSON` verdict is not
+    // invalidated at the entry. User code can have run since the last call, and
+    // the live signature comparison in `object_proto_may_have_to_json` detects
+    // that on every probe:
+    //
+    //   `Object.prototype.toJSON = fn`  -> `object/field_set_by_name.rs`
+    //       bumps the SEMANTIC property epoch for this one key by name,
+    //       and the new own key also changes the keys array's identity
+    //       or its length;
+    //   `Object.defineProperty`         -> descriptor install bumps the
+    //       semantic epoch, and registers the key in the keys array;
+    //   `delete Object.prototype.toJSON`-> `js_object_delete_field` bumps
+    //       the semantic epoch (and only makes the verdict MORE true);
+    //   `Object.setPrototypeOf(Object.prototype, x)` -> instance-override
+    //       recording bumps the semantic epoch;
+    //   a moving collection                 -> `CACHED_OBJECT_PROTO_BITS`
+    //       is a GC mutable root, so a relocation rewrites it and the
+    //       re-derived address stops matching the recorded one.
+    //
+    // The invalidations around user CALLBACKS (`object_get_to_json`,
+    // `array_get_to_json`, the replacer walk) stay: they are cold, and
+    // they keep a `toJSON` that rewrites `Object.prototype` mid-walk from
+    // ever being answered from a verdict computed before it ran.
     let mut buf = take_stringify_buf();
     // Scratch buffer is pre-sized to 4096 on first thread-local init and
     // retained across calls, so most small stringifies never hit a
@@ -245,18 +224,12 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
     // single-call output that exceeds that, so skip the estimate call
     // (issue #67: it was ~10ns of wasted work per call for small values).
     //
-    // The root value's `toJSON` key is the empty String (§25.5.2.2). Reset it
-    // unconditionally so a nested `JSON.stringify` inside a `toJSON`/replacer
-    // callback also sees `""` at its own root, and so a key left by a prior
-    // top-level call can't leak in (#5909).
+    // The root value's `toJSON` key is the empty String (§25.5.2.2): a prior
+    // top-level call can have left one (#5909).
     super::reset_to_json_key();
     stringify_value(value, type_hint, &mut buf);
     let ptr = json_string_from_native_output_bytes(buf.as_bytes());
     restore_stringify_buf(buf);
-    match saved_cache {
-        Some(s) => restore_shape_cache(s),
-        None => clear_shape_cache(),
-    }
     stringify_exit();
     ptr
 }

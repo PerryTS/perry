@@ -2,7 +2,7 @@
 //! through an already-escaped token is freed by neither root alone and by
 //! the pair; a token only one root reaches is freed by that root.
 use super::*;
-use crate::hold_ledger::{v_node, v_root, v_tok, Freed, Graph, Refused};
+use crate::hold_ledger::{Freed, Graph, Refused, v_node, v_root, v_tok};
 
 fn site(causes: &[u64], store: bool) -> Refused {
     Refused {

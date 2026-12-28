@@ -4,14 +4,14 @@
 fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send, MainThreadOnly};
+    use objc2::{MainThreadOnly, class, msg_send};
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSTextField, NSWindow, NSWindowStyleMask,
     };
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{MainThreadMarker, NSRange, NSString};
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_macos::widgets::{self, table, textarea, textfield};
     use perry_ui_macos::window;
     use std::cell::RefCell;

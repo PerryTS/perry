@@ -2,7 +2,7 @@ use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use perry_ffi::{alloc_closure, js_function_info, ClosureHeader};
+use perry_ffi::{ClosureHeader, alloc_closure, js_function_info};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 

@@ -1,7 +1,8 @@
 use crate::array::ArrayHeader;
 use crate::closure::ClosureHeader;
+use crate::object::string_wrapper::{Enumeration, push_enumerable, push_enumerated};
 use crate::typedarray_hook_slots::{
-    js_typed_array_get, lookup_typed_array_kind, TypedArrayCell, TypedArrayHeader,
+    TypedArrayCell, TypedArrayHeader, js_typed_array_get, lookup_typed_array_kind,
 };
 
 #[derive(Clone)]
@@ -92,30 +93,12 @@ pub(crate) unsafe fn owner_length(owner: usize) -> u32 {
     typed_array_owner_length(owner)
 }
 
-/// Integer-indexed `[[Set]]` used to fill a species-created result. Handles
-/// both the `TypedArrayHeader` and Uint8Array-buffer representations and the
-/// per-kind `ToNumber`/`ToBigInt` element coercion (a bad BigInt coercion
-/// throws). Writes past the result length are silently dropped (a species ctor
-/// may return a shorter array; the callback still ran for those indices).
+/// Integer-indexed `[[Set]]` used to fill a species-created result. The value
+/// is converted for every index, and the conversion can run program code that
+/// detaches or shrinks the result: the bound is read after it, and a write past
+/// the end is dropped.
 pub(crate) unsafe fn species_result_store(owner: usize, index: usize, raw: f64) {
-    if index >= typed_array_owner_length(owner) as usize {
-        return;
-    }
-    match typed_array_owner_kind(owner) {
-        Some(TypedArrayOwnerKind::TypedArray) => {
-            let ta = owner as *mut TypedArrayHeader;
-            let kind = crate::typedarray_hook_slots::element_kind(ta);
-            crate::typedarray_hook_slots::species::store_coerced(ta, index, kind, raw);
-        }
-        Some(TypedArrayOwnerKind::Uint8ArrayBuffer) => {
-            crate::buffer::js_buffer_set_value(
-                owner as *mut crate::buffer::BufferHeader,
-                index as i32,
-                raw,
-            );
-        }
-        None => {}
-    }
+    typed_array_owner_set(owner, index as u32, raw);
 }
 
 /// Element read for an owner whose kind the CALLER already resolved. See
@@ -986,7 +969,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
             // `classify_element_read_receiver` keeps on the typed path.
             match crate::typedarray_hook_slots::classify_element_read_receiver(owner_bits as u64) {
                 crate::typedarray_hook_slots::ElementReadReceiver::Ordinary(receiver) => {
-                    return crate::value::js_dyn_index_get(receiver, key)
+                    return crate::value::js_dyn_index_get(receiver, key);
                 }
                 // #8116: the two receiver gates are NOT the same predicate.
                 // `classify_element_read_receiver` also accepts a
@@ -1021,7 +1004,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
                     (cell.addr(), TypedArrayOwnerKind::TypedArray)
                 }
                 crate::typedarray_hook_slots::ElementReadReceiver::Absent => {
-                    return f64::from_bits(crate::value::TAG_UNDEFINED)
+                    return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }
             }
         }
@@ -1389,6 +1372,17 @@ fn typed_array_non_index_keys(owner: usize, enumerable_only: bool) -> Vec<String
         .collect()
 }
 
+/// The enumerable property names of `owner` that name no element.
+pub(crate) unsafe fn named_keys(owner: usize) -> *mut ArrayHeader {
+    let names = typed_array_non_index_keys(owner, true);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(names.len() as u32));
+    for name in names {
+        crate::object::push_name(result, name.as_bytes());
+    }
+    crate::value::js_nanbox_get_pointer(crate::object::names_value(result)) as *mut ArrayHeader
+}
+
 pub(crate) unsafe fn typed_array_own_property_names(
     ta: *const TypedArrayHeader,
     enumerable_only: bool,
@@ -1415,56 +1409,57 @@ pub(crate) unsafe fn typed_array_own_property_names(
 pub(crate) unsafe fn typed_array_own_enumerable_values(
     ta: *const TypedArrayHeader,
 ) -> *mut ArrayHeader {
-    if ta.is_null() {
-        return crate::array::js_array_alloc(0);
-    }
-    let owner = ta as usize;
-    let len = typed_array_owner_length(owner);
-    let names = typed_array_non_index_keys(owner, true);
-    let mut result = crate::array::js_array_alloc(len.saturating_add(names.len() as u32));
-    for i in 0..len {
-        result = crate::array::js_array_push_f64(result, typed_array_owner_get(owner, i));
-    }
-    for name in names {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        if let Some(value) = typed_array_get_own_property_value(ta, key) {
-            result = crate::array::js_array_push_f64(result, value);
-        }
-    }
-    result
+    typed_array_enumerate(ta, Enumeration::Values)
 }
 
 pub(crate) unsafe fn typed_array_own_enumerable_entries(
     ta: *const TypedArrayHeader,
 ) -> *mut ArrayHeader {
+    typed_array_enumerate(ta, Enumeration::Entries)
+}
+
+/// The elements, then the enumerable named properties. A birth or a getter can
+/// move the result, the pairs and the receiver, so each is read from its root.
+unsafe fn typed_array_enumerate(
+    ta: *const TypedArrayHeader,
+    kind: Enumeration,
+) -> *mut ArrayHeader {
     if ta.is_null() {
         return crate::array::js_array_alloc(0);
     }
-    let owner = ta as usize;
-    let len = typed_array_owner_length(owner);
-    let names = typed_array_non_index_keys(owner, true);
-    let mut result = crate::array::js_array_alloc(len.saturating_add(names.len() as u32));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ta as i64));
+    let owner = || crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64()) as usize;
+    let len = typed_array_owner_length(owner());
+    let owner_kind = typed_array_owner_kind(owner());
+    let element = |i| match owner_kind {
+        Some(kind) => typed_array_owner_get_for(owner(), kind, i),
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
+    };
+    let names = typed_array_non_index_keys(owner(), true);
+    let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(
+        len.saturating_add(names.len() as u32),
+    ));
+    let key = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
+    let value = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     for i in 0..len {
-        let pair = crate::array::js_array_alloc(2);
+        if matches!(kind, Enumeration::Values) {
+            // The result has room for every element: its push does not collect.
+            let element = element(i);
+            result.with_mut_ptr(|result| crate::array::js_array_push_f64(result, element));
+            continue;
+        }
         let name = i.to_string();
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let pair = crate::array::js_array_push(pair, crate::JSValue::string_ptr(key));
-        let pair = crate::array::js_array_push(
-            pair,
-            crate::JSValue::number(typed_array_owner_get(owner, i)),
-        );
-        result = crate::array::js_array_push(result, crate::JSValue::array_ptr(pair));
+        let name = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        key.set_nanbox_f64(crate::value::js_nanbox_string(name as i64));
+        value.set_nanbox_f64(element(i));
+        push_enumerated(&result, &key, &value, kind);
     }
-    for name in names {
-        let pair = crate::array::js_array_alloc(2);
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let value = typed_array_get_own_property_value(ta, key)
-            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-        let pair = crate::array::js_array_push(pair, crate::JSValue::string_ptr(key));
-        let pair = crate::array::js_array_push(pair, crate::JSValue::from_bits(value.to_bits()));
-        result = crate::array::js_array_push(result, crate::JSValue::array_ptr(pair));
+    if !names.is_empty() {
+        let names = scope.root_nanbox_f64(crate::object::descriptors::names_array(&names));
+        push_enumerable(&result, &receiver, &names, kind);
     }
-    result
+    result.with_mut_ptr(|result| result)
 }
 
 pub(crate) unsafe fn typed_array_get_own_property_descriptor(

@@ -1,7 +1,7 @@
 //! A debug build (`-O0`) lowers a source function to one body: none of the
 //! bodies that only make the program faster exist, and nothing names one.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;

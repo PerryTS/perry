@@ -1,6 +1,6 @@
 //! `?script-string` asset imports used by TanStack Start's hydration bootstrap.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::{Import, ModuleKind};
 use perry_parser::reads::{self, AskPath};
 use std::hash::{Hash, Hasher};

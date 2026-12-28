@@ -54,12 +54,12 @@ use wasm_encoder::{
 // Explicit named re-exports of cross-sibling items. Sub-modules with
 // `use super::*;` see these names at module scope.
 use closures::{
-    closure_this, collect_closures_from_expr, collect_closures_from_stmts,
-    generator_record_captures, ClosureThis, CollectedClosure,
+    ClosureThis, CollectedClosure, closure_this, collect_closures_from_expr,
+    collect_closures_from_stmts, generator_record_captures,
 };
 use constants::{
-    f64_const, EnumResolvedValue, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
-    WEB_PLATFORM_ID,
+    EnumResolvedValue, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, WEB_PLATFORM_ID,
+    f64_const,
 };
 use func_emit_ctx::{FinallyTarget, FuncEmitCtx};
 use function::{constructor_of, declares_no_constructor};
@@ -67,8 +67,8 @@ use locals::{
     collect_exported_names, collect_expr_locals, collect_locals, collect_module_let_ids,
     collect_param_locals, resolve_export_to_func, resolve_export_to_let, resolve_source_module_idx,
 };
-use module_emitter::{accessor_code, WasmModuleEmitter};
-use module_namespace::{resolve_export_to_class, NamespaceImport};
+use module_emitter::{WasmModuleEmitter, accessor_code};
+use module_namespace::{NamespaceImport, resolve_export_to_class};
 use runtime_imports::RuntimeImports;
 use stmt::has_return;
 use ui_method_map::map_ui_method;

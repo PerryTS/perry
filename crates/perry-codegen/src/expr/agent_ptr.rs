@@ -233,7 +233,7 @@ pub(crate) fn intrinsic_slot_is_the_object(family: usize) -> bool {
             return matches!(
                 family,
                 perry_abi::BuiltinProto::Object | perry_abi::BuiltinProto::Function
-            )
+            );
         }
         None => match perry_abi::BUILTIN_NAMESPACES.get(family - perry_abi::BUILTIN_PROTO_FAMILIES)
         {
@@ -483,6 +483,7 @@ fn agent_ptr_accessor(slot: usize) -> &'static str {
     match slot {
         crate::runtime_abi::AGENT_PTR_SHAPE_DIR => "perry_shape_dir_cell",
         crate::runtime_abi::AGENT_PTR_CLASS_VALUES => "perry_class_value_dir_cell",
+        crate::runtime_abi::AGENT_PTR_SPREADS => "perry_spreads_cell",
         _ => unreachable!("agent pointer slot {slot} has no accessor"),
     }
 }
@@ -559,7 +560,7 @@ mod tests {
     /// `emit_intrinsic_proto_object`, which refuses a phase-B family.
     #[test]
     fn a_phase_b_intrinsic_slot_is_never_used_as_the_object() {
-        use perry_abi::{BuiltinProto, BUILTIN_PROTO_FAMILIES};
+        use perry_abi::{BUILTIN_PROTO_FAMILIES, BuiltinProto};
         // Only the roots, born at realm setup, are the object; every lazy
         // family's slot is the stand-in until its birth (LAZY2 step 1).
         assert!(intrinsic_slot_is_the_object(BuiltinProto::Object as usize));

@@ -10,11 +10,11 @@ pub use style::{toggle_bold, toggle_italic, toggle_underline};
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{NSObject, NSString};
 use perry_ui::js;
 
-use super::{get_widget, register_widget, NativeView};
+use super::{NativeView, get_widget, register_widget};
 use perry_ui::callback::Callback;
 
 define_class!(

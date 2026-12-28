@@ -393,7 +393,7 @@ mod tests;
 
 #[cfg(test)]
 mod bucket_mix_tests {
-    use super::{bucket_of, READ_STUB_BUCKETS};
+    use super::{READ_STUB_BUCKETS, bucket_of};
 
     /// Consecutive layout rows with one-byte keys that differ in the same low
     /// bits must not share buckets by construction (`token ^ key` did: every

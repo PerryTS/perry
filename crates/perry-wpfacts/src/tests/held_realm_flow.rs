@@ -324,7 +324,9 @@ fn generator_next_through_held_prototype() {
 // `no_this_value`'s [[ArrayBufferData]] brand: it only throws.
 #[test]
 fn skineff1_resize_program_receiver() {
-    let body = format!("{OBJ}const h: any = {{ r: ArrayBuffer.prototype.resize, o }};\ntry {{ h.r(1); }} catch (e) {{}}\nconst r = o.m();\n");
+    let body = format!(
+        "{OBJ}const h: any = {{ r: ArrayBuffer.prototype.resize, o }};\ntry {{ h.r(1); }} catch (e) {{}}\nconst r = o.m();\n"
+    );
     let v = m_calls(&body);
     assert!(
         mono(&v),
@@ -344,7 +346,9 @@ fn skineff2_buffer_methods_program_receiver() {
         "SharedArrayBuffer.prototype.slice",
         "SharedArrayBuffer.prototype.grow",
     ] {
-        let body = format!("{OBJ}const h: any = {{ r: {f}, o }};\ntry {{ h.r(o, o); }} catch (e) {{}}\nconst r = o.m();\n");
+        let body = format!(
+            "{OBJ}const h: any = {{ r: {f}, o }};\ntry {{ h.r(o, o); }} catch (e) {{}}\nconst r = o.m();\n"
+        );
         let v = m_calls(&body);
         assert!(mono(&v), "{f} on a non-buffer receiver only throws: {v:?}");
     }
@@ -357,7 +361,9 @@ fn skineff2_buffer_methods_program_receiver() {
 /// claimed.
 #[test]
 fn skineff2_maybe_buffer_receiver_keeps_the_buffer_path() {
-    let body = format!("{OBJ}class B extends ArrayBuffer {{ k: any = o; }}\nconst h: any = Math.random() > 0.5 ? new B(8) : {{ resize: ArrayBuffer.prototype.resize, k: o }};\ntry {{ h.resize(1); }} catch (e) {{}}\nconst r = o.m();\n");
+    let body = format!(
+        "{OBJ}class B extends ArrayBuffer {{ k: any = o; }}\nconst h: any = Math.random() > 0.5 ? new B(8) : {{ resize: ArrayBuffer.prototype.resize, k: o }};\ntry {{ h.resize(1); }} catch (e) {{}}\nconst r = o.m();\n"
+    );
     let v = m_calls(&body);
     assert!(
         !mono(&v),

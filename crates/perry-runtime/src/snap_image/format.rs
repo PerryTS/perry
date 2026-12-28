@@ -493,7 +493,24 @@ pub fn mint_census_text(stops: &[Stop]) -> Option<String> {
     let g = |i: usize| v.get(i).copied().unwrap_or(0);
     Some(format!(
         "mint census: routes dynamic {}, runtime {}, lazy {}, static {}; canonical key lists {}; successor mints {}; row gaps {}; prototype ids default {}, class {}, mixed {}, unique {}, other {}; unique-prototype counter moved {}, prototype-serial counter moved {}; key lists as image cells {}, as binary data {}; runtime-layout descriptor cells found {}; runtime-layout births that draw the prototype serial {}",
-        g(0), g(1), g(2), g(3), g(4), g(5), g(6), g(7), g(8), g(9), g(10), g(11), g(12), g(13), g(14), g(15), g(16), g(17)
+        g(0),
+        g(1),
+        g(2),
+        g(3),
+        g(4),
+        g(5),
+        g(6),
+        g(7),
+        g(8),
+        g(9),
+        g(10),
+        g(11),
+        g(12),
+        g(13),
+        g(14),
+        g(15),
+        g(16),
+        g(17)
     ))
 }
 

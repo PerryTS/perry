@@ -12,8 +12,8 @@ use crate::{
     gc::RuntimeHandleScope,
     object::host_objects::HostObjectResult,
     typedarray::{
-        KIND_BIGINT64, KIND_BIGUINT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32,
-        KIND_UINT8,
+        KIND_BIGINT64, KIND_BIGUINT64, KIND_INT8, KIND_INT16, KIND_INT32, KIND_UINT8, KIND_UINT16,
+        KIND_UINT32,
     },
     value::JSValue,
 };

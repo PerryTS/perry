@@ -622,11 +622,7 @@ const ATTEMPTED: &str = "autoSelectFamilyAttemptedAddresses";
 pub(crate) const ERRORS: &str = "attemptErrors";
 
 fn ip_family(endpoint: &SocketAddr) -> f64 {
-    if endpoint.is_ipv4() {
-        4.0
-    } else {
-        6.0
-    }
+    if endpoint.is_ipv4() { 4.0 } else { 6.0 }
 }
 
 fn push(array_holder: f64, key: &str, record: bool, value: f64) {

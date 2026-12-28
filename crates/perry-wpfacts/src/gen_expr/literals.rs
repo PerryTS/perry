@@ -1,7 +1,7 @@
 //! Object and array literals: one template per literal expression.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{ArrayElement, Expr, ObjectPart};
 
 impl<'a> Gen<'a> {
@@ -41,11 +41,7 @@ impl<'a> Gen<'a> {
             // Per unit the site ordinal counts this unit's literals only, so
             // the unit names the literal (DECISIONS 94: a published plain
             // literal is a layout contract, its display the key).
-            display: format!(
-                "{}{}:{{lit#{site}}}",
-                self.mods[mi as usize].path_short(),
-                self.unit_suffix()
-            ),
+            display: format!("{}:{{lit#{site}}}", self.mods[mi as usize].path_short(),),
             birth_keys: atoms.clone(),
             definite: atoms,
             declared: Vec::new(),

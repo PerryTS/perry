@@ -4,7 +4,7 @@
 //! owner scanner traces that bag edge, and releasing its record drops it.
 
 use super::descriptor_state::{
-    get_handle_accessor_descriptor, get_handle_property_attrs, PropertyAttrs,
+    PropertyAttrs, get_handle_accessor_descriptor, get_handle_property_attrs,
 };
 /// The error of a closed socket in the bag of its handle, which no reflection
 /// names. The bag traces it, so it goes with the socket, cycles included.
@@ -284,7 +284,7 @@ mod tests {
         // have it cleared on recycle — exercises the HANDLE_HAS_DESCRIPTORS-gated
         // path in `clear_object_descriptors`.
         use super::super::descriptor_state::{
-            get_property_attrs, set_property_attrs, PropertyAttrs,
+            PropertyAttrs, get_property_attrs, set_property_attrs,
         };
         let native = TestNativeOwner::new();
         let h = native.handle();
@@ -376,11 +376,13 @@ mod tests {
         assert!(handle_expando_attrs(h, "eventEmitter").enumerable());
         assert!(handle_expando_own_keys(h, true).is_empty());
         let original = *words;
-        assert!(crate::exception::js_call_catching(|| {
-            handle_expando_set(h, "eventEmitter", 42.0);
-            0.0
-        })
-        .is_err());
+        assert!(
+            crate::exception::js_call_catching(|| {
+                handle_expando_set(h, "eventEmitter", 42.0);
+                0.0
+            })
+            .is_err()
+        );
         assert_eq!(handle_expando_get(h, "eventEmitter"), None);
         handle_expando_clear(h);
         assert!(

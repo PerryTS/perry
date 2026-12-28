@@ -172,7 +172,7 @@ use crate::net::IpAddr;
     target_os = "hermit"
 ))]
 use crate::net::{SocketAddr, ToSocketAddrs};
-use crate::parser::{to_u32, Context, Parser, SchemeType, USERINFO};
+use crate::parser::{Context, Parser, SchemeType, USERINFO, to_u32};
 use alloc::borrow::Cow;
 use alloc::borrow::ToOwned;
 use alloc::str;
@@ -686,10 +686,11 @@ impl Url {
 
         assert!(self.scheme_end >= 1);
         assert!(self.byte_at(0).is_ascii_alphabetic());
-        assert!(self
-            .slice(1..self.scheme_end)
-            .chars()
-            .all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.')));
+        assert!(
+            self.slice(1..self.scheme_end)
+                .chars()
+                .all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '+' | '-' | '.'))
+        );
         assert_eq!(self.byte_at(self.scheme_end), b':');
 
         if self.slice(self.scheme_end + 1..).starts_with("//") {

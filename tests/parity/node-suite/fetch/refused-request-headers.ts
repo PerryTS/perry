@@ -1,0 +1,13 @@
+// The headers that fetch refuses to send, and with which error.
+import http from "node:http";
+const srv = http.createServer((q, r) => { let n = 0; q.on("data", (d) => (n += d.length)); q.on("end", () => r.end(JSON.stringify([q.method, n, q.headers["transfer-encoding"] ?? null, q.headers["content-length"] ?? null, q.headers["x"] ?? null, q.headers.upgrade ?? null, q.headers["keep-alive"] ?? null, q.headers.expect ?? null, q.headers.host === "h"]))); });
+await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r)); const u = "http://127.0.0.1:" + (srv.address() as any).port + "/";
+const t = async (n: string, f: () => any) => { try { const r = await Promise.race([f(), new Promise((_, j) => setTimeout(() => j(new Error("HANG")), 1500))]); console.log(n, "|", r instanceof Response ? r.status + " " + (await r.text()) : r); } catch (e: any) { console.log(n, "|", e.name, e.message, "|", e.cause?.name, e.cause?.code, e.cause?.message); } };
+const H = (h: any, o: any = {}) => () => fetch(u, { headers: h, ...o });
+await t("te chunked", H({ "transfer-encoding": "chunked" })); await t("te chunked body", H({ "transfer-encoding": "chunked" }, { method: "POST", body: "abc" })); await t("te identity", H({ "Transfer-Encoding": "identity" })); await t("te empty", H({ "transfer-encoding": "" }));
+await t("connection close", H({ connection: "close" })); await t("connection keep-alive", H({ connection: "keep-alive" })); await t("connection x", H({ connection: "x" })); await t("connection upgrade", H({ connection: "upgrade", upgrade: "websocket" }));
+await t("upgrade", H({ upgrade: "websocket" })); await t("keep-alive", H({ "keep-alive": "timeout=5" })); await t("expect", H({ expect: "100-continue" })); await t("host", H({ host: "h" }));
+await t("cl wrong", H({ "content-length": "10" }, { method: "POST", body: "abc" })); await t("cl right", H({ "content-length": "3" }, { method: "POST", body: "abc" })); await t("cl bad", H({ "content-length": "abc" }, { method: "POST", body: "abc" })); await t("cl get", H({ "content-length": "5" })); await t("cl get0", H({ "content-length": "0" }));
+await t("te trailer", H({ te: "trailers", trailer: "x" })); await t("bad name", H({ "a b": "x" })); await t("bad value", H({ x: "a\nb" })); await t("nonlatin", H({ x: "ñ€" })); await t("method", H({}, { method: "TRACE" })); await t("method bad", H({}, { method: "A B" })); await t("get body", H({}, { method: "GET", body: "x" }));
+await t("Request te", () => fetch(new Request(u, { headers: { "transfer-encoding": "chunked" } }))); await t("te stream", H({ "transfer-encoding": "chunked" }, { method: "POST", duplex: "half", body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(3)); c.close(); } }) }));
+srv.close(); srv.closeAllConnections();

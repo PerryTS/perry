@@ -19,10 +19,10 @@
 
 use anyhow::Result;
 
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 
-use super::byte_cell::{lane_store, LaneMem, Owners};
 use super::FnCtx;
+use super::byte_cell::{LaneMem, Owners, lane_store};
 
 /// Access uses the common cell header and current owner storage. Any derived
 /// data address is consumed without collection, or retained with its owner.

@@ -10,18 +10,18 @@ use super::stream_state::{Life, StreamState, Transport, Writable};
 use super::*;
 
 use crate::server::types::PTR_MASK;
-use perry_ffi::{get_handle, get_handle_mut, throw_with_code, ErrorKind, JsValue};
+use perry_ffi::{ErrorKind, JsValue, get_handle, get_handle_mut, throw_with_code};
 
 use crate::server::handle_dispatch::{
     js_ext_http_incoming_message_dispatch_method as request_method,
     js_ext_http_server_response_dispatch_method as response_method,
 };
 use crate::server::request::{
-    create_im_once_wrapper, handle_to_pointer_f64, IncomingMessage, STREAM_TIMEOUT,
+    IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper, handle_to_pointer_f64,
 };
 use crate::server::response::{
-    js_node_http_res_flush_headers, js_node_http_res_write_with_cb, response_state,
-    response_state_mut, take_sent_callbacks, EndOf, ServerResponse,
+    EndOf, ServerResponse, js_node_http_res_flush_headers, js_node_http_res_write_with_cb,
+    response_state, response_state_mut, take_sent_callbacks,
 };
 use crate::server::response_end::js_node_http_res_end_with_cb;
 
@@ -241,7 +241,8 @@ pub(super) fn destroy_aborted(handle: i64, error: f64) {
     if exchange_of(handle).is_some() {
         destroy(handle, Some(error), Some(CANCEL));
     } else {
-        crate::server::request::destroy_compat(handle, Some(error));
+        let none = f64::from_bits(TAG_UNDEFINED);
+        crate::server::request::destroy_compat(handle, Some(error), none);
     }
 }
 
@@ -300,8 +301,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         }
         "cork" | "uncork" => on_response(),
         "destroy" => {
-            let error = args.first().copied();
-            destroy(handle, error.filter(|error| truthy(*error)), None);
+            let error = args.first().copied().filter(|error| truthy(*error));
+            let callback = args.get(1).copied().unwrap_or(undefined);
+            let scope = perry_ffi::TransientRootScope::enter();
+            let [callback, given] =
+                [callback, error.unwrap_or(undefined)].map(|value| scope.root_nanbox(value));
+            let over = state_of(handle).is_some_and(|state| state.life() >= Life::Destroyed);
+            destroy(handle, error, None);
+            perry_ffi::call_destroy_callback(callback.get(), over, given.get());
             this
         }
         "close" => {
@@ -997,11 +1004,8 @@ pub(crate) fn settle(handle: i64) {
     match state.transport() {
         Transport::Live => return,
         Transport::Lost if !state.client => return lose(handle),
-        Transport::Lost => {
-            let session = get_handle::<Http2StreamHandle>(handle);
-            let code = session.map(|stream| super::session::lost_code(stream.session_handle));
-            return destroy(handle, None, code);
-        }
+        // GOAWAY(NO_ERROR) ends the session without completing this stream.
+        Transport::Lost => return destroy(handle, None, Some(CANCEL)),
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
             // A write under way can no longer reach the peer.

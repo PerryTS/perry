@@ -4,11 +4,11 @@ use super::{
     *,
 };
 use crate::http::{
+    FieldMap,
     body::{
         FutureTrailers as HostFutureTrailers, IncomingBody as HostIncomingBody,
         OutgoingBody as HostOutgoingBody, StreamContext,
     },
-    FieldMap,
 };
 use crate::io::poll::DynPollable;
 use http::HeaderName;

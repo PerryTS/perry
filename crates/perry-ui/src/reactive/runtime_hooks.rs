@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use super::{register_ops, text_ids, NativeOps};
+use super::{NativeOps, register_ops, text_ids};
 
 /// Shows a message.
 pub type ShowToast = fn(message: String);

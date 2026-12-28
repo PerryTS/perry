@@ -23,7 +23,7 @@
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::{
     BoundsState, BufferAccessMode, ExpectedNativeRep, LoweredValue, MaterializationReason,
     NativeRep, SemanticKind,
@@ -38,13 +38,13 @@ use super::index_set_head::{emit_local_box_writeback, may_assign, store_into_ass
 use super::index_set_packed_loop::lower_packed_numeric_loop_index_set;
 use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
-    array_store_needs_layout_note, array_store_needs_write_barrier,
+    BufferAccessSpec, FnCtx, PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract,
+    TypedFeedbackKind, array_store_needs_layout_note, array_store_needs_write_barrier,
     attach_buffer_view_pointer_state_for_expr, buffer_access_materialization_reason,
     emit_root_nanbox_store_on_block, emit_typed_feedback_register_site,
     expr_has_numeric_pointer_free_array_layout, int_range_expr, lower_buffer_store, lower_expr,
     lower_expr_native, lower_index_set_fast, lower_typed_array_store, materialize_js_value,
-    nanbox_pointer_inline, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64, BufferAccessSpec,
-    FnCtx, PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+    nanbox_pointer_inline, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64,
 };
 
 pub(super) fn canonicalize_raw_f64_numeric_store_value(
@@ -1806,11 +1806,12 @@ fn lower_unguarded(
                 // `o["k"] += v`) reach here as `IndexSet`. The receiver is
                 // evaluated once and rooted across the value
                 // (`property_set::lower_static_key_store`).
+                let value = super::proxy_reflect::value_after_static_key(ctx, index, value);
                 return super::property_set::lower_put_value_property_set_by_name(
                     ctx,
                     object,
                     &property,
-                    value,
+                    &value,
                     assignment_strict,
                 );
             }
@@ -1883,13 +1884,15 @@ fn lower_unguarded(
                     ctx.block().cond_br(&is_sym_bit, &sym_lbl, &nonsym_lbl);
                     // Symbol key → side-table set.
                     ctx.current_block = sym_set;
+                    let strict = i32::from(assignment_strict).to_string();
                     let symbol_value = ctx.block().call(
                         DOUBLE,
-                        "js_object_set_symbol_property",
+                        "js_dyn_index_set_strict",
                         &[
                             (DOUBLE, &obj_box),
                             (DOUBLE, &idx_box),
                             (DOUBLE, &val_double),
+                            (I32, &strict),
                         ],
                     );
                     let symbol_end = ctx.current_block_label();
@@ -2038,7 +2041,11 @@ fn emit_annotated_set_extend(
             let arr_handle = blk.and(I64, &arr_bits, POINTER_MASK_I64);
             let new_handle = blk.call(
                 I64,
-                "js_typed_feedback_array_set_f64_extend",
+                if strict {
+                    "js_typed_feedback_array_set_f64_extend"
+                } else {
+                    "js_typed_feedback_array_set_f64_extend_sloppy"
+                },
                 &[
                     (I64, feedback_site_id),
                     (I64, &arr_handle),

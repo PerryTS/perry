@@ -112,8 +112,10 @@ pub extern "C" fn js_private_static_field_set(
         0,
     );
     let name = intern_private_name(name).unwrap();
-    assert!(static_private_field_key(class_id, name)
-        .set_cached(receiver.get_nanbox_f64(), value.get_nanbox_f64()));
+    assert!(
+        static_private_field_key(class_id, name)
+            .set_cached(receiver.get_nanbox_f64(), value.get_nanbox_f64())
+    );
     value.get_nanbox_f64()
 }
 

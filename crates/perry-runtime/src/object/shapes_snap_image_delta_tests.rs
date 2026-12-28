@@ -51,7 +51,7 @@ fn snap_image_mint_check_names_a_lazy_row_with_a_foreign_word() {
         Some((1, crate::snap_image::format::MINT_BAD_LAZY_ROW))
     );
     // No descriptor at all names no word.
-    assert!(!super::super::layout_desc::snap_image_static_row_names_word(0x7fff_ffff));
+    assert!(!crate::object::layout_desc::snap_image_static_row_names_word(0x7fff_ffff));
 }
 
 fn st(recs: &[(u32, u8)]) -> SnapShapeState {
@@ -195,9 +195,10 @@ fn through_the_file(
 fn snap_image_mint_record_holds_only_the_new_records_and_rebuilds_equal() {
     let (before, recs) = live_mints("snapmintrec");
     assert!(recs.len() >= 2, "{}", recs.len());
-    assert!(recs
-        .iter()
-        .all(|r| before.records.binary_search_by_key(&r.id, |x| x.0).is_err()));
+    assert!(
+        recs.iter()
+            .all(|r| before.records.binary_search_by_key(&r.id, |x| x.0).is_err())
+    );
     let back = through_the_file(&recs);
     assert_eq!(back, recs);
     assert_eq!(snap_image_mint_check(&back), None);

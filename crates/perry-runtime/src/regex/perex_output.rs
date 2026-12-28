@@ -22,12 +22,12 @@ use super::perex_runtime::{self as host, EngineError, PieceStride};
 use super::perex_strings::read_error;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::{
-    StringHeader, MAX_STRING_LENGTH, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED,
+    MAX_STRING_LENGTH, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader,
 };
 use crate::value::JSValue;
+use perex::Budget;
 use perex::binding::BoundSubject;
 use perex::span::{BoundSpan, ReadProgress, Span};
-use perex::Budget;
 
 #[cfg(test)]
 crate::perry_thread_local! {

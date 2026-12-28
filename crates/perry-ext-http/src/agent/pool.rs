@@ -9,7 +9,7 @@ use super::connect::{call_method, request_of};
 use super::*;
 use perry_ext_net::native_transport as net;
 use perry_ffi::{
-    js_function_info, runtime_get, runtime_set, JsThis, TransientRootScope, FN_BUILTIN,
+    FN_BUILTIN, JsThis, TransientRootScope, js_function_info, runtime_get, runtime_set,
 };
 
 pub(super) type Rooted = perry_ffi::TransientRootedNanbox;

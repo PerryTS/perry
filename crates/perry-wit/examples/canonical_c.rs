@@ -1,6 +1,6 @@
 //! Generate the maintained C backend alone for canonical ABI acceptance probes.
 //! This does not generate Perry adapters or enable Perry async guest output.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use std::path::Path;
 use wit_bindgen_core::Files;
 use wit_parser::Resolve;

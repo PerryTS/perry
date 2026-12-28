@@ -5,7 +5,7 @@
 //! `expr_*` submodules and the rest of the crate keep compiling unchanged.
 
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -1215,6 +1215,20 @@ fn lower_stmt_inner(
                                     }
                                 }
                             }
+                        }
+                        // The same markers for a class registered under another
+                        // key than its binding's name.
+                        let class_key = stmts.iter().find_map(|stmt| match stmt {
+                            Stmt::Let { id, .. } if !is_var => ctx
+                                .inferred_class_bindings
+                                .recorded_class(*id)
+                                .map(str::to_string),
+                            _ => None,
+                        });
+                        if let Some(key) = class_key {
+                            let at = decl.span.lo.0;
+                            stmts.insert(0, super::class_tdz::start(ctx.fresh_local(), &key, at));
+                            stmts.push(super::class_tdz::marker(ctx.fresh_local(), &key, at));
                         }
                         module.init.extend(stmts);
                         // Script `var` bindings are properties of the global

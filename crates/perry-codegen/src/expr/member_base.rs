@@ -26,14 +26,14 @@
 //! only when an argument could observe the order.
 
 use anyhow::Result;
+use perry_hir::Expr;
 use perry_hir::folded_call::{
-    callee_site, folded_call, folded_member, receiver_site, FoldedMember, MemberUse, Receiver,
+    FoldedMember, MemberUse, Receiver, callee_site, folded_call, folded_member, receiver_site,
 };
 use perry_hir::types::Type as HirType;
-use perry_hir::Expr;
 use std::cell::Cell;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::builtin_proto::BuiltinProto;
 use crate::nanbox::{TAG_NULL, TAG_UNDEFINED};
 use crate::rooting;

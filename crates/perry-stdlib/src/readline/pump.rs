@@ -575,6 +575,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         if !whole && events::is_closed(STDIN_READLINE_HANDLE) {
             break;
         }
+        let line = take_pending(STDIN_READLINE_HANDLE) + &line;
         fired += deliver_line(STDIN_READLINE_HANDLE, line, true);
     }
 
@@ -621,6 +622,10 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                     fired += 1;
                 }
             }
+        }
+        let written = take_pending(STDIN_READLINE_HANDLE);
+        if !written.is_empty() {
+            fired += deliver_line(STDIN_READLINE_HANDLE, written, false);
         }
         fired += close_interface(STDIN_READLINE_HANDLE);
         if !stdin_end_already {

@@ -25,7 +25,7 @@
 //! which libtest thread ran first (`knob_overrides` in `gc/mod.rs` records
 //! what that cost us — 5 failures in 100 runs across three unrelated cases).
 
-use super::super::policy::{safepoint_only_contract_from_value, SafepointOnlyContract};
+use super::super::policy::{SafepointOnlyContract, safepoint_only_contract_from_value};
 use super::super::{env_default_on_from_value, env_flag_from_value};
 
 /// Every spelling a human might reasonably use to mean "off", plus the two
@@ -56,7 +56,7 @@ const UNRECOGNISED: &[&str] = &["banana", "2", "-1", "onn", "ye", "enabled", "0x
 /// explicit integer is the interval in bytes, floored.
 #[test]
 fn alloc_site_sample_interval_is_off_by_value_and_a_floored_magnitude_when_on() {
-    use crate::arena::alloc_sample::{parse_interval, DEFAULT_INTERVAL_BYTES, MIN_INTERVAL_BYTES};
+    use crate::arena::alloc_sample::{DEFAULT_INTERVAL_BYTES, MIN_INTERVAL_BYTES, parse_interval};
     for raw in OFF_SPELLINGS {
         assert_eq!(parse_interval(*raw), 0, "{raw:?} must read as OFF");
     }

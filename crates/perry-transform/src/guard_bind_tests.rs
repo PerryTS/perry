@@ -19,6 +19,7 @@ fn param(id: LocalId, ty: Type) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
         byte_offset: 0,
     }

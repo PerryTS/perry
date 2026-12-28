@@ -330,11 +330,7 @@ pub extern "C" fn js_array_rest_push(
                 value,
             );
         }
-        if a == first {
-            arr
-        } else {
-            a
-        }
+        if a == first { arr } else { a }
     }
 }
 

@@ -42,8 +42,8 @@
 //! realm (the host's allocation metadata). Withdrawal leaves the cells naming
 //! the first realm, whose objects keep linking there, until the realm ends.
 
-use super::builtin_proto::{seal_object_family, BuiltinProto, FAMILIES};
 use super::ObjectHeader;
+use super::builtin_proto::{BuiltinProto, FAMILIES, seal_object_family};
 
 crate::perry_thread_local! {
     /// 0: nothing published on this thread (or its realm ended); 1: one

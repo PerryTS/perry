@@ -14,7 +14,7 @@
 //! relocated root from being folded into the next root store after the
 //! rewrite (#9499). It reaches the backend as a tied-register identity with
 //! no machine instruction.
-use llvm_sys::{core::*, prelude::*, LLVMOpcode, LLVMTypeKind};
+use llvm_sys::{LLVMOpcode, LLVMTypeKind, core::*, prelude::*};
 
 /// True when `inst` is the root box: a call or invoke of the empty `"=r,0"`
 /// inline asm that takes one `i64` and returns a `ptr addrspace(1)`.
@@ -108,7 +108,7 @@ pub(super) fn lower(module: &inkwell::module::Module<'_>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::function::{lower_root_boxes_text, root_box_operand, ROOT_BOX};
+    use crate::function::{ROOT_BOX, lower_root_boxes_text, root_box_operand};
     use crate::types::{I32, I64, PTR, VOID};
 
     /// A rooted value live across a collecting call, through the shipping

@@ -15,7 +15,7 @@
 //! the prototype and the registration never disagree.
 
 use super::*;
-use crate::object::accessor_pair::{own_accessor, Accessor};
+use crate::object::accessor_pair::{Accessor, own_accessor};
 
 /// Install — or refresh, when a half arrives later — the accessor `name` of
 /// `class_id` on its decl prototype `proto`, from the class's registration.
@@ -114,6 +114,61 @@ pub(crate) fn install_decl_prototype_accessor_at(
     proto_h.with_mut_ptr(|p: *mut ObjectHeader| {
         crate::object::descriptor_state::set_builtin_accessor_pair_bytes(
             p as usize,
+            name,
+            pair,
+            PropertyAttrs::new(true, enumerable, configurable),
+        )
+    });
+}
+
+/// The pair of static accessor `name` that one evaluation of a class owns,
+/// each half at home in `home`, its class object. An empty raw half keeps the
+/// one of `have`. May collect.
+pub(crate) fn evaluation_static_accessor(
+    home: f64,
+    name: &[u8],
+    (raw_get, raw_set): (usize, usize),
+    set_length: Option<u32>,
+    have: Accessor,
+) -> Accessor {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let home = scope.root_nanbox_f64(home);
+    let have_set = scope.root_nanbox_u64(have.set);
+    let half = |raw, have: u64, is_setter, length| {
+        if raw == 0 {
+            return have;
+        }
+        let home = Some(home.get_nanbox_f64());
+        class_accessor_function_value_bytes(raw, is_setter, true, name, length, home).to_bits()
+    };
+    let get = scope.root_nanbox_u64(half(raw_get, have.get, false, None));
+    let set = half(raw_set, have_set.get_nanbox_u64(), true, set_length);
+    Accessor {
+        get: get.get_nanbox_u64(),
+        set,
+        ..Accessor::default()
+    }
+}
+
+/// Make static accessor `name` an own property of `class`, the class object of
+/// one evaluation, as `class_value_mint` does for the class's function object.
+pub(crate) fn install_evaluation_static_accessor(
+    class: *mut ObjectHeader,
+    name: &[u8],
+    raw: (usize, usize),
+    set_length: Option<u32>,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let class = scope.root_raw_mut_ptr(class);
+    let have = class
+        .with_mut_ptr(|c: *mut ObjectHeader| unsafe { own_accessor(c as usize, name) })
+        .unwrap_or_default();
+    let home = class.with_mut_ptr(|c: *mut ObjectHeader| crate::value::js_nanbox_pointer(c as i64));
+    let pair = evaluation_static_accessor(home, name, raw, set_length, have);
+    let (enumerable, configurable) = CLASS_ACCESSOR_DEFAULT_ATTRS;
+    class.with_mut_ptr(|c: *mut ObjectHeader| {
+        crate::object::descriptor_state::set_builtin_accessor_pair_bytes(
+            c as usize,
             name,
             pair,
             PropertyAttrs::new(true, enumerable, configurable),

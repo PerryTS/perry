@@ -139,7 +139,7 @@ impl Model {
             None => {
                 let past_end = self.is_arr(t) && {
                     let n = self.arr_len(t);
-                    let iv = self.nodes[n as usize].range;
+                    let iv = self.nodes[n as usize].range();
                     !iv.is_top() && !iv.is_empty() && k as i64 >= iv.hi
                 };
                 if !past_end {
@@ -151,7 +151,7 @@ impl Model {
         let chain = match self.index_copy_chain.get(&t) {
             Some(&n) => n,
             None => {
-                let n = self.per_token_nodes(|m| m.node_l("index-copy-chain"));
+                let n = self.node_l("index-copy-chain");
                 self.index_copy_chain.insert(t, n);
                 let region = self.thrown;
                 self.plain_key(t, ChainAct::Load(n, region));
@@ -177,8 +177,8 @@ impl Model {
         if nd.prim & prim::NUM == 0 {
             return Some(0);
         }
-        let (lo, hi) = (nd.range.lo, nd.range.hi);
-        if nd.range.is_top() || lo != hi || (nd.prim & prim::UNDEF != 0 && lo != 0) {
+        let (lo, hi) = (nd.range().lo, nd.range().hi);
+        if nd.range().is_top() || lo != hi || (nd.prim & prim::UNDEF != 0 && lo != 0) {
             return None;
         }
         u32::try_from(lo).ok()
@@ -193,10 +193,10 @@ impl Model {
         if t == TOP || !self.is_arr(t) || self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
-        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+        let TokKind::Obj(..) = self.toks[t as usize] else {
             return false;
         };
-        if self.foreign.contains_key(&tm) || self.any_key_written(t) {
+        if self.any_key_written(t) {
             return false;
         }
         let key = self
@@ -234,7 +234,7 @@ impl Model {
                 return ANY;
             }
             let n = self.arr_len(t);
-            let iv = self.nodes[n as usize].range;
+            let iv = self.nodes[n as usize].range();
             let (lo, hi) = match iv.is_top() || iv.is_empty() {
                 true => ANY,
                 false => (iv.lo.max(0), iv.hi),

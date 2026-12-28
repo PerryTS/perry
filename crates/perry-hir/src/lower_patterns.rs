@@ -5,11 +5,11 @@
 
 use crate::ir::*;
 use crate::lower::{
-    lower_expr, private_storage_property, wrap_private_guard, LoweringContext, PRIV_OP_READ,
+    LoweringContext, PRIV_OP_READ, lower_expr, private_storage_property, wrap_private_guard,
 };
 use crate::lower_types::*;
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -462,9 +462,10 @@ fn generate_param_destructuring_stmts(
 }
 
 pub(crate) struct DestructuredParams {
-    /// The pattern names an earlier default reads: boxes to allocate first.
+    /// The names an earlier default reads: boxes to allocate first.
     pub(crate) forward: Vec<LocalId>,
-    /// The bindings each destructured parameter makes, by the parameter's id.
+    /// The bindings a parameter makes, by the parameter's id: those of its
+    /// pattern, or the plain parameter itself when it is in `forward`.
     pub(crate) bindings: Vec<(LocalId, Vec<Stmt>)>,
 }
 
@@ -481,14 +482,45 @@ pub(crate) fn lower_param_bindings<'a>(
 ) -> Result<DestructuredParams> {
     let pats: Vec<&ast::Pat> = pats.into_iter().collect();
     let forward = crate::lower_decl::pre_register_forward_params(ctx, &pats);
+    // A store by a default can run before the name is bound.
+    ctx.switch_case_tdz_ids.extend(&forward);
     let mut bindings = Vec::new();
+    let mut closure_reads = std::collections::HashSet::new();
+    for pat in &pats {
+        crate::lower_decl::cic_pat(pat, &mut closure_reads);
+    }
     for (param, pat) in params.iter_mut().zip(pats) {
+        param.optional = matches!(pat, ast::Pat::Ident(ident) if ident.optional);
         param.default = get_param_default(ctx, pat)?;
+        if forward.contains(&param.id) {
+            // The argument arrives in a local of its own, and the binding
+            // leaves its dead zone when it receives the value.
+            let argument = ctx.fresh_local();
+            let binding = Stmt::Let {
+                lexical: true,
+                byte_offset: param.byte_offset,
+                id: std::mem::replace(&mut param.id, argument),
+                name: param.name.clone(),
+                ty: param.ty.clone(),
+                mutable: true,
+                init: Some(Expr::LocalGet(argument)),
+            };
+            bindings.push((argument, vec![binding]));
+            continue;
+        }
         let stmts = generate_param_destructuring_stmts(ctx, pat, param.id)?;
         if !stmts.is_empty() {
             bindings.push((param.id, stmts));
         }
     }
+    for id in &forward {
+        ctx.switch_case_tdz_ids.remove(id);
+    }
+    let read = closure_reads
+        .iter()
+        .filter_map(|name| ctx.lookup_local(name));
+    let read: Vec<LocalId> = read.collect();
+    ctx.closure_read_params.extend(read);
     Ok(DestructuredParams { forward, bindings })
 }
 

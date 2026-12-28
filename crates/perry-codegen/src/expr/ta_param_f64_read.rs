@@ -23,10 +23,10 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::index_get::numeric_index_has_integer_array_index_proof;
-use super::{lower_expr, lower_expr_as_i32, FnCtx};
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use super::{FnCtx, lower_expr, lower_expr_as_i32};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue};
-use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64};
 
 /// How a loaded element widens into the f64 result.
 #[derive(Clone, Copy)]

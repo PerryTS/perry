@@ -1,8 +1,8 @@
 //! The runtime keeps the mutable outer binding on the constructor itself.
 
 use crate::delta::Tokens;
-use crate::model::*;
 use crate::r#gen::Gen;
+use crate::model::*;
 
 impl Gen<'_> {
     pub(super) fn class_binding_get(&mut self, class: NodeId) -> NodeId {

@@ -2,7 +2,7 @@
 //! method-call probes. A miss (`None`) is always safe; a hit must be exactly
 //! what `[[Get]](buf, name)` would call.
 use super::try_plain_buffer_method;
-use crate::typedarray::{js_typed_array_new, KIND_UINT8};
+use crate::typedarray::{KIND_UINT8, js_typed_array_new};
 use crate::value::JSValue;
 
 fn boxed<T>(ptr: *mut T) -> f64 {
@@ -10,7 +10,8 @@ fn boxed<T>(ptr: *mut T) -> f64 {
 }
 
 fn call(recv: f64, name: &str, args: &[f64]) -> Option<f64> {
-    unsafe { try_plain_buffer_method(recv, name, args.as_ptr(), args.len()) }
+    let key = super::MethodKey::bytes(name.as_bytes());
+    unsafe { try_plain_buffer_method(recv, &key, name, args.as_ptr(), args.len()) }
 }
 
 #[test]
@@ -20,6 +21,22 @@ fn a_plain_buffer_and_its_views_dispatch_builtin_members() {
     assert_eq!(call(buf, "readUInt8", &[2.0]), Some(7.0));
     let view = call(buf, "subarray", &[1.0, 4.0]).expect("subarray of a plain Buffer");
     assert_eq!(call(view, "readUInt8", &[1.0]), Some(7.0));
+}
+
+#[test]
+fn search_reads_a_non_finite_end_apart_from_the_byte_offset() {
+    let buf = boxed(crate::buffer::js_buffer_alloc(4, 7));
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    for (end, first, last) in [
+        (f64::NAN, -1.0, -1.0),
+        (f64::NEG_INFINITY, -1.0, -1.0),
+        (f64::INFINITY, 0.0, 3.0),
+    ] {
+        assert_eq!(call(buf, "indexOf", &[7.0, 0.0, end]), Some(first));
+        assert_eq!(call(buf, "lastIndexOf", &[7.0, undefined, end]), Some(last));
+    }
+    assert_eq!(call(buf, "lastIndexOf", &[7.0, f64::INFINITY]), Some(3.0));
+    assert_eq!(call(buf, "indexOf", &[7.0, 0.0, f64::MAX]), Some(0.0));
 }
 
 #[test]

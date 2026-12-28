@@ -8,8 +8,8 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use perry_hir::types::FuncId;
 use perry_hir::Module as HirModule;
+use perry_hir::types::FuncId;
 
 use crate::module::LlModule;
 

@@ -1,7 +1,7 @@
 //! `@tool` declarations from `perry/tools`: class methods an external agent
 //! (App Intents, MCP) can call with typed parameters.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 /// One `@tool`-annotated method. The decorators are compile-time only; their
 /// object literals are kept verbatim so the manifest carries every field the
@@ -414,9 +414,11 @@ mod tests {
         let err = tools_mcp_schema([&a, &a.clone()]).unwrap_err();
         assert!(err.contains("share the MCP name `A_B-c`"), "{err}");
         b.class = "$B".into();
-        assert!(tools_mcp_schema([&b])
-            .unwrap_err()
-            .contains("[A-Za-z0-9_-]"));
+        assert!(
+            tools_mcp_schema([&b])
+                .unwrap_err()
+                .contains("[A-Za-z0-9_-]")
+        );
     }
 
     #[test]

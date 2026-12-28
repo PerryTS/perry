@@ -80,8 +80,7 @@ pub extern "C" fn js_fetch_set_pending_redirect(redirect: f64) {
         if !value.is_string() {
             -1
         } else {
-            let redirect =
-                crate::value::js_nanbox_get_pointer(redirect) as *const crate::StringHeader;
+            let redirect = value.as_string_ptr();
             let len = unsafe { (*redirect).byte_len as usize };
             let bytes = unsafe { std::slice::from_raw_parts(redirect.add(1) as *const u8, len) };
             match bytes {

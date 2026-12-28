@@ -51,14 +51,14 @@
 //! - [`finish`], after the rewrite: the debug info [`prepare`] created goes
 //!   again (a normal build has none).
 
-use crate::gc_map::{inline_chain_statepoint_id, INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
-use anyhow::{anyhow, Result};
+use crate::gc_map::{INLINE_CHAIN_LINE, MAX_INLINE_CHAINS, inline_chain_statepoint_id};
+use anyhow::{Result, anyhow};
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;
+use llvm_sys::LLVMAttributeFunctionIndex;
 use llvm_sys::core::*;
 use llvm_sys::debuginfo::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::{HashMap, HashSet};
 
 /// Scope (subprogram or lexical block) -> its function's name. By name: the
@@ -501,9 +501,13 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
             pays_diag,
         )
     };
+    // COFF stack maps carry roots but have no table for inlined frames.
+    let triple = module.get_triple();
+    let chains =
+        crate::codegen::target_os_of(&triple.as_str().to_string_lossy()) != Some("windows");
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
-        let stack_maps = has_stack_maps(*f);
+        let stack_maps = chains && has_stack_maps(*f);
         for &(call, callee) in calls {
             let records = recording.contains(&(callee as usize));
             if judged(*f, call, callee) {

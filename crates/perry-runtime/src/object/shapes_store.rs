@@ -22,7 +22,7 @@
 //!   eagerly (`retire_owned_shape_siblings`).
 
 use super::{
-    ShapeDescriptor, ShapeObjectKind, EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END,
+    EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END, ShapeDescriptor, ShapeObjectKind,
 };
 use crate::codegen_abi::{LayoutRow, LayoutWord, PublishedShape, ShapeId};
 use std::cell::UnsafeCell;
@@ -41,6 +41,7 @@ mod extras;
 #[path = "key_add_edge.rs"]
 pub(crate) mod key_add_edge;
 pub(super) use extras::ShapeExtras;
+pub(crate) use extras::{SpreadKeys, SpreadNames, SpreadStep, SpreadTarget};
 
 pub(crate) use perry_abi::shape_record::ConstFnSlotInfo;
 use perry_abi::shape_record::IMAGE_EXTRAS;

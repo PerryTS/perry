@@ -142,7 +142,11 @@ fn missing_or_effectful_contract_keeps_side_effect_order() {
             "node_modules/fixture/unused.js",
             "console.log('unused'); export const unused = 99;",
         );
-        write(dir.path(), "node_modules/fixture/index.js", "export { used } from './used.js'; export { unused } from './unused.js'; console.log('barrel');");
+        write(
+            dir.path(),
+            "node_modules/fixture/index.js",
+            "export { used } from './used.js'; export { unused } from './unused.js'; console.log('barrel');",
+        );
         let (paths, output) = compile(dir.path(), false, false);
         assert!(contains(&paths, "/fixture/unused.js"));
         assert_eq!(output, "used\nunused\nbarrel\n42\n");
@@ -182,7 +186,11 @@ fn export_star_chain_and_renamed_binding_prune_transitive_siblings() {
 #[test]
 fn later_direct_import_restores_a_previously_unused_module() {
     let dir = fixture(Some(false.into()));
-    write(dir.path(), "main.ts", "import { used } from 'fixture'; import { unused } from 'fixture/unused.js'; console.log(used, unused);");
+    write(
+        dir.path(),
+        "main.ts",
+        "import { used } from 'fixture'; import { unused } from 'fixture/unused.js'; console.log(used, unused);",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert!(contains(&paths, "/fixture/unused.js"));
     assert_eq!(output, "42 99\n");
@@ -196,7 +204,11 @@ fn later_importer_adds_demand_to_already_visited_barrel() {
         "later.ts",
         "import { unused } from 'fixture'; export const later = unused;",
     );
-    write(dir.path(), "main.ts", "import { used } from 'fixture'; import { later } from './later'; console.log(used, later);");
+    write(
+        dir.path(),
+        "main.ts",
+        "import { used } from 'fixture'; import { later } from './later'; console.log(used, later);",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert!(contains(&paths, "/fixture/unused.js"));
     assert_eq!(output, "42 99\n");
@@ -210,8 +222,16 @@ fn dynamic_import_retains_namespace_and_defers_initialization() {
         "node_modules/fixture/unused.js",
         "console.log('dynamic'); export const unused = 99;",
     );
-    write(dir.path(), "later.ts", "export async function load() { const ns = await import('fixture/unused.js'); console.log(ns.unused); }");
-    write(dir.path(), "main.ts", "import { used } from 'fixture'; import { load } from './later'; console.log(used); load();");
+    write(
+        dir.path(),
+        "later.ts",
+        "export async function load() { const ns = await import('fixture/unused.js'); console.log(ns.unused); }",
+    );
+    write(
+        dir.path(),
+        "main.ts",
+        "import { used } from 'fixture'; import { load } from './later'; console.log(used); load();",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert!(contains(&paths, "/fixture/unused.js"));
     assert_eq!(output, "42\ndynamic\n99\n");
@@ -220,7 +240,11 @@ fn dynamic_import_retains_namespace_and_defers_initialization() {
 #[test]
 fn dynamic_import_of_a_static_barrel_restores_all_exports() {
     let dir = fixture(Some(false.into()));
-    write(dir.path(), "main.ts", "import { used } from 'fixture'; console.log(used); async function load() { const ns = await import('fixture'); console.log(ns.unused); } load();");
+    write(
+        dir.path(),
+        "main.ts",
+        "import { used } from 'fixture'; console.log(used); async function load() { const ns = await import('fixture'); console.log(ns.unused); } load();",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert!(contains(&paths, "/fixture/unused.js"));
     assert_eq!(output, "42\n99\n");
@@ -239,7 +263,11 @@ fn live_binding_is_read_after_mutation_through_reexport() {
         "node_modules/fixture/index.js",
         "export { counter, increment } from './used.js'; export * from './unused.js';",
     );
-    write(dir.path(), "main.ts", "import { counter, increment } from 'fixture'; console.log(counter); increment(); console.log(counter);");
+    write(
+        dir.path(),
+        "main.ts",
+        "import { counter, increment } from 'fixture'; console.log(counter); increment(); console.log(counter);",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert!(!contains(&paths, "/fixture/unused.js"));
     assert_eq!(output, "0\n1\n");
@@ -249,7 +277,11 @@ fn live_binding_is_read_after_mutation_through_reexport() {
 #[test]
 fn side_effect_globs_preserve_matches_and_external_effect_dependencies() {
     let dir = fixture(Some(serde_json::json!(["**/effect*.js"])));
-    write(dir.path(), "node_modules/fixture/index.js", "export { used } from './used.js'; export * from './unused.js'; export * from './effect.js';");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "export { used } from './used.js'; export * from './unused.js'; export * from './effect.js';",
+    );
     write(
         dir.path(),
         "node_modules/fixture/effect.js",
@@ -404,7 +436,11 @@ fn namespace_keeps_values_but_star_does_not_forward_types_or_default() {
 #[test]
 fn imported_bindings_used_only_by_export_lists_are_reexports() {
     let dir = fixture(Some(false.into()));
-    write(dir.path(), "node_modules/fixture/index.js", "import { used as value } from './used.js'; import { unused as other } from './unused.js'; export { value as used, other as unused };");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "import { used as value } from './used.js'; import { unused as other } from './unused.js'; export { value as used, other as unused };",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert_eq!(output, "42\n");
     assert!(!contains(&paths, "/fixture/unused.js"));
@@ -419,8 +455,16 @@ fn forwarding_normalization_preserves_live_aliases() {
         "node_modules/fixture/used.js",
         "export let counter = 0; export function increment() { counter++; }",
     );
-    write(dir.path(), "node_modules/fixture/index.js", "import { counter as localCounter, increment } from './used.js'; import { unused } from './unused.js'; export { localCounter as counter, increment, unused };");
-    write(dir.path(), "main.ts", "import { counter, increment } from 'fixture'; console.log(counter); increment(); console.log(counter);");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "import { counter as localCounter, increment } from './used.js'; import { unused } from './unused.js'; export { localCounter as counter, increment, unused };",
+    );
+    write(
+        dir.path(),
+        "main.ts",
+        "import { counter, increment } from 'fixture'; console.log(counter); increment(); console.log(counter);",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert_eq!(output, "0\n1\n");
     assert!(!contains(&paths, "/fixture/unused.js"));
@@ -430,7 +474,11 @@ fn forwarding_normalization_preserves_live_aliases() {
 #[test]
 fn imports_used_by_module_code_are_not_normalized() {
     let dir = fixture(Some(false.into()));
-    write(dir.path(), "node_modules/fixture/index.js", "import { used } from './used.js'; import { unused } from './unused.js'; console.log(unused); export { used, unused };");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "import { used } from './used.js'; import { unused } from './unused.js'; console.log(unused); export { used, unused };",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert_eq!(output, "99\n42\n");
     assert!(contains(&paths, "/fixture/unused.js"));
@@ -444,8 +492,16 @@ fn import_attributes_keep_forwarding_imports_and_their_loader() {
         "node_modules/fixture/payload.js",
         "export default 99;",
     );
-    write(dir.path(), "node_modules/fixture/index.js", "import { default as asset } from './payload.js' with { type: 'file' }; import { used } from './used.js'; import { unused } from './unused.js'; export { asset, used, unused };");
-    write(dir.path(), "main.ts", "import { asset, used } from 'fixture'; console.log(used, typeof asset, asset.endsWith('payload.js'));");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "import { default as asset } from './payload.js' with { type: 'file' }; import { used } from './used.js'; import { unused } from './unused.js'; export { asset, used, unused };",
+    );
+    write(
+        dir.path(),
+        "main.ts",
+        "import { asset, used } from 'fixture'; console.log(used, typeof asset, asset.endsWith('payload.js'));",
+    );
     let (paths, output) = compile(dir.path(), false, false);
     assert_eq!(output, "42 string true\n");
     assert!(contains(&paths, "/fixture/unused.js"));
@@ -455,7 +511,11 @@ fn import_attributes_keep_forwarding_imports_and_their_loader() {
 #[test]
 fn forwarding_barrels_keep_effectful_dependencies_and_bare_imports() {
     let dir = fixture(Some(false.into()));
-    write(dir.path(), "node_modules/fixture/index.js", "import { used } from './used.js'; import { unused } from './unused.js'; import './bare.js'; export { used, unused };");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "import { used } from './used.js'; import { unused } from './unused.js'; import './bare.js'; export { used, unused };",
+    );
     write(
         dir.path(),
         "node_modules/fixture/bare.js",

@@ -1,12 +1,12 @@
 //! Whole-function entry points of the text reader. Only tests call them: they
 //! are the text-path oracle for native-emission debugging.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use inkwell::context::Context;
 use inkwell::module::Module;
 
-use super::numbered::NumberedMetadata;
 use super::FnStream;
+use super::numbered::NumberedMetadata;
 
 /// Parse `fn_text` (a complete `define ... { ... }`) and build it into
 /// `module`. Returns the number of instructions constructed.

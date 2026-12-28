@@ -257,21 +257,6 @@ fn number_literal(value: f64) -> Expr {
 fn known_number(expr: &Expr, known: &HashMap<LocalId, f64>) -> Option<f64> {
     use perry_hir::{BinaryOp, UnaryOp};
     match expr {
-        Expr::Integer(n) => {
-            let value = *n as f64;
-            (value as i64 == *n).then_some(value)
-        }
-        Expr::Number(n) => Some(*n),
-        Expr::LocalGet(id) => known.get(id).copied(),
-        // A TDZ-checked read of a binding declared earlier: the check passes.
-        Expr::Sequence(parts)
-            if parts.len() == 2
-                && perry_hir::tdz_check::checked_binding(&parts[0]).is_some()
-                && matches!(&parts[1], Expr::LocalGet(id)
-                    if perry_hir::tdz_check::checked_binding(&parts[0]) == Some(*id)) =>
-        {
-            known_number(&parts[1], known)
-        }
         Expr::Unary { op, operand, .. } => {
             let value = known_number(operand, known)?;
             match op {
@@ -300,6 +285,26 @@ fn known_number(expr: &Expr, known: &HashMap<LocalId, f64>) -> Option<f64> {
                 BinaryOp::UShr => f64::from((to_int32(l) as u32) >> count),
                 _ => return None,
             })
+        }
+        leaf => number_leaf(leaf, known),
+    }
+}
+
+fn number_leaf(expr: &Expr, known: &HashMap<LocalId, f64>) -> Option<f64> {
+    match expr {
+        Expr::Integer(n) => {
+            let value = *n as f64;
+            (value as i64 == *n).then_some(value)
+        }
+        Expr::Number(n) => Some(*n),
+        Expr::LocalGet(id) => known.get(id).copied(),
+        // A TDZ-checked read of a binding declared earlier: the check passes.
+        Expr::Sequence(parts) if parts.len() == 2 => {
+            let id = perry_hir::tdz_check::checked_binding(&parts[0])?;
+            if !matches!(&parts[1],Expr::LocalGet(read) if *read==id) {
+                return None;
+            }
+            known.get(&id).copied()
         }
         _ => None,
     }
@@ -693,8 +698,8 @@ fn rewrite_expr(expr: &mut Expr, consts: &HashMap<LocalId, String>, visible: &Ha
 #[cfg(test)]
 mod string_initializer_tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn let_const(id: u32, mutable: bool, init: Expr) -> Stmt {
         Stmt::Let {
@@ -776,8 +781,8 @@ mod string_initializer_tests {
 #[cfg(test)]
 mod number_initializer_tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn let_const(id: u32, mutable: bool, init: Expr) -> Stmt {
         Stmt::Let {
@@ -945,6 +950,7 @@ mod tests {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Boolean,

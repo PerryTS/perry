@@ -1,10 +1,10 @@
 //! `AbortController` / `AbortSignal` runtime implementation.
 
 use crate::event_target::state::{
-    get_slot as get_abort_slot, set_slot as set_abort_slot, SIGNAL_ABORTED, SIGNAL_REASON,
+    SIGNAL_ABORTED, SIGNAL_REASON, get_slot as get_abort_slot, set_slot as set_abort_slot,
 };
 use crate::value::boxed_text::*;
-use crate::{js_string_from_bytes, ObjectHeader};
+use crate::{ObjectHeader, js_string_from_bytes};
 
 // =========================================================================
 // AbortController implementation

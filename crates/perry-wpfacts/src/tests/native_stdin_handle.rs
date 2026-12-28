@@ -34,7 +34,7 @@ seen.v = handle.constructor;
 
 #[test]
 fn only_a_constructor_read_gets_the_shared_object_from_handle_dispatch() {
-    use crate::model::{BuiltinNs, Key, TokKind, TOP};
+    use crate::model::{BuiltinNs, Key, TOP, TokKind};
     let mut m = copy_solver_model();
     let handle = m.tok(TokKind::Builtin(BuiltinNs::ReadlineStdinHandle));
     let other = Key::Named(m.atom("anotherKey"));

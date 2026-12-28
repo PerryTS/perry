@@ -1,9 +1,9 @@
 //! Interactive backend installer for perry-container-compose.
 
-use crate::backend::{detect_backend, ContainerBackend};
+use crate::backend::{ContainerBackend, detect_backend};
 use crate::error::{ComposeError, Result};
-use console::{style, Term};
-use dialoguer::{theme::ColorfulTheme, Confirm, Select};
+use console::{Term, style};
+use dialoguer::{Confirm, Select, theme::ColorfulTheme};
 
 pub struct BackendInstaller {
     pub no_prompt: bool,
@@ -102,8 +102,7 @@ impl BackendInstaller {
                 InstallOption {
                     name: "podman",
                     description: "Daemonless, rootless OCI runtime",
-                    install_command:
-                        "brew install podman && podman machine init && podman machine start",
+                    install_command: "brew install podman && podman machine init && podman machine start",
                     docs_url: "https://podman.io",
                 },
             ]

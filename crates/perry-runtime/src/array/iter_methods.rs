@@ -1,5 +1,5 @@
 //! Higher-order array methods.
-use super::rooted_iter::{array_receiver_value, RootedIterArray};
+use super::rooted_iter::{RootedIterArray, array_receiver_value};
 use super::search::present_array_element;
 use super::*;
 use crate::closure::ClosureHeader;
@@ -39,11 +39,19 @@ fn collection_foreach_reroute(arr: *const ArrayHeader, callback: *const ClosureH
     let cb_value = f64::from_bits(crate::value::JSValue::pointer(callback as *const u8).bits());
     let undef = undefined_value();
     if tag == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(addr) {
-        crate::set::js_set_foreach(addr as *mut crate::set::SetHeader, cb_value, undef);
+        crate::collection_hook_slots::js_set_foreach(
+            addr as *mut crate::set::SetHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     if tag == crate::gc::GC_TYPE_MAP && crate::map::is_registered_map(addr) {
-        crate::map::js_map_foreach(addr as *mut crate::map::MapHeader, cb_value, undef);
+        crate::collection_hook_slots::js_map_foreach(
+            addr as *mut crate::map::MapHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     false
@@ -1331,7 +1339,7 @@ fn render_callback_typeof(cb_boxed: f64) -> String {
 /// Render a non-callable value for `%TypedArray%.prototype.map`, which uses a
 /// distinct rendering with no `typeof` prefix (e.g. `5`, `x`, `null`, `true`,
 /// `undefined`). Object receivers fall back to V8's `#<Object>`.
-fn render_callback_plain(cb_boxed: f64) -> String {
+pub(crate) fn render_callback_plain(cb_boxed: f64) -> String {
     use crate::value::JSValue;
     let jv = JSValue::from_bits(cb_boxed.to_bits());
     if jv.is_undefined()

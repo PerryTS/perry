@@ -59,11 +59,7 @@ impl Lane {
             Some(init) => Self::of_write(init) == writes,
             None => false,
         };
-        if fits {
-            writes
-        } else {
-            Lane::F64
-        }
+        if fits { writes } else { Lane::F64 }
     }
     /// The lane of the value one write stores.
     pub(super) fn of_write(value: &Expr) -> Self {

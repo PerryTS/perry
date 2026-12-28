@@ -6,13 +6,13 @@
 
 #[cfg(test)]
 pub(crate) use crate::type_analysis_facts::{
-    hir_inferred_refinable_type_from_facts, hir_inferred_refinable_type_from_locals,
-    hir_inferred_static_type_from_locals, CodegenTypeFacts,
+    CodegenTypeFacts, hir_inferred_refinable_type_from_facts,
+    hir_inferred_refinable_type_from_locals, hir_inferred_static_type_from_locals,
 };
 #[cfg(test)]
-use perry_hir::types::Type as HirType;
-#[cfg(test)]
 use perry_hir::Expr;
+#[cfg(test)]
+use perry_hir::types::Type as HirType;
 
 // Class-field layout / declared-type resolution lives in a sibling module
 // (file-size gate). Re-exported here so existing `type_analysis::*` call
@@ -60,9 +60,10 @@ pub(crate) use refine::{
     is_process_namespace_version_property, proven_type_from_init, refine_type_from_init,
 };
 pub(crate) use strings::{
-    class_name_extends_url_search_params, is_declared_map_expr, is_declared_string_expr,
-    is_definitely_string_expr, is_map_expr, is_readonly_set_expr, is_set_expr, is_string_expr,
-    is_url_search_params_expr, is_url_search_params_subclass_expr, map_static_type_args,
+    class_name_extends_url_search_params, is_claimed_string_key, is_declared_map_expr,
+    is_declared_string_expr, is_definitely_string_expr, is_map_expr, is_readonly_set_expr,
+    is_set_expr, is_string_claim, is_string_expr, is_url_search_params_expr,
+    is_url_search_params_subclass_expr, map_static_type_args, reads_as_string,
     set_static_type_args, string_proof_is_declared_only, string_value_is_runtime_guaranteed,
 };
 

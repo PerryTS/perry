@@ -19,7 +19,7 @@
 //! Tables in `width_tables.rs` are generated from the pinned Bun sources —
 //! see that file's header for provenance.
 
-use super::width_tables::{GcbClass, EAW_AMBIGUOUS, EAW_WIDE, EMOJI_BASE, GCB_RANGES};
+use super::width_tables::{EAW_AMBIGUOUS, EAW_WIDE, EMOJI_BASE, GCB_RANGES, GcbClass};
 
 #[inline]
 fn in_ranges(table: &[(u32, u32)], cp: u32) -> bool {
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(w("a\tb"), 2);
         assert_eq!(w("\u{a0}"), 1); // NBSP printable
         assert_eq!(w("\u{ad}"), 0); // soft hyphen
-                                    // Latin-1 strings ignore the East-Asian-ambiguous flag (JSC 8-bit path)
+        // Latin-1 strings ignore the East-Asian-ambiguous flag (JSC 8-bit path)
         assert_eq!(w_wide("\u{a1}"), 1);
     }
 

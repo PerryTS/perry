@@ -1,5 +1,5 @@
 //! Native endpoint ownership. No heap addresses, callbacks or JS values live here.
-use crate::agent::{current_agent, AgentId};
+use crate::agent::{AgentId, current_agent};
 use crate::thread::SerializedValue;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};

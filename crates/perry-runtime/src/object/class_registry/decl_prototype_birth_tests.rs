@@ -649,7 +649,7 @@ fn a_static_request_is_dropped_for_a_body_without_a_lane() {
 mod proto_image {
     use crate::array::ArrayHeader;
     use crate::gc::GcHeader;
-    use crate::object::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
+    use crate::object::layout_desc::{PerryLayoutKey, StaticAtom, layout_key_off};
 
     unsafe extern "C" {
         #[link_name = "perry_image_literal_0_636f6e7374727563746f72"]

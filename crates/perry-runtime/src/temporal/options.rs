@@ -7,7 +7,7 @@
 //! That marshalling lives here so every per-type module shares one
 //! implementation instead of re-deriving it.
 
-use super::dispatch::{field_u16, field_u8, is_undefined, ok_or_throw, read_string};
+use super::dispatch::{field_u8, field_u16, is_undefined, ok_or_throw, read_string};
 use crate::value::JSValue;
 use core::str::FromStr;
 use temporal_rs::fields::{
@@ -39,11 +39,7 @@ fn as_obj(v: f64) -> Option<*const crate::object::ObjectHeader> {
         return None;
     }
     let obj = jv.as_pointer::<crate::object::ObjectHeader>();
-    if obj.is_null() {
-        None
-    } else {
-        Some(obj)
-    }
+    if obj.is_null() { None } else { Some(obj) }
 }
 
 /// Spec `GetOptionsObject(options)`: `undefined` → `None` (use defaults), an
@@ -775,7 +771,7 @@ pub fn zdt_to_string_options(
                 DisplayOffset::Auto,
                 DisplayTimeZone::Auto,
                 DisplayCalendar::Auto,
-            )
+            );
         }
     };
     let cal = read_display_calendar(obj);

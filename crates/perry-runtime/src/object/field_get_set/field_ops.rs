@@ -185,7 +185,11 @@ pub extern "C" fn js_object_set_field(obj: *mut ObjectHeader, field_index: u32, 
         if field_index >= alloc_limit {
             eprintln!(
                 "[PERRY WARN] js_object_set_field: OOB write field_index={} alloc_limit={} (field_count={}) obj={:p} class_id={}",
-                field_index, alloc_limit, stored_field_count, obj, (*obj).class_id
+                field_index,
+                alloc_limit,
+                stored_field_count,
+                obj,
+                (*obj).class_id
             );
             return;
         }

@@ -9,7 +9,7 @@ pub use perry_ext_bcrypt::*;
 mod tests {
     use super::*;
 
-    use perry_ffi::{alloc_string, read_string, JsString, JsValue};
+    use perry_ffi::{JsString, JsValue, alloc_string, read_string};
 
     fn text(ptr: *mut perry_ffi::StringHeader) -> String {
         read_string(unsafe { JsString::from_raw(ptr) })

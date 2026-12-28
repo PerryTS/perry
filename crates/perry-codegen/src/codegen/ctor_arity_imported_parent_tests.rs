@@ -1,6 +1,6 @@
 //! A class without a constructor below an imported one: its constructor hands
 //! that parent the lists it takes and installs every field below it.
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 
 fn ir(has_rest: bool, has_arguments: bool) -> String {
     let source = r#"

@@ -281,7 +281,9 @@ pub(crate) fn register_native_fetch_and_streams(
             if let ast::Callee::Expr(callee) = &call_expr.callee {
                 if let ast::Expr::Member(member) = callee.as_ref() {
                     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if obj_ident.sym.as_ref() == "Response" {
+                        if obj_ident.sym.as_ref() == "Response"
+                            && !ctx.shadows_unqualified_global("Response")
+                        {
                             if let ast::MemberProp::Ident(prop_ident) = &member.prop {
                                 match prop_ident.sym.as_ref() {
                                     "json" | "redirect" | "error" => {

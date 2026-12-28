@@ -329,7 +329,7 @@ fn eval_enum_init(
                 _ if matches!(left, EnumValue::Computed)
                     || matches!(right, EnumValue::Computed) =>
                 {
-                    return None
+                    return None;
                 }
                 _ if bin.op == ast::BinaryOp::Add => {
                     let text = |v: &EnumValue| match v {

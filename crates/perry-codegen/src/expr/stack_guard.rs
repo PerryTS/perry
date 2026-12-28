@@ -42,9 +42,9 @@
 //! spills are the price of the frameless entry. An entry check has no such
 //! trade: a body that carries one sets up its frame at entry either way.
 
-use super::agent_ptr::{agent_ptr_access, AgentPtrAccess};
 use super::FnCtx;
-use crate::types::{I64, I8, PTR};
+use super::agent_ptr::{AgentPtrAccess, agent_ptr_access};
+use crate::types::{I8, I64, PTR};
 
 const AGENT_PTR_STACK_LIMIT: usize = crate::runtime_abi::AGENT_PTR_STACK_LIMIT;
 const HOT_TLS_AGENT_PTRS_OFFSET: usize = crate::runtime_abi::HOT_TLS_AGENT_PTRS_OFFSET;
@@ -301,10 +301,7 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
 /// leads to. `PERRY_STACK_GUARD_REGIONS=0`: none, so a body with a region
 /// keeps its entry check.
 fn region_misses(ctx: &FnCtx<'_>) -> Vec<(usize, std::ops::Range<usize>)> {
-    if matches!(
-        std::env::var("PERRY_STACK_GUARD_REGIONS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) {
+    if !perry_hir::fact_flags::switch_on("PERRY_STACK_GUARD_REGIONS") {
         return Vec::new();
     }
     let all = &ctx.func.region_miss_paths;

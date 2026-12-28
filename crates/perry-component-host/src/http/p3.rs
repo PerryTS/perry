@@ -1,19 +1,20 @@
 //! P3 HTTP keeps its Store running through native response transmission.
 use crate::{
-    asynchronous::{dispatch, Invocation},
     Host, StoreData,
+    asynchronous::{Invocation, dispatch},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_util::{
-    future::{select, Either},
     FutureExt,
+    future::{Either, select},
 };
 use perry_wasi::{
     http::{
+        Error,
         p2::{WasiHttp, WasiHttpCtxView},
-        server, Error,
+        server,
     },
-    p3::http::{bindings::http::types::ErrorCode, Request, Response},
+    p3::http::{Request, Response, bindings::http::types::ErrorCode},
 };
 use std::cell::RefCell;
 use wasmtime::component::{Accessor, Resource, TypedFunc};

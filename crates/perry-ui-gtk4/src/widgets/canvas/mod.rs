@@ -6,8 +6,8 @@ mod images;
 pub use images::load as load_image;
 
 use super::register_widget;
-use gtk4::prelude::*;
 use gtk4::DrawingArea;
+use gtk4::prelude::*;
 use perry_ui::canvas::Recording;
 use std::cell::RefCell;
 use std::collections::HashMap;

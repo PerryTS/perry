@@ -3,8 +3,8 @@
 //! `Object.defineProperty(this, k, {...})` of a key the layout carries with
 //! the definition's attributes.
 
-use super::store::{family_add_kind, fill_in_order, FamilyAdd};
-use super::{family_desc_of, LAYOUT_KEY_LATE};
+use super::store::{FamilyAdd, family_add_kind, fill_in_order};
+use super::{LAYOUT_KEY_LATE, family_desc_of};
 use crate::object::ObjectHeader;
 
 /// Only the out-of-order case can allocate. Its caller holds the operands

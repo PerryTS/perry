@@ -3,7 +3,7 @@
 //! `RUST_TEST_THREADS=1`, like every perry-runtime test.
 
 use super::*;
-use crate::embedded_agent::{perry_embedded_agent_run_v2, EmbeddedMain};
+use crate::embedded_agent::{EmbeddedMain, perry_embedded_agent_run_v2};
 use std::ffi::CString;
 use std::path::Path;
 use std::sync::Mutex;
@@ -544,11 +544,7 @@ mod claimed {
     }
 
     pub(super) unsafe extern "C" fn host_exit_code(_data: *mut c_void, child: *mut c_void) -> i32 {
-        if child as usize == 77 {
-            5
-        } else {
-            -1
-        }
+        if child as usize == 77 { 5 } else { -1 }
     }
 
     pub(super) unsafe extern "C" fn host_kill(

@@ -21,15 +21,15 @@ use wasmi_core as core;
 
 #[doc(inline)]
 pub use self::{
+    r#enum::Op,
     error::Error,
     immeditate::{AnyConst16, AnyConst32, Const16, Const32},
     index::Slot,
     primitive::{
         Address, Address32, BlockFuel, BranchOffset, BranchOffset16, Comparator,
-        ComparatorAndOffset, IntoShiftAmount, Offset16, Offset64, Offset64Hi, Offset64Lo, Offset8,
+        ComparatorAndOffset, IntoShiftAmount, Offset8, Offset16, Offset64, Offset64Hi, Offset64Lo,
         ShiftAmount, Sign,
     },
-    r#enum::Op,
     span::{BoundedSlotSpan, FixedSlotSpan, SlotSpan, SlotSpanIter},
     visit_results::VisitResults,
 };

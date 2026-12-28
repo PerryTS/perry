@@ -12,7 +12,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::Expr;
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 use super::*;
 

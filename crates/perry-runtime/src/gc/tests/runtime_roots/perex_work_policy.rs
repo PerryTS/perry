@@ -1,9 +1,9 @@
 //! RegExp operations are not capped by work (#10164): a valid program whose
 //! matching charges more than the former 100,000,000-unit allowance completes.
 use super::*;
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api as api;
 use crate::regex::perex_memory::MemoryBudget;
-use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
 use perex::Budget;
 

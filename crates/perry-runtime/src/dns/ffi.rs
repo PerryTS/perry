@@ -450,7 +450,7 @@ pub extern "C" fn js_dns_promises_lookup(args: i64) -> f64 {
     let hostname = match js_string_to_rust(hostname_value) {
         Some(hostname) if !hostname.is_empty() => hostname,
         Some(_) => {
-            return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value())
+            return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value());
         }
         None if hostname_js.is_undefined() || hostname_js.is_null() => {
             return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value());

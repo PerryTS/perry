@@ -1,4 +1,4 @@
-use crate::{dynamic_import::for_each_dynamic_import, Expr};
+use crate::{Expr, dynamic_import::for_each_dynamic_import};
 
 fn lower(source: &str) -> crate::Module {
     let ast = perry_parser::parse_typescript(source, "main.ts").unwrap();

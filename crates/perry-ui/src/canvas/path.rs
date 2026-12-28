@@ -87,8 +87,8 @@ pub(super) fn subpaths(path: &[&DrawCommand]) -> Vec<Subpath> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::{FRAC_PI_2, PI};
     use DrawCommand::*;
+    use std::f64::consts::{FRAC_PI_2, PI};
 
     fn close(a: Point, b: Point) -> bool {
         (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9
@@ -127,9 +127,11 @@ mod tests {
             "ends a quarter turn clockwise on screen (y down)"
         );
         assert!(points.len() >= 9, "a quarter circle is several chords");
-        assert!(points
-            .iter()
-            .all(|&(x, y)| ((x - 50.0).hypot(y - 50.0) - 10.0).abs() < 1e-9));
+        assert!(
+            points
+                .iter()
+                .all(|&(x, y)| ((x - 50.0).hypot(y - 50.0) - 10.0).abs() < 1e-9)
+        );
     }
 
     #[test]

@@ -16,7 +16,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::Expr;
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 // Tier 2.3 split (chore/split-large-files): cohesive groups moved into sibling
 // modules under `expr_member/`. Pure code move — re-export every moved item
@@ -30,19 +30,20 @@ mod process_props;
 mod stdlib_guard;
 
 pub(crate) use member_tail::lower_member_tail;
+pub use native_dispatch::is_native_dispatch_member;
 pub(crate) use native_dispatch::{
     is_classic_stream_getter_name, is_classic_stream_method_name, is_console_instance_method_name,
     is_dgram_socket_method_name, is_dns_resolver_method_name, is_fetch_response_getter_name,
     is_headers_method_name, is_http_client_request_method_name,
     is_http_incoming_message_method_name, is_http_incoming_message_runtime_property_name,
     is_http_server_response_method_name, is_http_server_response_runtime_property_name,
-    is_native_dispatch_member, is_net_server_method_name, is_net_socket_method_name,
-    is_stream_api_member, is_url_pattern_data_property, is_worker_instance_value_property,
+    is_net_server_method_name, is_net_socket_method_name, is_stream_api_member,
+    is_url_pattern_data_property, is_worker_instance_value_property,
     is_worker_messaging_heap_object,
 };
 pub(crate) use private_guard::{
-    is_class_expr_self_binding, private_storage_property, wrap_private_guard, PRIV_OP_READ,
-    PRIV_OP_WRITE,
+    PRIV_OP_READ, PRIV_OP_WRITE, is_class_expr_self_binding, private_storage_property,
+    wrap_private_guard,
 };
 pub(crate) use process_literals::process_features_literal;
 pub(crate) use process_props::{
@@ -510,7 +511,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             object: None,
                             method: "sourceMapsEnabled".to_string(),
                             args: Vec::new(),
-                        })
+                        });
                     }
                     // #1412: `process.moduleLoadList` is Node's list of
                     // built-in modules already loaded into the
@@ -526,7 +527,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         return Ok(process_native_property(
                             "finalization",
                             crate::lower::member_token(member),
-                        ))
+                        ));
                     }
                     // #1379: process.config — object describing build-time
                     // config (`{ variables, target_defaults }` in Node).
@@ -545,7 +546,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         return Ok(process_native_property(
                             "report",
                             crate::lower::member_token(member),
-                        ))
+                        ));
                     }
                     // #1346: process.argv0 / execPath / title — Node
                     // documents these as strings (program-invocation
@@ -693,14 +694,14 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             object: None,
                             method: "sourceMapsEnabled".to_string(),
                             args: Vec::new(),
-                        })
+                        });
                     }
                     "moduleLoadList" => return Ok(Expr::Array(vec![], None)),
                     "finalization" => {
                         return Ok(process_native_property(
                             "finalization",
                             crate::lower::member_token(member),
-                        ))
+                        ));
                     }
                     "config" => {
                         return Ok(Expr::Object(vec![
@@ -712,7 +713,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         return Ok(process_native_property(
                             "report",
                             crate::lower::member_token(member),
-                        ))
+                        ));
                     }
                     "argv0" | "execPath" => {
                         return Ok(Expr::IndexGet {

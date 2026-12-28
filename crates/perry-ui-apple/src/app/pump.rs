@@ -1,7 +1,7 @@
 //! Runs JavaScript while UIKit owns the run loop.
 
 use crate::callbacks::action::every;
-use perry_ui::pump::{frames, turn, INTERVAL};
+use perry_ui::pump::{INTERVAL, frames, turn};
 
 pub(super) fn start() {
     every(INTERVAL.as_secs_f64(), || {

@@ -17,8 +17,8 @@
 use perry_hir::{CompareOp, Expr, Stmt};
 
 use crate::codegen::FactsRep;
-use crate::expr::held_len::{self, HeldLen};
 use crate::expr::FnCtx;
+use crate::expr::held_len::{self, HeldLen};
 
 /// The loop `cond; update; body` holds its bound's length by the facts.
 pub(super) fn classify(

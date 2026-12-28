@@ -137,7 +137,13 @@ fn missing(list: &str) -> Vec<String> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
         let row: Vec<&str> = line.split('\t').collect();
-        if let ["getter-this" | "strings" | "record" | "object" | "prim", _, _, _] = row[..] {
+        if let [
+            "getter-this" | "strings" | "record" | "object" | "prim",
+            _,
+            _,
+            _,
+        ] = row[..]
+        {
             continue;
         }
         if let ["native", owner, key, identity] = row[..] {
@@ -179,8 +185,16 @@ fn missing(list: &str) -> Vec<String> {
 fn the_solver_knows_every_key_the_realm_declares() {
     // The list is the realm's: it holds the namespaces' statics and the
     // chain both kinds of holder share.
-    assert!(DECLARED.contains("ns\tError\tprepareStackTrace\n"));
-    assert!(DECLARED.contains("proto\tFunction.prototype\tcall\n"));
+    assert!(
+        DECLARED
+            .lines()
+            .any(|row| row == "ns\tError\tprepareStackTrace")
+    );
+    assert!(
+        DECLARED
+            .lines()
+            .any(|row| row == "proto\tFunction.prototype\tcall")
+    );
     assert!(DECLARED.lines().count() > 200);
     assert_eq!(missing(DECLARED), Vec::<String>::new());
     let keys = native_identity("Set.prototype", "keys");

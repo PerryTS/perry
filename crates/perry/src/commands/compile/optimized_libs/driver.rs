@@ -2,8 +2,8 @@ use super::*;
 
 use std::collections::BTreeSet;
 
-use crate::commands::stdlib_features::compute_required_features;
 use crate::OutputFormat;
+use crate::commands::stdlib_features::compute_required_features;
 
 use super::super::CompilationContext;
 
@@ -361,6 +361,8 @@ fn prebuilt_installs(
                 "iterator-helpers",
                 "string-dispatch",
                 "collection-dispatch",
+                "object-statics",
+                "object-values",
                 "native-globals",
             ])
             .map(str::to_string)

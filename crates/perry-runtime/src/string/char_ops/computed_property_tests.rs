@@ -1,5 +1,5 @@
 use super::*;
-use crate::value::{js_dyn_index_get, js_nanbox_string, JSValue};
+use crate::value::{JSValue, js_dyn_index_get, js_nanbox_string};
 
 fn string(value: &str) -> f64 {
     js_nanbox_string(js_string_from_str(value) as i64)

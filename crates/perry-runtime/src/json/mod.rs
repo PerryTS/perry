@@ -19,7 +19,7 @@
 //! sibling stay in this module.
 
 use crate::string::js_string_from_ascii_bytes;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::cell::RefCell;
 
 mod construction_array;
@@ -46,7 +46,8 @@ mod stringify_calls;
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use stringify_calls::stringify_calls_restore_depth;
 pub(crate) use stringify_calls::{
-    stringify_calls_check_marks, stringify_calls_unwind_to, stringify_enter, stringify_exit,
+    CallerState, stringify_calls_check_marks, stringify_calls_unwind_to, stringify_enter,
+    stringify_exit,
 };
 #[cfg(test)]
 pub(crate) use stringify_calls::{stringify_calls_depth, test_push_catch_stringify};
@@ -102,23 +103,24 @@ pub(crate) unsafe fn test_json_stringify_record_output(bits: u64) -> Option<JSVa
 }
 use crate::codegen_abi::LayoutWord;
 pub(crate) use parse_reuse::{
-    cached_parse_string, remember_parse_object_template, remember_parse_string,
-    try_reuse_parse_object_template, ParseStringReuse,
+    ParseStringReuse, cached_parse_string, remember_parse_object_template, remember_parse_string,
+    try_reuse_parse_object_template,
 };
 #[cfg(test)]
 pub(crate) use parse_reuse::{
     test_parse_object_template_matches, test_root_scanner_slot_addresses,
     test_seed_root_scanner_slots,
 };
-pub(crate) use parser::{DirectParser, ObjectShapeHint, ParsedStr, MAX_ITERATIVE_NESTING_DEPTH};
+pub(crate) use parser::{DirectParser, MAX_ITERATIVE_NESTING_DEPTH, ObjectShapeHint, ParsedStr};
 pub(crate) use raw_json::{ptr_is_raw_json_wrapper, raw_json_text_bytes};
 #[cfg(test)]
 pub(crate) use reviver::test_apply_reviver_for_value;
 pub(crate) use simd::find_string_terminator;
 pub(crate) use stringify::{
-    arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size, is_closure_value,
-    is_object_pointer, is_symbol_value, object_get_to_json, stringify_value, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string, ToJson,
+    ToJson, arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size,
+    is_closure_value, is_object_pointer, is_symbol_value, object_get_to_json, stringify_value,
+    write_escaped_string, write_escaped_wtf8_bytes, write_growing_string, write_heap_string,
+    write_number, write_short_string,
 };
 pub(crate) use stringify_api::try_stringify_lazy_array;
 pub(crate) use stringify_buffer::{
@@ -135,10 +137,10 @@ static PARSE_KEY_CACHE_OVERSIZED_THREADS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 thread_local! {
-    /// Stack of object pointers currently being stringified (for circular
+    /// The objects being stringified by every call in flight (for circular
     /// detection). A root: `scan_parse_roots_mut` visits every entry.
     pub(crate) static STRINGIFY_STACK: RefCell<OpenObjects> =
-        const { RefCell::new(OpenObjects { list: Vec::new(), epoch: 0 }) };
+        const { RefCell::new(OpenObjects { list: Vec::new(), base: 0, epoch: 0 }) };
 
     /// Reusable scratch buffer for JSON.stringify (issue #64). Avoids the
     /// per-call `String::with_capacity` allocate+free that dominated the
@@ -165,7 +167,7 @@ thread_local! {
     /// inner call is invisible to the root scanner, so the inner call (the `toJSON`, i.e.
     /// precisely the code that moves things) would leave every saved key stale and the outer
     /// call would resume using them. Keeping the frames in the TLS is what makes the
-    /// scanner's coverage complete; `take`/`restore` push and pop a frame.
+    /// scanner's coverage complete; `stringify_enter`/`stringify_exit` push and pop a frame.
     ///
     /// Frame 0 always exists (the top-level call's), so the emit path never
     /// has to check for an empty stack.
@@ -238,8 +240,7 @@ thread_local! {
     /// and read by `object_get_to_json` / `array_get_to_json` /
     /// `bigint_apply_to_json`. Held as an owned Rust `String` (not a JS heap
     /// pointer) so it never roots a movable GC allocation across the string
-    /// allocation the probes perform, and reset at every top-level stringify
-    /// entry so a key from one call can't leak into the next.
+    /// allocation the probes perform. Each call has its own (`stringify_calls`).
     pub(crate) static TO_JSON_KEY: std::cell::RefCell<String> =
         const { std::cell::RefCell::new(String::new()) };
 
@@ -280,7 +281,7 @@ thread_local! {
 }
 
 crate::perry_thread_local! {
-    /// The object whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
+    /// The object or the array whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
     /// PARENT has just performed and found nothing callable (#10696). The
     /// member loop and the root entry each probe a value before dispatching
     /// it, and the dispatched object's own `stringify_object_inner` used to
@@ -301,6 +302,14 @@ crate::perry_thread_local! {
     /// completions can test this bit without borrowing the hash table.
     pub(super) static PARSE_KEY_CACHE_OVERSIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
+}
+
+/// The walk of a value is over: no `toJSON` verdict made for it, in either cell,
+/// may reach the walk of another value.
+#[inline]
+pub(crate) fn end_to_json_verdict() {
+    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
 }
 
 pub(crate) struct ParseShapeCacheEntry {
@@ -680,61 +689,8 @@ pub(crate) fn json_string_from_native_output_bytes(bytes: &[u8]) -> *mut StringH
     ptr
 }
 
-/// Receipt for a pushed shape-cache frame. Consumed by `restore_shape_cache`.
-///
-/// It is not `Copy` and carries a `Drop` that pops the frame, so a JS exception
-/// unwinding past the matching `restore_shape_cache` cannot leave the stack one
-/// frame deep forever. (`clear_shape_cache` truncates to frame 0 as a second
-/// line of defence, for the `longjmp`-style exits that skip `Drop` entirely.)
-pub(crate) struct SavedShapeCache {
-    restored: bool,
-}
-
-impl Drop for SavedShapeCache {
-    fn drop(&mut self) {
-        if !self.restored {
-            SHAPE_CACHE.with(|c| {
-                let mut stack = c.borrow_mut();
-                if stack.len() > 1 {
-                    stack.pop();
-                }
-            });
-        }
-    }
-}
-
-/// Push a fresh shape-cache frame for the duration of a nested stringify call.
-/// A reentrant `toJSON` callback would otherwise inherit the outer call's
-/// templates and (worse) clear them on exit, dangling pointers we already
-/// handed out. Mirrors `take_stringify_buf` in spirit.
-///
-/// #7268: pushing a frame, rather than moving the cache into a Rust local, keeps every
-/// saved key visible to `scan_parse_roots_mut` during the inner call, which runs user
-/// `toJSON` code and moves things.
-#[inline]
-pub(crate) fn take_shape_cache() -> SavedShapeCache {
-    SHAPE_CACHE.with(|c| c.borrow_mut().push(Vec::new()));
-    SavedShapeCache { restored: false }
-}
-
-#[inline]
-pub(crate) fn restore_shape_cache(mut saved: SavedShapeCache) {
-    saved.restored = true;
-    SHAPE_CACHE.with(|c| {
-        let mut stack = c.borrow_mut();
-        if stack.len() > 1 {
-            stack.pop();
-        }
-    });
-}
-
-/// Clear the cache without allocating a fresh Vec (keeps capacity, drops
-/// entries). Used in place of restore when we know the cache was empty at call
-/// entry — the outermost stringify call in a tight loop skips the save
-/// entirely.
-///
-/// It also truncates the frame stack back to one, which is what re-establishes
-/// the invariant after a JS exception unwound past a `restore_shape_cache`.
+/// Empty the cache at the end of the outermost call: one frame, its capacity
+/// kept.
 #[inline]
 pub(crate) fn clear_shape_cache() {
     SHAPE_CACHE.with(|c| {
@@ -764,6 +720,9 @@ pub(crate) fn make_pointer_bits(ptr: *const u8) -> u64 {
 /// The objects being written, outermost first.
 pub(crate) struct OpenObjects {
     list: Vec<usize>,
+    /// Where the objects of the running call start: those below belong to the
+    /// calls whose user code called it, and close no cycle here.
+    base: usize,
     /// The array growth epoch at which every array of `list` was listed by its
     /// live head.
     epoch: u64,
@@ -783,6 +742,12 @@ impl std::ops::DerefMut for OpenObjects {
 }
 
 impl OpenObjects {
+    /// Is `object` being written by the running call?
+    #[inline]
+    pub(crate) fn contains(&self, object: &usize) -> bool {
+        self.list[self.base..].contains(object)
+    }
+
     /// List the array with the live head `arr`; false when it is listed already.
     /// An array that has grown since then is listed by its former head, so after
     /// a growth the entries are brought to the live heads once.
@@ -791,7 +756,7 @@ impl OpenObjects {
         if self.epoch != epoch {
             self.refresh(epoch);
         }
-        let new = !self.list.contains(&arr);
+        let new = !self.contains(&arr);
         if new {
             self.list.push(arr);
         }
@@ -1110,7 +1075,7 @@ mod tests {
     mod nesting_depth {
         use super::*;
         use crate::json::parser::{
-            nesting_depth_exceeds, MAX_ITERATIVE_NESTING_DEPTH, MAX_RECURSIVE_NESTING_DEPTH,
+            MAX_ITERATIVE_NESTING_DEPTH, MAX_RECURSIVE_NESTING_DEPTH, nesting_depth_exceeds,
         };
 
         fn nested_arrays(depth: usize, leaf: u8) -> Vec<u8> {

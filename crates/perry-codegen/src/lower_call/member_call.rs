@@ -13,12 +13,12 @@
 //! list is evaluated: the receiver is tested between the two, and that edge
 //! is the complete read, which does not return.
 
-use crate::expr::{i32_bool_to_nanbox, lower_expr, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, i32_bool_to_nanbox, lower_expr, unbox_to_i64};
 use crate::rooting;
 use crate::types::{DOUBLE, I32, I64};
 use anyhow::Result;
-use perry_hir::folded_call::{self, Site};
 use perry_hir::Expr;
+use perry_hir::folded_call::{self, Site};
 
 /// The nullish test a proven member call makes between its receiver and its
 /// arguments: `Some(offset)` where a receiver may be `null` or `undefined`.

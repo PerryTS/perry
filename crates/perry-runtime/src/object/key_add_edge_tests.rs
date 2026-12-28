@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::object::shapes::{
-    object_shape_stamp, TEST_CACHED_TRANSITION_STAMPS, TEST_CACHED_TRANSITION_WATCH,
+    TEST_CACHED_TRANSITION_STAMPS, TEST_CACHED_TRANSITION_WATCH, object_shape_stamp,
 };
 
 /// `(key word, stored hash, atom)` of the property atom spelled `s`.
@@ -351,5 +351,68 @@ fn an_add_on_an_old_receiver_notes_its_old_carrier() {
             (*t).has(RECORD_FLAG_OLD_CARRIER),
             "the old receiver's stamp makes T an old-generation carrier"
         );
+    }
+}
+
+/// An edge to a layout that does not fit the object is not followed: the
+/// object keeps its layout and its values.
+#[test]
+fn an_edge_to_a_layout_that_does_not_fit_is_declined() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        use crate::object::shapes;
+        let build = |i: f64| {
+            let obj = crate::object::js_object_alloc_null_proto(0, 3);
+            for (at, name) in ["edgew_a", "edgew_b"].iter().enumerate() {
+                crate::object::js_object_set_field_by_name(obj, atom(name).2, i + at as f64);
+            }
+            obj
+        };
+        let (obj, other) = (build(1.0), build(5.0));
+        let from = object_shape_stamp(obj);
+        assert_eq!(object_shape_stamp(other), from, "premise");
+        let (word, hash, name) = atom("edgew_c");
+        crate::object::js_object_set_field_by_name(other, name, 7.0);
+        let fits = object_shape_stamp(other);
+        let d = shapes::shape_descriptor_for_word(fits).unwrap();
+        let room = crate::object::object_inline_capacity(obj);
+        assert_eq!((d.logical_key_count, room), (3, 3), "premise");
+        let wide = shapes::publish_shape_result(shapes::shape_descriptor_ensure_with_rep(
+            d.keys_view(),
+            d.logical_key_count,
+            room + 1,
+            d.semantic_generation,
+            d.object_kind,
+            0,
+            d.proto_id,
+            shapes::receiver_facts_of_current(other, &d),
+            field_rep::REP_ANY,
+            None,
+        ));
+        let r = ShapeSlab::agent_record_for_word_present(from).unwrap();
+        let follow = |target: LayoutWord| {
+            (*r).key_add_edges_mut().insert(
+                (*r).layout_word.0,
+                Edge {
+                    hash: hash as u32,
+                    target: target.0,
+                    flags: 0,
+                },
+            );
+            step(obj, r, word, hash, 9.0f64.to_bits())
+        };
+        let slots = std::slice::from_raw_parts(
+            (obj as *const u8)
+                .add(std::mem::size_of::<ObjectHeader>())
+                .cast::<u64>(),
+            room as usize,
+        );
+        let before = slots.to_vec();
+        assert!(!follow(wide));
+        assert_eq!(object_shape_stamp(obj), from, "unchanged");
+        assert_eq!(slots, before, "unchanged");
+        assert!(follow(fits));
+        assert_eq!(object_shape_stamp(obj), fits);
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! Extracted from `expr_call/mod.rs` as a mechanical move.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -11,7 +11,7 @@ use super::stream::is_stream_api_method;
 use crate::ir::*;
 use crate::lower_patterns::detect_native_instance_expr;
 
-use super::super::{is_widget_modifier_name, lower_expr, LoweringContext};
+use super::super::{LoweringContext, is_widget_modifier_name, lower_expr};
 
 fn unwrap_ts_wrappers(e: &ast::Expr) -> &ast::Expr {
     let mut cur = e;
@@ -363,9 +363,11 @@ pub(super) fn try_static_method_and_instance(
                             let modifier_name = method_ident.sym.as_ref();
                             if is_widget_modifier_name(modifier_name) {
                                 return Err(anyhow!(
-                                                "modifier '{}' must be passed as an option-object on the widget constructor; use: {}(\"...\", {{ {}: ... }})",
-                                                modifier_name, widget_name, modifier_name
-                                            ));
+                                    "modifier '{}' must be passed as an option-object on the widget constructor; use: {}(\"...\", {{ {}: ... }})",
+                                    modifier_name,
+                                    widget_name,
+                                    modifier_name
+                                ));
                             }
                         }
                     }

@@ -33,8 +33,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use perry_ffi::turnloop_net as tl;
 use perry_ffi::JsNativeAsyncCompletion;
+use perry_ffi::turnloop_net as tl;
 use perry_tls_session::client::SharedConfig;
 
 use crate::codec::Role;

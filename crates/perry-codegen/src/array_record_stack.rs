@@ -1,6 +1,6 @@
 //! Stack ABI for compiler-owned for-of records. The existing HIR remains the
 //! semantic plan; its private fields share one GC home and one cold dispatcher.
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I32, I64, PTR};
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr, Stmt};
@@ -70,8 +70,12 @@ fn bound(stmts: &[Stmt], m: u32) -> Option<(u32, u32, u32, u32, bool)> {
                     continue;
                 }
                 let step = runtime(&a[3], "iteratorStep")?;
-                let [Expr::LocalGet(payload), Expr::LocalGet(next), Expr::LocalSet(value, _), ..] =
-                    step
+                let [
+                    Expr::LocalGet(payload),
+                    Expr::LocalGet(next),
+                    Expr::LocalSet(value, _),
+                    ..,
+                ] = step
                 else {
                     return None;
                 };

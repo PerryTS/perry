@@ -36,11 +36,7 @@ fn src(top: bool, setup: &str, read: &str) -> String {
     let s = format!(
         "class Payload {{ n = 1; }}\nconst payload = new Payload();\n{opener}{setup}\nconsole.log({read}.n); // SITE_N\n"
     );
-    if top {
-        unseen(&s)
-    } else {
-        s
-    }
+    if top { unseen(&s) } else { s }
 }
 
 const SUBJECT: &str = "const o: any = { p: payload, toString() { return \"a\"; } };";

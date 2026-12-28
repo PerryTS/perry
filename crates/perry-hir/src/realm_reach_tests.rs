@@ -179,7 +179,9 @@ fn all_non_top_features_stay_partial_and_include_their_births() {
 
 #[test]
 fn local_names_and_types_are_not_global_references() {
-    let r = reach("function f(Map, globalThis, require) { globalThis[key]; require(key); return Map; } type X = Set;");
+    let r = reach(
+        "function f(Map, globalThis, require) { globalThis[key]; require(key); return Map; } type X = Set;",
+    );
     assert!(!r.is_full(), "{r:?}");
     assert!(!r.names.contains("Map"));
     assert!(!r.names.contains("Set"));
@@ -232,7 +234,9 @@ fn merged_modules_close_new_edges_and_apply_program_signals() {
 
 #[test]
 fn constant_global_keys_and_module_names_are_not_top() {
-    let r=reach("const a='Ma'; const b=a+'p'; globalThis[b]; globalThis[42]; globalThis[undefined]; const fs='node:fs'; require(fs);");
+    let r = reach(
+        "const a='Ma'; const b=a+'p'; globalThis[b]; globalThis[42]; globalThis[undefined]; const fs='node:fs'; require(fs);",
+    );
     assert!(!r.is_full(), "{r:?}");
     assert!(r.names.contains("Map"));
     assert!(r.names.contains("node:fs"));
@@ -417,7 +421,10 @@ fn create_require_results_are_require_for_reach() {
         "import { createRequire } from \"node:module\"; let req = createRequire(__filename); req(\"fs\");",
         "import { createRequire } from \"node:module\"; use(createRequire(__filename));",
     ] {
-        assert!(reach(source).top.contains(&RealmTop::DynamicModule), "{source}");
+        assert!(
+            reach(source).top.contains(&RealmTop::DynamicModule),
+            "{source}"
+        );
     }
     // Without createRequire the same call names nothing and stays partial.
     let plain = reach("const req = make(); req(\"fs\");");
@@ -592,7 +599,10 @@ fn create_require_result_used_as_a_value_is_top() {
     assert_escapes("stored", &format!("{head} const o = {{ load: req }};"));
     assert_escapes("shorthand", &format!("{head} const o = {{ req }};"));
     assert_escapes("call", &format!("{head} req.call(null, \"fs\");"));
-    assert_escapes("exported", "import { createRequire } from \"node:module\"; export const req = createRequire(__filename);");
+    assert_escapes(
+        "exported",
+        "import { createRequire } from \"node:module\"; export const req = createRequire(__filename);",
+    );
     assert_escapes("export list", &format!("{head} export {{ req }};"));
     assert_escapes(
         "maker as a value",
@@ -623,6 +633,58 @@ fn require_used_as_a_value_is_top() {
         let r = reach(source);
         assert!(!r.is_full(), "{source}: {r:?}");
         assert!(r.names.contains("node:fs"), "{source}: {r:?}");
+    }
+}
+
+#[test]
+fn a_declaration_without_a_value_leaves_the_global() {
+    let reach = |source: String| {
+        let module = perry_parser::parse_typescript(&source, "realm.ts").expect(&source);
+        scan(&module, CATALOG)
+    };
+    for declaration in [
+        "import type { Map } from './m.ts';",
+        "import type Map from './m.ts';",
+        "import { type Map, helper } from './m.ts';",
+        "import { type Other as Map } from './m.ts';",
+        "interface Map {}",
+        "type Map = {};",
+        "declare class Map {}",
+        "declare function Map(): void;",
+        "declare const Map: any;",
+        "declare enum Map { A }",
+        "declare namespace Map { const size: number; }",
+        "declare namespace Map.Inner { const size: number; }",
+        "namespace Map { export type Key = string; }",
+        "declare global { class Map {} var Set: any; }",
+        "declare module 'm' { export class Map {} }",
+        "import type Map = require('./m.ts');",
+        "import Map = require('./m.ts');",
+    ] {
+        let value = reach(format!("{declaration} export const m = new Map();"));
+        assert!(value.names.contains("Map"), "{declaration}");
+        let types = reach(format!(
+            "{declaration} export class M implements Map {{ m?: Map }}"
+        ));
+        assert!(!types.names.contains("Map"), "{declaration}");
+    }
+    for binding in [
+        "import { Map } from './m.ts';",
+        "import { type Other, Map } from './m.ts';",
+        "class Map {}",
+        "function Map(): void; function Map() {}",
+        "enum Map { A }",
+        "namespace Map { export const size = 1; }",
+        "import Map = Own.Map;",
+        "using Map = open();",
+        "class Map {} namespace Map { export type Key = string; }",
+    ] {
+        let own = reach(format!("{binding} export const m = new Map();"));
+        assert!(!own.names.contains("Map"), "{binding}");
+    }
+    for alias in ["import M = Map;", "import M = globalThis.Map;"] {
+        let read = reach(format!("{alias} export const m = new M();"));
+        assert!(read.names.contains("Map"), "{alias}");
     }
 }
 

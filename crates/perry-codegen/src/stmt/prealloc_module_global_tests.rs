@@ -35,7 +35,7 @@
 //! that stores somewhere else (CLAUDE.md: "a gate must assert its subject was
 //! live").
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Param, Stmt};
 
@@ -149,6 +149,7 @@ fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Any,

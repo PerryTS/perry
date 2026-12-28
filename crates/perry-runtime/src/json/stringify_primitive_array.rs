@@ -81,7 +81,11 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
                     buf.push_str("null");
                 }
             }
-            _ if crate::value::is_short_string_bits(bits) => {
+            _ if crate::value::is_short_tag_bits(bits) => {
+                if crate::value::is_growing_string_bits(bits) {
+                    write_growing_string(buf, bits);
+                    continue;
+                }
                 let value = JSValue::from_bits(bits);
                 let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
                 let n = value.short_string_to_buf(&mut scratch);

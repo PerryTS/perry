@@ -712,14 +712,29 @@ mod tests {
     #[test]
     fn every_other_hold_is_a_read() {
         for (extra, birth_extra) in [
-            ("fn r() -> f64 { js_object_get_field(js_nanbox_get_pointer(current().unwrap()) as *mut H, 0) }", ""),
+            (
+                "fn r() -> f64 { js_object_get_field(js_nanbox_get_pointer(current().unwrap()) as *mut H, 0) }",
+                "",
+            ),
             ("fn r() { let p = for_instance(); keep(p); }", ""),
             ("fn r() { P_SLOT.with(|slot| other(slot.get())); }", ""),
             ("", "keep(proto.get_nanbox_f64());"),
-            ("fn r() { OTHER.with(|c| other(c.get())); }", "OTHER.with(|c| c.set(proto.get_nanbox_f64()));"),
-            ("", "GLOBAL.store(proto.get_nanbox_f64().to_bits(), Relaxed);"),
-            ("fn s() { js_object_set_prototype_of(alloc(2), for_instance()); }", ""),
-            ("fn s(x: f64) { closure_set_dynamic_prop(js_nanbox_get_pointer(x) as usize, \"other\", proto_value(x)); }", ""),
+            (
+                "fn r() { OTHER.with(|c| other(c.get())); }",
+                "OTHER.with(|c| c.set(proto.get_nanbox_f64()));",
+            ),
+            (
+                "",
+                "GLOBAL.store(proto.get_nanbox_f64().to_bits(), Relaxed);",
+            ),
+            (
+                "fn s() { js_object_set_prototype_of(alloc(2), for_instance()); }",
+                "",
+            ),
+            (
+                "fn s(x: f64) { closure_set_dynamic_prop(js_nanbox_get_pointer(x) as usize, \"other\", proto_value(x)); }",
+                "",
+            ),
         ] {
             let h = birth(extra, birth_extra);
             assert!(!h.reads.is_empty(), "{extra} {birth_extra}: unread");

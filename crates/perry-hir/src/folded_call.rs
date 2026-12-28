@@ -1083,7 +1083,7 @@ pub fn global_performance_now(callee: &Expr, args: &[Expr]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{folded_call, folded_member, native_array_push, MemberUse, Receiver};
+    use super::{MemberUse, Receiver, folded_call, folded_member, native_array_push};
     use crate::Expr;
 
     fn lit(n: f64) -> Expr {
@@ -1094,7 +1094,7 @@ mod tests {
     /// another object runs is the one the program wrote.
     #[test]
     fn a_native_row_names_its_receiver_and_its_member() {
-        use super::{native_row_member, native_row_receiver, NativeRowMember, NativeRowReceiver};
+        use super::{NativeRowMember, NativeRowReceiver, native_row_member, native_row_receiver};
         for (module, class, kind) in [
             ("http2", None, NativeRowReceiver::Handle),
             ("node:readline", None, NativeRowReceiver::Handle),

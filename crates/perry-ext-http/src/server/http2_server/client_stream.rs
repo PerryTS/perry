@@ -6,17 +6,14 @@
 //! names that pair. What the transport says comes through the event queue, in
 //! order, so data that came before a reset is delivered before it.
 
-use perry_ffi::{
-    get_handle, get_handle_mut, register_handle, throw_with_code, ErrorKind, TransientRootScope,
-};
+use perry_ffi::{ErrorKind, TransientRootScope, get_handle, get_handle_mut, throw_with_code};
 
 use super::server_stream::{self, stream_error};
-use super::stream_state::{StreamState, Transport};
+use super::stream_state::Transport;
 use super::*;
 use crate::server::request::{self, IncomingMessage};
 use crate::server::response::ServerResponse;
 use crate::server::turnloop_h2::stream as wire;
-use crate::server::turnloop_route::ResponseConnection;
 
 /// The peer may send more while its reader has less than this to read. Node's
 /// high-water mark of a stream.
@@ -103,24 +100,7 @@ unsafe extern "C" {
 }
 
 fn create(session_handle: i64, method: String) -> i64 {
-    let stream = register_handle(Http2StreamHandle {
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        session_handle,
-        id: 0,
-        pending: true,
-        closed: false,
-        destroyed: false,
-        aborted: false,
-        rst_code: 0,
-        headers_sent: true,
-        sent_headers: f64::from_bits(TAG_UNDEFINED),
-        sent_entries: None,
-        listeners: HashMap::new(),
-        exchange: None,
-        state: Some(StreamState::client()),
-        turnloop_conn: 0,
-        close_queued: false,
-    });
+    let stream = super::turnloop_glue::register_stream(session_handle, None);
     // The id may be a recycled one.
     unsafe { crate::server::types::js_handle_clear_side_tables(stream) };
     let mut reader = IncomingMessage::new(
@@ -135,12 +115,8 @@ fn create(session_handle: i64, method: String) -> i64 {
     reader.ended = false;
     reader.h2_stream = stream;
     let request = request::alloc_incoming_message(reader);
-    let mut writer = ServerResponse::new().with_request_handle(request);
-    writer.headers_sent = true;
-    writer.turnloop_streaming = true;
-    writer.h2_stream = stream;
-    writer.turnloop = Some((ResponseConnection::H2Session(session_handle), 0));
-    let response = register_handle(writer);
+    let response =
+        crate::server::response::alloc_h2_writer(session_handle, 0, request, Some(stream));
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream) {
         stream.exchange = Some(StreamExchange {
             request,
@@ -309,8 +285,7 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
         }
     }
     if !stream.pending {
-        let lost = (over && state.client && error.is_none())
-            .then(|| super::session::lost_code(stream.session_handle));
+        let lost = (over && state.client && error.is_none()).then_some(server_stream::CANCEL);
         return server_stream::destroy(handle, error, code.or(lost));
     }
     let cause = error.map(|error| {

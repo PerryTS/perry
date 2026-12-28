@@ -137,9 +137,5 @@ pub(crate) unsafe fn materialize_iterative(tape: &[TapeEntry], bytes: &[u8]) -> 
         }
     }
 
-    if frames.is_empty() {
-        root
-    } else {
-        None
-    }
+    if frames.is_empty() { root } else { None }
 }

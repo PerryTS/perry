@@ -11,8 +11,8 @@
 use crate::app::str_from_header;
 use crate::callback;
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 

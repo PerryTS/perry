@@ -21,11 +21,13 @@ pub extern "C" fn perry_web_loop_turn() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::closure::{js_closure_alloc, ClosureHeader, JsThis};
+    use crate::closure::{ClosureHeader, JsThis, js_closure_alloc};
     use crate::timer;
     use std::sync::Mutex;
 
-    static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    per_test_global! {
+        static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    }
 
     macro_rules! callback {
         ($phase:ident) => {{
@@ -79,7 +81,7 @@ mod tests {
     /// Only a poll that may wait consumes the notification.
     #[test]
     fn a_live_poll_does_not_wait_with_an_immediate_queued() {
-        use crate::event_pump::{js_event_loop_poll_phases, NOTIFIED};
+        use crate::event_pump::{NOTIFIED, js_event_loop_poll_phases};
         use std::sync::atomic::Ordering;
         crate::test_support::isolated_test(|| {
             crate::gc::js_gc_init();

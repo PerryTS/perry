@@ -7,9 +7,9 @@ use super::*;
 
 use crate::crypto::ec_sign::{is_ec_asym_type, parse_ec_public_key_pem, parse_ec_signing_key_pem};
 use crate::crypto::util::{
-    key_object, parse_ed25519_private_surrogate, parse_ed25519_public_surrogate,
+    Zeroizing, key_object, parse_ed25519_private_surrogate, parse_ed25519_public_surrogate,
     parse_rsa_private_key_pem, parse_rsa_public_key_pem, parse_x25519_private_surrogate,
-    parse_x25519_public_surrogate, Zeroizing,
+    parse_x25519_public_surrogate,
 };
 use perry_runtime::fs::validate::throw_type_error_with_code;
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};

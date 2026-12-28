@@ -5,8 +5,8 @@ use super::perex_memory::MemoryBudget;
 use super::perex_owner::{GcProgram, OwnerError};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use crate::gc::RuntimeHandleScope;
-use perex::binding::{BoundProgram, BoundSubject, ImmutableSubject, Subject};
 use perex::Budget;
+use perex::binding::{BoundProgram, BoundSubject, ImmutableSubject, Subject};
 
 #[derive(Debug)]
 pub(crate) struct NativeText<'a>(pub(crate) &'a str);
@@ -27,6 +27,7 @@ impl<'s> GlobProgram<'s> {
             .with_view(|p| p.words().as_ptr() as usize)
             .unwrap()
     }
+    #[cfg(test)]
     pub(crate) fn new(scope: &'s RuntimeHandleScope, source: &str) -> Result<Self, EngineError> {
         Self::new_with_flags(scope, source, "u")
     }

@@ -13,7 +13,7 @@ use perry_ffi::{Handle, JsValue, TransientRootScope};
 
 use super::protocol::{self, Conn, Effect};
 use super::{Outbound, PoolKey, SUBSYSTEM};
-use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
+use crate::{ClientRequestHandle, PendingHttpEvent, push_event};
 
 static PARSER_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<Conn>(None);

@@ -4,7 +4,7 @@
 //! against its declared layout) and the by-name
 //! dispatcher's relinked-view arm (`relinked_byte_view_call`).
 use super::{declared_method_receiver, js_typed_array_subarray_call, subarray_method};
-use crate::typedarray::{js_typed_array_new, KIND_INT16, KIND_INT32};
+use crate::typedarray::{KIND_INT16, KIND_INT32, js_typed_array_new};
 use crate::value::JSValue;
 
 fn boxed<T>(ptr: *mut T) -> f64 {
@@ -210,4 +210,17 @@ fn born_prototypes_are_read_at_their_declared_positions() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// `typed_array_proto_thunks::method_position` names each method the by-name
+/// dispatcher has a body for, at its position in the declaration.
+#[test]
+fn every_by_name_method_has_its_declared_position() {
+    use crate::object::typed_array_proto_thunks::{TYPED_ARRAY_PROTO_METHODS, method_position};
+    let first = crate::object::runtime_layouts::ta_proto_pos::FIRST_METHOD;
+    for (i, &(name, _)) in TYPED_ARRAY_PROTO_METHODS.iter().enumerate() {
+        let expected = (name != "toLocaleString").then_some(first + i as u32);
+        assert_eq!(method_position(name), expected, "{name}");
+    }
+    assert_eq!(method_position("toString"), None);
 }

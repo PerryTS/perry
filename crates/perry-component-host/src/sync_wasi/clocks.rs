@@ -1,7 +1,7 @@
 use super::{
+    State,
     bindings::wasi::clocks::{monotonic_clock, wall_clock},
     streams::Pollable,
-    State,
 };
 use cap_time_ext::{MonotonicClockExt, SystemClockExt};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

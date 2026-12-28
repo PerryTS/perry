@@ -23,9 +23,11 @@ unsafe fn finish_inline_json_object(
     fields: &[(JSValue, JSValue)],
 ) -> *mut ObjectHeader {
     debug_assert!(crate::gc::gc_is_suppressed());
-    debug_assert!(fields
-        .iter()
-        .all(|(_, value)| !value.is_pointer() && !value.is_string()));
+    debug_assert!(
+        fields
+            .iter()
+            .all(|(_, value)| !value.is_pointer() && !value.is_string())
+    );
 
     let count = fields.len();
     let capacity = count.max(INLINE_SLOT_FLOOR);

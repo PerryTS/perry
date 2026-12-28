@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::InitChunker;
-use crate::expr::class_env::{class_env_registrations, ClassEnvRegistration};
+use crate::expr::class_env::{ClassEnvRegistration, class_env_registrations};
 use crate::types::{I32, I64, PTR};
 
 pub(in crate::codegen) struct ModuleRoots {

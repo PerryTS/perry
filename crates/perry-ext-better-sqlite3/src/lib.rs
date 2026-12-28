@@ -29,12 +29,12 @@ pub use database::{
 use error::Failure;
 use rows::{array_from_rooted, record_from_rooted};
 pub use statement::SqliteStmtHandle;
-use statement::{check_database, Rows, Source, DATABASE_NOT_OPEN};
+use statement::{DATABASE_NOT_OPEN, Rows, Source, check_database};
 
 use perry_ffi::{
-    alloc_bigint_from_str, alloc_string, bigint_value, build_object_shape, js_object_set_field,
-    read_string, register_handle, ArrayHeader, ErrorKind, Handle, JsString, JsValue, ObjectHeader,
-    StringHeader, TransientRootScope, TransientRootedNanbox,
+    ArrayHeader, ErrorKind, Handle, JsString, JsValue, ObjectHeader, StringHeader,
+    TransientRootScope, TransientRootedNanbox, alloc_bigint_from_str, alloc_string, bigint_value,
+    build_object_shape, js_object_set_field, read_string, register_handle,
 };
 use rusqlite::{CachedStatement, Connection, Statement};
 use std::ops::{Deref, DerefMut};

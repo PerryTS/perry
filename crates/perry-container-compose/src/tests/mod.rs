@@ -300,11 +300,13 @@ fn down_without_matching_services_or_orphans_does_not_list() {
     let (engine, backend) = engine(Vec::new());
     crate::rt::block_on(engine.down(&["unknown".into()], false, false)).unwrap();
     assert!(removals(&backend).is_empty());
-    assert!(!backend
-        .inner
-        .recorded_calls()
-        .iter()
-        .any(|c| matches!(c, RecordedCall::List(_))));
+    assert!(
+        !backend
+            .inner
+            .recorded_calls()
+            .iter()
+            .any(|c| matches!(c, RecordedCall::List(_)))
+    );
 }
 
 #[test]

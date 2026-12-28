@@ -19,8 +19,7 @@ use crate::model::{
 };
 
 impl Model {
-    /// Markers expose reach fields rather than value fields. Other token
-    /// kinds use a general view; concrete object tokens and function values
+    /// Concrete object tokens and function values
     /// use key ranges. A function value (program function, bound function,
     /// class, built-in function, built-in constructor such as `Object`
     /// (IsCallable, `surely_callable`), `Object.prototype` method) holds
@@ -33,13 +32,12 @@ impl Model {
     /// the key admits (every field for a key of unknown content), never all
     /// methods and the `constructor` under a known key.
     pub(super) fn index_needs_all_own_fields(&self, t: Tok) -> bool {
-        self.is_marker(t)
-            || !(matches!(
-                self.toks[t as usize],
-                TokKind::Obj(..)
-                    | TokKind::Proto(_)
-                    | TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_))
-            ) || crate::builtins::surely_callable(self, t))
+        !(matches!(
+            self.toks[t as usize],
+            TokKind::Obj(..)
+                | TokKind::Proto(_)
+                | TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_))
+        ) || crate::builtins::surely_callable(self, t))
     }
     /// The key of an index read `o[k]` on a primitive `o`: the for-in run's
     /// one key (FVA 4.3b), else every key of the site's shape.
@@ -153,8 +151,7 @@ impl Model {
             self.add_prim(dst, prim::STR);
         }
         // An object's own fields: by the key's values (`IdxKey`: a number
-        // key names only its numeric fields). A marker's fields are its
-        // reach markers under any key; another value (a namespace) keeps
+        // key names only its numeric fields). A namespace keeps
         // every field. The global object under a key of known shape keeps
         // the fields the shape can spell (`global_read_split`).
         if self.index_needs_all_own_fields(t) {
@@ -389,7 +386,6 @@ impl Model {
             && self.enum_obj(t)
             && !self.is_array_like(t)
             && !self.is_escaped(t)
-            && self.joined_of(t).is_none()
             && self
                 .hard
                 .get(&t)
@@ -536,9 +532,6 @@ impl Model {
     /// `enum_read_key` once `enum_kept(t)` holds; `idx` keys its one-time
     /// chain walk.
     fn enum_read_key_kept(&mut self, idx: NodeId, t: Tok, key: Key, dst: NodeId) {
-        if self.enum_obj(t) {
-            self.mark_use(t, crate::model::MARK_READ);
-        }
         self.add_prim(dst, prim::UNDEF);
         self.enum_fields(t, t, key, dst);
         if self
@@ -839,7 +832,7 @@ impl Model {
     /// every shaped computed-key store into it (`key_store_node`), now and
     /// later. A node of its own: a field node of an observed token runs no
     /// rule (`sum_skip`).
-    pub(super) fn enum_key_watch(&mut self, t: Tok) -> NodeId {
+    pub(crate) fn enum_key_watch(&mut self, t: Tok) -> NodeId {
         if let Some(&w) = self.enum_key_watch.get(&t) {
             return w;
         }
@@ -895,13 +888,6 @@ impl Model {
         let num = self.atom(crate::model::NUM_KEY);
         if let Some(&nf) = self.fields.get(&(t, num)) {
             self.edge(nf, n);
-        }
-        // DECISIONS 241: what the units stored, by key (enumerability not
-        // carried): every key, as `all_fields` reads it.
-        if let Some(j) = self.joined_of(t) {
-            for (_, v) in j.keys {
-                self.edge(v, n);
-            }
         }
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.fields[&(t, a)];
@@ -1020,11 +1006,11 @@ impl Model {
     }
 
     /// A program object whose properties are its fields here: an own-only
-    /// read of it is its fields. Not a marker (use tracking), not an
+    /// read of it is its fields. Not an
     /// array-like (its `length` and elements are the builtin model's), not
     /// a builtin object (its members are natives, a Proxy's are code).
     fn own_read_obj(&self, t: Tok) -> bool {
-        if t == TOP || self.is_marker(t) || self.is_array_like(t) {
+        if t == TOP || self.is_array_like(t) {
             return false;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
@@ -1051,7 +1037,6 @@ impl Model {
         if !self.own_read_obj(t) {
             return self.idx_load_tok(idx, t, dst, shape, enumerable, false);
         }
-        self.mark_use(t, crate::model::MARK_READ);
         self.add_prim(dst, prim::UNDEF);
         if let Some(&a) = self.key_nodes.get(&idx) {
             let f = self.field_r(t, a);

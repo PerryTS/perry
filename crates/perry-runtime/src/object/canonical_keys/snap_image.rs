@@ -4,7 +4,7 @@
 //!
 //! Only the image capture reaches this code: no other binary calls it.
 
-use super::{try_with_table, CanonicalTable, Node, NodeShapes, NO_NODE};
+use super::{CanonicalTable, NO_NODE, Node, NodeShapes, try_with_table};
 use crate::snap_image::format::{self as f, CanonNode, CanonRec, Stop, Val};
 
 /// One node as the baseline saw it: the trie column and its backing owner.

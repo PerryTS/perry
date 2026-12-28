@@ -1,7 +1,7 @@
 //! Toolbars: the header bar of a window, in place of its title bar.
 
-use gtk4::prelude::*;
 use gtk4::HeaderBar;
+use gtk4::prelude::*;
 use perry_ffi::copy_string_from_raw as str_from_header;
 use perry_ui::callback::Callback;
 use perry_ui::slots::Slots;

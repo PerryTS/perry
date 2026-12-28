@@ -1,20 +1,21 @@
 //! Typed native HTTP handoff. Requests never pass through application JSON.
 use super::{
-    requests::{Command, Target},
     Completion, DriverCall, DriverClient,
+    requests::{Command, Target},
 };
-use crate::{asynchronous::origin, InvocationId, StoreData};
-use anyhow::{ensure, Context, Result};
+use crate::{InvocationId, StoreData, asynchronous::origin};
+use anyhow::{Context, Result, ensure};
 use futures_util::{
-    future::{select, Either},
     FutureExt,
+    future::{Either, select},
 };
 use perry_wasi::{
     http::{
+        Error,
         p2::{WasiHttp, WasiHttpCtxView},
-        server, Error,
+        server,
     },
-    p3::http::{bindings::http::types::ErrorCode, Request, Response},
+    p3::http::{Request, Response, bindings::http::types::ErrorCode},
 };
 use std::{
     cell::RefCell,
@@ -24,8 +25,8 @@ use std::{
     task::{Context as TaskContext, Poll},
 };
 use wasmtime::{
-    component::{Accessor, Resource, TypedFunc},
     AsContextMut,
+    component::{Accessor, Resource, TypedFunc},
 };
 
 const INTERFACE: &str = "wasi:http/handler@0.3.0";
@@ -66,7 +67,7 @@ impl Future for DriverHttpCall {
                             .borrow_mut()
                             .take()
                             .context("HTTP driver omitted transport completion"),
-                    )
+                    );
                 }
                 Poll::Ready(Err(error)) => self.error = Some(error),
             }

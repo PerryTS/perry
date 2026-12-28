@@ -7,8 +7,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use turnloop_tls::{
-    rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
     ServerConfig,
+    rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
 
 #[derive(Deserialize)]

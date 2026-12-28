@@ -78,7 +78,7 @@ mod tests {
     }
     #[test]
     fn native_origins_capture_actual_ast_coordinates_and_kinds() {
-        let source="// \u{1f680}\r\nexport function top(){ function nested(){return 1;} return ()=>nested(); }\nclass C { constructor(){} method(){} static run(){} get value(){return 1;} set value(v){} }\nconst obj={m(){},async a(){},*g(){yield 1;},get x(){return 2;},set x(v){}};";
+        let source = "// \u{1f680}\r\nexport function top(){ function nested(){return 1;} return ()=>nested(); }\nclass C { constructor(){} method(){} static run(){} get value(){return 1;} set value(v){} }\nconst obj={m(){},async a(){},*g(){yield 1;},get x(){return 2;},set x(v){}};";
         let module = lower(source, true);
         assert!(
             module.native_function_sources.len() == 13,
@@ -102,18 +102,24 @@ mod tests {
         let top = module.functions.iter().find(|f| f.name == "top").unwrap();
         assert_eq!(module.native_function_sources[&top.id].location.line, 2);
         assert_eq!(module.native_function_sources[&top.id].kind, 0);
-        assert!(module
-            .native_function_sources
-            .values()
-            .any(|s| s.kind & 1 != 0));
-        assert!(module
-            .native_function_sources
-            .values()
-            .any(|s| s.kind == 10));
-        assert!(module
-            .native_function_sources
-            .values()
-            .any(|s| s.kind == 12));
+        assert!(
+            module
+                .native_function_sources
+                .values()
+                .any(|s| s.kind & 1 != 0)
+        );
+        assert!(
+            module
+                .native_function_sources
+                .values()
+                .any(|s| s.kind == 10)
+        );
+        assert!(
+            module
+                .native_function_sources
+                .values()
+                .any(|s| s.kind == 12)
+        );
     }
     #[test]
     fn native_origins_absent_source_keeps_ast_kind_without_fabricated_location() {

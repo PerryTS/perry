@@ -94,7 +94,10 @@ fn typed_constructor_runs_iterator() {
 }
 #[test]
 fn typed_species_constructor_runs() {
-    check("a.constructor = { [Symbol.species]: class C { constructor(n: number) { o.leak(); return new Uint8Array(n); } } }; a.slice(0)", false);
+    check(
+        "a.constructor = { [Symbol.species]: class C { constructor(n: number) { o.leak(); return new Uint8Array(n); } } }; a.slice(0)",
+        false,
+    );
 }
 #[test]
 fn typed_replaced_method_stays_conservative() {
@@ -188,7 +191,9 @@ fn view_over_array_buffer_returns_it() {
         "Buffer.from(ab).slice(1)",
     ] {
         check(
-            &format!("const ab: any = new ArrayBuffer(8); ab.q = o; const v: any = {v}; v.buffer.q.leak();"),
+            &format!(
+                "const ab: any = new ArrayBuffer(8); ab.q = o; const v: any = {v}; v.buffer.q.leak();"
+            ),
             false,
         );
     }
@@ -204,7 +209,9 @@ fn view_without_buffer_argument_has_its_own() {
         "Buffer.alloc(4)",
     ] {
         check(
-            &format!("const ab: any = new ArrayBuffer(8); ab.q = o; const v: any = {v}; v.buffer.q.leak();"),
+            &format!(
+                "const ab: any = new ArrayBuffer(8); ab.q = o; const v: any = {v}; v.buffer.q.leak();"
+            ),
             true,
         );
     }

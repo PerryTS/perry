@@ -205,7 +205,7 @@ unsafe fn import_shared_secret_key<'scope>(
                     return Err(reject_with_dom_exception(
                         "OperationError",
                         "The operation failed",
-                    ))
+                    ));
                 }
             };
             (KeyAlgo::Hmac, hash)
@@ -219,7 +219,7 @@ unsafe fn import_shared_secret_key<'scope>(
             return Err(reject_with_dom_exception(
                 "OperationError",
                 "The operation failed",
-            ))
+            ));
         }
     };
     let usages = match validate_key_usages(

@@ -30,9 +30,9 @@
 //! non-negative; the check-mode witness at the site (`perry-codegen`
 //! `expr::index_key::witness_sign`) must catch it.
 
-use crate::bindings::{number_range, ModuleBindings};
-use crate::model::{Key, NodeId};
+use crate::bindings::{ModuleBindings, number_range};
 use crate::r#gen::Gen;
+use crate::model::{Key, NodeId};
 
 /// The key interval of one copy: a canonical index literal, or the key
 /// node's integer interval.
@@ -48,20 +48,10 @@ fn copy_key(g: &Gen<'_>, key: Key, idx: NodeId) -> Option<(i64, i64)> {
 }
 
 /// `PERRY_FACTS_KEY_SIGN=0` turns the key signs off.
-pub(crate) fn sign_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_KEY_SIGN").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::key_sign as sign_enabled;
 
 /// `PERRY_FACTS_WIDE_KEYS=0` turns the wide keys off.
-pub(crate) fn wide_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_WIDE_KEYS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::wide_keys as wide_enabled;
 
 /// `(module, offset)` -> the hull of the key over every copy of every site
 /// there that `admit` takes, or `None` once a copy has no interval.

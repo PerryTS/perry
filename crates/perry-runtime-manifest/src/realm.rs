@@ -683,10 +683,10 @@ mod schema_tests {
 
     #[test]
     fn unknown_fields_versions_and_graph_drift_fail_closed() {
-        assert!(serde_json::from_str::<RealmDeclaration>(
-            r#"{"name":"X","kind":"namespace","typo":1}"#
-        )
-        .is_err());
+        assert!(
+            serde_json::from_str::<RealmDeclaration>(r#"{"name":"X","kind":"namespace","typo":1}"#)
+                .is_err()
+        );
         assert!(
             manifest(r#"[{"name":"X","kind":"namespace"},{"name":"X","kind":"namespace"}]"#)
                 .validate()

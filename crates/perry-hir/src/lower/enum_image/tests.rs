@@ -142,7 +142,9 @@ fn enum_image_keeps_fractional_large_and_negative_zero_values() {
     );
     assert_eq!(
         keys(&plan),
-        ["A", "1.5", "B", "-0.25", "Z", "0", "L", "1e+21", "S", "1e-7"]
+        [
+            "A", "1.5", "B", "-0.25", "Z", "0", "L", "1e+21", "S", "1e-7"
+        ]
     );
     assert!(
         matches!(plan.stores[4].1, EnumValue::Number(n) if n.to_bits() == (-0.0_f64).to_bits())
