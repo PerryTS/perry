@@ -27,7 +27,7 @@ fn public_key() -> String {
         .encode(signing_key().verifying_key().to_bytes())
 }
 
-/// The package as stage-npm.sh writes it: archive compressed, sidecar raw.
+/// The package as stage_npm.sh writes it: archive compressed, sidecar raw.
 fn target_json(version: &str, triple: &str) -> TargetJson {
     TargetJson {
         schema_version: 1,
@@ -311,7 +311,7 @@ fn target_names_and_triples_resolve_without_a_list() {
 const EXT_TRIPLE: &str = "x86_64-unknown-linux-gnu";
 const EXT_ARCHIVE: &[u8] = b"!<arch>\nhttp wrapper";
 
-/// An ext package tarball as stage-npm.sh writes it.
+/// An ext package tarball as stage_npm.sh writes it.
 fn ext_tarball(dir: &Path, version: &str) -> PathBuf {
     let path = dir.join(asset_name(PackageKind::Ext, EXT_TRIPLE, ME.version));
     let manifest = TargetJson {

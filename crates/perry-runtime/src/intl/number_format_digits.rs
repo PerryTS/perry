@@ -1,6 +1,6 @@
 //! Unicode numbering-system digit tables, split out of `number_format.rs`
 //! to keep that file under the repo's 2,000-line file-size gate
-//! (`scripts/check_file_size.sh`). Pure generated data + one lookup fn.
+//! (`scripts/check/check_file_size.sh`). Pure generated data + one lookup fn.
 
 /// The ten digit glyphs for a Unicode numbering system, or `None` for `latn`
 /// (and any unrecognized system, which falls back to Latin digits). Generated

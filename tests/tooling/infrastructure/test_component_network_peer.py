@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests/integration/wasi/component_acceptance'))
 
 from component_network_peer import EXPECTED, EXPECTED_TCP, exercise
 

@@ -81,7 +81,7 @@ perry compile src/main.ts -o app --function-order app.fnorder
 
 It works on Linux, Android, macOS and iOS. On Windows and for WebAssembly it changes
 nothing. To include the functions of Perry's runtime, record with Linux `perf`:
-`scripts/record_function_order.py` in Perry's repository does it.
+`scripts/build/record_function_order.py` in Perry's repository does it.
 
 ## Whole-program analysis
 

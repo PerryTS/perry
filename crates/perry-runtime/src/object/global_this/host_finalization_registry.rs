@@ -25,7 +25,7 @@ use crate::{
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
 
-/// Reserved class ids (scripts/class_id_collisions.py).
+/// Reserved class ids (scripts/check/class_id_collisions.py).
 pub(crate) const FINALIZATION_REGISTRY_CLASS_ID: u32 = 0xFFFF_00E2;
 const TOKEN_TABLE_CLASS_ID: u32 = 0xFFFF_00E3;
 

@@ -75,8 +75,8 @@ Run the cheap checks first:
 
 ```bash
 cargo fmt --all -- --check
-python3 scripts/lock_no_downgrade.py --vs origin/main
-python3 scripts/native_export_collisions.py --no-raise-vs origin/main
+python3 scripts/check/lock_no_downgrade.py --vs origin/main
+python3 scripts/check/native_export_collisions.py --no-raise-vs origin/main
 ./scripts/run_lint_gates.sh
 ```
 

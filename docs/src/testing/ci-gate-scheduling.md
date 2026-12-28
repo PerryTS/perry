@@ -78,7 +78,7 @@ cancelling each other and started queueing forever instead.
 >
 > Groups are now keyed on `github.run_id` for every non-pull-request event, which is
 > the only context value unconditionally distinct across scheduled runs.
-> `scripts/gc_gate_wiring_check.py` (in the required `lint` context) now rejects a
+> `scripts/ci/gc_gate_wiring_check.py` (in the required `lint` context) now rejects a
 > `schedule:` workflow whose concurrency group lacks `github.run_id`, so this cannot
 > relapse a fourth time silently.
 >
@@ -185,9 +185,9 @@ a healthy one nobody checked. Rescheduling the gates does not fix that — a cro
 silently stops firing fails the same way.
 
 `gate-freshness.yml` runs every two hours on `ubuntu-latest` and calls
-`scripts/check_gate_freshness.py`, which asks the Actions API for each gate's most
+`scripts/ci/check_gate_freshness.py`, which asks the Actions API for each gate's most
 recent **completed** non-PR result on the default branch and fails when it is older
-than that gate's budget in `scripts/gate_freshness.json`. Age starts when the result
+than that gate's budget in `scripts/ci/gate_freshness.json`. Age starts when the result
 completed, not when the run joined the queue. A completed failure counts as execution
 evidence here and remains red in its own workflow; treating it as starvation too
 conflates two diagnoses. On failure the checker opens — or updates, never duplicates
@@ -200,8 +200,8 @@ unrelated job is still fresh security-audit evidence; a caller that skips even o
 the five is not.
 
 ```bash
-python3 scripts/check_gate_freshness.py --self-test   # proves it can still fail
-python3 scripts/check_gate_freshness.py --dry-run     # real API, no issue writes
+python3 scripts/ci/check_gate_freshness.py --self-test   # proves it can still fail
+python3 scripts/ci/check_gate_freshness.py --dry-run     # real API, no issue writes
 ```
 
 Budgets are the schedule interval plus headroom for a 90-minute job and a queue that
@@ -220,7 +220,7 @@ means the detector works, not that nothing was tried.
 Fresh execution is only half of the contract. A scheduled gate can run, fail
 correctly, and stay red in the Actions list without anyone owning the failure.
 `gate-failure-watch.yml` observes the completed post-merge workflows in
-`scripts/gate_failure_watch.json` and maintains one issue per failing workflow.
+`scripts/ci/gate_failure_watch.json` and maintains one issue per failing workflow.
 The issue records the run URL, head SHA, failed job/step rows, the rows added or
 removed since the previous failure, and the last green main SHA. Repeated failures
 update the same issue; the next green run comments and closes it.
@@ -259,7 +259,7 @@ already-merged PRs**, holding runner slots ahead of ten `main` gates that had no
 completed in 32+ hours. No amount of scheduling cadence recovers from that; the
 garbage has to be removed.
 
-`ci-queue-reaper.yml` runs `scripts/reap_stale_ci_runs.py` every 30 minutes. It
+`ci-queue-reaper.yml` runs `scripts/ci/reap_stale_ci_runs.py` every 30 minutes. It
 cancels a run only when all of these hold: `event == "pull_request"`, `status ==
 "queued"`, and the head branch has **no open pull request**. A `push`, `schedule`,
 tag or `workflow_dispatch` run is therefore structurally out of reach, and an
@@ -269,7 +269,7 @@ PRs safe — a fork's head branch never appears in this repo's refs.
 
 **It cannot bootstrap.** The reaper queues like everything else, so it will not dig
 the repo out of an already-saturated queue. The first drain is a manual
-`python3 scripts/reap_stale_ci_runs.py --apply` (dry run is the default); the
+`python3 scripts/ci/reap_stale_ci_runs.py --apply` (dry run is the default); the
 schedule keeps it clear afterwards.
 
 ## Why "the gate was dark" is not the same as "the gate would have caught it"

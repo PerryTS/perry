@@ -33,7 +33,7 @@ def assignments(text: str) -> dict[str, str]:
 
 
 def run_probe(root: Path, matrix: str, metadata: str | None = None) -> subprocess.CompletedProcess[str]:
-    (root / "scripts/gc_repsel_matrix.sh").write_text(matrix)
+    (root / "scripts/gc/gc_repsel_matrix.sh").write_text(matrix)
     if metadata is not None:
         (root / SOURCE).write_text(metadata)
     env = {key: value for key, value in os.environ.items() if not key.startswith("PERRY_")}
@@ -45,7 +45,7 @@ def run_probe(root: Path, matrix: str, metadata: str | None = None) -> subproces
     receipts = root / "receipts.jsonl"
     receipts.unlink(missing_ok=True)
     return subprocess.run(
-        ["bash", str(root / "scripts/gc_repsel_matrix.sh"), "--no-build", "--arms", ARMS, "--filter", "/gc/",
+        ["bash", str(root / "scripts/gc/gc_repsel_matrix.sh"), "--no-build", "--arms", ARMS, "--filter", "/gc/",
          "--jobs", "1", "--defer-liveness", "--json", str(root / "report.json")],
         env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
     )
@@ -89,7 +89,7 @@ def check_receipts(root: Path, result: subprocess.CompletedProcess[str]) -> None
 def self_test() -> None:
     for fixture, seed in [("language/object/gc/protected-poll-reclaim", "1"), ("language/object/gc/ic-leaf-json", "12435")]:
         result = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/gc_matrix_fixture_env.py"),
+            [sys.executable, "-B", str(ROOT / "scripts/gc/gc_matrix_fixture_env.py"),
              str(real_fixture(fixture))],
             capture_output=True, text=True, check=True,
         )
@@ -100,22 +100,22 @@ def self_test() -> None:
         assert settings["PERRY_GC_PROTECT_FROMSPACE"] == "1"
         if fixture == "language/object/gc/ic-leaf-json":
             assert settings["PERRY_GC_VERIFY_EVACUATION"] == "1"
-    matrix = (ROOT / "scripts/gc_repsel_matrix.sh").read_text()
+    matrix = (ROOT / "scripts/gc/gc_repsel_matrix.sh").read_text()
     original_fixture = real_fixture(TEST).read_text()
     with tempfile.TemporaryDirectory(prefix="gc-matrix-routing-test-") as work:
         root = Path(work)
-        for directory in ("scripts", "probes", "target/release"):
+        for directory in ("scripts/gc", "scripts/test", "probes", "target/release"):
             (root / directory).mkdir(parents=True)
         (root / SOURCE).parent.mkdir(parents=True)
         # Each witness folder kind must list a case; the matrix filter drops this one.
         other = root / "tests/parity/language/string/representation/unused.ts"
         other.parent.mkdir(parents=True)
         other.write_text("")
-        shutil.copy(ROOT / "scripts/gc_matrix_fixture_env.py", root / "scripts")
-        shutil.copy(ROOT / "scripts/parity_fixture_limits.py", root / "scripts")
-        shutil.copy(ROOT / "scripts/gc_corpus_sources.py", root / "scripts")
+        shutil.copy(ROOT / "scripts/gc/gc_matrix_fixture_env.py", root / "scripts/gc")
+        shutil.copy(ROOT / "scripts/test/parity_fixture_limits.py", root / "scripts/test")
+        shutil.copy(ROOT / "scripts/gc/gc_corpus_sources.py", root / "scripts/gc")
         shutil.copy(ROOT / "scripts/parity.py", root / "scripts")
-        shutil.copy(ROOT / "scripts/parity_normalize.py", root / "scripts")
+        shutil.copy(ROOT / "scripts/test/parity_normalize.py", root / "scripts/test")
         shutil.copy(ROOT / ".node-version", root)
         (root / SOURCE).write_text(original_fixture)
         (root / "probes/node").write_text(
@@ -195,7 +195,7 @@ def self_test() -> None:
             oracle = next(r for r in receipts if r["stage"] == "oracle")
             assert ("--expose-gc" in oracle["argv"]) == (name in ("node-suite/fetch/gc/fetch-streaming-chunks", "node-suite/worker_threads/gc/worker-transfer-ownership"))
             expected = assignments(subprocess.check_output(
-                [sys.executable, "-B", str(ROOT / "scripts/gc_matrix_fixture_env.py"), str(fixture)], text=True))
+                [sys.executable, "-B", str(ROOT / "scripts/gc/gc_matrix_fixture_env.py"), str(fixture)], text=True))
             for cell in report["cells"]:
                 for field in ("compile_env", "run_env"):
                     delivered = assignments(cell[field])

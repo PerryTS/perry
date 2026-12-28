@@ -72,7 +72,7 @@ pub(crate) fn package_name(kind: PackageKind, triple: &str) -> String {
 }
 
 /// The one list of packaged triples, shared with the publish scripts
-/// (`scripts/publish/constants.mts` reads the same file, and stage-npm.sh
+/// (`scripts/release/publish/constants.mts` reads the same file, and stage_npm.sh
 /// stages exactly these packages).
 const PACKAGED_TRIPLES_JSON: &str = include_str!("../../../../../npm/packaged-triples.json");
 
@@ -373,7 +373,7 @@ pub(crate) fn source_build_commands(archive: &str, triple: Option<&str>) -> Stri
         None => (String::new(), "target/release".to_string()),
     };
     let build = if let Some(wasi) = triple.filter(|t| t.starts_with("wasm32-")) {
-        format!("scripts/wasi_build_runtime.sh {wasi}   (in a perry checkout)")
+        format!("python3 scripts/wasi/wasi_build_runtime.py {wasi}   (in a perry checkout)")
     } else {
         // An extension shares one Cargo graph with the runtime and stdlib it
         // links with; that build writes the runtime archive, whose sidecar

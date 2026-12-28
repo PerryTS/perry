@@ -8,7 +8,7 @@ fn builtin_identity_and_lanes_never_branch_on_names() {
         .parent()
         .unwrap();
     let output = std::process::Command::new("python3")
-        .arg(root.join("scripts/check_builtin_declarations.py"))
+        .arg(root.join("scripts/check/check_builtin_declarations.py"))
         .arg("--self-test")
         .output()
         .expect("run the whole-module declaration invariant and its negative controls");

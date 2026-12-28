@@ -26,7 +26,7 @@ default = ["full"]
 #
 # No tokio anywhere: the `async-runtime` feature (tokio's current-thread
 # runtime, `common::tokio_bridge`) was deleted by the final tokio lane, and
-# `full` lost it with it. `scripts/tokio_inventory.py` gates that tokio never
+# `full` lost it with it. `scripts/check/tokio_inventory.py` gates that tokio never
 # comes back into this crate or `Cargo.lock`.
 # `full` also carries the `external-*` adapters for the routed wrappers
 # (perry-ext-net / -http / -ws / -zlib). Each is installed only for a program

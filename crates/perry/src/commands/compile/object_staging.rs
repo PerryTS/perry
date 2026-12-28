@@ -15,7 +15,7 @@
 //! `--no-link` returns before any link-exit cleanup, so a staging directory it created
 //! would never be removed: the name carries the pid and a wall-clock nanosecond
 //! component, so no two invocations reuse one, and the leak grows with every compile.
-//! The compiler-output census (`scripts/compiler_output_harness/`) compiles the corpus
+//! The compiler-output census (`scripts/test/compiler_output_harness/`) compiles the corpus
 //! with `--no-link` constantly, so such a leak costs gigabytes a day.
 //!
 //! Two structural rules, rather than a `remove_dir` at every exit:

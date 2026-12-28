@@ -135,7 +135,7 @@ fn global_entry(name: &str) -> &'static str {
 /// Test-only negative control (`PERRY_FACTS_SABOTAGE=realm_core:<name>`): the
 /// compiler reads the phase-B name `<name>` through the core entry, which is
 /// the error check mode's poison word exists to report
-/// (`scripts/test-verify-facts-s0.py`, arm `realm-phase`).
+/// (`tests/integration/facts/verify_facts.py`, arm `realm-phase`).
 fn sabotaged_core(name: &str) -> bool {
     static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {

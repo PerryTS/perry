@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest import mock
 
-path = Path(__file__).resolve().parents[3] / 'scripts/runtime_test_batches.py'
+path = Path(__file__).resolve().parents[3] / 'scripts/ci/runtime_test_batches.py'
 spec = importlib.util.spec_from_file_location('runtime_test_batches', path)
 batches = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(batches)

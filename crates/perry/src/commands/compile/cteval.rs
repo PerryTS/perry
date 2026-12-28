@@ -57,7 +57,7 @@ fn runner_archive(archive: &Path) -> Result<PathBuf> {
 
 /// The runner archive this installation lacks, if it lacks one: the runner
 /// links `<runtime>_cteval` and `<stdlib>_cteval` beside the archives the
-/// program links (`scripts/build_cteval_runtime.sh`, shipped by the Linux
+/// program links (`scripts/build/cteval_runtime.sh`, shipped by the Linux
 /// x86_64 release packages).
 fn missing_runner_archive() -> Option<String> {
     let runtime = match super::find_runtime_library(None) {
@@ -189,7 +189,7 @@ pub(super) fn start(
         if let Some(missing) = missing_runner_archive() {
             eprintln!(
                 "perry: CTEVAL off: the runner archive {missing} is not installed \
-                 (build it with scripts/build_cteval_runtime.sh; PERRY_CTEVAL=0 turns CTEVAL off)"
+                 (build it with scripts/build/cteval_runtime.sh; PERRY_CTEVAL=0 turns CTEVAL off)"
             );
             return Ok(None);
         }
@@ -221,7 +221,7 @@ impl Session {
 
     /// The archives the runner links in place of the program's `runtime` and
     /// `stdlib`: the same archives built as the runner's runtime
-    /// (`<name>_cteval.a` beside each, `scripts/build_cteval_runtime.sh`),
+    /// (`<name>_cteval.a` beside each, `scripts/build/cteval_runtime.sh`),
     /// whose call funnels check every callee a candidate init's runtime code
     /// calls. The program's own link keeps the ordinary archives, which have
     /// no check. A missing runner archive is an error: the runner never runs
@@ -244,7 +244,7 @@ impl Session {
             anyhow::ensure!(
                 path.is_file(),
                 "CTEVAL: the runner's runtime archive {} is missing. Build it with \
-                 scripts/build_cteval_runtime.sh from the perry workspace (with \
+                 scripts/build/cteval_runtime.sh from the perry workspace (with \
                  PERRY_RUNTIME_INSTRUMENTS=1 for an instrumented compile), or set PERRY_CTEVAL=0.",
                 path.display()
             );

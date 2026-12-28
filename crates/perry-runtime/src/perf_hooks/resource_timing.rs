@@ -1,7 +1,7 @@
 //! `performance.markResourceTiming()` and the resource-timing buffer controls.
 //!
 //! Split out of `perf_hooks.rs` to keep that file under the 2k-LOC gate
-//! (`scripts/check_file_size.sh`). Everything here reaches the timeline, the
+//! (`scripts/check/check_file_size.sh`). Everything here reaches the timeline, the
 //! entry shapes and the throw helpers through `use super::*`.
 
 use super::*;

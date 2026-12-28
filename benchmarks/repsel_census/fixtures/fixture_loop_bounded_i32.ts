@@ -88,7 +88,7 @@ function accumulate(): string {
 // totalIter + iter` around a `while (fp && iter < MAX_ITER)`), and promoting
 // it cost **+14.87% instructions retired** — measured on a quiet Raspberry Pi
 // 5 at a 0.02% noise floor (#7128). The refusal is gated by REFUSAL_FLOORS in
-// scripts/compiler_output_harness/repsel_census.py; deleting
+// scripts/test/compiler_output_harness/repsel_census.py; deleting
 // collectors/repsel_benefit.rs takes that check red.
 function mixedWithFloat(seed: number): number {
   let weight = 0.0;

@@ -32,7 +32,7 @@ perry-abi.workspace = true
 # because the symbol perry-ffi's `alloc_string` calls lives in
 # perry-runtime. The optional + path-only workspace dep means
 # `cargo publish` will still error against the missing crates.io
-# entry — see `scripts/publish_perry_ffi.sh` for the maintainer
+# entry — see `scripts/release/publish_perry_ffi.sh` for the maintainer
 # workflow (publish perry-native-registration and perry-runtime before perry-ffi).
 perry-runtime = { workspace = true, optional = true }
 

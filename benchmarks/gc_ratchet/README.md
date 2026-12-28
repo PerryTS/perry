@@ -74,7 +74,7 @@ untimed pass. Timing and retention use the ordinary runtime; trace executables
 select the instrumented archives with `PERRY_GC_INSTRUMENTS=1` while compiling,
 and are compiled with `PERRY_GC_DIAG=1` too, without which the binary prints no
 `[gc-…]` lines and every GC counter reads zero.
-Build both variants before measuring (`scripts/build_instr_runtime.sh` supplies
+Build both variants before measuring (`scripts/build/instr_runtime.sh` supplies
 the instrumented archives). Both archive variants are fingerprinted, and traced
 output must match the ordinary executable. An empty post-collection live heap
 may report zero used bytes; reserved capacity and RSS must remain positive.
@@ -376,7 +376,7 @@ Deliberate properties, each of them a refusal:
   actually non-zero. You cannot exclude a metric you have not shown is
   ungateable.
 - **An override that matches no probe fails**, the same rule
-  `scripts/gc_root_dominance_allowlist.json` carries. Fixing the
+  `scripts/gc/gc_root_dominance_allowlist.json` carries. Fixing the
   non-determinism means deleting the entry, not leaving it to outlive its
   reason.
 - **Overriding every probe for a metric fails.** Assembled one cell at a time,

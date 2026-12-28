@@ -98,7 +98,7 @@ CI, tooling, and reproducible investigations.
 - **`dist`** is retained as a compatibility profile with the same optimized
   settings. New build commands should use `prod`.
 
-After a `--timings` build, `scripts/cargo_timing_summary.py` prints the slowest
+After a `--timings` build, `scripts/build/cargo_timing_summary.py` prints the slowest
 units so build-time regressions are visible.
 
 ### The local edit-build-test round
@@ -150,7 +150,7 @@ scripts/dev_build.sh clean                     # delete what the current build d
   `target` or `target-instr`.
 - A build that changes the runtime or stdlib archive deletes the `_instr`
   archives, which no longer match it; run `instr` again when you need them.
-- `scripts/rustc_cutoff.py`, which the script sets as `RUSTC_WRAPPER`, skips a
+- `scripts/build/rustc_cutoff.py`, which the script sets as `RUSTC_WRAPPER`, skips a
   workspace crate when everything `rustc` read last time has the same content,
   and compiles the others with the parallel frontend (`-Zthreads=8`).
 - `clone` starts `target/perry-dev` from an APFS clone of a built worktree,
@@ -166,7 +166,7 @@ scripts/dev_build.sh clean                     # delete what the current build d
 `make build-dev` installs verified [Blaze](https://github.com/indexable-inc/blaze)
 and mbx 1.28.0 binaries, selects their matching `nightly-2026-10-25` compiler,
 and activates the Cargo shim automatically. Linux GNU x64/ARM64 and Apple
-Silicon macOS use the prebuilt toolchain pinned in `scripts/build-tools.ref`.
+Silicon macOS use the prebuilt toolchain pinned in `scripts/build/blaze.ref`.
 Setup fails if the download or compiler identity cannot be verified.
 
 The default upstream archive currently targets an older compiler. These
@@ -200,10 +200,10 @@ outside the repository. Install `sccache` in your user environment, then run
 Cargo through the wrapper:
 
 ```bash
-./scripts/cargo_cached.sh check -p perry
+./scripts/build/cargo_cached.sh check -p perry
 
 # Slim, optimized developer CLI
-./scripts/cargo_cached.sh build --profile perry-dev -p perry \
+./scripts/build/cargo_cached.sh build --profile perry-dev -p perry \
   --no-default-features --features dev-cli
 ```
 
@@ -260,8 +260,8 @@ the full feature list (`full-cli`, `publish-cli`, `backend-wasm`, …).
 `--target wasi` needs a toolchain of its own, which a script downloads and exports:
 
 ```bash
-toolchain_env="$(./scripts/wasi_toolchain.sh .cache/wasi)" && eval "$toolchain_env"   # Linux, macOS
-. ./scripts/wasi_toolchain.ps1                                                       # Windows PowerShell
+toolchain_env="$(./scripts/wasi/wasi_toolchain.sh .cache/wasi)" && eval "$toolchain_env"   # Linux, macOS
+. ./scripts/wasi/wasi_toolchain.ps1                                                       # Windows PowerShell
 ```
 
 Then build the compiler and the runtime for WebAssembly, and run a suite:
@@ -269,8 +269,8 @@ Then build the compiler and the runtime for WebAssembly, and run a suite:
 ```bash
 rustup target add wasm32-wasip2
 cargo build --locked -p perry --no-default-features --features compile-cli,target-wasi
-python3 scripts/wasi_build_runtime.py
-python3 scripts/wasi_run.py target/debug/perry --suite smoke --output .cache/wasi-run
+python3 scripts/wasi/wasi_build_runtime.py
+python3 scripts/wasi/wasi_run.py target/debug/perry --suite smoke --output .cache/wasi-run
 ```
 
 The suites are `smoke`, `core`, `acceptance` and `gap`; `gap` compares with Node and
@@ -288,7 +288,7 @@ LLVM. Windows builds always need an external `wasm-ld`.
 cargo test -p perry --bins
 
 # Inspect the nightly CI test scope (all Linux-compatible test crates)
-python3 scripts/ci_test_scope.py --full </dev/null
+python3 scripts/ci/ci_test_scope.py --full </dev/null
 
 # Specific crate
 cargo test -p perry-hir
@@ -348,7 +348,7 @@ to retain file/line backtraces while reducing build storage and linking work.
 Variable inspection in a debugger requires an explicit local override, such as
 `CARGO_PROFILE_DEV_DEBUG=2 make build-dev`. Production stripping is unchanged.
 
-The policy is checked by `python3 scripts/check_dev_debug.py` in PR lint.
+The policy is checked by `python3 scripts/check/check_dev_debug.py` in PR lint.
 
 ## Cached Linux linking
 

@@ -28,7 +28,7 @@
 //! 2. Moving the suites' bodies into in-crate `#[cfg(test)]` modules. Correct in
 //!    principle (#5960: it would also put them in the per-PR `cargo-test` gate),
 //!    but `native_proof_regressions.rs` alone is 14k lines and the repo caps
-//!    files at 2000 (`scripts/check_file_size.sh`). Not a mechanical move.
+//!    files at 2000 (`scripts/check/check_file_size.sh`). Not a mechanical move.
 //! 3. This: a `testing` cargo feature, enabled **only** by `perry-codegen`'s own
 //!    `[dev-dependencies]` entry on itself.
 //!

@@ -9,7 +9,7 @@ import sys
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    "realm_diff_gate", Path(__file__).parents[4] / 'scripts/realm_diff_gate.py')
+    "realm_diff_gate", Path(__file__).parents[4] / 'scripts/test/realm_diff_gate.py')
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 

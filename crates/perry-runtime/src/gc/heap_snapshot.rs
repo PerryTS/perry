@@ -329,7 +329,7 @@ pub(crate) fn gc_build_v8_heap_snapshot_json_with_format(format: HeapSnapshotFor
     // forces a full GC).
     //
     // The collection runs on precise roots like every other one: a top-level local that
-    // is unrooted here is the bug `scripts/gc_root_dominance_check.py` gates.
+    // is unrooted here is the bug `scripts/gc/gc_root_dominance_check.py` gates.
     js_gc_collect();
 
     // Free-list slots are dead-but-unreclaimed space inside live
