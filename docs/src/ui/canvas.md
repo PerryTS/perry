@@ -1,17 +1,7 @@
-# Canvas
+# Drawing and animation
 
-The `Canvas` widget provides a 2D drawing surface for custom graphics.
-
-> **Availability**: every backend but watchOS draws the whole API; see
-> [Platform Notes](#platform-notes). The snippets are compile-link verified by
-> the doc-tests harness against
-> [`docs/examples/ui/canvas/snippets.ts`](https://github.com/PerryTS/perry/blob/main/docs/examples/ui/canvas/snippets.ts);
-> that proves API routing, not visible native pixels. See that file for the
-> full standalone program.
-
-The drawing API is **method-based** on the canvas handle (matching the FFI
-shape — `perry_ui_canvas_set_fill_color(handle, r, g, b, a)` etc.). Colors
-are RGBA floats in `[0.0, 1.0]`.
+`Canvas` is an area that your program paints itself, for charts, games or effects. This page also shows how to
+move and fade widgets, and how to run code for each frame. watchOS shows no canvas.
 
 ## Creating a Canvas
 
@@ -65,38 +55,51 @@ unchanged afterwards.
 {{#include ../../examples/ui/canvas/snippets.ts:text}}
 ```
 
-## Platform Notes
+## How drawing behaves
 
-| Platform | Implementation | Status |
-|----------|---------------|--------|
-| Web | HTML5 Canvas | Wired |
-| Web (`--target web`) | HTML5 Canvas; round path caps and joins as on every native backend; `loadImage` suspends until the image decodes | Wired |
-| WASM | HTML5 Canvas via JS bridge | Wired |
-| macOS | Core Graphics (CGContext) | Wired |
-| iOS, tvOS, visionOS | Core Graphics (CGContext) | Wired |
-| Linux | Cairo | Wired |
-| Windows | GDI command buffer | Wired |
-| Android | Canvas/Bitmap | Wired |
-| watchOS | — | Ignored (no-op) |
+The functions follow the canvas of HTML: colours start black, the line is 1 wide, `arc` takes radians and runs
+clockwise. Colours are four numbers from `0` to `1`. Some details differ:
 
-The stateful API (`setFillColor`, `setStrokeColor`, `setLineWidth`,
-`fillRect`, `strokeRect`, `beginPath`, `moveTo`, `lineTo`, `arc`, `closePath`,
-`fill` and `stroke`) follows HTML canvas: fill and stroke start black with a
-line width of 1, `arc` takes radians and runs clockwise, and `fill` uses the
-nonzero rule. `drawImage` without a size draws one unit for each pixel of the
-image. watchOS ignores the whole API. Windows draws opaque, because GDI
-has no alpha; Windows flattens arcs to short line segments.
-`setFont` and `fillText` draw text natively on
-macOS, iOS, tvOS, visionOS, Android, Linux and Windows, in the current fill
-color with `y` on the alphabetic baseline; watchOS ignores them. Windows draws
-text opaque, because GDI text has no alpha, and Linux uses only the first
-family of the font list. `setFont` reads the CSS `font` shorthand with `px` or
-`pt` sizes; any other spec leaves the font unchanged. `Canvas()` creation,
-clear/begin/move/line primitives, the lower-level colored stroke and gradient
-entries, and image drawing have native implementations.
+- **Windows** draws without transparency.
+- `setFont` reads texts such as `"bold 14px Arial"`, with `px` or `pt`; it ignores anything else. Linux uses only the
+  first font of a list.
+- The `y` of a text is its baseline.
+- `drawImage` without a size uses one unit for each pixel of the image.
 
-## Next Steps
+## Animate a widget {#animation}
 
-- [Widgets](widgets.md) — All available widgets
-- [Animation](animation.md) — Animating widget properties
-- [Styling](styling.md) — Widget styling
+```typescript
+{{#include ../../examples/ui/animation/snippets.ts:opacity}}
+```
+
+```typescript
+{{#include ../../examples/ui/animation/snippets.ts:position}}
+```
+
+If the first argument reads a state, setting the state runs the animation again:
+
+```typescript
+{{#include ../../examples/ui/animation/fade_in.ts}}
+```
+
+## Run code for each frame {#on-frame}
+
+`onFrame` calls your function once, at the next frame. Call it again inside the function to go on:
+
+```typescript,no-test
+import { onFrame, cancelFrame } from "perry/ui";
+
+function loop(timestampMs: number, deltaMs: number) {
+  // move and draw
+  id = onFrame(loop);
+}
+
+let id = onFrame(loop);
+// later: cancelFrame(id);
+```
+
+`timestampMs` counts from the start of the app. `deltaMs` is the time since the last call of the same function, and `0`
+at first.
+
+Only macOS and the web follow the refresh of the screen; elsewhere the frames come from a timer. A browser stops
+the frames of a hidden tab. macOS does not stop them when the window is hidden.

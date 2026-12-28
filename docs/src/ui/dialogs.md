@@ -1,10 +1,39 @@
-# Dialogs
+# Windows and dialogs
 
-Perry provides native dialog functions for file selection, alerts, and sheets.
-Every snippet below is excerpted from
-[`docs/examples/ui/dialogs/snippets.ts`](../../examples/ui/dialogs/snippets.ts) —
-CI compiles and links the file on every PR, so the API drawn here is the API
-the runtime exposes.
+How to open a second window, ask for a file, and show a message.
+
+## Windows {#windows}
+
+```typescript
+{{#include ../../examples/ui/multi_window/snippets.ts:create}}
+```
+
+```typescript
+{{#include ../../examples/ui/multi_window/snippets.ts:methods}}
+```
+
+On iOS and Android such a window appears as a panel over the app, and on the web as a box inside the page.
+
+### Window options {#window-options}
+
+The main window takes these in `App({ ... })`. They have an effect on macOS, Windows and Linux:
+
+```typescript
+{{#include ../../examples/ui/multi_window/snippets.ts:app-config}}
+```
+
+| Option | Values | Meaning |
+|---|---|---|
+| `frameless` | `true` | No title bar and no border. |
+| `level` | `"normal"`, `"floating"`, `"statusBar"`, `"modal"` | Stay above other windows. Linux decides for itself. |
+| `transparent` | `true` | The desktop shows through. |
+| `vibrancy` | `"sidebar"`, `"menu"`, `"popover"`, `"sheet"`, `"hudWindow"`, `"titlebar"`, `"tooltip"` and more of the macOS materials | A translucent background. Windows needs Windows 11 22H2; Linux only makes it a little transparent. |
+| `activationPolicy` | `"regular"`, `"accessory"`, `"background"` | `"accessory"`: no icon in the Dock or taskbar. `"background"`: also not in the app switcher. |
+
+With `"accessory"` and `"background"` the main window is not shown at the start; open one yourself, for example from
+the [tray icon](menus.md#tray). `appSetActivationPolicy(policy)` changes it later but does not show that window.
+
+## Files {#files}
 
 All file dialogs are **callback-based**. The callback receives an empty string
 when the user cancels, and on the systems that have no such dialog. With
@@ -14,7 +43,7 @@ On Android the callback of `openFileDialog` receives the text of the file
 instead of a path, so an empty file looks like a cancelled dialog. Android has
 no folder picker: `openFolderDialog` does the same as `openFileDialog` there.
 
-## File Open Dialog
+### Open a file
 
 ```typescript
 {{#include ../../examples/ui/dialogs/snippets.ts:open-file}}
@@ -52,13 +81,13 @@ openFileDialogData("image/*", (name: string, dataUrl: string) => {
 });
 ```
 
-## Folder Selection Dialog
+### Choose a folder
 
 ```typescript
 {{#include ../../examples/ui/dialogs/snippets.ts:open-folder}}
 ```
 
-## Save File Dialog
+### Save a file
 
 ```typescript
 {{#include ../../examples/ui/dialogs/snippets.ts:save-file}}
@@ -125,9 +154,3 @@ state-bound `TextField`:
 ```typescript
 {{#include ../../examples/ui/dialogs/text_editor.ts}}
 ```
-
-## Next Steps
-
-- [Menus](menus.md) — Menu bar and context menus
-- [Multi-Window](multi-window.md) — Multiple windows
-- [Events](events.md) — User interaction events
