@@ -220,7 +220,7 @@ pub(crate) fn collect(
             let mut len = crate::model::Iv::EMPTY;
             for t in m.tmpl_toks(b.tmpl) {
                 if let Some(&n) = m.arr_len.get(&t) {
-                    len = len.join(m.nodes[n as usize].range);
+                    len = len.join(m.nodes[n as usize].range());
                 }
             }
             let len = if len.is_top() {

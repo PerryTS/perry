@@ -489,7 +489,7 @@ mod tests {
     };
     use std::cell::Cell;
 
-    std::thread_local! {
+    thread_local! {
         static DROPPED: Cell<u32> = const { Cell::new(0) };
     }
 

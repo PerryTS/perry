@@ -299,6 +299,17 @@ fn global_crypto_and_its_member_are_found_across_modules() {
     }
 }
 
+/// `memory.buffer` is an ArrayBuffer the program never names.
+#[test]
+fn a_webassembly_memory_selects_typed_arrays() {
+    for source in [
+        "console.log(new WebAssembly.Memory({ initial: 1 }).buffer.byteLength);",
+        "WebAssembly.instantiate(bytes).then((r) => console.log(r.instance.exports));",
+    ] {
+        assert!(detect_for_source(source).uses_typedarray, "{source}");
+    }
+}
+
 /// A `createRequire` specifier selects the byte group as its import does: the
 /// module's results are Buffers the program never names.
 #[test]
@@ -499,6 +510,29 @@ fn dynamic_string_method_names_are_detected() {
 }
 
 #[test]
+fn reads_of_the_object_constructor_are_detected() {
+    for source in [
+        "const O = Object; O.keys({});",
+        "const { keys } = Object; keys({});",
+        "[{}].map(Object.keys);",
+        "class A extends Object {} (A as any).keys({});",
+        "(({}) as any).constructor.keys({});",
+        "const { constructor: C } = {} as any; C.keys({});",
+        "(Object as any).keys = () => []; Object.keys({});",
+        "Object.keys({}).concat((Object as any)(1));",
+    ] {
+        assert!(detect_for_source(source).uses_object_statics, "{source}");
+    }
+    for source in [
+        "console.log(Object.keys({ a: 1 }).length);",
+        "console.log(Object.keys({ 'q\\\"}': 1 }).join(','), Object.values([1]));",
+        "class P { x = 1; constructor() { this.x = 2; } } new P();",
+    ] {
+        assert!(!detect_for_source(source).uses_object_statics, "{source}");
+    }
+}
+
+#[test]
 fn collection_producers_are_detected() {
     for source in [
         "new Map();",
@@ -509,6 +543,9 @@ fn collection_producers_are_detected() {
         "class C extends Set {} new C();",
         "Map.groupBy([1], (x) => x);",
         "Reflect.construct(Map, []);",
+        "new WeakRef({});",
+        "const W = WeakRef; new W({});",
+        "new FinalizationRegistry(() => {});",
     ] {
         assert!(detect_for_source(source).uses_collections, "{source}");
     }

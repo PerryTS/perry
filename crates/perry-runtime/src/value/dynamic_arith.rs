@@ -95,6 +95,16 @@ unsafe fn to_numeric(value: f64) -> f64 {
     if jsval.is_bigint() {
         return value;
     }
+    match crate::object_value_doors::object_door!(TO_NUMERIC, object_to_numeric) {
+        Some(convert) => convert(value),
+        None => crate::builtins::js_number_coerce(value),
+    }
+}
+
+/// [`to_numeric`] of a value that is not a BigInt.
+#[inline]
+pub(crate) unsafe fn object_to_numeric(value: f64) -> f64 {
+    let jsval = JSValue::from_bits(value.to_bits());
     // ClassRefs are INT32-tagged but are Function objects in JavaScript. Run
     // ToPrimitive(number) before the non-pointer primitive fast path below;
     // preserve a BigInt result for ToNumeric rather than collapsing it through
@@ -185,6 +195,13 @@ unsafe fn is_nonprimitive_object_value(value: f64) -> bool {
 }
 
 unsafe fn to_primitive_default_for_add(value: f64) -> f64 {
+    match crate::object_value_doors::object_door!(ADD_PRIMITIVE, object_to_primitive_for_add) {
+        Some(convert) => convert(value),
+        None => value,
+    }
+}
+
+pub(crate) unsafe fn object_to_primitive_for_add(value: f64) -> f64 {
     let jsval = JSValue::from_bits(value.to_bits());
     let is_class_ref = crate::object::class_ref_id(value).is_some();
     if (!jsval.is_reference() && !is_class_ref) || is_symbol_value(value) {

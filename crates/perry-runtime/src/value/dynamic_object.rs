@@ -300,17 +300,31 @@ fn value_length_property(value: f64) -> f64 {
     if let Some(length) = crate::array::array_value_length(value) {
         return length;
     }
-    // A typed array on its default chain: its live length, from structure.
-    if let Some(length) = unsafe { crate::typedarray_named::try_get(jsval, b"length") } {
-        return length;
-    }
-
     if jsval.is_string() {
         if is_growing_string_bits(jsval.bits()) {
             return crate::string::growing::utf16_len(jsval.bits()) as f64;
         }
         return crate::string::js_string_length(jsval.as_string_ptr()) as f64;
     }
+    if jsval.is_short_string() {
+        return jsval.short_string_utf16_len() as f64;
+    }
+
+    match crate::object_value_doors::object_door!(LENGTH_GET, object_length_property) {
+        Some(get) => get(value),
+        // A Number or a Boolean has no `length`.
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
+    }
+}
+
+/// `value.length` where neither an Array nor a String answers it.
+pub(crate) fn object_length_property(value: f64) -> f64 {
+    let jsval = JSValue::from_bits(value.to_bits());
+    // A typed array on its default chain: its live length, from structure.
+    if let Some(length) = unsafe { crate::typedarray_named::try_get(jsval, b"length") } {
+        return length;
+    }
+
     if jsval.is_number() || jsval.is_bool() {
         // The live prototype shapes prove absence. A user-installed length
         // or accessor still takes ordinary Get with the primitive as `this`.
@@ -339,10 +353,6 @@ fn value_length_property(value: f64) -> f64 {
         ) {
             return value_length_property(payload);
         }
-    }
-
-    if jsval.is_short_string() {
-        return jsval.short_string_utf16_len() as f64;
     }
 
     if let Some(length) = lazy_array_length(value) {

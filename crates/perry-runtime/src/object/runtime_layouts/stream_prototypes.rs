@@ -3,7 +3,7 @@ use super::*;
 
 macro_rules! atom {
     ($string:ident, $atom:ident, $name:literal, $bytes:literal, $image_export:literal, $atom_export:literal) => {
-        #[used(linker)]
+        #[cfg_attr(not(target_family = "wasm"), used(linker))]
         #[cfg_attr(
             target_vendor = "apple",
             unsafe(link_section = "__TEXT,__perry_strings")
@@ -15,8 +15,7 @@ macro_rules! atom {
         )]
         #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $bytes.len() }> = image(*$bytes);
-        wasm_string_image!($string);
-        #[used(linker)]
+        #[cfg_attr(not(target_family = "wasm"), used(linker))]
         #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
         #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
         #[cfg_attr(
@@ -31,7 +30,6 @@ macro_rules! atom {
             _pad: [0; 3],
             index: 0,
         };
-        wasm_atom!($atom);
     };
 }
 atom!(

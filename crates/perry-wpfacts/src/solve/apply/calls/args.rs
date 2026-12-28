@@ -17,10 +17,6 @@ impl Model {
                     .get(&(n, origin))
                     .cloned()
                     .unwrap_or_default();
-                // FB-RECV-BIND: the receiver joins the function's lookup
-                // node once; the calls bind their runs once per (call,
-                // function) (`fb_bind_run`), none per receiver.
-                let fb = self.fb_bind && !self.unit_mode;
                 for &t in toks {
                     // R-THIS-CALLABLE: `this_to` and the instance half do
                     // nothing with an object or a primitive's value.
@@ -30,16 +26,12 @@ impl Model {
                     }
                     // Each receiver binds every call looked up through
                     // this node: solve work per call.
-                    self.charge_work(if fb { 1 } else { calls.len() as u64 });
+                    self.charge_work(calls.len() as u64);
                     if self.past_work_bound() {
                         break;
                     }
                     self.this_to(t, origin, &calls);
-                    if fb {
-                        self.fb_lookup_recv(t, origin);
-                    } else {
-                        self.this_calls(t, origin, &calls);
-                    }
+                    self.this_calls(t, origin, &calls);
                 }
             }
             Cons::CallArgs { call } => {
@@ -47,14 +39,6 @@ impl Model {
                     self.call_args(call, t);
                 }
             }
-            Cons::RetInto { call, run } => {
-                // The run's result is the call's: its Numbers keep their
-                // interval.
-                let saved = self.cur_range.replace(self.rg(n));
-                self.ret_into(call, run, toks, prim);
-                self.cur_range = saved;
-            }
-            Cons::ArgInto { call, run, i } => self.arg_into(call, run, i, toks),
             Cons::Spread { into, site } => {
                 // A primitive source copies no key surely (`null`,
                 // `undefined`: none at all).

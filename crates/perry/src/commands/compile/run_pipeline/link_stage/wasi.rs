@@ -47,6 +47,8 @@ pub(super) fn link(
             flavour,
             &ctx,
             &compiled_features,
+            &obj_paths,
+            web_loop,
             &object_output_dir,
             verbose,
         )?;

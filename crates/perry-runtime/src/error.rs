@@ -224,6 +224,22 @@ fn recorded_stack_frame() -> Option<String> {
 
 unsafe fn alloc_error(
     kind: u32,
+    name: &[u8],
+    message: *mut StringHeader,
+    has_message: bool,
+) -> *mut ErrorHeader {
+    match crate::object_value_doors::object_door!(ALLOC_ERROR, alloc_error_object) {
+        Some(alloc) => alloc(kind, name, message, has_message),
+        #[cfg(target_family = "wasm")]
+        None => crate::object_value_doors::exit_with_error(name, message),
+        #[cfg(not(target_family = "wasm"))]
+        None => unreachable!(),
+    }
+}
+
+/// The body of [`alloc_error`].
+pub(crate) unsafe fn alloc_error_object(
+    kind: u32,
     name_bytes: &[u8],
     message: *mut StringHeader,
     has_message: bool,

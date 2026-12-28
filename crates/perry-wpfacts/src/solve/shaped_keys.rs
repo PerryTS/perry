@@ -13,12 +13,8 @@
 //! An Array of the program or of `JSON.parse` (`TmplKind::Arr`) is split
 //! too: its String-keyed [[DefineOwnProperty]] (10.4.2.1) writes an
 //! element (the key may be an index: `numeric_field`, its elements),
-//! `length`, or another String-keyed property, never a symbol-keyed one. A
-//! marker's fields are its reach markers, an array-like's elements and
-//! named keys have their own nodes, and other values keep `all_fields`. Per unit
-//! (`unit_mode`) nothing is split: a literal leaving its unit key by key
-//! (`fields_leave`) sinks its named fields and `field_any`, which a shaped
-//! store under a name no field has yet would not reach.
+//! length, or another String-keyed property. Array-like elements and named keys
+//! have separate nodes. Other values keep all_fields.
 
 use super::*;
 
@@ -42,7 +38,6 @@ impl Model {
             // apart from the any-key field every named field reads.
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && self.born_proto_fn(t)
                     && self.key_shapes[s as usize]
                         .except
@@ -53,10 +48,8 @@ impl Model {
             }
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && (matches!(self.toks[t as usize], TokKind::Obj(..))
                         || builtins::builtin_function(self, t))
-                    && !self.is_marker(t)
                     && (!self.is_array_like(t)
                         || builtins::ordinary_box(self, t)
                         || builtins::declared_box(self, t)
@@ -68,8 +61,7 @@ impl Model {
             // disjoint from all string data properties. Keep their stores
             // and reads in the same shaped fields as ordinary objects.
             Key::Any(s)
-                if !self.unit_mode
-                    && self.symbol_only_shape(s)
+                if self.symbol_only_shape(s)
                     && matches!(self.toks[t as usize], TokKind::NativeProto(..)) =>
             {
                 Some(s)
@@ -81,7 +73,6 @@ impl Model {
             // A key that may be `__proto__` keeps every member.
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && matches!(self.toks[t as usize], TokKind::Proto(_))
                     && !self.key_may_name_str(key, "__proto__") =>
             {
@@ -94,7 +85,6 @@ impl Model {
             // A key that may be `__proto__` keeps every member.
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && matches!(self.toks[t as usize], TokKind::Proto(_))
                     && !self.key_may_name_str(key, "__proto__") =>
             {
@@ -111,7 +101,6 @@ impl Model {
             // keeps every member.
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && matches!(self.toks[t as usize], TokKind::ClassObj(_))
                     && !self.key_may_name_str(key, "__proto__") =>
             {
@@ -134,7 +123,6 @@ impl Model {
         match key {
             Key::Any(s)
                 if s != 0
-                    && !self.unit_mode
                     && builtins::global_object(self, t)
                     && !self.key_may_name_str(key, "__proto__") =>
             {
@@ -165,7 +153,7 @@ impl Model {
         }
         let n = self.node_named("classanyread", || format!("classanyread({t})"));
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.class_any_reads.insert(t, n);
         let any = self.field_any(t);
         self.edge(any, n);
@@ -177,11 +165,6 @@ impl Model {
             }
             if let Some(&f) = self.fields.get(&(t, a)) {
                 self.edge(f, n);
-            }
-        }
-        if let Some(j) = self.joined_of(t) {
-            for (_, v) in j.keys {
-                self.edge(v, n);
             }
         }
         // CLASS-SHAPE: an unknown String key may spell any name a shaped
@@ -218,7 +201,7 @@ impl Model {
         }
         let n = self.node_named("shapedread", || format!("shapedread({t},{s})"));
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.shaped_reads.insert((t, s), n);
         let any = self.field_any(t);
         self.edge(any, n);
@@ -258,7 +241,7 @@ impl Model {
         }
         let n = self.node_named("shapedstore", || format!("shapedstore({t},{s})"));
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.shaped_stores.insert((t, s), n);
         let all = self.all_fields(t);
         self.edge(n, all);

@@ -1011,6 +1011,8 @@ js_compose_start	ptr	f64,ptr
 js_compose_stop	ptr	f64,ptr
 js_compose_up	ptr	ptr
 js_compression_stream_new	f64	
+js_console_args_alloc	ptr	i32u
+js_console_args_push	void	ptr,f64
 js_console_assert	void	f64,ptr
 js_console_assert_spread	void	f64,i64
 js_console_clear	void	
@@ -3758,6 +3760,8 @@ js_runtime_install_mod_node_test	void
 js_runtime_install_native_globals	void	
 js_runtime_install_navigator	void	
 js_runtime_install_node_api_host	void	
+js_runtime_install_object_statics	void	
+js_runtime_install_object_values	void	
 js_runtime_install_os	void	
 js_runtime_install_perf_hooks	void	
 js_runtime_install_proc_ipc	void	
@@ -4110,6 +4114,7 @@ js_string_from_code_point	ptr	f64
 js_string_from_wtf8_bytes	ptr	ptr,i32u
 js_string_index_get	f64	ptr,f64
 js_string_index_get_boxed	f64	f64,f64
+js_string_index_get_number	f64	f64,f64
 js_string_index_of	i32s	ptr,ptr
 js_string_index_of_from	i32s	ptr,ptr,i32s
 js_string_index_to_i32	i32s	f64

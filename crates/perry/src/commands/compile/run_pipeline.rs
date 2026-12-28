@@ -169,7 +169,7 @@ fn compile_target(
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
-    web_ui: Option<&mut bool>,
+    web_host: Option<&mut explicit_target::WebHost>,
 ) -> Result<CompileResult> {
     let started = std::time::SystemTime::now();
     if let Some(walks) = walks.as_deref_mut() {
@@ -290,7 +290,12 @@ fn compile_target(
     module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
-    if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
+    if let Some(result) =
+        tiny_program::try_compile(&args, &ctx, web_host.is_some(), format, verbose)?
+    {
+        if let Some(host) = web_host {
+            *host = explicit_target::WebHost::Tiny;
+        }
         return Ok(result);
     }
 
@@ -1131,8 +1136,8 @@ fn compile_target(
         obj_paths.push(path);
     }
 
-    if let Some(ui) = web_ui {
-        *ui = ctx.needs_ui;
+    if let Some(host) = web_host.filter(|_| ctx.needs_ui) {
+        *host = explicit_target::WebHost::Dom;
     }
     link_stage::finish(link_stage::LinkInputs {
         args,

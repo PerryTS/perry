@@ -87,10 +87,7 @@ impl Signature {
 
 /// `PERRY_FACTS_TYPED_SIGNATURES=0` exports no signature and no typed call.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TYPED_SIGNATURES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_TYPED_SIGNATURES")
 }
 
 fn is_literal(e: &perry_hir::Expr) -> bool {

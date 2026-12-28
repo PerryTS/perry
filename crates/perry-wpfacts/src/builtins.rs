@@ -59,8 +59,8 @@ pub(crate) mod effects_for_tests {
 
 pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
-    lookup_own_native_descriptor, native_getter_call, realm_accessor_call, realm_accessor_recv,
-    realm_accessor_run, realm_getter_on, value_getter_key,
+    lookup_own_native_descriptor, native_getter_call, realm_accessor_call, realm_getter_on,
+    value_getter_key,
 };
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
@@ -87,7 +87,6 @@ use call_effects::site_births::{
     object_ctor_result, site_dense_arr, site_index_copy, site_new_array, site_slice_arr, site_tmpl,
     site_view,
 };
-pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
     Recv, implicit_args, unknown_method, unknown_method_at, unknown_method_proto,
     unknown_ns_method, unknown_prim_method,

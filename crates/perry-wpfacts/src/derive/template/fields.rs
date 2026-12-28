@@ -65,16 +65,6 @@ pub(in crate::derive) fn field_kind(m: &Model, ts: &[Tok], a: Atom, definite: bo
             }
             match &m.toks[x as usize] {
                 TokKind::Top => k.top = true,
-                // A closed function's parameter marker (decision 13): what
-                // its callers pass is beside it; the marker only records
-                // the uses for its contract (as for a receiver, `site_facts`).
-                TokKind::Obj(..) if m.closed_marker(x) => {}
-                // Any other marker stands for another unit's values with
-                // nothing beside it (DECISIONS 119): it reads as ⊤.
-                TokKind::Obj(..) if m.is_marker(x) => {
-                    k.top = true;
-                    k.prims |= prim::ALL;
-                }
                 TokKind::Obj(tm, _) if m.tmpls[*tm as usize].kind.is_fact_unit() => {
                     objs.push(m.tmpls[*tm as usize].display.clone())
                 }
@@ -135,8 +125,7 @@ pub(in crate::derive) fn private_own_slot(
     key: &str,
     a: Atom,
 ) -> Option<u32> {
-    if m.foreign.contains_key(&tf.id)
-        || m.is_escaped(t)
+    if m.is_escaped(t)
         || m.hard.contains_key(&t)
         || layout_exit(m, tf.id, t).is_some()
         || m.objproto_accessor

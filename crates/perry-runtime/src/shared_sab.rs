@@ -26,7 +26,7 @@
 use std::alloc::{Layout, alloc_zeroed, handle_alloc_error};
 use std::collections::HashSet;
 
-std::thread_local! {
+thread_local! {
     // Shared backings are never freed today. Attribute each allocation to its
     // creator, once; receiving a shared alias contributes no new bytes.
     static BACKING_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

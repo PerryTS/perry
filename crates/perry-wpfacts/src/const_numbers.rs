@@ -53,7 +53,7 @@ const MAX_EXACT: u64 = 1 << 53;
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
     // The per-unit solve sees other units' writes of a binding only through
     // contracts: it exports nothing.
-    if g.m.aborted || g.view.is_some() || !g.m.const_numbers {
+    if g.m.aborted || !g.m.const_numbers {
         return;
     }
     let nodes = crate::bindings::BindingNodes::new(&g.m);

@@ -455,11 +455,11 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
 
     // Check if this is actually a Set (type unknown at compile time)
     if !src.is_null() && crate::set::is_registered_set(src as usize) {
-        return crate::set::js_set_to_array(src as *const crate::set::SetHeader);
+        return crate::collection_hook_slots::js_set_to_array(src as *const crate::set::SetHeader);
     }
     // Check if this is a Map (for Array.from(map) → array of [key, value] pairs)
     if !src.is_null() && crate::map::is_registered_map(src as usize) {
-        return crate::map::js_map_entries(src as *const crate::map::MapHeader);
+        return crate::collection_hook_slots::js_map_entries(src as *const crate::map::MapHeader);
     }
 
     // `Array.from({length: N, 0: ..., 1: ...})` (array-like object) per
@@ -622,11 +622,15 @@ pub extern "C" fn js_array_entries(arr: *const ArrayHeader) -> *mut ArrayHeader 
         // reinterpreting its buffer as an Array (#321 effect Context/Layer).
         match receiver_gc_type(arr) {
             t if t == crate::gc::GC_TYPE_MAP => {
-                return crate::map::js_map_entries(arr as *const crate::map::MapHeader);
+                return crate::collection_hook_slots::js_map_entries(
+                    arr as *const crate::map::MapHeader,
+                );
             }
             t if t == crate::gc::GC_TYPE_SET => {
                 // Set entries yield `[value, value]` pairs in JS.
-                let values = crate::set::js_set_to_array(arr as *const crate::set::SetHeader);
+                let values = crate::collection_hook_slots::js_set_to_array(
+                    arr as *const crate::set::SetHeader,
+                );
                 let len = (*values).length;
                 let array = js_array_alloc(len);
                 (*array).length = len;
@@ -691,7 +695,9 @@ pub extern "C" fn js_array_keys(arr: *const ArrayHeader) -> *mut ArrayHeader {
             }
             t if t == crate::gc::GC_TYPE_SET => {
                 // Set `.keys()` is an alias for `.values()`.
-                return crate::set::js_set_to_array(arr as *const crate::set::SetHeader);
+                return crate::collection_hook_slots::js_set_to_array(
+                    arr as *const crate::set::SetHeader,
+                );
             }
             _ => {}
         }
@@ -725,7 +731,9 @@ pub extern "C" fn js_array_values(arr: *const ArrayHeader) -> *mut ArrayHeader {
                 return crate::map::js_map_values(arr as *const crate::map::MapHeader);
             }
             t if t == crate::gc::GC_TYPE_SET => {
-                return crate::set::js_set_to_array(arr as *const crate::set::SetHeader);
+                return crate::collection_hook_slots::js_set_to_array(
+                    arr as *const crate::set::SetHeader,
+                );
             }
             _ => {}
         }

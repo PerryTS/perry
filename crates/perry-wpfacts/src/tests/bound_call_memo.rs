@@ -94,9 +94,7 @@ console.log(o.matrix.e[0]);
     ));
 }
 
-/// `src` reaches its fixpoint within the work bound: no widening, no
-/// abort. A solve that keeps minting calls widens past the bound and stops
-/// at `WIDENED_WORK` times it, so the test fails instead of hanging.
+/// The work limit makes unbounded call creation fail the test instead of hanging.
 fn converges(src: &str) {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
