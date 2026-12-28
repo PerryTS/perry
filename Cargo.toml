@@ -94,7 +94,6 @@ members = [
 exclude = [
     "third_party/perry-wasmi",
     "third_party/windows-winui",
-    "third_party/wac-graph",
     "third_party/url",
     "third_party/libmimalloc-sys",
     "tests/integration/wasi/p1-host",
