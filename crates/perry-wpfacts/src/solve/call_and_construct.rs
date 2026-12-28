@@ -211,8 +211,14 @@ impl Model {
                     let why = format!(
                         "receiver of a call of an unknown function value ({} callee in {}, call {call}{}, receiver {})",
                         self.callee_name(t),
-                        self.funcs.get(f as usize).map_or("(no function)", |f| f.name.as_str()),
-                        if self.protocol_calls.contains(&call) { ", protocol" } else { "" },
+                        self.funcs
+                            .get(f as usize)
+                            .map_or("(no function)", |f| f.name.as_str()),
+                        if self.protocol_calls.contains(&call) {
+                            ", protocol"
+                        } else {
+                            ""
+                        },
                         self.tok_name(x)
                     );
                     self.reason(&why)

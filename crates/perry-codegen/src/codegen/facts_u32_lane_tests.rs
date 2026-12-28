@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 const U32: (i64, i64) = (0, u32::MAX as i64);

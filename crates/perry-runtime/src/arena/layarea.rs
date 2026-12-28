@@ -244,7 +244,8 @@ unsafe fn install(st: &mut LayState, ptr: *mut u8, chunk: usize) {
     let m = &mut *misc();
     m.open += 1;
     if MODE.load(Ordering::Relaxed) == MODE_L {
-        st.aux = (chunk.max(FIRST.load(Ordering::Relaxed) / 2) * 2).min(MAX.load(Ordering::Relaxed)) as u32;
+        st.aux = (chunk.max(FIRST.load(Ordering::Relaxed) / 2) * 2).min(MAX.load(Ordering::Relaxed))
+            as u32;
     }
     if st.linked == 0 {
         st.linked = 1;
@@ -297,7 +298,11 @@ unsafe fn carve_no_collect(st: &mut LayState, size: usize) -> bool {
     let room = (shared.size - off) & !7;
     // An area never takes more than half of what the block has left (so one
     // large layout cannot close the block for all others), until the end.
-    let target = if target > room && room > 2 * PAGE { (room / 2) & !(PAGE - 1) } else { target };
+    let target = if target > room && room > 2 * PAGE {
+        (room / 2) & !(PAGE - 1)
+    } else {
+        target
+    };
     let mut pad = 0usize;
     let chunk;
     if mode == MODE_P {
@@ -488,7 +493,10 @@ pub(crate) fn mip_verify_states() {
                 let hi = st.data as usize + st.limit - 1;
                 for a in [lo, hi] {
                     if super::classify_heap_generation(a) != super::HeapGeneration::Nursery {
-                        eprintln!("[mip-verify] FATAL: layout state {:p} holds area 0x{:x}..0x{:x} outside the young generation", p, lo, hi);
+                        eprintln!(
+                            "[mip-verify] FATAL: layout state {:p} holds area 0x{:x}..0x{:x} outside the young generation",
+                            p, lo, hi
+                        );
                         std::process::abort();
                     }
                 }

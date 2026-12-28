@@ -166,11 +166,7 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
         }
         cpus.extend(lo..=hi);
     }
-    if cpus.is_empty() {
-        None
-    } else {
-        Some(cpus)
-    }
+    if cpus.is_empty() { None } else { Some(cpus) }
 }
 
 /// Number of distinct physical cores (unique `(physical_package_id, core_id)`

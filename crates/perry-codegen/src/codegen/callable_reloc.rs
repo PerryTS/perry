@@ -161,7 +161,10 @@ mod tests {
         );
         let mut text = "@module_.str.1.handle @module_.str.11.handle c\"@module_.str.1.handle __perry_callable_site_3\" i64 123, !alias.scope !201, !noalias !301 ; λ".to_string();
         r.text(&mut text);
-        assert_eq!(text, "@module_.str.10.handle @module_.str.11.handle c\"@module_.str.1.handle __perry_callable_site_3\" i64 123, !alias.scope !208, !noalias !308 ; λ");
+        assert_eq!(
+            text,
+            "@module_.str.10.handle @module_.str.11.handle c\"@module_.str.1.handle __perry_callable_site_3\" i64 123, !alias.scope !208, !noalias !308 ; λ"
+        );
         let mut inline = r#", !alias.scope !{!{!"owner.1", !{!"d"}}}, !noalias !{}"#.to_string();
         r.text(&mut inline);
         assert_eq!(

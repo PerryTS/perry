@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, ObjectType, PropertyInfo, Type};
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp,
@@ -22,8 +22,8 @@ use perry_hir::{
 #[path = "native_proof_support/mod.rs"]
 mod native_proof_support;
 use native_proof_support::{
-    artifact_env_lock, artifact_for_module, assert_no_native_buffer_element_access, probe_body,
-    NativeRepsEnv,
+    NativeRepsEnv, artifact_env_lock, artifact_for_module, assert_no_native_buffer_element_access,
+    probe_body,
 };
 
 #[path = "native_proof_buffer_views/runtime_fallback.rs"]

@@ -7,8 +7,8 @@
 //! so regenerated docs produce stable diffs in CI.
 
 use crate::{
-    entry_is_public_named_export, is_node_core_private_named_export, ApiEntry, ApiKind, ApiSource,
-    ParamSpec, TypeSpec, API_MANIFEST,
+    API_MANIFEST, ApiEntry, ApiKind, ApiSource, ParamSpec, TypeSpec, entry_is_public_named_export,
+    is_node_core_private_named_export,
 };
 use std::collections::BTreeMap;
 use std::fmt::Write;

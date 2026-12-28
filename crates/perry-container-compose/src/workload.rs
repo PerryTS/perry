@@ -7,9 +7,9 @@ use crate::types::{ContainerInfo, ContainerLogs, ContainerSpec};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::sync::LazyLock as Lazy;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // ============ Types ============
 

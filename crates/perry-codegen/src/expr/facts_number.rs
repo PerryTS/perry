@@ -25,7 +25,7 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, Expr, Stmt, UnaryOp};
 
 use super::wpfacts_access::{self, Access};
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::types::DOUBLE;
 
 const K_NUM: u16 = 1;
@@ -67,7 +67,7 @@ pub(crate) enum Operand {
 /// the read yields, so the read itself is lowered as before; only the
 /// conversion of its value is decided here.
 fn element_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
-    use crate::expr::facts_canonical::{of, Num};
+    use crate::expr::facts_canonical::{Num, of};
     if !matches!(e, Expr::IndexGet { .. } | Expr::RegionOut { .. }) {
         return None;
     }
@@ -489,7 +489,7 @@ pub(crate) fn arith_to_number(
     k: Operand,
     raw: &str,
 ) -> Result<String> {
-    use crate::expr::facts_canonical::{witness, Num};
+    use crate::expr::facts_canonical::{Num, witness};
     let num_or_undef = match k {
         Operand::Number => {
             if matches!(e, Expr::IndexGet { .. } | Expr::RegionOut { .. })
@@ -569,7 +569,7 @@ pub(crate) fn try_lower_add(
     let l = lower_to_number(ctx, left, lk)?;
     let r = lower_to_number(ctx, right, rk)?;
     if pair {
-        use crate::expr::facts_canonical::{witness, Num};
+        use crate::expr::facts_canonical::{Num, witness};
         witness(ctx, &l, Num::Number, "add left operand")?;
         witness(ctx, &r, Num::Number, "add right operand")?;
     }

@@ -89,10 +89,9 @@
 //! escapes `mem2reg` is a root the collector never rewrites.
 
 use crate::testing::NativeRootsPin;
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt};
-
 
 /// The two targets native roots ship on, one per object format and
 /// architecture. Pinned rather than host-derived — see the module docs.

@@ -10,10 +10,10 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::closure::{js_closure_call0, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_call0};
 use crate::value::JSValue;
 
-use super::input::{disable_raw_mode, drain_input, enable_raw_mode, EXIT_FLAG};
+use super::input::{EXIT_FLAG, disable_raw_mode, drain_input, enable_raw_mode};
 use super::state::STATE_DIRTY;
 
 /// Pumps async work only between frames, never inside component construction,

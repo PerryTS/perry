@@ -604,7 +604,7 @@ fn a_record_on_a_relay_keeps_its_verdict() {
 /// use leaves an object that arrives later with the join of the sources.
 #[test]
 fn a_relay_does_not_widen_an_interval() {
-    use crate::model::{prim, range::Rg, Iv};
+    use crate::model::{Iv, prim, range::Rg};
     let run = |sabotage: u8| {
         let mut h = Hand::new(sabotage);
         h.m.exact_rules = true;

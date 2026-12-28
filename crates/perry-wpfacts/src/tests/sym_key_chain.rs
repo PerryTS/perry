@@ -23,7 +23,9 @@ const parent: any = {};\n\
 for (const key in values) { parent[key] = noop; }\n";
 
 fn src(store: &str, read: &str) -> String {
-    format!("{PRE}{store}\nconst child: any = Object.create(parent);\nfunction pick(o: any, k: any): any {{ return {read}; }}\nconst r = new R(pick(child, K));\nconsole.log(r.v);\n")
+    format!(
+        "{PRE}{store}\nconst child: any = Object.create(parent);\nfunction pick(o: any, k: any): any {{ return {read}; }}\nconst r = new R(pick(child, K));\nconsole.log(r.v);\n"
+    )
 }
 
 #[test]
@@ -47,7 +49,9 @@ fn a_symbol_key_calls_no_string_keyed_method_of_the_chain() {
 /// fields of the chain (a String may spell "0").
 #[test]
 fn a_string_key_still_reads_the_chain() {
-    let s = format!("{PRE}parent[K] = mk();\nconst child: any = Object.create(parent);\nfunction pick(o: any, k: any): any {{ return o[k]; }}\nconst r = new R(pick(child, String(Date.now())));\nconsole.log(r.v);\n");
+    let s = format!(
+        "{PRE}parent[K] = mk();\nconst child: any = Object.create(parent);\nfunction pick(o: any, k: any): any {{ return o[k]; }}\nconst r = new R(pick(child, String(Date.now())));\nconsole.log(r.v);\n"
+    );
     let k = v(&s);
     eprintln!("string {k:?}");
     assert!(k.top || k.funcs > 0, "string {k:?}");

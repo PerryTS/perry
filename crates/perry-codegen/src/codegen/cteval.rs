@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_runtime_manifest::cteval::Class;
 
 /// How a compile asked for CTEVAL (`PERRY_CTEVAL` while compiling).
@@ -507,7 +507,7 @@ fn image_slot(w: &ImageWord) -> super::realm_image::Slot {
 /// globals with their image values, then every cell through the realm image
 /// emitters (`realm_image::captured`). Symbols the words name are declared.
 pub fn image_ll(cells: &[ImageCell], modules: &[ImagedModule], triple: &str) -> String {
-    use super::realm_image::{captured, Slot};
+    use super::realm_image::{Slot, captured};
     let mut llmod = crate::module::LlModule::new(triple.to_owned());
     let mut externs: BTreeSet<String> = BTreeSet::new();
     let mut note = |w: &ImageWord| {

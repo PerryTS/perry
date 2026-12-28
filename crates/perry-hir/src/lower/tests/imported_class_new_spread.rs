@@ -54,7 +54,9 @@ fn imported_constructors_without_spread_keep_static_arguments() {
 
 #[test]
 fn native_constructors_keep_export_specific_routing() {
-    let hir = lower("import { Worker as Thread } from 'node:worker_threads'; const result = new Thread('entry.cjs');");
+    let hir = lower(
+        "import { Worker as Thread } from 'node:worker_threads'; const result = new Thread('entry.cjs');",
+    );
     assert!(matches!(result(&hir), Expr::WorkerNew { filename, .. }
         if matches!(filename.as_ref(), Expr::String(value) if value == "entry.cjs")));
 }

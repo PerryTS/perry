@@ -20,7 +20,7 @@ use perry_hir::{BinaryOp, Expr, UnaryOp};
 
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 
 /// Return the local ids `(mask, index)` when `expr` is exactly
 /// `mask[~~(index / 32)] & (1 << (index % 32))`.

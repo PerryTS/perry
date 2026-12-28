@@ -4,7 +4,7 @@
 //! invariant's own must-fail test, which manufactures a disagreement.
 
 use super::*;
-use crate::object::shapes::{object_layout_stamp, shape_descriptor_for_word, ShapeObjectKind};
+use crate::object::shapes::{ShapeObjectKind, object_layout_stamp, shape_descriptor_for_word};
 
 fn key(name: &str) -> *mut crate::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)

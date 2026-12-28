@@ -2,7 +2,7 @@
 //! R-TA-INT-CMP-BRANCH and the i32-slot compare, on the IR of source functions
 //! with declared typed-array parameters (no facts). Each off switch is checked
 //! by rerunning the test it guards in a child process, where it must fail.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 fn hir(source: &str) -> Module {

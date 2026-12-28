@@ -42,7 +42,13 @@ const fn geom(words: usize) -> Geom {
     }
     // `scan` in the page header is one byte.
     assert!(nslots >= 1 && nslots <= 255);
-    Geom { words: words as u16, nslots: nslots as u16, hdr_words: hdr as u8, bw: bw as u8, inv: inv as u32 }
+    Geom {
+        words: words as u16,
+        nslots: nslots as u16,
+        hdr_words: hdr as u8,
+        bw: bw as u8,
+        inv: inv as u32,
+    }
 }
 
 pub const GEOM: [Geom; SMALL_CLASSES] = {

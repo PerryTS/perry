@@ -4,13 +4,27 @@ use super::tests::detect_for_source;
 fn unrelated_class_methods_do_not_select_regex() {
     for method in ["search", "match", "matchAll"] {
         for source in [
-            format!("class Probe {{ {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"),
-            format!("class Probe {{ {method}(): number {{ return 1; }} }} function f() {{ return new Probe().{method}(); }} console.log(f());"),
-            format!("class Probe {{ {method}(): number {{ return 1; }} }} class C {{ f() {{ return new Probe().{method}(); }} }} console.log(new C().f());"),
-            format!("class Probe {{ {method}(): number {{ return 1; }} }} const p = new Probe(); console.log(p.{method}());"),
-            format!("class Probe {{ constructor() {{}} {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"),
-            format!("class Probe {{ constructor() {{ return this; }} {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"),
-            format!("class Probe {{ {method}(): number {{ return 1; }} }} const f = () => new Probe().{method}(); console.log(f());"),
+            format!(
+                "class Probe {{ {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"
+            ),
+            format!(
+                "class Probe {{ {method}(): number {{ return 1; }} }} function f() {{ return new Probe().{method}(); }} console.log(f());"
+            ),
+            format!(
+                "class Probe {{ {method}(): number {{ return 1; }} }} class C {{ f() {{ return new Probe().{method}(); }} }} console.log(new C().f());"
+            ),
+            format!(
+                "class Probe {{ {method}(): number {{ return 1; }} }} const p = new Probe(); console.log(p.{method}());"
+            ),
+            format!(
+                "class Probe {{ constructor() {{}} {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"
+            ),
+            format!(
+                "class Probe {{ constructor() {{ return this; }} {method}(): number {{ return 1; }} }} console.log(new Probe().{method}());"
+            ),
+            format!(
+                "class Probe {{ {method}(): number {{ return 1; }} }} const f = () => new Probe().{method}(); console.log(f());"
+            ),
         ] {
             assert!(!detect_for_source(&source).uses_regex, "{source}");
         }

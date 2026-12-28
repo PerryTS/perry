@@ -34,9 +34,9 @@
 
 use inkwell::module::Module;
 use inkwell::values::{AsValueRef, FunctionValue, InstructionOpcode};
+use llvm_sys::LLVMAttributeFunctionIndex;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::HashSet;
 
 /// The emitter's one cold-arm ratio ([`crate::inst::COLD_ARM_WEIGHTS`]).
@@ -110,14 +110,7 @@ fn weigh(module: &Module<'_>, pass: Pass) -> (usize, usize, usize) {
         let prof_kind = LLVMGetMDKindIDInContext(ctx, c"prof".as_ptr(), 4);
         let i32_ty = LLVMInt32TypeInContext(ctx);
         for function in module.get_functions() {
-            let (s, b, c) = weigh_function(
-                function,
-                pass,
-                ctx,
-                cold_kind,
-                prof_kind,
-                i32_ty,
-            );
+            let (s, b, c) = weigh_function(function, pass, ctx, cold_kind, prof_kind, i32_ty);
             sites += s;
             branches += b;
             contradicted += c;
@@ -252,7 +245,7 @@ unsafe fn favours(prof: LLVMValueRef, cold_taken: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inprocess::{parse_ir_text, ir_after_passes};
+    use crate::inprocess::{ir_after_passes, parse_ir_text};
     use inkwell::context::Context;
 
     const IR: &str = r#"

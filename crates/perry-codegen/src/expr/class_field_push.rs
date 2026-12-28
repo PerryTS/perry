@@ -7,9 +7,9 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::rooting::{self, Repr};
-use crate::types::{DOUBLE, I1, I16, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I16, I64, PTR};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, receiver: &Expr, value: &Expr) -> Result<String> {
     let Expr::LocalGet(_) = receiver else {

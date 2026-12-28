@@ -1,7 +1,7 @@
 //! App lifecycle, the router, file dialogs and a field's value.
 use super::dom::element;
 use super::events::{self, On};
-use super::{copy, Host, Web};
+use super::{Host, Web, copy};
 use crate::web_state::{self, Control};
 use crate::{gc, string, value};
 use std::cell::RefCell;

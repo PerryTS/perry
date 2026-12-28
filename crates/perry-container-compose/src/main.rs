@@ -1,8 +1,8 @@
 //! CLI entry point for `perry-compose` binary.
 
 use clap::Parser;
-use perry_container_compose::cli::{run, Cli};
-use tracing_subscriber::{fmt, EnvFilter};
+use perry_container_compose::cli::{Cli, run};
+use tracing_subscriber::{EnvFilter, fmt};
 
 fn main() {
     // Initialise tracing (RUST_LOG env controls verbosity)

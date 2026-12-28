@@ -26,13 +26,13 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::own_override_guard::emit_own_override_branch;
-use crate::expr::{lower_expr, nanbox_string_inline, unbox_to_i64, FnCtx};
-use crate::rooting::{any_operand_may_collect, open_rooted_group, Repr};
+use crate::expr::{FnCtx, lower_expr, nanbox_string_inline, unbox_to_i64};
+use crate::rooting::{Repr, any_operand_may_collect, open_rooted_group};
 use crate::type_analysis::{
     is_array_expr, is_native_module_dynamic_index, is_numeric_expr, is_string_expr,
     receiver_class_name,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 use super::is_date_receiver;
 

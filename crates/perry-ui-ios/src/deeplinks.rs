@@ -9,7 +9,7 @@
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
-use perry_ui_apple::system::deep_links::{dispatch_nsurl, Source};
+use perry_ui_apple::system::deep_links::{Source, dispatch_nsurl};
 
 /// Dispatch the URL of each `UIOpenURLContext` in an `NSSet`.
 unsafe fn dispatch_url_contexts(contexts: *const AnyObject, source: Source) {

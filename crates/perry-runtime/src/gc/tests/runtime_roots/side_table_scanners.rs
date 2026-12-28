@@ -96,8 +96,14 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
         );
     }
 
-    assert_eq!(test_class_prototype_object_root(PROTO_CID), proto_user as usize);
-    assert_eq!(test_class_parent_closure_root(CLOSURE_CID), closure_user as usize);
+    assert_eq!(
+        test_class_prototype_object_root(PROTO_CID),
+        proto_user as usize
+    );
+    assert_eq!(
+        test_class_parent_closure_root(CLOSURE_CID),
+        closure_user as usize
+    );
 
     test_clear_class_inheritance_roots(PROTO_CID, CLOSURE_CID);
     clear_marks();

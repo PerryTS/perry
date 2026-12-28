@@ -2,7 +2,7 @@
 //! access uses it. A learned region must never be counted as that consumption.
 
 use super::*;
-use crate::opt_report::{test_support::Session, Analysis, Outcome};
+use crate::opt_report::{Analysis, Outcome, test_support::Session};
 
 fn fixture() -> Module {
     let mut m = method_calls_module(Expr::Integer(200), Vec::new(), false);
@@ -146,10 +146,12 @@ fn region_consumption_reporting_off_emits_identical_ir_and_no_entries() {
     let enabled = {
         let session = Session::start();
         let ir = compile_module(&m, opts.clone()).unwrap();
-        assert!(session
-            .entries()
-            .iter()
-            .any(|e| e.site.as_deref() == Some("ptr_shape_region_get")));
+        assert!(
+            session
+                .entries()
+                .iter()
+                .any(|e| e.site.as_deref() == Some("ptr_shape_region_get"))
+        );
         ir
     };
     let session = Session::start_disabled();
@@ -208,7 +210,9 @@ fn straight_line_numeric_load_and_update_remain_live() {
             "surviving site {site} must have independent coverage: {entries:?}"
         );
     }
-    assert!(!entries
-        .iter()
-        .any(|e| e.rule.as_deref() == Some(crate::expr::PTR_SHAPE_REGION_AUTHORITY)));
+    assert!(
+        !entries
+            .iter()
+            .any(|e| e.rule.as_deref() == Some(crate::expr::PTR_SHAPE_REGION_AUTHORITY))
+    );
 }

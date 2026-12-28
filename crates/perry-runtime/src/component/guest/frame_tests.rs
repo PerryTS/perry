@@ -458,7 +458,11 @@ fn guest_frames_can_finish_out_of_order_without_truncating_other_roots() {
     let before = suspended.get(slot).to_bits();
     drop(older);
     crate::gc::gc_collect_minor();
-    assert_ne!(suspended.get(slot).to_bits(), before, "the suspended frame's sole retained array must actually move after an older frame finishes");
+    assert_ne!(
+        suspended.get(slot).to_bits(),
+        before,
+        "the suspended frame's sole retained array must actually move after an older frame finishes"
+    );
     assert_eq!(crate::array::js_array_length(array(suspended.get(slot))), 3);
 }
 

@@ -372,11 +372,7 @@ impl MinMax {
 
     #[inline(always)]
     fn finish(self) -> f64 {
-        if self.saw_nan {
-            f64::NAN
-        } else {
-            self.result
-        }
+        if self.saw_nan { f64::NAN } else { self.result }
     }
 }
 

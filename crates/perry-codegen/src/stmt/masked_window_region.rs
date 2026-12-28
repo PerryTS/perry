@@ -43,14 +43,14 @@ use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
 use super::loops::{
-    local_is_number_array, local_is_untyped_candidate, masked_window_expression_is_non_collecting,
-    packed_f64_range_loop_pure_expr_collect, packed_loop_array_binding_storage_is_addressable,
-    record_packed_f64_range_static_access, PackedF64RangeArrayAccess,
+    PackedF64RangeArrayAccess, local_is_number_array, local_is_untyped_candidate,
+    masked_window_expression_is_non_collecting, packed_f64_range_loop_pure_expr_collect,
+    packed_loop_array_binding_storage_is_addressable, record_packed_f64_range_static_access,
 };
 use super::{emit_shadow_clears_after_stmt, lower_stmt};
 use crate::expr::{
-    emit_typed_feedback_register_site, lower_expr, FnCtx, MaskedWindowArrayFact, MaskedWindowElem,
-    TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, MaskedWindowArrayFact, MaskedWindowElem, TypedFeedbackContract, TypedFeedbackKind,
+    emit_typed_feedback_register_site, lower_expr,
 };
 use crate::types::{DOUBLE, I1, I32, I64};
 

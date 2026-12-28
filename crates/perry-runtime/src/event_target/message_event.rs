@@ -35,7 +35,9 @@ pub(super) fn dom_string(value: f64, interface: &str, field: &str) -> *mut Strin
     let raw = crate::value::js_nanbox_get_pointer(value) as usize;
     if JSValue::from_bits(value.to_bits()).is_pointer() && crate::symbol::is_registered_symbol(raw)
     {
-        throw_type_error(&format!("{interface} constructor: {field} is a symbol, which cannot be converted to a DOMString."));
+        throw_type_error(&format!(
+            "{interface} constructor: {field} is a symbol, which cannot be converted to a DOMString."
+        ));
     }
     crate::builtins::js_template_string_coerce(value)
 }
@@ -62,7 +64,9 @@ fn port(value: f64, field: &str) {
                 crate::builtins::format_jsvalue(value, 0)
             }
         };
-        throw_type_error(&format!("MessageEvent constructor: Expected eventInitDict.{field} (\"{shown}\") to be an instance of MessagePort."));
+        throw_type_error(&format!(
+            "MessageEvent constructor: Expected eventInitDict.{field} (\"{shown}\") to be an instance of MessagePort."
+        ));
     }
 }
 

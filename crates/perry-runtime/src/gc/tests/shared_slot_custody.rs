@@ -67,7 +67,8 @@ fn full_mark_does_not_remember_one_shared_keys_word_for_every_carrier() {
                     shared_words += 1;
                 }
             });
-            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
+            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+                &mark::TraceFacts::read(),
                 header,
                 &valid,
                 &mut worklist,

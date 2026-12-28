@@ -28,15 +28,15 @@ use super::perex_match_search::advance;
 use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_output::{Offsets, Output, Text};
 use super::perex_owner::HeapSubject;
-use super::perex_replace_storage::{boxed, call_native, length, NativeArgs};
+use super::perex_replace_storage::{NativeArgs, boxed, call_native, length};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use super::perex_strings::SpanCopies;
-use super::perex_substitution::{emit, parse, Parts, Token};
+use super::perex_substitution::{Parts, Token, emit, parse};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
-use perex::binding::BoundSubject;
 use perex::Budget;
+use perex::binding::BoundSubject;
 
 #[cfg(test)]
 crate::perry_thread_local! {

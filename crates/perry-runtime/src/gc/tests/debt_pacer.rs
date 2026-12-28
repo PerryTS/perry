@@ -937,7 +937,7 @@ fn test_arena_debt_measured_against_effective_trigger_not_raw_cell() {
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     use super::super::heap_budget::gc_trigger_absolute_ceiling_bytes;
     use super::super::policy::{
-        effective_next_arena_trigger, GC_NEXT_TRIGGER_BYTES, GC_TRIGGER_ARMED,
+        GC_NEXT_TRIGGER_BYTES, GC_TRIGGER_ARMED, effective_next_arena_trigger,
     };
 
     // Asserts the legacy pre-first-collection trigger arithmetic (un-armed cell

@@ -8,7 +8,7 @@
 //! compare with 16-bit immediates.
 
 use super::*;
-use crate::string::{string_data, StringHeader};
+use crate::string::{StringHeader, string_data};
 
 /// A string in any form.
 #[inline(always)]

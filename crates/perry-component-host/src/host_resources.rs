@@ -1,7 +1,7 @@
 //! Host resource identities live in one Store. Payloads stay in the embedding;
 //! callbacks carry typed identities, never addresses into its managed heap.
 use crate::{Options, StoreData};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use perry_wit::World;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

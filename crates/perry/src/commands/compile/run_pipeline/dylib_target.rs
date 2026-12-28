@@ -1,5 +1,5 @@
 //! Host toolchain validation and Apple SDK selection for shared-library links.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use std::process::Command;
 

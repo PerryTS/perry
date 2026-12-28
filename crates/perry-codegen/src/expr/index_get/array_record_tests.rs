@@ -1,5 +1,5 @@
 //! The record's unsigned proof uses the ordinary array read backend.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 
@@ -112,9 +112,10 @@ fn array_record_rest_appends_with_internal_data_property_operation() {
         "iteratorRestAppend",
         vec![Expr::LocalGet(1), Expr::LocalGet(2)],
     ));
-    assert!(ll
-        .lines()
-        .any(|line| line.contains("call i64 @js_array_push_f64(")));
+    assert!(
+        ll.lines()
+            .any(|line| line.contains("call i64 @js_array_push_f64("))
+    );
     assert!(
         !ll.lines().any(|line| line.contains("call")
             && (line.contains("@js_array_push_dispatch")
@@ -194,10 +195,11 @@ fn array_record_length_uses_the_existing_indexed_property_read() {
         ll.lines().any(|line| line.contains("uitofp i32")),
         "array length is unsigned across 2^31"
     );
-    assert!(!ll
-        .lines()
-        .any(|line| line.contains("call double @js_native_call_method")
-            || line.contains("invoke double @js_native_call_method")));
+    assert!(
+        !ll.lines()
+            .any(|line| line.contains("call double @js_native_call_method")
+                || line.contains("invoke double @js_native_call_method"))
+    );
     #[cfg(feature = "llvm-inprocess")]
     crate::testing::verify_ir(&ll, "array_record_length").unwrap();
 }
@@ -885,8 +887,10 @@ fn array_stack_record_entry_publishes_its_sole_source_home() {
             .unwrap();
         // The record and the program's iteration facts (object model step 7);
         // no per-site memo word.
-        assert!(entry.contains(&format!("(ptr {record}, i32 ")) && entry.ends_with("i32 0)"),
-            "entry must publish into the whole record range, without a scratch source or output home");
+        assert!(
+            entry.contains(&format!("(ptr {record}, i32 ")) && entry.ends_with("i32 0)"),
+            "entry must publish into the whole record range, without a scratch source or output home"
+        );
     }
     assert!(consumers > 0);
 }

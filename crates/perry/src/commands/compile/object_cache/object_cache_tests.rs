@@ -1556,7 +1556,7 @@ fn path_reaches_the_object_key_only_through_the_tools_it_resolves() {
 #[test]
 fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     use perry_codegen::layout_ordinals::*;
-    use perry_codegen::read_log::{changed_read, Query};
+    use perry_codegen::read_log::{Query, changed_read};
     let dir = tempfile::tempdir().unwrap();
     let cache = ObjectCache::new(dir.path(), "host", true);
     let with_families = |family_count: u32| {

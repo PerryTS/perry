@@ -1,8 +1,8 @@
 //! ComposeWrapper — thin orchestration adapter over `perry_container_compose::ComposeEngine`.
 
 use super::types::{ComposeHandle, ComposeSpec, ContainerError, ContainerInfo, ContainerLogs};
-use perry_container_compose::backend::ContainerBackend;
 use perry_container_compose::ComposeEngine;
+use perry_container_compose::backend::ContainerBackend;
 use std::sync::Arc;
 
 pub struct ComposeWrapper {

@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::array::ArrayHeader;
-use crate::intl::segmenter::{SegmentRecordShape, SEGMENT_RECORD_SHAPE_LIST};
+use crate::intl::segmenter::{SEGMENT_RECORD_SHAPE_LIST, SegmentRecordShape};
 
 /// Empties the cache on entry and exit and pins the GC triggers for the body,
 /// exactly as `IterResultKeysGuard` does.
@@ -77,9 +77,9 @@ fn scanning_an_empty_segment_record_keys_cache_is_a_no_op() {
     let _guard = SegmentRecordKeysGuard::new();
     let valid_ptrs = build_valid_pointer_set();
 
-    crate::intl::segmenter::scan_segment_record_keys_roots_mut(
-        &mut RuntimeRootVisitor::for_mark(&valid_ptrs),
-    );
+    crate::intl::segmenter::scan_segment_record_keys_roots_mut(&mut RuntimeRootVisitor::for_mark(
+        &valid_ptrs,
+    ));
 
     for shape in SEGMENT_RECORD_SHAPE_LIST {
         assert!(

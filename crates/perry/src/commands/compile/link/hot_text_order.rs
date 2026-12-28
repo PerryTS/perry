@@ -575,7 +575,9 @@ mod tests {
         let placement = place(&ranks, &tiers, symbols.iter().copied());
         assert_eq!(
             placement.sections,
-            [".text.b", ".text.d", ".text.c", ".text.a", ".text.f", ".text.e"]
+            [
+                ".text.b", ".text.d", ".text.c", ".text.a", ".text.f", ".text.e"
+            ]
         );
         assert_eq!((placement.core_listed, placement.core_resolved), (4, 4));
     }

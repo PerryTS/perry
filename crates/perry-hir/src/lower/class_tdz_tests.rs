@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{apply_local, guard_imported, strip_unused_markers, ImportedClassRead};
+use super::{ImportedClassRead, apply_local, guard_imported, strip_unused_markers};
 use crate::ir::*;
 use crate::tdz_check;
 

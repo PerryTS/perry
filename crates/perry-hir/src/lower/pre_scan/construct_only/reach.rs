@@ -291,7 +291,7 @@ impl Flow<'_> {
                 return part_of(&Vals {
                     cands: HashSet::new(),
                     ..obj
-                })
+                });
             }
         }
         v.cands.extend(obj.cands);

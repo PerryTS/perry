@@ -294,7 +294,6 @@ macro_rules! validated_parent_hit_test {
             || !super::barrier::incremental_mark_barrier_globally_idle()
             || !super::policy::gc_trace_known_off()
             || !barrier_remembering_armed()
-
         {
             #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             {

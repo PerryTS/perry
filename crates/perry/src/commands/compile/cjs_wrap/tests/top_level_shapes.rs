@@ -3,11 +3,11 @@
 
 use std::path::Path;
 
+use super::super::TopLevel;
 use super::super::hoist_classes::{
     extract_top_level_class_decls, rewrite_module_exports_class_expression,
 };
 use super::super::wrap::wrap_commonjs;
-use super::super::TopLevel;
 
 const READER: &str = "class K { static make() { return table } }\nmodule.exports = K;\n";
 
@@ -186,7 +186,10 @@ fn a_class_hoists_with_a_require_alias_that_is_an_import() {
         ("if (globalThis.x) {\nvar util = require('util');\n}", false),
         ("let util = require('util');\nutil = 1;", false),
         ("const util = require('util').types;", false),
-        ("const util = 5 + Number(2);\nfunction f() {\nconst util = require('util');\n}\nrequire('util');", false),
+        (
+            "const util = 5 + Number(2);\nfunction f() {\nconst util = require('util');\n}\nrequire('util');",
+            false,
+        ),
     ] {
         assert_eq!(hoists(&format!("{alias}\n{class}")), hoisted, "{alias}");
     }
@@ -274,14 +277,20 @@ fn a_default_class_becomes_a_declaration_where_its_statement_ends() {
         ),
         (
             format!("f(); module.exports = class extends P {body}\n"),
-            format!("f(); class __perry_cjs_default__ extends P {body}\nmodule.exports = __perry_cjs_default__;\n"),
+            format!(
+                "f(); class __perry_cjs_default__ extends P {body}\nmodule.exports = __perry_cjs_default__;\n"
+            ),
         ),
         (
             "module['exports'] = class A { me() { return A } };".to_string(),
             "class A { me() { return A } }\nmodule.exports = A;".to_string(),
         ),
     ] {
-        assert_eq!(default_class_rewritten(&source).as_deref(), Some(&*rewritten), "{source}");
+        assert_eq!(
+            default_class_rewritten(&source).as_deref(),
+            Some(&*rewritten),
+            "{source}"
+        );
     }
 }
 
@@ -344,8 +353,9 @@ fn a_class_whose_definition_runs_code_stays() {
         ("class K extends globalThis.X {}", true),
         ("class K extends Implicit {}", true),
     ] {
-        let source =
-            format!("globalThis.x = 1;\nconst N = 1;\nclass P {{}}\nclass V {{ #c = 0; d = N; constructor(a, b) {{ this.a = a; this.b = b }} }}\nclass W {{ constructor(a) {{ this.a = a }} set a(v) {{ f(v) }} }}\n{class}\nclass Q {{}}\n");
+        let source = format!(
+            "globalThis.x = 1;\nconst N = 1;\nclass P {{}}\nclass V {{ #c = 0; d = N; constructor(a, b) {{ this.a = a; this.b = b }} }}\nclass W {{ constructor(a) {{ this.a = a }} set a(v) {{ f(v) }} }}\n{class}\nclass Q {{}}\n"
+        );
         let hoisted = extract_top_level_class_decls(&source).1;
         assert_eq!(!hoisted.iter().any(|name| name == "K"), stays, "{class}");
     }

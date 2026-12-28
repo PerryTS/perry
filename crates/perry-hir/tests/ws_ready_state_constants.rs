@@ -1,6 +1,6 @@
 use perry_diagnostics::SourceCache;
 use perry_hir::{
-    clear_current_module_source, fix_local_native_instances, lower_module, Expr, Stmt,
+    Expr, Stmt, clear_current_module_source, fix_local_native_instances, lower_module,
 };
 use perry_parser::parse_typescript_with_cache;
 

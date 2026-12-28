@@ -5,8 +5,8 @@ use super::perex_memory::MemoryBudget;
 use super::perex_owner::{GcProgram, OwnerError};
 use super::perex_runtime::{self as host, CaptureMode, EngineError};
 use crate::gc::RuntimeHandleScope;
-use perex::binding::{BoundProgram, BoundSubject, ImmutableSubject, Subject};
 use perex::Budget;
+use perex::binding::{BoundProgram, BoundSubject, ImmutableSubject, Subject};
 
 #[derive(Debug)]
 pub(crate) struct NativeText<'a>(pub(crate) &'a str);

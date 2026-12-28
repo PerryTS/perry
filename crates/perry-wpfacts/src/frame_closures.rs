@@ -45,14 +45,14 @@
 use crate::model::prim;
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::{ProgramFacts, Verdict};
-use perry_hir::folded_call::{folded_call, receiver_site, FoldedCall, Site};
+use perry_hir::folded_call::{FoldedCall, Site, folded_call, receiver_site};
 use perry_hir::realm_manifest::{
     RealmCloneOf, RealmEffect, RealmFormatArgs, RealmFreshField, RealmOperand, RealmSlot,
     RealmSlotRoot, RealmSlotStep,
 };
 use perry_hir::{Expr, Module, Stmt};
 use perry_transform::effects::{
-    fn_key, key_unit, FateProof, Fates, FnFates, FnKey, ParamFate, Proof, Unit,
+    FateProof, Fates, FnFates, FnKey, ParamFate, Proof, Unit, fn_key, key_unit,
 };
 
 /// The unit of the realm's built-ins.

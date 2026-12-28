@@ -48,18 +48,18 @@ pub(crate) use pinned::{collect_pinned_arena_headers, note_pinned_arena_header};
 /// #11842: record, poison and protect what the non-moving sweeps free.
 mod old_sweep_quarantine;
 mod owned_stores;
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use old_sweep_quarantine::FromSpaceProtection;
+#[cfg(test)]
+pub(crate) use old_sweep_quarantine::{OldSweepProtectionGuard, old_sweep_quarantine_stats};
+pub(crate) use old_sweep_quarantine::{
+    RetiredKind, note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object,
+};
 pub(crate) use owned_stores::{
     finalize_dead_copied_minor_from_space_owned_stores, note_owned_store_copied,
     note_young_owned_store, young_owned_stores_may_exist,
 };
-pub(crate) use old_sweep_quarantine::{
-    note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object, RetiredKind,
-};
-#[cfg(test)]
-pub(crate) use old_sweep_quarantine::{old_sweep_quarantine_stats, OldSweepProtectionGuard};
-#[cfg(test)]
-#[allow(unused_imports)]
-pub(crate) use old_sweep_quarantine::FromSpaceProtection;
 mod remembered_slots;
 pub(crate) use remembered_slots::*;
 mod mark_bits;
@@ -87,7 +87,6 @@ mod tests_page_walk;
 #[cfg(test)]
 mod tests_promoted_runs;
 
-
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface
 // individually; the public re-exports below are explicit and named.
@@ -97,12 +96,12 @@ pub(crate) use allocators::{
 #[cfg(test)]
 pub(crate) use block::old_gen_in_use_bytes_slot_index;
 pub(crate) use block::{
+    ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, Arena, ArenaBlock, ArenaBlockRelease, BLOCK_SIZE,
+    FRESH_GENERAL_BLOCK_MIN_USED_BYTES, INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT,
+    OLD_ARENA, OLD_GEN_IN_USE_BYTES, SURVIVOR_ARENA_0, SURVIVOR_ARENA_1,
     advance_block_pool_reuse_window, arena_cell_alloc, arena_cell_try_alloc_current, bump_end_for,
     drain_block_pool_if_requested, new_object_start_bitmap, old_gen_in_use_bytes_sub,
-    release_arena_block, request_block_pool_drain, Arena, ArenaBlock, ArenaBlockRelease,
-    ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, BLOCK_SIZE, FRESH_GENERAL_BLOCK_MIN_USED_BYTES,
-    INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT, OLD_ARENA, OLD_GEN_IN_USE_BYTES,
-    SURVIVOR_ARENA_0, SURVIVOR_ARENA_1,
+    release_arena_block, request_block_pool_drain,
 };
 /// #7469 hot-TLS plumbing — see `crate::tls_hot`. The `*_hot_addr` half is
 /// consumed by `tls_hot::fill`; the `hot_*` half is the cached accessor the
@@ -118,11 +117,11 @@ pub(crate) use block::{
 #[cfg(test)]
 pub(crate) use page_meta::unregister_old_block_pages;
 pub(crate) use page_meta::{
+    OLD_GEN_RECLAIM_POOLED_BYTES, OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
     address_span_overlaps_pages, defer_old_object_page_registration,
     defer_promoted_old_object_page_registration, page_class_table_report,
     register_block_space_with_object_starts, register_old_object_pages, shrink_page_tables,
-    unregister_block_generation, unregister_old_block_range, OLD_GEN_RECLAIM_POOLED_BYTES,
-    OLD_GEN_RECLAIM_RETURNED_BYTES, OLD_GEN_RECLAIM_REUSABLE_BYTES,
+    unregister_block_generation, unregister_old_block_range,
 };
 pub(crate) use page_meta::{page_generation_cache_hot_addr, page_generations_hot_addr};
 // `PERRY_GC_CENSUS` accessors (gc/census.rs).
@@ -130,9 +129,9 @@ pub(crate) use block::block_pool_bytes;
 pub(crate) use page_meta::page_meta_census;
 pub(crate) use region::contains as region_contains;
 #[cfg(target_os = "linux")]
-pub(crate) use region::reservation::classify as region_classify;
-#[cfg(target_os = "linux")]
 pub(crate) use region::reservation::cell_extent_end as region_cell_extent_end;
+#[cfg(target_os = "linux")]
+pub(crate) use region::reservation::classify as region_classify;
 #[cfg(target_os = "linux")]
 pub(crate) use region::reservation::{PagedProbe, map_paged, paged_span, unmap_paged};
 pub(crate) use stats::arena_free_list_bytes;
@@ -142,8 +141,8 @@ pub(crate) use walk::arena_space_census;
 
 // inline.rs
 pub use inline::{
-    arena_start_fresh_general_block, js_inline_arena_slow_alloc, js_inline_arena_state,
-    sync_inline_arena_state, InlineArenaState,
+    InlineArenaState, arena_start_fresh_general_block, js_inline_arena_slow_alloc,
+    js_inline_arena_state, sync_inline_arena_state,
 };
 
 // allocators.rs
@@ -165,33 +164,33 @@ pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
 pub(crate) use walk::ArenaRegionTelemetry;
 #[cfg(test)]
 pub(crate) use walk::LARGE_EXTENT_HOLES_SABOTAGED;
+pub(crate) use walk::{
+    ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaObjectCursorBuilder,
+    ArenaTelemetrySnapshot, ArenaWalkOrder, arena_block_snapshots, arena_index_bases,
+    arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
+    for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
+    nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, old_bytes_above_tams,
+    young_allocation_census, young_into_minor, young_out_of_cycle, young_turned_old_live,
+};
 pub use walk::{
-    arena_block_count, arena_in_use_bytes, arena_total_bytes, arena_walk_objects,
+    ArenaResetStats, arena_block_count, arena_in_use_bytes, arena_total_bytes, arena_walk_objects,
     arena_walk_objects_addr_sorted, arena_walk_objects_filtered,
     arena_walk_objects_with_block_index, general_block_count, longlived_end,
-    old_arena_walk_objects, ArenaResetStats,
+    old_arena_walk_objects,
 };
-pub(crate) use walk::{
-    arena_block_snapshots, arena_index_bases, arena_telemetry_snapshot, clear_cycle_tams,
-    for_each_header_born_after, for_each_young_region_header, general_block_in_recent_window,
-    general_block_sizes, nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes,
-    old_bytes_above_tams, young_allocation_census, young_into_minor, young_out_of_cycle,
-    young_turned_old_live, ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor,
-    ArenaObjectCursorBuilder, ArenaTelemetrySnapshot, ArenaWalkOrder,
-};
+#[cfg(test)]
+pub(crate) use walk::{YOUNG_CLEAN_END_SABOTAGED, young_judged_for_tests};
 #[cfg(test)]
 pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_test};
-#[cfg(test)]
-pub(crate) use walk::{young_judged_for_tests, YOUNG_CLEAN_END_SABOTAGED};
 
 // reset.rs
 pub(crate) use reset::{
-    active_survivor_block_index_range, block_in_copying_from_space,
-    copying_active_survivor_in_use_bytes, copying_from_space_in_use_bytes,
-    discard_previously_idle_eden_pages, old_arena_reclaim_dead_blocks,
-    old_arena_reclaim_selected_dead_blocks, survivor_arena_reclaim_dead_blocks,
-    survivor_block_index_range, ArenaResetEmptyBlocksState, OldArenaReclaimDeadBlocksState,
-    SurvivorArenaReclaimDeadBlocksState,
+    ArenaResetEmptyBlocksState, OldArenaReclaimDeadBlocksState,
+    SurvivorArenaReclaimDeadBlocksState, active_survivor_block_index_range,
+    block_in_copying_from_space, copying_active_survivor_in_use_bytes,
+    copying_from_space_in_use_bytes, discard_previously_idle_eden_pages,
+    old_arena_reclaim_dead_blocks, old_arena_reclaim_selected_dead_blocks,
+    survivor_arena_reclaim_dead_blocks, survivor_block_index_range,
 };
 pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 
@@ -213,8 +212,10 @@ pub(crate) use stats::{old_gen_in_use_bytes_recomputed, old_gen_in_use_bytes_res
 
 // page_meta.rs (public + pub(crate) classification/page-meta API)
 pub(crate) use page_meta::{
-    arena_header_is_object_start, arena_object_start_at_or_below, classify_heap_generation,
-    classify_heap_space, classify_heap_space_in_range, classify_heap_storage_in_range,
+    HeapGeneration, HeapSpace, OldArenaSourceBlockSelection, OldPageMeta, OldPageSummary,
+    OldPageSweepTally, RegionOwnership, arena_header_is_object_start,
+    arena_object_start_at_or_below, classify_heap_generation, classify_heap_space,
+    classify_heap_space_in_range, classify_heap_storage_in_range,
     classify_heap_storage_in_range_by, classify_region_ownership, classify_small_block_space_by,
     generation_page_for_addr, materialize_promoted_page_runs_for_object,
     old_arena_block_range_index, old_arena_movable_block_ranges,
@@ -224,17 +225,16 @@ pub(crate) use page_meta::{
     old_page_account_swept_tally, old_page_meta_snapshot, old_page_summary,
     old_pages_begin_gc_cycle, old_pages_begin_minor_in_open_full, old_pages_reset_sweep_accounting,
     record_arena_object_start, uniform_heap_generation, unregister_old_object_pages,
-    unregister_old_objects_batch, HeapGeneration, HeapSpace, OldArenaSourceBlockSelection,
-    OldPageMeta, OldPageSummary, OldPageSweepTally, RegionOwnership,
+    unregister_old_objects_batch,
 };
 
 #[cfg(test)]
 pub(crate) use page_meta::{
+    DEFERRED_OLD_PAGE_REGISTRATION_CAP, GENERATION_CLASS_SHIFT,
     deferred_old_page_registrations_len, generation_page_base,
     old_arena_page_index_clear_for_tests, old_page_meta_for_tests,
     old_page_meta_snapshot_calls_for_tests, pending_promoted_page_runs, promoted_page_run_pending,
     register_block_space, register_promoted_page_run, reset_old_page_meta_snapshot_calls_for_tests,
-    DEFERRED_OLD_PAGE_REGISTRATION_CAP, GENERATION_CLASS_SHIFT,
 };
 
 #[cfg(test)]

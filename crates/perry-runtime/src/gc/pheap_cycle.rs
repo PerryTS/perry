@@ -27,7 +27,7 @@
 //! owned memory, 2 removes the tape from its registry (the hook then finds
 //! none), 4 runs once per cell because the header word is zero afterwards.
 
-use super::{GcHeader, GC_HEADER_SIZE};
+use super::{GC_HEADER_SIZE, GcHeader};
 
 /// What the page pass did, in the sweep's units.
 pub(in crate::gc) struct PagedFullStats {
@@ -40,7 +40,11 @@ pub(in crate::gc) struct PagedFullStats {
 /// fan-out (a synchronous full trace).
 pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     if !crate::pheap::collecting() {
-        return PagedFullStats { freed_bytes: 0, live_bytes: 0, dead_objects: 0 };
+        return PagedFullStats {
+            freed_bytes: 0,
+            live_bytes: 0,
+            dead_objects: 0,
+        };
     }
     if crate::pheap::young_collecting() {
         return finish_young(full_dead_owners_pruned);
@@ -387,8 +391,15 @@ fn verify_marks_after_trace() {
         let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };
         eprintln!(
             "[pheap-verify] FATAL: live object 0x{:x} slot 0x{:x} names unmarked cell 0x{:x} (missing_edges={} checked_objects={}) parent_header=0x{:016x} child_header=0x{:016x} young={} remset_len={}",
-            m.parent, m.slot, m.child, stats.missing_edges, stats.checked_marked_objects,
-            word(m.parent), word(m.child), crate::pheap::young_collecting(), crate::pheap::remset_len()
+            m.parent,
+            m.slot,
+            m.child,
+            stats.missing_edges,
+            stats.checked_marked_objects,
+            word(m.parent),
+            word(m.child),
+            crate::pheap::young_collecting(),
+            crate::pheap::remset_len()
         );
         std::process::abort();
     }

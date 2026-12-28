@@ -6,7 +6,7 @@
 //! `dead(...)` lists defs no read sees; `excluded(Reason)` a local that is
 //! not split.
 
-use crate::r#gen::webs::{body_webs, for_child_stmts, own_exprs, BodyWebs, ModuleElig, Role, Site};
+use crate::r#gen::webs::{BodyWebs, ModuleElig, Role, Site, body_webs, for_child_stmts, own_exprs};
 use perry_hir::{Expr, Function, Module, Stmt};
 use std::collections::HashMap;
 

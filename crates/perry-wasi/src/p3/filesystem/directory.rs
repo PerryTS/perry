@@ -1,7 +1,7 @@
 //! Demand-driven directory batches. The cursor and metadata syscalls stay on
 //! Turnloop's bounded blocking pool; no Store or guest memory crosses a wait.
 use super::types::{DirectoryEntry, ErrorCode};
-use crate::filesystem::{primitives, Dir};
+use crate::filesystem::{Dir, primitives};
 use futures_channel::oneshot;
 use futures_util::future::BoxFuture;
 use std::{
@@ -10,8 +10,8 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
-    component::{Destination, StreamProducer, StreamResult},
     StoreContextMut,
+    component::{Destination, StreamProducer, StreamResult},
 };
 
 type Cursor = Box<dyn Iterator<Item = std::io::Result<primitives::DirEntry>> + Send>;

@@ -169,8 +169,9 @@ fn adopting_an_instance_publishes_only_its_properties() {
         .find(|t| t.display == "t.ts:Item")
         .expect("Item facts");
     assert!(item.fields.iter().any(|f| f.key == "publicValue"));
-    assert!(item
-        .fields
-        .iter()
-        .all(|f| f.key != "[[PromiseResult]]" && f.key != "[[PromiseReason]]"));
+    assert!(
+        item.fields
+            .iter()
+            .all(|f| f.key != "[[PromiseResult]]" && f.key != "[[PromiseReason]]")
+    );
 }

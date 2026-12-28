@@ -1,7 +1,7 @@
 //! Producer completion is synchronous; consumer reactions remain jobs.
 use super::*;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader, JsThis,
+    ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 
 extern "C" fn completion(

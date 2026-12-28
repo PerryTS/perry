@@ -520,7 +520,7 @@ pub(crate) unsafe fn holder_word_blocks_store(
     if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         && bits & crate::value::POINTER_MASK != 0
     {
-        use super::layout_probe::chain_glue::{holder_store_answer, StoreAnswer};
+        use super::layout_probe::chain_glue::{StoreAnswer, holder_store_answer};
         match holder_store_answer(
             (bits & crate::value::POINTER_MASK) as *const ObjectHeader,
             key,

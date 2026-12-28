@@ -1,4 +1,4 @@
-use super::{bindings::wasi::cli::*, Exit, State, TerminalInput, TerminalOutput};
+use super::{Exit, State, TerminalInput, TerminalOutput, bindings::wasi::cli::*};
 use std::io::IsTerminal;
 use wasmtime::component::Resource;
 
@@ -78,24 +78,36 @@ mod tests {
     #[test]
     fn defaults_expose_no_environment_directory_or_terminals() {
         let mut state = State::new(&WasiOptions::default()).unwrap();
-        assert!(environment::Host::get_arguments(&mut state)
-            .unwrap()
-            .is_empty());
-        assert!(environment::Host::get_environment(&mut state)
-            .unwrap()
-            .is_empty());
-        assert!(environment::Host::initial_cwd(&mut state)
-            .unwrap()
-            .is_none());
-        assert!(terminal_stdin::Host::get_terminal_stdin(&mut state)
-            .unwrap()
-            .is_none());
-        assert!(terminal_stdout::Host::get_terminal_stdout(&mut state)
-            .unwrap()
-            .is_none());
-        assert!(terminal_stderr::Host::get_terminal_stderr(&mut state)
-            .unwrap()
-            .is_none());
+        assert!(
+            environment::Host::get_arguments(&mut state)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            environment::Host::get_environment(&mut state)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            environment::Host::initial_cwd(&mut state)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            terminal_stdin::Host::get_terminal_stdin(&mut state)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            terminal_stdout::Host::get_terminal_stdout(&mut state)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            terminal_stderr::Host::get_terminal_stderr(&mut state)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

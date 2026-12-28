@@ -11,12 +11,12 @@ use crate::nanbox::double_literal;
 use crate::native_value::{ExpectedNativeRep, LoweredValue, MaterializationReason, NativeRep};
 use crate::rooting;
 use crate::type_analysis::{is_numeric_expr, is_provably_not_bigint};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, PTR};
 
 use super::{
-    i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value, lower_js_args_array,
-    lower_math_operand, materialize_js_value, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_str_handle, unbox_to_i64, FnCtx,
+    FnCtx, i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value,
+    lower_js_args_array, lower_math_operand, materialize_js_value, nanbox_pointer_inline,
+    nanbox_string_inline, unbox_str_handle, unbox_to_i64,
 };
 
 fn lowered_value_to_iter_result_f64(
@@ -1373,7 +1373,7 @@ fn get_only_descriptor_getter<'e>(
 #[cfg(test)]
 mod define_get_accessor_tests {
     use super::*;
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{Class, ClassField, Module, ModuleInitKind, Stmt};
 

@@ -1588,12 +1588,11 @@ impl LlModule {
     pub(crate) fn codegen_unit_parts(&self, n: usize) -> Vec<CodegenUnitPart<'_>> {
         let funcs = self.deduped_function_refs();
         if n <= 1 || funcs.len() <= 1 {
-            let gc_leaf_callees =
-                Arc::new(if crate::codegen::helpers::scan_roots() {
-                    crate::gc_call_effects::transitive_leaf_functions(&self.gc_effects(), &funcs)
-                } else {
-                    HashSet::new()
-                });
+            let gc_leaf_callees = Arc::new(if crate::codegen::helpers::scan_roots() {
+                crate::gc_call_effects::transitive_leaf_functions(&self.gc_effects(), &funcs)
+            } else {
+                HashSet::new()
+            });
             return vec![CodegenUnitPart {
                 pre: String::new(),
                 post: String::new(),
@@ -2173,18 +2172,20 @@ fn finish_texts(
             std::thread::Builder::new()
                 .name(format!("perry-text-finish-{worker}"))
                 .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, move || loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if i >= total {
-                        break;
+                .spawn_scoped(scope, move || {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= total {
+                            break;
+                        }
+                        let (text, finish) = queue[i]
+                            .lock()
+                            .expect("text finish queue poisoned")
+                            .take()
+                            .expect("each text is finished once");
+                        let finished = finish.apply(text, gc_leaf_callees);
+                        *done[i].lock().expect("text finish results poisoned") = Some(finished);
                     }
-                    let (text, finish) = queue[i]
-                        .lock()
-                        .expect("text finish queue poisoned")
-                        .take()
-                        .expect("each text is finished once");
-                    let finished = finish.apply(text, gc_leaf_callees);
-                    *done[i].lock().expect("text finish results poisoned") = Some(finished);
                 })
                 .expect("spawn text finish worker");
         }

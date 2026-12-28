@@ -810,9 +810,8 @@ impl LlFunction {
         let native = crate::codegen::helpers::scan_roots();
         let record = format!("%r{}", self.reg_counter.next());
         let elem = if native { "i64" } else { "double" };
-        self.entry_allocas.push(format!(
-            "  {record} = alloca [{count} x {elem}], align 8"
-        ));
+        self.entry_allocas
+            .push(format!("  {record} = alloca [{count} x {elem}], align 8"));
         let mut fields = Vec::new();
         for i in 0..count {
             let field = format!("%r{}", self.reg_counter.next());
@@ -1490,9 +1489,7 @@ impl LlFunction {
 
     pub(crate) fn text_finish(&self, gc_leaf_callees: &HashSet<String>) -> TextFinish {
         TextFinish {
-            precise_roots: self
-                .has_homes
-                .then_some(self.home_count),
+            precise_roots: self.has_homes.then_some(self.home_count),
             annotate_leaf_calls: self.has_homes && !gc_leaf_callees.is_empty(),
             rewrite_eh_phis: self.personality.is_some(),
         }
@@ -1926,14 +1923,18 @@ mod define_header_tests {
         let mut function = probe();
         function.force_inline = true;
         function.no_inline = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" noinline"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" noinline")
+        );
         function.no_inline = false;
         function.inline_hint = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" inlinehint"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" inlinehint")
+        );
     }
 
     /// A shadow frame that no slot write reaches roots nothing, so it renders

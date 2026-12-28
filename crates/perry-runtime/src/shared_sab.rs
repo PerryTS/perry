@@ -23,7 +23,7 @@
 //! is exactly the key the futex wait/notify table ([`crate::atomics_futex`])
 //! uses to match a `notify` on one agent with a `wait` parked on another.
 
-use std::alloc::{alloc_zeroed, handle_alloc_error, Layout};
+use std::alloc::{Layout, alloc_zeroed, handle_alloc_error};
 use std::collections::HashSet;
 
 std::thread_local! {
@@ -42,7 +42,7 @@ use crate::buffer::BufferHeader;
 // `GC_FLAG_PINNED` is deliberately NOT imported: the #7645 custody gate reads a
 // bare mention of the token as a pin creation, and this module only ever masks
 // with it (in the header-survival test). Spelled in full at those two reads.
-use crate::gc::{GcHeader, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER};
+use crate::gc::{GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER, GcHeader};
 
 /// Set of `BufferHeader` addresses that back a `SharedArrayBuffer`.
 static SHARED_SAB_REGISTRY: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
@@ -155,10 +155,12 @@ pub(crate) fn alloc_shared_sab_impl(size: u32) -> *mut BufferHeader {
 }
 
 pub(crate) fn wrap_shared_sab(block: usize) -> *mut BufferHeader {
-    assert!(registry()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&block));
+    assert!(
+        registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&block)
+    );
     unsafe {
         let owner = crate::buffer::store::store_alloc(
             GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER,

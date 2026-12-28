@@ -7,7 +7,7 @@ use crate::nanbox::POINTER_MASK_I64;
 use crate::type_analysis::{is_array_expr, is_string_expr, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I1, I32, I64};
 
-use super::{lower_expr, static_string_lowering_enabled, FnCtx};
+use super::{FnCtx, lower_expr, static_string_lowering_enabled};
 
 /// Lower string `.length` as an inline UTF-16 count or a heap-header load.
 ///

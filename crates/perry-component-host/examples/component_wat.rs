@@ -1,5 +1,5 @@
 //! Encode canonical WAT fixtures for native TypeScript acceptance tests.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {

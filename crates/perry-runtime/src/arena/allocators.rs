@@ -322,7 +322,7 @@ fn arena_alloc_gc_old_registered(
     take_hole: impl FnOnce(usize) -> Option<usize>,
     register: impl FnOnce(usize, usize),
 ) -> *mut u8 {
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
+    use crate::gc::{GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE, GcHeader};
 
     // Same alignment-preservation rationale as `arena_alloc_gc`.
     let pad = align.max(8);
@@ -427,7 +427,7 @@ pub(crate) fn arena_alloc_gc_old_excluding_pages(
         !crate::gc::host_active(),
         "standalone arena operation under external GC"
     );
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
+    use crate::gc::{GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE, GcHeader};
 
     let pad = align.max(8);
     let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
@@ -529,7 +529,7 @@ pub(crate) fn arena_alloc_gc_survivor(size: usize, align: usize, obj_type: u8) -
         !crate::gc::host_active(),
         "standalone arena operation under external GC"
     );
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
+    use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
 
     let total = gc_padded_total_size(size, align);
     let idx = inactive_survivor_index();
@@ -682,7 +682,7 @@ thread_local! {
 /// and kinds requiring exact starts still update the R2 region bitmap.
 #[inline(always)]
 unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8 {
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
+    use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
     let header = raw as *mut GcHeader;
     // GcHeader is exactly eight initialized bytes with no padding. Write its
     // native image as one aligned word, as generated class births do; an
@@ -707,7 +707,7 @@ unsafe fn init_young_header(raw: *mut u8, total: usize, obj_type: u8) -> *mut u8
 /// the live birth colour is ORed into the flags byte here, at the allocation.
 #[inline(always)]
 unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) -> *mut u8 {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     let header = raw as *mut GcHeader;
     let birth_flags = crate::gc::gc_birth_extra_flags();
     let image = idle_image | (u64::from(birth_flags) << 8);
@@ -795,7 +795,7 @@ pub(super) fn paged_raw(size: usize) -> *mut u8 {
 /// A cell that is old from birth, with its header (`ARENA | TENURED`): the
 /// payload address.
 fn paged_old_birth(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
+    use crate::gc::{GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE, GcHeader};
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
     let total = gc_padded_total_size(size, align);

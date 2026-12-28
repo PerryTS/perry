@@ -102,7 +102,9 @@ thread_local! {
 /// The root scan's decision about build 14's own stack scan. In compare mode
 /// that scan is not run: the scan of this step runs after the precise trace.
 /// In scan mode it is not run either: [`scan_roots`] replaces it.
-pub(super) fn scan_decision(decision: ConservativeStackScanDecision) -> ConservativeStackScanDecision {
+pub(super) fn scan_decision(
+    decision: ConservativeStackScanDecision,
+) -> ConservativeStackScanDecision {
     if !scan::comparing() && !scan::scanning() {
         return decision;
     }
@@ -134,7 +136,9 @@ fn returns_into_code(word: u64) -> bool {
                         continue;
                     }
                     if let Some((lo, hi)) = range.split_once('-') {
-                        if let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16)) {
+                        if let (Ok(lo), Ok(hi)) =
+                            (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
+                        {
                             ranges.push((lo, hi));
                         }
                     }
@@ -147,7 +151,10 @@ fn returns_into_code(word: u64) -> bool {
         }
         unsafe {
             let b = |k: usize| *((w - k) as *const u8);
-            b(5) == 0xE8 || [2usize, 3, 6, 7].iter().any(|&k| b(k) == 0xFF && (b(k - 1) >> 3) & 7 == 2)
+            b(5) == 0xE8
+                || [2usize, 3, 6, 7]
+                    .iter()
+                    .any(|&k| b(k) == 0xFF && (b(k - 1) >> 3) & 7 == 2)
         }
     })
 }
@@ -297,7 +304,13 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
             if young { "young" } else { "full" },
             if alloc_point { "alloc" } else { "precise" },
             cells,
-            f.iter().sum::<u64>(), f[0], f[1], f[2], f[3], f[4], f[5]
+            f.iter().sum::<u64>(),
+            f[0],
+            f[1],
+            f[2],
+            f[3],
+            f[4],
+            f[5]
         );
     }
 }
@@ -320,7 +333,12 @@ pub(super) fn live_line(kind: &str) {
     });
     eprintln!(
         "[live] kind={kind} new_cells={} new_bytes={} survivor_cells={} survivor_bytes={} old_cells={} old_bytes={} committed={}",
-        cells[0], bytes[0], cells[1], bytes[1], cells[2], bytes[2],
+        cells[0],
+        bytes[0],
+        cells[1],
+        bytes[1],
+        cells[2],
+        bytes[2],
         crate::pheap::committed_bytes()
     );
 }
@@ -328,13 +346,18 @@ pub(super) fn live_line(kind: &str) {
 #[cold]
 #[inline(never)]
 fn missed(cell: usize, value: u64, slot: usize, lo: usize, top: usize, words: u64) -> ! {
-    let (pc, function) = pin::native_root_slot_context().map_or((0, 0), |c| (c.ip, c.function_address));
+    let (pc, function) =
+        pin::native_root_slot_context().map_or((0, 0), |c| (c.ip, c.function_address));
     eprintln!(
         "[noroots] MISSED cell=0x{cell:x} value=0x{value:016x} form={} slot=0x{slot:x} slot_in_scan_range={} \
          frame_pc=0x{pc:x} frame_fn=0x{function:x} kind={} scan=[0x{lo:x},0x{top:x}) words={words} sabotage={} (FATAL)",
         if value >> 48 == 0 { "raw" } else { "boxed" },
         slot >= lo && slot < top,
-        if crate::pheap::young_collecting() { "young" } else { "full" },
+        if crate::pheap::young_collecting() {
+            "young"
+        } else {
+            "full"
+        },
         scan::sabotage()
     );
     std::process::abort();
@@ -395,7 +418,12 @@ fn build_groups(hits: &[(usize, usize, u8)], lo: usize, mut live: Vec<usize>) ->
                     (usize::MAX - rets[i - 1].0, rets[i - 1].1)
                 }
             };
-            let g = map.entry((order, form)).or_insert_with(|| Group { class: 8 + form, detail, words: 0, cells: Vec::new() });
+            let g = map.entry((order, form)).or_insert_with(|| Group {
+                class: 8 + form,
+                detail,
+                words: 0,
+                cells: Vec::new(),
+            });
             g.words += 1;
             g.cells.push((header, form));
         }
@@ -410,7 +438,12 @@ fn build_groups(hits: &[(usize, usize, u8)], lo: usize, mut live: Vec<usize>) ->
     let keeps = scan::keeps();
     let mut map: std::collections::BTreeMap<(u8, usize, usize), Group> = BTreeMap::new();
     let mut add = |class: u8, order: usize, detail: usize, header: usize, form: u8| {
-        let g = map.entry((class, order, detail)).or_insert_with(|| Group { class, detail, words: 0, cells: Vec::new() });
+        let g = map.entry((class, order, detail)).or_insert_with(|| Group {
+            class,
+            detail,
+            words: 0,
+            cells: Vec::new(),
+        });
         g.words += 1;
         g.cells.push((header, form));
     };
@@ -552,7 +585,9 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
             return;
         }
         let had = hits.len();
-        scan::named(word, &mut |cell, form| hits.push((cell.header as usize, at, form as u8)));
+        scan::named(word, &mut |cell, form| {
+            hits.push((cell.header as usize, at, form as u8))
+        });
         if hits.len() != had || seed_malloc(word, &mut malloc_roots) {
             cand += 1;
             return;
@@ -694,9 +729,21 @@ fn finish(p: Pending, after: Option<Marked>) {
              scan_ns={} maps_ns={}",
             if p.young { "young" } else { "full" },
             if p.alloc_point { "alloc" } else { "precise" },
-            p.words, p.cand, p.named, p.precise_slots, p.precise_cells,
-            f.iter().sum::<u64>(), f[0], f[1], f[2], f[3], f[4], f[5], p.malloc_roots,
-            p.scan_ns, p.maps_ns
+            p.words,
+            p.cand,
+            p.named,
+            p.precise_slots,
+            p.precise_cells,
+            f.iter().sum::<u64>(),
+            f[0],
+            f[1],
+            f[2],
+            f[3],
+            f[4],
+            f[5],
+            p.malloc_roots,
+            p.scan_ns,
+            p.maps_ns
         );
     }
 }

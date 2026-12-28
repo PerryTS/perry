@@ -44,9 +44,9 @@
 //! Structural: both are decided from the HIR once per module (`OwnerFacts`),
 //! keyed by the address of the read or snapshot expression the walk meets.
 
+use crate::r#gen::{Fx, Gen};
 use crate::model::NodeId;
 use crate::pts::{FxHashMap, FxHashSet};
-use crate::r#gen::{Fx, Gen};
 use perry_hir::walker::{
     module_for_each_expr, stmt_any_expr, stmt_for_each_child, walk_expr_children,
 };

@@ -5,10 +5,10 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
-use super::body::{position, File, FileError, Global, Signature, SourceFile};
+use super::body::{File, FileError, Global, Signature, SourceFile, position};
 use super::class::Source;
 use super::ir::{Scalar, Struct, Value};
-use super::library::{refusal, Library};
+use super::library::{Library, refusal};
 use super::number::{Kind, Typed};
 use crate::error::LowerError;
 use crate::ir as hir;

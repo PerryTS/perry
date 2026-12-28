@@ -99,7 +99,9 @@ fn chw4_keep_static_has_instance_runs() {
 #[test]
 fn chw4_keep_defined_on_parent_runs() {
     let pf = run(
-        &format!("{VALUE_EXTENDS}\nObject.defineProperty(B, Symbol.hasInstance, {{ value: (v: any) => {{ v.f = function () {{ return 7; }}; return true; }} }});"),
+        &format!(
+            "{VALUE_EXTENDS}\nObject.defineProperty(B, Symbol.hasInstance, {{ value: (v: any) => {{ v.f = function () {{ return 7; }}; return true; }} }});"
+        ),
         "A",
     );
     assert_ne!(probe_call(&pf), Verdict::T0Mono, "{}", pf.dump_text());

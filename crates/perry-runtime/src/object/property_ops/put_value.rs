@@ -3,7 +3,7 @@
 //! Routes Proxy traps, integer-indexed exotics, exotic expando cells, and
 //! the ordinary receiver-aware `[[Set]]` walk.
 
-use super::primitive_base::{put_on_primitive, PrimitiveBase};
+use super::primitive_base::{PrimitiveBase, put_on_primitive};
 use super::*;
 use crate::codegen_abi::LayoutWord;
 

@@ -1,8 +1,8 @@
 use super::for_await::lower_runtime_for_await_iterator_body;
 use super::*;
 use crate::lower::{
-    collection_item_type, lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw, CollectionView,
-    CollectionWalk,
+    CollectionView, CollectionWalk, collection_item_type, lazy_or_index_elem,
+    wrap_lazy_for_of_body_close_on_throw,
 };
 
 mod iterator_protocol;

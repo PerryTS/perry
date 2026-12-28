@@ -906,13 +906,8 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
     let start = Instant::now();
     crate::arena::old_pages_begin_gc_cycle();
     clear_mark_seeds();
-    let state = GcCycleState::new_minor_fallback(
-        trigger,
-        trace,
-        start,
-        progress_kind,
-        prev_in_alloc,
-    );
+    let state =
+        GcCycleState::new_minor_fallback(trigger, trace, start, progress_kind, prev_in_alloc);
     BudgetedGcCycle {
         collection_kind: state.collection_kind(),
         state,
@@ -1235,7 +1230,9 @@ pub(in crate::gc) fn gc_drain_active_budgeted_cycle(cause: &'static str) {
     }
     log(steps);
     if crate::gc::diagnostic_hooks::enabled() {
-        eprintln!("[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection");
+        eprintln!(
+            "[gc-drain] WARNING: parked budgeted cycle could not be drained before synchronous collection"
+        );
     }
 }
 
@@ -1297,7 +1294,9 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
     super::diagnostic_hooks::site_set_full_site("park_idle_reclaim");
     // STEP VII-3, rule NP-5: the entry of the idle full.
     crate::pheap::scan::from_entry(|| {
-        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::IdleReclaim))
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::IdleReclaim,
+        ))
     })
     .emit_after_current();
     before.saturating_sub(crate::pheap::old_bytes()) as u64
@@ -1319,7 +1318,11 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     // reclaim is paid below by the synchronous full.
     let paged_sync = crate::pheap::full_only();
     if gc_budgeted_cycle_active()
-        || if paged_sync { gc_start_guards_hold() } else { gc_budgeted_start_blocked() }
+        || if paged_sync {
+            gc_start_guards_hold()
+        } else {
+            gc_budgeted_start_blocked()
+        }
         || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
         || super::schedule::budgeted_old_reclaim_forced()
     {
@@ -1385,7 +1388,9 @@ fn park_sync_full(why: &'static str) -> bool {
     super::diagnostic_hooks::site_set_full_site("park_old_reclaim");
     // STEP VII-3, rule NP-5: the entry of the park full.
     crate::pheap::scan::from_entry(|| {
-        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
+            GcTriggerKind::OldGenBytes,
+        ))
     })
     .emit_after_current();
     if super::super::telemetry::gc_log_enabled() {

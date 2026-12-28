@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use super::super::build_cache::{known_fingerprint, FileFingerprint};
+use super::super::build_cache::{FileFingerprint, known_fingerprint};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::commands::compile) struct LinkInputs {

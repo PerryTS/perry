@@ -12,11 +12,7 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
             return 0;
         }
         let style: i64 = objc2::msg_send![tc, userInterfaceStyle];
-        if style == 2 {
-            1
-        } else {
-            0
-        } // 2 = UIUserInterfaceStyleDark
+        if style == 2 { 1 } else { 0 } // 2 = UIUserInterfaceStyleDark
     }
 }
 

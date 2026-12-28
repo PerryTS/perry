@@ -122,12 +122,16 @@ fn a_json_computed_read_is_never_object_prototype() {
     for make in ["JSON.parse(\"\" + k)", "Object.fromEntries([[k, 1]])"] {
         let (ok, d) = run(
             SETUP_ARGV,
-            &format!("const j: any = {make};\nconst p: any = j[k];\np.zz = box;\nconst o: any = {{}};\next(o.zz);\nconsole.log(box.witness);"),
+            &format!(
+                "const j: any = {make};\nconst p: any = j[k];\np.zz = box;\nconst o: any = {{}};\next(o.zz);\nconsole.log(box.witness);"
+            ),
         );
         assert!(ok, "{d}");
         let (ok, d) = run(
             SETUP_ARGV,
-            &format!("const j: any = {make};\nconst p: any = j.__proto__;\np.zz = box;\nconst o: any = {{}};\next(o.zz);\nconsole.log(box.witness);"),
+            &format!(
+                "const j: any = {make};\nconst p: any = j.__proto__;\np.zz = box;\nconst o: any = {{}};\next(o.zz);\nconsole.log(box.witness);"
+            ),
         );
         assert!(!ok, "{d}");
     }

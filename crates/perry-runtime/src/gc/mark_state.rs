@@ -12,7 +12,7 @@
 //! An arena object therefore never carries `GC_FLAG_MARKED` in its header; a
 //! header that still says so is ignored for an arena object.
 
-use super::{GcHeader, GC_FLAG_ARENA, GC_FLAG_MARKED};
+use super::{GC_FLAG_ARENA, GC_FLAG_MARKED, GcHeader};
 
 /// The block mark bits of `header` when it is an arena object.
 #[inline(always)]

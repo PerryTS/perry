@@ -1,4 +1,4 @@
-use super::super::{validate_effects, RealmEffect, RealmFormatArgs};
+use super::super::{RealmEffect, RealmFormatArgs, validate_effects};
 use super::tests::load_one;
 
 #[test]

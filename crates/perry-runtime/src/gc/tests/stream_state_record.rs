@@ -5,7 +5,7 @@
 //! from `every_stream_sabotage_makes_its_witness_red`): `record_trace` (the
 //! meta record's and the cell's GC arms skip the record edge) and
 //! `record_barrier` (a record store skips its write barrier).
-use crate::node_stream::native_hooks::tests::{new_rot13, FamilyReset, Rot13Opts};
+use crate::node_stream::native_hooks::tests::{FamilyReset, Rot13Opts, new_rot13};
 use crate::node_stream::{test_read_inert_slot, test_record_slot_bits, test_write_inert_slot};
 use crate::value::{JSValue, TAG_TRUE, TAG_UNDEFINED};
 

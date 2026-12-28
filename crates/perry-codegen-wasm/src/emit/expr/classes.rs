@@ -853,7 +853,7 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_frame_begin(func, 3);
                 self.emit_store_const(func, 0, f64::from_bits(class_bits)); // slot 0 = class handle
                 self.emit_store_const(func, 1, f64::from_bits(method_bits)); // slot 1 = method name
-                                                                             // Build args array
+                // Build args array
                 self.emit_frame_begin(func, 0);
                 self.emit_memcall(func, "array_new", 0);
                 for arg in args {

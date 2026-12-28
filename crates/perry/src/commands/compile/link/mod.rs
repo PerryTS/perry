@@ -22,7 +22,7 @@
 //! initial `Command::new(<toolchain>)` + sysroot/triple/entry-rewrite prelude
 //! lives in the sibling module.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,16 +31,16 @@ use std::process::Command;
 use crate::OutputFormat;
 
 use super::{
-    android_target, apple_sdk_version, dedup_native_lib_for_tier3, dedup_runtime_for_tier3,
-    dedup_stdlib_for_tier3, dedup_ui_lib_against_linked_libs, find_lld_link, find_llvm_tool,
-    find_msvc_lib_paths, find_msvc_link_exe, find_perry_windows_sdk, find_stdlib_library,
-    find_ui_library, find_visionos_swift_runtime, find_watchos_swift_runtime, is_android_target,
+    CompilationContext, StdlibEvidence, WindowsTargetArch, android_target, apple_sdk_version,
+    dedup_native_lib_for_tier3, dedup_runtime_for_tier3, dedup_stdlib_for_tier3,
+    dedup_ui_lib_against_linked_libs, find_lld_link, find_llvm_tool, find_msvc_lib_paths,
+    find_msvc_link_exe, find_perry_windows_sdk, find_stdlib_library, find_ui_library,
+    find_visionos_swift_runtime, find_watchos_swift_runtime, is_android_target,
     is_native_windows_target, is_windows_target, localize_bundled_jni_in_stdlib,
     localize_stdlib_stub_symbols, rust_target_triple, strip_bundled_runtime_from_well_known_lib,
     strip_bundled_shared_deps_from_well_known_lib, strip_duplicate_objects_from_lib_with_evidence,
     strip_duplicate_objects_from_well_known_lib, windows_pe_subsystem_flag,
-    windows_subsystem_needs_ui, windows_target_arch, CompilationContext, StdlibEvidence,
-    WindowsTargetArch,
+    windows_subsystem_needs_ui, windows_target_arch,
 };
 
 mod archive_cache;
@@ -72,12 +72,12 @@ mod watchos_frameworks;
 mod windows_link;
 mod winui_assets;
 
-use archive_cache::{prepare_well_known_archives, PreparedArchiveInputs};
+use archive_cache::{PreparedArchiveInputs, prepare_well_known_archives};
 pub(super) use build_and_run::build_and_run_link;
 pub(super) use elf_linker::debug_build_linker;
 use link_cache::prepare_link_cache_status;
 pub(super) use link_cache::{
-    file_stamp, input_file_digest, write_link_cache_manifest, ByStamp, LinkCacheStatus,
+    ByStamp, LinkCacheStatus, file_stamp, input_file_digest, write_link_cache_manifest,
 };
 pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
@@ -938,8 +938,8 @@ mod optional_framework_dir_tests;
 #[cfg(test)]
 mod response_file_tests {
     use super::{
-        link_args_need_response_file, quote_response_arg, response_file_arg,
-        response_file_contents, INLINE_LINK_ARG_BYTES_MAX,
+        INLINE_LINK_ARG_BYTES_MAX, link_args_need_response_file, quote_response_arg,
+        response_file_arg, response_file_contents,
     };
 
     #[test]

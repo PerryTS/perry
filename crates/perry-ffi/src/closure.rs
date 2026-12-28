@@ -130,7 +130,7 @@ unsafe extern "C" {
 /// count, and facts such as a rest parameter or `.length`. Build one with
 /// [`js_function_info!`](crate::js_function_info) — the only safe
 /// constructor takes the body's typed pointer.
-pub use perry_abi::{JsFunctionInfo, FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT};
+pub use perry_abi::{FN_ARROW, FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT, JsFunctionInfo};
 
 /// A `&'static JsFunctionInfo` for the native body `body` declaring `n` JS
 /// parameters — checked: the cast to [`JsBody0`]..[`JsBody16`] fails to

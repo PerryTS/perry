@@ -1,6 +1,6 @@
 //! One header-word admission and owner/view resolution for byte cells.
 use super::FnCtx;
-use crate::types::{LlvmType, DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, LlvmType, PTR};
 
 /// Which owners an admission lets through. Every caller names its choice:
 /// the choice is a claim about how the caller accesses the elements.
@@ -863,7 +863,7 @@ mod native_owner_tests;
 
 #[cfg(test)]
 mod tests {
-    use perry_hir::{types::Type, Expr, Stmt};
+    use perry_hir::{Expr, Stmt, types::Type};
 
     fn add_indexed_loop_read(function: &mut perry_hir::Function) {
         let mut body = std::mem::take(&mut function.body);
@@ -948,8 +948,7 @@ mod tests {
                         .unwrap();
                     let slot = format!("%{slot}");
                     assert!(
-                        roots.contains_key(&slot)
-                            || ir.contains(&format!("{slot} = alloca i64")),
+                        roots.contains_key(&slot) || ir.contains(&format!("{slot} = alloca i64")),
                         "{mode}: {field}{slot} must be a statepoint root"
                     );
                 }
@@ -1064,8 +1063,7 @@ mod tests {
                     .unwrap()
             );
             assert!(
-                roots.contains_key(&slot)
-                    || body.contains(&format!("{slot} = alloca i64")),
+                roots.contains_key(&slot) || body.contains(&format!("{slot} = alloca i64")),
                 "{mode}: receiver {slot} must be a statepoint root"
             );
         });

@@ -350,8 +350,8 @@ pub fn keepalive_parameter(
     {
         use std::os::windows::io::AsRawSocket;
         use windows_sys::Win32::Networking::WinSock::{
-            getsockopt, setsockopt, WSAGetLastError, IPPROTO_TCP, TCP_KEEPCNT, TCP_KEEPIDLE,
-            TCP_KEEPINTVL,
+            IPPROTO_TCP, TCP_KEEPCNT, TCP_KEEPIDLE, TCP_KEEPINTVL, WSAGetLastError, getsockopt,
+            setsockopt,
         };
         let name = match field {
             1 => TCP_KEEPIDLE,

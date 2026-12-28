@@ -1,6 +1,6 @@
 //! Summarization: indexing, slicing, planning and building the summaries.
 
-use super::body::{encode_body, BodyCall, BodyCons, BodyInput, CallOperand, Operand};
+use super::body::{BodyCall, BodyCons, BodyInput, CallOperand, Operand, encode_body};
 use super::*;
 
 /// Index of the constraints and calls that mention owned nodes.

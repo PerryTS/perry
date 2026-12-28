@@ -106,14 +106,26 @@ pub(crate) struct RuntimeFacts {
 /// archives do not export (checked over the workspace sidecar by
 /// `perry-gc-effects`' `workspace_sidecar` test, which reads this list).
 pub(crate) const OVERRIDES: &[(&str, GcCallEffect, &str)] = &[
-    ("perry_birth_class", GcCallEffect::AllocNoReentry,
-     "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf"),
-    ("perry_birth_empty_array", GcCallEffect::AllocNoReentry,
-     "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf"),
-    ("perry_birth_empty_array_16", GcCallEffect::AllocNoReentry,
-     "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf"),
-    ("perry_birth_empty_array_n", GcCallEffect::AllocNoReentry,
-     "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf"),
+    (
+        "perry_birth_class",
+        GcCallEffect::AllocNoReentry,
+        "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf",
+    ),
+    (
+        "perry_birth_empty_array",
+        GcCallEffect::AllocNoReentry,
+        "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf",
+    ),
+    (
+        "perry_birth_empty_array_16",
+        GcCallEffect::AllocNoReentry,
+        "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf",
+    ),
+    (
+        "perry_birth_empty_array_n",
+        GcCallEffect::AllocNoReentry,
+        "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf",
+    ),
 ];
 
 /// The runtime call-effect facts one compilation reads.
@@ -1037,7 +1049,6 @@ mod tests {
                 && !ir.contains("call void @allocating_generated() \"gc-leaf-function\""),
             "allocating generated callee must stay unmarked:\n{ir}"
         );
-
     }
 
     /// The no-table fallback: nothing proven, overrides kept.

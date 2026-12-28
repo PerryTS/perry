@@ -8,7 +8,7 @@
 //! dynamically mutated calls, so it must retain generic property-key
 //! dispatch.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -687,7 +687,10 @@ fn proven_index_routes_to_live_clone_while_unproven_index_keeps_public_fallback(
     let generic = function_body(&ir, &format!("@{public_symbol}$generic("));
 
     assert!(
-        clone.lines().next().is_some_and(|line| line.contains(" alwaysinline ")),
+        clone
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains(" alwaysinline ")),
         "the proven index clone must be admitted before RS4GC turns its call into a statepoint:\n{clone}"
     );
     assert!(
@@ -700,7 +703,10 @@ fn proven_index_routes_to_live_clone_while_unproven_index_keeps_public_fallback(
 
     assert!(
         !clone.contains("js_typed_i32_arg_to_raw")
-            && clone.lines().next().is_some_and(|line| line.contains("i32 %argi12"))
+            && clone
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains("i32 %argi12"))
             && clone.contains("arr.guard.deref")
             && clone.contains("call double @perry_array_read_cold_shared("),
         "the clone must take the established integer proof raw and use a guarded direct-slot tier:\n{clone}"

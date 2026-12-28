@@ -42,11 +42,7 @@ fn control_and_negative(make: &str, write: &str, use_: &str, key: &str, foreign:
         let src = |w: &str| {
             let program =
                 format!("function main() {{ {make} {w} return {use_}; }}\nconsole.log(main());");
-            if foreign {
-                unseen(&program)
-            } else {
-                program
-            }
+            if foreign { unseen(&program) } else { program }
         };
         let pf = facts_with(
             &src(""),
@@ -601,7 +597,9 @@ fn a_sealed_regexp_prototype_write_keeps_the_native_member() {
     // `Object.prototype.test = f` is shadowed by the own `RegExp.prototype.test`.
     for w in ["RegExp", "Object"] {
         for units in [false, true] {
-            let src = &format!("function main() {{ const r: any = /a/; ({w}.prototype as any).test = function () {{ return false; }}; return r.test(\"a\"); }}\nconsole.log(main());");
+            let src = &format!(
+                "function main() {{ const r: any = /a/; ({w}.prototype as any).test = function () {{ return false; }}; return r.test(\"a\"); }}\nconsole.log(main());"
+            );
             let pf = one(src, units);
             let v = verdicts_in(&pf, 0, "test", true);
             assert!(native(&v), "units={units}: {v:?}\n{}", pf.dump_text());
@@ -654,8 +652,8 @@ fn a_buffer_reader_is_a_native_member_until_buffer_prototype_is_written() {
             for unit in [false, true] {
                 let src = |w: &str| {
                     format!(
-                    "function main() {{ const b = Buffer.alloc(8); {w} return b.{key}(0); }}\nconsole.log(main());"
-                )
+                        "function main() {{ const b = Buffer.alloc(8); {w} return b.{key}(0); }}\nconsole.log(main());"
+                    )
                 };
                 let cfg = FactsConfig {
                     unit,
@@ -730,7 +728,9 @@ fn a_computed_own_store_shadows_only_a_member_its_key_can_name() {
             ("o[Math.random()] = 1;", false),
             ("o[Symbol()] = 1;", false),
         ] {
-            let src = format!("function main() {{ const o: any = {birth}; const other: any = {birth}; {write} return {call}; }} console.log(main());");
+            let src = format!(
+                "function main() {{ const o: any = {birth}; const other: any = {birth}; {write} return {call}; }} console.log(main());"
+            );
             let pf = facts(&src);
             let v = verdicts_in(&pf, 0, key, true);
             if shadows {
@@ -748,7 +748,9 @@ fn a_getter_only_member_refuses_set_but_an_own_definition_shadows_it() {
         ("o[process.argv[2]] = 1;", false),
         ("Object.defineProperty(o, 'size', { value: 1 });", true),
     ] {
-        let src = format!("function main() {{ const o: any = new Map(); {write} return o.size; }} console.log(main());");
+        let src = format!(
+            "function main() {{ const o: any = new Map(); {write} return o.size; }} console.log(main());"
+        );
         let v = verdicts_in(&facts(&src), 0, "size", false);
         if shadows {
             assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{src}: {v:?}");
@@ -915,7 +917,9 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
         (s.verdict, s.receivers)
     };
     let prog = |make: &str, use_: &str| {
-        format!("function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));")
+        format!(
+            "function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));"
+        )
     };
     let dv = "new DataView(new ArrayBuffer(8))";
     for (nn, arm) in [
@@ -966,7 +970,9 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
     for (make, use_, key, call) in [
         // Another object beside the family.
         (
-            format!("class Fake {{ getUint32(o: number) {{ return o; }} }} const v: any = i > 6 ? new Fake() : i > 5 ? null : {dv};"),
+            format!(
+                "class Fake {{ getUint32(o: number) {{ return o; }} }} const v: any = i > 6 ? new Fake() : i > 5 ? null : {dv};"
+            ),
             "v.getUint32(0)",
             "getUint32",
             true,
@@ -979,12 +985,32 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
             true,
         ),
         // Buffer is out of scope.
-        ("const b: any = i > 5 ? null : Buffer.alloc(4);".to_string(), "b.readUInt8(0)", "readUInt8", true),
+        (
+            "const b: any = i > 5 ? null : Buffer.alloc(4);".to_string(),
+            "b.readUInt8(0)",
+            "readUInt8",
+            true,
+        ),
         // An Array or a String beside the typed array.
-        ("const a: any = i > 6 ? [1] : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
-        ("const a: any = i > 6 ? \"ab\" : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
+        (
+            "const a: any = i > 6 ? [1] : i > 5 ? undefined : new Uint8Array(4);".to_string(),
+            "a.length",
+            "length",
+            false,
+        ),
+        (
+            "const a: any = i > 6 ? \"ab\" : i > 5 ? undefined : new Uint8Array(4);".to_string(),
+            "a.length",
+            "length",
+            false,
+        ),
         // A typed-array method call stays out of the rule.
-        ("const a: any = i > 5 ? null : new Uint8Array(4);".to_string(), "a.subarray(1)", "subarray", true),
+        (
+            "const a: any = i > 5 ? null : new Uint8Array(4);".to_string(),
+            "a.subarray(1)",
+            "subarray",
+            true,
+        ),
     ] {
         let src = prog(&make, use_);
         let (v, r) = site(&src, key, call, false);

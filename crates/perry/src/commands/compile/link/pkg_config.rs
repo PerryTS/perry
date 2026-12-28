@@ -7,7 +7,7 @@
 //! conservative allowlist removes that surface and turns a confusing link
 //! failure into an actionable error naming the offending entry (#5068).
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 /// Accept a pkg-config package name only if it is a plausible identifier:
 /// non-empty, no leading `-` (which `pkg-config` would parse as a flag), and

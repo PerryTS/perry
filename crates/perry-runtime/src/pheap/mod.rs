@@ -33,14 +33,17 @@ use std::cell::UnsafeCell;
 
 use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
 
-pub use alloc::{alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small};
-pub use pass::{for_each_pinned_candidate, note_pinned};
+pub use alloc::{
+    alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small,
+};
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
 pub use pass::{
-    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died, finish_full,
-    finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark, test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died,
+    finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
+    test_mark,
 };
+pub use pass::{for_each_pinned_candidate, note_pinned};
 pub use remset::{
     for_each_remembered, record_store, remember, remember_all, remset_keep, remset_len,
     remset_moved, remset_retain,
@@ -76,8 +79,13 @@ const _: () = assert!(std::mem::size_of::<ClassState>() == 64);
 const _: () = assert!(std::mem::offset_of!(ClassState, offset) == 8);
 const _: () = assert!(std::mem::offset_of!(ClassState, limit) == 16);
 
-const EMPTY: ClassState =
-    ClassState { data: std::ptr::null_mut(), offset: 0, limit: 0, run_start: 0, _spare: [0; 4] };
+const EMPTY: ClassState = ClassState {
+    data: std::ptr::null_mut(),
+    offset: 0,
+    limit: 0,
+    run_start: 0,
+    _spare: [0; 4],
+};
 
 #[repr(transparent)]
 pub struct States(UnsafeCell<[ClassState; STATES]>);
@@ -253,7 +261,11 @@ pub enum YoungRule {
 /// cross (an old generation below one region) the lower bound holds.
 /// No constants beyond the page and the region size, no times, no survivor bytes.
 pub fn trace_window_bytes(reads: [usize; 2], old_bytes: usize) -> usize {
-    reads[0].min(reads[1]).saturating_mul(PAGE).min(old_bytes).max(region::REGION)
+    reads[0]
+        .min(reads[1])
+        .saturating_mul(PAGE)
+        .min(old_bytes)
+        .max(region::REGION)
 }
 
 /// Main's ladder sizes the young window (`PHEAP_YOUNG=inherited`; `young_window_bytes` is `None`):
@@ -267,7 +279,10 @@ pub fn young_rule_inherited() -> bool {
 /// STEP XIV, `PHEAP_YOUNG=trace2`: R1 and R2 of [`trace_window_bytes`] and the lower bound; NO upper bound.
 /// The window is what the cells ask for. Time never asks for less; what this costs is memory.
 pub fn trace2_window_bytes(reads: [usize; 2]) -> usize {
-    reads[0].min(reads[1]).saturating_mul(PAGE).max(region::REGION)
+    reads[0]
+        .min(reads[1])
+        .saturating_mul(PAGE)
+        .max(region::REGION)
 }
 
 /// THE DEFAULT RULE (also `PHEAP_YOUNG=trace3`): the window with the smallest space-time product.
@@ -293,7 +308,10 @@ pub fn young_window_bytes() -> Option<usize> {
     match h.young_rule {
         YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
         YoungRule::Trace2 => Some(trace2_window_bytes(h.young_reads)),
-        YoungRule::Trace3 => Some(trace3_window_bytes(h.young_reads, h.old_bytes + h.outcome.new_live_bytes)),
+        YoungRule::Trace3 => Some(trace3_window_bytes(
+            h.young_reads,
+            h.old_bytes + h.outcome.new_live_bytes,
+        )),
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
     }
@@ -356,7 +374,11 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     madvise_calls: 0,
     madvise_bytes: 0,
     madvise_off: false,
-    young_rule: if cfg!(test) { YoungRule::Inherited } else { YoungRule::Trace3 },
+    young_rule: if cfg!(test) {
+        YoungRule::Inherited
+    } else {
+        YoungRule::Trace3
+    },
     young_reads: [0; 2],
     pool_taken: 0,
     return_all: false,
@@ -388,8 +410,10 @@ impl Heap {
             self.env_read = true;
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
-            self.sabotage_births |= std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
-            self.sabotage_edge |= std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
+            self.sabotage_births |=
+                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
+            self.sabotage_edge |=
+                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
@@ -401,7 +425,8 @@ impl Heap {
                     _ => self.young_rule,
                 };
             }
-            self.poison |= std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
+            self.poison |=
+                std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
             if let Ok(v) = std::env::var("PHEAP_RETURN") {
                 self.return_all |= v.split(',').any(|n| n == "all");
                 self.return_lazy |= v.split(',').any(|n| n == "lazy");
@@ -676,9 +701,9 @@ pub fn cell_of(addr: usize) -> Option<Cell> {
                 finalize: pg.finalize(),
             })
         }
-        Loc::Large(run) => {
-            (addr >= run + LARGE_HDR && unsafe { *run_state(run) } & poison::L_ZOMBIE == 0).then(|| large_cell(run))
-        }
+        Loc::Large(run) => (addr >= run + LARGE_HDR
+            && unsafe { *run_state(run) } & poison::L_ZOMBIE == 0)
+            .then(|| large_cell(run)),
     }
 }
 
@@ -712,7 +737,8 @@ pub fn is_old(header: *mut u8) -> bool {
 /// The first page of the large run whose cell has this header, if it is one.
 fn large_run_of(header: *mut u8) -> Option<usize> {
     let a = header as usize;
-    let candidate = a & (PAGE - 1) == LARGE_HDR && unsafe { *flags_of(header) } & GC_FLAG_ARENA != 0;
+    let candidate =
+        a & (PAGE - 1) == LARGE_HDR && unsafe { *flags_of(header) } & GC_FLAG_ARENA != 0;
     (candidate && contains(a)).then(|| a - LARGE_HDR)
 }
 
@@ -796,7 +822,9 @@ pub fn collecting() -> bool {
 pub fn needs_refill(id: usize) -> bool {
     let st = state(id);
     heap().trigger_owed
-        || unsafe { (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit }
+        || unsafe {
+            (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit
+        }
 }
 
 /// EXPERIMENT B STEP III: the trigger is being asked now.
@@ -884,7 +912,11 @@ pub fn set_verify(on: bool) {
 
 /// `[start, end)` of every mapping of this thread's heap.
 pub fn mapped_ranges() -> Vec<(usize, usize)> {
-    heap().regions.iter().map(|s| (s.base, s.base + s.n * region::REGION)).collect()
+    heap()
+        .regions
+        .iter()
+        .map(|s| (s.base, s.base + s.n * region::REGION))
+        .collect()
 }
 
 /// `PHEAP_VERIFY` or `PHEAP_EXIT_REPORT`: at thread exit run the structural checks and the header

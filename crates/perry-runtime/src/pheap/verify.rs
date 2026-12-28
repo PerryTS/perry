@@ -74,21 +74,45 @@ fn small_page(r: Region, p: usize, when: When, idle: bool) {
         "(e) page {:#x}: header does not match class {class}",
         pg.0
     );
-    check!(r.test(FINALIZE, p) == pg.finalize(), "(e) page {:#x}: finalize bit", pg.0);
-    check!(pg.flags() & F_PINNED == 0 || r.test(PINNED, p), "(e) page {:#x}: pin note without its region bit", pg.0);
+    check!(
+        r.test(FINALIZE, p) == pg.finalize(),
+        "(e) page {:#x}: finalize bit",
+        pg.0
+    );
+    check!(
+        pg.flags() & F_PINNED == 0 || r.test(PINNED, p),
+        "(e) page {:#x}: pin note without its region bit",
+        pg.0
+    );
     let n = g.nslots as usize;
     let mut survivors = false;
     for w in 0..g.bw as usize {
         let (m, a, b) = unsafe { (*pg.mark(w), *pg.age(w), *pg.born(w)) };
-        let valid = if (w + 1) * 64 <= n { !0 } else { (1u64 << (n - w * 64)) - 1 };
-        check!((m | a | b) & !valid == 0, "(e) page {:#x}: bit past the last cell", pg.0);
+        let valid = if (w + 1) * 64 <= n {
+            !0
+        } else {
+            (1u64 << (n - w * 64)) - 1
+        };
+        check!(
+            (m | a | b) & !valid == 0,
+            "(e) page {:#x}: bit past the last cell",
+            pg.0
+        );
         if idle {
-            check!(m & !a == 0, "(e) page {:#x}: mark without age outside a collection", pg.0);
+            check!(
+                m & !a == 0,
+                "(e) page {:#x}: mark without age outside a collection",
+                pg.0
+            );
         }
         survivors |= a & !m != 0;
     }
     if idle {
-        check!(r.test(SURVIVOR, p) == survivors, "(e) page {:#x}: survivor bit", pg.0);
+        check!(
+            r.test(SURVIVOR, p) == survivors,
+            "(e) page {:#x}: survivor bit",
+            pg.0
+        );
     }
     if !pg.finalize() && when != When::AfterCollection {
         return;
@@ -102,13 +126,23 @@ fn small_page(r: Region, p: usize, when: When, idle: bool) {
         let open =
             unsafe { (*st).data as usize == pg.0 && o >= (*st).run_start && o < (*st).offset };
         if m || a || b || open {
-            check!(unsafe { *(c as *const u64) } != super::poison::HEADER, "(p) allocated cell {c:#x} has the header of a freed cell");
+            check!(
+                unsafe { *(c as *const u64) } != super::poison::HEADER,
+                "(p) allocated cell {c:#x} has the header of a freed cell"
+            );
         }
         if pg.finalize() && !(m || a || b || open) {
-            check!(unsafe { *(c as *const u64) } == 0, "(e) free finalize cell {c:#x} has a header");
+            check!(
+                unsafe { *(c as *const u64) } == 0,
+                "(e) free finalize cell {c:#x} has a header"
+            );
         }
         if when == When::AfterCollection && a {
-            check!(tenured(c) == m, "(c) cell {c:#x}: TENURED is {} but old is {m}", tenured(c));
+            check!(
+                tenured(c) == m,
+                "(c) cell {c:#x}: TENURED is {} but old is {m}",
+                tenured(c)
+            );
         }
     }
 }
@@ -117,7 +151,10 @@ fn states_and_lists(h: &Heap) {
     for id in 0..STATES {
         let st = unsafe { &*state(id) };
         if st.data.is_null() {
-            check!(st.offset == 0 && st.limit == 0, "(b) empty state {id} has a run");
+            check!(
+                st.offset == 0 && st.limit == 0,
+                "(b) empty state {id} has a run"
+            );
             continue;
         }
         let pg = Page(st.data as usize);
@@ -142,10 +179,21 @@ fn states_and_lists(h: &Heap) {
         let (s, e) = ((st.offset - hb) / bytes, (st.limit - hb) / bytes);
         for i in s..e {
             let (m, a, _) = pg.bits(i);
-            check!(!m && !a, "(b) state {id}: free run holds live cell {:#x}", pg.slot_addr(i));
+            check!(
+                !m && !a,
+                "(b) state {id}: free run holds live cell {:#x}",
+                pg.slot_addr(i)
+            );
         }
-        check!(pg.scan() == e, "(b) state {id}: page cursor {} is not the run end {e}", pg.scan());
-        check!(pg.flags() & F_QUEUED == 0, "(e) state {id}: its page is listed as partial");
+        check!(
+            pg.scan() == e,
+            "(b) state {id}: page cursor {} is not the run end {e}",
+            pg.scan()
+        );
+        check!(
+            pg.flags() & F_QUEUED == 0,
+            "(e) state {id}: its page is listed as partial"
+        );
         check!(
             Region::of(pg.0).test(TOUCHED, Region::page_index(pg.0)),
             "(e) state {id}: its page is not touched"
@@ -167,11 +215,19 @@ pub(super) fn structural(when: When) {
     let idle = h.mode == Mode::Idle;
     let (mut prev_end, mut committed) = (0, 0);
     for s in h.regions.iter() {
-        check!(s.base >= prev_end && s.base % REGION == 0, "(e) span {:#x} out of order", s.base);
+        check!(
+            s.base >= prev_end && s.base % REGION == 0,
+            "(e) span {:#x} out of order",
+            s.base
+        );
         prev_end = s.base + s.n * REGION;
         committed += s.n * REGION;
         let r = Region(s.base);
-        check!(h.owner_matches(r), "(e) region {:#x}: magic or owner", s.base);
+        check!(
+            h.owner_matches(r),
+            "(e) region {:#x}: magic or owner",
+            s.base
+        );
         check!(r.kind(0) == K_HEADER, "(e) region {:#x}: page 0", s.base);
         let (mut free, mut small, mut large) = (0u32, 0u32, 0usize);
         let mut p = 1;
@@ -241,7 +297,10 @@ fn note(value: usize, from: usize, seen: &mut HashSet<usize>, work: &mut Vec<usi
     if !contains(value) {
         return;
     }
-    check!(is_cell_start(value), "(a) {from:#x} names {value:#x}, which is not an allocated cell");
+    check!(
+        is_cell_start(value),
+        "(a) {from:#x} names {value:#x}, which is not an allocated cell"
+    );
     if seen.insert(value) {
         work.push(value);
     }
@@ -254,11 +313,18 @@ fn edges(when: When, host: &mut dyn Host) {
     host.roots(Kind::Full, &mut |v| note(v, 0, &mut seen, &mut work));
     let parents = heap().remset.clone();
     for p in parents {
-        check!(unsafe { *flags_of(p as *mut u8) } & REMEMBERED != 0, "(e) listed parent {p:#x} lacks the flag");
-        host.trace(p as *mut u8, 0, usize::MAX, &mut |_, v| note(v, p, &mut seen, &mut work));
+        check!(
+            unsafe { *flags_of(p as *mut u8) } & REMEMBERED != 0,
+            "(e) listed parent {p:#x} lacks the flag"
+        );
+        host.trace(p as *mut u8, 0, usize::MAX, &mut |_, v| {
+            note(v, p, &mut seen, &mut work)
+        });
     }
     while let Some(c) = work.pop() {
-        host.trace(c as *mut u8, 0, usize::MAX, &mut |_, v| note(v, c, &mut seen, &mut work));
+        host.trace(c as *mut u8, 0, usize::MAX, &mut |_, v| {
+            note(v, c, &mut seen, &mut work)
+        });
     }
     let mut cells = Vec::new();
     if when == When::AfterTrace {
@@ -289,7 +355,10 @@ fn edges(when: When, host: &mut dyn Host) {
             if !is_young_cell(v) {
                 return;
             }
-            check!(remembered, "(d) old cell {c:#x}, slot {slot:#x}, names young {v:#x} and is not remembered");
+            check!(
+                remembered,
+                "(d) old cell {c:#x}, slot {slot:#x}, names young {v:#x} and is not remembered"
+            );
             if let Some(run) = run {
                 check!(
                     Region::of(run).test(DIRTY, (slot / PAGE) % PAGES),

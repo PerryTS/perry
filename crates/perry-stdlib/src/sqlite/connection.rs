@@ -1,6 +1,6 @@
 use super::*;
-use crate::common::{get_handle, Handle};
-use rusqlite::{limits::Limit, Connection, OpenFlags};
+use crate::common::{Handle, get_handle};
+use rusqlite::{Connection, OpenFlags, limits::Limit};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 

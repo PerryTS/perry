@@ -327,8 +327,8 @@ pub(super) fn decrypt_gcm192_with_tag_len(
     ciphertext: &[u8],
     tag: &[u8],
 ) -> Option<Vec<u8>> {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
     use aes_gcm::Nonce;
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
     if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
         return decrypt_gcm_short_tag::<Aes192, Aes192Ctr32Be>(key, iv, aad, ciphertext, tag);
     }

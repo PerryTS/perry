@@ -2,13 +2,13 @@
 //! optimized module just before emission so that it sees exactly the
 //! functions that become symbols.
 
+use inkwell::AddressSpace;
 use inkwell::attributes::AttributeLoc;
 use inkwell::module::{Linkage, Module};
 use inkwell::values::{AsValueRef, FunctionValue, InstructionOpcode};
-use inkwell::AddressSpace;
 
 use crate::function_order::{
-    FunctionLayout, FunctionOrder, CONTINUATION_ATTR, RECORD_HOOK, STARTUP_ATTR,
+    CONTINUATION_ATTR, FunctionLayout, FunctionOrder, RECORD_HOOK, STARTUP_ATTR,
 };
 
 pub(crate) fn apply(module: &Module<'_>, layout: &FunctionLayout, effective_target: &str) {

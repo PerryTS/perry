@@ -4,8 +4,8 @@
 //! exactly once per leaf, and a measured young generation buys none.
 
 use super::super::policy::{
+    BudgetedGcTrigger, DueTriggerMemo, GC_OLD_RECLAIM_PENDING, ScavengeNurseryCapTestGuard,
     gc_budgeted_due_trigger, gc_budgeted_due_trigger_eval, note_young_leaf_born_old,
-    BudgetedGcTrigger, DueTriggerMemo, ScavengeNurseryCapTestGuard, GC_OLD_RECLAIM_PENDING,
 };
 use super::super::*;
 use super::support::*;
@@ -106,7 +106,6 @@ fn only_the_leaf_priority_answer_is_unrepeatable() {
         Some(BudgetedGcTrigger::OldReclaim),
         "a repeatable answer is reused for the rest of one gc_check_trigger call"
     );
-
 }
 
 /// The memo on its own: a repeatable answer is evaluated once, an

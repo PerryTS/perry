@@ -12,7 +12,7 @@
 //! literal is selected, a numeric one is not; an ordinary read of the
 //! accumulator demotes the unique owner, a `.length` read does not.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, LogicalOp, Module, ModuleInitKind, Stmt};
 

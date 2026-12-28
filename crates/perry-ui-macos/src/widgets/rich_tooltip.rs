@@ -3,7 +3,7 @@
 use crate::srgb::CgColor;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, sel, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;

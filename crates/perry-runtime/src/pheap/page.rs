@@ -128,7 +128,13 @@ impl Page {
     #[inline(always)]
     pub fn bits(self, i: usize) -> (bool, bool, bool) {
         let (w, b) = (i >> 6, 1u64 << (i & 63));
-        unsafe { (*self.mark(w) & b != 0, *self.age(w) & b != 0, *self.born(w) & b != 0) }
+        unsafe {
+            (
+                *self.mark(w) & b != 0,
+                *self.age(w) & b != 0,
+                *self.born(w) & b != 0,
+            )
+        }
     }
     #[inline]
     fn occupied(self, w: usize) -> u64 {
@@ -187,7 +193,11 @@ impl Page {
         let (ws, we) = (s >> 6, (e - 1) >> 6);
         for w in ws..=we {
             let lo = if w == ws { !0u64 << (s & 63) } else { !0u64 };
-            let hi = if w == we { !0u64 >> (63 - ((e - 1) & 63)) } else { !0u64 };
+            let hi = if w == we {
+                !0u64 >> (63 - ((e - 1) & 63))
+            } else {
+                !0u64
+            };
             unsafe { *self.born(w) |= lo & hi }
         }
     }

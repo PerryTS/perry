@@ -632,7 +632,7 @@ impl Model {
                 dst,
                 includes,
             } => {
-                use crate::model::{strs_unrestricted, Native, STRS_NONE};
+                use crate::model::{Native, STRS_NONE, strs_unrestricted};
                 let want = match includes {
                     true => "Array.prototype.includes",
                     false => "Array.prototype.indexOf",

@@ -2,7 +2,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{msg_send, MainThreadMarker};
+use objc2::{MainThreadMarker, msg_send};
 use objc2_ui_kit::{
     UIApplication, UISceneActivationState, UIViewController, UIWindow, UIWindowScene,
 };

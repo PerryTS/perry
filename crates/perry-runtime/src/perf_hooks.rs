@@ -457,7 +457,9 @@ const RESERVED_MILESTONE_NAMES: &[&str] = &[
 fn reject_reserved_milestone_name(name: &str) {
     if RESERVED_MILESTONE_NAMES.contains(&name) {
         throw_type_error_with_code(
-            &format!("The argument 'name' must not be one of the node timing milestones. Received '{name}'"),
+            &format!(
+                "The argument 'name' must not be one of the node timing milestones. Received '{name}'"
+            ),
             "ERR_INVALID_ARG_VALUE",
         );
     }
@@ -893,11 +895,7 @@ pub extern "C" fn js_perf_measure(name_val: f64, arg2: f64, arg3: f64) -> f64 {
             let start = if start_present {
                 start_resolved.unwrap_or(0.0)
             } else if let Some(d) = dur {
-                if end_present {
-                    end - d
-                } else {
-                    0.0
-                }
+                if end_present { end - d } else { 0.0 }
             } else {
                 0.0
             };

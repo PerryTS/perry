@@ -153,5 +153,4 @@ fn large_json_leaf_routes_by_young_generation_occupancy() {
         !tracked_retained,
         "a retained young generation at or above the leaf size births the leaf in the arena"
     );
-
 }

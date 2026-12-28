@@ -23,7 +23,7 @@
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::{
     BoundsState, BufferAccessMode, ExpectedNativeRep, LoweredValue, MaterializationReason,
     NativeRep, SemanticKind,
@@ -38,13 +38,13 @@ use super::index_set_head::{emit_local_box_writeback, may_assign, store_into_ass
 use super::index_set_packed_loop::lower_packed_numeric_loop_index_set;
 use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
-    array_store_needs_layout_note, array_store_needs_write_barrier,
+    BufferAccessSpec, FnCtx, PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract,
+    TypedFeedbackKind, array_store_needs_layout_note, array_store_needs_write_barrier,
     attach_buffer_view_pointer_state_for_expr, buffer_access_materialization_reason,
     emit_root_nanbox_store_on_block, emit_typed_feedback_register_site,
     expr_has_numeric_pointer_free_array_layout, int_range_expr, lower_buffer_store, lower_expr,
     lower_expr_native, lower_index_set_fast, lower_typed_array_store, materialize_js_value,
-    nanbox_pointer_inline, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64, BufferAccessSpec,
-    FnCtx, PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+    nanbox_pointer_inline, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64,
 };
 
 pub(super) fn canonicalize_raw_f64_numeric_store_value(

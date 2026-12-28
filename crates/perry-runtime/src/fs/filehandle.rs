@@ -1143,7 +1143,7 @@ fn read_through_handle(
             validate_nullable_options(options.get_nanbox_f64());
         }
         let own = option_field(&options, b"buffer").unwrap_or_else(|| {
-            use crate::buffer::bytes::{new_bytes, Brand, Init};
+            use crate::buffer::bytes::{Brand, Init, new_bytes};
             new_bytes(Brand::Buffer, 16 * 1024, Init::Zero).0
         });
         buffer.set_nanbox_f64(own);

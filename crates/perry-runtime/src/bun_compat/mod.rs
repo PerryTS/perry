@@ -38,15 +38,15 @@ mod width_tables;
 mod wyhash;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
-    JsFunctionInfo,
+    ClosureHeader, JsFunctionInfo, js_closure_alloc, js_closure_get_capture_f64,
+    js_closure_set_capture_f64,
 };
 use crate::node_submodules::fs_promises::string_header_to_string;
 use crate::object::{
     js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_jsvalue_to_string, JSValue};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, js_jsvalue_to_string};
 use std::io::Write;
 
 pub use ant::{js_bun_ant_get_peer_pid, js_bun_ant_get_peer_uid, js_bun_ant_memory_pressure_level};

@@ -99,8 +99,10 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
             }
         }
         for owner in required {
-            anyhow::ensure!(ctx.has_native_addon_of(&owner),
-                "approved package `{owner}` has no Node-API addon for target `{triple}`. Declare its wasm32 archives: `\"nativeAddons\": [{{\"name\": \"{owner}\", \"wasm\": {{\"build/Release/<addon>.node\": [\"<archive>.a\", ...]}}}}]`");
+            anyhow::ensure!(
+                ctx.has_native_addon_of(&owner),
+                "approved package `{owner}` has no Node-API addon for target `{triple}`. Declare its wasm32 archives: `\"nativeAddons\": [{{\"name\": \"{owner}\", \"wasm\": {{\"build/Release/<addon>.node\": [\"<archive>.a\", ...]}}}}]`"
+            );
         }
         return Ok(());
     }
@@ -125,8 +127,10 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         }
     }
     for owner in required {
-        anyhow::ensure!(ctx.has_native_addon_of(&owner),
-            "approved package `{owner}` has no Node-API addon matching target `{triple}`. Install or build its target-specific .node binary before compiling");
+        anyhow::ensure!(
+            ctx.has_native_addon_of(&owner),
+            "approved package `{owner}` has no Node-API addon matching target `{triple}`. Install or build its target-specific .node binary before compiling"
+        );
     }
     Ok(())
 }
@@ -257,14 +261,17 @@ mod tests {
             .insert(package.clone());
         collect_declared_addons(&mut ctx, Some("macos")).unwrap();
         assert_eq!(ctx.native_addons.len(), 1);
-        assert!(ctx
-            .native_addons
-            .contains_key("demo/prebuilds/darwin-arm64/addon.node"));
+        assert!(
+            ctx.native_addons
+                .contains_key("demo/prebuilds/darwin-arm64/addon.node")
+        );
         addon(&package.join("bad.node"), true, "_uv_loop_init");
-        assert!(collect_declared_addons(&mut ctx, Some("macos"))
-            .unwrap_err()
-            .to_string()
-            .contains("unsupported symbol"));
+        assert!(
+            collect_declared_addons(&mut ctx, Some("macos"))
+                .unwrap_err()
+                .to_string()
+                .contains("unsupported symbol")
+        );
     }
 
     #[test]
@@ -382,9 +389,11 @@ mod tests {
         collect_declared_addons(&mut ctx, Some("macos")).unwrap();
         assert_eq!(ctx.native_addons.len(), 1);
         assert!(ctx.native_addons.contains_key("$project/native/addon.node"));
-        assert!(collect_declared_addons(&mut ctx, Some("linux"))
-            .unwrap_err()
-            .to_string()
-            .contains("does not match target"));
+        assert!(
+            collect_declared_addons(&mut ctx, Some("linux"))
+                .unwrap_err()
+                .to_string()
+                .contains("does not match target")
+        );
     }
 }

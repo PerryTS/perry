@@ -2,8 +2,8 @@
 //! `prototype` is the realm's existing `%IteratorPrototype%` — the object every
 //! built-in iterator family already inherits from — never a second object.
 
-use super::iterator_prototypes::{ensure_iterator_prototypes, ITERATOR_PROTOTYPE_PTR};
 use super::ObjectHeader;
+use super::iterator_prototypes::{ITERATOR_PROTOTYPE_PTR, ensure_iterator_prototypes};
 use crate::closure::{ClosureHeader, JsThis};
 use crate::value::JSValue;
 use std::sync::atomic::{AtomicU32, Ordering};

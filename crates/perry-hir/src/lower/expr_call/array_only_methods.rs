@@ -290,7 +290,7 @@ fn chain_roots_at_builtin_iterator(ctx: &LoweringContext, expr: &ast::Expr) -> b
     }
 }
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Wall 17 (nestjs / iterare): is `expr` statically KNOWN to be an Array?
 ///

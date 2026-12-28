@@ -43,8 +43,8 @@ pub(super) unsafe fn is_ordinary_object_receiver(object: f64) -> bool {
 #[inline]
 pub(crate) fn named_method_cell(object: f64) -> Option<(usize, u8)> {
     use crate::gc::{
-        is_buffer_family_type, is_typed_array_type, GC_TYPE_BUFFER_CRYPTO_KEY,
-        GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_ERROR, GC_TYPE_PROMISE,
+        GC_TYPE_BUFFER_CRYPTO_KEY, GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_ERROR, GC_TYPE_PROMISE,
+        is_buffer_family_type, is_typed_array_type,
     };
     let kind = crate::value::addr_class::pointer_value_header(object.to_bits())?.obj_type;
     let listed = matches!(kind, GC_TYPE_PROMISE | GC_TYPE_ERROR)
@@ -99,7 +99,7 @@ pub(crate) unsafe fn cell_method_get(
         let own = if bytes {
             crate::buffer::buffer_read_own_prop(addr, name)
         } else {
-            use crate::object::exotic_expando::{exotic_get_own_property, ExoticKind};
+            use crate::object::exotic_expando::{ExoticKind, exotic_get_own_property};
             let exotic = if kind == GC_TYPE_ERROR {
                 ExoticKind::Error
             } else {

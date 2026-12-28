@@ -4,7 +4,7 @@
 //! intents, extracted before the bundle is signed.
 
 use super::CompilationContext;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

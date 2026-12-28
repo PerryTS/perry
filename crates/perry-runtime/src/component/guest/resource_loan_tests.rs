@@ -1,4 +1,4 @@
-use super::cleanup_tests::{method, record_drop, TestOps, COLLECTED};
+use super::cleanup_tests::{COLLECTED, TestOps, method, record_drop};
 use super::*;
 use crate::async_context::job_domain;
 use crate::component::guest::frame as abi;

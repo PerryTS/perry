@@ -6,12 +6,12 @@
 //! `[u32 BE length][V8 payload]` frames.
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, js_native_call_value,
-    ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
+    js_native_call_value,
 };
-use crate::string::js_string_from_bytes;
 #[cfg(any(unix, windows))]
 use crate::string::StringHeader;
+use crate::string::js_string_from_bytes;
 use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 #[cfg(any(unix, windows))]
@@ -76,7 +76,7 @@ pub(super) fn initialize_unix_ipc(fd_var: Option<String>, serialization_mode: &s
 #[cfg(windows)]
 pub(super) fn initialize_windows_ipc(fd_var: Option<String>, serialization_mode: &str) {
     use windows_sys::Win32::Foundation::{
-        DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, INVALID_HANDLE_VALUE,
+        DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -655,10 +655,10 @@ pub(crate) extern "C" fn js_process_ipc_has_active_impl() -> i32 {
     }
 }
 
-pub(crate) use super::ipc_bootstrap::process_ipc_ensure_initialized;
 #[cfg(any(unix, windows))]
 use super::ipc_bootstrap::IpcStream;
-use super::ipc_bootstrap::{ipc_lock, IpcEvent, IPC_AVAILABLE, IPC_PROBED};
+pub(crate) use super::ipc_bootstrap::process_ipc_ensure_initialized;
+use super::ipc_bootstrap::{IPC_AVAILABLE, IPC_PROBED, IpcEvent, ipc_lock};
 
 pub(crate) use super::ipc_hooks::{
     process_ipc_disconnect_call, process_ipc_note_listener, process_ipc_property,

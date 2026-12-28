@@ -11,10 +11,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 #[path = "linker_partial.rs"]
 mod linker_partial;
@@ -24,8 +24,8 @@ mod spooled_units;
 #[cfg(not(target_os = "windows"))]
 use linker_partial::unix_partial_linker;
 use linker_temp::{
-    reap_stale_llvm_scratch_once, FailedScratch, FailureRetention, TempPathGuard,
-    PROCESS_FAILURE_RETENTION,
+    FailedScratch, FailureRetention, PROCESS_FAILURE_RETENTION, TempPathGuard,
+    reap_stale_llvm_scratch_once,
 };
 pub(crate) use spooled_units::compile_spooled_units_to_object;
 
@@ -2075,7 +2075,8 @@ mod base_rewrite_pipeline_tests {
     use super::*;
 
     const CHILD: &str = "PERRY_BASE_REWRITE_PIPELINE_CHILD";
-    const NAME: &str = "linker::base_rewrite_pipeline_tests::codegen_pipeline_has_no_base_rewriting_pass";
+    const NAME: &str =
+        "linker::base_rewrite_pipeline_tests::codegen_pipeline_has_no_base_rewriting_pass";
     const LOOP_IR: &str = "define void @walk(ptr %p, i64 %n) {\nentry:\n  br label %loop\nloop:\n  %i = phi i64 [ 3, %entry ], [ %next, %loop ]\n  %back = sub i64 %i, 3\n  %from = getelementptr i64, ptr %p, i64 %back\n  %v = load i64, ptr %from\n  %to = getelementptr i64, ptr %p, i64 %i\n  store i64 %v, ptr %to\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %n\n  br i1 %more, label %loop, label %done\ndone:\n  ret void\n}\n";
 
     /// The IR-level passes of the codegen pipeline (everything LLVM runs on
@@ -2089,7 +2090,10 @@ mod base_rewrite_pipeline_tests {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "the child compile failed for {triple}:\n{text}");
+        assert!(
+            out.status.success(),
+            "the child compile failed for {triple}:\n{text}"
+        );
         let mut passes = Vec::new();
         let mut inside = false;
         for line in text.lines() {
@@ -2106,7 +2110,9 @@ mod base_rewrite_pipeline_tests {
                 passes.push(name.to_string());
             }
         }
-        panic!("no pass structure up to instruction selection in the child's output for {triple}:\n{text}");
+        panic!(
+            "no pass structure up to instruction selection in the child's output for {triple}:\n{text}"
+        );
     }
 
     fn child(triple: &str) {
@@ -2139,7 +2145,9 @@ mod base_rewrite_pipeline_tests {
             ["-disable-lsr", "-aarch64-enable-gep-opt=false"]
         );
         assert!(base_rewrite_off_options(true, true).is_empty());
-        assert!(targets_aarch64("aarch64-unknown-linux-gnu") && targets_aarch64("arm64-apple-macosx"));
+        assert!(
+            targets_aarch64("aarch64-unknown-linux-gnu") && targets_aarch64("arm64-apple-macosx")
+        );
         assert!(!targets_aarch64("x86_64-unknown-linux-gnu"));
     }
 
@@ -2168,9 +2176,14 @@ mod base_rewrite_pipeline_tests {
                     passes.join("\n")
                 );
             }
-            let pinned: Vec<&str> = pinned.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let pinned: Vec<&str> = pinned
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
             assert_eq!(
-                passes, pinned,
+                passes,
+                pinned,
                 "{triple}: the IR-level codegen passes changed; the list now is:\n{}",
                 passes.join("\n")
             );

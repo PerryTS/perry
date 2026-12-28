@@ -115,7 +115,9 @@ fn w3l_r1_bare_call_reads_the_stored_global() {
 // (unknown); the main module's call stays [[Get]].
 #[test]
 fn w3l_k1_named_worker_entry() {
-    let main = format!("import {{ Worker }} from \"node:worker_threads\";\nconst w = new Worker(\"./w.ts\");\n{STORED}");
+    let main = format!(
+        "import {{ Worker }} from \"node:worker_threads\";\nconst w = new Worker(\"./w.ts\");\n{STORED}"
+    );
     let w = "addEventListener(\"message\", (e: any) => { console.log(e); });\n";
     let (tops, _, side, ps) = solve(&[("main", &main), ("w", w)], &["w.ts"], &["./w.ts"]);
     assert_eq!(side, vec![false, true], "only the entry is worker side");
@@ -127,7 +129,9 @@ fn w3l_k1_named_worker_entry() {
 // may run in a Worker; the call keeps the unknown path.
 #[test]
 fn w3l_k2_unknown_worker_entry() {
-    let main = format!("import {{ Worker }} from \"node:worker_threads\";\nconst w = new Worker(process.argv[2]);\n{STORED}");
+    let main = format!(
+        "import {{ Worker }} from \"node:worker_threads\";\nconst w = new Worker(process.argv[2]);\n{STORED}"
+    );
     let (tops, _, side, _) = solve(&[("main", &main)], &[], &[]);
     assert_eq!(side, vec![true]);
     assert!(unknown_ael(&tops), "unknown path kept: {tops:?}");

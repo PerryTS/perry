@@ -1,7 +1,7 @@
 use crate::{
+    Error, ExternRef, Func, Ref, ValType,
     core::{Typed, TypedVal, UntypedVal},
     ir::{Const16, Op, Sign},
-    Error, ExternRef, Func, Ref, ValType,
 };
 use core::num::NonZero;
 

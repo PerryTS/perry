@@ -441,7 +441,8 @@ fn generate_single_byte_encodings(out_dir: &str) {
     );
     let mut resolver = String::from(
         "/// Map a trimmed+lowercased label to (high-half table, canonical `.encoding`).\n\
-         pub(crate) fn resolve_single_byte(label: &str) -> Option<(&'static [u16; 128], &'static str)> {\n    match label {\n");
+         pub(crate) fn resolve_single_byte(label: &str) -> Option<(&'static [u16; 128], &'static str)> {\n    match label {\n",
+    );
     for (canonical, labels) in SINGLE_BYTE {
         // iso-8859-8-i shares ISO-8859-8's decode table; encoding_rs collapses
         // the label, so fall back to the base for the table lookup.

@@ -2,7 +2,7 @@
 //! incremental mark's live birth color) takes the existing collecting helper.
 //! No managed pointer crosses that helper except through its original ABI.
 use crate::expr::FnCtx;
-use crate::types::{I1, I32, I64, I8, PTR};
+use crate::types::{I1, I8, I32, I64, PTR};
 
 /// Keep the existing allocator on targets without a little-endian header
 /// image and for cells outside the nursery's small-object contract. The
@@ -107,7 +107,11 @@ fn allocate(
     let fast_value = initialize(ctx, &raw);
     let fast_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
-    ctx.current_block = if lay.is_some() { runtime_block } else { refused };
+    ctx.current_block = if lay.is_some() {
+        runtime_block
+    } else {
+        refused
+    };
     let slow_value = slow(ctx);
     let slow_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);

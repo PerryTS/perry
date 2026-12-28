@@ -61,16 +61,16 @@
 use anyhow::Result;
 use perry_hir::{Expr, WithSetFallback};
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::rooting;
 use crate::type_analysis::is_string_expr;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    emit_root_nanbox_store_on_block, emit_shadow_slot_bind_for_local, emit_string_literal_global,
-    extract_array_of_object_shape, i32_bool_to_nanbox, lower_array_literal, lower_expr,
-    lower_js_args_array, nanbox_pointer_inline, nanbox_string_inline, unbox_str_handle,
-    unbox_to_i64, FnCtx,
+    FnCtx, emit_root_nanbox_store_on_block, emit_shadow_slot_bind_for_local,
+    emit_string_literal_global, extract_array_of_object_shape, i32_bool_to_nanbox,
+    lower_array_literal, lower_expr, lower_js_args_array, nanbox_pointer_inline,
+    nanbox_string_inline, unbox_str_handle, unbox_to_i64,
 };
 
 /// Reserved runtime class id for a built-in constructor usable as a class

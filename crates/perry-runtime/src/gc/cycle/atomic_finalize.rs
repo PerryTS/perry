@@ -98,7 +98,6 @@ impl GcCycleState {
                     while !remark_scan.step_current_subphase::<DIAGNOSTICS>(
                         valid_ptrs,
                         &mut self.trace,
-
                         usize::MAX,
                         /* allow_synchronous_scanners = */ true,
                         minor_only,
@@ -288,6 +287,5 @@ impl GcCycleState {
                 super::verify_honest::verify_honest_pointers("minor-prelude");
             };
         }
-
     }
 }

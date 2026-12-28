@@ -231,5 +231,4 @@ mod young_dynamic_growth;
 
 mod object_descriptor_walk;
 
-
 mod stamp_guard_tests;

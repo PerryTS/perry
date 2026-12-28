@@ -27,8 +27,8 @@
 //! same ordinary shape and own-property order.
 
 use super::*;
-use crate::object::runtime_layouts as layouts;
 use crate::object::ObjectHeader;
+use crate::object::runtime_layouts as layouts;
 
 /// Which stream prototype.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1466,7 +1466,7 @@ mod transform_symbol_tests {
 
     #[test]
     fn public_transform_methods_park_the_supplied_callback_by_identity() {
-        use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+        use crate::object::runtime_layouts::{NP_SYMBOL_TRANSFORM_CALLBACK, runtime_symbol_value};
         crate::gc::initialize_runtime_fixture();
         let scope = crate::gc::RuntimeHandleScope::new();
         let opts = scope.root_nanbox_f64(crate::object::js_object_create(f64::from_bits(TAG_NULL)));

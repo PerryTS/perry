@@ -128,7 +128,11 @@ fn pick_page(h: &mut Heap, id: usize) -> Page {
             return fresh_page(a, class, finalize);
         }
     }
-    if let Some(a) = if collecting || h.poison { None } else { h.queues[id].pop() } {
+    if let Some(a) = if collecting || h.poison {
+        None
+    } else {
+        h.queues[id].pop()
+    } {
         let pg = Page(a);
         debug_assert!(pg.state_id() == id && pg.flags() & F_QUEUED != 0);
         pg.set_flags(pg.flags() & !F_QUEUED);
@@ -154,7 +158,10 @@ unsafe fn verify_births_marked(st: *mut ClassState) {
         for i in ((*st).run_start - hb) / bytes..((*st).offset - hb) / bytes {
             let (mark, _, _) = pg.bits(i);
             if !mark {
-                panic!("pheap verify: (g) cell {:#x} was born during the collection and has no mark", pg.slot_addr(i));
+                panic!(
+                    "pheap verify: (g) cell {:#x} was born during the collection and has no mark",
+                    pg.slot_addr(i)
+                );
             }
         }
     }

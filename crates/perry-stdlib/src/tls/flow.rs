@@ -9,10 +9,10 @@
 //! with its state under the same names. A [`Tick`] is one of its `nextTick`s.
 
 use super::*;
-use perry_runtime::closure::{call_value, JsThis};
+use perry_runtime::closure::{JsThis, call_value};
 use perry_runtime::gc::RuntimeHandleScope;
 use perry_runtime::object::handle_expando::{
-    handle_expando_get, handle_expando_set, CLOSE_ERROR_KEY,
+    CLOSE_ERROR_KEY, handle_expando_get, handle_expando_set,
 };
 use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 use std::collections::VecDeque;

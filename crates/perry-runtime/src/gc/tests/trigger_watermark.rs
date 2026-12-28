@@ -9,12 +9,12 @@
 //! retires it, and that the verifier itself can fail.
 
 use super::super::policy::{
-    force_moving_gc_pacing, gc_budgeted_due_trigger, BudgetedGcTrigger,
-    ScavengeNurseryCapTestGuard, GC_NEXT_MALLOC_TRIGGER, GC_NEXT_TRIGGER_BYTES,
+    BudgetedGcTrigger, GC_NEXT_MALLOC_TRIGGER, GC_NEXT_TRIGGER_BYTES, ScavengeNurseryCapTestGuard,
+    force_moving_gc_pacing, gc_budgeted_due_trigger,
 };
 use super::super::trigger_watermark::{
-    nothing_due, publish_trigger_watermark, published_trigger_watermark,
-    trigger_watermark_fast_path_hits, TriggerWatermark,
+    TriggerWatermark, nothing_due, publish_trigger_watermark, published_trigger_watermark,
+    trigger_watermark_fast_path_hits,
 };
 use super::super::*;
 use super::support::*;
@@ -104,7 +104,12 @@ fn young_offset_limit_is_the_cap_less_the_sealed_bytes() {
     let (_, young_offset_limit) = publish();
     assert_eq!(
         young_offset_limit,
-        in_use + headroom - if crate::pheap::ALL_CELLS_PAGED { 0 } else { sealed },
+        in_use + headroom
+            - if crate::pheap::ALL_CELLS_PAGED {
+                0
+            } else {
+                sealed
+            },
         "the bound must be the cap re-expressed as a current-block offset"
     );
     assert!(nothing_due());

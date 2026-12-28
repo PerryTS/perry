@@ -15,7 +15,6 @@ pub(super) use mark_slots::{
     trace_heap_rewrite_slots_remembering,
 };
 
-
 #[cold]
 fn note_forwarded_stub_membership_recovery() {
     GC_STATS.with(|stats| {
@@ -97,7 +96,8 @@ fn classifier_outside_page_heap(addr: usize, header: *mut GcHeader) -> bool {
     let arena_page = !matches!(
         crate::arena::classify_heap_generation(addr),
         crate::arena::HeapGeneration::Unknown
-    ) && (!crate::pheap::contains(addr) || crate::pheap::is_cell_start(addr - GC_HEADER_SIZE));
+    ) && (!crate::pheap::contains(addr)
+        || crate::pheap::is_cell_start(addr - GC_HEADER_SIZE));
     if arena_page && unsafe { super::barrier::plausible_arena_user_ptr_header(header).is_some() } {
         return true;
     }
@@ -593,7 +593,10 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     worklist: &mut Vec<*mut GcHeader>,
     proxy_trace_active: bool,
 ) -> EdgeMark {
-    const NO_EDGE: EdgeMark = EdgeMark { newly_marked: false, stays_young: false };
+    const NO_EDGE: EdgeMark = EdgeMark {
+        newly_marked: false,
+        stays_young: false,
+    };
     // Range gate + exact lookup. No enclosing_object fallback:
     // trace-phase field words always store user pointers at object
     // starts, not interior pointers (those only arise in conservative
@@ -607,20 +610,32 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
         crate::pheap::Place::Cell(start) => {
             let stays_young = !start.aged();
             if start.marked() {
-                return EdgeMark { newly_marked: false, stays_young };
+                return EdgeMark {
+                    newly_marked: false,
+                    stays_young,
+                };
             }
             if !paged_cell_header_is_object(header) {
-                return EdgeMark { newly_marked: false, stays_young };
+                return EdgeMark {
+                    newly_marked: false,
+                    stays_young,
+                };
             }
             let flags = (*header).gc_flags;
             if super::pin::pinned_counts_as_marked(flags) {
-                return EdgeMark { newly_marked: false, stays_young };
+                return EdgeMark {
+                    newly_marked: false,
+                    stays_young,
+                };
             }
             if facts.collection_off {
                 crate::pheap::collector_only("mark_state::set_marked");
             }
             if start.mark_in(facts, header as *mut u8).was_set {
-                return EdgeMark { newly_marked: false, stays_young };
+                return EdgeMark {
+                    newly_marked: false,
+                    stays_young,
+                };
             }
             (flags, stays_young)
         }
@@ -665,7 +680,10 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
             || ((!proxy_gate || !super::full_trace::object_words_may_name_handles(header))
                 && gc_object_yields_no_child_slots(header)))
     {
-        return EdgeMark { newly_marked: true, stays_young };
+        return EdgeMark {
+            newly_marked: true,
+            stays_young,
+        };
     }
     // Push directly onto the caller's worklist. No MARK_SEEDS push —
     // that's only needed for root-phase callers that don't own a
@@ -673,7 +691,10 @@ pub(super) unsafe fn mark_decoded_field_edge_in(
     // mark_remembered_set_roots, mark_stack_roots). The trace drain
     // already owns and consumes this worklist.
     worklist.push(header);
-    EdgeMark { newly_marked: true, stays_young }
+    EdgeMark {
+        newly_marked: true,
+        stays_young,
+    }
 }
 
 /// Sabotage switches for the zero-slot skip (#10362). Test builds only.

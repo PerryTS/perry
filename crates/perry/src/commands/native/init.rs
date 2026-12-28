@@ -1,6 +1,6 @@
 //! `perry native init <name>` — scaffold a new native-bindings package.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use std::fs;
 use std::path::{Path, PathBuf};

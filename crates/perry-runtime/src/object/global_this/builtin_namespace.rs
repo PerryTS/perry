@@ -1,8 +1,8 @@
 //! Callback-free birth of an ordinary builtin namespace. Declarations are
 //! construction input only: the ordinary canonical keys and shape own every
 //! property afterward. Nothing is registered before the feature hook runs.
-use crate::object::{self, canonical_keys, key_attrs, ObjectHeader};
 use crate::JSValue;
+use crate::object::{self, ObjectHeader, canonical_keys, key_attrs};
 
 enum Value {
     Method(*const crate::closure::JsFunctionInfo, u32),

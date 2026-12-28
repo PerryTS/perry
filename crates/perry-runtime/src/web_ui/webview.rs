@@ -1,8 +1,8 @@
 //! `perry/ui` WebView as a sandboxed iframe. The host owns the navigation
 //! policy, the guest owns the callbacks: scripting and guards need a
 //! same-origin page, and say so by throwing.
-use super::dom::{element, Dom};
 use super::Host;
+use super::dom::{Dom, element};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
 use std::cell::RefCell;

@@ -512,7 +512,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     // maker (`# makers`), the root of the maker chain (`# roots`), and
     // summary instances by function and key kind (`# insts-by-fn-kind`).
     {
-        use crate::summary::{Maker, BORN};
+        use crate::summary::{BORN, Maker};
         let nmade = m.sum.made.len() as u32;
         let entry = |c: model::CallId| -> Option<(model::CallId, Maker)> {
             if c >= BORN || c < BORN - nmade {
@@ -621,12 +621,12 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
             e.1.insert(x);
         }
         let mut mk: Vec<_> = makers.into_iter().collect();
-        mk.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        mk.sort_by(|a, b| b.1.0.cmp(&a.1.0));
         for ((k, _), (n, ms)) in mk.into_iter().take(30) {
             v.push(format!("# makers objects={n} makers={} {k}", ms.len()));
         }
         let mut rt: Vec<_> = roots.into_iter().collect();
-        rt.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        rt.sort_by(|a, b| b.1.0.cmp(&a.1.0));
         for ((tm, rc), (n, rs)) in rt.into_iter().take(30) {
             v.push(format!(
                 "# roots objects={n} roots={} tmpl={tm} at={rc}",
@@ -659,7 +659,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         }
     }
     let mut r: Vec<_> = by.into_iter().collect();
-    r.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    r.sort_by(|a, b| b.1.0.cmp(&a.1.0));
     for (f, (n, nv)) in r.into_iter().take(8) {
         v.push(format!(
             "# insts-by-fn n={n} by-val={nv} fn={}",

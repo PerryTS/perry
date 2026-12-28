@@ -20,7 +20,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::Expr;
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 use super::{native_module, static_call_prop_name, unwrap_call_callee_ts_wrappers};
 
 pub(super) fn try_sequence_member_callee(
@@ -75,7 +75,7 @@ pub(super) fn try_sequence_member_callee(
                 byte_offset,
                 byte_end,
                 callee_text,
-            }))
+            }));
         }
         Expr::CallSpread {
             callee,
@@ -92,7 +92,7 @@ pub(super) fn try_sequence_member_callee(
                 byte_offset,
                 byte_end,
                 callee_text,
-            }))
+            }));
         }
         native => native,
     };

@@ -11,7 +11,7 @@
 
 use super::host_memory;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 pub(super) const VARIABLE: &str = "PERRY_FACTS_MAX_MEMORY";
@@ -185,7 +185,9 @@ fn message(limit: Limit, earlier: bool) -> String {
     });
     let needed = format!("more than {} GB of memory{of}", gb(limit.bytes));
     let what = if earlier {
-        format!("skipped the whole-program analysis: in an earlier build of this program it needed {needed}")
+        format!(
+            "skipped the whole-program analysis: in an earlier build of this program it needed {needed}"
+        )
     } else {
         format!("stopped the whole-program analysis: it needed {needed}")
     };

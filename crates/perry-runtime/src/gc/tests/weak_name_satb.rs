@@ -10,12 +10,12 @@
 
 use super::super::*;
 use super::support::*;
+use crate::StringHeader;
 use crate::object::key_bytes_hash;
 use crate::string::{
     key_word_atom, key_word_atom_indexed, property_atom_from_bytes, short_key_atom,
     short_key_atom_indexed,
 };
-use crate::StringHeader;
 
 const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
 

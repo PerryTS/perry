@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::model::{
-    prim, Cons, Key, Model, NodeId, StoreSite, Template, TmplKind, Tok, TokKind, NO_CTX,
+    Cons, Key, Model, NO_CTX, NodeId, StoreSite, Template, TmplKind, Tok, TokKind, prim,
 };
 
 fn arr(m: &mut Model, hole_free: bool) -> Tok {

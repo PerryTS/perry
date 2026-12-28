@@ -60,7 +60,9 @@ const INNER: &str = r#"for (const p in src[u]) { const arr = [new V()]; const en
 /// is the same entry used for the indexed store in the loop.
 fn with_constructor(pre: &str, body: &str, reads_chain: bool) -> ProgramFacts {
     let pf = clone(
-        &format!("class Inherited {{ chainMark = 0; }} Object.prototype.constructor = new Inherited(); {pre}"),
+        &format!(
+            "class Inherited {{ chainMark = 0; }} Object.prototype.constructor = new Inherited(); {pre}"
+        ),
         body,
     );
     let entry = site(&pf, "chainMark");
@@ -102,7 +104,9 @@ fn method_call_on_object_keeps_chain() {
 fn other_key_binding_keeps_chain() {
     let pf = with_constructor(
         "",
-        &format!("const w = u + \"x\"; {STORE} for (const p in src[u]) {{ dst[w][p] = [new V()]; const entry = dst[u]; entry.chainMark; entry[p] = 1; }}"),
+        &format!(
+            "const w = u + \"x\"; {STORE} for (const p in src[u]) {{ dst[w][p] = [new V()]; const entry = dst[u]; entry.chainMark; entry[p] = 1; }}"
+        ),
         true,
     );
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));

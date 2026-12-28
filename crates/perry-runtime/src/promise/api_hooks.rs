@@ -3,8 +3,8 @@
 //! program can hold no promise (`optimized_libs::features`). The microtask
 //! loop, which timers and `queueMicrotask` share, is always linked.
 
-use super::spec_combinators::{Capability, CombinatorKind};
 use super::Promise;
+use super::spec_combinators::{Capability, CombinatorKind};
 use crate::closure::{ClosureHeader, JsThis};
 use crate::feature_hooks::Hook;
 

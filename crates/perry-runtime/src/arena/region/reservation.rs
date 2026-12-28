@@ -1,6 +1,6 @@
 //! One reservation; descriptors remain readable after payload retirement.
 //! Classification copies facts, never pins payload or remote bitmap storage.
-use super::{Kind, ALIGN, META};
+use super::{ALIGN, Kind, META};
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
@@ -313,8 +313,18 @@ impl PagedProbe {
     pub(crate) fn read() -> Self {
         let owner = crate::tls_hot::thread_identity();
         match existing() {
-            Some(r) => Self { base: r.base, len: r.len, descriptors: r.descriptors, owner },
-            None => Self { base: 0, len: 0, descriptors: 0, owner },
+            Some(r) => Self {
+                base: r.base,
+                len: r.len,
+                descriptors: r.descriptors,
+                owner,
+            },
+            None => Self {
+                base: 0,
+                len: 0,
+                descriptors: 0,
+                owner,
+            },
         }
     }
 
@@ -324,7 +334,11 @@ impl PagedProbe {
     pub(crate) fn paged_base(&self, addr: usize) -> Option<usize> {
         let relative = addr.wrapping_sub(self.base);
         if relative >= self.len {
-            return if self.len == 0 { paged_base_unprobed(addr) } else { None };
+            return if self.len == 0 {
+                paged_base_unprobed(addr)
+            } else {
+                None
+            };
         }
         // In range of the reservation: the slot's descriptor is mapped (see
         // `Reservation::descriptor`).

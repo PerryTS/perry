@@ -1,5 +1,5 @@
 //! R-CONCAT at the HIR boundary, including the two operand wake-ups.
-use crate::model::{prim, STRS_SET0};
+use crate::model::{STRS_SET0, prim};
 
 fn result(body: &str) -> Option<Vec<String>> {
     let source = format!("function result() {{ {body} }} console.log(result());");
@@ -127,10 +127,12 @@ fn uuid_table_and_pg_delta_templates_stay_open() {
         .map(|i| format!("lut[(d >> {}) & 255]", 8 * (i % 4)))
         .collect::<Vec<_>>()
         .join("+");
-    assert!(result(&format!(
-        "const lut=[{lut}]; const d=Math.random()*4294967296|0; return {uuid};"
-    ))
-    .is_none());
+    assert!(
+        result(&format!(
+            "const lut=[{lut}]; const d=Math.random()*4294967296|0; return {uuid};"
+        ))
+        .is_none()
+    );
 
     // pg-delta extract/scope.ts, in substitution order. Only the sizes of
     // the sets and the intervening constant parts matter for this test.

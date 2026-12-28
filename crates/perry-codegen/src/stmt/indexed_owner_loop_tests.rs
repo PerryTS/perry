@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 fn get(id: u32) -> Expr {
     Expr::LocalGet(id)

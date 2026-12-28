@@ -5,7 +5,7 @@ pub use self::{
     calls::{CallFrame, CallStack, StackOffsets},
     values::{BaseValueStackOffset, FrameParams, FrameSlots, FrameValueStackOffset, ValueStack},
 };
-use crate::{engine::StackConfig, Instance, TrapCode};
+use crate::{Instance, TrapCode, engine::StackConfig};
 
 /// Returns a [`TrapCode`] signalling a stack overflow.
 #[cold]

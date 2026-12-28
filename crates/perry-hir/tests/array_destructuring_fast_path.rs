@@ -11,7 +11,7 @@
 //! byte-for-byte against node.
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Module};
+use perry_hir::{Module, lower_module};
 
 fn lower(src: &str) -> Module {
     let src = src.to_string();

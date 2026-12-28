@@ -40,8 +40,8 @@
 //! without the rule (`tests::guard_once`).
 use super::*;
 use crate::delta::Delta;
-use crate::model::guard::{Admit, GuardOnceSabotage};
 use crate::model::GuardSeen;
+use crate::model::guard::{Admit, GuardOnceSabotage};
 
 /// How a pop treats the entries of its node.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -146,32 +146,38 @@ fn class_targets_absent_when_a_prototype_is_written() {
 
 #[test]
 fn class_targets_absent_for_a_field_holding_a_function() {
-    assert!(class_targets(
-        "class A { m() { return 1; } } class F { m: () => number = () => 2; }
+    assert!(
+        class_targets(
+            "class A { m() { return 1; } } class F { m: () => number = () => 2; }
          function call(x: any) { return x.m(); }
          console.log(call(new A()), call(new F()));"
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 #[test]
 fn class_targets_absent_for_an_accessor() {
-    assert!(class_targets(
-        "class A { m() { return 1; } } class G { get m() { return () => 2; } }
+    assert!(
+        class_targets(
+            "class A { m() { return 1; } } class G { get m() { return () => 2; } }
          function call(x: any) { return x.m(); }
          console.log(call(new A()), call(new G()));"
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 #[test]
 fn class_targets_absent_with_a_literal_receiver() {
-    assert!(class_targets(
-        "class A { m() { return 1; } }
+    assert!(
+        class_targets(
+            "class A { m() { return 1; } }
          function call(x: any) { return x.m(); }
          console.log(call(new A()), call({ m() { return 2; } }));"
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// R-ABSENT-ARM: per record of the calls of `m`, whether the site is closed,

@@ -72,7 +72,7 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use super::types::{GcHeader, GC_FLAG_ARENA, GC_FLAG_PINNED, GC_HEADER_SIZE};
+use super::types::{GC_FLAG_ARENA, GC_FLAG_PINNED, GC_HEADER_SIZE, GcHeader};
 
 crate::perry_thread_local! {
     static COPYING_WALK_PHASE: Cell<Option<&'static str>> =
@@ -399,7 +399,6 @@ mod report_tests {
         GC_FLAG_ARENA, GC_FLAG_INTERNED, GC_FLAG_MARKED, GC_FLAG_PINNED, GC_FLAG_TENURED,
         GC_TYPE_MAP, GC_TYPE_STRING,
     };
-
 }
 
 // ---------------------------------------------------------------------------

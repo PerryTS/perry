@@ -28,7 +28,7 @@ pub(crate) fn emit_bind_call(
     lowered_args: &[String],
     generic: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
-    use crate::expr::receiver_range::{emit_field_ptr, RECEIVER_BIAS, RECEIVER_SPAN};
+    use crate::expr::receiver_range::{RECEIVER_BIAS, RECEIVER_SPAN, emit_field_ptr};
     let kind_offset = -(crate::runtime_abi::GC_HEADER_SIZE as i64);
     let kind_mask = (0xFFu16 | (u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8)).to_string();
     let closure_kind = crate::runtime_abi::GC_TYPE_CLOSURE.to_string();

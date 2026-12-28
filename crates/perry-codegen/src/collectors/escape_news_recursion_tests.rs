@@ -1,6 +1,6 @@
 //! A constructor that makes a temporary of its own class: replacing the
 //! temporary by scalars inlines the constructor into itself, without end.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 /// Compile `source` on a small stack, so unbounded recursion fails at once.
 fn ir(source: &'static str) -> String {

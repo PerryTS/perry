@@ -1,12 +1,12 @@
 //! Real generated Perry guest resource ownership through Wasmtime's ABI.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once};
 use perry_component_host::{
     AsyncImport, AsyncImports, Driver, DriverCall, Host, Import, Imports, Options, ResourceEvent,
     WasiOptions,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -88,11 +88,13 @@ fn main() -> Result<()> {
         let token = args[0]["$hostResource"]
             .as_str()
             .context("borrowed host resource")?;
-        Ok(Some(json!(*readable
-            .lock()
-            .unwrap()
-            .get(token)
-            .context("resource already dropped")?)))
+        Ok(Some(json!(
+            *readable
+                .lock()
+                .unwrap()
+                .get(token)
+                .context("resource already dropped")?
+        )))
     });
     imports.insert(
         FOREIGN.into(),
@@ -275,6 +277,8 @@ fn main() -> Result<()> {
     ensure!(!driver.is_active() && gates.lock().unwrap().is_empty());
     ensure!(values.lock().unwrap().is_empty());
     ensure!(drops.lock().unwrap().len() == 3);
-    println!("PASS: generated Perry async resources, owned round trips, 8 reverse borrow pairs, list borrows, import loans and local resources");
+    println!(
+        "PASS: generated Perry async resources, owned round trips, 8 reverse borrow pairs, list borrows, import loans and local resources"
+    );
     Ok(())
 }

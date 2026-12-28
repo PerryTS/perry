@@ -307,5 +307,4 @@ pub(crate) fn close(ctx: &mut FnCtx<'_>) {
 mod tests {
     use super::*;
     use crate::types::{I64, VOID};
-
 }

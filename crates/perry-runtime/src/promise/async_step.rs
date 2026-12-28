@@ -1934,7 +1934,6 @@ mod tests {
             RELOCATION_CASE.with(|case| case.set([0; 7]));
         }
     }
-
 }
 
 // Exact current runtime endpoints and their real allocation capture layouts.

@@ -186,20 +186,20 @@ fn capture_replay_guard_failure_and_semantic_parity() {
         .unwrap()
         .map(|e| read_json(&e.unwrap().path().join("explain-lowering.json")))
         .collect();
-    assert!(reports
-        .iter()
-        .any(|r| r["summary"]["typed_path_selection_reason_counts"]
+    assert!(reports.iter().any(|r| {
+        r["summary"]["typed_path_selection_reason_counts"]
             ["typed_feedback_replay:fresh_numeric_array_observation"]
             .as_u64()
             .unwrap_or(0)
-            > 0));
-    assert!(reports
-        .iter()
-        .any(|r| r["summary"]["typed_path_rejection_reason_counts"]
+            > 0
+    }));
+    assert!(reports.iter().any(|r| {
+        r["summary"]["typed_path_rejection_reason_counts"]
             ["typed_feedback_replay:source_hash_mismatch"]
             .as_u64()
             .unwrap_or(0)
-            > 0));
+            > 0
+    }));
 }
 
 #[test]

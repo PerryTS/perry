@@ -46,14 +46,14 @@ use optimize_emit::optimize_and_emit;
 use std::ffi::CString;
 use std::sync::Once;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
-use inkwell::OptimizationLevel;
 
 /// Test seam: parse `ll_text`, run `passes` for `effective_target` with the
 /// machine and data layout `optimize_and_emit` uses, verify, and return the IR.
@@ -331,7 +331,7 @@ fn interpret_plan_args(
                 return Err(anyhow!(
                     "in-process backend does not understand clang arg `{other}`; \
                      refusing to silently drop it"
-                ))
+                ));
             }
         }
     }

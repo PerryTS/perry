@@ -430,11 +430,7 @@ pub fn destroy(handle: i64) {
     let idx = (handle - 1) as usize;
     let removed = {
         let mut t = trays().lock().expect("tray registry poisoned");
-        if idx < t.len() {
-            t[idx].take()
-        } else {
-            None
-        }
+        if idx < t.len() { t[idx].take() } else { None }
     };
     if let Some(tray) = removed {
         // ksni::Handle::shutdown returns an awaiter; fire-and-forget on

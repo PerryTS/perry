@@ -1,5 +1,5 @@
 use super::*;
-use database::{closed, db, CORE};
+use database::{CORE, closed, db};
 
 pub(super) static FAMILY: Family = Family {
     class_id: ids::BS3_STATEMENT,

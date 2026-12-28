@@ -6,7 +6,7 @@ mod emit;
 use std::fs;
 use std::process::Command;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::{CompilationContext, CompileArgs, CompileResult, JavaScriptPlatform};
 use crate::OutputFormat;

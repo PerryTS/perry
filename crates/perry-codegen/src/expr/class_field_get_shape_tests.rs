@@ -138,4 +138,3 @@ fn probe_bodies(ir: &str) -> String {
     assert!(!out.is_empty(), "no probe function in:\n{ir}");
     out
 }
-

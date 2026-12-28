@@ -1,5 +1,5 @@
 //! Ordered execution-prefix evidence, streamed through native storage.
-use super::{read_ir, top_init, State};
+use super::{State, read_ir, top_init};
 use std::fmt::Write as _;
 
 pub(super) struct Record {

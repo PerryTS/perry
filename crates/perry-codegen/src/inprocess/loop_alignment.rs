@@ -36,7 +36,9 @@ fn align_polled_functions(module: &Module<'_>, aarch64: bool) -> usize {
                     instruction.get_opcode(),
                     InstructionOpcode::Call | InstructionOpcode::Invoke
                 ) && unsafe {
-                    is_poll(llvm_sys::core::LLVMGetCalledValue(instruction.as_value_ref()))
+                    is_poll(llvm_sys::core::LLVMGetCalledValue(
+                        instruction.as_value_ref(),
+                    ))
                 }
             })
         });
@@ -125,11 +127,7 @@ entry:
         module.verify().unwrap();
         let before = module.print_to_string().to_string();
         assert_eq!(align_polled_functions(&module, true), 3);
-        for name in [
-            "looping",
-            "gc_direct",
-            "worker_invoke",
-        ] {
+        for name in ["looping", "gc_direct", "worker_invoke"] {
             assert_eq!(
                 module
                     .get_function(name)

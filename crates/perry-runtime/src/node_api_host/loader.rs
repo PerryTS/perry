@@ -397,7 +397,7 @@ fn verify_addon_payload(root: &Path, addon: &ManifestAddon) -> Result<PathBuf, S
                     return Err(format!(
                         "cannot read Node-API sidecar payload {}: {error}",
                         path.display()
-                    ))
+                    ));
                 }
             };
             if count == 0 {
@@ -473,7 +473,7 @@ unsafe fn close_library(handle: usize) {
 unsafe fn open_library(path: &Path, _binding: SymbolBinding) -> Result<usize, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::System::LibraryLoader::{
-        LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW,
     };
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let handle = LoadLibraryExW(
@@ -908,13 +908,17 @@ mod request_tests {
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         std::fs::write(&path, tampered).unwrap();
-        assert!(verify_addon_payload(&root, &addon)
-            .unwrap_err()
-            .contains("SHA-256"));
+        assert!(
+            verify_addon_payload(&root, &addon)
+                .unwrap_err()
+                .contains("SHA-256")
+        );
         addon.files[0].size += 1;
-        assert!(verify_addon_payload(&root, &addon)
-            .unwrap_err()
-            .contains("has size"));
+        assert!(
+            verify_addon_payload(&root, &addon)
+                .unwrap_err()
+                .contains("has size")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

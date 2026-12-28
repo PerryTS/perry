@@ -9,7 +9,7 @@
 //! userdata of runtime handles.
 
 use super::*;
-use perry_runtime::buffer::bytes::{from_slice, Brand};
+use perry_runtime::buffer::bytes::{Brand, from_slice};
 use perry_runtime::buffer::{is_any_array_buffer, is_data_view, is_registered_buffer};
 use perry_runtime::closure::{ClosureHeader, JsThis};
 use perry_runtime::gc::RuntimeHandleScope;

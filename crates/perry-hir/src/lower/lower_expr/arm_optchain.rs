@@ -845,7 +845,7 @@ pub(crate) fn parenthesized_chain_member(callee: &ast::Expr) -> Option<&ast::Opt
             ast::Expr::OptChain(chain)
                 if parenthesized && matches!(&*chain.base, ast::OptChainBase::Member(_)) =>
             {
-                return Some(chain)
+                return Some(chain);
             }
             _ => return None,
         };

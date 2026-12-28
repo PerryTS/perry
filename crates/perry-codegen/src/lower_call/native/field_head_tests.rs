@@ -277,7 +277,7 @@ fn the_head_is_read_again_after_every_link_and_only_there() {
 /// an Array: the push has no test of its receiver, and its arm lowers the
 /// arguments before the receiver.
 fn proven_push_ir(args: Vec<Expr>) -> String {
-    use perry_hir::folded_call::{Site, SITE_ARRAY_MEMBER};
+    use perry_hir::folded_call::{SITE_ARRAY_MEMBER, Site};
     const READ: u32 = 41;
     let mut receiver = field(Expr::LocalGet(0), "items");
     if let Expr::PropertyGet { byte_offset, .. } = &mut receiver {

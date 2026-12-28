@@ -15,7 +15,7 @@
 //! not a verifier error — `assert_preserve_none_consistency` scans the whole
 //! module for define/call agreement in both directions.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 
@@ -654,5 +654,8 @@ fn a_declared_number_return_alone_leaves_the_recursive_result_rooted() {
 fn root_slots_counts_homes_and_shadow_binds_only_spec_preserve() {
     let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
     assert_eq!(root_slots(ir), 2);
-    assert_eq!(root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"), 0);
+    assert_eq!(
+        root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"),
+        0
+    );
 }

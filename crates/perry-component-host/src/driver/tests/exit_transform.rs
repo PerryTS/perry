@@ -1,10 +1,10 @@
 //! Test-only binary interposition proof. No product loader uses this yet.
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 use wasm_encoder::{
-    reencode::{ReencodeComponent, RoundtripReencoder},
     Alias, CanonicalFunctionSection, Component, ComponentAliasSection, ComponentExportSection,
     ComponentSectionId, ExportKind, InstanceSection, ModuleArg, RawSection,
+    reencode::{ReencodeComponent, RoundtripReencoder},
 };
 use wasmparser::{
     CanonicalFunction, ComponentAlias, ComponentExternalKind, ComponentTypeRef, Parser, Payload,

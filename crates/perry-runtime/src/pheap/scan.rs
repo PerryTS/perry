@@ -158,8 +158,13 @@ pub(crate) use capture_origin;
 
 macro_rules! scan_origin {
     () => {
-        let mut __scan_origin = $crate::pheap::scan::ScanOrigin { rsp: 0, regs: [0; $crate::pheap::scan::REGS] };
-        $crate::pheap::scan::capture_origin!(&mut __scan_origin as *mut $crate::pheap::scan::ScanOrigin);
+        let mut __scan_origin = $crate::pheap::scan::ScanOrigin {
+            rsp: 0,
+            regs: [0; $crate::pheap::scan::REGS],
+        };
+        $crate::pheap::scan::capture_origin!(
+            &mut __scan_origin as *mut $crate::pheap::scan::ScanOrigin
+        );
         let _scan_origin_guard = $crate::pheap::scan::OriginGuard::enter(&__scan_origin);
     };
 }
@@ -177,7 +182,10 @@ pub fn from_entry<R>(f: impl FnOnce() -> R) -> R {
     if !scanning() {
         return below_entry(f);
     }
-    let mut origin = ScanOrigin { rsp: 0, regs: [0; REGS] };
+    let mut origin = ScanOrigin {
+        rsp: 0,
+        regs: [0; REGS],
+    };
     capture_origin!(&mut origin as *mut ScanOrigin);
     let _published = OriginGuard::enter_early(&origin);
     below_entry(f)
@@ -269,7 +277,9 @@ fn read_env() -> u8 {
         Ok(other @ ("compare" | "precise")) => fatal(&format!(
             "PHEAP_ROOTS={other}: this image has no root records (compiled without roots); only the scan finds its stack roots"
         )),
-        Ok(other) => fatal(&format!("PHEAP_ROOTS={other}: not a mode (precise|compare|scan)")),
+        Ok(other) => fatal(&format!(
+            "PHEAP_ROOTS={other}: not a mode (precise|compare|scan)"
+        )),
     };
     let mut sabotage = 0u16;
     if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
@@ -304,7 +314,13 @@ fn read_env() -> u8 {
         }
     }
     KEEPS.set(keeps);
-    WIPE.set(std::env::var("PHEAP_WIPE").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) & !7);
+    WIPE.set(
+        std::env::var("PHEAP_WIPE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(0)
+            & !7,
+    );
     MODE.set(mode);
     mode
 }
@@ -408,8 +424,20 @@ pub struct KeepRow {
 }
 
 pub const CLASS_NAMES: [&str; 14] = [
-    "reg", "js_live_slot", "js_dead_spill", "js_other", "rt_inner", "rt_outer", "collector", "unwalked",
-    "form_boxed", "form_start", "form_header", "form_interior", "form_end", "form_bias",
+    "reg",
+    "js_live_slot",
+    "js_dead_spill",
+    "js_other",
+    "rt_inner",
+    "rt_outer",
+    "collector",
+    "unwalked",
+    "form_boxed",
+    "form_start",
+    "form_header",
+    "form_interior",
+    "form_end",
+    "form_bias",
 ];
 
 struct RowsCell(UnsafeCell<Vec<KeepRow>>);
@@ -420,10 +448,17 @@ static ROWS: RowsCell = RowsCell(UnsafeCell::new(Vec::new()));
 
 pub fn keep_row(class: u8, detail: usize) -> &'static mut KeepRow {
     let rows = unsafe { &mut *ROWS.0.get() };
-    let at = match rows.iter().position(|r| r.class == class && r.detail == detail) {
+    let at = match rows
+        .iter()
+        .position(|r| r.class == class && r.detail == detail)
+    {
         Some(at) => at,
         None => {
-            rows.push(KeepRow { class, detail, ..KeepRow::default() });
+            rows.push(KeepRow {
+                class,
+                detail,
+                ..KeepRow::default()
+            });
             rows.len() - 1
         }
     };
@@ -440,7 +475,14 @@ fn report_keeps() {
     for r in rows {
         eprintln!(
             "[keeps] class={} detail=0x{:x} words={} roots={} young_cells={} young_bytes={} old_cells={} old_bytes={}",
-            CLASS_NAMES[r.class as usize], r.detail, r.words, r.roots, r.young_cells, r.young_bytes, r.old_cells, r.old_bytes
+            CLASS_NAMES[r.class as usize],
+            r.detail,
+            r.words,
+            r.roots,
+            r.young_cells,
+            r.young_bytes,
+            r.old_cells,
+            r.old_bytes
         );
     }
 }
@@ -497,7 +539,9 @@ fn stack_top() -> usize {
 pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
     let origin = ORIGIN.get();
     if origin.is_null() {
-        fatal("a collection reached the stack scan without a scan origin (an entry that does not capture one)");
+        fatal(
+            "a collection reached the stack scan without a scan origin (an entry that does not capture one)",
+        );
     }
     let at = origin as usize;
     let origin = unsafe { &*origin };
@@ -506,7 +550,10 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
         fatal("the stack bound of this thread is unknown");
     }
     if origin.rsp == 0 || origin.rsp & 7 != 0 || origin.rsp >= top || top & 7 != 0 {
-        fatal(&format!("scan origin rsp=0x{:x} does not lie below the stack top 0x{top:x}", origin.rsp));
+        fatal(&format!(
+            "scan origin rsp=0x{:x} does not lie below the stack top 0x{top:x}",
+            origin.rsp
+        ));
     }
     let sabotage = sabotage();
     let mid = origin.rsp + (((top - origin.rsp) / 2) & !7);
@@ -519,7 +566,11 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
     };
     // The origin record lies in the range; its words are the registers, read above.
     let record = at..at + core::mem::size_of::<ScanOrigin>();
-    let mut a = if sabotage & LOWHALF != 0 { mid } else { origin.rsp };
+    let mut a = if sabotage & LOWHALF != 0 {
+        mid
+    } else {
+        origin.rsp
+    };
     while a < end {
         if !record.contains(&a) {
             f(unsafe { *(a as *const u64) }, a);
@@ -574,7 +625,10 @@ fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
 /// that `word` names (none, or up to four for a raw word).
 pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
     let tag = word & 0xFFFF_0000_0000_0000;
-    if tag == crate::value::POINTER_TAG || tag == crate::value::STRING_TAG || tag == crate::value::BIGINT_TAG {
+    if tag == crate::value::POINTER_TAG
+        || tag == crate::value::STRING_TAG
+        || tag == crate::value::BIGINT_TAG
+    {
         let a = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
         if let Some(cell) = super::cell_of(a) {
             if cell.header as usize + 8 == a {
@@ -589,7 +643,12 @@ pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
     let sabotage = sabotage();
     raw(word as usize, false, sabotage, f);
     if sabotage & NOBIAS == 0 {
-        raw(word as usize + perry_abi::RECEIVER_HANDLE_FLOOR, true, sabotage, f);
+        raw(
+            word as usize + perry_abi::RECEIVER_HANDLE_FLOOR,
+            true,
+            sabotage,
+            f,
+        );
     }
 }
 
@@ -688,10 +747,41 @@ pub fn report() {
          extra_roots={} by_form=boxed:{},start:{},header:{},interior:{},end:{},bias:{} extra_malloc_roots={} no_header={} \
          extra_young_cells={} extra_young_bytes={} extra_old_cells={} extra_old_bytes={} extra_young_bytes_max={} extra_old_bytes_max={} \
          extra_bytes_precise_point={} malloc_interior={} scan_ns={} scan_ns_max={} maps_ns={} maps_ns_max={} sabotage={} reg_only={} upper_only={}",
-        s.collections, s.young, s.alloc_point, s.words_sum, s.words_max, s.cand_sum, s.cand_max, s.named_sum,
-        s.precise_slots, s.precise_cells, s.precise_outside, s.precise_no_cell,
-        r.iter().sum::<u64>(), r[0], r[1], r[2], r[3], r[4], r[5], s.extra_malloc_roots, s.no_header,
-        s.extra_young_cells, s.extra_young_bytes, s.extra_old_cells, s.extra_old_bytes, s.extra_young_bytes_max, s.extra_old_bytes_max,
-        s.extra_bytes_precise_point, s.malloc_interior, s.scan_ns, s.scan_ns_max, s.maps_ns, s.maps_ns_max, sabotage(), REG_ONLY.get(), UPPER_ONLY.get()
+        s.collections,
+        s.young,
+        s.alloc_point,
+        s.words_sum,
+        s.words_max,
+        s.cand_sum,
+        s.cand_max,
+        s.named_sum,
+        s.precise_slots,
+        s.precise_cells,
+        s.precise_outside,
+        s.precise_no_cell,
+        r.iter().sum::<u64>(),
+        r[0],
+        r[1],
+        r[2],
+        r[3],
+        r[4],
+        r[5],
+        s.extra_malloc_roots,
+        s.no_header,
+        s.extra_young_cells,
+        s.extra_young_bytes,
+        s.extra_old_cells,
+        s.extra_old_bytes,
+        s.extra_young_bytes_max,
+        s.extra_old_bytes_max,
+        s.extra_bytes_precise_point,
+        s.malloc_interior,
+        s.scan_ns,
+        s.scan_ns_max,
+        s.maps_ns,
+        s.maps_ns_max,
+        sabotage(),
+        REG_ONLY.get(),
+        UPPER_ONLY.get()
     );
 }

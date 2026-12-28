@@ -31,7 +31,7 @@ use perry_hir::types::Type;
 use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
 
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const BS: u32 = 1;
 const S: u32 = 2;

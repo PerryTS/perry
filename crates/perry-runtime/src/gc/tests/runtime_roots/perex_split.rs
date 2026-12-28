@@ -2,7 +2,7 @@
 use super::*;
 use crate::regex::{perex_api as api, perex_dispatch as dispatch, perex_split as split};
 use crate::value::{
-    js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED,
+    TAG_NULL, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
 };
 fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {
     scope.root_nanbox_f64(js_nanbox_string(crate::string::js_string_from_bytes(
@@ -896,7 +896,7 @@ fn perex_split_raw_payloads_preserve_bytes_and_use_nonempty_byte_delimiters() {
 fn perex_split_raw_copy_reacquires_moved_storage_and_cleans_up_partial_output() {
     use crate::regex::perex_literal_bytes::copy_bytes;
     use crate::regex::perex_runtime::EngineError;
-    use perex::{executor::ExecError, Budget};
+    use perex::{Budget, executor::ExecError};
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

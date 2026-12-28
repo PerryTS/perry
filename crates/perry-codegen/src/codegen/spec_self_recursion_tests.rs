@@ -11,7 +11,7 @@
 //! clone, and an argument whose value the slot contract does NOT admit still
 //! reaches the boxed entry.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 

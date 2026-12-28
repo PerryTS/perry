@@ -16,7 +16,7 @@ use super::*;
 use super::helpers::backend_disabled_msg;
 
 use super::dev_session::{self, KeptWalks};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use perry_parser::reads;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -69,8 +69,8 @@ mod realm_reach;
 mod session_knobs;
 mod static_shapes;
 use explicit_target::{
-    validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
+    ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES, WATCHOS_WIDGET_TARGET_NAMES,
+    WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
 };
 pub(crate) use link_stage::AtomCensuses;
 pub(crate) use static_shapes::BirthsPass;

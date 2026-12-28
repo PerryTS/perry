@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::hot_diag::{sink_from_env, write_sink, Sink};
+use crate::hot_diag::{Sink, sink_from_env, write_sink};
 
 per_test_global! {
     static STATE: AtomicU8 = AtomicU8::new(0);
@@ -186,14 +186,14 @@ fn dump() {
     if let Ok(k) = kinds().lock() {
         out.push_str("## by event and owner kind\n");
         let mut rows: Vec<_> = k.iter().collect();
-        crate::cold_sort::sort_by(&mut rows, |a, b| a.0 .0.cmp(b.0 .0).then(b.1.cmp(a.1)));
+        crate::cold_sort::sort_by(&mut rows, |a, b| a.0.0.cmp(b.0.0).then(b.1.cmp(a.1)));
         for ((event, kind), n) in rows {
             out.push_str(&format!("{n:>12} {event} [{kind}]\n"));
         }
     }
     out.push_str("## by event and call site\n");
     let mut rows: Vec<_> = t.iter().collect();
-    crate::cold_sort::sort_by(&mut rows, |a, b| a.0 .0.cmp(b.0 .0).then(b.1.cmp(a.1)));
+    crate::cold_sort::sort_by(&mut rows, |a, b| a.0.0.cmp(b.0.0).then(b.1.cmp(a.1)));
     for ((event, file, line), n) in rows {
         out.push_str(&format!("{n:>12} {event} {file}:{line}\n"));
     }

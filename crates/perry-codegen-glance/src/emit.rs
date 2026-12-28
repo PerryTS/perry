@@ -241,7 +241,11 @@ pub fn emit_config_activity(widget: &WidgetDecl, name: &str, package: &str) -> S
     )
     .unwrap();
     writeln!(out, "        saveButton.setOnClickListener {{").unwrap();
-    writeln!(out, "            val prefs = getSharedPreferences(\"widget_$appWidgetId\", MODE_PRIVATE).edit()").unwrap();
+    writeln!(
+        out,
+        "            val prefs = getSharedPreferences(\"widget_$appWidgetId\", MODE_PRIVATE).edit()"
+    )
+    .unwrap();
     for param in &widget.config_params {
         match &param.param_type {
             WidgetConfigParamType::Enum { .. } => {

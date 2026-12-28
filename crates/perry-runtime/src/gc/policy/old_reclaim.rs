@@ -81,7 +81,10 @@ fn defer_within_slack() -> bool {
 #[cold]
 #[inline(never)]
 pub(super) fn old_reclaim_at_allocation_point() {
-    if gc_moving_loop_polls_enabled() && !crate::pheap::scan::scanning() && defer_old_reclaim_to_precise_safepoint() {
+    if gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::scanning()
+        && defer_old_reclaim_to_precise_safepoint()
+    {
         return;
     }
     let _reentry = OldReclaimReentryGuard::enter();

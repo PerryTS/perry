@@ -160,7 +160,9 @@ fn every_way_the_default_can_be_taken_imports() {
 
 /// Is `oxmark` able to run in `src`?
 fn oxmark_runs(src: &str) -> bool {
-    let src = format!("function oxmark(c: string) {{ return \"OX\" + c; }}\nconst d = (c: string) => oxmark(c);\n{src}");
+    let src = format!(
+        "function oxmark(c: string) {{ return \"OX\" + c; }}\nconst d = (c: string) => oxmark(c);\n{src}"
+    );
     let m = perry_parser::parse_typescript(&src, "p.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&m, "p", "p.ts").expect("lowers"));
     let pf = crate::compute(&[("p.ts".to_string(), &hir)], &FactsConfig::default());
@@ -180,17 +182,35 @@ fn a_branch_runs_only_when_its_test_can_select_it() {
     for (src, runs) in [
         // Conditionals, logical operators, destructuring and parameter
         // defaults over a value that is always a function.
-        ("const g = (o: any) => { const f = o.format; return (f === undefined ? d : f)(\"x\"); };", false),
-        ("const g = (o: any) => { const { format = d } = o; return format(\"x\"); };", false),
-        ("const g = async (o: any = {}) => { const { format = d } = o; return await format(\"x\"); };", false),
+        (
+            "const g = (o: any) => { const f = o.format; return (f === undefined ? d : f)(\"x\"); };",
+            false,
+        ),
+        (
+            "const g = (o: any) => { const { format = d } = o; return format(\"x\"); };",
+            false,
+        ),
+        (
+            "const g = async (o: any = {}) => { const { format = d } = o; return await format(\"x\"); };",
+            false,
+        ),
         ("const g = (o: any) => (o.format || d)(\"x\");", false),
         ("const g = (o: any) => (o.format ?? d)(\"x\");", false),
-        ("const g = (o: any) => { let f = o.format; if (f === undefined) { f = d; } return f(\"x\"); };", false),
+        (
+            "const g = (o: any) => { let f = o.format; if (f === undefined) { f = d; } return f(\"x\"); };",
+            false,
+        ),
         // Each test that can select the branch.
         ("const g = (o: any) => (o.missing || d)(\"x\");", true),
         ("const g = (o: any) => (o.format && d)(\"x\");", true),
-        ("const g = (o: any) => { let f = o.missing; if (f === undefined) { f = d; } return f(\"x\"); };", true),
-        ("const g = (o: any) => { let f = o.format; if (f !== undefined) { f = d; } return f(\"x\"); };", true),
+        (
+            "const g = (o: any) => { let f = o.missing; if (f === undefined) { f = d; } return f(\"x\"); };",
+            true,
+        ),
+        (
+            "const g = (o: any) => { let f = o.format; if (f !== undefined) { f = d; } return f(\"x\"); };",
+            true,
+        ),
     ] {
         assert_eq!(oxmark_runs(&format!("{src}\n{call}")), runs, "{src}");
     }
@@ -256,18 +276,31 @@ export const v = 1;
 #[test]
 fn a_module_only_an_uncalled_body_imports_never_runs() {
     for (main, loads) in [
-        ("const never = () => import(\"./lazy.js\");\nconsole.log([1, 2].map((x: number) => x + 1), typeof never);", false),
-        ("const now = () => import(\"./lazy.js\");\nnow().then((m: any) => console.log(m.v, [1].map((x: number) => x)));", true),
+        (
+            "const never = () => import(\"./lazy.js\");\nconsole.log([1, 2].map((x: number) => x + 1), typeof never);",
+            false,
+        ),
+        (
+            "const now = () => import(\"./lazy.js\");\nnow().then((m: any) => console.log(m.v, [1].map((x: number) => x)));",
+            true,
+        ),
     ] {
         let hirs = program_of(&[("lazy", LAZY), ("main", main)]);
-        let list: Vec<(String, &perry_hir::Module)> = hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
+        let list: Vec<(String, &perry_hir::Module)> =
+            hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
         let activation = crate::activation(&list, &FactsConfig::default());
-    let live = activation.live_dynamic_imports().expect("in bound");
-        assert_eq!(live.contains(&("main.ts".to_string(), "./lazy.js".to_string())), loads, "{main}");
+        let live = activation.live_dynamic_imports().expect("in bound");
+        assert_eq!(
+            live.contains(&("main.ts".to_string(), "./lazy.js".to_string())),
+            loads,
+            "{main}"
+        );
         let pf = crate::compute(&list, &FactsConfig::default());
         assert!(pf.body_reach.complete, "activated");
         let on = &pf.body_reach.bodies;
-        let init = on.iter().any(|(p, id, name)| p == "lazy.ts" && *id == u32::MAX && name.ends_with(":<init>"));
+        let init = on
+            .iter()
+            .any(|(p, id, name)| p == "lazy.ts" && *id == u32::MAX && name.ends_with(":<init>"));
         assert_eq!(init, loads, "{main}");
     }
 }

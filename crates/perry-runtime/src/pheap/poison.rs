@@ -52,7 +52,10 @@ fn protect(a: usize, len: usize) {
     unsafe {
         libc::madvise(a as *mut libc::c_void, len, libc::MADV_DONTNEED);
         if libc::mprotect(a as *mut libc::c_void, len, libc::PROT_NONE) != 0 {
-            fatal(format_args!("mprotect({a:#x}, {len}) failed: {}", std::io::Error::last_os_error()));
+            fatal(format_args!(
+                "mprotect({a:#x}, {len}) failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
     }
 }

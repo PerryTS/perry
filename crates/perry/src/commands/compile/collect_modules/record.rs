@@ -26,7 +26,7 @@ use std::sync::{Arc, OnceLock};
 
 use perry_hir::{ClassIds, Module, TakenClassIds};
 use perry_parser::reads::{
-    self, digest_of, digest_of_text, each, Answer, Answers, Ask, Digest, Entry, Question,
+    self, Answer, Answers, Ask, Digest, Entry, Question, digest_of, digest_of_text, each,
 };
 use rayon::prelude::*;
 
@@ -1177,8 +1177,8 @@ pub(crate) fn take(ctx: &mut CompilationContext, session: Vec<Entry>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::progress::VerboseProgress;
     use crate::OutputFormat;
+    use crate::commands::progress::VerboseProgress;
 
     fn recorded(dir: &Path) -> (CompilationContext, WalkRecords) {
         rebuilt(dir, HashMap::new())
@@ -1293,7 +1293,7 @@ mod tests {
     #[test]
     fn workers_prepare_only_what_the_walk_enters_anew() {
         use super::super::source_prep::{
-            prepared_from, PrepSettings, PreparedSources, WalkSources,
+            PrepSettings, PreparedSources, WalkSources, prepared_from,
         };
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().canonicalize().unwrap();

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::module::LlModule;
 use crate::strings::StringPool;
-use crate::types::{DOUBLE, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, PTR, VOID};
 
 use super::ctor_arity::{constructor_layout_params, imported_parent_ctor};
 use super::helpers::scoped_static_method_name;
@@ -2058,7 +2058,7 @@ pub(super) fn emit_string_pool(
 
 #[path = "fn_info_facts.rs"]
 mod fn_info_facts;
-use fn_info_facts::{record_fn_info_facts, FnInfoFactSources};
+use fn_info_facts::{FnInfoFactSources, record_fn_info_facts};
 
 #[path = "module_roots.rs"]
 mod module_roots;
@@ -2070,4 +2070,4 @@ mod class_name_registration_tests;
 
 #[path = "method_entries.rs"]
 pub(super) mod method_entries;
-use method_entries::{emit_class_method_entry, emit_static_method_entry, StaticMethodEntry};
+use method_entries::{StaticMethodEntry, emit_class_method_entry, emit_static_method_entry};

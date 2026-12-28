@@ -2,7 +2,7 @@
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::AnyClass;
-use objc2::{define_class, msg_send, ClassType};
+use objc2::{ClassType, define_class, msg_send};
 use objc2_app_kit::{
     NSDatePicker, NSDatePickerCell, NSDatePickerElementFlags, NSDatePickerStyle, NSView,
 };

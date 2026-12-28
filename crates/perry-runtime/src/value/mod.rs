@@ -85,14 +85,14 @@ pub use tags::is_reference_bits;
 // Crate-internal handle dispatch atomics + callback type aliases (read by
 // every dispatcher that needs to call back into perry-jsruntime).
 pub(crate) use tags::{
-    JsHandleArrayGetFn, JsHandleArrayLengthFn, JsHandleCallMethodFn, JsHandleObjectGetPropertyFn,
-    JsHandleToStringFn, JsHandleTypeofFn, JsNativeAsyncLocalStorageSubclassInitFn,
-    JsNativeBunTcpDispatchFn, JsNativeCryptoDispatchFn, JsNativeDomainDispatchFn,
-    JsNativeEventsConstructFn, JsNativeHttpDispatchFn, JsNativeModuleJsLoaderFn,
-    JsNativeNetDispatchFn, JsNativeQuerystringDispatchFn, JsNativeSqliteDispatchFn,
-    JsNativeSubclassInitFn, JsNativeTlsDispatchFn, JsNativeWebCryptoDispatchFn,
-    JsNativeZlibDispatchFn, JsNewFromHandleV8Fn, JS_HANDLE_ARRAY_GET, JS_HANDLE_ARRAY_LENGTH,
-    JS_HANDLE_OBJECT_GET_PROPERTY, JS_HANDLE_TO_STRING,
+    JS_HANDLE_ARRAY_GET, JS_HANDLE_ARRAY_LENGTH, JS_HANDLE_OBJECT_GET_PROPERTY,
+    JS_HANDLE_TO_STRING, JsHandleArrayGetFn, JsHandleArrayLengthFn, JsHandleCallMethodFn,
+    JsHandleObjectGetPropertyFn, JsHandleToStringFn, JsHandleTypeofFn,
+    JsNativeAsyncLocalStorageSubclassInitFn, JsNativeBunTcpDispatchFn, JsNativeCryptoDispatchFn,
+    JsNativeDomainDispatchFn, JsNativeEventsConstructFn, JsNativeHttpDispatchFn,
+    JsNativeModuleJsLoaderFn, JsNativeNetDispatchFn, JsNativeQuerystringDispatchFn,
+    JsNativeSqliteDispatchFn, JsNativeSubclassInitFn, JsNativeTlsDispatchFn,
+    JsNativeWebCryptoDispatchFn, JsNativeZlibDispatchFn, JsNewFromHandleV8Fn,
 };
 
 // ----- JSValue type + impls -----
@@ -101,15 +101,15 @@ pub use jsvalue::JSValue;
 // ----- JS handle FFI registration + helpers -----
 pub(crate) use handle::js_handle_is_function;
 pub use handle::{
-    is_js_handle, js_handle_array_get, js_handle_array_length, js_set_handle_array_get,
-    js_set_handle_array_length, js_set_handle_call_method, js_set_handle_object_get_property,
-    js_set_handle_to_string, js_set_handle_typeof, js_set_native_async_hooks_construct,
-    js_set_native_async_local_storage_subclass_init, js_set_native_bun_tcp_dispatch,
-    js_set_native_crypto_dispatch, js_set_native_domain_dispatch, js_set_native_events_dispatch,
-    js_set_native_http_dispatch, js_set_native_module_js_loader, js_set_native_net_dispatch,
-    js_set_native_querystring_dispatch, js_set_native_sqlite_dispatch, js_set_native_subclass_init,
-    js_set_native_tls_dispatch, js_set_native_webcrypto_dispatch, js_set_native_zlib_dispatch,
-    js_set_new_from_handle_v8, native_module_try_js_property, NATIVE_SQLITE_DISPATCH_PROTOTYPE,
+    NATIVE_SQLITE_DISPATCH_PROTOTYPE, is_js_handle, js_handle_array_get, js_handle_array_length,
+    js_set_handle_array_get, js_set_handle_array_length, js_set_handle_call_method,
+    js_set_handle_object_get_property, js_set_handle_to_string, js_set_handle_typeof,
+    js_set_native_async_hooks_construct, js_set_native_async_local_storage_subclass_init,
+    js_set_native_bun_tcp_dispatch, js_set_native_crypto_dispatch, js_set_native_domain_dispatch,
+    js_set_native_events_dispatch, js_set_native_http_dispatch, js_set_native_module_js_loader,
+    js_set_native_net_dispatch, js_set_native_querystring_dispatch, js_set_native_sqlite_dispatch,
+    js_set_native_subclass_init, js_set_native_tls_dispatch, js_set_native_webcrypto_dispatch,
+    js_set_native_zlib_dispatch, js_set_new_from_handle_v8, native_module_try_js_property,
 };
 
 // ----- Basic NaN-box pack / unpack FFI -----
@@ -145,9 +145,9 @@ pub(crate) use to_string_array::{
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use to_string_primitive::to_primitive_levels_restore_depth;
 pub(crate) use to_string_primitive::{
-    exotic_instance_to_primitive, function_to_primitive_for_add, function_to_string_method_result,
-    ordinary_to_primitive_for_toprimitive, ordinary_to_primitive_number_for_add,
-    to_primitive_number, OrdinaryToPrimitiveOutcome,
+    OrdinaryToPrimitiveOutcome, exotic_instance_to_primitive, function_to_primitive_for_add,
+    function_to_string_method_result, ordinary_to_primitive_for_toprimitive,
+    ordinary_to_primitive_number_for_add, to_primitive_number,
 };
 #[cfg(test)]
 pub(crate) use to_string_primitive::{test_push_catch_to_primitive, to_primitive_levels_depth};

@@ -580,7 +580,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
                     TAG_TRUE
                 } else {
                     TAG_FALSE
-                }))
+                }));
             }
             "bodyUsed" => return Some(tagged_bool(resp.body_used)),
             "redirected" => return Some(tagged_bool(resp.redirected)),

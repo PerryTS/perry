@@ -16,7 +16,7 @@
 //! issue's fixture).
 
 use crate::block::LlBlock;
-use crate::types::{I1, I16, I8};
+use crate::types::{I1, I8, I16};
 
 /// GUARDS1 class 2: the program's array chain facts
 /// ([`set_program_array_chain_facts`]); bit [`INDEX_CHAIN_LOCKED`] and bit

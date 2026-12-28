@@ -87,13 +87,13 @@ fn local_escapes(expr: &Expr, id: u32, method: &str) -> bool {
         } if matches!(object.as_ref(), Expr::LocalGet(local) if *local == id)
             && property == method =>
         {
-            return false
+            return false;
         }
         Expr::LocalGet(local) | Expr::LocalSet(local, _) if *local == id => return true,
         Expr::Closure { body, .. }
             if super::stmts_any_expr(body, &mut |e| local_escapes(e, id, method)) =>
         {
-            return true
+            return true;
         }
         _ => {}
     }
@@ -110,14 +110,14 @@ pub(super) fn needed(module: &Module) -> bool {
             } if matches!(property.as_str(), "search" | "match" | "matchAll")
                 && !(isolated_classes && user_method(module, object, property)) =>
             {
-                return true
+                return true;
             }
             Expr::Closure { body, .. }
                 if super::stmts_any_expr(body, &mut |e| {
                     expression(module, e, isolated_classes)
                 }) =>
             {
-                return true
+                return true;
             }
             _ => {}
         }

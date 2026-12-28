@@ -1,7 +1,7 @@
 //! Package an ordinary Preview 1 executable, not the legacy web backend's ABI.
 use super::explicit_target::WEB_PAGE_TARGET;
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
@@ -174,7 +174,7 @@ fn exchange(saved: &Path, module: &Path) -> io::Result<()> {
         }
         #[cfg(target_os = "linux")]
         {
-            use libc::{renameat2, AT_FDCWD, RENAME_EXCHANGE};
+            use libc::{AT_FDCWD, RENAME_EXCHANGE, renameat2};
             renameat2(AT_FDCWD, a.as_ptr(), AT_FDCWD, b.as_ptr(), RENAME_EXCHANGE)
         }
     };
@@ -936,10 +936,12 @@ mod tests {
             let expected = fingerprint(&module).unwrap();
             let result = replace_file(&staged, &module, expected, |_, _| Err(kind.into()));
             assert_eq!(fs::read(&module).unwrap(), b"previous");
-            assert!(result
-                .unwrap_err()
-                .to_string()
-                .contains("empty output directory"));
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("empty output directory")
+            );
         }
     }
 

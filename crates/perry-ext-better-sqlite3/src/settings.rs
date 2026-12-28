@@ -1,17 +1,17 @@
 //! `db.defaultSafeIntegers()`, `db.unsafeMode()`, `db.serialize()` and
 //! `db.loadExtension()`.
 
-use std::ffi::{c_int, CStr, CString};
+use std::ffi::{CStr, CString, c_int};
 use std::sync::atomic::Ordering;
 
-use perry_ffi::bytes::{from_slice, Brand};
+use perry_ffi::bytes::{Brand, from_slice};
 use perry_ffi::{Handle, TransientRootScope};
 use rusqlite::{config::DbConfig, ffi};
 
 use crate::database::Options;
 use crate::error::Failure;
 use crate::statement::{check_idle, switch};
-use crate::{bits, js, with_connection, SqliteDbHandle, NOT_A_STRING};
+use crate::{NOT_A_STRING, SqliteDbHandle, bits, js, with_connection};
 
 /// The mode of the statements prepared later. It needs no open connection.
 pub(crate) fn default_safe_integers(db_handle: Handle, args: &[f64]) -> Result<(), Failure> {

@@ -15,7 +15,7 @@ use crate::type_analysis::{
 };
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{is_known_i32_range, lower_expr, FnCtx};
+use super::{FnCtx, is_known_i32_range, lower_expr};
 
 /// `~operand` as a native int32 value, or `None` when the operand has no
 /// native int32 form (#10512).

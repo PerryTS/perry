@@ -5,8 +5,8 @@ use super::super::*;
 use super::support::*;
 
 use crate::gc::verify::{
-    verify_array_pointer_slots_enumerated, verify_array_pointer_slots_enumerated_for,
-    ArraySlotEnumerationStats,
+    ArraySlotEnumerationStats, verify_array_pointer_slots_enumerated,
+    verify_array_pointer_slots_enumerated_for,
 };
 
 /// Build a mixed array with a numeric prefix and a pointer element.

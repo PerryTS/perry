@@ -1205,15 +1205,13 @@ fn function_prototype_registration_roots_the_function_across_an_allocating_value
         .map(|(_, tail)| tail.split(',').next().unwrap_or(tail).trim())
         .expect("a root reload names its slot");
     assert!(
-        ir.lines()
-            .take(alloc)
-            .any(|l| is_home_value_store(&ir, l)
-                && l.rsplit_once(", ptr ").is_some_and(|(_, tail)| tail
-                    .split(',')
-                    .next()
-                    .unwrap_or(tail)
-                    .trim()
-                    == slot)),
+        ir.lines().take(alloc).any(|l| is_home_value_store(&ir, l)
+            && l.rsplit_once(", ptr ").is_some_and(|(_, tail)| tail
+                .split(',')
+                .next()
+                .unwrap_or(tail)
+                .trim()
+                == slot)),
         "root slot {slot} has no store above the value's allocation:\n{ir}"
     );
 }
@@ -1223,7 +1221,10 @@ fn function_prototype_registration_roots_the_function_across_an_allocating_value
 fn root_slots_counts_homes_and_shadow_binds_only_computed_store() {
     let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
     assert_eq!(root_slots(ir), 2);
-    assert_eq!(root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"), 0);
+    assert_eq!(
+        root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"),
+        0
+    );
 }
 
 /// A value store is told from the zero that seeds and releases a home, and from a store of another type.

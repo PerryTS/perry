@@ -146,7 +146,11 @@ fn audit2_u3_for_in_literal_proto_keys() {
 /// A3: the same loop fills `h.a`; the read `h.a.zz` does not throw.
 #[test]
 fn audit2_u3b_for_in_literal_proto_throws() {
-    let r = v("const src: any = { __proto__: { a: 1 } }; const h: any = {}; for (const k in src) h[k] = { zz: 1 }; h.a.zz;\n", "zz", false);
+    let r = v(
+        "const src: any = { __proto__: { a: 1 } }; const h: any = {}; for (const k in src) h[k] = { zz: 1 }; h.a.zz;\n",
+        "zz",
+        false,
+    );
     assert!(
         !has(&r, "Throws") && !has(&r, "Dead"),
         "h.a is an object in JS: {r:?}"
@@ -296,7 +300,11 @@ fn proven(src: &str, key: &str) -> bool {
 /// `__proto__` (7.1.19 ToPropertyKey, 6.1.7): `x[sy] = v` leaves `x.m` and the prototype alone.
 #[test]
 fn audit2_i1_symbol_key_store() {
-    let r = v("const sy = Symbol(); class A { m() { return 1; } }\nconst x: any = new A(); x[sy] = { m: g }; x.m();\n", "m", true);
+    let r = v(
+        "const sy = Symbol(); class A { m() { return 1; } }\nconst x: any = new A(); x[sy] = { m: g }; x.m();\n",
+        "m",
+        true,
+    );
     assert!(has(&r, "T0Mono"), "x.m() is A::m: {r:?}");
 }
 /// J1: the read `x[sy]` yields the value stored under the symbol or undefined, no String-keyed
@@ -326,7 +334,10 @@ fn audit2_i2_shaped_key_store_on_instance() {
 /// J2 control: a constant other key keeps the call (green).
 #[test]
 fn audit2_i2_control_constant_key() {
-    assert!(proven("class A { m() { return 1; } }\nconst x: any = new A(); const k: string = [\"extra\"][0]; x[k] = 1; x.m();\n", "m"));
+    assert!(proven(
+        "class A { m() { return 1; } }\nconst x: any = new A(); const k: string = [\"extra\"][0]; x[k] = 1; x.m();\n",
+        "m"
+    ));
 }
 /// J3: `concat` spreads an Array argument (23.1.3.2 step 5.b IsConcatSpreadable): the argument
 /// array is never an element of the result.
@@ -377,7 +388,13 @@ fn audit2_i6_catch_binding() {
 
 /// The `a` call verdicts of `src` (two receivers h1, h2 born as `{ a() { return 1; } }`).
 fn two(src: &str) -> Vec<String> {
-    v(&format!("const h1: any = {{ a() {{ return 1; }} }}; const h2: any = {{ a() {{ return 1; }} }};\n{src}\nh1.a(); h2.a();\n"), "a", true)
+    v(
+        &format!(
+            "const h1: any = {{ a() {{ return 1; }} }}; const h2: any = {{ a() {{ return 1; }} }};\n{src}\nh1.a(); h2.a();\n"
+        ),
+        "a",
+        true,
+    )
 }
 /// A7: one closure that stores under its captured key into its argument, called with two
 /// objects: each call stores into its own argument (13.15.2 AssignmentExpression, 10.2.1.1: one

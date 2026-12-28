@@ -650,10 +650,12 @@ fn test_validate_android_playstore_invalid_track() {
         None,
     );
     assert!(result.is_err());
-    assert!(result
-        .unwrap_err()
-        .to_string()
-        .contains("Invalid Play Store track"));
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid Play Store track")
+    );
 }
 
 #[test]

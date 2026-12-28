@@ -3,7 +3,7 @@
 //! stream links) is the ordinary read's.
 
 use super::super::{
-    js_process_stdout, process_stdio_prototype_bits, string_key, STDOUT_STREAM_SINGLETON,
+    STDOUT_STREAM_SINGLETON, js_process_stdout, process_stdio_prototype_bits, string_key,
 };
 use super::{js_process_stdout_write_callee, stdout_write_is_builtin};
 

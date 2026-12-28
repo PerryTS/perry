@@ -377,10 +377,12 @@ fn pipe_with_invalid_signal_returns_a_live_rejection() {
                 f64::from_bits(options),
             )
         });
-        assert!(rs_rec(RsRef(readable.id()))
-            .unwrap()
-            .reader_handle()
-            .is_none());
+        assert!(
+            rs_rec(RsRef(readable.id()))
+                .unwrap()
+                .reader_handle()
+                .is_none()
+        );
     });
 }
 

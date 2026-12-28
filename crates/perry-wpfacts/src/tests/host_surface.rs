@@ -133,9 +133,11 @@ fn without_a_manifest_no_site_is_host() {
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
     let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
-    assert!(sites(&pf, MEMBERS)
-        .iter()
-        .all(|s| !s.2.starts_with("host:")));
+    assert!(
+        sites(&pf, MEMBERS)
+            .iter()
+            .all(|s| !s.2.starts_with("host:"))
+    );
 }
 
 /// F1: a program method on `HTMLElement.prototype` (through the interface
@@ -163,7 +165,11 @@ console.log(logged);
         );
         let pf = host_facts(&src);
         let s = sites(&pf, &["appendChild"]);
-        assert!(s.iter().filter(|s| s.1).all(|s| !s.2.starts_with("host:")), "{set}: {s:#?}\n{}", pf.dump_text());
+        assert!(
+            s.iter().filter(|s| s.1).all(|s| !s.2.starts_with("host:")),
+            "{set}: {s:#?}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

@@ -70,14 +70,14 @@ pub(crate) use streams::cp_release_loop_streams;
 pub(crate) use streams::on_stream_completion;
 #[cfg(not(unix))]
 use streams::{
-    cp_pipe_from_child_stderr, cp_pipe_from_child_stdout, cp_pipe_from_file, cp_spawn_reader,
-    CpPipe,
+    CpPipe, cp_pipe_from_child_stderr, cp_pipe_from_child_stdout, cp_pipe_from_file,
+    cp_spawn_reader,
 };
 mod exec_async;
 mod pipe_sockets;
 #[cfg(unix)]
 use exec_async::cp_exec_collect;
-use exec_async::{cp_abort_child, cp_exec_fire_close, CpExecOutput};
+use exec_async::{CpExecOutput, cp_abort_child, cp_exec_fire_close};
 pub(super) use exec_async::{cp_defer_exec_callback, cp_exec_async};
 #[cfg(not(unix))]
 use exec_async::{cp_exec_data, cp_is_exec};
@@ -568,7 +568,7 @@ pub(super) fn cp_register_windows_live_child(
 ) -> u64 {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
     };
 
     let super::windows_fork::WindowsForkChild {

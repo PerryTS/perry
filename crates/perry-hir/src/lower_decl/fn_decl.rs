@@ -3,7 +3,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{capture_function_source, native_instance_from_return_type, LoweringContext};
+use crate::lower::{LoweringContext, capture_function_source, native_instance_from_return_type};
 use crate::lower_patterns::*;
 use crate::lower_types::*;
 

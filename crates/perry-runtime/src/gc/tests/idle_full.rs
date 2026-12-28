@@ -9,7 +9,7 @@
 //! burst then owes a synchronous full at the next boundary.
 
 use super::super::allocation_pacing::{
-    burst_boundary, due, test_debt, test_debt_view, BurstBoundaryGuard, PARK_LEAD_SABOTAGED,
+    BurstBoundaryGuard, PARK_LEAD_SABOTAGED, burst_boundary, due, test_debt, test_debt_view,
 };
 use super::super::idle_reclaim::test_support::*;
 use super::super::*;

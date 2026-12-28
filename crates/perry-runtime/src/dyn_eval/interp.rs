@@ -15,8 +15,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use super::bridge::{self, throw_unsupported};
 use super::expr::eval_expr;
 use super::{
-    call_depth_enter, call_depth_leave, env, root_get, root_push, root_set, roots_len,
-    roots_truncate, InterpBody, InterpFn,
+    InterpBody, InterpFn, call_depth_enter, call_depth_leave, env, root_get, root_push, root_set,
+    roots_len, roots_truncate,
 };
 
 /// Per-invocation context threaded through the walkers. Values live in the

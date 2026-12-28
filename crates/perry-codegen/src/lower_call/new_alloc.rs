@@ -19,7 +19,7 @@
 use perry_hir::Class;
 
 use crate::expr::FnCtx;
-use crate::types::{I32, I64, I8, PTR};
+use crate::types::{I8, I32, I64, PTR};
 
 /// An imported constructor can add slots the local keys image cannot describe.
 /// Keep its cold births on the runtime path, which consumes learned widths.

@@ -238,14 +238,26 @@ fn ffi_driver_import_result_ownership_commits_after_accepted_borrowers_return() 
             "(core func $wait (canon lower (func $loan) async))",
             "",
         );
-        replace(&mut text, "(core instance $heap (instantiate $heap))", "(core instance $heap (instantiate $heap)) (core func $wait (canon lower (func $loan) async (memory (core memory $heap \"memory\"))))");
+        replace(
+            &mut text,
+            "(core instance $heap (instantiate $heap))",
+            "(core instance $heap (instantiate $heap)) (core func $wait (canon lower (func $loan) async (memory (core memory $heap \"memory\"))))",
+        );
         replace(
             &mut text,
             "(func $wait (param i32 i64) (result i32))",
             "(func $wait (param i32 i64 i32) (result i32))",
         );
-        replace(&mut text, "(call $wait (i32.load offset=16 (local.get $frame)) (local.get $value))", "(call $wait (i32.load offset=16 (local.get $frame)) (local.get $value) (i32.add (local.get $frame) (i32.const 20)))");
-        replace(&mut text, "(call $drop-item (i32.load offset=16 (local.get $frame)))", "(call $drop-item (i32.load offset=20 (local.get $frame))) (call $drop-item (i32.load offset=16 (local.get $frame)))");
+        replace(
+            &mut text,
+            "(call $wait (i32.load offset=16 (local.get $frame)) (local.get $value))",
+            "(call $wait (i32.load offset=16 (local.get $frame)) (local.get $value) (i32.add (local.get $frame) (i32.const 20)))",
+        );
+        replace(
+            &mut text,
+            "(call $drop-item (i32.load offset=16 (local.get $frame)))",
+            "(call $drop-item (i32.load offset=20 (local.get $frame))) (call $drop-item (i32.load offset=16 (local.get $frame)))",
+        );
         let mut state = State {
             forward_during_loan: true,
             ..State::default()

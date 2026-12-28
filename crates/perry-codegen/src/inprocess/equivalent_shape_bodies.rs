@@ -9,8 +9,8 @@ use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::module::{Linkage, Module};
 use inkwell::types::AsTypeRef;
 use inkwell::values::{AnyValue, AsValueRef, FunctionValue};
-use llvm_sys::core::*;
 use llvm_sys::LLVMOpcode;
+use llvm_sys::core::*;
 use std::ffi::CString;
 
 fn attributes_match(a: FunctionValue<'_>, b: FunctionValue<'_>) -> bool {

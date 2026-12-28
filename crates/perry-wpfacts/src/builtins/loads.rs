@@ -441,7 +441,7 @@ pub(crate) fn family_proto_tok(m: &mut Model, fam: Family, what: Option<&str>) -
     match fam {
         Family::Object => return None,
         Family::Box if !matches!(what.map(members::box_chain), Some(members::BoxChain::Array)) => {
-            return None
+            return None;
         }
         _ => {}
     }

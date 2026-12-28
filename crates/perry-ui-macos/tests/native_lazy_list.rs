@@ -9,7 +9,7 @@ fn main() {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{MainThreadMarker, NSDate, NSRunLoop};
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_runtime::value::JSValue;
     use perry_ui::reactive::owner;
     use perry_ui_macos::widgets::{self, lazyvstack, spacer};

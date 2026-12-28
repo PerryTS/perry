@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::cmp;
 use core::fmt::{self, Formatter};
 
-use percent_encoding::{percent_decode, utf8_percent_encode, CONTROLS};
+use percent_encoding::{CONTROLS, percent_decode, utf8_percent_encode};
 #[cfg(feature = "serde")]
 use serde_derive::{Deserialize, Serialize};
 

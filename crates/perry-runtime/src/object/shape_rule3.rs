@@ -454,7 +454,7 @@ fn throw_plus_four_range_error(message: &'static [u8]) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::shapes::{is_layout_word, SHAPE_ID_END};
+    use crate::object::shapes::{SHAPE_ID_END, is_layout_word};
 
     /// The message of a thrown `RangeError`, read straight out of the
     /// `ErrorHeader` (the pattern `global_this_webassembly`'s tests use).

@@ -262,7 +262,12 @@ pub(super) fn optimize_and_emit(
         let early = |passes: &str| {
             module
                 .run_passes(passes, &tm, PassBuilderOptions::create())
-                .map_err(|e| anyhow!("in-process early pass `{passes}` failed:\n{}", e.to_string()))
+                .map_err(|e| {
+                    anyhow!(
+                        "in-process early pass `{passes}` failed:\n{}",
+                        e.to_string()
+                    )
+                })
         };
         // The forwarders inlined first, scopes before the inlining of the
         // bodies, the stack checks after the inlining that duplicates them.

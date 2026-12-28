@@ -288,10 +288,7 @@ fn host_target_lowering_default_is_native_roots() {
                 "NativeRootsPin::shadow() must select the shadow-stack lowering"
             );
         }
-        assert!(
-            scan_roots(),
-            "the pin must restore the previous decision"
-        );
+        assert!(scan_roots(), "the pin must restore the previous decision");
         {
             let _pin = NativeRootsPin::scan();
             assert!(

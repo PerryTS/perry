@@ -147,7 +147,10 @@ pub fn map(n: usize) -> usize {
     super::heap().map_calls += 1;
     crate::gc::trigger_watermark::retire_trigger_watermark(); // the mapped bytes moved
     let base = crate::arena::map_paged(n);
-    assert!(base != 0, "pheap: heap exhausted (the reservation has no room for {n} more region(s))");
+    assert!(
+        base != 0,
+        "pheap: heap exhausted (the reservation has no room for {n} more region(s))"
+    );
     base
 }
 
@@ -217,7 +220,11 @@ impl Heap {
             let s = self.regions[i];
             let r = Region(s.base);
             if s.n == 1 && r.free() > 0 {
-                let from = if hint > s.base { Region::page_index(hint) } else { 1 };
+                let from = if hint > s.base {
+                    Region::page_index(hint)
+                } else {
+                    1
+                };
                 // EXPERIMENT B STEP V-B: 8 kind bytes at a time (K_FREE = 0: the
                 // lowest zero byte of an aligned word).
                 let mut p = from.max(1);
@@ -396,8 +403,16 @@ impl Heap {
         if self.madvise_off {
             return;
         }
-        let keep = if self.return_all { 0 } else { limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages) };
-        let advice = if self.return_lazy { MADV_FREE } else { MADV_DONTNEED };
+        let keep = if self.return_all {
+            0
+        } else {
+            limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages)
+        };
+        let advice = if self.return_lazy {
+            MADV_FREE
+        } else {
+            MADV_DONTNEED
+        };
         let mut below = 0usize;
         for i in 0..self.regions.len() {
             let s = self.regions[i];
@@ -408,7 +423,11 @@ impl Heap {
             let free = r.free();
             if free == PAGES - 1 && below >= keep && unsafe { *r.count(C_RETURNED) } == 0 {
                 unsafe {
-                    madvise((s.base + PAGE) as *mut core::ffi::c_void, REGION - PAGE, advice);
+                    madvise(
+                        (s.base + PAGE) as *mut core::ffi::c_void,
+                        REGION - PAGE,
+                        advice,
+                    );
                     *r.count(C_RETURNED) = 1;
                 }
                 self.madvise_calls += 1;

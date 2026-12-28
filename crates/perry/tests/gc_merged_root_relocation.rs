@@ -120,7 +120,10 @@ fn merged_roots_relocate_under_a_seeded_evacuating_schedule() {
     // root of it is a plain cast (which sccp could fold into a constant arm).
     let ir = saved_ir(&ir_dir);
     let merged = function_body(&ir, "merged");
-    assert!(!merged.is_empty(), "`merged` is not in the saved IR; the test's subject never ran");
+    assert!(
+        !merged.is_empty(),
+        "`merged` is not in the saved IR; the test's subject never ran"
+    );
 
     for seed in 1..=5 {
         let mut run = Command::new(&output);

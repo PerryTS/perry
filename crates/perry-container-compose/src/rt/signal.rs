@@ -7,7 +7,7 @@ use std::task::{Context, Poll};
 
 use turnloop::{Handle, Signal, Token};
 
-use super::{io_error, try_with_reactor, with_current, with_reactor, Event, UNROUTED};
+use super::{Event, UNROUTED, io_error, try_with_reactor, with_current, with_reactor};
 
 /// Which shutdown request arrived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

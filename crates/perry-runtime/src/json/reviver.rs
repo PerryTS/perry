@@ -2,7 +2,7 @@
 //! to every property of the parsed value (post-order, root last).
 
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 
 // ─── JSON.parse with reviver ────────────────────────────────────────────────
 

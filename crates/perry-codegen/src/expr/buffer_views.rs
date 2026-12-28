@@ -1,4 +1,4 @@
-use perry_hir::{walker::walk_expr_children, Expr};
+use perry_hir::{Expr, walker::walk_expr_children};
 
 use super::FnCtx;
 use crate::native_value::{

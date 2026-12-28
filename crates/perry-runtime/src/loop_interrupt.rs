@@ -26,8 +26,8 @@
 //! the way, as Node's termination does.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 /// Process-global count of outstanding termination requests; non-zero means
 /// back-edge polls must call [`js_loop_interrupt`].

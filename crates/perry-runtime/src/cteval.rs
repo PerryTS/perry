@@ -258,7 +258,7 @@ impl Verify {
     }
 
     fn cell(&mut self, path: &str, ai: usize, af: usize) {
-        use crate::gc::{GcHeader, GC_HEADER_SIZE};
+        use crate::gc::{GC_HEADER_SIZE, GcHeader};
         let (hi, hf) = (ai - GC_HEADER_SIZE, af - GC_HEADER_SIZE);
         // SAFETY: both are cell user addresses (see `word`).
         let (gi, gf) = unsafe { (&*(hi as *const GcHeader), &*(hf as *const GcHeader)) };

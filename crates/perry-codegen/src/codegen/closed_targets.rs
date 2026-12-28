@@ -44,9 +44,7 @@ const SMALL_FUNCTION_MAX_IR_BYTES: usize = 8 * 1024;
 /// native-frontend host, no in-process LLVM) a body that can record frames is
 /// never inlined. `PERRY_INLINE_FRAMES=0` turns it off (measurement arm).
 pub(crate) fn inline_frames_supported(target: &str) -> bool {
-    inline_frames_target(target)
-        && super::helpers::scan_roots()
-        && !super::helpers::ilp32_target()
+    inline_frames_target(target) && super::helpers::scan_roots() && !super::helpers::ilp32_target()
 }
 
 /// [`inline_frames_supported`] from the target alone. The recorded root

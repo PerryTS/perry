@@ -301,7 +301,6 @@ impl ProtoWords {
             }
         }
     }
-
 }
 
 /// R-PROTO-STATIC: this agent keeps its compiled class identity words in the

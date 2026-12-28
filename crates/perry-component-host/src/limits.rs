@@ -1,4 +1,4 @@
-use wasmtime::{ensure, format_err, ResourceLimiter, Result, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{ResourceLimiter, Result, StoreLimits, StoreLimitsBuilder, ensure, format_err};
 
 /// One budget for all linear memories in a component, including composed core
 /// instances. A per-memory cap alone would multiply the grant by memory count.
@@ -93,9 +93,11 @@ mod tests {
         assert!(limits.memory_growing(0, 65536, None).is_err());
         let mut limits = Limits::new(65536, 8);
         assert!(limits.memory_growing(0, 65536, None).unwrap());
-        assert!(limits
-            .memory_grow_failed(format_err!("allocation failed"))
-            .is_err());
+        assert!(
+            limits
+                .memory_grow_failed(format_err!("allocation failed"))
+                .is_err()
+        );
         assert!(limits.memory_growing(0, 65536, None).unwrap());
     }
 }

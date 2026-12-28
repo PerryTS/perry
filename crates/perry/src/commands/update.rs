@@ -3,8 +3,8 @@
 use anyhow::Result;
 use clap::Args;
 
-use crate::update_checker;
 use crate::OutputFormat;
+use crate::update_checker;
 
 #[derive(Args, Debug)]
 pub struct UpdateArgs {

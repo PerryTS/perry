@@ -15,11 +15,11 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::{
-    certified_string_proof, emit_string_entry_call, lower_string_receiver, string_proof_for,
-    EntryGuard, StringProof,
+    EntryGuard, StringProof, certified_string_proof, emit_string_entry_call, lower_string_receiver,
+    string_proof_for,
 };
-use crate::expr::{lower_expr, FnCtx};
-use crate::rooting::{open_rooted_group, operand_may_collect, Repr};
+use crate::expr::{FnCtx, lower_expr};
+use crate::rooting::{Repr, open_rooted_group, operand_may_collect};
 use crate::type_analysis::{is_string_expr, receiver_class_name, static_type_of};
 use crate::types::{DOUBLE, I1, I32, I64};
 

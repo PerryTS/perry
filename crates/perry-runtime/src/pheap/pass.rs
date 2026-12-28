@@ -41,7 +41,10 @@ fn mark_large(run: usize, header: *mut u8) -> Marked {
         let (was_set, aged) = (s & L_MARK != 0, s & L_AGE != 0);
         if !was_set {
             if aged && h.sabotage_edge && h.mode == Mode::Young {
-                return Marked { was_set: true, aged };
+                return Marked {
+                    was_set: true,
+                    aged,
+                };
             }
             *sp = s | L_MARK;
             if aged || h.mode == Mode::Full {
@@ -67,7 +70,10 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
         let (was_set, aged) = (m & b != 0, *pg.age(w) & b != 0);
         if !was_set {
             if aged && h.sabotage_edge && h.mode == Mode::Young {
-                return Marked { was_set: true, aged };
+                return Marked {
+                    was_set: true,
+                    aged,
+                };
             }
             *pg.mark(w) = m | b;
             if aged || h.mode == Mode::Full {
@@ -139,7 +145,12 @@ impl EdgeFacts {
 #[derive(Clone, Copy)]
 pub enum Start {
     /// Slot of a small page.
-    Small { pg: Page, slot: usize, marked: bool, aged: bool },
+    Small {
+        pg: Page,
+        slot: usize,
+        marked: bool,
+        aged: bool,
+    },
     /// First page of a large run.
     Large(usize),
 }
@@ -168,12 +179,20 @@ impl Start {
     #[inline(always)]
     pub fn mark_in(self, facts: &EdgeFacts, header: *mut u8) -> Marked {
         match self {
-            Start::Small { pg, slot, marked, aged } => {
+            Start::Small {
+                pg,
+                slot,
+                marked,
+                aged,
+            } => {
                 if !marked {
                     let h = facts.heap;
                     unsafe {
                         if aged && (*h).sabotage_edge && (*h).mode == Mode::Young {
-                            return Marked { was_set: true, aged };
+                            return Marked {
+                                was_set: true,
+                                aged,
+                            };
                         }
                         *pg.mark(slot >> 6) |= 1u64 << (slot & 63);
                         if aged || (*h).mode == Mode::Full {
@@ -185,7 +204,10 @@ impl Start {
                         }
                     }
                 }
-                Marked { was_set: marked, aged }
+                Marked {
+                    was_set: marked,
+                    aged,
+                }
             }
             Start::Large(run) => mark_large(run, header),
         }
@@ -264,7 +286,12 @@ pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
                     return Place::NoCell;
                 }
             }
-            Place::Cell(Start::Small { pg, slot: i, marked: mark & b != 0, aged: age & b != 0 })
+            Place::Cell(Start::Small {
+                pg,
+                slot: i,
+                marked: mark & b != 0,
+                aged: age & b != 0,
+            })
         }
         K_LHEAD => large_place(header & !(PAGE - 1), header),
         _ => Place::NoCell,
@@ -306,7 +333,10 @@ pub(super) fn age_bit(header: *mut u8) -> bool {
 
 /// Start a young collection: close the open runs.
 pub fn begin_young() {
-    assert!(heap().mode == Mode::Idle, "pheap: collection inside a collection");
+    assert!(
+        heap().mode == Mode::Idle,
+        "pheap: collection inside a collection"
+    );
     super::note_peak();
     let h = heap();
     h.read_env();
@@ -326,7 +356,10 @@ pub fn begin_young() {
 /// Start a full collection: close the open runs, clear every mark, forget
 /// the remembered parents.
 pub fn begin_full() {
-    assert!(heap().mode == Mode::Idle, "pheap: collection inside a collection");
+    assert!(
+        heap().mode == Mode::Idle,
+        "pheap: collection inside a collection"
+    );
     super::note_peak();
     retire_all();
     remset::clear_all();
@@ -565,7 +598,8 @@ pub fn finish_full() {
                             if births {
                                 let mut b = *pg.born(w) & m;
                                 while b != 0 {
-                                    let c = pg.slot_addr(w * 64 + b.trailing_zeros() as usize) as *mut u8;
+                                    let c = pg.slot_addr(w * 64 + b.trailing_zeros() as usize)
+                                        as *mut u8;
                                     b &= b - 1;
                                     if *(c as *const u64) != 0 {
                                         *flags_of(c) |= GC_FLAG_TENURED;
@@ -773,7 +807,10 @@ fn reach(value: usize, work: &mut Vec<usize>) -> bool {
     if !contains(value) {
         return false;
     }
-    debug_assert!(is_cell_start(value), "pheap: {value:#x} is not a cell start");
+    debug_assert!(
+        is_cell_start(value),
+        "pheap: {value:#x} is not a cell start"
+    );
     let m = set_mark(value as *mut u8);
     if !m.was_set {
         work.push(value);

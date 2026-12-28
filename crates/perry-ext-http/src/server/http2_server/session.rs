@@ -6,7 +6,7 @@ use super::*;
 use std::collections::HashMap;
 
 use perry_ffi::{
-    get_handle, get_handle_mut, iter_handle_ids_of, iter_handles_of, register_handle, JsValue,
+    JsValue, get_handle, get_handle_mut, iter_handle_ids_of, iter_handles_of, register_handle,
 };
 
 use crate::server::ensure_gc_scanner_registered;
@@ -229,10 +229,10 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let value = perry_ffi::JsValue::from_bits(authority_f64.to_bits());
         if !(value.is_undefined() || value.is_any_string() || value.is_pointer()) {
             perry_ffi::throw_with_code(
-            "The \"authority\" argument must be of type string or an instance of Object or URL.",
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
-        );
+                "The \"authority\" argument must be of type string or an instance of Object or URL.",
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            );
         }
         let callback = if listener != 0 {
             listener

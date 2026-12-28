@@ -40,7 +40,7 @@
 
 pub(crate) use super::param_guard::SpecParamGuard;
 pub(crate) use crate::collectors::SpecParamRep;
-use crate::types::{LlvmType, DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, LlvmType};
 
 // A `TaPtr` parameter and what its entry reads through it.
 const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);

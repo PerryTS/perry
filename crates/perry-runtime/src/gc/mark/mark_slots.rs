@@ -173,7 +173,11 @@ unsafe fn trace_heap_rewrite_slots_impl<
         crate::weakref::is_weak_holder_header(header) && !mark_hoist_sabotage::forgetting_weak();
     // The parent is listed by this walk (see `trace_heap_rewrite_slots_keeping`)
     // only where the walk reads every reference slot as a plain strong edge.
-    let keep = if weak_holder || handles_active { KEEP_OFF } else { keep };
+    let keep = if weak_holder || handles_active {
+        KEEP_OFF
+    } else {
+        keep
+    };
     let keeps = keep.1 != 0;
     // STEP XII's count of slots read, added to the heap's once per object.
     let mut slots_read = 0usize;

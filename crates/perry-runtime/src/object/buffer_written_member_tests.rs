@@ -1,8 +1,8 @@
 //! BUFEQ: `Buffer.prototype` is intrinsic family `Buffer`, sealed when it is
 //! built; the name dispatch and the named Get on a Buffer read its own shadow
 //! bit and, once the program wrote it, find the member through the chain.
-use crate::object::builtin_proto::{prototype_unwritten, BuiltinProto};
 use crate::object::ObjectHeader;
+use crate::object::builtin_proto::{BuiltinProto, prototype_unwritten};
 use crate::value::JSValue;
 
 extern "C" fn patched_member(

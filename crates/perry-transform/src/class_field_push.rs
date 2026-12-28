@@ -209,28 +209,34 @@ mod tests {
             ("DocNode".into(), "children".into()),
             Type::Array(Box::new(Type::Any)),
         )]);
-        assert!(candidate(
-            &call(Expr::LocalGet(1), vec![Expr::Number(1.0)]),
-            &types,
-            &fields
-        )
-        .is_none());
+        assert!(
+            candidate(
+                &call(Expr::LocalGet(1), vec![Expr::Number(1.0)]),
+                &types,
+                &fields
+            )
+            .is_none()
+        );
         let types = HashMap::from([(1, Type::Named("DocNode".into()))]);
-        assert!(candidate(
-            &call(
-                Expr::LocalGet(1),
-                vec![Expr::Number(1.0), Expr::Number(2.0)]
-            ),
-            &types,
-            &fields
-        )
-        .is_none());
+        assert!(
+            candidate(
+                &call(
+                    Expr::LocalGet(1),
+                    vec![Expr::Number(1.0), Expr::Number(2.0)]
+                ),
+                &types,
+                &fields
+            )
+            .is_none()
+        );
         assert!(candidate(&call(Expr::This, vec![Expr::Number(1.0)]), &types, &fields).is_none());
-        assert!(candidate(
-            &call(Expr::LocalGet(1), vec![Expr::Number(1.0)]),
-            &types,
-            &HashMap::new()
-        )
-        .is_none());
+        assert!(
+            candidate(
+                &call(Expr::LocalGet(1), vec![Expr::Number(1.0)]),
+                &types,
+                &HashMap::new()
+            )
+            .is_none()
+        );
     }
 }

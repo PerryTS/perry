@@ -24,13 +24,13 @@
 
 use std::cell::Cell;
 
-use crate::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::promise::{
-    js_promise_attach_handlers, js_promise_new, js_promise_reject, js_promise_resolve,
-    js_value_is_promise, ClosurePtr, Promise,
+    ClosurePtr, Promise, js_promise_attach_handlers, js_promise_new, js_promise_reject,
+    js_promise_resolve, js_value_is_promise,
 };
 use crate::string::js_string_from_bytes;
 use crate::value::{
@@ -873,7 +873,7 @@ fn make_falsy_rejection_error(reason: f64) -> f64 {
 #[cfg(test)]
 mod callable_then_field_tests {
     use super::callable_then_field;
-    use crate::value::{addr_class, POINTER_TAG};
+    use crate::value::{POINTER_TAG, addr_class};
 
     fn handle_boxed(addr: usize) -> f64 {
         f64::from_bits(POINTER_TAG | (addr as u64))

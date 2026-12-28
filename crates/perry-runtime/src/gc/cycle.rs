@@ -1165,7 +1165,6 @@ impl GcCycleState {
             }
         }
 
-
         self.phase = GcCyclePhase::RootScan;
     }
 
@@ -1435,7 +1434,6 @@ impl GcCycleState {
                 // every live object's store facts agree with its shape.
                 crate::object::shapes::store_kind::audit_heap_at_full_sweep_start();
             }
-
 
             crate::arena::note_sweep_started(self.progress_kind.is_budgeted());
             let (do_age_bump, reclaim_dead_old_blocks, targeted_old_blocks, sweep_malloc) =

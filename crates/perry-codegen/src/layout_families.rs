@@ -38,7 +38,7 @@
 //! for an instance only when the instance's class id, its runtime parent and
 //! its prototype identity are the ones the layout was built for.
 
-use crate::read_log::{hash_of, id_key, name_key, IdSet, Query, Table};
+use crate::read_log::{IdSet, Query, Table, hash_of, id_key, name_key};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
@@ -1764,7 +1764,7 @@ fn program_families(
 }
 
 mod late;
-use late::{add_late_keys, add_variants, late_budget, module_groups, Group};
+use late::{Group, add_late_keys, add_variants, late_budget, module_groups};
 
 /// The `this.k = ...` keys a function body stores, in order (closures not
 /// entered: their `this` is another binding unless an arrow, and an arrow's
@@ -2409,7 +2409,16 @@ pub fn compute_image_with_facts<'a>(
                         if candidates.remove(template.as_str()).is_some()
                             && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
                         {
-                            eprintln!("perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}", evaluation_owner.is_some(), named_statics.len(), computed_keys.len() + computed_statics.len(), captured_args.len(), shared_first_evaluation.is_some(), evaluated_parent.is_some(), definition_steps.len());
+                            eprintln!(
+                                "perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}",
+                                evaluation_owner.is_some(),
+                                named_statics.len(),
+                                computed_keys.len() + computed_statics.len(),
+                                captured_args.len(),
+                                shared_first_evaluation.is_some(),
+                                evaluated_parent.is_some(),
+                                definition_steps.len()
+                            );
                         }
                     }
                 }
@@ -2451,7 +2460,10 @@ pub fn compute_image_with_facts<'a>(
     }
     layouts.digest = hash.finish();
     if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
-        eprintln!("perry: canonical run-once evaluated classes: {} (closed module capabilities: {closed})", layouts.run_once_evaluated.len());
+        eprintln!(
+            "perry: canonical run-once evaluated classes: {} (closed module capabilities: {closed})",
+            layouts.run_once_evaluated.len()
+        );
     }
 
     if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {

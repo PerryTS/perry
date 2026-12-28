@@ -228,9 +228,7 @@ fn every_side_exit_publishes_both_scalars_before_the_slow_clone() {
                 && block.contains("sitofp i32")
                 && counter_publish.is_some()
                 && terminator_targets(block, successor)
-                && !block
-                    .lines()
-                    .any(|l| l.contains("call ")),
+                && !block.lines().any(|l| l.contains("call ")),
             "`{label}` must publish the accumulator to its root slot `{acc_root}` \
              and the counter to its double slot, call-free, then branch to \
              `{successor}`; emitted:\n{block}"

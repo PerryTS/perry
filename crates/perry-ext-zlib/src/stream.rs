@@ -2,8 +2,8 @@
 
 use flate2::Compression;
 use perry_ffi::{
-    alloc_string, bytes, native_payload as np, native_stream as ns, ErrorKind, JsThis, JsValue,
-    RawClosureHeader, TransientRootScope,
+    ErrorKind, JsThis, JsValue, RawClosureHeader, TransientRootScope, alloc_string, bytes,
+    native_payload as np, native_stream as ns,
 };
 use std::ffi::c_void;
 use std::io::Read;

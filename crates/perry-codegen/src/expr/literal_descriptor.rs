@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use perry_hir::Expr;
 
 use super::FnCtx;
-use crate::types::{LlvmType, DOUBLE, I32, I64, PTR};
+use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 
 const MIN_NODES: usize = 256;
 const MAX_DEPTH: usize = 128;

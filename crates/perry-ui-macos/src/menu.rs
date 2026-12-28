@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
-use objc2::{msg_send, MainThreadOnly};
+use objc2::{MainThreadOnly, msg_send};
 use objc2_app_kit::{NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui::callback::Callback;

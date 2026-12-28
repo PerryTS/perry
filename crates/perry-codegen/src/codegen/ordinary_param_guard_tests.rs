@@ -3,7 +3,7 @@
 //! string lowering so a later routing refactor cannot silently seed the
 //! generic body or discard the proof-bearing clone.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, TypeAlias, UpdateOp};
 use std::collections::HashMap;
@@ -1456,8 +1456,7 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
         let slot = format!("%{}", marker.split("owner=").nth(1).unwrap().trim());
         let roots = crate::testing::root_slots::bound_slots(specialized);
         assert!(
-            roots.contains_key(&slot)
-                || specialized.contains(&format!("{slot} = alloca i64")),
+            roots.contains_key(&slot) || specialized.contains(&format!("{slot} = alloca i64")),
             "{mode}: specialized interior pointer has no callee owner root:\n{specialized}"
         );
         assert!(
@@ -1518,5 +1517,8 @@ fn dropping_specialized_extent_hoist_turns_the_invariant_red() {
 fn root_slots_counts_homes_and_shadow_binds_only_param_guard() {
     let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
     assert_eq!(root_slots(ir), 2);
-    assert_eq!(root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"), 0);
+    assert_eq!(
+        root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"),
+        0
+    );
 }

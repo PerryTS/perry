@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use perry_runtime::web_host::{self, put, take, take_string};
 use turnloop_http::client::RedirectMode;
 
-use super::{port_policy, tlc, ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink};
+use super::{ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink, port_policy, tlc};
 
 struct Request {
     sink: Sink,

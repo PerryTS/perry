@@ -1,9 +1,9 @@
 //! The members of a Map or a Set, which match in any order.
 
-use super::{is_null, is_object, is_undefined, Mode, Walk};
+use super::{Mode, Walk, is_null, is_object, is_undefined};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::map::MapHeader;
-use crate::object::map_set_subclass::{subclass_backing_of, CollectionBacking};
+use crate::object::map_set_subclass::{CollectionBacking, subclass_backing_of};
 use crate::set::SetHeader;
 
 /// The collection of `value`: its own cell, or the one a Map or Set subclass

@@ -37,7 +37,7 @@
 
 use super::*;
 use crate::eh_walker::{
-    gc_cfi_hole, gc_cfi_object, gc_cfi_step, GcCfiObject, GcCfiScratch, GcCfiStep,
+    GcCfiObject, GcCfiScratch, GcCfiStep, gc_cfi_hole, gc_cfi_object, gc_cfi_step,
 };
 
 const DWARF_REG_RBP: u16 = 6;
@@ -317,12 +317,16 @@ pub(in crate::gc) fn diag_frames(f: &mut dyn FnMut(usize, usize, usize, usize)) 
             if fp & 7 != 0 || fp < sp || fp + 16 > top {
                 return false;
             }
-            let function = index.matched(&matched).next().map_or(1, |record| record.function_address);
+            let function = index
+                .matched(&matched)
+                .next()
+                .map_or(1, |record| record.function_address);
             f(pc, sp, fp, function);
             if is_root {
                 return true;
             }
-            let (caller_fp, caller_pc) = unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
+            let (caller_fp, caller_pc) =
+                unsafe { (*(fp as *const usize), *((fp + 8) as *const usize)) };
             if caller_pc == 0 {
                 return false;
             }
@@ -335,8 +339,20 @@ pub(in crate::gc) fn diag_frames(f: &mut dyn FnMut(usize, usize, usize, usize)) 
         if is_root {
             return true;
         }
-        match gc_cfi_step(pc as u64, sp as u64, fp as u64, low as u64, top as u64, &roots.runtime, &mut scratch) {
-            GcCfiStep::Caller { pc: caller_pc, rsp, rbp } => {
+        match gc_cfi_step(
+            pc as u64,
+            sp as u64,
+            fp as u64,
+            low as u64,
+            top as u64,
+            &roots.runtime,
+            &mut scratch,
+        ) {
+            GcCfiStep::Caller {
+                pc: caller_pc,
+                rsp,
+                rbp,
+            } => {
                 if rsp as usize <= sp {
                     return false;
                 }
@@ -354,11 +370,22 @@ pub(in crate::gc) fn diag_frames(f: &mut dyn FnMut(usize, usize, usize, usize)) 
 /// of every stack-map record of the function at `function`.
 pub(in crate::gc) fn diag_function_slots(function: usize, f: &mut dyn FnMut(u16, i32)) {
     let published = stack_maps();
-    for entry in published.index.functions.iter().filter(|entry| entry.address == function) {
+    for entry in published
+        .index
+        .functions
+        .iter()
+        .filter(|entry| entry.address == function)
+    {
         let bytes = entry.bytes();
-        let mut walk = lazy::RecordWalk::new(bytes, bytes.len(), entry.stream_at(), entry.record_count);
+        let mut walk =
+            lazy::RecordWalk::new(bytes, bytes.len(), entry.stream_at(), entry.record_count);
         while let lazy::Step::Record(payload) = walk.next() {
-            let record = lazy::DecodedRecord { bytes, blob_end: bytes.len(), function_address: entry.address, payload };
+            let record = lazy::DecodedRecord {
+                bytes,
+                blob_end: bytes.len(),
+                function_address: entry.address,
+                payload,
+            };
             let mut locations = record.roots();
             while let Some(Some(location)) = locations.next() {
                 f(location.dwarf_reg, location.offset);

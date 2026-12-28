@@ -67,7 +67,7 @@
 //! and exits 88; `PERRY_FACTS_STOP_AT_UNKNOWN=2` prints the next one,
 //! `PERRY_FACTS_UNKNOWN_SEEDS=1` prints `SEED #k reach=.. reason=..` lines.
 
-use crate::model::{Cons, Model, NodeId, Tok, NO_NODE, TOP};
+use crate::model::{Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::topstop::NOPOS;
 use std::panic::Location;
@@ -662,12 +662,7 @@ impl Model {
             e.1 += r(c);
         }
         let mut v: Vec<_> = by.into_iter().collect();
-        v.sort_by(|a, b| {
-            b.1 .1
-                .cmp(&a.1 .1)
-                .then(b.1 .0.cmp(&a.1 .0))
-                .then(a.0.cmp(b.0))
-        });
+        v.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)).then(a.0.cmp(b.0)));
         for (id, (n, rr)) in v {
             b.push_str(&format!("SEEDCLASS {id} seeds={n} reach={rr}\n"));
         }

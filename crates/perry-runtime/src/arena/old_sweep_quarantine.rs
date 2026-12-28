@@ -50,9 +50,7 @@ pub(crate) fn old_sweep_protection_mode() -> FromSpaceProtection {
     use std::sync::OnceLock;
     static CACHED: OnceLock<FromSpaceProtection> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
-        parse_protection_mode(
-            std::env::var("PERRY_GC_PROTECT_OLD_SWEEP").ok().as_deref(),
-        )
+        parse_protection_mode(std::env::var("PERRY_GC_PROTECT_OLD_SWEEP").ok().as_deref())
     })
 }
 
@@ -390,11 +388,7 @@ fn page_size() -> usize {
     static CACHED: OnceLock<usize> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if raw > 0 {
-            raw as usize
-        } else {
-            4096
-        }
+        if raw > 0 { raw as usize } else { 4096 }
     })
 }
 

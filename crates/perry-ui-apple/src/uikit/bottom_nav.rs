@@ -5,7 +5,7 @@ use crate::callbacks::call_later;
 use crate::widgets::{graphics, keep_alive};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSString};
 use objc2_ui_kit::{UITabBar, UITabBarItem, UIView};
 use perry_ffi::copy_string_from_raw as str_from_header;

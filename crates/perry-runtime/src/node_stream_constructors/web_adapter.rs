@@ -3,7 +3,7 @@
 //! node_stream_constructors.rs for the 2000-line file-size gate, #1987.
 use super::*;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::{js_object_alloc, js_object_set_field};
 use crate::value::JSValue;

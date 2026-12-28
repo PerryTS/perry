@@ -189,8 +189,6 @@ pub unsafe extern "C" fn perry_alloc_census_dump_v1(label: *const u8, len: usize
 }
 pub mod app_group;
 pub mod arena;
-#[cfg(target_os = "linux")]
-pub mod pheap;
 pub mod array;
 pub mod async_context;
 pub mod async_hooks;
@@ -206,6 +204,8 @@ pub mod buffer;
 mod build_stamp;
 pub(crate) mod dyn_eval_hooks;
 pub mod feature_hooks;
+#[cfg(target_os = "linux")]
+pub mod pheap;
 /// The layout facts generated code bakes in (`perry-abi`).
 pub use perry_abi as codegen_abi;
 /// The array-type predicates, defined once in `perry_abi::array_type`.
@@ -556,13 +556,13 @@ pub use bigint::BigIntHeader;
 pub use buffer::BufferHeader;
 pub use closure::{ClosureHeader, JsThis};
 pub use map::MapHeader;
-pub use object::header::meta_form_alloc_bytes;
 pub use object::ObjectHeader;
+pub use object::header::meta_form_alloc_bytes;
 pub use object::{object_live_slot_count, perry_object_header_abi_revision};
 pub use promise::Promise;
 pub use regex::RegExpHeader;
 pub use set::SetHeader;
-pub use string::{perry_string_header_abi_revision, OwnedStringBytes, StringHeader};
+pub use string::{OwnedStringBytes, StringHeader, perry_string_header_abi_revision};
 pub use value::JSValue;
 
 // Re-export closure module for stdlib to use js_closure_call* functions
@@ -608,8 +608,8 @@ pub use value::{
 // js_stdlib_process_pending without a hard link dependency on perry-stdlib.
 pub(crate) mod stdlib_pump {
     use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
     static STDLIB_PUMP_FN: AtomicPtr<()> = AtomicPtr::new(null_mut());
     /// Optional deadline provider for stdlib-owned one-shot work. The callback
@@ -1474,11 +1474,7 @@ mod init_guard {
         }
         let mask = 1u8 << bit_idx;
         let prev = INIT_GUARD[byte_idx].fetch_or(mask, Ordering::SeqCst);
-        if prev & mask != 0 {
-            1
-        } else {
-            0
-        }
+        if prev & mask != 0 { 1 } else { 0 }
     }
 }
 

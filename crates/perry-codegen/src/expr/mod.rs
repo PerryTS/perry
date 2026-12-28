@@ -89,7 +89,7 @@ use crate::native_value::{
 };
 use crate::strings::StringPool;
 use crate::type_analysis::{is_bigint_expr, is_bool_expr, is_numeric_expr};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, PTR};
 
 // Issue #1098: expr.rs split into expr/ submodules. These are pure
 // mechanical moves of self-contained helper clusters out of this file;
@@ -188,13 +188,14 @@ mod write_barrier;
 
 pub(crate) use crate::native_value::{materialize_js_value, materialize_js_value_without_record};
 pub(crate) use array_literal::{
-    emit_array_from_lowered_values, lower_array_literal, INLINE_ARRAY_MAX_ELEMENTS,
+    INLINE_ARRAY_MAX_ELEMENTS, emit_array_from_lowered_values, lower_array_literal,
 };
 pub(crate) use buffer_access::{
-    access_facts_for_spec, byte_store_tonumber_on, byte_store_value_needs_tonumber,
-    can_lower_buffer_access_without_calls, can_lower_integer_typed_array_store_value,
-    emit_buffer_access_pointer, lower_buffer_access_proof, lower_buffer_load, lower_buffer_store,
-    lower_typed_array_load, lower_typed_array_store, BufferAccessSpec, OutOfBoundsArm,
+    BufferAccessSpec, OutOfBoundsArm, access_facts_for_spec, byte_store_tonumber_on,
+    byte_store_value_needs_tonumber, can_lower_buffer_access_without_calls,
+    can_lower_integer_typed_array_store_value, emit_buffer_access_pointer,
+    lower_buffer_access_proof, lower_buffer_load, lower_buffer_store, lower_typed_array_load,
+    lower_typed_array_store,
 };
 pub(crate) use buffer_views::{
     alias_buffer_view_slot, attach_buffer_view_facts, attach_buffer_view_pointer_state_for_expr,
@@ -250,17 +251,18 @@ pub(crate) use proven_view_guarded::{
     try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
-    bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
-    guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
-    local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
-    record_int_facts_for_update, record_local_value_alias_for_write, start_nonnegative,
-    starts_nonnegative, while_condition_range_fact, IntRange, IntRangeFact,
+    IntRange, IntRangeFact, bounds_for_buffer_access_width, effective_alias_state_for_access,
+    forget_var_proofs, guarded_buffer_indices_for_condition, int_range_expr,
+    invalidate_local_write_facts, local_value_alias_root, record_int_facts_for_let,
+    record_int_facts_for_local_set, record_int_facts_for_update,
+    record_local_value_alias_for_write, start_nonnegative, starts_nonnegative,
+    while_condition_range_fact,
 };
 pub(crate) use range_facts::{facts_local_range, facts_local_ranges};
 pub(crate) use strings::emit_string_literal_global;
 pub(crate) use typed_feedback::{
-    emit_typed_feedback_record_call, emit_typed_feedback_register_site, native_region_slug,
-    typed_feedback_emission_enabled, TypedFeedbackContract, TypedFeedbackKind,
+    TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_record_call,
+    emit_typed_feedback_register_site, native_region_slug, typed_feedback_emission_enabled,
 };
 pub(crate) use url_helpers::lower_url_string_getter;
 pub(crate) use v8_interop::{
@@ -268,17 +270,16 @@ pub(crate) use v8_interop::{
     try_static_class_name,
 };
 pub(crate) use write_barrier::{
-    emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
-    emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
-    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_value_tested,
-    emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
-    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
-    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier_birth_slots_generation_tested,
-    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
-    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
-    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
-    lower_node_stream_super_init, lower_stream_super_init, SlotStore, StoredValue,
-    EVENT_EMITTER_INIT_KEYS,
+    EVENT_EMITTER_INIT_KEYS, SlotStore, StoredValue, emit_array_numeric_write_note_on_block,
+    emit_gated_root_nanbox_store, emit_jsvalue_slot_store_on_block,
+    emit_jsvalue_slot_store_pointer_tested, emit_jsvalue_slot_store_pointer_tested_known,
+    emit_jsvalue_slot_store_value_tested, emit_layout_note_slot_on_block,
+    emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
+    emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
+    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
+    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
+    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -377,18 +378,19 @@ mod tagged_template_site_tests;
 // #7128: the env-knob table and the pure `gates -> context flags` derivation.
 // Every `FnCtx` construction site goes through `RepselContextFlags` so that a
 // knob cannot silently acquire a second representation's sites again.
-pub(crate) use repsel_gates::{static_string_lowering_enabled, RepselContextFlags};
+pub(crate) use repsel_gates::{RepselContextFlags, static_string_lowering_enabled};
 // `body_context_denial` / `report_context_denial` / `MODULE_INIT_CONTEXT` are
 // deliberately NOT re-exported (#7128): the only legitimate consumer is
 // `repsel_gates::RepselContextFlags::derive`, and a `FnCtx` construction site
 // that reaches for the structural rule directly lets the two gates drift back into one bool.
 pub(crate) use slot_rep::{
-    canonical_i32_locals_enabled, canonical_local_i32_slot, canonical_str_locals_enabled,
-    collect_canonical_str_ineligible_locals, collect_closure_referenced_locals,
-    deny_canonical_context, deny_canonical_i32, load_canonical_local_boxed, local_is_canonical_str,
-    local_rep_is_canonical_i32, note_canonical_local, ptr_shape_context_rule_text, restore_locals,
-    store_canonical_local_from_double, CanonicalI32Denial, SlotRep, PTR_SHAPE_NO_ACCESS_SITE,
-    PTR_SHAPE_REGION_AUTHORITY, PTR_SHAPE_SCALAR_REPLACED,
+    CanonicalI32Denial, PTR_SHAPE_NO_ACCESS_SITE, PTR_SHAPE_REGION_AUTHORITY,
+    PTR_SHAPE_SCALAR_REPLACED, SlotRep, canonical_i32_locals_enabled, canonical_local_i32_slot,
+    canonical_str_locals_enabled, collect_canonical_str_ineligible_locals,
+    collect_closure_referenced_locals, deny_canonical_context, deny_canonical_i32,
+    load_canonical_local_boxed, local_is_canonical_str, local_rep_is_canonical_i32,
+    note_canonical_local, ptr_shape_context_rule_text, restore_locals,
+    store_canonical_local_from_double,
 };
 
 pub(crate) use dispatch::{

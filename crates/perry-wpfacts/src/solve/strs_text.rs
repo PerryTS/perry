@@ -1,7 +1,7 @@
 //! Rule R-HTML-WRAP: the Strings CreateHTML (ECMA-262 B.2.2.2.1),
 //! `normalize` (22.1.3.15) and TrimString (22.1.3.32.1) give for the String
 //! entries of a primitive receiver.
-use super::strs::{str_white_space, PLUS_PREFIXES_K};
+use super::strs::{PLUS_PREFIXES_K, str_white_space};
 use crate::model::*;
 
 impl Model {

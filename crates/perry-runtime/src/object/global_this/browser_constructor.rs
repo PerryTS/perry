@@ -1,6 +1,6 @@
 //! Host closures whose Web IDL construct operation differs from their call body.
 use crate::gc::{GcHeader, RuntimeHandleScope};
-use crate::object::host_objects::{root_native_callback_value, HostObjectResult};
+use crate::object::host_objects::{HostObjectResult, root_native_callback_value};
 use std::sync::OnceLock;
 
 type Identify = extern "C" fn(u64) -> bool;

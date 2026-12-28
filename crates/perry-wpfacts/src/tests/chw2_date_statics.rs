@@ -42,7 +42,9 @@ const clock = { ms: 0 };
 /// RED: the virtual clock's reads of `Date.now()` do not hold the realm.
 #[test]
 fn chw2_written_date_now_call_is_the_realm_function() {
-    let src = format!("{CLOCK}let last = Date.now();\nexport function tick(): number {{ const n = Date.now(); const d = n - last; last = n; clock.ms += 16; return d; }}\n");
+    let src = format!(
+        "{CLOCK}let last = Date.now();\nexport function tick(): number {{ const n = Date.now(); const d = n - last; last = n; clock.ms += 16; return d; }}\n"
+    );
     assert!(!held(&src), "{src}");
 }
 

@@ -9,7 +9,7 @@
 
 use perry_ffi::{ArrayHeader, JsValue};
 
-use super::{is_string_value, POINTER_TAG, PTR_MASK, TAG_UNDEFINED};
+use super::{POINTER_TAG, PTR_MASK, TAG_UNDEFINED, is_string_value};
 
 // ------------------------------------------------------------------
 // Client factory overload normalization (#3226 / #3227 / #3228)

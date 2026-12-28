@@ -287,4 +287,3 @@ impl Ephemerons {
         self.clear_table == self.tables.len()
     }
 }
-

@@ -9,8 +9,8 @@
 //! local that got its type from one (`const y = x`, `x ?? [1]`, `x[0]`), and
 //! turns the Date nodes on such a local back into the calls they are. A
 //! proven loop has no such arm and keeps its types.
-use super::{each_list, QUESTION, RUNTIME};
-use crate::folded_call::{folded_call, Receiver};
+use super::{QUESTION, RUNTIME, each_list};
+use crate::folded_call::{Receiver, folded_call};
 use crate::ir::{Expr, Module, Stmt};
 use crate::types::{LocalId, Type};
 use crate::walker::walk_expr_children_mut;

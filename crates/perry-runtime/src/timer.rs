@@ -29,7 +29,7 @@ mod store;
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) use store::snap_pending_timers;
 
-use crate::promise::{js_promise_new, Promise};
+use crate::promise::{Promise, js_promise_new};
 use async_lifecycle::enqueue_destroy_ids;
 use mock::{
     mock_clear_immediate, mock_clear_interval, mock_clear_timeout, schedule_mock_callback_timer,
@@ -37,17 +37,17 @@ use mock::{
 };
 use std::any::Any;
 use std::sync::{
-    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     Mutex,
+    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
 use store::{Class, Entry};
 
 pub use mock::{
-    js_mock_timers_date_now, js_mock_timers_enable, js_mock_timers_real_now_ms,
-    js_mock_timers_reset, js_mock_timers_run_all, js_mock_timers_set_time, js_mock_timers_tick,
     MOCK_TIMERS_ALL_APIS, MOCK_TIMERS_API_DATE, MOCK_TIMERS_API_SET_IMMEDIATE,
-    MOCK_TIMERS_API_SET_INTERVAL, MOCK_TIMERS_API_SET_TIMEOUT,
+    MOCK_TIMERS_API_SET_INTERVAL, MOCK_TIMERS_API_SET_TIMEOUT, js_mock_timers_date_now,
+    js_mock_timers_enable, js_mock_timers_real_now_ms, js_mock_timers_reset,
+    js_mock_timers_run_all, js_mock_timers_set_time, js_mock_timers_tick,
 };
 
 unsafe extern "C" {
@@ -435,11 +435,11 @@ use handle_object::{timer_handle_id, timer_object};
 // Unconditional is safe: that consumer exists in every cfg, so this is never an
 // unused import. `TIMEOUT_CLASS_ID` still has no lib-build consumer and stays
 // test-gated.
+#[cfg(test)]
+pub(crate) use handle_object::TIMEOUT_CLASS_ID;
 pub(crate) use handle_object::timer_handle_parts;
 #[cfg(test)]
 pub(crate) use handle_object::timer_prototypes_for_tests;
-#[cfg(test)]
-pub(crate) use handle_object::TIMEOUT_CLASS_ID;
 
 static WARNED_NEGATIVE_TIMER_DELAY: AtomicBool = AtomicBool::new(false);
 static WARNED_NAN_TIMER_DELAY: AtomicBool = AtomicBool::new(false);

@@ -4,9 +4,9 @@
 //! Shared mutable captures use a compiler cell, initialized to [undefined]
 //! with a synthetic store and reads of index zero (shared_mutable_capture).
 
-use super::{addr, ModuleExports, Refs};
+use super::{ModuleExports, Refs, addr};
 use crate::pts::{FxHashMap, FxHashSet};
-use perry_hir::{tdz_check, Expr, Module, Stmt};
+use perry_hir::{Expr, Module, Stmt, tdz_check};
 
 type Slot = (String, u32);
 
