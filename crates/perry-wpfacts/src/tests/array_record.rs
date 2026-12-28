@@ -152,3 +152,30 @@ fn record_literal_element_from_outside_stays_open() {
         pf.dump_text()
     );
 }
+
+/// The bound of a record loop is what its index is compared with (codegen:
+/// the payload's length, or the index or `Infinity` after a step): a Number.
+#[test]
+fn the_bound_of_a_record_loop_is_a_number() {
+    let src = "export {};\nfor (const s of [...[\"1\", \"2\"], \"3\"]) console.log(s);\n";
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
+    let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    g.verify_values = true;
+    g.register_all();
+    g.link_exports();
+    g.walk_all();
+    let bounds: Vec<u16> = g
+        .value_sites
+        .iter()
+        .filter(|(_, _, key, _)| key == "arrayRecordForBound()")
+        .map(|(.., n)| g.m.nodes[n.unwrap() as usize].prim)
+        .collect();
+    assert!(!bounds.is_empty(), "the loop asks for its bound");
+    assert!(
+        bounds.iter().all(|&p| p == crate::model::prim::NUM),
+        "{bounds:?}"
+    );
+}
