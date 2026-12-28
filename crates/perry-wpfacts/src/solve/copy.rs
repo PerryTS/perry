@@ -352,7 +352,8 @@ impl Model {
             p.step[0] += delta.len() as u64;
         }
         let esc = &self.esc_writer_bits;
-        delta.without(|t| super::escaped_beside_top(esc, t))
+        let st = &self.source_text_bits;
+        delta.without(|t| super::escaped_beside_top(esc, st, t))
     }
 
     /// Rule ESC-POP left `full` less `rest` out of a delivery to `dst`:
@@ -364,15 +365,16 @@ impl Model {
         }
         let d = &self.nodes[dst as usize];
         let esc = &self.esc_writer_bits;
+        let st = &self.source_text_bits;
         let apart = full
             .iter()
-            .filter(|&&t| super::escaped_beside_top(esc, t))
+            .filter(|&&t| super::escaped_beside_top(esc, st, t))
             .count();
         assert!(
             d.pts.contains_tok(TOP)
                 && d.dropped()
                 && apart == full.len() - rest.len()
-                && !rest.iter().any(|&t| super::escaped_beside_top(esc, t)),
+                && !rest.iter().any(|&t| super::escaped_beside_top(esc, st, t)),
             "ESC-POP: node {dst} ({}) is sent {} of {} values, {apart} of them escaped",
             self.labels[dst as usize],
             rest.len(),

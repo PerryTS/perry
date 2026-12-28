@@ -133,3 +133,101 @@ fn the_seeded_solve_keeps_the_site_that_held() {
         );
     }
 }
+
+/// R-SITE-TOKEN: held from the seed, the Function constructor stays listed
+/// beside the unknown callee, so the seeded solve reads its call again in
+/// every order (`holdcause`: without the site carried over).
+#[test]
+fn the_seeded_solve_reads_the_constructor_beside_an_unknown_callee() {
+    for order in orders() {
+        let interp = held_interp(order, Some("holdcause"));
+        assert!(
+            interp.as_deref().is_some_and(|s| s.contains("Function(...)")),
+            "{order:?}: {interp:?}"
+        );
+    }
+}
+
+/// The value of `c` is the native `native` or an unknown value; `use_` is
+/// what the program does with it.
+fn beside_unknown(native: &str, use_: &str) -> String {
+    format!(
+        r#"
+import vm from "node:vm";
+class P {{ x: number; constructor(x: number) {{ this.x = x; }} }}
+function thr(o: any) {{ return o.x; }}
+(globalThis as any).thr = thr;
+console.log(thr(new P(1)));
+const u: any = (globalThis as any)[process.argv[2]];
+const src: any = process.argv[4];
+const c: any = process.argv.length > 3 ? {native} : u;
+{use_}
+"#
+    )
+}
+
+/// R-SITE-TOKEN: beside an unknown value each spelling that runs the native
+/// states its site, in every order and with nothing carried over from an
+/// earlier solve (`holdcause,holdfirst`).
+#[test]
+fn every_call_of_a_source_text_native_beside_an_unknown_value_is_a_site() {
+    let rows = [
+        ("Function", "console.log(c(src));", "Function(...)"),
+        ("Function", "console.log(new c(src));", "Function(...)"),
+        ("Function", "console.log(c.call(null, src));", "Function(...)"),
+        ("Function", "console.log(c.apply(null, [src]));", "Function(...)"),
+        ("Function", "console.log(c.bind(null, src)());", "Function(...)"),
+        ("Function", "console.log(Reflect.construct(c, [src]));", "Function(...)"),
+        ("Function", "console.log(Reflect.apply(c, null, [src]));", "Function(...)"),
+        ("(0, eval)", "console.log(c(src));", "indirect eval"),
+        ("(0, eval)", "console.log(c.call(null, src));", "indirect eval"),
+        ("vm.runInNewContext", "console.log(c(src, {}));", "node:vm"),
+        ("vm.runInNewContext", "console.log(c.call(null, src, {}));", "node:vm"),
+        ("vm.Script", "console.log(new c(src));", "node:vm"),
+        ("vm.Script", "console.log(Reflect.construct(c, [src]));", "node:vm"),
+    ];
+    let mut bad = Vec::new();
+    for (native, use_, want) in rows {
+        for order in orders() {
+            let cfg = FactsConfig {
+                dynamic_code: Some("E14 test".into()),
+                wl_order: Some(order),
+                sabotage: Some("holdcause,holdfirst".into()),
+                ..FactsConfig::default()
+            };
+            let interp = facts_with(&beside_unknown(native, use_), cfg).interp;
+            if !interp.as_deref().is_some_and(|s| s.contains(want)) {
+                bad.push(format!("{native} | {use_} | {order:?}: {interp:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// R-SITE-TOKEN: the native beside an unknown value changes no verdict. A
+/// rule that took it as a value of its own (a parent class, a tested value, a
+/// receiver) would hand it on without the unknown value.
+#[test]
+fn a_source_text_native_beside_an_unknown_value_changes_no_verdict() {
+    let uses = [
+        "class K extends c { y = 1; } const k: any = new K(src); console.log(k.y);",
+        "if (typeof c === \"function\") { const d = c; console.log(d.name, d.length, d.prototype); }",
+        "const p = new P(2); const r: any = c && c.prototype; console.log(r, p.x);",
+        "const p: any = c instanceof P ? c : new P(3); console.log(p.x, Object.keys(c), String(c));",
+        "const box: any = { f: c }; for (const k in box) console.log(box[k](src)); console.log(new P(4).x);",
+    ];
+    for use_ in uses {
+        for order in orders() {
+            let verdicts = |sabotage: &str| {
+                let cfg = FactsConfig {
+                    dynamic_code: Some("E14 test".into()),
+                    wl_order: Some(order),
+                    sabotage: Some(sabotage.into()),
+                    ..FactsConfig::default()
+                };
+                shape(&facts_with(&beside_unknown("Function", use_), cfg)).1
+            };
+            assert_eq!(verdicts("holdfirst"), verdicts("holdfirst,sitetoken"), "{order:?} {use_}");
+        }
+    }
+}

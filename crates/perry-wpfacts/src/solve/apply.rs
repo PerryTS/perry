@@ -31,8 +31,63 @@ impl Model {
             }
             false => toks,
         };
+        let uncovered;
+        let toks = match self.beside_top_sites(n, c, toks) {
+            Some(kept) => {
+                uncovered = kept;
+                Tokens::Slice(&uncovered)
+            }
+            None => toks,
+        };
         self.apply_rule(n, c, toks, prim);
         self.load_region = outer;
+    }
+
+    /// Rule R-SITE-TOKEN: is `t` in node `n` a native that runs source text,
+    /// kept only because `escaped_beside_top` spares it (`Model::source_text_bits`)?
+    /// ⊤ stands beside it and unknown code may write it: it is that ⊤.
+    pub(super) fn site_only(&self, n: NodeId, t: Tok) -> bool {
+        token_bit(&self.source_text_bits, t)
+            && token_bit(&self.esc_writer_bits, t)
+            && self.nodes[n as usize].pts.contains_tok(TOP)
+    }
+
+    /// Rule R-SITE-TOKEN: `toks` without the natives of [`Self::site_only`],
+    /// `None` when there are none. A call or construct rule states the site
+    /// each of them is there (`builtins::source_text_site`) and takes nothing
+    /// else from it. That is sound for every rule: ⊤ is in the same node, so
+    /// the same rule runs on ⊤, and what it derives there (the unknown
+    /// callee's result, throws and escapes, the unknown receiver's members,
+    /// the ⊤ a filter passes on) holds for any value unknown code has, this
+    /// native included. A key rule may be given one value to stand for the
+    /// whole set (`key_replay_memo`): there the native is read as the ⊤ it is.
+    fn beside_top_sites(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>) -> Option<Vec<Tok>> {
+        if self.source_text_bits.is_empty() || !self.nodes[n as usize].pts.contains_tok(TOP) {
+            return None;
+        }
+        let is_site = |m: &Self, t: Tok| {
+            token_bit(&m.source_text_bits, t) && token_bit(&m.esc_writer_bits, t)
+        };
+        if !toks.iter().any(|&t| is_site(self, t)) {
+            return None;
+        }
+        let key = c.converts_key_at(n);
+        let mut kept = Vec::with_capacity(toks.len());
+        let mut sites = Vec::new();
+        for &t in toks {
+            if !is_site(self, t) {
+                kept.push(t);
+                continue;
+            }
+            if key && kept.first() != Some(&TOP) {
+                kept.insert(0, TOP);
+            }
+            sites.extend(builtins::source_text_site(self, t, c));
+        }
+        for why in sites {
+            self.with_b(|m| builtins::set_dyn_eval(m, why));
+        }
+        Some(kept)
     }
 
     fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {

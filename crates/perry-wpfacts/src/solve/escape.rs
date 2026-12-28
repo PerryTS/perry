@@ -546,7 +546,7 @@ impl Model {
         if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
             self.seed_tok(t, false);
         }
-        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_bits, t) {
+        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_bits, &self.source_text_bits, t) {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons
@@ -582,7 +582,7 @@ impl Model {
         if fresh {
             self.later_changed();
         }
-        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_writer_bits, t) {
+        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t) {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons

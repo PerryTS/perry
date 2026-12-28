@@ -2676,6 +2676,12 @@ pub struct Model {
     /// The escaped tokens such code holds (`escaped_beside_top`): unknown
     /// code may write any key of them, so beside ⊤ they are that ⊤.
     pub esc_writer_bits: Vec<u64>,
+    /// Rule R-SITE-TOKEN: the natives whose call runs source text
+    /// (`builtins::runs_source_text`), a bit per token, set when the token
+    /// is made. `escaped_beside_top` keeps them beside ⊤.
+    pub source_text_bits: Vec<u64>,
+    /// Negative control `sitetoken`: `source_text_bits` stays empty.
+    pub source_text_off: bool,
     /// How many distinct intrinsics have reached unknown code
     /// (`Model::escape_writes`).
     pub handed_intrinsics: u32,

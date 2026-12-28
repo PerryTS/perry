@@ -664,6 +664,10 @@ fn generate<'a>(
     g.m.json_names = json_names::text_names(sorted);
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
+    if sabotage_names(cfg, "sitetoken") {
+        g.m.source_text_off = true;
+        g.m.source_text_bits.clear();
+    }
     match &hold {
         Hold::Once => g.m.restart_on_hold = loud && g.m.prov.is_none(),
         Hold::Seeded(why, _) => {
