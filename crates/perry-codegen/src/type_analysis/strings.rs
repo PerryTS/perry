@@ -684,7 +684,8 @@ pub(crate) fn string_proof_is_declared_only(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// such a value. Nothing checks a store into the array, and either read is
 /// `undefined` past the end, so a lowering that uses this tests the tag of the
 /// value. It asks the type of the receiver of a read, not of the read like
-/// [`is_declared_string_expr`], to cover `text[i]`.
+/// [`is_declared_string_expr`], to cover `text[i]`. [`is_string_expr`] is false
+/// for each of these values.
 pub(crate) fn is_string_claim(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     if let Some(receiver) = string_method_receiver(e) {
         return is_string_claim(ctx, receiver);
