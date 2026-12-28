@@ -68,6 +68,50 @@ fn a_lookup_of_the_key_runs_the_accessor() {
     }
 }
 
+/// A function the analysis does not know proves no more than a known one
+/// that writes its receiver: where the known one takes a fact, so does it.
+#[test]
+fn an_unknown_function_proves_no_more_than_a_known_one() {
+    let ext = "import { ext } from \"foreign\";\n";
+    let get = r#"Object.defineProperty(Object.prototype, "constructor", {
+        get: ext, configurable: true });"#;
+    let set = r#"Object.defineProperty(Object.prototype, "constructor", {
+        set: ext, configurable: true });"#;
+    let o = "const o: any = { a: new V() };";
+    let end = "console.log(o.a.witness());";
+    for (known, unknown, lookup) in [
+        (GETTER, get, "console.log(o.constructor);"),
+        (GETTER, get, "o.constructor();"),
+        (GETTER, get, "const { constructor: q } = o; console.log(q);"),
+        (GETTER, get, "console.log(Reflect.get(o, \"constructor\"));"),
+        (
+            GETTER,
+            get,
+            "function r(q: any, k: string) { return q[k]; } console.log(r(o, process.argv[2]));",
+        ),
+        (SETTER, set, "o.constructor = 5;"),
+        (SETTER, set, "Reflect.set(o, \"constructor\", 5);"),
+        (
+            SETTER,
+            set,
+            "function w(q: any, k: string) { q[k] = 5; } w(o, process.argv[2]);",
+        ),
+    ] {
+        for (kb, ub) in [
+            (
+                format!("{CELL}{known}{o}{lookup}{end}"),
+                format!("{ext}{CELL}{unknown}{o}{lookup}{end}"),
+            ),
+            (
+                format!("{CELL}{o}{lookup}{known}{end}"),
+                format!("{ext}{CELL}{o}{lookup}{unknown}{end}"),
+            ),
+        ] {
+            assert!(proven(&kb) || !proven(&ub), "{lookup}\n{ub}");
+        }
+    }
+}
+
 /// The lookups that reached `Object.prototype` before the install, under a
 /// key another accessor already answers (their walk was made then), are
 /// replayed. Control `accreplay`: without the replay the effect is lost.
