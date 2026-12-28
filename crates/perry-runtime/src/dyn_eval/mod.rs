@@ -230,7 +230,7 @@ pub(crate) fn interp_safepoint() {
     if !interp_safepoints_enabled() {
         return;
     }
-    crate::gc::js_gc_loop_safepoint();
+    crate::gc::runtime_loop_safepoint();
 }
 
 fn interp_safepoints_enabled() -> bool {

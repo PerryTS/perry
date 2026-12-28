@@ -195,8 +195,13 @@ pub(in crate::gc) use safepoint::{
     SafepointOnlyContract, safepoint_only_contract_from_value, test_safepoint_moving_minor_with,
 };
 pub(crate) use safepoint::{
-    arm_precise_safepoint, gc_safepoint_moving_minor, gc_safepoint_moving_minor_nothing_due,
-    set_safepoint_pending,
+    arm_precise_safepoint, external_birth_point, gc_safepoint_moving_minor,
+    gc_safepoint_moving_minor_nothing_due, runtime_loop_safepoint, set_safepoint_pending,
+};
+#[cfg(test)]
+pub(crate) use safepoint::{
+    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
+    test_safepoint_owed,
 };
 
 #[cfg(feature = "external-gc")]
@@ -789,15 +794,27 @@ fn allocation_point_may_collect() -> bool {
 /// collection lie below the scan origin.
 #[inline(always)]
 fn gc_check_trigger_evaluate_from() {
-    crate::pheap::scan::from_entry(gc_check_trigger_evaluate);
+    let evaluated = crate::pheap::scan::from_entry(gc_check_trigger_evaluate);
+    // Scan targets: this slow path is where the runtime serves what is owed to
+    // the precise safepoint (no compiled poll will), after and outside the
+    // evaluation's own collection.
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+        safepoint::serve_owed_at_allocation_point(evaluated);
+    }
 }
 
+/// False: the guards of an allocation point declined, nothing was evaluated.
 #[inline(never)]
-fn gc_check_trigger_evaluate() {
+fn gc_check_trigger_evaluate() -> bool {
     if !allocation_point_may_collect() {
-        return;
+        return false;
     }
+    gc_check_trigger_ladder();
+    true
+}
 
+#[inline(always)]
+fn gc_check_trigger_ladder() {
     // This function asks "what is due?" up to three times on the path where
     // nothing is (the old-reclaim arm, the nursery arm, the assist gate). Every
     // arm that acts returns, so the state each later question sees is the

@@ -227,6 +227,7 @@ pub(crate) fn release(header_addr: usize) {
 fn note_allocated(bytes: usize) {
     TAPE_LIVE_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
     crate::gc::gc_note_external_side_alloc(bytes);
+    crate::gc::external_birth_point();
 }
 
 /// Tape bytes are `external_side_live_bytes()` — the same old-generation

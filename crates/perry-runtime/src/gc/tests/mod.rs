@@ -132,6 +132,7 @@ mod satb_nonpointer_store;
 mod satb_numeric_loop_guard;
 mod satb_young_root;
 mod scan_fallback;
+mod scan_service;
 mod schedule;
 mod scrub_dead_stack;
 mod shadow_stack_ops;

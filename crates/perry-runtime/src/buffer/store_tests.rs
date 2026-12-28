@@ -256,6 +256,42 @@ fn uint8_owner_is_native_and_detach_reads_header_length() {
     }));
 }
 
+/// Scan targets: an external birth step and a full owed to the precise
+/// safepoint are served by the next owned-backing birth itself (no compiled
+/// poll will), after the birth, and the newborn survives that collection.
+#[test]
+fn owned_birth_serves_the_owed_collection_on_scan_targets_and_survives_it() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::pheap::scan::test_force_scan();
+    // One step of external births (accounting only) owes the safepoint.
+    crate::gc::gc_note_external_side_alloc(16 * 1024 * 1024);
+    crate::gc::gc_note_external_side_free(16 * 1024 * 1024);
+    crate::gc::test_owe_full_to_safepoint();
+    assert!(crate::gc::test_safepoint_owed());
+    let collections = crate::gc::byte_store_test_collection_count();
+    // Control: with the service removed the birth leaves the request owed.
+    crate::gc::test_sabotage_scan_service(true);
+    let unserved = super::super::js_uint8array_alloc(131072);
+    assert!(!unserved.is_null());
+    assert_eq!(crate::gc::byte_store_test_collection_count(), collections);
+    assert!(crate::gc::test_safepoint_owed());
+    crate::gc::test_sabotage_scan_service(false);
+    let ptr = super::super::js_uint8array_alloc(131072);
+    assert!(
+        crate::gc::byte_store_test_collection_count() > collections,
+        "the birth did not serve the owed collection"
+    );
+    assert!(!crate::gc::test_safepoint_owed());
+    assert!(super::super::header::has_owned_backing(ptr as usize));
+    assert_eq!(unsafe { length(ptr as usize) }, 131072);
+    let value = crate::value::js_nanbox_pointer(ptr as i64);
+    super::super::bytes::no_gc(|proof| unsafe {
+        let body = super::super::bytes::bytes_mut(value, proof).unwrap();
+        body[131071] = 23;
+        assert_eq!(body[131071], 23);
+    });
+}
+
 #[test]
 fn collecting_during_native_birth_turns_the_birth_witness_red() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())

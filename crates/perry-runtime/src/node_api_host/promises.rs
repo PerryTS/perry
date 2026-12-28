@@ -142,6 +142,7 @@ pub unsafe extern "C" fn napi_adjust_external_memory(
     };
     if change_in_bytes > 0 {
         crate::gc::gc_note_external_side_alloc(change_in_bytes as usize);
+        crate::gc::external_birth_point();
     } else if change_in_bytes < 0 {
         crate::gc::gc_note_external_side_free(change_in_bytes.unsigned_abs() as usize);
     }

@@ -605,7 +605,7 @@ pub(crate) fn run_native_steps(stream: f64) {
         }
         // The native loop is an allocating loop too. There is no borrowed
         // input or output here; the owner and its current record are traced.
-        crate::gc::js_gc_loop_safepoint();
+        crate::gc::runtime_loop_safepoint();
         let Some((_, cell)) = crate::native_payload::stream_hooks_of(s.get_nanbox_f64()) else {
             break;
         };

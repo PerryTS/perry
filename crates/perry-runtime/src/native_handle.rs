@@ -574,6 +574,8 @@ pub(crate) unsafe fn native_handle_set_external_bytes(
     (*handle).external_bytes = bytes as u64;
     if bytes > old {
         crate::gc::gc_note_external_side_alloc(bytes - old);
+        // Scan targets: the cell is reachable (this function's contract).
+        crate::gc::external_birth_point();
     } else if old > bytes {
         crate::gc::gc_note_external_side_free(old - bytes);
     }

@@ -68,7 +68,15 @@ pub(crate) use policy::set_safepoint_pending;
 #[cfg(test)]
 pub(crate) use policy::young_generation_holds_a_nursery;
 pub use policy::*;
+/// Scan targets: the runtime's own service points for work owed to the precise
+/// safepoint. See `gc/policy/safepoint.rs`.
+pub(crate) use policy::{external_birth_point, runtime_loop_safepoint};
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
+#[cfg(test)]
+pub(crate) use policy::{
+    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
+    test_safepoint_owed,
+};
 mod progress;
 pub use progress::*;
 mod collection_points;

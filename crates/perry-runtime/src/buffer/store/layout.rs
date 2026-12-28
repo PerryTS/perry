@@ -594,6 +594,9 @@ pub(crate) fn alloc_backing(
     unsafe { install_backing(ptr, backing) };
     note_array_buffer_backing(brand, accounted, 0);
     crate::gc::gc_note_external_side_alloc(accounted);
+    // Scan targets: the birth is complete (`ptr` is an initialized cell that
+    // owns `backing`, held in this frame), so it may serve what is owed.
+    crate::gc::external_birth_point();
     ptr
 }
 
