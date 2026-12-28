@@ -63,3 +63,21 @@ console.log(message(() => nothing.valueOf()));
 // The method is read before the arguments run.
 const late = pick("late");
 console.log(late.strictThis(added(String.prototype, "strictThis", () => "replaced")), late.strictThis());
+
+// A member added to the prototype of a kind leaves the built-in ones.
+added(Array.prototype, "extra", () => "array");
+added(Map.prototype, "extra", () => "map");
+added(Set.prototype, "extra", () => "set");
+const list = pick([3, 1, 2]);
+const map = pick(new Map([["k", 1]]));
+const set = pick(new Set([1]));
+let sum = 0;
+list.forEach((x: number) => (sum += x));
+console.log(sum, list.indexOf(2), list.map((x: number) => x * 2).join(), list.extra());
+console.log(map.get("k"), map.has("z"), map.set("z", 2) === map, map.delete("k"), map.size, map.extra());
+console.log(set.has(1), set.add(2) === set, set.size, set.extra());
+console.log(late.trim(), late.slice(1), late.includes("at"), late.toUpperCase());
+console.log(message(() => late.forEach(() => 0)), message(() => n.get(1)));
+map.note = 1;
+map.get = () => "own";
+console.log(map.get("z"), map.has("z"));
