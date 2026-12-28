@@ -1,0 +1,33 @@
+// The top-level `this` of a CommonJS file is `module.exports`, in every way a file reaches it.
+import plain from "./plain.cjs";
+import iife from "./iife.cjs";
+import coffee from "./coffee.cjs";
+import umd from "./umd.cjs";
+import umdReturn from "./umd-return.cjs";
+import umdGlobal from "./umd-global.cjs";
+import installed from "old-umd";
+import arrow from "./arrow.cjs";
+import strict from "./strict.cjs";
+import replaced from "./replaced.cjs";
+import helper from "./helper.cjs";
+import returned from "./return.cjs";
+import keys from "./keys.cjs";
+import Holder from "./flat-class.cjs";
+
+const show = (name: string, value: any) => console.log(name, value);
+show("plain", plain);
+show("iife", iife);
+show("coffee", (coffee as any).get());
+show("umd", umd);
+show("umd return", umdReturn);
+show("umd global", umdGlobal);
+show("installed", installed);
+show("arrow", arrow);
+show("strict", strict);
+show("replaced", [(replaced as any).replaced, (replaced as any).first, (replaced as any).late(), (replaced as any).lost]);
+show("helper", helper);
+show("return", returned);
+show("class", new (Holder as any)().same());
+show("keys", [new (keys as any).Keyed().made(), (keys as any).Keyed.madeToo, (keys as any).object.made]);
+const names = ["name", "top", "fromIife", "x", "get", "Lib", "arrow", "strict", "lost", "before", "after", "umd"];
+show("left on globalThis", names.filter((name) => name in globalThis));

@@ -67,6 +67,8 @@ pub(super) struct RequireSites {
     /// The identifiers of a source that has a `\u` escape, which can hide a
     /// name from a search of the text. Empty for any other source.
     pub(super) escaped_names: Vec<String>,
+    /// How the module body reads its top-level `this`.
+    pub(super) top_level_this: perry_hir::lower::TopLevelThis,
 }
 
 fn analyze(
@@ -90,6 +92,7 @@ fn analyze(
             dead: HashSet::new(),
             redeclared: HashSet::new(),
             escaped_names: Vec::new(),
+            top_level_this: Default::default(),
         };
     };
     let mut visitor = Requires::default();
@@ -161,6 +164,11 @@ fn analyze(
             names.0
         } else {
             Vec::new()
+        },
+        top_level_this: if source.contains("this") {
+            perry_hir::lower::top_level_this(&module)
+        } else {
+            Default::default()
         },
     }
 }
