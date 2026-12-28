@@ -19,65 +19,82 @@ use crate::ir::*;
 
 use super::super::LoweringContext;
 
-/// `process.hrtime.bigint()` — nested 3-level member call.
+/// The member `<function>.<name>` of a function of `process`: written
+/// `process.<function>.<name>`, or on a named import of the function. `None`
+/// when the program may have replaced the member: the generic call reads it.
+fn process_function_member<'a>(
+    ctx: &LoweringContext,
+    expr: &'a ast::Expr,
+    function: &str,
+    name: &str,
+) -> Option<&'a ast::MemberExpr> {
+    let ast::Expr::Member(outer) = expr else {
+        return None;
+    };
+    if !matches!(&outer.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == name) {
+        return None;
+    }
+    let found = match super::native_module::unwrap_ts_wrappers(&outer.obj) {
+        ast::Expr::Ident(local) => matches!(
+            ctx.lookup_native_module(local.sym.as_ref()),
+            Some(("process" | "node:process", Some(export))) if export == function
+        ),
+        ast::Expr::Member(inner) => {
+            matches!(inner.obj.as_ref(), ast::Expr::Ident(root) if root.sym.as_ref() == "process")
+                && ctx.is_builtin_module_namespace("process", "process")
+                && matches!(&inner.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == function)
+        }
+        _ => false,
+    };
+    (found && !crate::patched_builtins::node_member_patched("node:process", &[function, name]))
+        .then_some(outer)
+}
+
+/// `value` after the arguments of a call that ignores them.
+fn after_ignored_args(mut args: Vec<Expr>, value: Expr) -> Expr {
+    if args.is_empty() {
+        return value;
+    }
+    args.push(value);
+    Expr::Sequence(args)
+}
+
+/// `process.hrtime.bigint()`.
 pub(super) fn try_process_hrtime_bigint(
+    ctx: &LoweringContext,
     expr: &ast::Expr,
     args: Vec<Expr>,
 ) -> Result<Expr, Vec<Expr>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(inner_obj) = inner_member.obj.as_ref() {
-                if inner_obj.sym.as_ref() == "process" {
-                    if let ast::MemberProp::Ident(inner_prop) = &inner_member.prop {
-                        if inner_prop.sym.as_ref() == "hrtime" {
-                            if let ast::MemberProp::Ident(method_ident) = &outer_member.prop {
-                                if method_ident.sym.as_ref() == "bigint" {
-                                    return Ok(Expr::ProcessHrtimeBigint);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    match process_function_member(ctx, expr, "hrtime", "bigint") {
+        Some(_) => Ok(after_ignored_args(args, Expr::ProcessHrtimeBigint)),
+        None => Err(args),
     }
-    Err(args)
 }
 
 /// `process.memoryUsage.rss()` — Node's fast-path that returns just the
 /// RSS as a number instead of allocating the full `MemoryUsage` object
-/// (issue #1395). AST shape mirrors `process.hrtime.bigint()` above.
+/// (issue #1395).
 ///
 /// Implementation: lower to `(process.memoryUsage()).rss`. Same value
 /// Node's fast path returns; we don't have the no-allocation fast path
 /// but parity tests only care about the numeric result.
 pub(super) fn try_process_memory_usage_rss(
+    ctx: &LoweringContext,
     expr: &ast::Expr,
     args: Vec<Expr>,
 ) -> Result<Expr, Vec<Expr>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(inner_obj) = inner_member.obj.as_ref() {
-                if inner_obj.sym.as_ref() == "process" {
-                    if let ast::MemberProp::Ident(inner_prop) = &inner_member.prop {
-                        if inner_prop.sym.as_ref() == "memoryUsage" {
-                            if let ast::MemberProp::Ident(method_ident) = &outer_member.prop {
-                                if method_ident.sym.as_ref() == "rss" {
-                                    return Ok(Expr::PropertyGet {
-                                        byte_end: 0,
-                                        byte_offset: crate::lower::member_token(outer_member),
-                                        object: Box::new(Expr::ProcessMemoryUsage),
-                                        property: "rss".to_string(),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    match process_function_member(ctx, expr, "memoryUsage", "rss") {
+        Some(member) => {
+            let rss = Expr::PropertyGet {
+                byte_end: 0,
+                byte_offset: crate::lower::member_token(member),
+                object: Box::new(Expr::ProcessMemoryUsage),
+                property: "rss".to_string(),
+            };
+            Ok(after_ignored_args(args, rss))
         }
+        None => Err(args),
     }
-    Err(args)
 }
 
 /// Web Crypto API — `crypto.subtle.<method>(args)` (issue #561).

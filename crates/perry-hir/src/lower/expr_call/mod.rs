@@ -739,11 +739,11 @@ fn lower_call_inner(
                 // Nested 3-level Member dispatch: process.hrtime.bigint(),
                 // crypto.subtle.<method>(), util.types.<method>(), and
                 // path.posix/win32.<method>().
-                args = match try_process_hrtime_bigint(expr, args) {
+                args = match try_process_hrtime_bigint(ctx, expr, args) {
                     Ok(e) => return Ok(e),
                     Err(a) => a,
                 };
-                args = match try_process_memory_usage_rss(expr, args) {
+                args = match try_process_memory_usage_rss(ctx, expr, args) {
                     Ok(e) => return Ok(e),
                     Err(a) => a,
                 };
