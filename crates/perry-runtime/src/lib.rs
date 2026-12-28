@@ -205,7 +205,6 @@ pub mod buffer;
 mod build_stamp;
 pub(crate) mod dyn_eval_hooks;
 pub mod feature_hooks;
-#[cfg(target_os = "linux")]
 pub mod pheap;
 /// The layout facts generated code bakes in (`perry-abi`).
 pub use perry_abi as codegen_abi;

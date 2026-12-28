@@ -11,7 +11,6 @@ use std::collections::BTreeMap;
 #[cfg(not(target_os = "linux"))]
 use std::sync::RwLock;
 
-#[cfg(target_os = "linux")]
 pub(crate) mod reservation;
 
 #[cfg(target_vendor = "apple")]
@@ -59,9 +58,25 @@ fn extent_len(len: usize) -> usize {
     }
 }
 
-/// Does one live region hold all of `[addr, addr + len)`?
+/// Does one live region hold all of `[addr, addr + len)`? The page heap's
+/// regions lie in the reservation on every target; the registry lists the
+/// block heap's extents only.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn contains(addr: usize, len: usize) -> bool {
+    reservation::contains(addr, len) || block_contains(addr, len)
+}
+
+/// Does one live extent of the block registry hold all of
+/// `[addr, addr + len)`? Linux has no registry: its blocks lie in the
+/// reservation.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) fn block_contains(_addr: usize, _len: usize) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn block_contains(addr: usize, len: usize) -> bool {
     let Some(end) = addr.checked_add(len) else {
         return false;
     };
@@ -86,7 +101,7 @@ fn extent_accessible(_extent: &BackingExtent) -> bool {
 /// in-band metadata is found from any header address in its first unit by
 /// masking (`arena::MarkBits`).
 #[cfg(target_os = "linux")]
-pub(crate) const ALIGN: usize = 2 * 1024 * 1024;
+pub(crate) const ALIGN: usize = reservation::SLOT;
 #[cfg(target_vendor = "apple")]
 pub(crate) const ALIGN: usize = apple::ALIGN;
 #[cfg(windows)]

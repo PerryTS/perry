@@ -23,6 +23,7 @@
 use super::classes::PAGE;
 use super::heap;
 use super::large::{LARGE_HDR, run_state};
+use super::os;
 use super::page::Page;
 
 /// Payload word of a freed cell. As a boxed value: a pointer (`POINTER_TAG`)
@@ -47,27 +48,39 @@ fn fatal(what: std::fmt::Arguments) -> ! {
     std::process::abort();
 }
 
-/// Return the memory of `[a, a + len)` and make it inaccessible.
+/// Return the memory of the OS pages wholly inside `[a, a + len)` and make
+/// them inaccessible. With an OS page above the heap page the rest of the
+/// range stays readable: see [`alone`].
 fn protect(a: usize, len: usize) {
-    unsafe {
-        libc::madvise(a as *mut libc::c_void, len, libc::MADV_DONTNEED);
-        if libc::mprotect(a as *mut libc::c_void, len, libc::PROT_NONE) != 0 {
-            fatal(format_args!(
-                "mprotect({a:#x}, {len}) failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
+    match unsafe { os::protect(a, len) } {
+        Ok(bytes) => heap().poison_protected += bytes as u64,
+        Err(e) => fatal(format_args!("protecting {len} bytes at {a:#x} failed: {e}")),
     }
 }
 
-/// Quarantine `n` whole pages at `a` (their kinds are set by the caller).
-pub(super) fn quarantine(a: usize, n: usize, large: bool) {
+/// Is a heap page an OS page of its own? Then a quarantined page is
+/// inaccessible from the moment it is quarantined. Otherwise (16 KiB and
+/// 64 KiB systems) it becomes inaccessible only once every heap page of its
+/// OS page is quarantined, so the freed cells of a page quarantined whole are
+/// overwritten as well: until then a stale read sees the pattern, not the old
+/// contents. What stays weaker there: a write into such a page is not checked
+/// (the page pass never visits a quarantined page again), and a freed large
+/// run's pages that share an OS page with a page in use keep their contents.
+#[inline]
+fn alone() -> bool {
+    os::page() <= PAGE
+}
+
+/// Quarantine `n` whole pages at `a` (their kinds are set by the caller);
+/// `[lo, lo + len)` is what the caller found may become inaccessible now
+/// (`Heap::quarantined_range`).
+pub(super) fn quarantine(a: usize, n: usize, lo: usize, len: usize, large: bool) {
     let st = &mut heap().poison_stats;
     if st[2] + st[3] == 0 && !cfg!(test) {
         eprintln!("[poison] on: first quarantined page {a:#x}");
     }
     st[if large { 3 } else { 2 }] += n as u64;
-    protect(a, n * PAGE);
+    protect(lo, len);
 }
 
 unsafe fn fill(c: *mut u64, words: usize, finalize: bool) {
@@ -138,7 +151,7 @@ pub(super) fn small_page(pg: Page) {
             } else if a || b {
                 freed += 1;
                 // A page without a reached cell is quarantined whole.
-                if kept {
+                if kept || !alone() {
                     fill(c, words, fin);
                 }
             } else {
@@ -189,7 +202,16 @@ pub(super) fn report() {
     }
     let s = h.poison_stats;
     eprintln!(
-        "[poison] freed_cells={} checked_slots={} quarantined_small_pages={} quarantined_run_pages={} zombies={} zombie_pages={} youngs={} fulls={}",
-        s[0], s[1], s[2], s[3], s[4], s[5], h.youngs, h.fulls
+        "[poison] freed_cells={} checked_slots={} quarantined_small_pages={} quarantined_run_pages={} zombies={} zombie_pages={} youngs={} fulls={} protected_bytes={} os_page={}",
+        s[0],
+        s[1],
+        s[2],
+        s[3],
+        s[4],
+        s[5],
+        h.youngs,
+        h.fulls,
+        h.poison_protected,
+        os::page()
     );
 }

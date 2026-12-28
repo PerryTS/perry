@@ -1573,7 +1573,6 @@ pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<Rememberi
     // start (the record below writes its header: `paged_remember`), and its
     // header answers: TENURED = old now or after the running collection
     // (`pheap::set_mark`), exactly what `pheap::remember` tests. No page lookup.
-    #[cfg(target_os = "linux")]
     if crate::pheap::ALL_CELLS_PAGED
         && parent_addr >= GC_HEADER_SIZE
         && crate::arena::paged_span(parent_addr - GC_HEADER_SIZE).is_some()

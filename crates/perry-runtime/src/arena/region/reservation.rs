@@ -1,6 +1,19 @@
 //! One reservation; descriptors remain readable after payload retirement.
 //! Classification copies facts, never pins payload or remote bitmap storage.
-use super::{ALIGN, Kind, META};
+//!
+//! The page heap's regions come from here on every target. The block heap's
+//! extents come from here on Linux only (elsewhere `super::apple`,
+//! `super::windows` or the allocator back them), so off Linux its entry
+//! points below have no caller.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+use super::{Kind, META};
+use crate::pheap::os;
+/// One slot of the reservation: a region of the page heap (and, on Linux, the
+/// block heap's extent unit `super::ALIGN`).
+pub(crate) const SLOT: usize = 1 << SLOT_SHIFT;
+const SLOT_SHIFT: u32 = 21;
+const ALIGN: usize = SLOT;
+const _: () = assert!(SLOT == crate::pheap::REGION_BYTES);
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
@@ -70,18 +83,22 @@ fn kind_bits(kind: Kind) -> u64 {
         Kind::NurseryBlock => 1,
         Kind::OldBlock | Kind::CollectingHolder => 2,
         Kind::LargeObject => 3,
+        #[cfg(target_os = "linux")]
         Kind::ByteStore => 4,
+        #[cfg(target_os = "linux")]
         Kind::Payload => 5,
     }) << 8
 }
-fn initial_payload_len(limit: Option<libc::rlim_t>) -> usize {
+/// A quarter of a limited address space (an unlimited one answers a value
+/// whose quarter is above `MAX_PAYLOAD`).
+fn initial_payload_len(limit: Option<u64>) -> usize {
     #[cfg(test)]
     if sabotaged("sizing") {
         return MAX_PAYLOAD;
     }
     let len = match limit {
-        Some(limit) if limit != libc::RLIM_INFINITY => MAX_PAYLOAD.min((limit / 4) as usize),
-        _ => MAX_PAYLOAD,
+        Some(limit) => MAX_PAYLOAD.min(usize::try_from(limit / 4).unwrap_or(usize::MAX)),
+        None => MAX_PAYLOAD,
     };
     len & !(ALIGN - 1)
 }
@@ -91,52 +108,28 @@ static SNAPSHOT_READS: AtomicUsize = AtomicUsize::new(0);
 
 impl Reservation {
     unsafe fn reserve() -> Option<Box<Self>> {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        let limit = (libc::getrlimit(libc::RLIMIT_AS, &mut limit) == 0).then_some(limit.rlim_cur);
-        let mut len = initial_payload_len(limit);
+        // Never more than the system could back (`os::backing_limit`: no
+        // bound on Linux and macOS), in whole slots.
+        let backing = os::backing_limit()
+            .checked_next_multiple_of(ALIGN)
+            .unwrap_or(usize::MAX & !(ALIGN - 1));
+        let mut len = initial_payload_len(os::address_limit()).min(backing);
         while len >= MIN_PAYLOAD {
             let prefix =
                 (len / ALIGN * std::mem::size_of::<Descriptor>() + ALIGN - 1) & !(ALIGN - 1);
             let total = prefix + len;
-            let raw = libc::mmap(
-                std::ptr::null_mut(),
-                total + ALIGN,
-                libc::PROT_NONE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
-                -1,
-                0,
-            );
-            if raw == libc::MAP_FAILED {
+            let aligned = os::reserve(total, ALIGN);
+            if aligned == 0 {
                 len = (len / 2) & !(ALIGN - 1);
                 continue;
             }
-            let address = raw as usize;
-            let aligned = (address + ALIGN - 1) & !(ALIGN - 1);
-            let before = aligned - address;
-            if before != 0 {
-                assert_eq!(libc::munmap(raw, before), 0);
-            }
-            let after = ALIGN - before;
-            if after != 0 {
-                assert_eq!(libc::munmap((aligned + total) as *mut _, after), 0);
-            }
-            let committed = libc::mmap(
-                aligned as *mut _,
-                prefix,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
-                -1,
-                0,
-            );
-            if committed == libc::MAP_FAILED {
-                assert_eq!(libc::munmap(aligned as *mut _, total), 0);
+            if !os::commit_sparse(aligned, prefix) {
+                os::unreserve(aligned, total);
                 len = (len / 2) & !(ALIGN - 1);
                 continue;
             }
-            super::advise_thp(committed, prefix, libc::MADV_NOHUGEPAGE);
+            #[cfg(target_os = "linux")]
+            super::advise_thp(aligned as *mut _, prefix, libc::MADV_NOHUGEPAGE);
             return Some(Box::new(Self {
                 descriptors: aligned,
                 base: aligned + prefix,
@@ -157,7 +150,7 @@ impl Reservation {
     }
     fn slot(&self, addr: usize) -> Option<usize> {
         let relative = addr.wrapping_sub(self.base);
-        (relative < self.len).then_some(relative >> 21)
+        (relative < self.len).then_some(relative >> SLOT_SHIFT)
     }
 }
 fn initialized() -> Option<&'static Reservation> {
@@ -601,22 +594,16 @@ unsafe fn map_with(bits: u64, meta: usize, mapped: usize) -> *mut u8 {
         let forced = FORCE_COMMIT_FAILURE.with(|f| f.replace(false));
         #[cfg(not(test))]
         let forced = false;
-        let data = if forced {
+        let committed = if forced {
             // Model a kernel that unmaps the old range before the commit
             // check fails: the reservation is left with a hole.
-            libc::munmap(base as *mut _, mapped);
-            libc::MAP_FAILED
+            #[cfg(test)]
+            os::test_drop(base, mapped);
+            false
         } else {
-            libc::mmap(
-                base as *mut _,
-                mapped,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            )
+            os::commit(base, mapped)
         };
-        if data == libc::MAP_FAILED {
+        if !committed {
             // Before Linux 6.12, a failed MAP_FIXED may already have unmapped
             // the reserved range. Put the uncommitted reservation back, or a
             // foreign mapping could land in the hole and a later map() would
@@ -625,16 +612,8 @@ unsafe fn map_with(bits: u64, meta: usize, mapped: usize) -> *mut u8 {
             if sabotaged("restore") {
                 return std::ptr::null_mut();
             }
-            let restored = libc::mmap(
-                base as *mut _,
-                mapped,
-                libc::PROT_NONE,
-                libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
-                -1,
-                0,
-            );
-            assert_eq!(
-                restored, base as *mut _,
+            assert!(
+                os::decommit(base, mapped),
                 "region reservation restore failed"
             );
             return std::ptr::null_mut();
@@ -715,15 +694,10 @@ unsafe fn unmap_with(data: *mut u8, meta: usize, mapped: usize) {
         d.publication.store(serial(), SeqCst);
     }
     let base = data.sub(meta);
-    let replacement = libc::mmap(
-        base.cast(),
-        mapped,
-        libc::PROT_NONE,
-        libc::MAP_FIXED | libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE,
-        -1,
-        0,
+    assert!(
+        os::decommit(base as usize, mapped),
+        "region retirement failed"
     );
-    assert_eq!(replacement, base.cast(), "region retirement failed");
 }
 /// Existing register/retag/remove funnel owns active presence. Pool backing
 /// remains mapped while active space/bitmap facts disappear. A live space
@@ -820,5 +794,6 @@ fn sabotaged(mode: &str) -> bool {
 thread_local! {
     static FORCE_COMMIT_FAILURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-#[cfg(test)]
+// The fixtures model Linux mappings (`MAP_FIXED_NOREPLACE`, rlimits).
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

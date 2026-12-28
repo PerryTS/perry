@@ -424,7 +424,6 @@ impl RememberedBits {
 /// `None` for young, longlived, foreign, malloc and unregistered memory.
 #[inline(always)]
 pub(crate) fn remembered_bits_for_old(addr: usize) -> Option<RememberedBits> {
-    #[cfg(target_os = "linux")]
     {
         if let Some((base, words, rs)) = super::region::reservation::owned_remembered(addr) {
             return Some(unsafe { RememberedBits::from_parts(base, words, rs) });

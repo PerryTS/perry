@@ -18,6 +18,7 @@
 mod alloc;
 mod classes;
 mod large;
+pub(crate) mod os;
 mod page;
 mod pass;
 mod poison;
@@ -37,12 +38,14 @@ pub use alloc::{
 };
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
+pub use pass::{for_each_pinned_candidate, note_pinned};
+/// Bytes of one region (one slot of the reservation).
+pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
     EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died,
     finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
     test_mark,
 };
-pub use pass::{for_each_pinned_candidate, note_pinned};
 pub use remset::{
     for_each_remembered, record_store, remember, remember_all, remset_keep, remset_len,
     remset_moved, remset_retain,
@@ -167,6 +170,8 @@ struct Heap {
     poison: bool,
     zombies: Vec<usize>,
     poison_stats: [u64; 6],
+    /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
+    poison_protected: u64,
 }
 
 /// What a young collection measured (the readings
@@ -385,6 +390,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     poison: false,
     zombies: Vec::new(),
     poison_stats: [0; 6],
+    poison_protected: 0,
 }));
 
 /// This thread's heap. Callers keep the borrow short: never across a callback.

@@ -47,13 +47,6 @@ pub const C_LARGE: usize = 2;
 /// (`Heap::return_surplus`) and none was claimed since.
 pub const C_RETURNED: usize = 3;
 const _: () = assert!(OFF_COUNTS + 16 <= PAGE);
-unsafe extern "C" {
-    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
-}
-/// `MADV_DONTNEED` (Linux).
-const MADV_DONTNEED: i32 = 4;
-/// `MADV_FREE` (Linux): the lazy form, test variant `PHEAP_RETURN=lazy` only.
-const MADV_FREE: i32 = 8;
 const _: () = assert!(OFF_COUNTS + 12 <= PAGE && OFF_HEAD == OFF_KIND + PAGES);
 const _: () = assert!(TOUCHED == OFF_HEAD + 2 * PAGES && OFF_COUNTS == FINALIZE + 64);
 
@@ -135,6 +128,25 @@ impl Region {
     #[inline]
     pub fn free(self) -> usize {
         unsafe { *self.count(C_FREE) as usize }
+    }
+    /// The bytes `Heap::return_surplus` hands to the system: everything after
+    /// the header page (the OS layer keeps to the OS pages wholly inside, so
+    /// with an OS page above the heap page the pages that share the header's
+    /// OS page stay resident).
+    #[inline]
+    fn returnable(self) -> (usize, usize) {
+        (self.0 + PAGE, REGION - PAGE)
+    }
+    /// A page of this region was claimed: it no longer counts as returned.
+    #[inline]
+    unsafe fn claimed(self) {
+        unsafe {
+            if super::os::REUSE_HOOK && *self.count(C_RETURNED) != 0 {
+                let (a, len) = self.returnable();
+                super::os::reuse(a, len);
+            }
+            *self.count(C_RETURNED) = 0;
+        }
     }
 }
 
@@ -245,7 +257,7 @@ impl Heap {
                         unsafe {
                             *r.count(C_FREE) -= 1;
                             *r.count(C_SMALL) += 1;
-                            *r.count(C_RETURNED) = 0;
+                            r.claimed();
                         }
                         let a = r.page_addr(p);
                         self.pool_hint = a + PAGE;
@@ -281,7 +293,31 @@ impl Heap {
             r.clear(PINNED, q);
         }
         unsafe { *r.count(which) -= n as u32 };
-        super::poison::quarantine(a, n, which == C_LARGE);
+        let (lo, hi) = Self::quarantined_range(r, p, n);
+        super::poison::quarantine(a, n, lo, hi - lo, which == C_LARGE);
+    }
+
+    /// The bytes to make inaccessible now that pages `p..p + n` of `r` are
+    /// quarantined: those pages, widened at either end to the OS page
+    /// boundary when every other heap page of that OS page is quarantined
+    /// already (the kinds in the region header say so). The OS layer protects
+    /// the OS pages wholly inside: with an OS page of one heap page that is
+    /// every quarantined page at once; with a larger one an OS page becomes
+    /// inaccessible when the last of its heap pages is quarantined, and never
+    /// if one of them stays in use (the header's OS page always does).
+    fn quarantined_range(r: Region, p: usize, n: usize) -> (usize, usize) {
+        let per = super::os::page() / PAGE;
+        let (mut lo, mut hi) = (p, p + n);
+        if per > 1 {
+            let (first, last) = (lo / per * per, hi.div_ceil(per) * per);
+            if (first..lo).all(|q| r.kind(q) == K_QUAR) {
+                lo = first;
+            }
+            if (hi..last).all(|q| r.kind(q) == K_QUAR) {
+                hi = last;
+            }
+        }
+        (r.page_addr(lo), r.page_addr(hi))
     }
 
     pub fn free_page(&mut self, a: usize) {
@@ -311,7 +347,7 @@ impl Heap {
         unsafe {
             *r.count(C_FREE) -= n as u32;
             *r.count(C_LARGE) += n as u32;
-            *r.count(C_RETURNED) = 0;
+            r.claimed();
         }
         r.page_addr(p)
     }
@@ -407,11 +443,6 @@ impl Heap {
         } else {
             limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages)
         };
-        let advice = if self.return_lazy {
-            MADV_FREE
-        } else {
-            MADV_DONTNEED
-        };
         let mut below = 0usize;
         for i in 0..self.regions.len() {
             let s = self.regions[i];
@@ -421,16 +452,13 @@ impl Heap {
             let r = Region(s.base);
             let free = r.free();
             if free == PAGES - 1 && below >= keep && unsafe { *r.count(C_RETURNED) } == 0 {
-                unsafe {
-                    madvise(
-                        (s.base + PAGE) as *mut core::ffi::c_void,
-                        REGION - PAGE,
-                        advice,
-                    );
+                let (a, len) = r.returnable();
+                let returned = unsafe {
                     *r.count(C_RETURNED) = 1;
-                }
+                    super::os::discard(a, len, self.return_lazy)
+                };
                 self.madvise_calls += 1;
-                self.madvise_bytes += (REGION - PAGE) as u64;
+                self.madvise_bytes += returned as u64;
             }
             below += free;
         }

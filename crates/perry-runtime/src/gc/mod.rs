@@ -1146,7 +1146,6 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
     crate::arena::layarea::report_at_exit();
-    #[cfg(target_os = "linux")]
     crate::pheap::report_at_exit();
 
     // A UI host that runs `main()` on its UI thread and keeps dispatching

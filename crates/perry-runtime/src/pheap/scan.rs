@@ -521,15 +521,9 @@ pub enum Form {
 
 pub const FORM_NAMES: [&str; 6] = ["boxed", "start", "header", "interior", "end", "bias"];
 
+/// The exclusive upper bound of this thread's stack (0: unknown).
 fn stack_top() -> usize {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        crate::native_stack::stack_top()
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        0
-    }
+    super::os::stack_bounds().1
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and
@@ -545,13 +539,20 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
     }
     let at = origin as usize;
     let origin = unsafe { &*origin };
-    let top = stack_top();
+    let (low, top) = super::os::stack_bounds();
     if top == 0 {
         fatal("the stack bound of this thread is unknown");
     }
-    if origin.rsp == 0 || origin.rsp & 7 != 0 || origin.rsp >= top || top & 7 != 0 {
+    // An origin outside the thread's own stack (a collection entered on an
+    // alternate signal stack) is a stop, never a scan of the wrong range.
+    if origin.rsp == 0
+        || origin.rsp & 7 != 0
+        || origin.rsp < low
+        || origin.rsp >= top
+        || top & 7 != 0
+    {
         fatal(&format!(
-            "scan origin rsp=0x{:x} does not lie below the stack top 0x{top:x}",
+            "scan origin rsp=0x{:x} does not lie in this thread's stack [0x{low:x}, 0x{top:x})",
             origin.rsp
         ));
     }

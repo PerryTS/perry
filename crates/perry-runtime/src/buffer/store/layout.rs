@@ -240,17 +240,20 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     }
     // "a cell slot of a live region" from the descriptor
     // and the page geometry; the generation is not asked.
-    #[cfg(target_os = "linux")]
-    let Some(region_end) = crate::arena::region_cell_extent_end(header_addr) else {
-        return false;
-    };
-    #[cfg(target_os = "linux")]
-    if header_addr + GC_HEADER_SIZE > region_end {
-        return false;
-    }
-    #[cfg(not(target_os = "linux"))]
-    if !crate::arena::region_contains(header_addr, GC_HEADER_SIZE) {
-        return false;
+    // The reservation answers for the page heap on every target (and for
+    // every block on Linux); a block outside it is in the registry.
+    let region_end = crate::arena::region_cell_extent_end(header_addr);
+    match region_end {
+        Some(region_end) => {
+            if header_addr + GC_HEADER_SIZE > region_end {
+                return false;
+            }
+        }
+        None => {
+            if !crate::arena::region_block_contains(header_addr, GC_HEADER_SIZE) {
+                return false;
+            }
+        }
     }
     // SAFETY: allocator provenance plus the caller's live-cell capability.
     // Descriptor classification itself does not prevent concurrent owner death.
@@ -258,17 +261,13 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     let valid = header.obj_type == obj_type
         && header.gc_flags & crate::gc::GC_FLAG_ARENA != 0
         && header.size as usize >= GC_HEADER_SIZE;
-    #[cfg(target_os = "linux")]
-    {
-        valid
-            && header_addr
+    valid
+        && match region_end {
+            Some(region_end) => header_addr
                 .checked_add(header.size as usize)
-                .is_some_and(|end| end <= region_end)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        valid && crate::arena::region_contains(header_addr, header.size as usize)
-    }
+                .is_some_and(|end| end <= region_end),
+            None => crate::arena::region_block_contains(header_addr, header.size as usize),
+        }
 }
 
 #[cfg(test)]

@@ -1271,10 +1271,7 @@ fn sabotaged_birth_rule_frees_the_cells_born_in_a_collection() {
 // stray copy of the address anywhere in the scanned range fails the test.
 // `PHEAP_SABOTAGE=noregs|noheader|nobias|noend` must each fail a test here.
 // ---------------------------------------------------------------------------
-#[cfg(all(
-    any(target_arch = "x86_64", target_arch = "aarch64"),
-    target_os = "linux"
-))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod scan_tests {
     use super::*;
     use crate::pheap::scan::{self, Form, ScanOrigin};
