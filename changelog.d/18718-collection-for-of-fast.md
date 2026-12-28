@@ -1,1 +1,1 @@
-- perf: walk Map, Set, and their entries/keys/values views directly in the common for-of record without allocating iterator objects or pair arrays
+- perf: `for...of` over a `Map`, a `Set`, or their `entries()`, `keys()` and `values()` steps the collection directly, without an iterator object, when the source has no declared type too; a head that takes an entry apart, such as `[k, v]`, also makes no pair array

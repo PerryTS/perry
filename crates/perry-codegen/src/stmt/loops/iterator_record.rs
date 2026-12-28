@@ -12,6 +12,11 @@ pub(super) fn lower(
     update: Option<&Expr>,
     body: &[Stmt],
 ) -> Result<bool> {
+    // Over `entries()` the loop's value is a pair, which only the record's own
+    // step makes: both copies below bind the element itself.
+    if crate::array_record_stack::fused_record(ctx, condition).is_some_and(|r| r.view == 1) {
+        return Ok(false);
+    }
     let Some(Expr::Compare {
         op: CompareOp::Lt,
         left,
