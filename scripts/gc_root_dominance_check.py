@@ -1886,7 +1886,7 @@ POLL_CAPABLE_RUNTIME = {
     "js_reflect_construct", "js_regexp_construct_call",
     "js_string_concat_box",
     "js_string_from_char_code_array",
-    "js_string_index_get_boxed", "js_string_substr",
+    "js_string_index_get_boxed", "js_string_index_get_number", "js_string_substr",
     "js_super_construct_apply",
     # Class-chain form of the above: it runs the parent constructor through
     # js_class_value_super_construct_site, i.e. user JS.

@@ -64,6 +64,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
         &[PTR, I32, PTR, I32, PTR, I32, I32],
     );
     module.declare_function("js_array_push_f64", I64, &[I64, DOUBLE]);
+    module.declare_function("js_console_args_alloc", I64, &[I32]);
+    module.declare_function("js_console_args_push", VOID, &[I64, DOUBLE]);
     module.declare_function(
         "js_array_append_set",
         DOUBLE,

@@ -45,6 +45,8 @@ mod key_object;
 pub(crate) use hook_arguments::primitive_options;
 pub use key_object::install_key_printer;
 pub(crate) use key_object::{is_key, key_as_text};
+mod primitive_format;
+pub(crate) use primitive_format::format as format_primitives;
 mod settings;
 pub(crate) use settings::{
     Getters, InspectSettings, InspectSettingsGuard, inspect_settings, retire_inspect_settings,

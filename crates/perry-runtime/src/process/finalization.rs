@@ -237,6 +237,14 @@ pub(crate) fn run_process_finalization_exit_callbacks() {
 /// `reallyExit` ends the process without freeing the environment.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_finalization_exit() {
+    use crate::object_value_doors::object_door;
+    if let Some(run) = object_door!(FINALIZATION_EXIT, run_finalization_exit) {
+        run();
+    }
+}
+
+/// The body of [`js_process_run_finalization_exit`].
+pub(crate) fn run_finalization_exit() {
     run_process_finalization_exit_callbacks();
     crate::node_api_host::hooks::shutdown_current_env();
 }

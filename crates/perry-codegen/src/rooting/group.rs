@@ -369,6 +369,20 @@ impl<'a> RootedGroup<'a> {
         AccArray(self.accs.len() - 1)
     }
 
+    /// [`Self::begin_array`] for the `count` arguments of a console call.
+    pub(crate) fn begin_console_args(&mut self, ctx: &mut FnCtx<'_>, count: &str) -> AccArray {
+        let slot = temp_root::rooted_console_args_begin(ctx, count);
+        self.note_slot(Some(slot.clone()));
+        self.accs.push(slot);
+        AccArray(self.accs.len() - 1)
+    }
+
+    /// Append one argument to an array of [`Self::begin_console_args`].
+    pub(crate) fn push_console_arg(&mut self, ctx: &mut FnCtx<'_>, acc: AccArray, value: &str) {
+        let slot = self.accs[acc.0].clone();
+        temp_root::rooted_console_args_push(ctx, &slot, value);
+    }
+
     /// Root an array this group did not allocate — the inline-constructed
     /// rest bundle — so one release still drops operands and arrays together.
     pub(crate) fn adopt_array(&mut self, ctx: &mut FnCtx<'_>, arr: &str) -> AccArray {

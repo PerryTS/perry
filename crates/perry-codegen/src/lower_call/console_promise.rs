@@ -381,15 +381,15 @@ pub fn try_lower_console_call(
                     _ => "js_console_log_spread",
                 };
                 // The accumulator is allocated AFTER the argument, so
-                // `js_array_alloc` is itself a collection point with `v` live
+                // `js_console_args_alloc` is itself a collection point with `v` live
                 // only in an SSA register. Root `v` across it (#6951). One
                 // release drops the value's slot and the accumulator's — a
                 // truncate is a stack cut, not a single pop.
                 with_rooted_group(ctx, 1, |ctx, group| {
                     let held = group.adopt(ctx, arg, &v, true);
-                    let acc = group.begin_array(ctx, "1");
+                    let acc = group.begin_console_args(ctx, "1");
                     let v = group.reread(ctx, held)?;
-                    group.push_array(ctx, acc, &v);
+                    group.push_console_arg(ctx, acc, &v);
                     let current_arr = group.read_array(ctx, acc);
                     ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
                     Ok(())
@@ -421,14 +421,14 @@ pub fn try_lower_console_call(
                 _ => "js_console_log_spread",
             };
             with_rooted_group(ctx, 0, |ctx, group| {
-                let acc = group.begin_array(ctx, &cap);
+                let acc = group.begin_console_args(ctx, &cap);
                 for arg in args.iter() {
                     let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
                         v
                     } else {
                         lower_expr(ctx, arg)?
                     };
-                    group.push_array(ctx, acc, &v);
+                    group.push_console_arg(ctx, acc, &v);
                 }
                 let current_arr = group.read_array(ctx, acc);
                 ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
