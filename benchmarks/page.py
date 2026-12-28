@@ -157,7 +157,10 @@ def page(results):
     known = [*earlier, now]
     parts = ["# Perry benchmarks",
              f"{now['date'][:16].replace('T', ' ')} UTC, commit `{now['commit'][:10]}`, {now['build']} build, {now['machine']}, "
-             f"Node {(now['engines'].get('node') or '-').lstrip('v')}. {len(now['cases'])} cases, median of {now['runs']} runs.", top(results)]
+             f"Node {(now['engines'].get('node') or '-').lstrip('v')}. {len(now['cases'])} cases, median of {now['runs']} runs."]
+    if now["build"] != "release":
+        parts.append(f"A development build on one {'Mac' if 'Darwin' in now['machine'] else 'machine'}: the times are not those of a release.")
+    parts.append(top(results))
     fast = {n: (c, better) for n, (c, m) in compare(earlier, now).items() if m and (better := [x for x in m if x[4] < 0])}
     if fast:
         parts += ["## Faster since the last run", table(*change_rows(fast))]
