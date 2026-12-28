@@ -1,0 +1,1 @@
+Fixed: an element read from an array is no longer taken for a proven string or number. After an object had been stored into a `string[]`, or for an index past its end, the element was used as a string; a `Map` or `Set` that got it as a key could crash.

@@ -133,9 +133,17 @@ pub(crate) unsafe fn publish_object_shape_last_key_rollback(
     // A key add may have generalized a surviving ConstFn lane to Any. Its
     // value can subsequently change without moving the child's shape. Never
     // reinstall the parent's stronger lane claim without checking that value.
+    // `ShapeRecord::lane` reads the lane word below slot 32 and the body list
+    // from there on: with neither, every lane is Any and nothing is checked.
+    let claims = (*parent).rep != crate::object::field_rep::REP_ANY || (*parent).has_tail_constfn();
+    let checked = if claims {
+        (*parent).live_inline_slot_count
+    } else {
+        0
+    };
     let fields =
         (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64;
-    for slot in 0..(*parent).live_inline_slot_count {
+    for slot in 0..checked {
         let rep = (*parent).lane(slot);
         let bits = *fields.add(slot as usize);
         match rep {
@@ -270,6 +278,111 @@ mod representation_tests {
                 "the parent's old body is no longer valid"
             );
             assert_eq!(object_shape_stamp(obj), child);
+        }
+    }
+
+    /// The parent's number lane is a claim about the value in the object now.
+    #[test]
+    fn rollback_cannot_restore_a_number_claim_after_its_surviving_value_changed() {
+        let _global = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let a = crate::string::intern_ascii_literal(b"surviving_number");
+            let b = crate::string::intern_ascii_literal(b"key_after_number");
+            let build = || {
+                let obj = crate::object::js_object_alloc_null_proto(0, 2);
+                crate::object::js_object_set_field_by_name(obj, a, 1.5);
+                let parent = object_shape_stamp(obj);
+                crate::object::js_object_set_field_by_name(obj, b, 2.5);
+                (obj, parent)
+            };
+            let (obj, parent) = build();
+            let parent_rep = shape_descriptor_for_word(parent).unwrap().rep;
+            assert_eq!(parent_rep, crate::object::field_rep::REP_F64, "premise");
+            // The same keys with every lane Any.
+            let d = shape_descriptor_for_word(object_shape_stamp(obj)).unwrap();
+            let child = publish_shape_result(shape_descriptor_ensure_with_rep(
+                d.keys_view(),
+                d.logical_key_count,
+                d.live_inline_slot_count,
+                d.semantic_generation,
+                d.object_kind,
+                0,
+                d.proto_id,
+                receiver_facts_of_current(obj, &d),
+                crate::object::field_rep::REP_ANY,
+                None,
+            ));
+            note_last_key_parent(child, parent);
+            stamp_object_shape_id_with_carrier_note(obj, child);
+            let (other, _) = build();
+            stamp_object_shape_id_with_carrier_note(other, child);
+
+            let text = crate::string::js_string_from_bytes(b"a longer text".as_ptr(), 13);
+            let text = f64::from_bits(crate::JSValue::string_ptr(text).bits());
+            crate::object::js_object_set_field_by_name(obj, a, text);
+            assert_eq!(object_shape_stamp(obj), child, "an Any lane takes it");
+            assert_eq!(
+                publish_object_shape_last_key_rollback(obj, 2),
+                LayoutWord(0),
+                "the value is no number"
+            );
+            assert_eq!(object_shape_stamp(obj), child);
+            assert_eq!(publish_object_shape_last_key_rollback(other, 2), parent);
+        }
+    }
+
+    /// A function lane past slot 31 has no bit in the lane word.
+    #[test]
+    fn rollback_checks_a_constfn_claim_past_the_lane_word() {
+        let _global = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let set = crate::object::js_object_set_field_by_name;
+            let far = crate::object::field_rep::REP_SLOTS;
+            let obj = crate::object::js_object_alloc_null_proto(0, far + 2);
+            let text = crate::string::js_string_from_bytes(b"a longer text".as_ptr(), 13);
+            let text = f64::from_bits(crate::JSValue::string_ptr(text).bits());
+            for i in 0..far {
+                let name = format!("tail_claim_{i}");
+                set(
+                    obj,
+                    crate::string::intern_ascii_literal(name.as_bytes()),
+                    text,
+                );
+            }
+            let f = crate::string::intern_ascii_literal(b"tail_claim_function");
+            let last = crate::string::intern_ascii_literal(b"tail_claim_last");
+            let info = crate::fn_info!(body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
+            let closure = crate::closure::js_closure_alloc(info, 0);
+            let function = crate::value::js_nanbox_pointer(closure as i64);
+            set(obj, f, function);
+            // A key add learns no function past the word; an object filled by
+            // the runtime does, as here.
+            assert!(learn_object_constfn_lanes(obj, |slot, _| slot == far));
+            let parent = object_shape_stamp(obj);
+            let record = ShapeSlab::agent_record_for_word_present(parent).unwrap();
+            assert_eq!(
+                (*record).rep,
+                crate::object::field_rep::REP_ANY,
+                "premise: an empty lane word"
+            );
+            assert!((*record).has_tail_constfn(), "premise: a claim past it");
+            set(obj, last, text);
+            let child = object_shape_stamp(obj);
+            let child_record = ShapeSlab::agent_record_for_word_present(child).unwrap();
+            assert_eq!((*child_record).rollback_parent(), parent, "premise");
+            set(obj, f, 17.0);
+            assert_eq!(object_shape_stamp(obj), child, "an Any lane takes it");
+            assert_eq!(
+                publish_object_shape_last_key_rollback(obj, far + 2),
+                LayoutWord(0),
+                "the old body is no longer there"
+            );
+            assert_eq!(object_shape_stamp(obj), child);
+            set(obj, f, function);
+            assert_eq!(object_shape_stamp(obj), child);
+            assert_eq!(publish_object_shape_last_key_rollback(obj, far + 2), parent);
         }
     }
 }

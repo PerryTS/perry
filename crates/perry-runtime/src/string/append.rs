@@ -214,3 +214,45 @@ pub extern "C" fn js_string_append_known_heap(
     }
     js_string_append(dest, src)
 }
+
+/// `dest += short` for a heap `dest` and a word tagged `SHORT_STRING_TAG`.
+/// ASCII text that fits behind a sole owner goes from the word to the buffer;
+/// every other case is [`js_string_append_known_heap`] with a flat header.
+///
+/// # Safety contract
+///
+/// `dest` as for [`js_string_append_known_heap`].
+#[unsafe(no_mangle)]
+pub extern "C" fn js_string_append_short(dest: *mut StringHeader, short: u64) -> *mut StringHeader {
+    const NON_ASCII: u64 = 0x80_8080_8080;
+    if crate::value::is_short_string_bits(short) && short & NON_ASCII == 0 {
+        let (len, text) = crate::value::short_string_parts(short);
+        unsafe {
+            let at = (*dest).byte_len;
+            // Room for the whole word, so that one store writes any length.
+            if (*dest).refcount == 1 && at as usize + size_of::<u64>() <= (*dest).capacity as usize
+            {
+                super::check_string_length((*dest).utf16_len as usize + len as usize);
+                let end = string_data(dest).cast_mut().add(at as usize);
+                ptr::copy_nonoverlapping(text.to_le_bytes().as_ptr(), end, size_of::<u64>());
+                (*dest).byte_len = at + len;
+                (*dest).utf16_len += len;
+                // ASCII is valid text: it keeps the proof that `dest` has.
+                (*dest).flags &= STRING_FLAG_HAS_LONE_SURROGATES | STRING_FLAG_WTF8_VALIDATED;
+                return dest;
+            }
+        }
+    }
+    append_short_general(dest, short)
+}
+
+#[cold]
+#[inline(never)]
+fn append_short_general(dest: *mut StringHeader, short: u64) -> *mut StringHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let dest = scope.root_string_ptr(dest);
+    let (src, dest) = dest.across_mut::<StringHeader, _>(|| {
+        crate::value::js_get_string_pointer_unified(f64::from_bits(short)) as *const StringHeader
+    });
+    js_string_append_known_heap(dest, src)
+}

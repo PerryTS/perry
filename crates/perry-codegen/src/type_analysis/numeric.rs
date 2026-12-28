@@ -649,44 +649,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             if !is_numeric_expr(ctx, index) {
                 return false;
             }
-            if receiver_class_name(ctx, object)
-                .as_deref()
-                .is_some_and(is_numeric_typed_array_class)
-            {
-                return true;
-            }
-            let Expr::LocalGet(arr_id) = object.as_ref() else {
-                return false;
-            };
-            if ctx.native_facts.num_array_local(*arr_id).is_some() {
-                return true;
-            }
-            // #8225: tracked BufferViewSlots come from compiler-owned
-            // Buffer/typed-array constructors (including NativeArena views),
-            // and every representable element kind is numeric. This runtime
-            // fact is stronger than the erasable declaration consulted below.
-            if ctx
-                .receiver_descriptors
-                .buffer_view(arr_id)
-                .is_some_and(|view| view.elem.is_number_valued())
-            {
-                return true;
-            }
-            match ctx.stable_local_type_proof(arr_id) {
-                Some(HirType::Array(elem)) => {
-                    matches!(**elem, HirType::Number | HirType::Int32)
-                }
-                // #6011: `new Array<number>(n)` locals carry the generic
-                // spelling `Generic { base: "Array", type_args: [Number] }`;
-                // element reads are numeric exactly like `Array(Number)`.
-                Some(HirType::Generic { base, type_args })
-                    if base == "Array" && type_args.len() == 1 =>
-                {
-                    matches!(type_args[0], HirType::Number | HirType::Int32)
-                }
-                Some(HirType::Named(name)) => is_numeric_typed_array_class(name),
-                _ => false,
-            }
+            elements_are_numbers(ctx, object)
         }
         // A call PROVEN to return a Number, by the whole-program facts
         // (`closed_number_call`: methods, direct calls, calls of a value) or
@@ -718,6 +681,49 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             // return any value, or complete without a `return` (`undefined`).
             matches!(callee.as_ref(), Expr::FuncRef(id) if function_returns_literal_number(ctx, *id))
         }
+        _ => false,
+    }
+}
+
+/// Every element that `object` has is a Number: a numeric typed array, or an
+/// array that a proof about its value, not its annotation, gives numbers. It
+/// does not say that an element is there: a read past the end is `undefined`
+/// (`expr_may_return_boxed_value_from_raw_f64_fallback`).
+pub(super) fn elements_are_numbers(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+    if receiver_class_name(ctx, object)
+        .as_deref()
+        .is_some_and(is_numeric_typed_array_class)
+    {
+        return true;
+    }
+    let Expr::LocalGet(arr_id) = object else {
+        return false;
+    };
+    if ctx.native_facts.num_array_local(*arr_id).is_some() {
+        return true;
+    }
+    // #8225: tracked BufferViewSlots come from compiler-owned
+    // Buffer/typed-array constructors (including NativeArena views),
+    // and every representable element kind is numeric. This runtime
+    // fact is stronger than the erasable declaration consulted below.
+    if ctx
+        .receiver_descriptors
+        .buffer_view(arr_id)
+        .is_some_and(|view| view.elem.is_number_valued())
+    {
+        return true;
+    }
+    match ctx.stable_local_type_proof(arr_id) {
+        Some(HirType::Array(elem)) => {
+            matches!(**elem, HirType::Number | HirType::Int32)
+        }
+        // #6011: `new Array<number>(n)` locals carry the generic
+        // spelling `Generic { base: "Array", type_args: [Number] }`;
+        // element reads are numeric exactly like `Array(Number)`.
+        Some(HirType::Generic { base, type_args }) if base == "Array" && type_args.len() == 1 => {
+            matches!(type_args[0], HirType::Number | HirType::Int32)
+        }
+        Some(HirType::Named(name)) => is_numeric_typed_array_class(name),
         _ => false,
     }
 }

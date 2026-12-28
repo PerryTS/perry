@@ -188,6 +188,38 @@ fn call_is_proven(
         })
 }
 
+/// The type of the element `index` of an `owner`, when there is one.
+fn element_type(owner: Type, index: &Expr) -> Option<Type> {
+    match owner {
+        Type::Array(element) => Some(*element),
+        Type::Tuple(elements) => match index {
+            Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
+            _ if !elements.is_empty() && elements.windows(2).all(|pair| pair[0] == pair[1]) => {
+                elements.first().cloned()
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// [`infer_expr`] where a property or an element of `expr` is read: an absent
+/// element throws there, so its type needs no proof of presence.
+fn infer_owner(
+    ctx: &ProofCtx<'_>,
+    locals: &HashMap<u32, Type>,
+    expr: &Expr,
+    depth: usize,
+) -> Option<Type> {
+    match expr {
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            let owner = infer_owner(ctx, locals, object, depth + 1)?;
+            element_type(normalize(ctx.aliases, &owner), index)
+        }
+        _ => infer_expr(ctx, locals, expr, depth),
+    }
+}
+
 fn infer_expr(
     ctx: &ProofCtx<'_>,
     locals: &HashMap<u32, Type>,
@@ -211,26 +243,13 @@ fn infer_expr(
             object, property, ..
         } => property_type(
             ctx,
-            &infer_expr(ctx, locals, object, depth + 1)?,
+            &infer_owner(ctx, locals, object, depth + 1)?,
             property,
             0,
         ),
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-            let owner = normalize(ctx.aliases, &infer_expr(ctx, locals, object, depth + 1)?);
-            match owner {
-                Type::Array(element) => Some(*element),
-                Type::Tuple(elements) => match index.as_ref() {
-                    Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
-                    _ if !elements.is_empty()
-                        && elements.windows(2).all(|pair| pair[0] == pair[1]) =>
-                    {
-                        elements.first().cloned()
-                    }
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
+        // The element type of an array proves no element: a read past the end
+        // is `undefined`.
+        Expr::IndexGet { .. } | Expr::RegionOut { .. } => None,
         Expr::Array(elements, _) => {
             if elements.is_empty() {
                 return Some(Type::Array(Box::new(Type::Never)));

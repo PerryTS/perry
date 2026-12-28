@@ -394,8 +394,9 @@ mod pipe_through;
 #[cfg(test)]
 pub(crate) use native::collected_len;
 pub(crate) use native::{
-    alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
-    native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, cancel_body, collect_body, discard_body,
+    native_alive, native_capacity, native_enqueue, native_stream, release_native,
+    take_native_promise, uint8_chunk, upload_chunk,
 };
 pub(crate) use pipe_through::proxy_readable;
 pub use pipe_through::{
@@ -612,6 +613,28 @@ pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
         (s.state == ReadableState::Errored).then(|| f64::from_bits(s.error_value()))
     })
     .flatten()
+}
+
+/// Whether a closed stream that nobody read holds a chunk that no body takes.
+pub(crate) fn buffers_a_bad_chunk(stream: RsRef) -> bool {
+    let is_bad = |chunk: f64| {
+        let is = |answer: f64| answer.to_bits() == TAG_TRUE;
+        perry_runtime::validators::is_key(chunk)
+            || !(JSValue::from_bits(chunk.to_bits()).is_any_string()
+                || is(perry_runtime::object::js_util_types_is_array_buffer_view(
+                    chunk,
+                ))
+                || is(perry_runtime::object::js_util_types_is_any_array_buffer(
+                    chunk,
+                )))
+    };
+    with_rs(stream, |s| {
+        s.state == ReadableState::Closed
+            && !s.disturbed
+            && s.reader_handle().is_none()
+            && (0..s.chunk_count()).any(|k| is_bad(s.chunk_at(k)))
+    })
+    .unwrap_or(false)
 }
 
 /// Whether a reader can still get something `stream` does not hold yet: more

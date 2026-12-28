@@ -43,9 +43,13 @@ pub(super) unsafe fn read_request(handle: f64, kind: Kind) -> *mut perry_runtime
     };
     match consume_request_body(handle_id(handle)) {
         Ok(RequestBody::Bytes(body)) => settle(promise, kind.finish()(body, metadata)),
-        Ok(RequestBody::Stream(stream)) => {
-            crate::streams::collect_body(stream, promise, metadata, kind.finish())
-        }
+        Ok(RequestBody::Stream(stream)) => crate::streams::collect_body(
+            stream,
+            promise,
+            metadata,
+            crate::streams::uint8_chunk,
+            kind.finish(),
+        ),
         Err(message) => reject_fetch_type_error(promise, message),
     }
     promise
@@ -90,7 +94,13 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
                 .get_mut(&id)
                 .unwrap()
                 .body_used = true;
-            crate::streams::collect_body(stream, promise, metadata, finish);
+            crate::streams::collect_body(
+                stream,
+                promise,
+                metadata,
+                crate::streams::uint8_chunk,
+                finish,
+            );
             return promise;
         }
     }
