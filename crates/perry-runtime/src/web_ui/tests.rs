@@ -516,3 +516,33 @@ fn accessibility_setters_write_aria_attributes() {
         ]
     );
 }
+
+#[test]
+fn widget_lifetime_follows_count_and_keyed_rows() {
+    use crate::ui_text_registry::{js_ui_owner_pop, js_ui_owner_push};
+    perry_web_dispose();
+    let pass = owners::begin_pass(901);
+    let make_row = |owner| {
+        js_ui_owner_push(owner);
+        let text = perry_ui_text_create_with_id(str_ptr("row"), str_ptr("shared"));
+        let toolbar = chrome::perry_ui_toolbar_create();
+        js_ui_owner_pop();
+        (text, toolbar)
+    };
+    let (_, first) = make_row(pass);
+    let (text, second) = make_row(42);
+    owners::begin_pass(901);
+    web_state::with_widgets(|w| {
+        assert!(!w.nodes.contains_key(&first));
+        assert!(w.nodes.contains_key(&second));
+        assert_eq!(w.text_ids["shared"], [text]);
+    });
+    owners::dispose(42);
+    web_state::with_widgets(|w| {
+        assert!(w.nodes.is_empty());
+        assert!(w.text_ids.is_empty());
+    });
+    chrome::perry_ui_toolbar_create();
+    perry_web_dispose();
+    web_state::with_widgets(|w| assert!(w.nodes.is_empty()));
+}

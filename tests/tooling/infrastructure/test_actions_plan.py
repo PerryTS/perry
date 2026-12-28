@@ -653,11 +653,11 @@ done
                 Path(profile, entry).write_text("")
             script = Path(tmp, "clean.mjs")
             # The bundle exports cleanTargetDir under the minified name `c` (see its export list).
-            script.write_text(f"import {{ c as cleanTargetDir }} from {json.dumps(str(dist))};\n"
+            script.write_text(f"import {{ c as cleanTargetDir }} from {json.dumps(dist.as_uri())};\n"
                               "await cleanTargetDir(process.argv[2], [], false);\n")
             env = dict(os.environ, PERRY_RUST_CACHE_KEEP="core rustc-std-workspace-core std")
             subprocess.run([node, str(script), str(Path(tmp, "target"))], check=True, env=env, capture_output=True)
-            kept = sorted(str(p.relative_to(profile)) for p in profile.rglob("*") if p.is_file())
+            kept = sorted(p.relative_to(profile).as_posix() for p in profile.rglob("*") if p.is_file())
         self.assertEqual(kept, sorted(e for e in entries if "foo" not in e))
 
     def test_actual_pr_gate_rejects_one_skipped_planned_wasi_job(self):

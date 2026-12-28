@@ -1134,23 +1134,36 @@ pub(crate) fn create_or_update_receiver_property(receiver: f64, key: f64, value:
         // (trap-less: reads its target) and returns a completed plain
         // descriptor object, or `undefined` when absent. A throwing/invariant-
         // violating trap unwinds via `js_throw` and never returns here.
-        let existing = js_reflect_get_own_property_descriptor(receiver, key);
-        let desc = if reflect_value_is_object(existing) {
+        // The traps, and each descriptor built here, can collect.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(receiver);
+        let key = scope.root_nanbox_f64(key);
+        let value = scope.root_nanbox_f64(value);
+        let existing = scope.root_nanbox_f64(js_reflect_get_own_property_descriptor(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        ));
+        let desc = if reflect_value_is_object(existing.get_nanbox_f64()) {
             let is_accessor = unsafe {
-                reflect::descriptor_field_present(existing, b"get")
-                    || reflect::descriptor_field_present(existing, b"set")
+                reflect::descriptor_field_present(existing.get_nanbox_f64(), b"get")
+                    || reflect::descriptor_field_present(existing.get_nanbox_f64(), b"set")
             };
             // A completed data descriptor always carries `writable`; treat a
             // missing flag as non-writable (reject) to stay on the safe side.
-            let writable = unsafe { reflect::descriptor_bool_field(existing, b"writable") };
+            let writable =
+                unsafe { reflect::descriptor_bool_field(existing.get_nanbox_f64(), b"writable") };
             if is_accessor || writable != Some(true) {
                 return false;
             }
-            unsafe { build_value_only_descriptor(value) }
+            unsafe { build_value_only_descriptor(value.get_nanbox_f64()) }
         } else {
-            unsafe { build_create_data_descriptor(value) }
+            unsafe { build_create_data_descriptor(value.get_nanbox_f64()) }
         };
-        return crate::value::js_is_truthy(js_reflect_define_property(receiver, key, desc)) != 0;
+        return crate::value::js_is_truthy(js_reflect_define_property(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+            desc,
+        )) != 0;
     }
     if let Some(desc) = own_set_descriptor(receiver, key) {
         match desc {
@@ -1512,8 +1525,17 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
         }
     }
 
-    set_interceptor(target, key, value, receiver)
-        .unwrap_or_else(|| create_or_update_receiver_property(receiver, key, value))
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key_h = scope.root_nanbox_f64(key);
+    let value_h = scope.root_nanbox_f64(value);
+    let receiver_h = scope.root_nanbox_f64(receiver);
+    set_interceptor(target, key, value, receiver).unwrap_or_else(|| {
+        create_or_update_receiver_property(
+            receiver_h.get_nanbox_f64(),
+            key_h.get_nanbox_f64(),
+            value_h.get_nanbox_f64(),
+        )
+    })
 }
 
 /// #11201: `[[Set]]` reaching a class-backed link — a declared or

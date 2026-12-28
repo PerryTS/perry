@@ -60,37 +60,26 @@ pub(crate) fn crate_of(obj: &str) -> Option<&str> {
     if !member.contains(".rcgu.") {
         return None;
     }
-    let parts: Vec<_> = member.split('.').collect();
-    if parts.len() < 3 {
-        return None;
-    }
-    // Newer rustc versions put the crate name and disambiguator before the
-    // first dot (`perry_runtime-<hash>.<codegen-unit>.<hash>.rcgu.o`). Older
-    // archives use `<prefix>.<crate-name>.<hash>.rcgu.o`. Check both layouts;
-    // otherwise codegen-unit IDs are mistaken for crate names and runtime
-    // exports disappear from the GC effects table.
-    if let Some((crate_name, hash)) = parts[0].rsplit_once('-') {
-        if hash.len() == 16
+    fn disambiguated(part: &str) -> Option<&str> {
+        let (name, hash) = part.rsplit_once('-')?;
+        (hash.len() == 16
             && hash
                 .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
-            return Some(crate_name);
-        }
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+        .then_some(name)
     }
-    Some(if let Some((head, hash)) = parts[1].rsplit_once('-') {
-        if hash.len() == 16
-            && hash
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
-            head
-        } else {
-            parts[1]
-        }
-    } else {
-        parts[1]
-    })
+
+    let mut parts = member.split('.');
+    let outer = parts.next()?;
+    let unit = parts.next()?;
+    let name = parts.next()?;
+    let inner = disambiguated(unit);
+    // ThinLTO wraps an entire dependency member in the staticlib's name.
+    // Only the inner crate owns that code. An ordinary CGU ID is opaque.
+    if member.ends_with(".rcgu.o.rcgu.o") && inner == Some(name) {
+        return inner;
+    }
+    disambiguated(outer).or(inner).or(Some(unit))
 }
 pub struct Graph {
     pub nodes: Vec<Node>,
@@ -1074,6 +1063,17 @@ mod tests {
             super::crate_of("foreign_crate-abcdef0123456789.cgu.0.rcgu.o"),
             Some("foreign_crate")
         );
+    }
+
+    #[test]
+    fn thin_lto_uses_the_inner_crate_only_for_a_wrapped_member() {
+        for name in ["alloc", "perry_abi", "turnloop"] {
+            let member = format!(
+                "perry_runtime-234b0520566b6ae1.{name}-5a17a46265322e03.{name}.2f2a1d3261459e1a-cgu.0.rcgu.o"
+            );
+            assert_eq!(super::crate_of(&member), Some("perry_runtime"));
+            assert_eq!(super::crate_of(&format!("{member}.rcgu.o")), Some(name));
+        }
     }
 
     #[test]

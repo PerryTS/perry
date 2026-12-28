@@ -65,7 +65,9 @@ pub(crate) fn next_append(flags: u32) -> u32 {
     }
 }
 
-static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+per_test_global! {
+    static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+}
 
 /// The entry of a program that links native code of a package calls this
 /// first. Such code may decode a value with a `perry-ffi` that does not know
@@ -162,9 +164,15 @@ pub(crate) fn flatten(bits: u64) -> *const StringHeader {
             }
             return buffer;
         }
-        let _no_collection = crate::gc::GcSuppressScope::new();
-        let (flat, data) = string_storage_alloc(len);
-        init_string_header(flat, (*c).utf16_len, len, len, 0, (*c).flags);
+        let (flat, data) = string_storage_alloc_no_collect(len).unwrap_or_else(|| {
+            let size = std::mem::size_of::<StringHeader>() + len as usize;
+            let flat = crate::gc::malloc_flat_string_no_collect(size).cast::<StringHeader>();
+            (flat, string_data(flat).cast_mut())
+        });
+        // The append checks the length before publishing the cell. Copying
+        // its range preserves that length and must not enter the JS throw path.
+        debug_assert!((*c).utf16_len as usize <= MAX_STRING_LENGTH);
+        write_string_header(flat, (*c).utf16_len, len, len, 0, (*c).flags);
         ptr::copy_nonoverlapping(string_data(buffer).add(start as usize), data, len as usize);
         set_buffer(c, flat, 0);
         flat

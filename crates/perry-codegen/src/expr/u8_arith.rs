@@ -107,6 +107,32 @@ use crate::types::{DOUBLE, I1, I32, I64};
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt};
 
+// The proof and emitter must agree on the operators admitted above a leaf.
+enum LaneNode<'a> {
+    Local(&'a u32),
+    Binary(&'a BinaryOp, &'a Expr, &'a Expr),
+    Abs(&'a Expr),
+    Select(&'a Expr, &'a Expr, &'a Expr),
+    Other,
+}
+
+fn lane_node(e: &Expr) -> LaneNode<'_> {
+    match e {
+        Expr::LocalGet(id) => LaneNode::Local(id),
+        Expr::Binary {
+            op, left, right, ..
+        } => LaneNode::Binary(op, left, right),
+        Expr::MathAbs(x) => LaneNode::Abs(x),
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } => LaneNode::Select(condition, then_expr, else_expr),
+        _ => LaneNode::Other,
+    }
+}
+
 pub(crate) fn enabled() -> bool {
     !matches!(
         std::env::var("PERRY_U8_ARITH").ok().as_deref(),
@@ -361,19 +387,12 @@ fn runs_no_code(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // Seeded ids are the ones whose read tests the dead-zone sentinel; a
         // module binding's test is a call around the read (no `LocalGet`).
         Expr::LocalGet(id) => !ctx.strings.tdz_seeded.contains(id),
-        Expr::Binary { left, right, .. }
-        | Expr::Compare { left, right, .. }
-        | Expr::Logical { left, right, .. } => runs_no_code(ctx, left) && runs_no_code(ctx, right),
-        Expr::MathAbs(x) => runs_no_code(ctx, x),
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            runs_no_code(ctx, condition)
-                && runs_no_code(ctx, then_expr)
-                && runs_no_code(ctx, else_expr)
+        Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Logical { .. }
+        | Expr::MathAbs(_)
+        | Expr::Conditional { .. } => {
+            perry_hir::walker::all_expr_children(e, |child| runs_no_code(ctx, child))
         }
         _ => literal(e).is_some(),
     }
@@ -388,12 +407,10 @@ fn range(ctx: &FnCtx<'_>, e: &Expr) -> Option<Range> {
         let kind = super::typed_element::proven_int_read_kind(ctx, object, index, offset)?;
         return Some(super::typed_element::int_kind_range(kind));
     }
-    let (op, left, right) = match e {
-        Expr::Binary {
-            op, left, right, ..
-        } => (op, left, right),
-        Expr::LocalGet(id) => return ctx.u8_lane_locals.get(id).map(|l| l.range),
-        Expr::MathAbs(x) if locals_enabled() => {
+    let (op, left, right) = match lane_node(e) {
+        LaneNode::Binary(op, left, right) => (op, left, right),
+        LaneNode::Local(id) => return ctx.u8_lane_locals.get(id).map(|l| l.range),
+        LaneNode::Abs(x) if locals_enabled() => {
             let (lo, hi) = range(ctx, x)?;
             return in_i32(if lo >= 0 {
                 (lo, hi)
@@ -403,12 +420,7 @@ fn range(ctx: &FnCtx<'_>, e: &Expr) -> Option<Range> {
                 (0, hi.max(-lo))
             });
         }
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } if locals_enabled() => {
+        LaneNode::Select(condition, then_expr, else_expr) if locals_enabled() => {
             if !is_condition(ctx, condition)
                 || !runs_no_code(ctx, then_expr)
                 || !runs_no_code(ctx, else_expr)
@@ -419,7 +431,7 @@ fn range(ctx: &FnCtx<'_>, e: &Expr) -> Option<Range> {
             join_miss(miss_of(ctx, then_expr), miss_of(ctx, else_expr))?;
             return Some((a.0.min(b.0), a.1.max(b.1)));
         }
-        _ => return None,
+        LaneNode::Select(..) | LaneNode::Abs(_) | LaneNode::Other => return None,
     };
     let full = (I32_MIN, I32_MAX);
     match op {
@@ -524,22 +536,17 @@ pub(crate) fn miss_of(ctx: &FnCtx<'_>, e: &Expr) -> Miss {
             Miss::Nan
         }
     };
-    match e {
-        Expr::LocalGet(id) => ctx.u8_lane_locals.get(id).map_or(Miss::Nan, |l| l.miss),
-        Expr::MathAbs(x) => arith(miss_of(ctx, x), Miss::Never),
-        Expr::Conditional {
-            then_expr,
-            else_expr,
-            ..
-        } => join_miss(miss_of(ctx, then_expr), miss_of(ctx, else_expr)).unwrap_or(Miss::Nan),
-        Expr::Binary {
-            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
-            left,
-            right,
-            ..
-        } => arith(miss_of(ctx, left), miss_of(ctx, right)),
+    match lane_node(e) {
+        LaneNode::Local(id) => ctx.u8_lane_locals.get(id).map_or(Miss::Nan, |l| l.miss),
+        LaneNode::Abs(x) => arith(miss_of(ctx, x), Miss::Never),
+        LaneNode::Select(_, yes, no) => {
+            join_miss(miss_of(ctx, yes), miss_of(ctx, no)).unwrap_or(Miss::Nan)
+        }
+        LaneNode::Binary(BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul, left, right) => {
+            arith(miss_of(ctx, left), miss_of(ctx, right))
+        }
         // A bitwise result: ToInt32 made a miss 0.
-        _ => Miss::Never,
+        LaneNode::Binary(..) | LaneNode::Other => Miss::Never,
     }
 }
 
@@ -548,18 +555,15 @@ fn has_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         return true;
     }
     match e {
-        Expr::Binary { left, right, .. }
-        | Expr::Compare { left, right, .. }
-        | Expr::Logical { left, right, .. } => has_read(ctx, left) || has_read(ctx, right),
+        Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Logical { .. }
+        | Expr::MathAbs(_)
+        | Expr::Conditional { .. } => {
+            perry_hir::walker::any_expr_child(e, |child| has_read(ctx, child))
+        }
         // A lane local's initializer has one.
         Expr::LocalGet(id) => ctx.u8_lane_locals.contains_key(id),
-        Expr::MathAbs(x) => has_read(ctx, x),
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } => has_read(ctx, condition) || has_read(ctx, then_expr) || has_read(ctx, else_expr),
         _ => false,
     }
 }
@@ -747,29 +751,22 @@ fn lower_used(ctx: &mut FnCtx<'_>, e: &Expr, used: Use) -> Result<(String, Strin
         return super::typed_element::try_lower_read_lane(ctx, object, index, offset)?
             .ok_or_else(|| anyhow::anyhow!("R-U8-ARITH: lane read declined after range()"));
     }
-    let (op, left, right) = match e {
-        Expr::Binary {
-            op, left, right, ..
-        } => (op, left, right),
-        Expr::LocalGet(id) => {
+    let (op, left, right) = match lane_node(e) {
+        LaneNode::Binary(op, left, right) => (op, left, right),
+        LaneNode::Local(id) => {
             let Some(local) = ctx.u8_lane_locals.get(id).cloned() else {
                 anyhow::bail!("R-U8-ARITH: local {id} is no lane local");
             };
             return lower_local(ctx, *id, &local, used);
         }
-        Expr::MathAbs(x) => {
+        LaneNode::Abs(x) => {
             let (v, nan) = lower(ctx, x)?;
             let blk = ctx.block();
             let negative = blk.icmp_slt(I32, &v, "0");
             let negated = blk.sub(I32, "0", &v);
             return Ok((blk.select(I1, &negative, I32, &negated, &v), nan));
         }
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } => {
+        LaneNode::Select(condition, then_expr, else_expr) => {
             let c = lower_condition(ctx, condition)?;
             let (tv, tn) = lower(ctx, then_expr)?;
             let (ev, en) = lower(ctx, else_expr)?;
@@ -782,7 +779,7 @@ fn lower_used(ctx: &mut FnCtx<'_>, e: &Expr, used: Use) -> Result<(String, Strin
             };
             return Ok((v, nan));
         }
-        _ => anyhow::bail!("R-U8-ARITH: not a lane node"),
+        LaneNode::Other => anyhow::bail!("R-U8-ARITH: not a lane node"),
     };
     let operand = match op {
         BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => Use::Value,
@@ -1040,7 +1037,7 @@ fn carrier_id_free(ctx: &FnCtx<'_>, id: u32) -> bool {
     !(ctx.locals.contains_key(&id)
         || ctx.u8_lane_locals.contains_key(&id)
         || ctx.scoped_temp_roots.iter().any(|(bound, _)| *bound == id)
-        || ctx.local_types.contains_key(&id)
+        || ctx.local_type_hint(&id).is_some()
         || ctx.boxed_vars.contains(&id)
         || ctx.closure_captures.contains_key(&id)
         || ctx.module_globals.contains_key(&id)
@@ -1203,16 +1200,15 @@ pub(crate) fn miss_arm_finish(ctx: &mut FnCtx<'_>, receiver: &str, missed: &str)
 fn lane_reads(e: &Expr, id: u32) -> usize {
     match e {
         Expr::LocalGet(got) => usize::from(*got == id),
-        Expr::Binary { left, right, .. }
-        | Expr::Compare { left, right, .. }
-        | Expr::Logical { left, right, .. } => lane_reads(left, id) + lane_reads(right, id),
-        Expr::MathAbs(x) => lane_reads(x, id),
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } => lane_reads(condition, id) + lane_reads(then_expr, id) + lane_reads(else_expr, id),
+        Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Logical { .. }
+        | Expr::MathAbs(_)
+        | Expr::Conditional { .. } => {
+            let mut reads = 0;
+            perry_hir::walker::walk_expr_children(e, &mut |child| reads += lane_reads(child, id));
+            reads
+        }
         _ => 0,
     }
 }

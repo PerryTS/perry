@@ -17156,9 +17156,17 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
     // `is_valid_obj_ptr`'s upper bound, which `gc_header_for_user_addr` applies
     // before the out-of-line guard dereferences anything.
     // The band test measures from the 2 MiB handle band, so the ceiling reads
-    // 2^47 - 2 MiB.
+    // the host target's bound (2^47; 2^48 on Linux-family AArch64) - 2 MiB.
+    let ceiling: u64 = if cfg!(all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "android")
+    )) {
+        1 << 48
+    } else {
+        1 << 47
+    };
     assert!(
-        ir.contains("140737486258176"),
+        ir.contains(&format!(", {}", ceiling - (2 << 20))),
         "the inline tier must bound the receiver address from ABOVE before \
          dereferencing it for a store (#7396):\n{ir}"
     );
@@ -17180,6 +17188,75 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
         "the guard call must sit INSIDE the cold arm, not ahead of the inline \
          tier — otherwise the call is still paid per element (#7396):\n{ir}"
     );
+}
+
+/// The inline store's address ceiling is the TARGET's `is_valid_obj_ptr` bound,
+/// not a fixed 2^47. Linux-family AArch64 maps user memory in the whole low
+/// 48-bit range: with a 2^47 ceiling every array there failed the guard and
+/// every indexed store took the runtime call.
+#[test]
+fn inline_store_guard_ceiling_is_the_target_heap_bound() {
+    const LOW_47: u64 = 1 << 47;
+    const LOW_48: u64 = 1 << 48;
+    let arr = 1u32;
+    for (triple, bound) in [
+        ("x86_64-unknown-linux-gnu", LOW_47),
+        ("x86_64-unknown-linux-musl", LOW_47),
+        ("x86_64-linux-android", LOW_47),
+        ("x86_64-pc-windows-msvc", LOW_47),
+        ("x86_64-apple-darwin", LOW_47),
+        ("aarch64-apple-darwin", LOW_47),
+        ("aarch64-apple-ios", LOW_47),
+        ("aarch64-unknown-linux-ohos", LOW_47),
+        ("aarch64-unknown-linux-gnu", LOW_48),
+        ("aarch64-unknown-linux-musl", LOW_48),
+        ("aarch64-linux-android", LOW_48),
+    ] {
+        let body = vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: arr,
+                name: "arr".to_string(),
+                ty: Type::Array(Box::new(Type::Number)),
+                mutable: false,
+                init: Some(Expr::Array(vec![int(1), int(2), int(3)], None)),
+            },
+            array_set(arr, int(0), index_get(arr, int(2))),
+        ];
+        let mut opts = empty_opts();
+        opts.target = Some(triple.to_string());
+        let ir = compile_ir_with_opts("store_guard_ceiling", body, opts);
+        // The guard's branch: `br i1 %ok, label %idxset.guard.deref…`; `%ok`
+        // is the band compare whose right operand is the ceiling less the
+        // 2 MiB handle band.
+        let branch = ir
+            .lines()
+            .find(|line| {
+                line.trim_start().starts_with("br i1 ")
+                    && line
+                        .split("label %")
+                        .nth(1)
+                        .is_some_and(|l| l.starts_with("idxset.guard.deref"))
+            })
+            .unwrap_or_else(|| panic!("{triple}: no inline store guard branch:\n{ir}"));
+        let ok = branch
+            .trim_start()
+            .trim_start_matches("br i1 ")
+            .split(',')
+            .next()
+            .unwrap();
+        let compare = ir
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{ok} = ")))
+            .unwrap_or_else(|| panic!("{triple}: `{ok}` is not defined:\n{ir}"));
+        assert!(
+            compare.contains("icmp ult i64 ")
+                && compare.ends_with(&format!(", {}", bound - (2 << 20))),
+            "{triple}: the inline store must bound the receiver address by the \
+             target's heap ceiling {bound:#x} less the handle band, got `{compare}`"
+        );
+    }
 }
 
 /// #7288: a SLOPPY-mode `obj.f = <number>` on a declared `number` field of a
@@ -17640,48 +17717,5 @@ fn a_literal_compared_through_a_runtime_helper_is_materialized_at_that_boundary(
     }
 }
 
-/// The versioned packed-f64 loop without the quiet-site facts. Its fast
-/// clone is entered only when no call survived in its emitted blocks, and
-/// that scan, not the length hoist's walker, is its proof: the clone is not
-/// asked (#14537) and keeps its inline range store with the side exit. The
-/// slow clone is an ordinary loop: without the facts' word on its sites the
-/// hoist is refused and its condition reads `values.length` at every step.
-fn assert_facts_less_packed_loop_keeps_the_fast_clone(ir: &str) {
-    assert!(
-        ir.contains("call i32 @js_typed_feedback_packed_f64_array_loop_guard"),
-        "the packed-f64 loop guard does not hang on the quiet-site facts:\n{ir}"
-    );
-    let body = ir
-        .find("\nfor.packed_f64_fast.body.")
-        .map(|at| &ir[at + 1..])
-        .map(|rest| &rest[..rest.find("\n\n").unwrap_or(rest.len())])
-        .unwrap_or_else(|| panic!("expected the packed-f64 fast body:\n{ir}"));
-    assert!(
-        body.contains("label %packed_f64_range_store.fast.")
-            && body.contains("label %packed_f64_range_store.side_exit."),
-        "the fast clone stores through the inline range store with its side exit:\n{body}\n\n{ir}"
-    );
-    let slow_cond = ir
-        .find("\nfor.packed_f64_slow.cond.")
-        .map(|at| &ir[at + 1..])
-        .map(|rest| &rest[..rest.find("\n\n").unwrap_or(rest.len())])
-        .unwrap_or_else(|| panic!("expected the packed-f64 slow condition:\n{ir}"));
-    assert!(
-        slow_cond.contains("label %plen."),
-        "without the facts the slow clone reads its length at every step:\n{slow_cond}\n\n{ir}"
-    );
-}
-
-#[test]
-fn packed_f64_loop_store_update_without_quiet_facts_keeps_the_fast_clone() {
-    let ir =
-        compile_ir_for_module_with_opts(packed_f64_store_update_module(), empty_opts()).unwrap();
-    assert_facts_less_packed_loop_keeps_the_fast_clone(&ir);
-}
-
-#[test]
-fn packed_f64_loop_unary_math_store_without_quiet_facts_keeps_the_fast_clone() {
-    let ir = compile_ir_for_module_with_opts(packed_f64_unary_math_store_module(), empty_opts())
-        .unwrap();
-    assert_facts_less_packed_loop_keeps_the_fast_clone(&ir);
-}
+#[path = "native_proof_regressions/packed_f64.rs"]
+mod packed_f64;

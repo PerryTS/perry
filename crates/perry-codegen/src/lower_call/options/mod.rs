@@ -110,23 +110,20 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
                 })
                 .collect(),
         ),
-        Expr::Array(elems, layout) => Expr::Array(
-            elems
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let at = Expr::IndexGet {
-                        object: Box::new(at.clone()),
-                        index: Box::new(Expr::Integer(i as i64)),
-                        byte_offset: 0,
-                        byte_end: 0,
-                        element_offset: 0,
-                    };
-                    option_value_at(ctx, v, at)
-                })
-                .collect(),
-            layout.clone(),
-        ),
+        Expr::Array(elems, layout) => {
+            let mut out = Vec::with_capacity(elems.len());
+            perry_hir::walker::walk_expr_children(value, &mut |child| {
+                let read = Expr::IndexGet {
+                    object: Box::new(at.clone()),
+                    index: Box::new(Expr::Integer(out.len() as i64)),
+                    byte_offset: 0,
+                    byte_end: 0,
+                    element_offset: 0,
+                };
+                out.push(option_value_at(ctx, child, read));
+            });
+            Expr::Array(out, layout.clone())
+        }
         Expr::New {
             class_name, args, ..
         } if class_name.starts_with("__AnonShape_") => {

@@ -523,10 +523,12 @@ impl Value for *mut crate::ArrayHeader {
             if i != 0 {
                 out.push(',');
             }
-            if crate::value::is_heap_string_bits(value) {
-                let ptr = (value & 0x0000_ffff_ffff_ffff) as *mut crate::StringHeader;
-                out.push_str(&ptr.input_value());
-            } else {
+            if crate::string::with_string_bytes(f64::from_bits(value), |bytes| {
+                out.push_str("string:");
+                out.push_str(&hex(bytes));
+            })
+            .is_none()
+            {
                 let _ = write!(out, "bits:{value:016x}");
             }
         }

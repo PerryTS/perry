@@ -30,16 +30,11 @@ dirs.workspace = true
 gstreamer = "0.25"
 # CameraView: appsink frame pull for the v4l2 preview pipeline.
 gstreamer-app = "0.25"
-# perry/media: MPRIS over D-Bus (Linux-only; gated by cfg(target_os = "linux") in source).
-# No tokio: without mpris-server's `tokio` feature, zbus runs on async-io with its own thread.
-mpris-server = "0.10"
-# System tray via StatusNotifierItem over D-Bus, the Linux tray protocol (pure Rust).
-# ksni uses `async-io`: its `tokio` mode is mutually exclusive (`compile_error!`), and
-# async-io mode runs its own executor thread, so no ambient runtime is needed.
-ksni = { version = "0.3", default-features = false, features = ["async-io"] }
-# smol-family replacements for what tokio provided, already in the graph via ksni/zbus:
-# async-executor (tray refresh thread), futures-lite (`block_on`) and async-channel
-# (main thread -> MPRIS server pushes).
+# RUSTSEC-2026-0724. The owner-approved one-time soak exception covers
+# zbus 6.9.0, ksni 0.4 and their required transitive dependencies.
+# zbus defaults enable tracing, which pulls Tokio into Cargo.lock.
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "service", "proxy"] }
+ksni = { version = "0.4", default-features = false, features = ["zruntime"] }
 async-executor = "1"
 futures-lite = "2"
 async-channel = "2.5"

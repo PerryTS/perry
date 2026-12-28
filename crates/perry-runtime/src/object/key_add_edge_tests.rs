@@ -391,7 +391,7 @@ fn an_edge_to_a_layout_that_does_not_fit_is_declined() {
             None,
         ));
         let r = ShapeSlab::agent_record_for_word_present(from).unwrap();
-        let mut follow = |target: LayoutWord| {
+        let follow = |target: LayoutWord| {
             (*r).key_add_edges_mut().insert(
                 (*r).layout_word.0,
                 Edge {
