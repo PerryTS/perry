@@ -411,21 +411,29 @@ fn native_memory_fill_writes_the_whole_view_after_a_collection() {
     // the view and the value in roots, as compiled code does.
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
-    let value = value_with_value_of(&scope);
     // 16 bytes in the cell, and 8192 bytes outside it.
     for len in [4, 2048] {
+        // A value born for this length: the page heap ages a cell in place, so
+        // it is new until a collection reaches it.
+        let value = value_with_value_of(&scope);
         let view = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(
             crate::typedarray::KIND_UINT32,
             len,
         ));
-        let before = value.get_nanbox_f64().to_bits();
+        let generation = || {
+            let value = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
+            crate::pheap::cell_of(value).map(|cell| cell.generation)
+        };
+        assert_eq!(generation(), Some(crate::pheap::Gen::New));
         COLLECT.with(|collect| collect.set(true));
         view.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|view| {
             crate::typedarray::js_native_memory_fill_u32(view as u64, value.get_nanbox_f64())
         });
-        assert_ne!(
-            value.get_nanbox_f64().to_bits(),
-            before,
+        assert!(
+            matches!(
+                generation(),
+                Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+            ),
             "the conversion must collect"
         );
         view.with_const_ptr::<crate::typedarray::TypedArrayHeader, _>(|view| {
