@@ -188,6 +188,7 @@ fn https_server_call_dispatches_the_receiver_without_aliasing() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let receiver = scope.root_nanbox_f64(super::super::js_object_coerce(undefined));
+    install_native_http_construct();
     let prev =
         crate::value::JS_NATIVE_HTTP_DISPATCH.swap(http_dispatch as *mut (), Ordering::SeqCst);
     HTTP_ARMED.with(|a| a.set(true));

@@ -331,7 +331,7 @@ pub(crate) extern "C" fn array_from_async_thunk(
     map_fn: f64,
     this_arg: f64,
 ) -> f64 {
-    crate::promise::async_step::array_from_async_full(this.as_f64(), input, map_fn, this_arg)
+    crate::promise::api_hooks::array_from_async()(this.as_f64(), input, map_fn, this_arg)
 }
 
 pub(crate) extern "C" fn number_is_nan_thunk(
@@ -1111,6 +1111,15 @@ pub(crate) fn promise_static_function_info(
         "try" => (fn_info!(#[realm(Promise.try)] export crate::object::global_this::bigint_promise::promise_try_static, 2; with_rest(1)), 1),
         _ => return None,
     })
+}
+
+/// Whether `Promise.<name>` is one of the eight statics. Names no thunk, so
+/// that a property read does not link them.
+pub(crate) fn is_promise_static_function(name: &str) -> bool {
+    matches!(
+        name,
+        "resolve" | "reject" | "all" | "race" | "allSettled" | "any" | "withResolvers" | "try"
+    )
 }
 
 pub(crate) fn promise_static_function_spec(name: &str) -> Option<(*const u8, u32, u32, bool)> {

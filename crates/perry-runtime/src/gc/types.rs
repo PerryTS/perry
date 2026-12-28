@@ -2015,7 +2015,7 @@ mod buffer_family_type_tests;
 mod header_admission_tests {
     // Only the independent descriptor witness selects this test fault. Do
     // not query the environment in each runtime lookup during GC sweeping.
-    std::thread_local! {
+    thread_local! {
         pub(super) static DENSE_DESCRIPTOR_FAULT: std::cell::Cell<bool> = const {
             std::cell::Cell::new(false)
         };

@@ -618,6 +618,14 @@ static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
 static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
 static TYPED_ARRAY_PROTO_FILL: Hook<fn(crate::object::layout_desc::DeclFill) -> f64> =
     Hook::empty();
+/// The base64/hex methods of `Uint8Array.prototype`. The realm holds their
+/// functions in every program, and both byte installs fill the slot, so a
+/// receiver that passed their brand check finds it filled.
+static UINT8_CODEC: Hook<Uint8Codec> = Hook::empty();
+type Uint8Codec = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>, bool) -> Option<f64>;
+pub(crate) fn uint8_codec() -> Uint8Codec {
+    UINT8_CODEC.installed()
+}
 type Uint8Dispatch = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>) -> Option<f64>;
 pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
     BUFFER_DISPATCH.installed()
@@ -653,6 +661,7 @@ pub(crate) fn typed_array_proto_fill(fill: crate::object::layout_desc::DeclFill)
 pub(crate) fn install_byte_dispatch() {
     crate::perry_install_once!({
         BUFFER_DISPATCH.set(crate::object::dispatch_installed_buffer_method);
+        UINT8_CODEC.set(crate::object::buffer_dispatch::dispatch_builtin_buffer_body);
         UINT8_DISPATCH
             .set(crate::object::typed_array_proto_thunks::dispatch_installed_uint8_method);
         TYPED_ARRAY_PROTO
@@ -663,6 +672,8 @@ pub(crate) fn install_byte_dispatch() {
 }
 pub(crate) fn install() {
     crate::perry_install_once!({
+        crate::object::global_this::member_slots::install_bytes();
+        UINT8_CODEC.set(crate::object::buffer_dispatch::dispatch_builtin_buffer_body);
         BUFFER_WRITTEN_MEMBER.set(crate::object::buffer_written_member_lookup);
         BUFFER_PROTOTYPE_METHOD_VALUE
             .set(crate::object::native_module::callable_exports::buffer_prototype_method_value);

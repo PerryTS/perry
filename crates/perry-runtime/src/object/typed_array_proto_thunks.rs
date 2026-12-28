@@ -1631,7 +1631,7 @@ unsafe fn uint8_codec_body(
     scope.root_nanbox_f64(f64::from_bits(this.bits()));
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
-    super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+    crate::typedarray_hook_slots::uint8_codec()(addr, method, args, false)
         .unwrap_or_else(|| super::buffer_dispatch::throw_missing(method))
 }
 

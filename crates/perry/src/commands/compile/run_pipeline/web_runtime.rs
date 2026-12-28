@@ -1,5 +1,5 @@
 //! Package an ordinary Preview 1 executable, not the legacy web backend's ABI.
-use super::explicit_target::WEB_PAGE_TARGET;
+use super::explicit_target::{WEB_PAGE_TARGET, WebHost};
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
@@ -22,6 +22,9 @@ const HOST: &str = concat!(
     include_str!("page-host.js"),
     include_str!("page-audio.js")
 );
+
+/// Runs the module of `tiny_program`, whose one import is `fd_write`.
+const TINY_HOST: &str = include_str!("tiny-host.js");
 
 fn with_dom(host: &str) -> String {
     let mut page = host.to_owned();
@@ -532,17 +535,20 @@ pub(super) fn compile(
         .and_then(|s| s.to_str())
         .context("--target web requires a UTF-8 input filename")?;
     let wasm = format!("{stem}.wasm");
-    let host = HOST.replacen("__PERRY_WASM_FILE__", &serde_json::to_string(&wasm)?, 1);
+    let name = serde_json::to_string(&wasm)?;
+    let host = HOST.replacen("__PERRY_WASM_FILE__", &name, 1);
+    let tiny_host = TINY_HOST.replacen("__PERRY_WASM_FILE__", &name, 1);
     fs::create_dir_all(&dir)
         .with_context(|| format!("creating web output directory {}", dir.display()))?;
     let dom_host = std::cell::LazyCell::new(|| with_dom(&host));
     let initial = check_destination(&dir, &wasm, &host)
+        .or_else(|_| check_destination(&dir, &wasm, &tiny_host))
         .or_else(|_| check_destination(&dir, &wasm, &dom_host))?;
 
     // A P1 cache hit alone cannot prove that the two companion files still exist.
     let stage = tempfile::tempdir_in(&dir)?;
     args.output = Some(stage.path().join(&wasm));
-    let mut ui = false;
+    let mut needed = WebHost::Plain;
     let mut result = super::compile_target(
         args,
         parse_cache,
@@ -550,13 +556,17 @@ pub(super) fn compile(
         OutputFormat::Json,
         use_color,
         verbose,
-        Some(&mut ui),
+        Some(&mut needed),
     )?;
     if result.target == "module-graph" {
         return Ok(result);
     }
 
-    let selected = if ui { &*dom_host } else { &host };
+    let selected = match needed {
+        WebHost::Plain => &host,
+        WebHost::Dom => &*dom_host,
+        WebHost::Tiny => &tiny_host,
+    };
     publish(&dir, stage.path(), &wasm, selected, initial, brotli)?;
     result.target = WEB_PAGE_TARGET.into();
     result.output_path = dir.join("index.html");
@@ -966,7 +976,7 @@ mod tests {
 
     #[test]
     fn edits_during_compilation_survive_publication() {
-        for selected in [HOST, &with_dom(HOST)] {
+        for selected in [HOST, &with_dom(HOST), TINY_HOST] {
             for name in ["index.html", "perry-host.js", "app.wasm"] {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path();

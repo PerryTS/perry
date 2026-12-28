@@ -23,6 +23,8 @@ perry app.ts -o app.wasm --target web-legacy
 
 `-o app.html` and `-o app.wasm` with `--target web` are refused before anything is compiled, and so is an existing file at the `-o` path. Serve the directory over HTTP or run `perry run web app.ts`.
 
+A program that only prints constant strings links no runtime with `--target web` or `--target wasi --wasi-preview 1`: its module is a few hundred bytes. See [Automatic tiny programs](../runtime/tiny-programs.md#webassembly) for what qualifies. Every other program carries the runtime parts it reaches.
+
 `--target web-legacy` writes a single `.html` file containing a base64-embedded WASM binary, the `wasm_runtime.js` bridge, and a `bootPerryWasm()` call that instantiates the module.
 
 > **Note**: Apps that use `fetch()` or other web platform APIs that depend on a real origin must be served over HTTP (file:// URLs run into CORS / "Failed to fetch" errors). Any local static server works:

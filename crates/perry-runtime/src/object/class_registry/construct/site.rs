@@ -297,7 +297,7 @@ fn link_native_super_object(parent: f64, result: f64, receiver: f64) {
         && target.to_bits() != parent_proto.get_nanbox_u64()
     {
         crate::object::js_object_set_prototype_of(result.get_nanbox_f64(), target);
-        crate::node_stream::adopt_file_stream_overrides(result.get_nanbox_f64());
+        crate::stream_hooks::adopt_file_stream_overrides(result.get_nanbox_f64());
     }
 }
 

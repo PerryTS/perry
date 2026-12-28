@@ -319,7 +319,7 @@ pub(crate) unsafe fn try_namespace_member_call(
     if (*obj).class_id != NATIVE_MODULE_CLASS_ID {
         return None;
     }
-    namespace_member_call(object, name, args_ptr, args_len)
+    (native_module_vtable()?.member_call)(object, name, args_ptr, args_len)
 }
 
 #[inline(never)]
@@ -421,7 +421,7 @@ pub(crate) unsafe fn native_namespace_own_enumerable(
     module: &str,
     prop: &str,
 ) -> bool {
-    native_module_has_enumerable_key(module, prop)
+    native_module_vtable().is_some_and(|vt| (vt.has_enumerable_key)(module, prop))
         || native_namespace_prop_stored(module, prop)
             && super::get_property_attrs(obj as usize, prop).is_none_or(|a| a.enumerable())
 }
@@ -947,18 +947,28 @@ pub(crate) struct NativeModuleVtable {
     pub get_own_field:
         unsafe fn(*const ObjectHeader, *const crate::StringHeader) -> Option<JSValue>,
     pub own_keys_array: unsafe fn(*const ObjectHeader) -> Option<*mut crate::array::ArrayHeader>,
+    pub all_own_keys: unsafe fn(*const ObjectHeader) -> Option<*mut crate::array::ArrayHeader>,
     pub has_enumerable_key: fn(&str, &str) -> bool,
+    pub member_call: unsafe fn(f64, &str, *const f64, usize) -> Option<f64>,
 }
 
 static NATIVE_MODULE_VTABLE_IMPL: NativeModuleVtable = NativeModuleVtable {
     dispatch: dispatch_native_module_method,
     get_own_field: vt_get_own_field,
     own_keys_array: vt_own_keys_array,
+    all_own_keys: vt_all_own_keys,
     has_enumerable_key: native_module_has_enumerable_key,
+    member_call: namespace_member_call,
 };
 
-static NATIVE_MODULE_VTABLE_PTR: AtomicPtr<NativeModuleVtable> =
-    AtomicPtr::new(std::ptr::null_mut());
+unsafe fn vt_all_own_keys(obj: *const ObjectHeader) -> Option<*mut crate::array::ArrayHeader> {
+    vtable_impls::own_keys_array(obj, false)
+}
+
+/// A [`crate::feature_hooks::Hook`]: LLVM turns a load of an `AtomicPtr` with
+/// one stored value into direct calls, which links the tables everywhere.
+static NATIVE_MODULE_VTABLE: crate::feature_hooks::Hook<&'static NativeModuleVtable> =
+    crate::feature_hooks::Hook::empty();
 
 /// Generic-object-path behaviors for namespace objects, referenced ONLY from
 /// here (see `nm_namespace_hooks`): descriptors / dynamic stores / reflect
@@ -1046,10 +1056,7 @@ unsafe fn nm_own_keys_array_opt(
 /// static reference to the dispatch/table machinery in the crate.
 pub(crate) fn install_native_module_vtable() {
     super::arm_nm_namespace_ops(&NM_NAMESPACE_OPS_IMPL);
-    NATIVE_MODULE_VTABLE_PTR.store(
-        &NATIVE_MODULE_VTABLE_IMPL as *const NativeModuleVtable as *mut NativeModuleVtable,
-        Ordering::Relaxed,
-    );
+    NATIVE_MODULE_VTABLE.set(&NATIVE_MODULE_VTABLE_IMPL);
 }
 
 /// `None` until the first namespace object exists; generic paths treat
@@ -1057,12 +1064,7 @@ pub(crate) fn install_native_module_vtable() {
 /// default behavior.
 #[inline]
 pub(crate) fn native_module_vtable() -> Option<&'static NativeModuleVtable> {
-    let p = NATIVE_MODULE_VTABLE_PTR.load(Ordering::Relaxed);
-    if p.is_null() {
-        None
-    } else {
-        Some(unsafe { &*(p as *const NativeModuleVtable) })
-    }
+    NATIVE_MODULE_VTABLE.peek()
 }
 
 /// Route a NATIVE_MODULE_CLASS_ID method call through the vtable. A null
@@ -2022,7 +2024,7 @@ pub(crate) unsafe fn copy_native_module_exports(
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let src_h = scope.root_raw_const_ptr(src);
-    let Some(keys) = vtable_impls::own_keys_array(src, false) else {
+    let Some(keys) = native_module_vtable().and_then(|vt| (vt.all_own_keys)(src)) else {
         return false;
     };
     let keys_h = scope.root_raw_const_ptr(keys);

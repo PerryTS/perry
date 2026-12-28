@@ -3758,6 +3758,7 @@ js_runtime_install_mod_node_test	void
 js_runtime_install_native_globals	void	
 js_runtime_install_navigator	void	
 js_runtime_install_node_api_host	void	
+js_runtime_install_object_statics	void	
 js_runtime_install_os	void	
 js_runtime_install_perf_hooks	void	
 js_runtime_install_proc_ipc	void	

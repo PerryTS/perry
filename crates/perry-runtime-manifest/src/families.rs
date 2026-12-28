@@ -533,6 +533,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "object_statics",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "native_globals",
         requires: &[],
         holders: &[],

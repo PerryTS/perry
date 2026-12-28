@@ -98,6 +98,7 @@ pub(crate) const fn snap_native_index_range() -> (usize, usize) {
 /// anything unrooted is live; a growing caller keeps its receiver and values in
 /// roots and holds a no-move scope until the new store is linked.
 pub(super) unsafe fn alloc_store(capacity: usize) -> *mut MapStore {
+    crate::collection_hook_slots::map_is_born();
     alloc_store_in::<false>(capacity)
 }
 

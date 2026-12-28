@@ -486,6 +486,7 @@ fn a_prebuilt_link_keeps_the_value_groups() {
         "iterator-helpers",
         "string-dispatch",
         "collection-dispatch",
+        "object-statics",
         "native-globals",
     ] {
         assert!(installs.contains(group), "{group}: {installs:?}");
@@ -1681,6 +1682,7 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
         "perry-runtime/iterator-helpers",
         "perry-runtime/string-dispatch",
         "perry-runtime/collection-dispatch",
+        "perry-runtime/object-statics",
     ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
@@ -1723,6 +1725,13 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     // `globalThis[k]` can name `Map`.
     assert!(selects("perry-runtime/collection-dispatch", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/object-statics", |ctx| {
+        ctx.uses_object_statics = true
+    }));
+    // `x[k]` can name `constructor`.
+    assert!(selects("perry-runtime/object-statics", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
 }
