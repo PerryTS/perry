@@ -428,6 +428,7 @@ fn dispatch_tower_module() -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -898,6 +899,7 @@ fn header_mode_replaces_bodies_with_a_di_header() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         },
         Param {
@@ -908,6 +910,7 @@ fn header_mode_replaces_bodies_with_a_di_header() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         },
     ];

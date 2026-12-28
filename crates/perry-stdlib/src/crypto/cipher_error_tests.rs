@@ -38,6 +38,31 @@ fn feed(alg: &str, key: &[u8], iv: &[u8], input: &[u8], auto_padding: bool) -> f
 }
 
 #[test]
+fn an_aead_decipher_returns_the_bytes_of_every_update() {
+    for (alg, key) in [
+        ("aes-128-gcm", &[1u8; 16][..]),
+        ("chacha20-poly1305", &[1u8; 32][..]),
+    ] {
+        let handle = feed(alg, key, &[2; 12], &[3; 5], true);
+        for length in [1usize, 16, 23] {
+            let data = perry_runtime::value::js_nanbox_pointer(buffer(&vec![3; length]));
+            let piece = step(handle, "update", &[data]).unwrap();
+            let piece = JSValue::from_bits(piece.to_bits())
+                .as_pointer::<perry_runtime::buffer::BufferHeader>();
+            assert_eq!(
+                perry_runtime::buffer::js_buffer_length(piece) as usize,
+                length,
+                "{alg}"
+            );
+        }
+        // Without a tag the text is not authentic. Like Node, chacha20-poly1305
+        // checks one only when `authTagLength` was given.
+        let end = step(handle, "final", &[]);
+        assert_eq!(end.is_err(), alg == "aes-128-gcm", "{alg}");
+    }
+}
+
+#[test]
 fn final_rejects_bad_padding_as_openssl_bad_decrypt() {
     for (alg, key, iv) in [
         ("aes-128-cbc", &[1u8; 16][..], &[2u8; 16][..]),

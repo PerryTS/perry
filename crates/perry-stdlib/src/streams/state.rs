@@ -449,8 +449,12 @@ impl ReadableStreamData {
         self.close_requested = !self.chunks_empty();
     }
 
+    /// The `k`th queued chunk.
+    pub(super) fn chunk_at(&self, k: usize) -> f64 {
+        objects::queue_get(self.obj(), rs_slot::QUEUE, k as u32)
+    }
+
     /// Number of queued chunks.
-    #[cfg(test)]
     #[inline]
     pub(super) fn chunk_count(&self) -> usize {
         self.chunk_sizes.len()

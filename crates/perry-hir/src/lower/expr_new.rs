@@ -980,7 +980,15 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     if let Some(expr) =
                         lower_url_encoding_constructor(ctx, &resolved, new_expr.args.as_deref())?
                     {
-                        return Ok(expr);
+                        return Ok(match callee_local_at_entry {
+                            Some(id) => ctx.guard_builtin_alias(
+                                id,
+                                source_class_name,
+                                expr,
+                                new_byte_offset,
+                            ),
+                            None => expr,
+                        });
                     }
                 }
             }
@@ -1846,13 +1854,22 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                 new_byte_offset,
                             ));
                         }
-                        return Ok(Expr::New {
+                        let construct = Expr::New {
                             byte_end: 0,
                             class_name: resolved,
                             args,
                             type_args,
                             byte_offset: new_byte_offset,
                             cap_args_appended: 0,
+                        };
+                        return Ok(match callee_local_at_entry {
+                            Some(id) => ctx.guard_builtin_alias(
+                                id,
+                                source_class_name,
+                                construct,
+                                new_byte_offset,
+                            ),
+                            None => construct,
                         });
                     }
                 }

@@ -22,6 +22,7 @@ fn probe(params: Vec<Type>, result: Expr) -> Function {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect(),

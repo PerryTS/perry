@@ -402,6 +402,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -3709,6 +3710,7 @@ fn masked_window_dense_store_rejects_unproven_rhs() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         Type::Number,
@@ -7952,6 +7954,7 @@ fn boxed_param_capture_module(name: &str) -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,
@@ -8705,12 +8708,9 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     )
     .unwrap();
 
-    // The subject is the word "unguarded". An annotation is still not a proof:
-    // the body reached by an unvalidated caller must keep the live JSValue.
-    // (#8094) A guarded clone may hold a raw slot, but only behind the entry
-    // guard that established it, so the negative moves from "nowhere in the
-    // module" to "nowhere on the unguarded path" — and gains a positive that
-    // pins where the raw slot IS allowed to appear.
+    // An annotation is no proof: the slot takes the live JSValue in the body
+    // that an unvalidated caller reaches, and in the guarded clone too, whose
+    // parameter is no canonical double by construction.
     let symbol = "perry_fn_compiler_private_async_iter_result_annotated_numeric_param_ts__probe";
     let body = body_ir_section(&ir, symbol);
     assert!(
@@ -8723,20 +8723,20 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     );
     let clone = spec_clone_ir_section(&ir, symbol).expect("guarded clone");
     assert!(
-        clone.contains("call double @js_iter_result_set_f64")
-            && !clone.contains("call double @js_iter_result_set("),
-        "the guarded clone should consume its descriptor proof:\n{clone}"
+        clone.contains("call double @js_iter_result_set(")
+            && !clone.contains("call double @js_iter_result_set_f64"),
+        "the guarded clone stores the parameter as its JSValue:\n{clone}"
     );
     let entry = function_ir_section(&ir, symbol);
     // (#8079) A scalar (Number) descriptor is decided by the typed-abi leaf
     // guard — same predicate as the validator's OP_NUMBER, no interpretive
-    // per-call cost. The invariant is unchanged: the raw-f64 clone is only
-    // reachable through the entry guard, with the generic body as fallback.
+    // per-call cost. The clone is only reachable through the entry guard, with
+    // the generic body as fallback.
     assert!(
         guards_number_arg(&entry)
             && !entry.contains("call i32 @js_param_type_guard(")
             && entry.contains(&format!("@{symbol}$generic(")),
-        "the raw-f64 clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
+        "the clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
     );
 }
 
@@ -17156,9 +17156,17 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
     // `is_valid_obj_ptr`'s upper bound, which `gc_header_for_user_addr` applies
     // before the out-of-line guard dereferences anything.
     // The band test measures from the 2 MiB handle band, so the ceiling reads
-    // 2^47 - 2 MiB.
+    // the host target's bound (2^47; 2^48 on Linux-family AArch64) - 2 MiB.
+    let ceiling: u64 = if cfg!(all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "android")
+    )) {
+        1 << 48
+    } else {
+        1 << 47
+    };
     assert!(
-        ir.contains("140737486258176"),
+        ir.contains(&format!(", {}", ceiling - (2 << 20))),
         "the inline tier must bound the receiver address from ABOVE before \
          dereferencing it for a store (#7396):\n{ir}"
     );
@@ -17180,6 +17188,75 @@ fn element_to_element_numeric_store_takes_the_inline_guard_tier() {
         "the guard call must sit INSIDE the cold arm, not ahead of the inline \
          tier — otherwise the call is still paid per element (#7396):\n{ir}"
     );
+}
+
+/// The inline store's address ceiling is the TARGET's `is_valid_obj_ptr` bound,
+/// not a fixed 2^47. Linux-family AArch64 maps user memory in the whole low
+/// 48-bit range: with a 2^47 ceiling every array there failed the guard and
+/// every indexed store took the runtime call.
+#[test]
+fn inline_store_guard_ceiling_is_the_target_heap_bound() {
+    const LOW_47: u64 = 1 << 47;
+    const LOW_48: u64 = 1 << 48;
+    let arr = 1u32;
+    for (triple, bound) in [
+        ("x86_64-unknown-linux-gnu", LOW_47),
+        ("x86_64-unknown-linux-musl", LOW_47),
+        ("x86_64-linux-android", LOW_47),
+        ("x86_64-pc-windows-msvc", LOW_47),
+        ("x86_64-apple-darwin", LOW_47),
+        ("aarch64-apple-darwin", LOW_47),
+        ("aarch64-apple-ios", LOW_47),
+        ("aarch64-unknown-linux-ohos", LOW_47),
+        ("aarch64-unknown-linux-gnu", LOW_48),
+        ("aarch64-unknown-linux-musl", LOW_48),
+        ("aarch64-linux-android", LOW_48),
+    ] {
+        let body = vec![
+            Stmt::Let {
+                lexical: false,
+                byte_offset: 0,
+                id: arr,
+                name: "arr".to_string(),
+                ty: Type::Array(Box::new(Type::Number)),
+                mutable: false,
+                init: Some(Expr::Array(vec![int(1), int(2), int(3)], None)),
+            },
+            array_set(arr, int(0), index_get(arr, int(2))),
+        ];
+        let mut opts = empty_opts();
+        opts.target = Some(triple.to_string());
+        let ir = compile_ir_with_opts("store_guard_ceiling", body, opts);
+        // The guard's branch: `br i1 %ok, label %idxset.guard.deref…`; `%ok`
+        // is the band compare whose right operand is the ceiling less the
+        // 2 MiB handle band.
+        let branch = ir
+            .lines()
+            .find(|line| {
+                line.trim_start().starts_with("br i1 ")
+                    && line
+                        .split("label %")
+                        .nth(1)
+                        .is_some_and(|l| l.starts_with("idxset.guard.deref"))
+            })
+            .unwrap_or_else(|| panic!("{triple}: no inline store guard branch:\n{ir}"));
+        let ok = branch
+            .trim_start()
+            .trim_start_matches("br i1 ")
+            .split(',')
+            .next()
+            .unwrap();
+        let compare = ir
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{ok} = ")))
+            .unwrap_or_else(|| panic!("{triple}: `{ok}` is not defined:\n{ir}"));
+        assert!(
+            compare.contains("icmp ult i64 ")
+                && compare.ends_with(&format!(", {}", bound - (2 << 20))),
+            "{triple}: the inline store must bound the receiver address by the \
+             target's heap ceiling {bound:#x} less the handle band, got `{compare}`"
+        );
+    }
 }
 
 /// #7288: a SLOPPY-mode `obj.f = <number>` on a declared `number` field of a

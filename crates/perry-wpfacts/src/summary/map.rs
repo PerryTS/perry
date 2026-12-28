@@ -310,7 +310,17 @@ pub fn map_cons(
         Miss { key } => Miss { key },
         DeleteKey { key, reason } => DeleteKey { key, reason },
         AddsKeys => AddsKeys,
-        DefineKey { key, data, reason } => DefineKey { key, data, reason },
+        DefineKey {
+            key,
+            data,
+            reason,
+            en,
+        } => DefineKey {
+            key,
+            data,
+            reason,
+            en: if en == NO_NODE { NO_NODE } else { n(en) },
+        },
         DefineAll {
             o,
             descs,
@@ -639,10 +649,12 @@ pub fn map_cons(
             o,
             reason,
             accessor,
+            en,
         } => DefineKeyed {
             o: n(o),
             reason,
             accessor,
+            en: if en == NO_NODE { NO_NODE } else { n(en) },
         },
         DeleteKeyed {
             o,
@@ -733,6 +745,7 @@ pub fn map_cons(
             at,
             accessor,
             annexb,
+            by_value,
             desc,
         } => DefineAnyKey {
             o: n(o),
@@ -743,6 +756,7 @@ pub fn map_cons(
             at,
             accessor,
             annexb,
+            by_value,
             desc: if desc == NO_NODE { NO_NODE } else { n(desc) },
         },
         Arith { dst, other } => Arith {

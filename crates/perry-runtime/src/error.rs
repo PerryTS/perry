@@ -55,9 +55,8 @@ pub(crate) unsafe fn mark_dom_exception(error: *mut ErrorHeader) {
 pub(crate) const ERROR_FLAG_HAS_MESSAGE: u32 = 1 << 0;
 pub(crate) const ERROR_FLAG_HAS_CAUSE: u32 = 1 << 1;
 const ERROR_FLAG_HAS_ERRORS: u32 = 1 << 2;
-// A native host deletes the lazy `stack` own property by this flag: no
-// tombstone map. Only the host branch of the delete hook sets it.
-const ERROR_FLAG_STACK_DELETED: u32 = 1 << 3;
+// The lazy `stack` own property was deleted.
+const ERROR_FLAG_STACK_DELETED: u32 = 1 << 4;
 /// One of Node's internal (`ERR_*`) errors, whose stack, `toString` and
 /// inspect headline name the code: `TypeError [ERR_X]: message`.
 const ERROR_FLAG_NODE_INTERNAL: u32 = 1 << 3;
@@ -989,12 +988,6 @@ pub extern "C" fn js_error_new_kind_with_options(
     }
 }
 
-fn throw_not_iterable_type_error() -> ! {
-    let message = b"is not iterable";
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
-}
-
 fn error_kind_name(kind: u32) -> (&'static [u8], u32) {
     match kind {
         ERROR_KIND_TYPE_ERROR => (b"TypeError", ERROR_KIND_TYPE_ERROR),
@@ -1103,7 +1096,7 @@ pub extern "C" fn js_aggregateerror_new_full(
     let errors = errors_h.get_nanbox_f64();
     let arr = match crate::promise::combinators::combinator_iterable_to_array(errors) {
         Ok(arr) => arr,
-        Err(_) => throw_not_iterable_type_error(),
+        Err(reason) => crate::exception::throw_open(reason),
     };
     let arr_h = scope.root_raw_mut_ptr(arr);
     unsafe {
@@ -1198,7 +1191,7 @@ pub(crate) unsafe fn js_error_has_own_property(error: *mut ErrorHeader, key: &st
 }
 
 /// The Error cell's own builtin slots (`message`, `cause`, `errors`, `stack`).
-/// `stack` is own until a native host deletes it (no other path sets the flag).
+/// `stack` is own until a delete.
 pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, key: &str) -> bool {
     if error.is_null() {
         return false;
@@ -1210,6 +1203,20 @@ pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, 
         "stack" => ((*error).flags & ERROR_FLAG_STACK_DELETED) == 0,
         _ => false,
     }
+}
+
+/// The value of an Error cell's own builtin slot. `stack` can allocate.
+pub(crate) unsafe fn builtin_slot_value(error: *mut ErrorHeader, key: &str) -> Option<f64> {
+    if !js_error_has_builtin_own_property(error, key) {
+        return None;
+    }
+    Some(match key {
+        "message" => crate::value::js_nanbox_string(js_error_get_message(error) as i64),
+        "stack" => crate::value::js_nanbox_string(js_error_get_stack(error) as i64),
+        "cause" => (*error).cause,
+        "errors" => crate::value::js_nanbox_pointer((*error).errors as i64),
+        _ => return None,
+    })
 }
 
 /// A deleted builtin slot's payload is no longer a strong GC edge.
@@ -1240,7 +1247,7 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
 }
 
 /// Clear an Error instance's spec-visible own-slot presence after a
-/// successful configurable-property deletion.
+/// successful configurable-property deletion. It can collect.
 pub(crate) unsafe fn js_error_delete_builtin_own_property(error: *mut ErrorHeader, key: &str) {
     if error.is_null() {
         return;
@@ -1260,11 +1267,46 @@ pub(crate) unsafe fn js_error_delete_builtin_own_property(error: *mut ErrorHeade
         return;
     }
     match key {
-        "message" => (*error).flags &= !ERROR_FLAG_HAS_MESSAGE,
-        "cause" => (*error).flags &= !ERROR_FLAG_HAS_CAUSE,
-        "errors" => (*error).flags &= !ERROR_FLAG_HAS_ERRORS,
+        "message" if (*error).flags & ERROR_FLAG_HAS_MESSAGE != 0 => {
+            (*error).flags &= !ERROR_FLAG_HAS_MESSAGE;
+            // The slot's readers take a string: `Error.prototype.message`.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let error = scope.root_raw_mut_ptr(error);
+            let empty = js_string_from_bytes(b"".as_ptr(), 0);
+            error.with_mut_ptr::<ErrorHeader, _>(|error| {
+                crate::gc::runtime_store_gc_ptr_slot(
+                    error as usize,
+                    std::ptr::addr_of_mut!((*error).message) as usize,
+                    empty as usize,
+                );
+            });
+        }
+        "cause" => {
+            (*error).flags &= !ERROR_FLAG_HAS_CAUSE;
+            crate::gc::runtime_store_gc_jsvalue_slot(
+                error as usize,
+                std::ptr::addr_of_mut!((*error).cause) as usize,
+                crate::value::TAG_UNDEFINED,
+            );
+        }
+        "errors" => {
+            (*error).flags &= !ERROR_FLAG_HAS_ERRORS;
+            (*error).errors = std::ptr::null_mut();
+        }
+        "stack" => (*error).flags |= ERROR_FLAG_STACK_DELETED,
         _ => {}
     }
+}
+
+/// The attributes of an Error's own builtin slot that no store or definition
+/// has given any: `{writable, configurable}`, less what an integrity level took.
+pub(crate) unsafe fn builtin_slot_attrs(error: *const ErrorHeader) -> crate::object::PropertyAttrs {
+    let flags = (*crate::gc::header_from_trusted_user_ptr(error.cast()))._reserved;
+    crate::object::PropertyAttrs::new(
+        flags & crate::gc::OBJ_FLAG_FROZEN == 0,
+        false,
+        flags & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED) == 0,
+    )
 }
 
 /// Get the stack property of an Error.
@@ -1957,6 +1999,44 @@ pub extern "C" fn js_throw_type_error_immutable_write(
 /// `#[unsafe(no_mangle)]` because callers are runtime modules, not codegen.
 pub(crate) fn throw_immutable_write(kind: u32, key: &str) -> ! {
     js_throw_type_error_immutable_write(kind, key.as_ptr(), key.len())
+}
+
+/// The TypeError of a strict write that `receiver` refused: a key it does not
+/// have cannot be added to an object that is not extensible, any other key is
+/// read-only. `key` is a property key, a Symbol included.
+///
+/// A Proxy decides by its traps, which this must not run again: its write
+/// counts as read-only.
+#[cold]
+pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let key = scope.root_nanbox_f64(key);
+    let is_new = crate::proxy_hooks::proxy_is_proxy(receiver.get_nanbox_f64()) == 0
+        && crate::value::js_is_truthy(crate::object::js_object_is_extensible(
+            receiver.get_nanbox_f64(),
+        )) == 0
+        && crate::object::js_object_get_own_property_descriptor(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        )
+        .to_bits()
+            == crate::value::TAG_UNDEFINED;
+    let name =
+        unsafe { crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64()) };
+    if !is_new {
+        // Node names a class instance by its class: `#<Account>`.
+        if let Some(class_name) =
+            crate::object::property_ops::put_value::class_instance_display_name(
+                receiver.get_nanbox_f64(),
+            )
+        {
+            crate::collection_iter::throw_type_error(&format!(
+                "Cannot assign to read only property '{name}' of object '#<{class_name}>'"
+            ));
+        }
+    }
+    throw_immutable_write(u32::from(is_new), &name)
 }
 
 /// A strict write to read-only data property `key` of a frozen `obj`. Node

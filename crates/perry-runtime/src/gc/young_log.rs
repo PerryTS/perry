@@ -70,7 +70,6 @@ use std::cell::RefCell;
 
 use super::GC_HEADER_SIZE;
 use crate::arena::HeapSpace;
-use crate::value::POINTER_MASK;
 
 /// Keys of side-table entries that may hold a pointer a minor can act on.
 pub(crate) struct YoungLog<K> {
@@ -243,7 +242,7 @@ pub(crate) fn addr_is_minor_collectible(addr: usize) -> bool {
 #[inline]
 pub(crate) fn bits_are_minor_collectible(bits: u64) -> bool {
     if crate::value::is_heap_ref_bits(bits) {
-        addr_is_minor_collectible((bits & POINTER_MASK) as usize)
+        addr_is_minor_collectible(crate::value::heap_ref_addr(bits))
     } else {
         false
     }

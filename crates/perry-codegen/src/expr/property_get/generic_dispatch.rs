@@ -774,7 +774,7 @@ pub(crate) fn lower_property_site_tail(
         let is_sso = ctx.block().icmp_eq(I64, &obj_tag, "32761"); // 0x7FF9
         ctx.block().cond_br(&is_sso, &sso_label, &nonptr_label);
         ctx.current_block = sso_idx;
-        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits);
+        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits, Some(&obj_box));
         let sso_end_label = ctx.block().label.clone();
         ctx.block().br(&merge_label);
         ctx.current_block = nonptr_idx;

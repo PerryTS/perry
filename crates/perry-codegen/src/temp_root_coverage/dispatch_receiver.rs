@@ -119,6 +119,7 @@ fn tagged_class_with_rest_method() -> perry_hir::Class {
         default: None,
         decorators: Vec::new(),
         is_rest: true,
+        optional: false,
         arguments_object: None,
     });
     class

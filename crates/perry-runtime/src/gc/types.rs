@@ -141,6 +141,9 @@ const _: () = assert!(GC_TYPE_RECORD_ARRAY == perry_abi::GC_TYPE_RECORD_ARRAY);
 /// all immediates (canonical doubles, undefined, null, booleans). A leaf.
 pub const GC_TYPE_RECORD_ELEMS: u8 = 43;
 const _: () = assert!(GC_TYPE_RECORD_ELEMS == perry_abi::GC_TYPE_RECORD_ELEMS);
+/// A growing string's cell (`string::growing::GrowingString`): lengths and one
+/// traced raw edge, its buffer.
+pub const GC_TYPE_GROWING_STRING: u8 = 44;
 
 // Buffer-family flavors (#10694). Every one of these is a `BufferHeader` cell
 // with exactly `GC_TYPE_BUFFER`'s layout, tracing, size and lifetime; the type
@@ -492,6 +495,9 @@ pub(crate) enum GcRewriteDescriptorKind {
     /// A value-record array head: its one traced edge is the raw pointer to
     /// its element buffer (`record_array::RecordArrayHeader::elems`).
     RecordArray,
+    /// A growing string's cell: its one traced edge is the raw pointer to its
+    /// buffer.
+    GrowingString,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1045,6 +1051,21 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
         GcExternalBytePolicy::InlinePayload,
         GcLargeObjectPolicy::ArenaWhenOverThreshold,
         true,
+        GcMoveHookKind::None,
+        GcRewriteHookKind::None,
+        GcFinalizeHookKind::None,
+    )),
+    Some(gc_type_info_entry(
+        GC_TYPE_GROWING_STRING,
+        "growing_string",
+        GcAllocationPolicy::Arena,
+        true,
+        GcRewriteDescriptorKind::GrowingString,
+        GcLayoutSlotKind::None,
+        true,
+        GcExternalBytePolicy::None,
+        GcLargeObjectPolicy::NotApplicable,
+        false,
         GcMoveHookKind::None,
         GcRewriteHookKind::None,
         GcFinalizeHookKind::None,

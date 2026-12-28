@@ -2022,6 +2022,12 @@ fn stream_listeners_array_for_event(
 }
 
 pub(super) fn call_listener_args(stream: f64, listener: f64, args: &[f64]) -> f64 {
+    // SAFETY: the caller's live arguments.
+    if let Some(result) = unsafe {
+        crate::closure::call_direct_body(listener, crate::closure::JsThis::from_f64(stream), args)
+    } {
+        return result;
+    }
     if !is_callable_value(listener) {
         return f64::from_bits(super::TAG_UNDEFINED);
     }
@@ -2263,11 +2269,17 @@ pub(super) fn emit_stream_event_from_array(
     } else {
         crate::array::js_array_length(args_arr)
     };
-    let mut args = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        args.push(crate::array::js_array_get_f64(args_arr, i));
+    let mut args = [undefined_value(); 4];
+    if len as usize > args.len() {
+        let args: Vec<f64> = (0..len)
+            .map(|i| crate::array::js_array_get_f64(args_arr, i))
+            .collect();
+        return emit_stream_event(stream, event, &args);
     }
-    emit_stream_event(stream, event, &args)
+    for i in 0..len {
+        args[i as usize] = crate::array::js_array_get_f64(args_arr, i);
+    }
+    emit_stream_event(stream, event, &args[..len as usize])
 }
 
 #[path = "node_stream_event_emitter/listener_array.rs"]

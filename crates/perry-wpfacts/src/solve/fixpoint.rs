@@ -284,6 +284,7 @@ impl Model {
                     && self.marker_links.is_empty()
                     && self.act.as_ref().is_none_or(|a| a.woken.is_empty())
                     && !self.settle_own_descs()
+                    && !self.settle_enum_defs()
                     && !self.settle_for_in()
                     && !self.settle_val_runs()
                     && !self.settle_define()

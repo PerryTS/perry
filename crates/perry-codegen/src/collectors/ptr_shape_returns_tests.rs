@@ -1265,6 +1265,7 @@ fn producer_with_params_still_gets_a_fact() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }];
     let (facts, _) = facts_for(vec![f]);
@@ -1664,6 +1665,7 @@ fn a_callee_id_that_is_also_a_parameter_is_not_resolved() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }];
     hir.functions.push(f);
@@ -1958,6 +1960,7 @@ fn named_accessor_locals_reuse_containment_and_vet_accessor_this_flow() {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     });
     let mut module = Module::new("accessors");

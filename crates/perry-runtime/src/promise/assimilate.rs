@@ -12,31 +12,37 @@ use super::combinators::{
     PROMISE_REJECT_FN_INFO, PROMISE_RESOLVE_FN_INFO, callable_closure_value, combinator_catch_js,
 };
 use super::*;
-use crate::object::field_get_set::runtime_read_site::{self, Answer, Key, object_receiver};
+use crate::object::field_get_set::runtime_read_site::object_receiver;
 
-/// `Get(resolution, "then")` (27.2.1.3.2 step 8) for an ordinary-object
-/// resolution `then_probe::definitely_no_then` could not prove, when its
-/// layouts answer it without running anything: no `setjmp`, no collection.
-/// `None` takes [`get_then_collecting`].
-#[inline]
-fn then_site_leaf(value: f64) -> Option<f64> {
-    let obj = object_receiver(value)?;
-    match unsafe { runtime_read_site::probe(obj, Key::Name(b"then")) }? {
-        Answer::Data(bits) => Some(f64::from_bits(bits)),
-        Answer::Getter(_) => None,
-    }
-}
-
-/// The collecting `Get(value, "then")`: the runtime read for an ordinary
+/// `Get(value, "then")` (27.2.1.3.2 step 8): the runtime read for an ordinary
 /// object, the generic dynamic getter for every other value. Can run a
 /// getter and throw; callers catch.
 fn get_then_collecting(value: f64) -> f64 {
     match object_receiver(value) {
-        Some(obj) => unsafe { runtime_read_site::get(obj, b"then") },
+        Some(obj) => unsafe { then_key().read_object(obj) },
         None => unsafe {
             crate::value::js_dynamic_object_get_property(value, b"then".as_ptr() as *const i8, 4)
         },
     }
+}
+
+/// [`get_then_collecting`] when the layouts answer it: no `setjmp`, nothing
+/// runs or collects.
+#[inline]
+fn then_site_leaf(value: f64) -> Option<f64> {
+    // SAFETY: `object_receiver` answers a live ordinary object.
+    object_receiver(value).and_then(|obj| unsafe { then_key().probe_object(obj) })
+}
+
+fn then_key() -> crate::runtime_state_key::NamedStateKey {
+    crate::runtime_state_key!(b"then")
+}
+
+/// `IsCallable(then)`: a function, or a Proxy around one.
+fn then_is_callable(then: f64) -> bool {
+    callable_closure_value(then).is_some()
+        || (crate::proxy_hooks::proxy_is_proxy(then) == 1
+            && crate::proxy_hooks::proxy_wraps_callable(then))
 }
 
 fn is_native_array_value(value: f64) -> bool {
@@ -78,7 +84,7 @@ pub(super) fn get_array_prototype_then_action() -> Result<Option<f64>, f64> {
     let then = combinator_catch_js(|| unsafe {
         crate::value::js_dynamic_object_get_property(array_proto, b"then".as_ptr() as *const i8, 4)
     })?;
-    Ok(callable_closure_value(then).map(|_| then))
+    Ok(then_is_callable(then).then_some(then))
 }
 
 /// #5590: classification of a native Promise resolution's *own* `then` property
@@ -123,7 +129,7 @@ fn promise_own_then(value: f64) -> OwnThen {
             Some(t) => OwnThen::Callable(t),
             None => OwnThen::None,
         },
-        Some(t) if callable_closure_value(t).is_some() => OwnThen::Callable(t),
+        Some(t) if then_is_callable(t) => OwnThen::Callable(t),
         Some(_) => OwnThen::NonCallable,
     }
 }
@@ -151,11 +157,14 @@ pub(super) fn get_then_action(value: f64) -> Result<Option<f64>, f64> {
 /// probe's answer stays the whole inlined body of every resolve.
 #[inline(never)]
 fn get_then_action_read(value: f64) -> Result<Option<f64>, f64> {
-    let then = match then_site_leaf(value) {
-        Some(then) => then,
-        None => combinator_catch_js(|| get_then_collecting(value))?,
-    };
-    if callable_closure_value(then).is_some() {
+    if let Some(then) = then_site_leaf(value) {
+        return Ok(then_is_callable(then).then_some(then));
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
+    let then = combinator_catch_js(|| get_then_collecting(value))?;
+    let value = rooted.get_nanbox_f64();
+    if then_is_callable(then) {
         return Ok(Some(then));
     }
     if is_native_array_value(value) {
@@ -449,6 +458,20 @@ pub(super) extern "C" fn thenable_job_reject_fn(
     0.0
 }
 
+/// Is `promise` rejected, or fulfilled with a primitive? Its reaction then
+/// settles the outer promise without a `Get(value, "then")`.
+fn settles_without_then(promise: f64) -> bool {
+    // SAFETY: a live native promise.
+    unsafe {
+        let promise = &*(crate::value::js_nanbox_get_pointer(promise) as *const Promise);
+        match promise.state {
+            PromiseState::Fulfilled => is_definitely_primitive(promise.value),
+            PromiseState::Rejected => true,
+            PromiseState::Pending => false,
+        }
+    }
+}
+
 extern "C" fn promise_resolve_thenable_job(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -462,7 +485,7 @@ extern "C" fn promise_resolve_thenable_job(
     }
     let thenable = js_closure_get_capture_f64(closure, 1);
     let then_action = js_closure_get_capture_f64(closure, 2);
-    if callable_closure_value(then_action).is_none() {
+    if !then_is_callable(then_action) {
         js_promise_resolve(promise, thenable);
         return 0.0;
     }
@@ -473,6 +496,31 @@ extern "C" fn promise_resolve_thenable_job(
     let thenable = scope.root_nanbox_f64(thenable);
     let then_action = scope.root_nanbox_f64(then_action);
     let live_promise = || crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64());
+    let adopt = match crate::exception::catch_js_throw(|| {
+        super::then::adopt_subclass_instance(
+            thenable.get_nanbox_f64(),
+            then_action.get_nanbox_f64(),
+        )
+    }) {
+        Ok(adopt) => adopt,
+        Err(reason) => {
+            js_promise_reject(live_promise() as *mut Promise, reason);
+            return 0.0;
+        }
+    };
+    let adopt = match adopt {
+        // A settled native promise whose result has no `then` to read needs no
+        // resolving functions: the runner settles `promise` a tick later, as
+        // the reaction would.
+        Some(super::then::AdoptThen::Direct(inner)) if settles_without_then(inner) => {
+            let inner = scope.root_nanbox_f64(inner);
+            let outer = scope.root_raw_mut_ptr(live_promise() as *mut Promise);
+            run_native_adoption_job(&outer, &inner);
+            return 0.0;
+        }
+        other => other,
+    };
+    let adopt = adopt.map(|adopt| adopt.root(&scope));
     let guard_arr = js_array_alloc(1);
     unsafe {
         (*guard_arr).length = 1;
@@ -500,13 +548,19 @@ extern "C" fn promise_resolve_thenable_job(
         crate::value::js_nanbox_pointer(reject_closure as i64),
     ];
 
-    let result = combinator_catch_js(|| unsafe {
-        crate::promise::host_calls::call_value_this(
-            then_action.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(thenable.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len(),
-        )
+    let result = crate::exception::catch_js_throw(|| match &adopt {
+        Some(adopt) => adopt.run(args[0], args[1]),
+        None => {
+            // SAFETY: two live arguments.
+            unsafe {
+                crate::promise::host_calls::call_value_this(
+                    then_action.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(thenable.get_nanbox_f64()),
+                    args.as_ptr(),
+                    args.len(),
+                )
+            };
+        }
     });
     if let Err(reason) = result {
         if thenable_job_take_guard(live_guard()) {
@@ -559,7 +613,7 @@ pub(super) fn assimilate_via_then_property(value: f64) -> f64 {
         }
     };
     let then_handle = scope.root_nanbox_f64(then_val);
-    if callable_closure_value(then_handle.get_nanbox_f64()).is_none() {
+    if !then_is_callable(then_handle.get_nanbox_f64()) {
         return value_handle.get_nanbox_f64();
     }
 

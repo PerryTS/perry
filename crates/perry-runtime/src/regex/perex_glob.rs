@@ -27,6 +27,7 @@ impl<'s> GlobProgram<'s> {
             .with_view(|p| p.words().as_ptr() as usize)
             .unwrap()
     }
+    #[cfg(test)]
     pub(crate) fn new(scope: &'s RuntimeHandleScope, source: &str) -> Result<Self, EngineError> {
         Self::new_with_flags(scope, source, "u")
     }

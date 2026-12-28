@@ -208,6 +208,7 @@ fn a_defaulted_parameter_is_no_int_cell() {
         default,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut module = module_with(vec![

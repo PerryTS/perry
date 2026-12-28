@@ -1,0 +1,6 @@
+- A getter, trap or reviver that allocates no longer leaves a stale value behind in `Object.keys`/`values`/`entries` of functions, typed arrays, strings and Proxies, in `Array.from` of an array-like, in a `[[Set]]` through a Proxy, or in `JSON.parse` with a reviver.
+- A closure in a default parameter of a generator reads the parameters declared after it.
+- `symbol["33"]` reads `Symbol.prototype`, and `primitive[symbolKey]()` calls the method. A store on a frozen array throws only in strict code, and functions inside a class body are strict.
+- Overwriting or deleting a property of a frozen `Map`, `Set`, `Date`, `Error` or `Promise` throws in strict code, and `delete error.stack` removes it.
+- `process.stdout.write` prints a lone surrogate as U+FFFD.
+- A static inherited through an evaluated class is found after a later evaluation, and `Reflect.get(o, k, undefined)` calls the getter with `undefined` as `this`.

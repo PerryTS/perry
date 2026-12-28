@@ -1,8 +1,6 @@
 //! Per-visit word shape shared by full marking and remembering. No ownership
 //! or liveness is implied by decoding; the two consumers retain their gates.
 
-use super::*;
-
 #[derive(Clone, Copy)]
 pub(in crate::gc) struct FieldWord {
     addr: usize,
@@ -13,7 +11,7 @@ impl FieldWord {
     #[inline(always)]
     pub(in crate::gc) fn decode(bits: u64) -> Option<Self> {
         if crate::value::is_heap_ref_bits(bits) {
-            let addr = (bits & POINTER_MASK) as usize;
+            let addr = crate::value::heap_ref_addr(bits);
             return (addr != 0).then_some(Self { addr, raw: false });
         }
         // Preserve the marker's wider raw-word domain. The barrier consumer

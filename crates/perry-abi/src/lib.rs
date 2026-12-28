@@ -1347,6 +1347,14 @@ pub const BYTES_RESIZABLE: u16 = 1 << 8;
 pub const BYTES_DETACHED: u16 = 1 << 14;
 pub const BYTES_ELEMENT_SHIFT: [u8; 19] = [0, 0, 0, 1, 1, 2, 2, 1, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0];
 
+/// The accessor code of the `js_buffer_*_direct` entries: the byte width, the
+/// byte order, how the bytes become a Number, and the direction.
+pub const BUFFER_NUMERIC_WIDTH: i32 = 0xf;
+pub const BUFFER_NUMERIC_BIG_ENDIAN: i32 = 1 << 4;
+pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
+pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
+pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
+
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
 /// `expr::fixed_owner`), so the allocator may not decide otherwise; a small
@@ -1370,6 +1378,11 @@ pub const AGENT_PTR_CLASS_VALUES: usize = 3;
 pub const CLASS_PROTOTYPE_LINK_CAPTURE: usize = 2;
 /// A class function object's actual mutable [[Prototype]], a traced own edge.
 pub const CLASS_CONSTRUCTOR_PARENT_CAPTURE: usize = 3;
+
+/// The shortest text a compiled program may put in a growing string
+/// (`perry-runtime/src/string/growing.rs`). Emitted code compares a shorter
+/// literal, and a computed `"__proto__"`, without asking for that form.
+pub const GROWING_STRING_MIN_BYTES: usize = 256;
 
 /// `PERRY_NANBOX_OPERANDS` (`perry-runtime/src/value/tags.rs`): the read-only
 /// table x86-64 generated code reads its most frequent 64-bit operands from

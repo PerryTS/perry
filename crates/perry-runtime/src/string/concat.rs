@@ -195,10 +195,24 @@ fn concat_string_part(
     value: f64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<ConcatPart> {
-    let (data, len, ascii) = str_bytes_ascii_from_jsvalue(value, scratch)?;
-    let value = crate::value::JSValue::from_bits(value.to_bits());
-    if value.is_string() && !value.as_string_ptr().is_null() {
-        let owner = value.as_string_ptr();
+    let bits = value.to_bits();
+    let owner = (bits & crate::value::POINTER_MASK) as *const StringHeader;
+    if crate::value::is_heap_string_bits(bits) && !owner.is_null() {
+        let h = unsafe { &*owner };
+        // The header proves what the scan of the general arm would find.
+        if h.flags & STRING_FLAG_WTF8_VALIDATED != 0 {
+            return Some(ConcatPart {
+                data: string_data(owner),
+                len: h.byte_len,
+                ascii: h.utf16_len == h.byte_len,
+                units: h.utf16_len,
+                flags: h.flags,
+                owner,
+            });
+        }
+    }
+    let (data, len, ascii) = crate::value::flat_str_bytes_ascii(value, scratch)?;
+    if crate::value::is_heap_string_bits(bits) && !owner.is_null() {
         return Some(unsafe {
             ConcatPart {
                 data,
@@ -254,13 +268,29 @@ pub extern "C" fn js_string_concat_box(l_value: f64, r_value: f64) -> f64 {
             return joined;
         }
     }
+    if let Some(joined) = super::growing::switched_append(l_value, r_value) {
+        return joined;
+    }
+    if crate::value::is_growing_string_bits(l_value.to_bits()) {
+        return concat_to_growing(l_value, r_value);
+    }
     concat_box_general(l_value, r_value)
+}
+
+/// The append after the third long one in a row. Out of line and last, so the
+/// ordinary concat keeps no value over the call.
+#[inline(never)]
+fn start_growing(l_value: f64, r_value: f64) -> f64 {
+    // No answer took the count away, so this does not come back here.
+    super::growing::append_long(l_value, r_value)
+        .unwrap_or_else(|| concat_box_general(l_value, r_value))
 }
 
 /// The general pairwise concat of [`js_string_concat_box`]: any operand pair,
 /// including the annotation-lie arm.
 #[inline(never)]
 fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
+    use super::growing::STRING_APPENDS;
     let mut scratch_l = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let mut scratch_r = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     // A PLAIN-F64 small-integer operand next to a string operand is the
@@ -290,6 +320,9 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
     let l_str = concat_string_part(l_value, &mut scratch_l);
     let r_str = concat_string_part(r_value, &mut scratch_r);
     if let (Some(l), Some(r)) = (l_str, r_str) {
+        if l.flags & STRING_APPENDS == STRING_APPENDS {
+            return start_growing(l_value, r_value);
+        }
         // Two real strings: straight to assembly, no number buffer touched
         // (the itoa scratch below would cost this path a 32-byte memset).
         return concat_byte_parts(l, r);
@@ -299,7 +332,9 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
     // reads through the raw pointer.
     let mut num_buf = [0u8; 32];
     match (l_str, r_str) {
-        (Some(l), None) => {
+        // At a full count the text of the number must start the buffer: the
+        // call at the end comes back with it.
+        (Some(l), None) if l.flags & STRING_APPENDS != STRING_APPENDS => {
             if let Some(r) = itoa_operand(r_value, &mut num_buf) {
                 return concat_byte_parts(l, r);
             }
@@ -311,10 +346,30 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
         }
         _ => {}
     }
-    // `str_bytes_ascii_from_jsvalue` returns `None` for exactly the
-    // non-string values, so every remaining pair — number+number included —
-    // is the annotation-lie arm and nothing else.
+    let flat = crate::value::flat_string_value(r_value);
+    if flat.to_bits() != r_value.to_bits() {
+        return concat_box_general(l_value, flat);
+    }
+    // `concat_string_part` returns `None` for the non-string values and for a
+    // growing string, so every remaining pair — number+number included — is
+    // the annotation-lie arm and nothing else.
     unsafe { crate::value::js_dynamic_string_or_number_add(l_value, r_value) }
+}
+
+/// [`concat_box_general`] for a growing left side.
+#[inline(never)]
+fn concat_to_growing(l_value: f64, r_value: f64) -> f64 {
+    if !crate::value::is_string_bits(r_value.to_bits()) {
+        // Comes back with the text of `r_value`.
+        return unsafe { crate::value::js_dynamic_string_or_number_add(l_value, r_value) };
+    }
+    if let Some(joined) = super::growing::append_long(l_value, r_value) {
+        return joined;
+    }
+    if crate::string::with_string_value_bytes(r_value, |r| r.is_empty()) == Some(true) {
+        return l_value;
+    }
+    concat_box_general(crate::value::flat_string_value(l_value), r_value)
 }
 
 /// Memo for short ASCII concat results (`"field_" + j`, `"row" + i`, slug and
@@ -731,7 +786,13 @@ fn concat_byte_parts(mut l: ConcatPart, mut r: ConcatPart) -> f64 {
         let flags = combine_string_flags(l.flags, r.flags);
 
         init_string_header(ptr, utf16_len, total_blen, total_blen, 0, flags);
-        if l.len != 0 {
+        // A length test inside the arm of the long copies: short strings pay none.
+        if l.len >= 16 {
+            if l.len as usize >= perry_abi::GROWING_STRING_MIN_BYTES {
+                (*ptr).flags |= super::growing::next_append(l.flags);
+            }
+            ptr::copy_nonoverlapping(l.data, data_ptr, l.len as usize);
+        } else if l.len != 0 {
             copy_bytes_small(l.data, data_ptr, l.len as usize);
         }
         if r.len != 0 {
@@ -854,7 +915,7 @@ pub extern "C" fn js_string_concat(
 ///
 /// This function collapses both into a single allocation when the value
 /// is a number (the common case for `"str" + i` patterns in loops).
-/// For non-number values, it falls back to js_jsvalue_to_string + concat.
+/// For non-number values, it falls back to add_operand_to_string + concat.
 ///
 /// The number formatting uses `itoa` for integers and a stack buffer for
 /// `format!`, eliminating the Rust heap allocation from `format!()`.
@@ -865,7 +926,7 @@ pub extern "C" fn js_string_concat_value(
 ) -> *mut StringHeader {
     // #6655: `prefix` is a raw movable heap pointer held across GC-capable
     // operations — an allocation on the fast path below, and
-    // `js_jsvalue_to_string(value)` (an arbitrary user `toString`) on the
+    // `add_operand_to_string(value)` (an arbitrary user `valueOf`) on the
     // slow path. The scope setup + `root_string_ptr` costs ~7% of the `"id-" + i` loop, and the
     // NUMBER arm only needs it when its allocation cannot use the already-open
     // nursery block: `string_storage_alloc_no_collect`'s `Some` contract is
@@ -896,13 +957,34 @@ pub extern "C" fn js_string_concat_value(
         return concat_formatted_number(prefix, &num_buf, num_len, prefix_blen, prefix_u16);
     }
 
-    // Slow path: non-number value — fall back to js_jsvalue_to_string + js_string_concat.
-    // `js_jsvalue_to_string` can run a user `toString` and collect, so root
+    // Slow path: non-number value — fall back to add_operand_to_string + js_string_concat.
+    // `add_operand_to_string` can run a user `valueOf` and collect, so root
     // `prefix` across it and reload from the handle afterwards (#6655).
     let scope = crate::gc::RuntimeHandleScope::new();
     let prefix_handle = scope.root_string_ptr(prefix);
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    let value_str = add_operand_to_string(value);
     prefix_handle.with_const_ptr::<StringHeader, _>(|prefix| js_string_concat(prefix, value_str))
+}
+
+/// The text of the operand of `+` whose other operand is a string:
+/// `ToString(ToPrimitive(value))`, so an object answers with its `valueOf`
+/// before its `toString`, and a Symbol throws a `TypeError`.
+#[inline(always)]
+pub(super) fn add_operand_to_string(value: f64) -> *mut StringHeader {
+    // ToPrimitive returns a primitive as it is. A Symbol is a reference here.
+    if crate::value::is_reference_bits(value.to_bits()) {
+        return reference_operand_to_string(value);
+    }
+    crate::value::js_jsvalue_to_string(value)
+}
+
+/// [`add_operand_to_string`] of an object or a Symbol.
+#[cold]
+#[inline(never)]
+fn reference_operand_to_string(value: f64) -> *mut StringHeader {
+    let primitive = unsafe { crate::value::js_to_primitive_default_for_add(value) };
+    unsafe { crate::value::js_add_throw_if_symbol(primitive) };
+    crate::value::js_jsvalue_to_string(primitive)
 }
 
 /// Build the heap result from digits already formatted by the caller. The
@@ -1041,6 +1123,11 @@ fn concat_formatted_number(
 /// `utf16_len` soundness reason as `js_string_concat_box`'s SSO arm.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
+    super::growing::switched(concat_value_box(prefix, value))
+}
+
+#[inline(always)]
+fn concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
     // Ordered integer bounds reject NaN-boxed values and avoid validating a
     // prefix when the number cannot fit the formatter's SSO range.
     if (-9_999.0..=99_999.0).contains(&value)
@@ -1595,7 +1682,7 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
 
         // SHORT_STRING_TAG = 0x7FF9 — payload encoded inline. Materialize
         // through the slow path (rare in hot loops).
-        if crate::value::is_short_string_bits(bits) {
+        if crate::value::is_string_bits(bits) {
             let s = crate::value::js_jsvalue_to_string(value);
             if is_valid_string_ptr(s) {
                 let blen = unsafe { (*s).byte_len };
@@ -1746,7 +1833,7 @@ pub extern "C" fn js_value_concat_string(
 ) -> *mut StringHeader {
     // #6655: mirror of `js_string_concat_value` — `suffix` is a raw movable
     // heap pointer held across `string_storage_alloc` (fast path) and across
-    // `js_jsvalue_to_string(value)`'s user `toString` (slow path).
+    // `add_operand_to_string(value)`'s user `valueOf` (slow path).
     let scope = crate::gc::RuntimeHandleScope::new();
     let suffix_handle = scope.root_string_ptr(suffix);
     let suffix_blen = if is_valid_string_ptr(suffix) {
@@ -1801,8 +1888,8 @@ pub extern "C" fn js_value_concat_string(
         return ptr;
     }
 
-    // Reload `suffix` after the user `toString` (#6655).
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    // Reload `suffix` after the user `valueOf` (#6655).
+    let value_str = add_operand_to_string(value);
     suffix_handle.with_const_ptr::<StringHeader, _>(|suffix| js_string_concat(value_str, suffix))
 }
 
@@ -1841,7 +1928,7 @@ pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 
     if crate::value::JSValue::from_bits(l_value.to_bits()).is_any_string() {
         let handle = string_handle_of(l_value);
         let out = js_string_concat_value(handle, r_value);
-        return crate::value::js_nanbox_string(out as i64);
+        return super::growing::switched(crate::value::js_nanbox_string(out as i64));
     }
     crate::value::js_dynamic_string_or_number_add(l_value, r_value)
 }
@@ -1853,7 +1940,7 @@ pub unsafe extern "C" fn js_value_add_string(l_value: f64, r_value: f64) -> f64 
     if crate::value::JSValue::from_bits(r_value.to_bits()).is_any_string() {
         let handle = string_handle_of(r_value);
         let out = js_value_concat_string(l_value, handle);
-        return crate::value::js_nanbox_string(out as i64);
+        return super::growing::switched(crate::value::js_nanbox_string(out as i64));
     }
     crate::value::js_dynamic_string_or_number_add(l_value, r_value)
 }

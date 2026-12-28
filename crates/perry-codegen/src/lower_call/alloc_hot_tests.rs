@@ -308,6 +308,7 @@ fn walk_module(recurse: bool) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Named("Cell".to_string()),

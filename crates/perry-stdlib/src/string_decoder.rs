@@ -467,7 +467,7 @@ fn throw_unknown_encoding(encoding: f64) -> ! {
 }
 
 fn raw_addr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = perry_runtime::value::flat_string_bits(value.to_bits());
     let js_value = JSValue::from_bits(bits);
     if js_value.is_pointer() || js_value.is_string() {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize

@@ -182,10 +182,19 @@ pub(crate) unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -
     unsafe { call_value(method, JsThis::from_f64(agent.get()), &args) }
 }
 
-/// The native code behind a function value.
+/// The native code behind a function value. A Proxy around one is a callback
+/// too, but has no closure header to read it from.
 fn code_of(value: f64) -> Option<*const u8> {
-    (unsafe { js_value_is_closure(value.to_bits() as i64) } != 0)
-        .then(|| unsafe { (*(*(socket_address(value) as *const RawClosureHeader)).info).code })
+    use perry_ffi::__fn_info_abi::GC_TYPE_CLOSURE;
+    if unsafe { js_value_is_closure(value.to_bits() as i64) } == 0 {
+        return None;
+    }
+    let address = socket_address(value) as *const u8;
+    // SAFETY: a callback is a live heap cell, with its GC header in front.
+    unsafe {
+        (*address.sub(8) == GC_TYPE_CLOSURE)
+            .then(|| (*(*(address as *const RawClosureHeader)).info).code)
+    }
 }
 
 pub(super) fn is_free_listener(value: f64) -> bool {

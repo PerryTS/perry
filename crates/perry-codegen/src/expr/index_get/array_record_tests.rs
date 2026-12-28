@@ -32,6 +32,7 @@ fn ir_body(body: Vec<Stmt>) -> String {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -42,6 +43,7 @@ fn ir_body(body: Vec<Stmt>) -> String {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
@@ -967,6 +969,7 @@ fn ir_proven(proven: bool, expr: Expr) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

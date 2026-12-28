@@ -527,6 +527,7 @@ mod by_name_method_closure_tests {
                     default: None,
                     decorators: Vec::new(),
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 }],
                 return_type: Type::Any,

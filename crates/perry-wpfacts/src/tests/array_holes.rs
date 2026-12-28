@@ -183,6 +183,7 @@ fn define_index_delete_and_escape_may_leave_a_hole() {
                     key,
                     data: true,
                     reason: r,
+                    en: crate::model::NO_NODE,
                 },
             ),
             "delete" => m.cons(n, Cons::DeleteKey { key, reason: r }),

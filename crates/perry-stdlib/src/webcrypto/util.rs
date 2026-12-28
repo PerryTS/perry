@@ -451,6 +451,7 @@ pub(super) fn lookup_crypto_key(addr: usize) -> Option<CryptoKeyMaterial> {
 /// Strip POINTER_TAG / STRING_TAG from a NaN-boxed value, returning the
 /// raw 48-bit pointer. Returns 0 for tagged primitives (undef/null/bool/int).
 pub(super) fn strip_ptr(bits: u64) -> usize {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     let top16 = (bits >> 48) as u16;
     if top16 == 0x7FFD || perry_runtime::value::is_heap_string_bits(bits) {
         (bits & POINTER_MASK) as usize
@@ -494,6 +495,7 @@ pub(super) unsafe fn reject_unless_bytes(
 /// and TypedArrayHeader (Uint8Array allocated via the typed-array path).
 /// Any other value throws.
 pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     // Inline SSO short string.
     if perry_runtime::value::is_short_string_bits(bits) {
         // Mirror StringHeader::short_string_to_buf — but we don't have
@@ -525,6 +527,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
 /// Coerce a NaN-boxed value to a String. Returns None for non-string
 /// primitives (we want loud failures, not "undefined" → "undefined").
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     if perry_runtime::value::is_short_string_bits(bits) {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];

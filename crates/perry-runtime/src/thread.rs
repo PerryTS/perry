@@ -191,6 +191,9 @@ fn is_truthy_bits(bits: u64) -> bool {
     if crate::value::JSValue::from_bits(bits).is_short_string() {
         return crate::value::JSValue::from_bits(bits).short_string_len() > 0;
     }
+    if crate::value::is_growing_string_bits(bits) {
+        return true;
+    }
     // Pointer (object/array/closure): always truthy
     if (bits & TAG_MASK) == POINTER_TAG || (bits & TAG_MASK) == BIGINT_TAG {
         return true;

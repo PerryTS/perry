@@ -203,3 +203,71 @@ fn exported_variables_are_properties_of_the_namespace_object() {
     assert!(matches!(shadow.body.as_slice(),
         [Stmt::Return(Some(Expr::LocalGet(id)), _)] if *id == shadow.params[0].id));
 }
+
+fn binds(module: &Module, name: &str) -> bool {
+    module
+        .init
+        .iter()
+        .any(|stmt| matches!(stmt, Stmt::Let { name: n, .. } if n == name))
+}
+
+/// tsc emits nothing for a namespace of types, so its name is the global one.
+#[test]
+fn a_namespace_of_types_binds_nothing() {
+    for source in [
+        "namespace N { export type T = number; }",
+        "export namespace N { export interface I {} }",
+        "namespace N { export namespace M { export type T = 1; } }",
+        "namespace N.M { export type T = 1; }",
+        "import * as B from \"./b\"; namespace N { import a = B.c; export type T = a; }",
+        "namespace N {}",
+    ] {
+        let module = lower(source);
+        assert!(module.init.is_empty(), "{source}: {:?}", module.init);
+        assert!(module.exports.is_empty(), "{source}: {:?}", module.exports);
+        assert!(module.exported_objects.is_empty(), "{source}");
+    }
+    for source in [
+        "namespace N { export const a = 1; }",
+        "namespace N { export declare const a: number; }",
+        "namespace N { export type T = 1; } namespace N { export const a = 1; }",
+        "namespace N { export const a = 1; } namespace N { export type T = 1; }",
+        "import * as B from \"./b\"; namespace N { export import a = B.c; }",
+    ] {
+        assert!(binds(&lower(source), "N"), "{source}");
+    }
+}
+
+#[test]
+fn a_nested_namespace_of_types_is_no_member() {
+    let module = lower("namespace N { export const a = 1; export namespace M { type T = 1; } }");
+    assert!(binds(&module, "N"));
+    assert!(!module
+        .init
+        .iter()
+        .filter_map(store)
+        .any(|(_, name, _)| name == "M"));
+}
+
+/// tsc makes no object for this one by default, but does under
+/// `isolatedModules` and `preserveConstEnums`. An object is made here.
+#[test]
+fn a_namespace_of_a_const_enum_is_bound() {
+    let module = lower("namespace N { export const enum E { A } }");
+    assert!(binds(&module, "N"), "{:?}", module.init);
+}
+
+/// Merged with a declaration of a value, it adds nothing to it.
+#[test]
+fn a_namespace_of_types_leaves_the_value_of_its_name() {
+    let plain = lower("export const N = { a: 1 }; f(N);");
+    let merged =
+        lower("export const N = { a: 1 }; export namespace N { export type T = 1; } f(N);");
+    assert_eq!(merged.init.len(), plain.init.len());
+    assert_eq!(merged.exports.len(), plain.exports.len());
+    for value in ["class N {}", "function N() {}", "enum N { A }"] {
+        let plain = lower(value);
+        let merged = lower(&format!("{value} namespace N {{ export type T = 1; }}"));
+        assert_eq!(merged.init.len(), plain.init.len(), "{value}");
+    }
+}

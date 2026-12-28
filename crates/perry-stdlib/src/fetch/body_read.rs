@@ -43,9 +43,13 @@ pub(super) unsafe fn read_request(handle: f64, kind: Kind) -> *mut perry_runtime
     };
     match consume_request_body(handle_id(handle)) {
         Ok(RequestBody::Bytes(body)) => settle(promise, kind.finish()(body, metadata)),
-        Ok(RequestBody::Stream(stream)) => {
-            crate::streams::collect_body(stream, promise, metadata, kind.finish())
-        }
+        Ok(RequestBody::Stream(stream)) => crate::streams::collect_body(
+            stream,
+            promise,
+            metadata,
+            crate::streams::uint8_chunk,
+            kind.finish(),
+        ),
         Err(message) => reject_fetch_type_error(promise, message),
     }
     promise
@@ -90,17 +94,21 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
                 .get_mut(&id)
                 .unwrap()
                 .body_used = true;
-            crate::streams::collect_body(stream, promise, metadata, finish);
+            crate::streams::collect_body(
+                stream,
+                promise,
+                metadata,
+                crate::streams::uint8_chunk,
+                finish,
+            );
             return promise;
         }
     }
-    // Bun reads a `Bun.file` body when it is consumed: a missing file rejects
-    // every reader with the read's error except `blob()`, which is lazy.
-    if !matches!(kind, Kind::Blob) {
-        if let Some(error) = take_response_file_error(id) {
-            perry_runtime::js_promise_reject(promise, error);
-            return promise;
-        }
+    // Bun's `blob()` is lazy and its Blob rejects later; a Blob here holds its
+    // bytes, so `blob()` rejects like every other reader.
+    if let Some(error) = take_response_file_error(id) {
+        perry_runtime::js_promise_reject(promise, error);
+        return promise;
     }
     let body = consume_response_body(handle).unwrap_or_default();
     settle(promise, finish(body, metadata));
