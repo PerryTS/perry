@@ -23,7 +23,7 @@ struct Candidate {
     array_id: u32,
     bound: LoopBound,
     numeric_elements: bool,
-    u32_index_elements: bool,
+    typed_array_columns: Option<super::stable_packed_typed_array::Candidate>,
     capture_index: Option<u32>,
     capture_uses_box: bool,
     nested_derived: bool,
@@ -267,112 +267,78 @@ fn body_target_read_count(body: &[Stmt], array_id: u32, counter_id: u32) -> usiz
         .sum()
 }
 
-/// A repeated element value can survive calls only through the dirty-bit
-/// protocol below. Direct writes need a separate alias argument. A statically
-/// proven TypedArray store is brand-disjoint from the admitted
-/// Array/Array-subclass receiver. An erased IndexSet has the same property on
-/// its sole no-call arm; every other brand crosses a dirtying runtime call.
-/// Property writes, statically Array stores, and in-place Array operations
-/// disable value caching.
-fn indexed_store_direct_arm_is_brand_disjoint(ctx: &FnCtx<'_>, object: &Expr) -> bool {
-    matches!(
-        crate::type_analysis::static_type_of(ctx, object),
-        None | Some(perry_hir::types::Type::Any) | Some(perry_hir::types::Type::Unknown)
-    ) || crate::type_analysis::is_typed_array_expr(ctx, object)
-}
-
-/// Whether `expr` has a direct mutation arm that can alias the cached Array.
-fn expr_blocks_repeated_read_cache(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
-    if matches!(
-        expr,
-        Expr::PropertySet { .. }
-            | Expr::PropertyUpdate { .. }
-            | Expr::SuperPropertySet { .. }
-            | Expr::ObjectSuperPropertySet { .. }
-            | Expr::ObjectAssign { .. }
-            | Expr::ObjectDefineProperty(..)
-            | Expr::ObjectDefineProperties(..)
-            | Expr::ObjectSetPrototypeOf(..)
-            | Expr::ArrayPush { .. }
-            | Expr::ArrayPushSpread { .. }
-            | Expr::ArrayPop(..)
-            | Expr::ArrayShift(..)
-            | Expr::ArrayUnshift { .. }
-            | Expr::ArraySplice { .. }
-            | Expr::ArraySort { .. }
-            | Expr::ArrayReverseValue { .. }
-            | Expr::ArrayCopyWithin { .. }
-            | Expr::ArrayCopyWithinValue { .. }
-    ) {
-        return true;
-    }
-    if let Expr::IndexSet { object, .. } = expr {
-        // An erased IndexSet's only no-call direct arm is the guarded
-        // TypedArray store; every other brand reaches `js_dyn_index_set`,
-        // which dirties the proof before mutating. This is exactly Wolf's
-        // unannotated component-column shape. A statically Array-typed store,
-        // on the other hand, can directly mutate an alias of the source.
-        if !indexed_store_direct_arm_is_brand_disjoint(ctx, object) {
-            return true;
+/// Whether nothing in `expr` can write the cached Array without a runtime call.
+/// A call dirties the proof and with it the cached value; an inline store does
+/// not. An expression absent from this list counts as such a store.
+fn expr_keeps_repeated_read_cache(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
+    let harmless = match expr {
+        Expr::Closure { .. } => return true,
+        // Only a receiver proven a TypedArray cannot be the Array itself.
+        Expr::IndexSet { object, .. }
+        | Expr::IndexUpdate { object, .. }
+        | Expr::PutValueSet { target: object, .. } => {
+            crate::type_analysis::is_typed_array_expr(ctx, object)
         }
-    }
-    if let Expr::PutValueSet {
-        target,
-        key,
-        receiver,
-        ..
-    } = expr
-    {
-        // Source assignments reach HIR as PutValueSet. The codegen's narrow
-        // same-receiver, non-string-key route immediately delegates to the
-        // IndexSet arm described above. Match only the side-effect-free local
-        // identity form here; every explicit-receiver or computed-base form
-        // remains conservatively blocked.
-        let same_local = matches!(
-            (target.as_ref(), receiver.as_ref()),
-            (Expr::LocalGet(target_id), Expr::LocalGet(receiver_id))
-                if target_id == receiver_id
-        );
-        let static_string_or_symbol = matches!(
-            key.as_ref(),
-            Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
-        ) || crate::type_analysis::reads_as_string(ctx, key);
-        if !same_local
-            || static_string_or_symbol
-            || !indexed_store_direct_arm_is_brand_disjoint(ctx, target)
-        {
-            return true;
-        }
-    }
-    if let Expr::IndexUpdate { object, .. } = expr {
-        // The update lowering has more direct receiver arms than IndexSet, so
-        // require a static TypedArray brand rather than admitting `any`.
-        if !crate::type_analysis::is_typed_array_expr(ctx, object) {
-            return true;
-        }
-    }
-    if matches!(expr, Expr::Closure { .. }) {
-        return false;
-    }
-    let mut blocked = false;
-    perry_hir::walker::walk_expr_children(expr, &mut |child| {
-        if !blocked && expr_blocks_repeated_read_cache(ctx, child) {
-            blocked = true;
-        }
-    });
-    blocked
-}
-
-/// Whether any admitted body statement can directly invalidate the cache.
-fn body_blocks_repeated_read_cache(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Let {
-            init: Some(expr), ..
-        }
-        | Stmt::Expr(expr)
-        | Stmt::Throw(expr)
-        | Stmt::Return(Some(expr), _) => expr_blocks_repeated_read_cache(ctx, expr),
+        // A method can be lowered inline, a function value cannot.
+        Expr::Call { callee, .. } => matches!(
+            callee.as_ref(),
+            Expr::FuncRef(_) | Expr::ExternFuncRef { .. } | Expr::LocalGet(_)
+        ),
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::LocalGet(_)
+        | Expr::LocalSet(..)
+        | Expr::GlobalGet(_)
+        | Expr::FuncRef(_)
+        | Expr::ExternFuncRef { .. }
+        | Expr::Update { .. }
+        | Expr::Binary { .. }
+        | Expr::Unary { .. }
+        | Expr::Compare { .. }
+        | Expr::Logical { .. }
+        | Expr::Conditional { .. }
+        | Expr::Sequence(_)
+        | Expr::PropertyGet { .. }
+        | Expr::IndexGet { .. }
+        | Expr::RegionOut { .. }
+        | Expr::TypeOf(_)
+        | Expr::Void(_)
+        | Expr::NumberCoerce(_)
+        | Expr::StringCoerce(_)
+        | Expr::BooleanCoerce(_)
+        | Expr::NumberIsNaN(_)
+        | Expr::NumberIsFinite(_)
+        | Expr::NumberIsInteger(_)
+        | Expr::MathFloor(_)
+        | Expr::MathCeil(_)
+        | Expr::MathRound(_)
+        | Expr::MathTrunc(_)
+        | Expr::MathSign(_)
+        | Expr::MathAbs(_)
+        | Expr::MathSqrt(_)
+        | Expr::MathPow(..)
+        | Expr::MathMin(_)
+        | Expr::MathMax(_)
+        | Expr::MathImul(..)
+        | Expr::MathFround(_) => true,
         _ => false,
+    };
+    harmless
+        && perry_hir::walker::all_expr_children(expr, |child| {
+            expr_keeps_repeated_read_cache(ctx, child)
+        })
+}
+
+/// The same for every statement of the body, at any depth.
+fn body_keeps_repeated_read_cache(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
+    !body.iter().any(|stmt| {
+        perry_hir::walker::stmt_any_expr(stmt, &mut |expr| {
+            !expr_keeps_repeated_read_cache(ctx, expr)
+        })
     })
 }
 
@@ -541,9 +507,6 @@ fn match_candidate(
     let nested_derived = derived_parent.is_some();
     let nested_requires_access_revalidation = derived_parent
         .is_some_and(|fact| fact.revalidate_each_iteration || fact.revalidate_before_indexed_read);
-    let cache_repeated_index_reads = nested_requires_access_revalidation
-        && body_target_read_count(body, array_id, counter_id) > 1
-        && !body_blocks_repeated_read_cache(ctx, body);
     let storage_is_available = capture_index.is_some()
         || (ctx.locals.contains_key(&array_id) && !ctx.boxed_vars.contains(&array_id))
         || (!ctx.locals.contains_key(&array_id) && ctx.module_globals.contains_key(&array_id));
@@ -608,13 +571,24 @@ fn match_candidate(
         return None;
     }
     let u32_index_elements = leading_read_requires_u32_index(body, array_id, counter_id);
+    let typed_array_columns = super::stable_packed_typed_array::find_candidate(
+        ctx,
+        body,
+        array_id,
+        counter_id,
+        u32_index_elements,
+    );
+    // The admission of the columns proves every store of the body a TypedArray's.
+    let cache_repeated_index_reads = nested_requires_access_revalidation
+        && body_target_read_count(body, array_id, counter_id) > 1
+        && (typed_array_columns.is_some() || body_keeps_repeated_read_cache(ctx, body));
     Some(Candidate {
         counter_id,
         array_id,
         bound,
         numeric_elements: u32_index_elements
             || leading_read_requires_numeric(body, array_id, counter_id),
-        u32_index_elements,
+        typed_array_columns,
         capture_index,
         capture_uses_box: capture_index.is_some() && ctx.boxed_vars.contains(&array_id),
         nested_derived,
@@ -1566,13 +1540,7 @@ pub(super) fn lower(
     let Some(candidate) = match_candidate(ctx, init, condition, update, body) else {
         return Ok(false);
     };
-    let typed_array_candidate = super::stable_packed_typed_array::find_candidate(
-        ctx,
-        body,
-        candidate.array_id,
-        candidate.counter_id,
-        candidate.u32_index_elements,
-    );
+    let typed_array_candidate = candidate.typed_array_columns.as_ref();
     // The stronger entity-id fact exists solely to feed the guarded column
     // view clone. Mode-2 admission establishes or consumes its persistent,
     // mutation-invalidated exact-u32 prefix proof.
@@ -1607,7 +1575,7 @@ pub(super) fn lower(
         .func
         .alloca_entry_array(I64, if u32_index_elements { 11 } else { 7 });
     let (admitted, admitted_live_raw, typed_array_admission) =
-        if let Some(typed_array_candidate) = typed_array_candidate.as_ref() {
+        if let Some(typed_array_candidate) = typed_array_candidate {
             let (admission, live_raw) = super::stable_packed_typed_array::emit_fused_admission(
                 ctx,
                 typed_array_candidate,

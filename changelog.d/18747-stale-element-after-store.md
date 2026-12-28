@@ -1,0 +1,1 @@
+- Two reads of `row[j]` in one iteration, in a loop over the rows of a captured array, are right when the body stores a number into the row between them: the second read gave the element from before the store.
