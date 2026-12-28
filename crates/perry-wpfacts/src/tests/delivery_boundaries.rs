@@ -244,3 +244,75 @@ fn small_pending_capture_still_merges_after_pruning_later_edges() {
     }
     assert_eq!(m.nodes[receivers[16] as usize].pts.to_sorted(), [a]);
 }
+
+#[test]
+fn final_solve_releases_indexes_but_keeps_the_ordered_graph() {
+    use crate::model::{ChainAct, Cons, Key, SuccList, guard};
+    let mut m = super::copy_solver_model();
+    let src = m.node_l("source");
+    let dst: Vec<_> = (0..32).map(|_| m.node_l("receiver")).collect();
+    let t = m.tok(TokKind::ModNs(1));
+    for &d in &dst {
+        m.edge(src, d);
+        m.cons(
+            src,
+            Cons::Guard {
+                test: guard::TRUTHY,
+                from: src,
+                dst: d,
+            },
+        );
+    }
+    m.solve();
+    m.add_tok(src, t);
+    m.solve();
+    assert!(!m.aborted);
+    assert!(dst.iter().all(|&d| m.nodes[d as usize].pts.contains_tok(t)));
+    let n = &m.nodes[src as usize];
+    assert!(matches!(n.succ, SuccList::Hub(_)));
+    assert!(n.cons.guards().is_some());
+    let rules: Vec<_> = n.cons.iter().copied().collect();
+    assert_eq!(rules.len(), dst.len());
+    let atom = m.atom("name");
+    let strings = m.str_set(&[atom]);
+    for key in [Key::any(), Key::Named(atom)] {
+        assert!(m.visit_insert(t, (t, key, ChainAct::Load(src, m.thrown))));
+    }
+    assert!(m.visits_any.capacity() > 0 && m.visits_named.capacity() > 0);
+    m.native_values_unknown_to_verdicts();
+    let before = crate::dump::solver_state(&m);
+    m.release_solver_storage();
+
+    assert_eq!(m.visits.capacity(), 0);
+    assert_eq!(m.visits_any.capacity(), 0);
+    assert_eq!(m.visits_named.capacity(), 0);
+    assert_eq!(m.wl.capacity(), 0);
+    let n = &m.nodes[src as usize];
+    assert!(matches!(n.succ, SuccList::Heap(_)));
+    assert_eq!(&*n.succ, dst);
+    assert!(n.cons.guards().is_none());
+    assert!(n.cons.iter().eq(&rules));
+    assert_eq!(m.str_atoms(strings), &[atom]);
+    assert_eq!(crate::dump::solver_state(&m), before);
+}
+
+#[test]
+fn interrupted_solve_releases_pending_pages_and_detaches_node_handles() {
+    let mut m = super::copy_solver_model();
+    let src = m.node_l("source");
+    let t = m.tok(TokKind::ModNs(1));
+    m.add_tok(src, t);
+    assert!(m.pending.retained_bytes() > 0);
+    assert!(m.nodes[src as usize].in_wl());
+    m.aborted = true;
+    m.native_values_unknown_to_verdicts();
+    m.release_solver_storage();
+
+    assert!(m.aborted);
+    assert_eq!(m.pending.retained_bytes(), 0);
+    assert_eq!(m.wl.capacity(), 0);
+    for node in &m.nodes {
+        assert!(!node.in_wl());
+        assert_eq!(m.pending.len(&node.delta), 0);
+    }
+}

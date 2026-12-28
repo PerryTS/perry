@@ -7,6 +7,59 @@ use super::*;
 const BUDGET_WORK_STEP: u64 = 1 << 22;
 
 impl Model {
+    /// Activation can resume after any intermediate fixpoint. Only the final
+    /// verdict view can shed the indexes that drive propagation.
+    pub(crate) fn release_solver_storage(&mut self) {
+        assert!(self.verdict_view);
+        let interrupted = self.aborted || !self.wl.is_empty() || self.pending.retained_bytes() != 0;
+        for node in &mut self.nodes {
+            node.succ.release_index();
+            node.cons.release_indexes();
+            if interrupted {
+                node.delta = Default::default();
+                node.set_in_wl(false);
+            }
+        }
+        self.pending = Default::default();
+        self.wl = Default::default();
+        self.bufs = Default::default();
+        self.fresh = Default::default();
+        self.fresh_seen = Default::default();
+        self.strs_scratch = Default::default();
+
+        // Verdicts read the interned values directly. Adding TOP for
+        // native-born values can repopulate the set index after solve().
+        self.sets.clear();
+        self.str_set_index = Default::default();
+        self.sum_memo = Default::default();
+        self.sum.ctx_of = Default::default();
+        self.sum.vctx_of = Default::default();
+        self.sum.shared_ctx_of = Default::default();
+        self.sum.trap_ctx_of = Default::default();
+
+        self.visits = Default::default();
+        self.visits_named = Default::default();
+        self.visits_any = Default::default();
+        self.chain_done = Default::default();
+        self.chain_has_done = Default::default();
+        self.chain_recv_done = Default::default();
+        self.walk_nodes = Default::default();
+        self.walk_store_pending = Default::default();
+        self.holder_nodes = Default::default();
+        self.acc_groups = Default::default();
+        self.this_done = Default::default();
+        self.callthis_done = Default::default();
+        self.callee_sites = Default::default();
+        self.via_calls = Default::default();
+        self.this_callable = Default::default();
+        self.idx_done = Default::default();
+        self.idx_atom_done = Default::default();
+        self.idx_call_atom_done = Default::default();
+        self.index_store_done = Default::default();
+        self.const_index_done = Default::default();
+        self.str_store_done = Default::default();
+    }
+
     /// Queued bindings can reach parameters before the first worklist pop.
     pub(crate) fn mark_params(&mut self) {
         for f in 0..self.funcs.len() {
