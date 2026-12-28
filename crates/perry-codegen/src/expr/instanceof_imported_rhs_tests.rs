@@ -71,6 +71,7 @@ fn imported_class(name: &str, class_id: u32) -> ImportedClass {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: Vec::new(),
         unlisted_fields: Vec::new(),
         field_types: Vec::new(),

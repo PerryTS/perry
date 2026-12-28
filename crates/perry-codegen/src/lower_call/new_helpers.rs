@@ -1047,23 +1047,26 @@ pub(crate) fn ctor_chain_uses_new_target(ctx: &FnCtx<'_>, class: &Class) -> bool
                 .as_ref()
                 .is_some_and(|f| ctor_body_uses_new_target(&f.body))
     };
-    if reads(class) {
+    if class.id == 0 || reads(class) {
         return true;
     }
-    let mut parent = class.extends_name.as_deref();
+    let mut child = class;
     let mut depth = 0;
-    while let Some(parent_name) = parent {
+    while let Some(parent_name) = child.extends_name.as_deref() {
         depth += 1;
         if depth > 64 {
             return true;
         }
+        let Some(parent_id) = child.extends else {
+            return true;
+        };
         let Some(pc) = ctx.classes.get(parent_name).copied() else {
             return true;
         };
-        if reads(pc) {
+        if pc.id != parent_id || reads(pc) {
             return true;
         }
-        parent = pc.extends_name.as_deref();
+        child = pc;
     }
     false
 }

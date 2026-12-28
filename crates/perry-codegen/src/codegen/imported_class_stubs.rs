@@ -204,7 +204,9 @@ pub(super) fn build_imported_class_stubs(
             specialized_from: None,
             type_params: Vec::new(),
             extends: None,
-            extends_name: ic.effective_parent_name(),
+            extends_name: ic.effective_parent_name().filter(|parent| {
+                !(ic.parent_is_global && hir.classes.iter().any(|local| &local.name == parent))
+            }),
             native_extends: None,
             extends_expr: None,
             heritage_lexically_shadowed: false,
