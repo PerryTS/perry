@@ -1,5 +1,5 @@
 //! `node:sqlite` `DatabaseSync` and its `db.limits` object: ordinary objects
-//! that own a native payload (#11919, `docs/native-payload-pattern.md`).
+//! that own a native payload (#11919, `docs/src/internals/native-payload.md`).
 //!
 //! `DatabaseSync` is a class-S family: SQLite calls the authorizer, scalar
 //! functions and aggregates back synchronously. Each registration stores its

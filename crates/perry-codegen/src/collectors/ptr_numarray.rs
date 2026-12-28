@@ -1,5 +1,5 @@
-//! Representation-selection Phase 4a.3 (RFC `docs/representation-selection-rfc.md`
-//! §4 `Array<number>` row, §5.7): numeric-array locals proven for GUARD-FREE
+//! Representation-selection Phase 4a.3 (`internals/representation.md`
+//! §14): numeric-array locals proven for GUARD-FREE
 //! element access (`Ptr<NumArray>`).
 //!
 //! ## What this proves

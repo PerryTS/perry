@@ -2,7 +2,7 @@
 
 Perry compiles TypeScript to native executables: SWC parses, `perry-hir` lowers, `perry-transform` runs IR passes, `perry-codegen` emits LLVM, and the result links against `perry-runtime` and `perry-stdlib`.
 
-This file holds only what the code cannot tell you and what is expensive to get wrong. Design and internals live in `docs/src/` (`docs/src/SUMMARY.md` is the shelf); point-in-time evidence lives in `docs/audits/`.
+This file holds only what the code cannot tell you and what is expensive to get wrong. Design and internals live in `docs/src/` (`docs/src/SUMMARY.md` is the shelf); measurements and other evidence of one moment go in the pull request.
 
 ## Where the change goes
 
@@ -19,7 +19,7 @@ Find the crate that already owns the behavior before writing: the pipeline order
 - A change touching `crates/` adds `changelog.d/<PR>-<slug>.md` in the same PR, named for the real PR number. An all-zero `0000-` prefix fails `lint` outright; a wrong real number only warns, because backfills and stacked PRs legitimately name another PR. The `skip-changelog` label covers typo and CI-only churn. Never edit `CHANGELOG.md`; it is frozen.
 - A change to the CLI, the stdlib or a runtime API updates `docs/src/` in the same PR; the `check` tier regenerates the API docs and asserts no drift.
 - Commits keep the loose `feat:` / `fix:` / `docs:` / `chore:` prefix the log already uses.
-- Read `MERGE_GUIDE.md` before landing a queue of PRs.
+- Read `docs/src/contributing/merging.md` before landing a queue of PRs.
 
 ## Comments
 

@@ -1,6 +1,5 @@
 //! Representation-selection Phase 4a.3: guard-free `Ptr<NumArray>` element
-//! access lowering (RFC `docs/representation-selection-rfc.md` §4
-//! `Array<number>` row, §5.7).
+//! access lowering (`internals/representation.md` §14).
 //!
 //! The eligibility proof lives in `collectors/ptr_numarray.rs`; this module
 //! holds the per-site consumers: the in-bounds site proof and the guard-free

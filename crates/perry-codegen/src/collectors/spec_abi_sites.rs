@@ -1,5 +1,5 @@
-//! Representation-selection Phase 2 (RFC `docs/representation-selection-rfc.md`
-//! §5.4): whole-module, ctx-free pre-pass that derives **call-site
+//! Representation-selection Phase 2 (`internals/representation.md`
+//! §4): whole-module, ctx-free pre-pass that derives **call-site
 //! representation judgments** for direct user-function calls, so codegen can
 //! emit one bounded specialized entry per function and route statically-proven
 //! sites to it with **no per-call guard**.

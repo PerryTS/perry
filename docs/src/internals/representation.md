@@ -1,33 +1,15 @@
 # Whole-program representation
 
-How Perry chooses the machine representation of each value: wpfacts decides it for the whole
-program, and codegen obeys. This is the current design. It replaces the per-site selection of the
-[representation-selection RFC](https://github.com/PerryTS/perry/blob/main/docs/representation-selection-rfc.md) for scalars, the internal ABI and heap slots: it
-overrides RFC §5.2 (profitability term), RFC §5.4 (tuple specialization and budgets) and RFC §6
-(the per-phase, per-local selection). RFC §5.3 operation semantics, the RFC §5.5 acceptance
-contracts, RFC §5.6 GC rules and the RFC §5.7 Phase 4b rejection stay in force. Section numbers
-below (§1–§9) are the ones code comments cite. The facts themselves are described in
-[Program facts](program-facts.md).
+How Perry chooses the machine representation of each value: `perry-wpfacts` decides it
+for the whole program, and codegen obeys. Read this before you change how a number, a
+parameter, a field or an array element is stored. Code comments cite the section
+numbers. The facts themselves are described in [Program facts](program-facts.md).
 
 ## 1. Why
 
-The chess beat-Bun round (Perry #14262, #14294, #14295) measured what per-site selection
-costs. Every attempt to add i32 values *locally* (int32 params, int32 call results, signed
-index params, a relaxed index split) moved the conversions to the neighbouring boundary and
-changed the total by −1 % to −6 %, sometimes by nothing. The remaining gap is spread over the
-whole program, not concentrated in a single loop:
-
-| workload (macOS arm64, instructions retired) | Perry | Bun AOT | ratio |
-|---|---:|---:|---:|
-| search 250000 | 41.36 G | 12.71 G | 3.3× |
-| perft 4 | 1.055 G | 0.375 G | 2.8× |
-| evaluate 100000 | 3.538 G | 1.433 G | 2.5× |
-| legal 10000 | 1.465 G | 0.436 G | 3.4× |
-
-The cause is structural. The ABI is boxed, numbers have two encodings (raw double and
-INT32-tagged), and codegen picks a representation per function, per local and per site. So
-one value is boxed for a call, unboxed by the callee, tag-tested on every read for the INT32
-case, and re-boxed at the return. Each local decision is correct. The sum is the gap.
+A value that is stored one way by the caller and another way by the callee is converted
+at every call. Choosing a representation per function or per site only moves the
+conversion to the next boundary, so the choice is made once for the whole program.
 
 ## 2. The rule
 
@@ -35,7 +17,7 @@ case, and re-boxed at the return. Each local decision is correct. The sum is the
    representation from the whole-program facts: bindings, temporaries, parameters, returns,
    call results, object fields and array elements. Codegen reads it and obeys it. Codegen
    never picks a representation itself: no per-site heuristics, no profitability rule, no
-   local promotion. This is the target design. While P5 is partial (§8), codegen still chooses
+   local promotion. Codegen still chooses
    per site in these places: the `$idx$i32` index-split clones, the `spec_abi` tuples, and the per-function collectors
    (`facts_int32_locals`) for a local the facts do not cover.
 2. **Representation-typed signatures are the internal ABI.** A function's parameters and
@@ -45,20 +27,20 @@ case, and re-boxed at the return. Each local decision is correct. The sum is the
    so no reader of a proven Number tests the INT32 tag.
 
 Conversions exist only at **boundaries**: native/FFI calls, the dynamic constructs listed in
-RFC §5.2 (soundness barriers), and ⊤ nodes, meaning nodes whose facts are unknown. Inside proven
+§10, and ⊤ nodes, meaning nodes whose facts are unknown. Inside proven
 code a value keeps the representation it was given from production to last use, except for the
 one exact widening §3 allows: an I32 value copied or joined into an F64 node takes a `sitofp`.
 
 A **conversion** here means re-encoding one value because two pieces of code disagree on its
 representation: box, unbox, tag test, retag. An *operation* whose JavaScript semantics compute
 in another domain is not a conversion. `a / b` on two I32 operands is a double division
-(RFC §5.3), and the `sitofp` it emits belongs to the operation, the same as `x | 0` emitting
+(§11), and the `sitofp` it emits belongs to the operation, the same as `x | 0` emitting
 ToInt32.
 
 ## 3. Representations and how wpfacts assigns them
 
-The scalar lattice is `I32 ⊑ F64 ⊑ Boxed` (Bool and the pointer representations of RFC §5.1
-follow the same rule in later phases). `Boxed` is ⊤ and always sound.
+The scalar lattice is `I32 ⊑ F64 ⊑ Boxed` (Bool and pointers follow
+the same rule). `Boxed` is ⊤ and always sound.
 
 - **F64**: the node's values are all Numbers (the `prims` fact is exactly `{number}`).
 - **I32**: F64 holds, *and* the interval fact proves every value integral and inside
@@ -68,11 +50,11 @@ follow the same rule in later phases). `Boxed` is ⊤ and always sound.
   impossible.
 - **Boxed**: everything else, including every ⊤ node.
 
-**Int demand** replaces the RFC §5.2 profitability term with a fact. It is a backward property
+**Int demand** says whether an integer is worth having. It is a backward property
 computed by the solver: a node has int demand when an int consumer is reachable from it along
 copy edges. Int consumers are array and typed-array indices, bitwise operands, `Math.imul`,
 int typed-array stores, and switch/compare chains against int constants. A counter that feeds
-only double arithmetic (the `15_mandelbrot` case from #7128) has no int demand, so it stays F64
+only double arithmetic (the `15_mandelbrot` benchmark) has no int demand, so it stays F64
 and pays no conversion. A chess square feeds indices on every path, so it is I32 everywhere it
 flows. Because demand is a whole-program fact, it gives the same answer in the caller, the
 callee, the field and the array element. That shared answer is what removes the churn.
@@ -86,8 +68,7 @@ through filters.
 native `add`/`sub` with no check. When every consumer of the result is a ToInt32 context, the
 operation lowers to a wrapping i32 `add`/`sub`, which equals ToInt32 of the exact double. `*`
 qualifies only when the interval proves `|a·b| < 2^53`, because `(a*b)|0` is not
-`Math.imul(a, b)` above that bound. No other operation is inferred as integral (RFC §5.3 still
-holds).
+`Math.imul(a, b)` above that bound. No other operation is inferred as integral (§11).
 
 **Joins.** A copy edge from an I32 node into an F64 node is a widening (`sitofp`, exact). It
 happens where the program merges an integer with a non-integer, and where an int-demanded value
@@ -99,22 +80,19 @@ are exact and test no tag; they are the one representation change inside proven 
 
 - Each function has **one signature**: the representation of each parameter node and of the
   return node. Parameter nodes already join every caller's arguments, so one signature serves
-  every resolved call. That replaces the RFC §5.4 specialization tuples, the per-function and
-  module budgets, `PERRY_SPECIALIZED_ABI_MAX` and the boxed-plus-one-tuple scheme: there is
-  nothing to bound, because there are no clones.
+  every resolved call, and there are no clones to bound.
 - A resolved call (the call graph edge is known, so the callee set is exactly known)
   passes and receives raw values. Main serves a typed signature only to a call whose callee
   is exactly one body at every copy of the call, with no spread; any other call, including one
   that resolves to several callees, takes the boxed entry. Calling several differently typed
-  callees through the join of their signatures is open P2 work.
+  callees through the join of their signatures is not implemented.
 - **Boxed adapters** are emitted only for escaping functions: a function whose value reaches a
   ⊤ node, a native callback, a dynamic call site, a module export consumed outside the program,
-  or a reflective surface. The adapter unboxes under the RFC §5.5 contracts and calls the typed
-  body. Non-escaping functions have no boxed entry at all. This is open P2 work: today every
+  or a reflective surface. The adapter unboxes under the §12 contracts and calls the typed
+  body. Non-escaping functions have no boxed entry at all. This is not implemented: every
   function keeps its boxed entry.
-- Methods follow the same rule (receiver plus parameters). This absorbs the approved "Phase 2
-  for methods" work: `spec_abi` on methods becomes the general ABI, not a special case.
-- GC: raw pointer parameters keep the RFC §5.6 spill-to-shadow-slot rule. Raw scalars are not roots.
+- Methods follow the same rule (receiver plus parameters).
+- GC: raw pointer parameters keep the §13 spill-to-shadow-slot rule. Raw scalars are not roots.
 
 ## 5. Canonical doubles
 
@@ -123,7 +101,7 @@ are exact and test no tag; they are the one representation change inside proven 
 - No Number is INT32-boxed. The runtime has no API that builds one, and compiled code never
   tests for the INT32 tag on a Number, proven or not.
 - Heap storage is already canonical on the proven paths: number fields are raw IEEE bits
-  (RFC §5.7 4b, finding 1), `runtime_store_jsvalue_slot` canonicalizes INT32 stores (4b.2), and
+  (§14), `runtime_store_jsvalue_slot` canonicalizes INT32 stores (4b.2), and
   `canonicalize_array_numeric_store_bits` does the same for arrays.
 
 ## 6. Boundaries
@@ -131,18 +109,13 @@ are exact and test no tag; they are the one representation change inside proven 
 Boundaries are exactly these:
 
 - native/FFI calls, with the manifest-declared representations as the contract
-- RFC §5.2's soundness barriers (eval, `with`, Proxy, accessors on proof-relevant objects,
+- §10's soundness barriers (eval, `with`, Proxy, accessors on proof-relevant objects,
   reflection, `delete`, prototype mutation, catch joins)
 - ⊤ nodes
 - escaping-function adapters (§4)
 
-Every boundary is explicit in the IR, and a per-module dump lists them with their counts
-(§8, P0). A conversion anywhere else, other than the §3 I32-to-F64 widening, is a bug in the facts or a codegen site that is not yet
+Every boundary is explicit in the IR. A conversion anywhere else, other than the §3 I32-to-F64 widening, is a bug in the facts or a codegen site that is not yet
 following them; it is never a tuning choice.
-
-The chess benchmark is closed by design: none of these boundaries occurs in its hot paths.
-That makes it the end-to-end test:
-**any boundary in a chess hot function is a defect to fix, not a cost to accept.**
 
 ## 7. Fields and array elements
 
@@ -165,45 +138,107 @@ heritage whose instances no generic reader such as JSON can reach. Every other t
 the ordinary JSValue layout, and a lane-key site whose receiver the facts do not prove goes
 through `js_object_rest_get` / `js_object_rest_set`.
 
-## 8. Phasing
+## 8. What follows the facts
 
-Each phase is sound on its own and ships with probes, parity tests, an env switch that restores
-the previous behaviour (`PERRY_WP_REP_P1`, `PERRY_WP_REP_P2`, `PERRY_WP_REP_TEMPS`,
-`PERRY_FACTS_AT_REST`, `PERRY_FACTS_INT_DEMAND`), a changelog fragment, rustfmt and the
-file-size allowlist. P3 has none: the INT32 encoding it removed no longer exists. Per the structural-only rule, no phase adds a cache, a side table or a
-memo: the representation is a field of the node's facts.
+| Phase | State |
+|---|---|
+| P0: every node has a representation and int demand, exported to codegen | done; there is no count of boundaries per module |
+| P1: locals, loop variables and temporaries obey, with the ring rule for `+ - *` | done |
+| P2: typed signatures (§4) | partly: a parameter the facts give I32 takes an i32 slot on entry, and a call whose every callee returns numbers is a number. The calling convention is still boxed, plus the `spec_abi` specializations |
+| P3: no INT32-boxed numbers (§5) | done |
+| P4: fields and elements (§7) | done for the templates wpfacts admits |
+| P5: codegen makes no choice of its own | partly: the places in §2, rule 1 remain |
 
-- **P0: export** (landed; the boundary census is open). wpfacts computes `rep` and the int-demand fact for every node and exports it
-  to codegen (bindings, params, returns, call results, fields, elements), with a dump and a
-  boundary census per module. No codegen change. Acceptance: chess and the tssrc corpus dumps
-  show which nodes are I32, F64 and Boxed, and tssrc compile RSS stays within +5 %.
-- **P1: locals and temporaries obey** (landed). Binding slots, loop phis and expression temporaries
-  take the fact's representation, and the ring rule applies to `+ - *`. This subsumes
-  `facts_int32_locals` and the Phase 1 canonical-i32-locals collector.
-- **P2: typed signatures** (partial). §4 for functions and methods, with boxed adapters only
-  for escaping functions. This retires `spec_abi_sites`, the tuple keys and the budgets. Landed
-  (#14328): wpfacts computes the signatures, a parameter the facts give `I32` takes the
-  canonical-i32 slot at entry, and a call whose every callee returns only Numbers is a Number.
-  The calling convention itself, the boxed adapters and the retirement are the remaining work.
-- **P3: canonical Numbers** (landed). §5. No Number is INT32-boxed, and no reader tests the
-  INT32 tag.
-- **P4: fields and elements** (landed for admitted templates). §7, with I32 at rest for the
-  fields and elements wpfacts admits.
-- **P5: retire the heuristics** (partial: the RFC §5.2 profitability term is gone; int
-  demand decides). Delete the `$idx$i32` index-split
-  clones, `spec_abi` tuples, `facts_int32_locals` and the remaining per-site representation
-  choices in codegen, so that codegen has exactly one source for representation.
+`PERRY_WP_REP_P1`, `PERRY_WP_REP_P2`, `PERRY_WP_REP_TEMPS`, `PERRY_FACTS_AT_REST` and
+`PERRY_FACTS_INT_DEMAND` turn parts of this off, to find out which one causes a fault.
+No phase may add a cache, a side table or a memo: the representation is a field of the
+node's facts.
 
-## 9. Acceptance
+## 9. Checking a change
 
-- **Chess, macOS instructions retired:** Perry is below Bun AOT on all four workloads (search
-  250000, perft 4, legal 10000, evaluate 100000). Peak RSS is no worse than today. The chess
-  source is not changed.
-- **Structural proof on chess:** in the post-`-O3` hot functions (move generation, make/unmake,
-  attack tests, evaluation, search) there are **zero** boxing or unboxing runtime calls,
-  **zero** INT32 tag tests, and no `sitofp`/`fptosi` except those that belong to an operation
-  (§2). The P0 boundary census for those functions is empty.
-- **Exactness:** the RFC §7 gap corpus, conformance smoke and the RFC §5.6.1 GC matrix show zero new
-  failures at every phase. Any new representation file is registered in the matrix corpus.
-- **Compile cost:** tssrc compile time and RSS are measured at every phase, with a budget of
-  +5 % RSS.
+- The program cases of `language/` and `typescript/` and the collector matrix of §13
+  show no new failure. A micro benchmark is not enough: more type knowledge reaches
+  fast paths that it never runs.
+- The optimized IR of the hot function has no boxing call, no INT32 tag test and no
+  `sitofp` or `fptosi` other than those of an operation (§2).
+- Compile time and memory on a large program stay within 5 %.
+
+## 10. Soundness barriers
+
+Perry has no deoptimization, so a representation must be proven; what is not proven is
+`Boxed`. A TypeScript annotation proves nothing. These constructs force `Boxed`, or a
+checked guard, on every value whose proof depends on them. The code and `--opt-report`
+call them the "§5.2 barriers":
+
+- accessors and `Proxy` on an object whose shape the proof uses;
+- `eval`, `new Function` and `with` in scope;
+- a call whose target is unknown;
+- native and FFI calls, whose declared representations are the contract;
+- reflection on the object (`Reflect.*`, `Object.defineProperty`,
+  `getOwnPropertyDescriptor`), and `delete`;
+- a prototype change (`setPrototypeOf`, `__proto__`) that reaches the shape;
+- a `catch` join, unless every throwing path agrees.
+
+## 11. Operations keep their JavaScript result
+
+- `+ - * /` on numbers are double operations. An I32 that enters one becomes a double
+  first, which is exact.
+- I32 operations are exact only where the language already works on integers: bitwise
+  operators, `Math.imul`, integer typed-array elements and array indices. An addition
+  may stay in I32 only under the ring rule of §3.
+- F32 is a storage format, for `Float32Array` elements and `Math.fround`. Arithmetic
+  widens to double first. No value is ever narrowed to F32 by inference.
+
+## 12. Entering a proven context
+
+A boxed value that enters typed code is checked. A value the row does not accept takes
+the boxed path, which throws or converts as the language says. It is never converted
+silently.
+
+| Target | Accepts |
+|---|---|
+| F64 | any number |
+| I32, U32 | a number with an exact integral value in range; where the language applies ToInt32, any number through the NaN-safe `toint32_wrap`, never a raw `fptosi` |
+| F32 | a number that is exact in single precision |
+| Bool | `true` and `false` |
+| String | a heap or short string |
+| Pointer to a shape | an object with that class or shape |
+
+NaN, the infinities, `-0`, fractions and out-of-range integers fail the I32 check.
+
+## 13. Pointers under a moving collector
+
+- Raw scalars are not roots.
+- A raw pointer is a precise root in a registered slot, which the collector rewrites.
+- A typed function stores each raw pointer parameter in such a slot on entry and reads
+  it again after every safepoint: a call, an allocation, a loop back edge.
+- An address derived from a pointer, such as the data of a typed array, lives only
+  between two safepoints and is computed again after each one.
+
+`scripts/gc_repsel_matrix.sh` runs the cases in the `representation/` and `gc/` folders
+of `tests/parity/` under every collector mode. A new representation puts its case in a
+`representation/` folder and extends
+`tests/parity/language/object/representation/gc-stress.ts`, which allocates enough to
+make the collector run. An arm whose collector never ran counts as unverified, not as
+passed; `tests/parity/gc_matrix_inert_arms.txt` lists the arms known to be so.
+
+## 14. Fields and arrays keep their layout
+
+Object fields are not stored unboxed beyond the I32 lanes of §7:
+
+- a number field already holds the raw bits of its double;
+- a raw string pointer would exclude short strings, which live inside the value;
+- another raw kind would need a layout test in every direct reader of a slot, such as
+  `JSON.stringify` and `util.inspect`, and costs more than it saves.
+
+A store into a field of a proven shape skips `js_gc_note_slot_layout` when the value
+cannot be a pointer, and `js_string_addref_if_heap_string` when it cannot be a heap
+string. Both conditions look at the **value**, never at the declared type of the field:
+a field declared `boolean` can receive a string through `any`. The write barrier stays,
+and so do both calls on a receiver that is only guarded.
+
+A local `number[]` is read and written without guards (`collectors/ptr_numarray.rs`)
+when it is created empty or with a fixed length, never leaves the function except by
+`return`, and only grows. An array created with a length can hold holes, so its
+unguarded reads are limited to places that convert to a number. An indexed write to any
+prototype object in the module turns the optimization off.

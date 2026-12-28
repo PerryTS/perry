@@ -1,10 +1,13 @@
-# Native payload pattern: an ordinary object that owns native state
+# Native Payloads
 
-Tracking: #11919 (item P0). Code: `crates/perry-runtime/src/native_payload.rs`
-(the API and its rules), `native_handle.rs` (the payload cell),
-`native_class_ids.rs` (family ids). First families: crypto `Hash`, `Hmac`,
-`Cipheriv`, `Decipheriv` (`perry-stdlib/src/crypto/hash_handles.rs`,
-`cipher.rs`).
+How to write a JavaScript object that owns native state, such as a hash, a database
+or a socket: an ordinary object with one traced cell that holds the Rust value. Read
+this before you add such an object to the runtime, the standard library or a binding
+crate.
+
+The API and its rules are in `crates/perry-runtime/src/native_payload.rs`, the cell in
+`native_handle.rs`, the class ids in `native_class_ids.rs`. The smallest complete
+example is `Hash` in `crates/perry-stdlib/src/crypto/hash_handles.rs`.
 
 ## The shape
 
@@ -50,7 +53,7 @@ object is the only owner of its payload, and the collector sees that edge.
    thread-locals (it runs inside a collection or during thread teardown).
 4. `external_bytes` counts memory the payload really retains (heap buffers it
    owns), re-stated when that changes. Do not count transient work buffers or
-   bytes that were already handed to JS (#11549).
+   bytes that were already handed to JS.
    A payload's working buffers come from `PayloadBuffer` (below), whose
    owner counts them exactly; add `owner.bytes()` into the stated bytes.
 5. Do not hold the `&mut T` from `payload_mut` across `close` or `attach` of the same
@@ -80,19 +83,17 @@ never traced, never a JS value or a GC pointer.
   `alloc(opaque, size)` / `free(opaque, ptr)` (`BufferOwner::hook()`,
   brotli's `CAllocator` shape; the size rides in a 16-byte prefix). Keep an
   owner clone in the codec state so `opaque` outlives every block.
-* Every byte comes from one internal function, `backing`, today the global
-  allocator (mimalloc on 64-bit). The region page-run allocator replaces
-  that function only.
+* Every byte comes from one internal function, `backing`, the global allocator.
 * zlib (`perry-ext-zlib`): brotli's state and every brotli allocation (both
   directions), the inflate state with its 32 KiB window, and the output
   scratch are buffers. The deflate compressor's arrays are boxed inside
   miniz_oxide and zstd allocates in C without a hook here, so those stay
   on their own allocators with their sizes stated as before.
 
-## Per-family conversion checklist (Codex lanes)
+## Converting a family
 
-For family `X` (currently `register_handle` / `register_reclaimable_handle`
-plus dispatch-hub arms):
+For a family `X` that still uses `register_handle` or
+`register_reclaimable_handle` and arms in the dispatch hub:
 
 1. Measure node first: `Object.keys(x)`, `JSON.stringify(x)`,
    `x.constructor.name`, `Object.getOwnPropertyNames(Object.getPrototypeOf(x))`,
@@ -162,7 +163,7 @@ Legacy and N cells keep their layout and size; the owner stays zero for N.
 | S | Registered synchronous C callback, through userdata | node:sqlite DatabaseSync UDF, aggregate/window, authorizer | `links_owner: true` |
 | A | Completion delivered later by the event pump | net/tls, http/ws, zlib/fs streams, fs.watch, child_process, readline, MessagePort | `links_owner: true` |
 | C | Callback arguments live for one call | sqlite Session/applyChangeset filter and onConflict | stack userdata with runtime handles |
-| N | No JS callbacks | crypto, StringDecoder, sync zlib, rustls verifier; bun:sqlite/better-sqlite3 today | `links_owner: false` |
+| N | No JS callbacks | crypto, StringDecoder, sync zlib, rustls verifier; bun:sqlite/better-sqlite3 | `links_owner: false` |
 
 Statements, SQLTagStore and iterators are S entries through their database
 owner, held in their own JS state. A one-shot zlib callback has no payload
@@ -268,7 +269,7 @@ N checklist:
 2. Use the ordinary payload conversion checklist. Add no callback sites,
    keep-alive pins or pending-exception machinery.
 
-The first S family is node:sqlite (`perry-stdlib/src/sqlite/database_sync.rs`,
+The model for an S family is node:sqlite (`perry-stdlib/src/sqlite/database_sync.rs`,
 `statement_sync.rs`, `sqlite_callbacks.rs`, `tag_store.rs`, `session.rs`):
 
 * `DatabaseSync` owns the `sqlite3*`; its payload exists only while open.
@@ -301,14 +302,11 @@ The first S family is node:sqlite (`perry-stdlib/src/sqlite/database_sync.rs`,
   `native_payload::define_own_accessor`; a constructor export materializes
   its prototype when the export is created (`native_payload::prototype`).
 
-In each family conversion PR, delete its callback id registries and scanners,
-`js_write_barrier_root_nanbox` callback "rooting", and listener/pipe tables
-keyed by id. For sqlite this includes NODE_SQLITE_CUSTOM_FUNCTIONS,
-NODE_SQLITE_CUSTOM_AGGREGATES, NODE_SQLITE_ACTIVE_AGGREGATES,
-scan_node_sqlite_roots_mut and release_node_sqlite_authorizer_in_freed_ranges.
-These deletions belong to the family lanes; the runtime API adds none of them.
+Converting a family also deletes its callback id registries and their scanners, the
+`js_write_barrier_root_nanbox` calls that "root" callbacks, and the listener and pipe
+tables keyed by id.
 
-## Stream families (STREAM-PAYLOAD-DESIGN)
+## Stream families
 
 A family whose node objects are streams (zlib's `Gzip`…, crypto's `Hash`,
 `Cipheriv`, `Sign`…) is an ordinary runtime Transform/Writable whose payload
@@ -365,7 +363,7 @@ cell, one lifecycle, one owner link. The descriptor's first word is perry-ffi's
 layout digest; the runtime refuses a descriptor with another one. Every rule
 above holds unchanged.
 
-## Families that own a transport (NET-TRANSPORT-DESIGN)
+## Families that own a transport
 
 A socket, server or other turnloop transport is an A family whose payload is
 `TransportPayload<E>`: the runtime's `TransportCore` first (an opaque fixed

@@ -1,86 +1,34 @@
-# WASI Preview 1 output (`--target wasi --wasi-preview 1`)
+# The WASI Preview 1 Host Contract
 
-**Status: implemented ([#13259](https://github.com/PerryTS/perry/issues/13259)).**
-This page is the contract `--target wasi --wasi-preview 1` implements and the
-`wasi-execution` CI job qualifies. Nothing here changes
-`--target wasi` (WASI 0.2 components), the browser `wasm`/`web` targets or the
-native targets. [WASI_P1_HOSTING.md](WASI_P1_HOSTING.md) is the unrelated
-`node:wasi` input support.
-
-`--target wasi --wasi-preview 1` is a sibling of `--target wasi`. It reuses the same wasm32
-lowering and the same runtime layout, and emits
-a **core module** (not a component) for hosts that provide
-`wasi_snapshot_preview1`. It links with `wasm-ld` alone: the runtime archive
-bundles wasi-libc's `crt1-command.o` and `libc.a`, so wasi-sdk is optional.
-Release bundles install `wasi-libc-NOTICES.txt` alongside the P1 runtime archive.
-The linker is wasi-sdk's `wasm-ld` when `WASI_SDK_PATH` (or `/opt/wasi-sdk`)
-holds one, else `wasm-ld` on `PATH` (LLVM's lld), else the lld built into
-`perry`, so a release compiler on Linux x86_64 or macOS ARM64 needs no external
-tool. An external `wasm-ld` always wins. The built-in lld runs in a child
-`perry` process, since lld exits on a fatal error. A source build carries it
-when `target-wasi` is on and static `liblldWasm.a` and `liblldCommon.a` are in
-`$PERRY_LLD_DIR/lib` (headers in `$PERRY_LLD_DIR/include`) or in
-`$LLVM_SYS_231_PREFIX/lib` (Debian/Ubuntu: `liblld-23 liblld-23-dev`);
-Homebrew's `lld@22` ships dylibs only. Windows builds never carry it: their
-LLVM is `LLVM-C.dll` with the `/MD` CRT, which LLVM's static `/MT` libraries
-cannot join.
-`PERRY_EXTRA_LINK_ARGS` reaches `wasm-ld` directly; a clang-style `-Wl,a,b`
-is unwrapped to `a b`. Reusable component authoring stays on the Component
-Model; see [the roadmap decision](WASI_ROADMAP.md#decision-support-p1-inputs-and-a-qualified-p1-output).
-
-How it landed:
-
-1. This documentation (#13280).
-2. The runtime builds for `wasm32-wasip1`; networking operations return "not
-   supported" (#13298).
-3. The `--target wasi --wasi-preview 1` compiler target, with hello, filesystem, exception
-   and forced-GC acceptance and a check that the module imports only
-   `wasi_snapshot_preview1` (#13343).
-4. A runtime bundle with the Node-module crates (http, zlib, ws and others)
-   (#13356).
-5. Inbound TCP and signals on standard imports, qualified with a reference
-   host (#13376), then the opt-in `perry_net` outbound and DNS imports
-   (#13386).
-6. The opt-in `perry_host.discard_pages` import: with `PERRY_WASM_DISCARD=1`
-   the runtime offers freed memory back to the host (#13417).
-7. The opt-in static relocation model for wasm32 objects,
-   `PERRY_WASM_STATIC_RELOC=1` (#13388), and release packaging of the P1
-   runtime archive beside the P2 one (#13394). The proposed pass that kept
-   SjLj block-crossing values in stack slots was not needed: WASI `try`
-   lowers to native wasm exception handling with no `setjmp` (#13337).
+What a program built with `--target wasi --wasi-preview 1` expects from the
+application that runs it. Read this if you embed such a module in your own host.
+To compile and run one with Wasmtime, [WASI](wasi.md) is enough.
 
 ## Host requirements
 
 - A core-module host with `wasi_snapshot_preview1`.
 - WebAssembly exception handling (the standard proposal, `try_table` and
-  `throw_ref`). Generated try blocks and the runtime catch with native wasm
-  EH, as on P2, so older hosts need `-W exceptions=y` (Wasmtime) or the
-  equivalent.
+  `throw_ref`). An old Wasmtime needs `-W exceptions=y`.
 - No other imports unless the program was compiled with one of the opt-in
   extensions below.
 
-## Baseline profile
+## Without extensions
 
-Only standard `wasi_snapshot_preview1` imports. The compiler's default output
-imports nothing else, whatever Node modules the program links.
-
-Works: arguments and environment, clocks, random, stdio, filesystem through
-preopens, `poll_oneoff` timers, exceptions, the collector, and promise
-microtasks. `parallelMap`, `parallelFilter` and `spawn` run sequentially on
-the current agent, as on P2.
+The module imports `wasi_snapshot_preview1` and nothing else, whatever Node
+modules the program links. [WASI](wasi.md#what-works) lists what the program can
+use.
 
 Inbound TCP uses `sock_accept`, `sock_recv`, `sock_send` and `sock_shutdown` on
 listeners the embedder pre-opens (see [Environment conventions](#environment-conventions)).
-Plain Wasmtime's p1 layer does not implement these four calls (it reports
+Plain Wasmtime does not implement these four calls (it reports
 `ENOTSOCK`), so a module that serves TCP needs an embedder that does. Modules
 that do not use sockets run on plain Wasmtime.
 
 While the module is idle it waits in a single `poll_oneoff` over every open
 socket, the signal stream, fd 0 once the program reads standard input, and the
-next timer deadline. The reference host in `tests/integration/wasi/p1-host` (Unix only;
-built and exercised by the `wasi-execution` job) implements these calls over a
-single descriptor table and is what the inbound-TCP, signal and stdin cases
-run under.
+next timer deadline. The reference host in `tests/integration/wasi/p1-host`
+(Unix only) implements these calls over a single descriptor table. Start from it
+when you write your own.
 
 Fails with a documented error:
 
@@ -88,16 +36,13 @@ Fails with a documented error:
 | --- | --- |
 | Outbound `net` connect, `dns.lookup` (no `perry_net`) | "not supported" (`ENOTSUP`), reported as the usual asynchronous socket error or lookup error |
 | `listen()` with no pre-opened listener left | `EADDRNOTAVAIL` |
-| `child_process` creation | catchable `ERR_NOT_SUPPORTED`, as on P2 |
+| `child_process` creation | catchable `ERR_NOT_SUPPORTED` |
 | Memory discard (no `perry_host`) | no-op |
 
 Preview 1 has no socket creation, `connect` or name resolution, and no way to
-release memory pages, so those cannot be standard imports. Existing
-non-standard conventions (WasmEdge's `sock_open` family, WASIX) are not
-implemented by Wasmtime. The extensions below are Perry-named, documented and
-opt-in at compile time.
+release memory pages. The extensions below add them, one compile setting each.
 
-## Import gating
+## Turning extensions on
 
 | Compile setting | Imports of the output |
 | --- | --- |
@@ -169,8 +114,8 @@ An IPv4 address is its 4 octets followed by 12 zero bytes; an IPv6 address is
 its 16 octets. An empty stream with status 0 is treated as status 3.
 
 `resolve` serves only the synchronous `dns.lookup`: the guest waits on the fd
-with `poll_oneoff`, so the call blocks the thread until the answer, as P2's
-resolver does. Connections made by `net` use `tcp_connect` and do not block.
+with `poll_oneoff`, so the call blocks the thread until the answer, as the
+0.2 resolver does. Connections made by `net` use `tcp_connect` and do not block.
 
 ### Rights the embedder grants
 
@@ -187,9 +132,6 @@ back to the host (for example with `madvise`). The return value is:
 
 - `1`: the range now reads as zero. The runtime may rely on that.
 - `0`: the host did nothing. The runtime stops calling.
-
-The WebAssembly memory-control proposal's `memory.discard` has the same
-zero-fill semantics and would replace the import if it ships.
 
 Contract for the host:
 
@@ -216,7 +158,7 @@ What the runtime offers, only in a module built with `PERRY_WASM_DISCARD=1`:
 
 ## Environment conventions
 
-These need no import; they are part of the baseline profile.
+These need no import; they are part of every module.
 
 - `PERRY_LISTEN_FDS`: comma-separated fds of pre-opened listening sockets.
   Each `listen()` claims the next unclaimed one in order and ignores the

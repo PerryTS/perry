@@ -2,8 +2,8 @@
 //
 // Every other file in the representation corpus is a small, fast correctness
 // test -- and measurably performs ZERO garbage collections, which makes every
-// GC env-var arm inert against it (see docs/representation-selection-rfc.md
-// 5.6 and issues #6942 / #6946). This file is the corpus member that actually
+// GC env-var arm inert against it (see internals/representation.md
+// §13 and issues #6942 / #6946). This file is the corpus member that actually
 // reaches the collector: each representation-selected local is held live
 // ACROSS escaping allocation churn, so a collection can land while the
 // representation's value is in flight.
