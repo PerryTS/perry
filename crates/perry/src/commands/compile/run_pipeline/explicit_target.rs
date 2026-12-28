@@ -13,6 +13,7 @@ pub(super) const WEB_PAGE_TARGET: &str = super::super::web_target::WEB;
 /// Which `perry-host.js` the module of a web page needs.
 #[derive(Clone, Copy)]
 pub(super) enum WebHost {
+    #[cfg_attr(not(feature = "target-wasi"), expect(dead_code))]
     Plain,
     /// The program draws through `perry/ui`.
     Dom,

@@ -342,6 +342,8 @@ pub(super) fn outstanding() -> usize {
 
 pub(super) fn begin_teardown() {
     TEARDOWN.with(|t| t.set(true));
+    #[cfg(unix)]
+    accept_retry::release_descriptor();
 }
 
 /// Whether agent teardown began: no close-callbacks phase runs again.

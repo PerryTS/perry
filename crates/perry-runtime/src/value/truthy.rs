@@ -27,18 +27,14 @@ pub extern "C" fn js_is_truthy(value: f64) -> i32 {
         return 1;
     }
 
-    // Check for NaN-boxed string (empty string is falsy)
-    if crate::value::is_heap_string_bits(bits) {
-        let str_ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
-        if str_ptr.is_null() {
-            return 0;
+    if is_string_bits(bits) {
+        if is_short_tag_bits(bits) {
+            return i32::from(short_tag_has_text(bits));
         }
-        // Empty string is falsy
-        let len = crate::string::js_string_length(str_ptr);
-        if len == 0 {
-            return 0;
-        }
-        return 1;
+        // The short tag covers inline and growing strings. Only a flat
+        // header remains, and this leaf must never materialize a string.
+        let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
+        return i32::from(crate::string::js_string_length(ptr) != 0);
     }
 
     // Check for NaN-boxed pointer (objects/arrays are always truthy)
@@ -73,13 +69,6 @@ pub extern "C" fn js_is_truthy(value: f64) -> i32 {
     // An internal word (`INTERNAL_WORD_TAG`) is no JS value.
     if (bits & TAG_MASK) == INTERNAL_WORD_TAG {
         return 1;
-    }
-
-    // Check for SHORT_STRING_TAG (inline SSO strings): falsy iff length is 0.
-    // Without this branch SSO empties would fall through to the f64 path,
-    // produce a non-zero non-NaN value, and report truthy.
-    if is_short_tag_bits(bits) {
-        return i32::from(short_tag_has_text(bits));
     }
 
     // A word with clear top 16 bits is a Number (a denormal double, or +0),

@@ -36,7 +36,7 @@ unsafe extern "C" {
 /// aborted. A miss (no in-flight fetch for the signal) is a no-op.
 ///
 /// A request rejects with the signal's reason (node), read here while the
-/// signal is live and kept rooted (`visit_abort_reasons`) until each request
+/// signal is live and kept rooted (`visit_pending`) until each request
 /// it aborted here has settled. A request another thread runs for this agent
 /// (posted) settles there and rejects with an `AbortError`.
 #[unsafe(no_mangle)]
@@ -53,7 +53,7 @@ pub extern "C" fn js_fetch_notify_signal_aborted(signal_ptr: i64) {
 
 /// Root `bits`, the reason of an abort that is about to cancel requests.
 fn begin_abort(bits: u64) -> usize {
-    REASONS.with(|r| {
+    PENDING.with(|r| {
         let mut r = r.borrow_mut();
         r.next = r.next.wrapping_add(1).max(1);
         let handle = r.next;
@@ -70,7 +70,7 @@ fn begin_abort(bits: u64) -> usize {
 /// The abort `handle` cancelled `n` requests here: its reason stays rooted
 /// until each of them has taken it (`take_abort_reason`).
 fn end_abort(handle: usize, n: usize) {
-    REASONS.with(|r| {
+    PENDING.with(|r| {
         let mut r = r.borrow_mut();
         if let Some(i) = r.live.iter().position(|a| a.handle == handle) {
             r.live[i].expected = Some(n);
@@ -91,19 +91,26 @@ struct AbortReason {
 }
 
 #[derive(Default)]
-struct Reasons {
+struct PendingFetch {
+    uploads: super::body_upload::Uploads,
     next: usize,
     live: Vec<AbortReason>,
 }
 
 thread_local! {
-    static REASONS: RefCell<Reasons> = RefCell::new(Reasons::default());
+    static PENDING: RefCell<PendingFetch> = RefCell::new(PendingFetch::default());
 }
 
-/// The reasons of aborts whose requests have not all settled: GC roots.
-pub(super) fn visit_abort_reasons<V: super::gc::FetchRootVisitor>(visitor: &mut V) {
-    REASONS.with(|r| {
-        for a in r.borrow_mut().live.iter_mut() {
+pub(super) fn with_uploads<T>(f: impl FnOnce(&mut super::body_upload::Uploads) -> T) -> T {
+    PENDING.with(|p| f(&mut p.borrow_mut().uploads))
+}
+
+/// The cancellation state is live from the first body read to the last rejection.
+pub(super) fn visit_pending<V: super::gc::FetchRootVisitor>(visitor: &mut V) {
+    PENDING.with(|r| {
+        let mut pending = r.borrow_mut();
+        pending.uploads.visit(visitor);
+        for a in &mut pending.live {
             visitor.visit_nanbox_u64_slot(&mut a.bits);
         }
     });
@@ -116,7 +123,7 @@ fn take_abort_reason(handle: usize) -> Option<u64> {
     if handle == 0 {
         return None;
     }
-    REASONS.with(|r| {
+    PENDING.with(|r| {
         let mut r = r.borrow_mut();
         let i = r.live.iter().position(|a| a.handle == handle)?;
         let a = &mut r.live[i];

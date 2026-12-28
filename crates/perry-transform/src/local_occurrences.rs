@@ -153,8 +153,8 @@ impl WriteCensus {
             Expr::Integer(_) | Expr::Number(_) => true,
             // Read before its `let` ran, a `var` is `undefined`: no effect.
             Expr::LocalGet(id) => !self.may_be_written(*id) && self.number_lets.contains(id),
-            Expr::Binary { left, right, .. } => {
-                self.is_fixed_number(left) && self.is_fixed_number(right)
+            Expr::Binary { .. } => {
+                perry_hir::walker::all_expr_children(expr, |child| self.is_fixed_number(child))
             }
             _ => false,
         }

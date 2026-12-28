@@ -421,7 +421,7 @@ fn is_empty_cell(id: LocalId) -> Expr {
 /// Does evaluating `e` always read the binding `id` first, with its check?
 fn always_checks(e: &Expr, id: LocalId) -> bool {
     match e {
-        Expr::Binary { left, right, .. } => always_checks(left, id) || always_checks(right, id),
+        Expr::Binary { .. } => crate::walker::any_expr_child(e, |child| always_checks(child, id)),
         Expr::Sequence(items) => match items.first() {
             Some(Expr::Conditional { condition, .. }) => {
                 let condition = match condition.as_ref() {

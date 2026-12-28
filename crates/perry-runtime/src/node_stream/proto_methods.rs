@@ -1001,7 +1001,7 @@ impl Prop {
             Prop::ReadableLength => data(StateData::ReadableBuffered),
             Prop::ReadableHwm => data(StateData::ReadableHwm),
             Prop::ReadableObjectMode => slot(Slot::ReadableObjectMode),
-            Prop::ReadableFlowing => slot(Slot::ReadableFlowing),
+            Prop::ReadableFlowing => readable_from_iterator::reported_flowing(stream),
             Prop::Readable => match slot(Slot::Readable) {
                 on if on.to_bits() == TAG_TRUE => flag(!stream_destroyed(stream)),
                 other => other,

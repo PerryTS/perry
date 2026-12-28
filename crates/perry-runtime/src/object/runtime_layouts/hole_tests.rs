@@ -189,6 +189,7 @@ static mut LITERAL_FAMILY: PerryLayoutDesc = PerryLayoutDesc {
 /// A class family instance with every slot the hole, and two of its keys: a
 /// late one and a declared one.
 pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate::StringHeader; 2]) {
+    crate::gc::initialize_runtime_fixture();
     let desc = std::ptr::addr_of!(CLASS_HOLEY);
     let object = crate::object::layout_desc::perry_alloc_layout(desc);
     (object, [H_A.string, H_B.string])

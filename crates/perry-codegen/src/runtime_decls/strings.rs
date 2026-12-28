@@ -86,6 +86,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // (`crates/perry-runtime/src/string.rs:88`)
     module.declare_function("js_string_append", I64, &[I64, I64]);
     module.declare_function("js_string_append_known_heap", I64, &[I64, I64]);
+    module.declare_function("js_string_append_short", I64, &[I64, I64]);
 
     // String methods (Phase B.12).
     // All take/return raw i64 string handles. Length args are i32.
@@ -1053,6 +1054,18 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6386: direct DataView accessor entries for statically-typed receivers
     // (kind codes = `DataViewKind` repr(i32) discriminants; trailing i32 is
     // the source-level argc, forwarded for the generic-dispatch fallback).
+    module.declare_function("js_buffer_numeric_plain", I32, &[DOUBLE]);
+    module.declare_function("js_buffer_read_direct", DOUBLE, &[DOUBLE, DOUBLE, I32]);
+    module.declare_function(
+        "js_buffer_write_direct",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
+    module.declare_function(
+        "js_buffer_numeric_builtin",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     module.declare_function(
         "js_data_view_get_direct",
         DOUBLE,

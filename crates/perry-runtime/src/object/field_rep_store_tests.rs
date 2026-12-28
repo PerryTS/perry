@@ -416,13 +416,15 @@ fn a_restamp_and_a_bound_change_keep_the_lanes() {
             LayoutWord(id),
             "a same-edge restamp is the same shape"
         );
-        let grown =
-            super::shapes::publish_object_live_slot_count(obj, d.live_inline_slot_count + 1);
-        assert_eq!(
-            slot_rep(rep_of(grown), 0),
-            REP_F64,
-            "a bound change moves no slot"
-        );
+        // Two bounds the object can have.
+        for bound in [d.live_inline_slot_count - 1, d.live_inline_slot_count] {
+            let moved = super::shapes::publish_object_live_slot_count(obj, bound);
+            assert_eq!(
+                slot_rep(rep_of(moved), 0),
+                REP_F64,
+                "a bound change moves no slot"
+            );
+        }
     }
 }
 

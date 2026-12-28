@@ -55,7 +55,7 @@ pub(crate) use direct::call_loop_callback;
 pub use direct::{DirectCall1, DirectCall2, DirectCall3, DirectCall4};
 
 pub(crate) use value_call::{
-    call_compiled_body_this, is_primitive_never_callable, native_call_value_this,
+    call_compiled_body_this, call_direct_body, is_primitive_never_callable, native_call_value_this,
 };
 pub use value_call::{
     js_closure_call_apply_with_spread, js_closure_call_array, js_native_call_value,

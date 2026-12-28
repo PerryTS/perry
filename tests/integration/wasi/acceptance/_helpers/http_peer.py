@@ -3,7 +3,9 @@
 `/end` ends the connection right behind its response, without announcing it.
 """
 import itertools
+import socket
 import socketserver
+import time
 
 numbers = itertools.count(1)
 
@@ -20,6 +22,10 @@ class Handler(socketserver.StreamRequestHandler):
             body = f"connection {connection} request {request}".encode()
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
             if line.split()[1] == b"/end":
+                # Separate the response and FIN so the guest can pool the
+                # socket before the close arrives during its 50 ms busy loop.
+                time.sleep(0.005)
+                self.request.shutdown(socket.SHUT_WR)
                 return
 
 

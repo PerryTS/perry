@@ -97,6 +97,29 @@ fn fixed_generator_slots(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
         });
     }
     collect_prealloc_box_ids_in_stmts(stmts, &mut shared);
+    // A closure of the parameter prologue (`function* g(a = () => b, b = 3)`)
+    // shares the parameters it reads with the record.
+    let returns_record = |stmt: &perry_hir::Stmt| {
+        matches!(
+            stmt,
+            perry_hir::Stmt::Return(
+                Some(Expr::LinkGeneratorPrototype {
+                    fixed_state: true,
+                    ..
+                }),
+                _
+            )
+        )
+    };
+    if stmts.iter().any(returns_record) {
+        for stmt in stmts.iter().filter(|stmt| !returns_record(stmt)) {
+            collect_closure_refs_and_writes_in_stmts(
+                std::slice::from_ref(stmt),
+                &mut shared,
+                &mut HashSet::new(),
+            );
+        }
+    }
     slots.retain(|id| !shared.contains(id));
     slots
 }

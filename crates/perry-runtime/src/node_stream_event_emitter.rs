@@ -411,29 +411,7 @@ fn is_undefined(value: f64) -> bool {
     value.to_bits() == super::TAG_UNDEFINED
 }
 
-/// The bytes of a string value (heap or inline), handed to `f`; `None` for
-/// any other value (a symbol, a number to be coerced).
-fn with_string_bytes<R>(key: f64, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    let value = JSValue::from_bits(key.to_bits());
-    if value.is_string() {
-        let ptr = value.as_string_ptr();
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: a string value's pointer names a live string header whose
-        // payload follows it.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(crate::string::string_data(ptr), (*ptr).byte_len as usize)
-        };
-        return Some(f(bytes));
-    }
-    if value.is_short_string() {
-        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let n = value.short_string_to_buf(&mut buf);
-        return Some(f(&buf[..n]));
-    }
-    None
-}
+use crate::string::with_string_bytes;
 
 /// `target[name]` answered by the shapes: an ordinary data property on the
 /// chain, or a definite miss at a null `[[Prototype]]`. `None` when the
@@ -2022,6 +2000,12 @@ fn stream_listeners_array_for_event(
 }
 
 pub(super) fn call_listener_args(stream: f64, listener: f64, args: &[f64]) -> f64 {
+    // SAFETY: the caller's live arguments.
+    if let Some(result) = unsafe {
+        crate::closure::call_direct_body(listener, crate::closure::JsThis::from_f64(stream), args)
+    } {
+        return result;
+    }
     if !is_callable_value(listener) {
         return f64::from_bits(super::TAG_UNDEFINED);
     }
@@ -2263,11 +2247,17 @@ pub(super) fn emit_stream_event_from_array(
     } else {
         crate::array::js_array_length(args_arr)
     };
-    let mut args = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        args.push(crate::array::js_array_get_f64(args_arr, i));
+    let mut args = [undefined_value(); 4];
+    if len as usize > args.len() {
+        let args: Vec<f64> = (0..len)
+            .map(|i| crate::array::js_array_get_f64(args_arr, i))
+            .collect();
+        return emit_stream_event(stream, event, &args);
     }
-    emit_stream_event(stream, event, &args)
+    for i in 0..len {
+        args[i as usize] = crate::array::js_array_get_f64(args_arr, i);
+    }
+    emit_stream_event(stream, event, &args[..len as usize])
 }
 
 #[path = "node_stream_event_emitter/listener_array.rs"]

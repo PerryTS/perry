@@ -62,6 +62,7 @@ impl<T> LazyStatic<T> {
         // that touched its own declaration has filled the slot already; the
         // outer value replaces that one, as in std, and leaks it.
         unsafe {
+            // GC_STORE_AUDIT(INIT): a native thread-local value, not a heap slot.
             slot.write(Some(value));
             match &*slot {
                 Some(value) => value as *const T as *mut u8,

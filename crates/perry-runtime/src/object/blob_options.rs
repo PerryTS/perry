@@ -98,10 +98,7 @@ fn blob_parts_array(parts: f64) -> Option<*const crate::array::ArrayHeader> {
         return None;
     }
     let arr = addr as *const crate::array::ArrayHeader;
-    let obj_type = unsafe {
-        (*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
-            .obj_type
-    };
+    let obj_type = unsafe { crate::value::addr_class::try_read_gc_header(addr)? }.obj_type;
     (crate::gc_type_is_array!(obj_type) || obj_type == crate::gc::GC_TYPE_LAZY_ARRAY).then_some(arr)
 }
 
@@ -139,16 +136,14 @@ pub extern "C" fn js_blob_prepare(parts: f64, options: f64) -> f64 {
                 crate::value::js_nanbox_string(crate::value::js_jsvalue_to_string(part) as i64)
             };
             let part = step.root_nanbox_f64(part);
-            let pushed = crate::array::js_array_push_f64(
-                out.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
-                part.get_nanbox_f64(),
-            );
+            let pushed =
+                out.with_mut_ptr(|p| crate::array::js_array_push_f64(p, part.get_nanbox_f64()));
             out.set_raw_mut_ptr(pushed);
             i += 1;
         }
-        result = crate::value::js_nanbox_pointer(
-            out.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64,
-        );
+        result = out.with_const_ptr(|p: *const crate::array::ArrayHeader| {
+            crate::value::js_nanbox_pointer(p as i64)
+        });
     }
     let o = crate::value::JSValue::from_bits(options.get_nanbox_f64().to_bits());
     if !crate::validators::received::is_nullish(o)

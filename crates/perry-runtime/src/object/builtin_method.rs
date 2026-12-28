@@ -1961,7 +1961,9 @@ pub unsafe extern "C-unwind" fn js_bm_lookup(
             return direct;
         }
     }
-    super::method_call::js_method_lookup(dir, recv, key_bits, hash, method_id)
+    let looked_up = super::method_call::js_method_lookup(dir, recv, key_bits, hash, method_id);
+    // The call half's `js_bm_` entry looks the method up after the arguments.
+    super::method_call::builtin_before_arguments(looked_up, recv, method_id)
 }
 
 #[cfg(test)]

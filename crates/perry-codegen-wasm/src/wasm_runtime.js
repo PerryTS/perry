@@ -2317,8 +2317,14 @@ const __memDispatch = {
   // A `for...of` over a value annotated Map or Set (HIR `collection_walk`): `undefined`
   // walks the collection with its cursor, which steps the collection's own iterator; any
   // other value is iterated by the protocol.
-  rt_collectionWalkIterator: (v, isSet, view) => v instanceof (isSet ? Set : Map) ? undefined
-    : __memDispatch.rt_getIterator(view ? v[["", "entries", "keys", "values"][view]]() : v),
+  rt_collectionWalkIterator: (v, isSet, view) => {
+    const name = ["", "entries", "keys", "values", "entries"][view];
+    const kind = view === 4 ? Array : isSet ? Set : Map;
+    if (!name) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
+    const own = v[name];
+    if (v instanceof kind && own === kind.prototype[name]) return undefined;
+    return __memDispatch.rt_getIterator(__isPerryClosure(own) ? __callClosureMethod(own, v, []) : v[name]());
+  },
   rt_collectionWalkEntry: (item, count) => {
     const iter = __memDispatch.rt_getIterator(item), next = iter.next, out = [];
     let done = false;
@@ -3121,7 +3127,12 @@ const __memDispatch = {
   // The decl-site snapshot (`RegisterClassCaptures`) unless it is `undefined`, or the
   // new-site param first when `preferFallback` says the param wins.
   class_capture_value: (className, index, fallback, preferFallback) => {
-    const snapshot = __classTemplate(String(className)).slots[index | 0];
+    // A static block reads the captures of the class being initialized,
+    // before the declaration publishes its snapshot.
+    const cls = String(className);
+    const active = __classDefiningOf(cls);
+    const slots = active ? __evaluationOf(active).caps : __classTemplate(cls).slots;
+    const snapshot = slots[index | 0];
     if (preferFallback) return fallback !== undefined ? fallback : snapshot;
     return snapshot !== undefined ? snapshot : fallback;
   },

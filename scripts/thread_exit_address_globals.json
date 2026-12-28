@@ -22,6 +22,11 @@
    "why": "the link-time feature slot (perry-runtime/src/feature_hooks.rs, also used by perry-stdlib): an AtomicUsize holding only the bits of a plain `fn` pointer (set() asserts size_of::<F>() == usize and stores a code address; 0 = uninstalled). It never holds a heap or arena address, so thread exit cannot leave it dangling."
   },
   {
+   "type": "Members",
+   "verdict": "no_heap_address",
+   "why": "object/global_this/member_slots.rs: a newtype over Hook, whose verdict above applies: it holds only the bits of a plain `fn` pointer."
+  },
+  {
    "type": "CatchStackKey",
    "verdict": "per_thread",
    "why": "exception/marks.rs: the static is a const selector `fn(&CatchStacks) -> &RefCell<CatchStack<T>>`; every `with` resolves it inside CATCH_STACKS, a perry_thread_local! record, so the stack (and any address on it) belongs to the calling thread and dies with it. The 11 statics replaced per-file thread_local! stacks in 167d6a95a5."
@@ -48,9 +53,9 @@
    ],
    "why": "Non-Linux mapping extents, not object identities. region::register records each native map; region::unmap removes its start key before apple::unmap or allocator dealloc. arena/block.rs routes pool overflow, pool drain, allocation failure and TLS teardown through that release path. Pooled mappings remain live and listed across agent reuse. The source pins bind the registry and all production region allocation/release callers to this audit. WRT3a re-audit: current Linux reservation branch never uses REGIONS; non-Linux map/register and all block.rs release paths still remove the extent before physical unmap/dealloc. Reuse keeps live pooled maps registered. Release re-audit 2026-10-28: all four production block release paths still call region::unmap; non-Linux removes REGIONS before apple::unmap/dealloc, while pooling and test-only retained mappings stay registered. Warning cleanup re-audit: ALIGN and mapped_len are now compiled only on Linux, matching their existing Linux-only callers. Registry insertion, removal-before-unmap, pooled mapping custody, and thread-exit release paths are unchanged. Re-audited #13405: block.rs delegates the bump bound to inline::allocation_limit, which closes the fast path during black allocation. Region allocation, registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-10-30 after #13463/#13479. `unmap` still removes the start key from `REGIONS` before any physical release (`.remove(&(data as usize)).expect(...)`, then `debug_assert_eq!` on the extent length, then `reservation::unmap` / `apple::unmap` / `dealloc`), so removal still precedes release on every target. #13463 changed the map's value from a bare end offset to `BackingExtent { end, alignment }` \u2014 extent bookkeeping only; the removal still comes first. The new pinned source is a boundary caller the same two commits created: `arena/young_large.rs` now allocates large-object backings through `region::map`, and its release path (`release_arena_block` -> `region::unmap`) keeps removal ahead of release too. It is pinned so the next change to it forces this re-audit. Re-audited 2026-11-02 (RELPREP) against d70032de4..ab8fc9070: region.rs and young_large.rs changed formatting only (rustfmt of map's alignment selection, register's insert, unmap's remove/dealloc, a test call, and young_large's for_each_young_small_header/copying_capacity_bytes). unmap still removes the REGIONS key before any physical release; registration, pooling and the release paths are unchanged. Re-audited 2026-11-04 (budgeted-full purge): block.rs drain_block_pool_if_requested now returns None when no drain was requested instead of empty stats; a requested drain still runs drain_block_pool, the same release path. Registration, pooling, removal-before-unmap and TLS teardown are unchanged. Re-audited 2026-11-15 against f648648270/777244c494..64257c3159 (905560e600, b1845c6367, 00fb540ce7): Windows now maps one VirtualAlloc reservation per block and registers it in REGIONS like Apple; `unmap` still removes the start key from REGIONS before any physical release (`.remove(...).expect`, then reservation::unmap / apple::unmap / windows::unmap / dealloc). Windows `release` decommits a pooled block's pages but keeps the extent registered with `released = true`, and `contains` stops admitting it before the pages fault; `reuse` recommits it. block.rs discard_empty_block_pages is a no-op on Windows (only pooled blocks are released), and the bump allocator gained the instr-only snap_census::birth note. `map` now asserts page alignment through map_extent. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. In-band metadata (fd38774512): every extent starts on ALIGN and its first META bytes hold the block's mark bitmap; REGIONS is keyed by the usable start (base + META) and its end covers the whole extent, and unmap still removes that key before reservation::unmap / apple::unmap(base) / windows::unmap(base) / dealloc(base). block.rs keeps every release path (pool overflow, pool drain, allocation failure, TLS teardown) on region::unmap, and young_large.rs changed only block bookkeeping (bump_end, BlockMeta) and its copying-capacity basis. Registration, pooling, removal-before-unmap and the TLS-teardown release paths are unchanged. block.rs retire_extent leaves a tombstone with no discard state, so prepare_reuse never advises a null extent (#16236); it touches no mapping and no REGIONS entry, and every release path (pool overflow, pool drain, allocation failure, TLS teardown) goes through region::unmap, which removes the key before physical release.",
    "source_pins": {
-    "crates/perry-runtime/src/arena/region.rs": "0576e74527c7eb7c849fbdf73117e94a2a926fff8f7a57a28fec021fa03b0bb4",
-    "crates/perry-runtime/src/arena/block.rs": "b02899cbf63bee267f22412393d0dbf483de6ca3511d2c956b1b1bbd3b5b12ed",
-    "crates/perry-runtime/src/arena/young_large.rs": "c09398c1b14ce828a4ccc27f66ecfc04a44191b5d4e29b149eac749d26867062"
+    "crates/perry-runtime/src/arena/region.rs": "af10f198b67c6d29da01985fc7e5fad263b0d2e819e79fa65c2abcda1b3c239e",
+    "crates/perry-runtime/src/arena/block.rs": "2597f6d3258f7db3cc0260d367f06b441076c31d70d71e68f839bfc9bee9b7e4",
+    "crates/perry-runtime/src/arena/young_large.rs": "90b8e41a450037c27f29b30bb266dfcd929c796ef1094f43d714f06abddcf445"
    }
   },
   {
@@ -546,14 +551,6 @@
   {
    "file": "crates/perry-runtime/src/object/native_module.rs",
    "names": [
-    "NATIVE_MODULE_VTABLE_PTR"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Address of the static NATIVE_MODULE_VTABLE_IMPL, stored by install_native_module_vtable (native_module.rs:544); address of a static."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/native_module.rs",
-   "names": [
     "MODULE_CJS_CONSTRUCTOR_HOOK"
    ],
    "verdict": "no_heap_address",
@@ -574,14 +571,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "BTreeMap<AgentId, usize>: how many TLS servers and sockets keep each agent's loop open. Agent ids and counts only; removed when the agent's records are dropped."
-  },
-  {
-   "file": "crates/perry-stdlib/src/tls.rs",
-   "names": [
-    "NEXT_TLS_HANDLE_ID"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Monotonic i64 counter (starting 0x70000) minting TLS server/socket handle ids for the process-global TLS_* tables; a counter."
   },
   {
    "file": "crates/perry-stdlib/src/tls.rs",
@@ -798,15 +787,6 @@
    "hook": "release_handle_payloads_in_freed_ranges"
   },
   {
-   "file": "crates/perry-stdlib/src/webcrypto/util.rs",
-   "names": [
-    "CRYPTO_KEY_REGISTRY"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Keyed by the address of a CryptoKey's backing Buffer in the creating thread's arena; entries keyed inside freed blocks are removed at thread exit (the GC death hook never runs there).",
-   "hook": "release_crypto_keys_in_freed_ranges"
-  },
-  {
    "file": "crates/perry-runtime/src/object/class_handles.rs",
    "names": [
     "HANDLE_METHOD_DISPATCH_PTR"
@@ -917,14 +897,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "AtomicPtr holding a single extern \"C\" probe/dispatch function pointer, written only by its js_register_* entry point (`HTTP_CLIENT_HANDLE_KIND_PROBE_PTR.store(f as *mut ())`, class_handles.rs:645); code address."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/class_handles.rs",
-   "names": [
-    "HTTP_INCOMING_BODY_PTR"
-   ],
-   "verdict": "no_heap_address",
-   "why": "AtomicPtr holding a single extern \"C\" body-reader function pointer, written only by its js_register_* entry point (`HTTP_INCOMING_BODY_PTR.store(f as *mut ())`, class_handles.rs:654); code address."
   },
   {
    "file": "crates/perry-runtime/src/object/class_handles.rs",
@@ -1877,23 +1849,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Function-local debug-print rate limiter at streams.rs:1244 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1782 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1864 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1968 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:2013 (PERRY_JSON_PATH=1); fetch_add counter only."
-  },
-  {
-   "file": "crates/perry-runtime/src/buffer/store/layout.rs",
-   "names": [
-    "EXTERNAL_CRYPTO_KEY_META_REGISTRY"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "CryptoKey metadata keyed by buffer address; freed addresses dropped at thread exit.",
-   "hook": "release_external_buffer_registries_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/buffer/store/layout.rs",
-   "names": [
-    "CRYPTO_KEY_DEATH_HOOK"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Stores the extern \"C\" fn pointer installed once by perry-stdlib via js_set_crypto_key_death_hook (header.rs:80); code address."
   },
   {
    "file": "crates/perry-runtime/src/gc/heap_budget.rs",
@@ -3370,14 +3325,6 @@
    "why": "Test-only static in a spawned test thread recording the held value delivered to a FinalizationRegistry cleanup callback (asserted to be the number 41.0)."
   },
   {
-   "file": "crates/perry-stdlib/src/tls/socket_api.rs",
-   "names": [
-    "NAMES"
-   ],
-   "verdict": "no_heap_address",
-   "why": "TLS server handle id (i64 from the stdlib handle registry) -> queue of original SNI servername Strings (record_original_servername at tls.rs:1215, taken at tls/turnloop_server.rs:295); Rust-owned."
-  },
-  {
    "file": "crates/perry-stdlib/src/common/handle.rs",
    "names": [
     "PAYLOAD_RELEASERS"
@@ -4096,6 +4043,175 @@
    ],
    "verdict": "no_heap_address",
    "why": "The code address of an extern \"C\" function of perry-ext-net, lent by js_tls_lend_exporter; a function pointer."
+  },
+  {
+   "file": "crates/perry-runtime/src/box.rs",
+   "names": [
+    "BOX_GET_NULL_COUNT",
+    "BOX_SET_NULL_COUNT",
+    "I32_BOX_GET_NULL_COUNT",
+    "I32_BOX_SET_NULL_COUNT",
+    "BOOL_BOX_GET_NULL_COUNT",
+    "BOOL_BOX_SET_NULL_COUNT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Null get and set counters for the three box representations."
+  },
+  {
+   "file": "crates/perry-runtime/src/builtin_write_guard.rs",
+   "names": [
+    "MEMBERS",
+    "MEMBERS_LEN",
+    "NAMES",
+    "SHORT_NAMES"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Compiled member table in the program image, its byte length and two name filters containing hash bits."
+  },
+  {
+   "file": "crates/perry-runtime/src/cteval_gate.rs",
+   "names": [
+    "DECLARED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Sorted builtin function info addresses supplied by the compiler from the static realm declaration."
+  },
+  {
+   "file": "crates/perry-runtime/src/error_debug_lines.rs",
+   "names": [
+    "RESOLVER",
+    "TABLE"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Code pointer to the resolver and its Rust-owned line table indexed by program counters."
+  },
+  {
+   "file": "crates/perry-runtime/src/error_inline_frames.rs",
+   "names": [
+    "INDEX"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Program counters and inline frame metadata from the linked image."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/canonical_keys.rs",
+   "names": [
+    "CANON_LIVE",
+    "CANON_MINTED",
+    "CANON_WORDS",
+    "CANON_PUBLISHED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Counts of live, minted and published canonical records and their word usage."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/class_handles.rs",
+   "names": [
+    "HANDLE_METHOD_MISSING_PTR",
+    "NATIVE_EXPORT_BIRTH_PTR"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Function pointers for missing method dispatch and native export creation."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/global_fetch.rs",
+   "names": [
+    "GLOBAL_FETCH_BODY_CONVERT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Function pointer to the installed fetch body converter."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/native_module/global_hooks.rs",
+   "names": [
+    "DISPATCH",
+    "PROPERTY",
+    "NAMESPACE",
+    "HAS_KEY",
+    "KEYS",
+    "EXPORT_VALUE",
+    "BUFFER_CONSTRUCTOR",
+    "IS_CONSTRUCTOR_EXPORT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Each Slot stores a function pointer installed by the native module. Returned JS values are not cached here."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/native_module/static_exports.rs",
+   "names": [
+    "EXPORT_BEGIN"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Function pointer to installed_export_begin."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/ui_state_handle.rs",
+   "names": [
+    "OPS"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Pair of getter and setter function pointers."
+  },
+  {
+   "file": "crates/perry-runtime/src/stack_guard.rs",
+   "names": [
+    "MAIN"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Main thread stack limit and span on Darwin, independent of the GC heap."
+  },
+  {
+   "file": "crates/perry-runtime/src/tools.rs",
+   "names": [
+    "TOOLS"
+   ],
+   "verdict": "thread_exit_invalidated",
+   "why": "Registration installs a range hook before inserting a tool. The hook removes entries whose class receiver belongs to the retiring arena.",
+   "hook": "release_tools_in_freed_ranges"
+  },
+  {
+   "file": "crates/perry-runtime/src/ui_text_registry.rs",
+   "names": [
+    "FOREACH_KEYED_REGISTRY"
+   ],
+   "verdict": "thread_exit_invalidated",
+   "why": "Keyed registration installs the same range hook as ordinary ForEach. It removes a binding if either its key or its render closure is freed.",
+   "hook": "release_ui_text_registry_in_freed_ranges"
+  },
+  {
+   "file": "crates/perry-runtime/src/ui_text_registry.rs",
+   "names": [
+    "FOREACH_KEYED_HANDLER"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Function pointer to the keyed renderer. Closure values live in the separate binding registry."
+  },
+  {
+   "file": "crates/perry-runtime/src/value/addr_class/program_image.rs",
+   "names": [
+    "PROGRAM_SECTION_SENTINEL",
+    "PROGRAM_START",
+    "PROGRAM_END"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Linker section boundary markers inside the program image."
+  },
+  {
+   "file": "crates/perry-runtime/src/wpfacts_check/native_promise.rs",
+   "names": [
+    "SETTLE",
+    "ENFORCE"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Function pointers for the settlement and rejection checks."
+  },
+  {
+   "file": "crates/perry-stdlib/src/crypto/dh_groups.rs",
+   "names": [
+    "GROUPS"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Immutable group descriptors backed by compile-time data."
   }
  ]
 }

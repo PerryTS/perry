@@ -350,6 +350,7 @@ pub fn scan_dyn_eval_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) 
             visitor.visit_nanbox_u64_slot(slot);
         }
     });
+    crate::interp_proto_guard::scan_interp_guard_roots(visitor);
     env::scan_env_key_cache_mut(visitor);
     bridge::scan_member_key_cache_mut(visitor);
 }

@@ -1554,6 +1554,10 @@ jobs:
   cargo-test:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).jobs.cargo_test
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && '["runtime","compiler","libraries","analysis","extensions","components","stdlib"]' || '["full"]') }}
     # The test scope filters out the platform UI crates, so what remains is
     # platform-independent logic and codegen that runs identically on Linux.
     runs-on: ubuntu-latest
@@ -1674,7 +1678,7 @@ jobs:
             changed_files="$(python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
               --expected-head "$PR_HEAD_SHA")"
             echo "Changed files in PR:"; printf '%s\n' "$changed_files"
-            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py)"
+            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py --shard "${{ matrix.shard }}")"
           else
             scope="$(python3 scripts/ci_test_scope.py --full </dev/null)"
           fi
@@ -1797,6 +1801,7 @@ jobs:
             rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
               | python3 scripts/ci_test_scope.py --with-tests --targets)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
+            failed=()
             while read -r package targets; do
               [[ -n "$package" ]] || continue
               echo "::group::cargo test $targets -p $package"
@@ -1804,9 +1809,13 @@ jobs:
                 '--lib --bins') cargo test --lib --bins -p "$package" ;;
                 '--bins') cargo test --bins -p "$package" ;;
                 *) echo "::error::unexpected targets for $package: $targets"; exit 1 ;;
-              esac </dev/null # A test reading stdin must not consume the next package.
+              esac </dev/null || failed+=("$package")
               echo "::endgroup::"
             done <<< "$rest"
+            if ((${#failed[@]})); then
+              echo "::error::cargo test failed for: ${failed[*]}"
+              exit 1
+            fi
           fi
 
       # #8113 — the perry-ffi <-> perry-runtime ABI mirror, which had NEVER
@@ -1824,6 +1833,7 @@ jobs:
       # scope, and this is the one check that says the published ABI mirror
       # still matches the runtime it mirrors.
       - name: perry-ffi ABI mirror matches the runtime (#8113)
+        if: matrix.shard == 'runtime' || matrix.shard == 'full'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C force-unwind-tables=yes -C linker-features=-lld"
           CARGO_PROFILE_TEST_DEBUG: "0"
@@ -2158,6 +2168,7 @@ jobs:
           fi
 
           status=0
+          built_package=
           # #7708: every suite runs with its known-failing tests skipped, in
           # whichever tier selected it. Holding out a TEST instead of a SUITE is
           # what lets `native_proof_regressions` contribute its other 261.
@@ -2172,10 +2183,19 @@ jobs:
               fi
             done <<< "$EXCLUSIONS"
             echo "::group::cargo test -p $package --test $suite"
-            # Per-suite wall-clock bound: a hung compile must not eat the whole
-            # job budget and hide the other suites' results. Mapped in-process
-            # suites carry a much tighter bound than a diff-named one that
-            # shells out to `perry compile` — see ci_e2e_scope.py.
+            # A cold dependency build can outlast the in-process suite's
+            # entire time budget. Build the first binary of each package
+            # separately and keep the same execution bound for every suite.
+            if [[ "$package" != "$built_package" ]]; then
+              built_package=$package
+              if ! timeout 1500 cargo test --no-run -p "$package" --test "$suite"; then
+                echo "::error::integration build failed: $package --test $suite"
+                echo "::endgroup::"
+                status=1
+                continue
+              fi
+            fi
+            # Mapped suites have a tighter bound than those running `perry compile` — see ci_e2e_scope.py.
             # shellcheck disable=SC2086
             if ! timeout "${bound:-1500}" cargo test -p "$package" --test "$suite" -- $skips; then
               echo "::error::integration suite failed: $package --test $suite"
@@ -2305,21 +2325,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Match the release build: Git Bash's stripped Perl lacks modules
-          # required by vendored OpenSSL. Use an installed complete Perl.
-          OPENSSL_SRC_PERL=
-          while IFS= read -r perl_exe; do
-            perl_exe=${perl_exe%$'\r'}
-            [ -n "$perl_exe" ] || continue
-            if "$(cygpath -u "$perl_exe")" -MIPC::Cmd -MPod::Usage -MLocale::Maketext::Simple -e1 2>/dev/null; then
-              OPENSSL_SRC_PERL=$perl_exe
-              break
-            fi
-          done < <(where.exe perl 2>/dev/null; echo 'C:\Strawberry\perl\bin\perl.exe')
-          if [ -z "$OPENSSL_SRC_PERL" ]; then
-            echo "::error::no complete Windows Perl for vendored OpenSSL Configure"
-            exit 1
-          fi
+          OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
           export OPENSSL_SRC_PERL
           echo "OPENSSL_SRC_PERL=$OPENSSL_SRC_PERL"
           printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
@@ -3277,19 +3283,25 @@ jobs:
         # command. cu=16 miscompiles the release runtime.
         run: |
           cargo build-perry --release
+          PERRY_CTEVAL_SIDECARS=0 scripts/build_cteval_runtime.sh
           scripts/gc_call_effects/sidecars.sh target/release
 
-      # Only what the harness links (PERRY_BIN / PERRY_RUNTIME_DIR), not the
-      # rest of target/release.
+      # The Linux held-value audit checks the archive against the realm
+      # manifest emitted by this build, including on a fresh runner.
       - name: Upload the shared fast-mode build
         uses: ./.github/actions/perry/actions/upload-artifact # v7
         with:
           name: gap-suite-fast-build
           path: |
             target/release/perry
+            target/release/build/perry-runtime/*/out/realm-v1.json
+            target/release/build/perry-runtime-*/out/realm-v1.json
             target/release/libperry_runtime.a
             target/release/libperry_stdlib.a
             target/release/libperry_runtime.a.gc-effects
+            target/release/libperry_runtime_cteval.a
+            target/release/libperry_runtime_cteval.a.gc-effects
+            target/release/libperry_stdlib_cteval.a
             target/release/libperry_wasm_host.a
             target/release/libperry_ext_*.a
           if-no-files-found: error
@@ -3534,7 +3546,7 @@ jobs:
         run: |
           scripts/gc_call_effects/sidecars.sh target/release
           cargo test -p perry-gc-effects
-          PERRY_GC_EFFECTS_SIDECAR=target/release/libperry_runtime.a.gc-effects \
+          PERRY_GC_EFFECTS_SIDECAR="$PWD/target/release/libperry_runtime.a.gc-effects" \
             cargo test -p perry-gc-effects --test workspace_sidecar -- --ignored
       - name: std without its symbolizer (runtime archives)
         run: scripts/check_std_symbolizer.sh target/release/libperry_runtime.a target/release/libperry_stdlib.a
@@ -3549,9 +3561,8 @@ jobs:
       - name: Hot-data order names (runtime archives)
         run: python3 scripts/hot_data_order.py check --names-only --runtime-dir target/release
 
-  # macOS aarch64 builds its own archives; Windows x86-64 cross-builds them
-  # with cargo-xwin on Linux (the same toolchain lint's Windows type-check
-  # uses). Each leg writes its own sidecars and checks the pinned facts.
+  # Both legs analyze native archives. Vendored OpenSSL requires nmake
+  # and the MSVC toolchain when targeting Windows.
   gc-call-effects:
     needs: [plan, lint]
     if: >-
@@ -3567,7 +3578,7 @@ jobs:
           - target: macos-aarch64
             os: macos-15
           - target: windows-x86_64
-            os: ubuntu-latest
+            os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -3600,55 +3611,21 @@ jobs:
         with:
           key: gc-effects-${{ matrix.target }}
           save: "true"
-      - name: Install cargo-xwin
-        if: matrix.target == 'windows-x86_64'
-        run: |
-          asset=cargo-xwin-v0.23.0.x86_64-unknown-linux-musl.tar.gz
-          url="https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.0/$asset"
-          curl --fail --location --retry 3 "$url" --output "$RUNNER_TEMP/$asset"
-          echo "74a216f64f10ea81c909f02d6b1a84cd0fda8de4c87ee52fe63ba76ab2392b75  $RUNNER_TEMP/$asset" \
-            | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/cargo-xwin-bin"
-          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/cargo-xwin-bin"
-          echo "$RUNNER_TEMP/cargo-xwin-bin" >> "$GITHUB_PATH"
-          # cargo-xwin 0.23.0 finds no x86_64 headers in the newest SDK, Win11SDK_10.0.26100.
-          echo "XWIN_SDK_VERSION=10.0.22621" >> "$GITHUB_ENV"
-          echo "$LLVM_SYS_231_PREFIX/bin" >> "$GITHUB_PATH"
-          rustup target add x86_64-pc-windows-msvc
-      - name: Install Windows cross-build tools
-        if: matrix.target == 'windows-x86_64'
-        uses: ./.github/actions/setup-llvm23
-      - name: Install Perl for the vendored OpenSSL cross-build
-        if: matrix.target == 'windows-x86_64'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends perl
-      - name: Restore cargo-xwin MSVC sysroot
-        if: matrix.target == 'windows-x86_64'
-        uses: ./.github/actions/perry/actions/cache/restore # v6
-        with:
-          path: ~/.cache/cargo-xwin
-          key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
       - name: Build the archives, write their sidecars, check the pinned facts
-        # cargo-xwin runs OpenSSL's Windows Configure script with Linux Perl.
-        # OpenSSL's windows-checker rejects that host by default; CONFIGURE_INSIST
-        # is its explicit override for cross-host configurations.
-        env:
-          CONFIGURE_INSIST: ${{ matrix.target == 'windows-x86_64' && '1' || '' }}
+        shell: bash
         run: |
-          if [[ "${{ matrix.target }}" == windows-x86_64 ]]; then
-            rustup target add x86_64-pc-windows-msvc
-          fi
+          set -euo pipefail
           unset RUSTFLAGS
+          libdir=target/release
+          runtime=libperry_runtime.a
           if [[ "${{ matrix.target }}" == windows-x86_64 ]]; then
-            cargo xwin build --release --target x86_64-pc-windows-msvc -p perry-runtime-static -p perry-stdlib-static
-            libdir=target/x86_64-pc-windows-msvc/release; runtime=perry_runtime.lib
-          else
-            cargo build --release -p perry-runtime-static -p perry-stdlib-static
-            libdir=target/release; runtime=libperry_runtime.a
+            OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
+            export OPENSSL_SRC_PERL
+            runtime=perry_runtime.lib
           fi
+          cargo build --locked --release -p perry-runtime-static -p perry-stdlib-static
           scripts/gc_call_effects/sidecars.sh "$libdir"
-          PERRY_GC_EFFECTS_SIDECAR="$libdir/$runtime.gc-effects" \
+          PERRY_GC_EFFECTS_SIDECAR="$PWD/$libdir/$runtime.gc-effects" \
             cargo test -p perry-gc-effects --test workspace_sidecar -- --ignored
           scripts/check_std_symbolizer.sh "$libdir/$runtime" "$libdir/${runtime/runtime/stdlib}"
 
@@ -7025,21 +7002,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Match windows-build: Git Bash's stripped Perl lacks modules
-          # required by vendored OpenSSL. Use an installed complete Perl.
-          OPENSSL_SRC_PERL=
-          while IFS= read -r perl_exe; do
-            perl_exe=${perl_exe%$'\r'}
-            [ -n "$perl_exe" ] || continue
-            if "$(cygpath -u "$perl_exe")" -MIPC::Cmd -MPod::Usage -MLocale::Maketext::Simple -e1 2>/dev/null; then
-              OPENSSL_SRC_PERL=$perl_exe
-              break
-            fi
-          done < <(where.exe perl 2>/dev/null; echo 'C:\Strawberry\perl\bin\perl.exe')
-          if [ -z "$OPENSSL_SRC_PERL" ]; then
-            echo "::error::no complete Windows Perl for vendored OpenSSL Configure"
-            exit 1
-          fi
+          OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
           export OPENSSL_SRC_PERL
           printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
           cargo build-perry --release

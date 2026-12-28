@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // Derived-pointer fixture for rewrite-statepoints-for-gc after the optimizer
 // (the GC owner's push loop). `f` reads `a[i]` before and after `out.push`,
 // whose growth allocates. `a` is born young each round, so a collection at a

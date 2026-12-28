@@ -54,7 +54,7 @@
 //! arms), `js_object_get_own_property_descriptor` (ordinary / closure /
 //! typed-array / class-object / string-primitive arms),
 //! `js_object_get_own_property_descriptors`, `obj_value_has_own_key`,
-//! `obj_value_attrs`, `reflect_getter_closure_bits`,
+//! `obj_value_attrs`, `reflect_getter`,
 //! `array_length_reflect_define`, `typed_array_own_index`,
 //! `typed_array_define_own_property`, `js_object_from_entries`,
 //! `js_object_has_own`, `js_object_property_is_enumerable`, the
@@ -387,7 +387,7 @@ console.log("failures:", failures);
 /// The `Reflect.*` support predicates plus the remaining string-coerced key
 /// entry points: `obj_value_has_own_key` / `obj_value_attrs` (whose stale
 /// receiver ADDRESS silently misses the descriptor side table rather than
-/// crashing), `array_length_reflect_define`, `reflect_getter_closure_bits`,
+/// crashing), `array_length_reflect_define`, `reflect_getter`,
 /// `Object.fromEntries`, and the own-property predicates.
 #[test]
 fn reflect_and_own_key_paths_survive_forced_evacuation() {
@@ -443,7 +443,7 @@ churnAndCollect();
 check("reflect-array-length-applied", arr.length, 2);
 check("reflect-array-length-head", arr[0], 1);
 
-// --- Reflect.get through an inherited accessor (reflect_getter_closure_bits,
+// --- Reflect.get through an inherited accessor (reflect_getter,
 // which walks the prototype chain with `value`/`key` raw across the coercion).
 const base: any = {};
 Object.defineProperty(base, "acc", {
