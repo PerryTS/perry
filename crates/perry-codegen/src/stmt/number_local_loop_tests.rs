@@ -25,7 +25,7 @@ use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, LogicalOp, Module, Param, Stmt, UnaryOp, UpdateOp,
 };
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SEED: u32 = 1;
 const N: u32 = 2;
@@ -41,6 +41,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

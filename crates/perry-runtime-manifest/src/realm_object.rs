@@ -1,6 +1,6 @@
 //! A plain object's scalar members are one declaration consumed by both the
 //! runtime birth macro and the producer. Encodings and default order are derived.
-use super::{facts, info, Token};
+use super::{Token, facts, info};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{Integrity, ObjectBirth, ObjectExotic, ObjectLayout, PrototypeMark};
 use std::collections::BTreeSet;

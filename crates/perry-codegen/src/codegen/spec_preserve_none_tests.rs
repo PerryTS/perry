@@ -15,7 +15,7 @@
 //! not a verifier error — `assert_preserve_none_consistency` scans the whole
 //! module for define/call agreement in both directions.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 
@@ -32,6 +32,7 @@ fn number_param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

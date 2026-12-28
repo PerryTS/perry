@@ -72,7 +72,7 @@ pub use raw_upgrade::register_http_upgrade_reader;
 mod turnloop_io;
 pub mod turnloop_link;
 mod web_socket;
-pub use host_upgrade::{accept_http_upgrade, drive_http_upgraded, Refusal, HTTP_SERVER_TRANSPORT};
+pub use host_upgrade::{HTTP_SERVER_TRANSPORT, Refusal, accept_http_upgrade, drive_http_upgraded};
 
 #[cfg(test)]
 mod test_async_shims;
@@ -80,10 +80,10 @@ mod test_async_shims;
 mod upgrade_tests;
 
 use perry_ffi::{
-    alloc_set, alloc_string, gc_register_mutable_root_scanner_named, get_handle_mut,
-    iter_handles_of_mut, notify_main_thread, register_agent_event_pump, register_handle, set_add,
-    set_delete, take_handle, GcRootVisitor, Handle, JsClosure, JsString, JsValue, RawClosureHeader,
-    StringHeader, TransientRootScope,
+    GcRootVisitor, Handle, JsClosure, JsString, JsValue, RawClosureHeader, StringHeader,
+    TransientRootScope, alloc_set, alloc_string, gc_register_mutable_root_scanner_named,
+    get_handle_mut, iter_handles_of_mut, notify_main_thread, register_agent_event_pump,
+    register_handle, set_add, set_delete, take_handle,
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -911,10 +911,9 @@ pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut per
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     ensure_runtime_hooks_registered();
-    let bits = url_nanboxed.to_bits();
-    let url = if perry_ffi::JsValue::from_bits(bits).is_string() {
-        let ptr = (bits & POINTER_MASK) as *const StringHeader;
-        unsafe { read_str(ptr) }
+    let url = perry_ffi::JsValue::from_abi(url_nanboxed);
+    let url = if url.is_string() {
+        unsafe { read_str(url.as_string_ptr()) }
     } else {
         None
     };
@@ -1919,11 +1918,7 @@ pub extern "C" fn js_ws_has_pending() -> i32 {
         .unwrap()
         .values()
         .any(|c| c.agent == agent && connection_is_live(c));
-    if any_live {
-        1
-    } else {
-        0
-    }
+    if any_live { 1 } else { 0 }
 }
 
 /// Whether this connection should keep the event loop alive.

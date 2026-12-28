@@ -3,7 +3,7 @@
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 
-use super::{group_scope_boxes, ScopeMap};
+use super::{ScopeMap, group_scope_boxes};
 
 fn let_num(id: u32, v: f64) -> Stmt {
     Stmt::Let {
@@ -208,6 +208,7 @@ fn a_defaulted_parameter_is_no_int_cell() {
         default,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut module = module_with(vec![

@@ -1,4 +1,4 @@
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Module, Param, Stmt};
 
@@ -11,6 +11,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -197,10 +198,8 @@ fn same_call_returned_array_uses_array_index_store_and_evaluates_receiver_once()
     );
     assert_eq!(
         outside_learned_arms(&write_ir)
-            .matches(
-            "call double @perry_method_call_return_array_put_value_ts__Store__getData("
-        )
-        .count(),
+            .matches("call double @perry_method_call_return_array_put_value_ts__Store__getData(")
+            .count(),
         1,
         "the syntactically duplicated target/receiver call represents one evaluated assignment base"
     );

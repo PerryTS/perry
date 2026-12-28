@@ -5,7 +5,7 @@
 //! materializes that source to a content-addressed temp `.js` file so the
 //! existing file-worker machinery compiles it as a normal module.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_parser::reads;
 use std::fs;
 use std::io::Write;

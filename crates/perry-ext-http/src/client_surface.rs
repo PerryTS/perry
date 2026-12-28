@@ -290,7 +290,10 @@ pub extern "C" fn js_http_response_http_version(handle: Handle) -> *mut StringHe
     }
     if let Some(server_out) = server_incoming_property(handle, "httpVersion") {
         let bits = server_out.to_bits();
-        if JsValue::from_bits(bits).is_string() || JsValue::from_bits(bits).is_pointer() {
+        if JsValue::from_bits(bits).is_string() {
+            return JsValue::from_bits(bits).as_string_ptr();
+        }
+        if JsValue::from_bits(bits).is_pointer() {
             return (bits & PTR_MASK) as *mut StringHeader;
         }
     }
@@ -339,11 +342,7 @@ pub extern "C" fn js_http_response_complete(handle: Handle) -> f64 {
         return v;
     }
     if let Some(v) = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        if res.complete {
-            TAG_TRUE
-        } else {
-            TAG_FALSE
-        }
+        if res.complete { TAG_TRUE } else { TAG_FALSE }
     }) {
         return f64::from_bits(v);
     }
@@ -432,11 +431,7 @@ pub(crate) fn bytes_of_text(bytes: &[u8], encoding: &str, units: usize) -> usize
                     seen += 1;
                 }
             }
-            if seen >= units {
-                at
-            } else {
-                bytes.len() + 1
-            }
+            if seen >= units { at } else { bytes.len() + 1 }
         }
         1 => units.div_ceil(2),
         2 | 3 => units.div_ceil(4).saturating_mul(3),

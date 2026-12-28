@@ -24,11 +24,11 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::codegen_abi::ShapeId;
-use crate::hot_diag::{sink_from_env, write_sink, Sink};
+use crate::hot_diag::{Sink, sink_from_env, write_sink};
 
 // 0 = not yet resolved, 1 = off, 2 = on. Three states rather than two
 // booleans: a thread that loses the resolve race under the two-boolean form
@@ -771,7 +771,7 @@ pub(crate) fn dump() {
     out.push_str("  top key-name lists by mint count (hash, mints, keys):\n");
     let mut lists: Vec<(&u64, &(u64, u32))> = c.per_list.iter().collect();
     crate::cold_sort::sort_by(&mut lists, |a, b| {
-        b.1 .0.cmp(&a.1 .0).then_with(|| a.0.cmp(b.0))
+        b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0))
     });
     for (h, (n, k)) in lists.into_iter().take(10) {
         out.push_str(&format!("    {h:#018x}  {n:>10}  {k} keys\n"));

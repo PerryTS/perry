@@ -671,11 +671,12 @@ fn the_fields_switch_off_gives_no_field_rep_and_no_floor() {
     }
     // A local keeps its rep: the switch is the field's.
     let pf = facts_with("const K = [1, 2, 3];\nconsole.log(K[1]);", off());
-    assert!(pf
-        .bindings
-        .iter()
-        .flat_map(|b| b.locals.iter())
-        .any(|(_, b)| matches!(b.rep, Rep::Arr(_))));
+    assert!(
+        pf.bindings
+            .iter()
+            .flat_map(|b| b.locals.iter())
+            .any(|(_, b)| matches!(b.rep, Rep::Arr(_)))
+    );
 }
 
 #[test]

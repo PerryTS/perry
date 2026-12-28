@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -91,6 +91,7 @@ fn param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

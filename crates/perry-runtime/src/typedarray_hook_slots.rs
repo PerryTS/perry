@@ -4,10 +4,10 @@ pub(crate) use crate::byte_cell_support::shared_access::copy_lane as copy_shared
 #[cfg(test)]
 pub(crate) use crate::byte_cell_support::test_typed_array_registry_probe_count;
 pub(crate) use crate::byte_cell_support::{
-    arena_payload_has_gc_type, classify_element_read_receiver, data_ptr_mut, element_kind,
-    element_length, invalidate_caches_in_range, jsvalue_to_f64, jsvalue_to_uint8, owning_u32_addr,
-    throw_range_error, throw_type_error, type_for_kind, typed_array_has_shared_backing,
-    ElementReadReceiver, TypedArrayCell,
+    ElementReadReceiver, TypedArrayCell, arena_payload_has_gc_type, classify_element_read_receiver,
+    data_ptr_mut, element_kind, element_length, invalidate_caches_in_range, jsvalue_to_f64,
+    jsvalue_to_uint8, owning_u32_addr, throw_range_error, throw_type_error, type_for_kind,
+    typed_array_has_shared_backing,
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,
@@ -19,11 +19,11 @@ use crate::feature_hooks::Hook;
 pub use crate::typedarray::TypedArrayHeader;
 pub use crate::typedarray::{
     CLASS_ID_BIGINT64_ARRAY, CLASS_ID_BIGUINT64_ARRAY, CLASS_ID_FLOAT16_ARRAY,
-    CLASS_ID_FLOAT32_ARRAY, CLASS_ID_FLOAT64_ARRAY, CLASS_ID_INT16_ARRAY, CLASS_ID_INT32_ARRAY,
-    CLASS_ID_INT8_ARRAY, CLASS_ID_UINT16_ARRAY, CLASS_ID_UINT32_ARRAY, CLASS_ID_UINT8_ARRAY,
-    CLASS_ID_UINT8_CLAMPED_ARRAY, KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32,
-    KIND_FLOAT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8,
-    KIND_UINT8_CLAMPED,
+    CLASS_ID_FLOAT32_ARRAY, CLASS_ID_FLOAT64_ARRAY, CLASS_ID_INT8_ARRAY, CLASS_ID_INT16_ARRAY,
+    CLASS_ID_INT32_ARRAY, CLASS_ID_UINT8_ARRAY, CLASS_ID_UINT8_CLAMPED_ARRAY,
+    CLASS_ID_UINT16_ARRAY, CLASS_ID_UINT32_ARRAY, KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16,
+    KIND_FLOAT32, KIND_FLOAT64, KIND_INT8, KIND_INT16, KIND_INT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+    KIND_UINT16, KIND_UINT32,
 };
 static COERCE_FOR_KIND: Hook<fn(u8, f64) -> f64> = Hook::empty();
 pub(crate) fn coerce_for_kind(dst_kind: u8, raw: f64) -> f64 {
@@ -481,17 +481,6 @@ pub(crate) unsafe fn prototype_constructor_patch(kind: u8, owner: usize) -> Opti
         .get()
         .map_or_else(|| None, |run| unsafe { run(kind, owner) })
 }
-static STORE_COERCED: Hook<unsafe fn(*mut TypedArrayHeader, usize, u8, f64) -> ()> = Hook::empty();
-pub(crate) unsafe fn store_coerced(
-    ta: *mut TypedArrayHeader,
-    index: usize,
-    kind: u8,
-    raw: f64,
-) -> () {
-    STORE_COERCED
-        .get()
-        .map_or_else(|| (), |run| unsafe { run(ta, index, kind, raw) })
-}
 static TO_BIGINT_FOR_STORE: Hook<fn(f64) -> f64> = Hook::empty();
 pub(crate) fn to_bigint_for_store(value: f64) -> f64 {
     TO_BIGINT_FOR_STORE.get().map_or_else(
@@ -573,7 +562,7 @@ pub(crate) fn typed_array_to_array(ta: *const TypedArrayHeader) -> *mut crate::a
         .map_or_else(|| std::ptr::null_mut(), |run| run(ta))
 }
 pub(crate) mod species {
-    pub(crate) use super::{prototype_constructor_patch, store_coerced, to_number};
+    pub(crate) use super::{prototype_constructor_patch, to_number};
 }
 pub(crate) mod bigint {
     pub(crate) use super::{coerce_for_kind, to_bigint_for_store};
@@ -729,7 +718,6 @@ pub(crate) fn install() {
         #[cfg(test)]
         JS_UINT8ARRAY_SET.set(crate::typedarray::js_uint8array_set);
         PROTOTYPE_CONSTRUCTOR_PATCH.set(crate::typedarray::species::prototype_constructor_patch);
-        STORE_COERCED.set(crate::typedarray::species::store_coerced);
         TO_BIGINT_FOR_STORE.set(crate::typedarray::bigint::to_bigint_for_store);
         TO_NUMBER.set(crate::typedarray::species::to_number);
         TYPED_ARRAY_FAST_INDEX_GET.set(crate::typedarray::typed_array_fast_index_get);

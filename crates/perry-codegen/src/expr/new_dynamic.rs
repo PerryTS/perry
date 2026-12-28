@@ -5,8 +5,8 @@
 //! `lower_expr`'s outer dispatch.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::lower_call::lower_new;
 use crate::lower_conditional::lower_conditional;
@@ -15,8 +15,8 @@ use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I64, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, lower_expr, lower_js_args_array, nanbox_pointer_inline,
-    try_static_class_name, FnCtx,
+    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, lower_js_args_array,
+    nanbox_pointer_inline, try_static_class_name,
 };
 
 /// For a direct read from the global object, PureRead proves the key

@@ -2,7 +2,7 @@
 //! replaced global `fetch`): its Response members test the value before
 //! taking the native FFI.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -28,6 +28,7 @@ fn response_member_fn(id: u32, name: &str, member: Expr) -> Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

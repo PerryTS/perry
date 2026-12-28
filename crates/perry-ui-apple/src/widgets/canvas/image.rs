@@ -1,8 +1,8 @@
 //! The images `loadImage` decodes for `drawImage`.
 
 use objc2_core_foundation::{CGPoint, CGRect};
-use perry_ui::canvas::images::{promise, Images};
 use perry_ui::canvas::Area;
+use perry_ui::canvas::images::{Images, promise};
 use std::cell::RefCell;
 use std::ffi::c_void;
 

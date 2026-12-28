@@ -368,6 +368,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }
     }
@@ -453,9 +454,11 @@ mod tests {
             ],
             vec![matmul_fn(Vec::new())],
         );
-        assert!(collect_param_int_ranges(&hir, &constants())
-            .get(&PARAM_SIZE)
-            .is_none());
+        assert!(
+            collect_param_int_ranges(&hir, &constants())
+                .get(&PARAM_SIZE)
+                .is_none()
+        );
     }
 
     /// The function escaping as a value means unseen call sites.
@@ -543,9 +546,11 @@ mod tests {
             vec![call(vec![Expr::Integer(0), Expr::Integer(4)])],
             vec![matmul_fn(body)],
         );
-        assert!(collect_param_int_ranges(&hir, &constants())
-            .get(&PARAM_SIZE)
-            .is_none());
+        assert!(
+            collect_param_int_ranges(&hir, &constants())
+                .get(&PARAM_SIZE)
+                .is_none()
+        );
     }
 
     /// A never-called function gets no summary (an empty meet is not `[⊥, ⊤]`).
@@ -599,8 +604,10 @@ mod tests {
             vec![call(vec![Expr::Integer(0), Expr::Number(1.5)])],
             vec![matmul_fn(Vec::new())],
         );
-        assert!(collect_param_int_ranges(&hir, &constants())
-            .get(&PARAM_SIZE)
-            .is_none());
+        assert!(
+            collect_param_int_ranges(&hir, &constants())
+                .get(&PARAM_SIZE)
+                .is_none()
+        );
     }
 }

@@ -287,9 +287,9 @@ fn callback_instance_per_passing_call() {
 
 #[test]
 fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
-    use crate::model::{Cons, Key, TokKind, NO_NODE};
-    use crate::summary::body::{encode_body, BodyCons, BodyInput, CallOperand, Operand};
+    use crate::model::{Cons, Key, NO_NODE, TokKind};
     use crate::summary::SLOT;
+    use crate::summary::body::{BodyCons, BodyInput, CallOperand, Operand, encode_body};
     let mut m = marker_model();
     let param = m.node_l("parameter");
     let constant = m.node_l("constant");

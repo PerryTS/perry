@@ -39,7 +39,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{lower_expr, typed_feedback_emission_enabled, FnCtx};
+use super::{FnCtx, lower_expr, typed_feedback_emission_enabled};
 use crate::codegen::{FactsArrRep, FactsElemRep, FactsRep};
 use crate::types::I32;
 

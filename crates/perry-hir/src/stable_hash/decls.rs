@@ -2,8 +2,8 @@
 //! functions, globals, decorators). Split out of `stable_hash.rs` (no
 //! behavior change).
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::ir::*;
 
 // --- Top-level decls -------------------------------------------------------
@@ -302,6 +302,7 @@ impl SH for Param {
             default,
             decorators,
             is_rest,
+            optional,
             arguments_object,
             byte_offset,
         } = self;
@@ -311,6 +312,7 @@ impl SH for Param {
         default.hash(h);
         decorators.hash(h);
         is_rest.hash(h);
+        optional.hash(h);
         arguments_object.hash(h);
         h.position(*byte_offset);
     }

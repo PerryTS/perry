@@ -3,8 +3,8 @@
 //! `ObjectHeader` carries no `field_count` word: the bound is derived from the object's
 //! immutable ShapeId descriptor. The header is 16 bytes and a two-slot object 40 (#8047).
 
-use super::shapes;
 use super::ObjectHeader;
+use super::shapes;
 
 /// Physical inline capacity, including exact-width declared layout births.
 /// The GC allocation header already owns this fact; no floor or side record.

@@ -19,7 +19,7 @@
 //!   - Validate per-target `frameworks` / `libs` actually exist
 //!     on the host.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

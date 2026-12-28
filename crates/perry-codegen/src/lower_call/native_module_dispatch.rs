@@ -3,20 +3,20 @@
 //! native-stdlib runtime symbol from a `NativeModSig` row.
 
 use anyhow::Result;
-use perry_hir::folded_call::{native_row_member, native_row_receiver};
-use perry_hir::folded_call::{NativeRowMember, NativeRowReceiver};
 use perry_hir::Expr;
+use perry_hir::folded_call::{NativeRowMember, NativeRowReceiver};
+use perry_hir::folded_call::{native_row_member, native_row_receiver};
 
-use crate::expr::{nanbox_string_inline, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, nanbox_string_inline, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::native_value::{
-    materialize_native_handle_to_js_value, materialize_promise_boundary_to_js_value, LoweredValue,
-    MaterializationReason,
+    LoweredValue, MaterializationReason, materialize_native_handle_to_js_value,
+    materialize_promise_boundary_to_js_value,
 };
 use crate::rooting::Repr;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
-use super::{NativeArgKind, NativeModSig, NativeRetKind, NATIVE_MODULE_TABLE};
+use super::{NATIVE_MODULE_TABLE, NativeArgKind, NativeModSig, NativeRetKind};
 
 /// The table module a call-site module name dispatches through.
 fn normalized_table_module(module: &str) -> &str {

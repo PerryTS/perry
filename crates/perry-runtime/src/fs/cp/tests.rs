@@ -2,7 +2,7 @@
 
 use super::*;
 use std::collections::BTreeMap;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::SystemTime;
 
 fn owned_root(label: &str) -> PathBuf {
@@ -188,12 +188,16 @@ fn cp_sync_recursive_dereference_materializes_file_and_directory_targets() {
         false,
     )
     .unwrap();
-    assert!(fs::symlink_metadata(dest.join("file-link"))
-        .unwrap()
-        .is_file());
-    assert!(fs::symlink_metadata(dest.join("dir-link"))
-        .unwrap()
-        .is_dir());
+    assert!(
+        fs::symlink_metadata(dest.join("file-link"))
+            .unwrap()
+            .is_file()
+    );
+    assert!(
+        fs::symlink_metadata(dest.join("dir-link"))
+            .unwrap()
+            .is_dir()
+    );
     assert_eq!(fs::read(dest.join("file-link")).unwrap(), b"target-data");
     assert_eq!(
         fs::read(dest.join("dir-link/child")).unwrap(),
@@ -320,10 +324,12 @@ fn cp_rejected_existing_target_preserves_source_and_destination() {
         .unwrap();
         assert_eq!(fs::read(root.join("dest/link")).unwrap(), b"source-data");
         assert_eq!(fs::read(root.join("target")).unwrap(), b"source-data");
-        assert!(fs::symlink_metadata(root.join("src/link"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(root.join("src/link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }
 
@@ -408,14 +414,18 @@ fn cp_dereference_filters_each_entry_once_before_following_links() {
             calls, expected,
             "one invocation per entry, including rejected dangling link"
         );
-        assert!(fs::symlink_metadata(root.join("dest/link"))
-            .unwrap()
-            .is_file());
+        assert!(
+            fs::symlink_metadata(root.join("dest/link"))
+                .unwrap()
+                .is_file()
+        );
         assert_eq!(fs::read(root.join("dest/link")).unwrap(), b"source-data");
         assert!(!root.join("dest/skip-link").exists());
-        assert!(fs::symlink_metadata(root.join("src/skip-link"))
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(root.join("src/skip-link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

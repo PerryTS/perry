@@ -1,6 +1,6 @@
 use super::{Executor, InstructionPtr, UntypedValueExt};
 use crate::{
-    core::{wasm, ReadAs, UntypedVal},
+    core::{ReadAs, UntypedVal, wasm},
     engine::utils::unreachable_unchecked,
     ir::{Const16, Op, Slot},
 };

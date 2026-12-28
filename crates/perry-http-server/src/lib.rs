@@ -62,7 +62,7 @@ pub use conn::{
     connections_of, destroy, finish, is_busy, respond, send_interim, stream_begin, stream_body,
     stream_end, write_raw,
 };
-pub use wire::{align_headers, body_forbidden, encode_head, framing_for, Framing};
+pub use wire::{Framing, align_headers, body_forbidden, encode_head, framing_for};
 
 /// A fully decoded request, handed to [`Host::on_request`].
 ///

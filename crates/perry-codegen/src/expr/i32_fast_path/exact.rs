@@ -36,8 +36,8 @@
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr};
 
-use super::{integer_magnitude_bits, FnCtx, F64_EXACT_INTEGER_BITS, I32_CHAIN_LEAF_BITS};
-use crate::types::{LlvmType, DOUBLE, I32, I64};
+use super::{F64_EXACT_INTEGER_BITS, FnCtx, I32_CHAIN_LEAF_BITS, integer_magnitude_bits};
+use crate::types::{DOUBLE, I32, I64, LlvmType};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

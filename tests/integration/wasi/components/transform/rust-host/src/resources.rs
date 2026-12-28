@@ -1,6 +1,6 @@
 //! Independent Rust resource provider and caller for a Perry-authored guest.
 use super::State;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use wasmtime::component::{
     ComponentType, Instance, Lift, Linker, Lower, Resource, ResourceType, Val,
 };
@@ -146,7 +146,9 @@ pub(super) fn run_dual(store: &mut Store<State>, instance: &Instance) -> Result<
         "resource directions or destructors were confused: {:?}",
         store.data().logs
     );
-    println!("PASS dual resource interface: distinct import/export identities, cross-type rejection, nested transfer and destruction");
+    println!(
+        "PASS dual resource interface: distinct import/export identities, cross-type rejection, nested transfer and destruction"
+    );
     Ok(())
 }
 
@@ -296,6 +298,8 @@ pub(super) fn run(store: &mut Store<State>, instance: &Instance) -> Result<()> {
         store.data().logs.len() == 62,
         "trapping destructor unexpectedly notified host"
     );
-    println!("PASS Perry guest resources: imported ownership, rollback, nested transfers, exported payload GC, expired borrows, 51 explicit destructions, deferred cleanup, trap");
+    println!(
+        "PASS Perry guest resources: imported ownership, rollback, nested transfers, exported payload GC, expired borrows, 51 explicit destructions, deferred cleanup, trap"
+    );
     Ok(())
 }

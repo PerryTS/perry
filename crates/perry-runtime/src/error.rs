@@ -3,7 +3,7 @@
 //! Provides the built-in Error class and its subclasses.
 
 pub use crate::exception::CoreError;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 /// `ErrorHeader`'s own leading discriminator. It is not an `ObjectHeader` tag (#8113), only
 /// `ErrorHeader`'s first field, and NOTHING may read it off an
@@ -989,12 +989,6 @@ pub extern "C" fn js_error_new_kind_with_options(
     }
 }
 
-fn throw_not_iterable_type_error() -> ! {
-    let message = b"is not iterable";
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
-}
-
 fn error_kind_name(kind: u32) -> (&'static [u8], u32) {
     match kind {
         ERROR_KIND_TYPE_ERROR => (b"TypeError", ERROR_KIND_TYPE_ERROR),
@@ -1103,7 +1097,7 @@ pub extern "C" fn js_aggregateerror_new_full(
     let errors = errors_h.get_nanbox_f64();
     let arr = match crate::promise::combinators::combinator_iterable_to_array(errors) {
         Ok(arr) => arr,
-        Err(_) => throw_not_iterable_type_error(),
+        Err(reason) => crate::exception::throw_open(reason),
     };
     let arr_h = scope.root_raw_mut_ptr(arr);
     unsafe {
@@ -1959,6 +1953,44 @@ pub(crate) fn throw_immutable_write(kind: u32, key: &str) -> ! {
     js_throw_type_error_immutable_write(kind, key.as_ptr(), key.len())
 }
 
+/// The TypeError of a strict write that `receiver` refused: a key it does not
+/// have cannot be added to an object that is not extensible, any other key is
+/// read-only. `key` is a property key, a Symbol included.
+///
+/// A Proxy decides by its traps, which this must not run again: its write
+/// counts as read-only.
+#[cold]
+pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    let key = scope.root_nanbox_f64(key);
+    let is_new = crate::proxy_hooks::proxy_is_proxy(receiver.get_nanbox_f64()) == 0
+        && crate::value::js_is_truthy(crate::object::js_object_is_extensible(
+            receiver.get_nanbox_f64(),
+        )) == 0
+        && crate::object::js_object_get_own_property_descriptor(
+            receiver.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        )
+        .to_bits()
+            == crate::value::TAG_UNDEFINED;
+    let name =
+        unsafe { crate::object::object_ops::describe_value_for_type_error(key.get_nanbox_f64()) };
+    if !is_new {
+        // Node names a class instance by its class: `#<Account>`.
+        if let Some(class_name) =
+            crate::object::property_ops::put_value::class_instance_display_name(
+                receiver.get_nanbox_f64(),
+            )
+        {
+            crate::collection_iter::throw_type_error(&format!(
+                "Cannot assign to read only property '{name}' of object '#<{class_name}>'"
+            ));
+        }
+    }
+    throw_immutable_write(u32::from(is_new), &name)
+}
+
 /// A strict write to read-only data property `key` of a frozen `obj`. Node
 /// names a class instance by its class (`'#<Account>'`), every other object
 /// `'#<Object>'`.
@@ -2041,8 +2073,8 @@ mod stack_frames;
 #[cfg(unix)]
 pub(crate) use stack_frames::native_stack;
 pub(crate) use stack_frames::{
-    capture_frames_payload, capture_ips, describe_chain, frames_payload_to_lines, join_stack,
-    materialize_error_stack, MAX_CAPTURED_FRAMES,
+    MAX_CAPTURED_FRAMES, capture_frames_payload, capture_ips, describe_chain,
+    frames_payload_to_lines, join_stack, materialize_error_stack,
 };
 
 #[path = "error_subclass_stack.rs"]

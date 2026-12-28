@@ -1,6 +1,6 @@
 //! The two localeCompare ABI calls pass one i32. Encode the resolved ICU
 //! language/tailoring and options directly so nested calls need no shared state.
-use super::{compare, CollatorCompareOptions};
+use super::{CollatorCompareOptions, compare};
 use crate::intl::collator_locale::REGIONAL;
 
 const COLLATIONS: &[&str] = &[

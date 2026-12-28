@@ -69,7 +69,7 @@
 //!   [`crate::turnloop_net`] and [`crate::agent_post`].
 
 use std::ffi::c_void;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 unsafe extern "C" {
     fn perry_ffi_pool_submit(

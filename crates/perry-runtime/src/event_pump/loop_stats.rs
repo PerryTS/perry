@@ -42,8 +42,8 @@
 //! bias is therefore one-sided by construction: this module can under-report
 //! wakes, never invent or inflate one.
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
 const UNKNOWN: u8 = 0;

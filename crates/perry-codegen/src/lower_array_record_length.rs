@@ -1,6 +1,6 @@
 //! Record entry supplies a real array proof to the existing indexed length
 //! lowering. The private binding still has its actual Any hint.
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -41,6 +41,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 }],
                 return_type: perry_hir::types::Type::Number,

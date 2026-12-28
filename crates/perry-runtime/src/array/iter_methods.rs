@@ -1,5 +1,5 @@
 //! Higher-order array methods.
-use super::rooted_iter::{array_receiver_value, RootedIterArray};
+use super::rooted_iter::{RootedIterArray, array_receiver_value};
 use super::search::present_array_element;
 use super::*;
 use crate::closure::ClosureHeader;
@@ -1331,7 +1331,7 @@ fn render_callback_typeof(cb_boxed: f64) -> String {
 /// Render a non-callable value for `%TypedArray%.prototype.map`, which uses a
 /// distinct rendering with no `typeof` prefix (e.g. `5`, `x`, `null`, `true`,
 /// `undefined`). Object receivers fall back to V8's `#<Object>`.
-fn render_callback_plain(cb_boxed: f64) -> String {
+pub(crate) fn render_callback_plain(cb_boxed: f64) -> String {
     use crate::value::JSValue;
     let jv = JSValue::from_bits(cb_boxed.to_bits());
     if jv.is_undefined()

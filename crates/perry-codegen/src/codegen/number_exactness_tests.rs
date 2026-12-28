@@ -21,7 +21,7 @@
 //! it, and against losing the sound specializations that now claim the same
 //! functions.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -116,6 +116,7 @@ fn number_param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

@@ -15,8 +15,8 @@
 //! Every rule violation is a load error, never a fallback: a manifest that
 //! does not validate describes nothing (§1.1, §1.3).
 use super::{
-    validate_host_effects, HostScope, PoolName, RealmCloneOf, RealmEffect, RealmOperand, RealmSlot,
-    RealmSlotRoot,
+    HostScope, PoolName, RealmCloneOf, RealmEffect, RealmOperand, RealmSlot, RealmSlotRoot,
+    validate_host_effects,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;

@@ -43,7 +43,7 @@ use crate::lowering_notes;
 
 #[path = "patched_builtins_code.rs"]
 #[macro_use]
-mod code;
+pub(crate) mod code;
 
 #[path = "proto_census.rs"]
 pub mod proto_census;
@@ -54,8 +54,8 @@ use names::{Binding, Names};
 
 #[path = "patched_builtins_const_keys.rs"]
 mod const_keys;
-pub use const_keys::concat_key_sets;
 use const_keys::ConstKeys;
+pub use const_keys::concat_key_sets;
 
 #[path = "patched_builtins_node.rs"]
 mod node_ns;
@@ -79,7 +79,7 @@ mod call_form;
 #[path = "patched_builtins_stores.rs"]
 mod stores;
 pub(crate) use call_form::lowered_namespace_call_form;
-pub use call_form::{namespace_call_form, NamespaceCallForm};
+pub use call_form::{NamespaceCallForm, namespace_call_form};
 pub(crate) use reach::{
     array_prototype_function_fixed, global_function_fixed, namespace_function_fixed,
 };
@@ -600,6 +600,7 @@ fn free_holder(e: &ast::Expr, names: &Names) -> Option<String> {
 
 impl Visit for Aliases<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
             if let Some(binding) = self.names.binding(&name.id) {
@@ -782,6 +783,10 @@ impl Scanner<'_> {
     }
 
     fn record_member_target(&mut self, m: &ast::MemberExpr) {
+        // `o.#x = v` names no property.
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return;
+        }
         let key = static_member_name(&m.prop).or_else(|| well_known_symbol_key(&m.prop));
         if let (None, ast::MemberProp::Computed(c)) = (&key, &m.prop) {
             if let Some(kind) = self.symbol_key(&c.expr) {
@@ -915,6 +920,7 @@ impl Scanner<'_> {
 
 impl Visit for Scanner<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         if !import.type_only && matches!(import.src.value.as_str(), Some("module" | "node:module"))
         {
@@ -951,6 +957,9 @@ impl Visit for Scanner<'_> {
     }
 
     fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return m.visit_children_with(self);
+        }
         // Taking a descriptor-producing builtin as a value is enough: a
         // call through any alias can install indexed accessors later.
         if matches!(
@@ -1419,6 +1428,7 @@ impl EscapeScan<'_> {
 
 impl Visit for EscapeScan<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_expr(&mut self, e: &ast::Expr) {
         if let ast::Expr::Ident(id) = e {
             if is_builtin_namespace(id.sym.as_ref()) {
@@ -1798,11 +1808,7 @@ pub fn static_write_reason(holder: Option<&str>, member: &str) -> &'static str {
         None => s.contains(&(static_key(GLOBAL_HOLDER), member.to_string())),
     })
     .unwrap_or(false);
-    if direct {
-        "written"
-    } else {
-        "escaped"
-    }
+    if direct { "written" } else { "escaped" }
 }
 
 /// NXCALL3: may the program replace member path `path` of node-core module

@@ -358,21 +358,41 @@ fn fresh_stream_keys_match_node_26_12_1() {
                 names.push(text);
             }
             let expected = match (name, label) {
-                    ("EventEmitter", "keys") => "_events|_eventsCount|_maxListeners",
-                    ("EventEmitter", "own") => "_events|_eventsCount|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)",
-                    ("Stream", "keys") => "_events|_eventsCount|_maxListeners",
-                    ("Stream", "own") => "_events|_eventsCount|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)",
-                    ("Readable", "keys") => "_events|_readableState|_maxListeners",
-                    ("Readable", "own") => "_events|_readableState|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)",
-                    ("Writable", "keys") => "_events|_writableState|_maxListeners",
-                    ("Writable", "own") => "_events|_writableState|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)",
-                    ("Duplex", "keys") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners",
-                    ("Duplex", "own") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)",
-                    ("Transform", "keys") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount",
-                    ("Transform", "own") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount|Symbol(shapeMode)|Symbol(kCapture)|Symbol(kCallback)",
-                    ("PassThrough", "keys") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount",
-                    ("PassThrough", "own") => "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount|Symbol(shapeMode)|Symbol(kCapture)|Symbol(kCallback)",
-                    _ => unreachable!(),
+                ("EventEmitter", "keys") => "_events|_eventsCount|_maxListeners",
+                ("EventEmitter", "own") => {
+                    "_events|_eventsCount|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)"
+                }
+                ("Stream", "keys") => "_events|_eventsCount|_maxListeners",
+                ("Stream", "own") => {
+                    "_events|_eventsCount|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)"
+                }
+                ("Readable", "keys") => "_events|_readableState|_maxListeners",
+                ("Readable", "own") => {
+                    "_events|_readableState|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)"
+                }
+                ("Writable", "keys") => "_events|_writableState|_maxListeners",
+                ("Writable", "own") => {
+                    "_events|_writableState|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)"
+                }
+                ("Duplex", "keys") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners"
+                }
+                ("Duplex", "own") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|Symbol(shapeMode)|Symbol(kCapture)"
+                }
+                ("Transform", "keys") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount"
+                }
+                ("Transform", "own") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount|Symbol(shapeMode)|Symbol(kCapture)|Symbol(kCallback)"
+                }
+                ("PassThrough", "keys") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount"
+                }
+                ("PassThrough", "own") => {
+                    "_events|_readableState|_writableState|allowHalfOpen|_maxListeners|_eventsCount|Symbol(shapeMode)|Symbol(kCapture)|Symbol(kCallback)"
+                }
+                _ => unreachable!(),
             };
             assert_eq!(names.join("|"), expected, "{name} {label}");
         }

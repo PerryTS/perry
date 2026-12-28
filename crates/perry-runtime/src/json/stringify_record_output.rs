@@ -3,13 +3,13 @@
 //! Only the parent object is rooted; child pointers are rederived after allocation.
 
 use super::stringify_flat::{
-    bounded_keys_are_dense, emit_piece, key_piece, scalar_piece, slot, Piece,
+    Piece, bounded_keys_are_dense, emit_piece, key_piece, scalar_piece, slot,
 };
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::string::{
-    init_string_header, json_output_storage_alloc, string_storage_alloc,
-    JSON_MALLOC_OUTPUT_THRESHOLD,
+    JSON_MALLOC_OUTPUT_THRESHOLD, init_string_header, json_output_storage_alloc,
+    string_storage_alloc,
 };
 use std::cell::UnsafeCell;
 
@@ -128,8 +128,7 @@ unsafe fn record_value_piece(bits: u64) -> Option<Piece> {
             && crate::string::header_proves_utf8(header)
         {
             let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-            let (source, len) =
-                crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)?;
+            let (source, len) = crate::value::flat_str_bytes(f64::from_bits(bits), &mut scratch)?;
             if source.is_null() || len > u32::MAX - 2 {
                 return None;
             }

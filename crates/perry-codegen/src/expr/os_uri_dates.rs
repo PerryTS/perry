@@ -11,8 +11,8 @@ use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    lower_expr, lower_js_args_array, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64,
-    FnCtx,
+    FnCtx, lower_expr, lower_js_args_array, nanbox_pointer_inline, nanbox_string_inline,
+    unbox_to_i64,
 };
 
 /// Field selector codes for `js_date_apply_setter`. Must match the runtime

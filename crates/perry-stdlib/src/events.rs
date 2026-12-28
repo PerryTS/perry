@@ -12,9 +12,8 @@
 //! no listener state lives anywhere but the emitter's own `_events`.
 
 use perry_runtime::{
-    js_array_length, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
-    js_object_get_field_by_name_f64, js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader,
-    StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_array_length, js_nanbox_get_pointer,
+    js_nanbox_pointer, js_nanbox_string, js_object_get_field_by_name_f64, js_string_from_bytes,
 };
 
 mod once_helpers;
@@ -287,12 +286,8 @@ fn closure_ptr_from_value(value: f64) -> Option<i64> {
     if (bits & !POINTER_MASK_BITS) != POINTER_TAG_BITS {
         return None;
     }
-    let ptr = (bits & POINTER_MASK_BITS) as usize;
-    if ptr >= MIN_HEAP_POINTER as usize && perry_runtime::closure::is_closure_ptr(ptr) {
-        Some(ptr as i64)
-    } else {
-        None
-    }
+    let callback = perry_runtime::closure::extract_closure_ptr(value);
+    (!callback.is_null()).then_some(callback as i64)
 }
 
 fn validate_listener_arg(value: f64, name: &str) -> i64 {

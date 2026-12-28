@@ -10,14 +10,23 @@ pub(crate) fn array_from_args(args: &[f64]) -> f64 {
     f64::from_bits(POINTER_TAG | ((a as u64) & POINTER_MASK))
 }
 
+/// Node reports the offending value: `1 is not a constructor`, and a Proxy by
+/// its target, without running a trap.
+#[cold]
+fn throw_not_a_constructor(mut value: f64) -> f64 {
+    while lookup(value).is_some() {
+        value = crate::proxy_hooks::proxy_target(value);
+    }
+    throw_type_error(&format!(
+        "{} is not a constructor",
+        value_display_string(value)
+    ))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_construct(target: f64, args_like: f64, new_target: f64) -> f64 {
     if !is_constructor_function(target) {
-        // Node reports the offending value: `1 is not a constructor`.
-        return throw_type_error(&format!(
-            "{} is not a constructor",
-            value_display_string(target)
-        ));
+        return throw_not_a_constructor(target);
     }
     let nt = if new_target.to_bits() == TAG_UNDEFINED {
         target
@@ -25,10 +34,7 @@ pub extern "C" fn js_reflect_construct(target: f64, args_like: f64, new_target: 
         new_target
     };
     if !is_constructor_function(nt) {
-        return throw_type_error(&format!(
-            "{} is not a constructor",
-            value_display_string(nt)
-        ));
+        return throw_not_a_constructor(nt);
     }
     let args = create_list_from_array_like(args_like);
     if lookup(target).is_some() {

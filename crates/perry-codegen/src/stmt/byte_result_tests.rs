@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 fn ir() -> String {
     let mut m = Module::new("general_byte_scanner");
     let param = |id, name: &str, ty| Param {
@@ -9,6 +9,7 @@ fn ir() -> String {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     m.functions.push(Function {

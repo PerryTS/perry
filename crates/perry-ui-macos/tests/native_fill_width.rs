@@ -10,8 +10,8 @@
 // AppKit must run on the process main thread, so this test has no Rust harness.
 #[cfg(target_os = "macos")]
 fn main() {
-    use objc2::rc::Retained;
     use objc2::MainThreadOnly;
+    use objc2::rc::Retained;
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSApplication, NSBackingStoreType, NSColor,
         NSFont, NSTextField, NSView, NSWindow, NSWindowStyleMask,
@@ -121,7 +121,7 @@ fn main() {
                 ink_left(&stock, selectable, mtm),
             );
             println!("{name}: ink left {drawn:?} (Perry, stock)");
-            for ((perry, stock), state) in [(drawn.0 .0, drawn.1 .0), (drawn.0 .1, drawn.1 .1)]
+            for ((perry, stock), state) in [(drawn.0.0, drawn.1.0), (drawn.0.1, drawn.1.1)]
                 .into_iter()
                 .zip(["idle", "selected"])
             {

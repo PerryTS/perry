@@ -127,7 +127,7 @@ pub(super) unsafe fn diag_walk(obj: *const ObjectHeader, key_bits: u64, hash: u6
                     (*rc).proto_id,
                     (*rc).prototype_word() != 0,
                     (*cur).class_id,
-                )
+                );
             }
         };
         let rn = record_of(dir, LayoutWord((*next).parent_class_id));

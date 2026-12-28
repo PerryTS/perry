@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use perry_hir::Module as HirModule;
 
-use super::{namespace_member_class_key, CompileOptions};
+use super::{CompileOptions, namespace_member_class_key};
 
 /// The imported-class metadata `lower_module` builds before its dispatch
 /// tables, each field named for the local it binds.
@@ -316,6 +316,7 @@ pub(super) fn build_imported_class_stubs(
                                 default: None,
                                 decorators: Vec::new(),
                                 is_rest: is_user_rest || is_synthetic_rest || is_legacy_rest,
+                                optional: false,
                                 arguments_object: (is_last && last_is_synthetic_arguments).then(
                                     || perry_hir::ArgumentsObjectMeta {
                                         strict: true,

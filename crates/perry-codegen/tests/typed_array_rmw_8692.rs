@@ -1,10 +1,10 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt, TYPED_ARRAY_KIND_UINT32};
 
 #[path = "native_proof_support/mod.rs"]
 mod native_proof_support;
-use native_proof_support::{artifact_env_lock, artifact_for_module, NativeRepsEnv};
+use native_proof_support::{NativeRepsEnv, artifact_env_lock, artifact_for_module};
 
 const VALUES: u32 = 100;
 const KEY: u32 = 101;
@@ -20,6 +20,7 @@ fn param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

@@ -71,6 +71,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -322,9 +323,11 @@ fn read_site_memos_preserve_leaf_and_collecting_root_contracts() {
                     !calls.is_empty(),
                     "[{target}] missing {fast} in outlined={outlined}: {body}"
                 );
-                assert!(calls
-                    .iter()
-                    .all(|line| line.contains("\"gc-leaf-function\"")));
+                assert!(
+                    calls
+                        .iter()
+                        .all(|line| line.contains("\"gc-leaf-function\""))
+                );
                 assert!(points.iter().all(|sp| sp.callee != fast));
                 let collecting = points.at(slow);
                 assert!(

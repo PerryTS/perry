@@ -37,9 +37,9 @@
 
 use inkwell::module::Module;
 use inkwell::values::{AsValueRef, FunctionValue, InstructionOpcode};
+use llvm_sys::LLVMAttributeFunctionIndex;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::HashSet;
 
 /// The emitter's one cold-arm ratio ([`crate::inst::COLD_ARM_WEIGHTS`]).

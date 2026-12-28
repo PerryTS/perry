@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::gc::RuntimeHandleScope;
-use crate::string::{js_string_from_str, StringHeader, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_WTF8_VALIDATED, StringHeader, js_string_from_str};
 use crate::value::{JSValue, SHORT_STRING_TAG, STRING_TAG};
 
 fn inline(text: &[u8]) -> f64 {

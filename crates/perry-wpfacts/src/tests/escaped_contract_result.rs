@@ -2,7 +2,7 @@
 //! ordinary first escape already sinks the result and hides rule R.
 
 fn check_result_escape(summarized: bool, field_publication: bool, contract: bool) {
-    use crate::{model::TokKind, r#gen::Gen};
+    use crate::{r#gen::Gen, model::TokKind};
     let source = "function F() { return { payload: 1 }; } const api = { F };";
     let ast = perry_parser::parse_typescript(source, "owner.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "owner", "owner.ts").unwrap();
@@ -60,7 +60,10 @@ fn check_result_escape(summarized: bool, field_publication: bool, contract: bool
     g.m.escape(api, unknown);
     g.m.solve();
     assert!(!g.m.aborted);
-    assert!(escaped(&g.m), "unknown code retains F's result after its contract publication (summarized={summarized}, field={field_publication})");
+    assert!(
+        escaped(&g.m),
+        "unknown code retains F's result after its contract publication (summarized={summarized}, field={field_publication})"
+    );
 }
 
 #[test]
@@ -86,7 +89,7 @@ fn unknown_code_keeps_an_unpublished_functions_result_too() {
 
 #[test]
 fn a_closed_publication_escapes_results_only_when_callers_are_unknown() {
-    use crate::{model::TokKind, r#gen::Gen};
+    use crate::{r#gen::Gen, model::TokKind};
     for summarized in [false, true] {
         for known in [true, false] {
             let ast = perry_parser::parse_typescript(

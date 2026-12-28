@@ -12,7 +12,7 @@
 //! program-made enumerable members are read (Object.prototype,
 //! String.prototype, a Number subject), a String-or-object subject, the
 //! ANIM5 KEEPs. Unknowns from `process.argv`.
-use super::box_computed_read::{run as witness, SETUP_ARGV};
+use super::box_computed_read::{SETUP_ARGV, run as witness};
 use crate::model::{TmplKind, TokKind};
 
 fn solved(src: &str) -> crate::r#gen::Gen<'static> {
@@ -89,7 +89,9 @@ const BOX: &str = "const h: any = { box };\nh.m = dst[process.argv[4]];\nh.m(\"_
 /// member of the same name on a program prototype: the read sees it.
 #[test]
 fn an8_keep_delete_reads_inherited() {
-    let body = format!("const P: any = {{ m(this: any) {{ ext(this); }} }};\nObject.defineProperty(P, \"m\", {{ enumerable: false }});\nconst holder: any = {{ o: Object.create(P) }};\nholder.o.m = 1; holder.o.z = 2;\nconst dst: any = {{}};\nfor (const k in holder.o) {{ delete holder.o[\"m\"]; dst[k] = holder.o[k]; }}\n{BOX}");
+    let body = format!(
+        "const P: any = {{ m(this: any) {{ ext(this); }} }};\nObject.defineProperty(P, \"m\", {{ enumerable: false }});\nconst holder: any = {{ o: Object.create(P) }};\nholder.o.m = 1; holder.o.z = 2;\nconst dst: any = {{}};\nfor (const k in holder.o) {{ delete holder.o[\"m\"]; dst[k] = holder.o[k]; }}\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
@@ -97,10 +99,14 @@ fn an8_keep_delete_reads_inherited() {
 /// with a store replacing the link.
 #[test]
 fn an8_keep_dst_is_subject() {
-    let body = format!("const holder: any = {{ o: {{ a: 1 }} }};\nconst dst: any = process.argv[3] ? holder.o : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "const holder: any = {{ o: {{ a: 1 }} }};\nconst dst: any = process.argv[3] ? holder.o : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     let (ok, d) = witness(SETUP_ARGV, &body);
     assert!(ok, "{d}");
-    let body2 = format!("const X: any = {{ f: function (this: any) {{ ext(this); }} }};\nconst holder: any = {{ o: {{ o: X, f: 0 }} }};\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body2 = format!(
+        "const X: any = {{ f: function (this: any) {{ ext(this); }} }};\nconst holder: any = {{ o: {{ o: X, f: 0 }} }};\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(
         !witness(SETUP_ARGV, &body2).0,
         "a store replacing the link stays watched"
@@ -110,35 +116,45 @@ fn an8_keep_dst_is_subject() {
 /// KEEP: dst is the subject's prototype (`Object.create( dst )`).
 #[test]
 fn an8_keep_dst_is_prototype() {
-    let body = format!("const dst: any = {{}};\nconst holder: any = {{ o: Object.create(dst) }};\nholder.o.a = 1;\nfor (const k in holder.o) dst[k] = holder.o[k];\ndst.f = function (this: any) {{ ext(this); }};\n{BOX}");
+    let body = format!(
+        "const dst: any = {{}};\nconst holder: any = {{ o: Object.create(dst) }};\nholder.o.a = 1;\nfor (const k in holder.o) dst[k] = holder.o[k];\ndst.f = function (this: any) {{ ext(this); }};\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
 /// KEEP: a setter on dst that deletes from o.
 #[test]
 fn an8_keep_setter_deletes() {
-    let body = format!("const p: any = {{ b(this: any) {{ ext(this); }} }};\nconst holder: any = {{ o: Object.create(p) }};\nholder.o.a = 1; holder.o.b = 2;\nObject.defineProperty(p, \"b\", {{ enumerable: false }});\nconst dst: any = {{ set a(v: any) {{ delete holder.o.b; }} }};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "const p: any = {{ b(this: any) {{ ext(this); }} }};\nconst holder: any = {{ o: Object.create(p) }};\nholder.o.a = 1; holder.o.b = 2;\nObject.defineProperty(p, \"b\", {{ enumerable: false }});\nconst dst: any = {{ set a(v: any) {{ delete holder.o.b; }} }};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
 /// KEEP: the body calls an unknown function.
 #[test]
 fn an8_keep_body_calls_unknown() {
-    let body = format!("const holder: any = {{ o: {{ a: 1 }} }};\nconst u: any = new Function(process.argv[5]);\nconst dst: any = {{}};\nfor (const k in holder.o) {{ u(holder); dst[k] = holder.o[k]; }}\n{BOX}");
+    let body = format!(
+        "const holder: any = {{ o: {{ a: 1 }} }};\nconst u: any = new Function(process.argv[5]);\nconst dst: any = {{}};\nfor (const k in holder.o) {{ u(holder); dst[k] = holder.o[k]; }}\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
 /// KEEP: o is a Proxy.
 #[test]
 fn an8_keep_proxy_subject() {
-    let body = format!("const holder: any = {{ o: new Proxy({{ a: 1 }}, {{ get(t: any, k: any) {{ return function (this: any) {{ ext(this); }}; }} }}) }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "const holder: any = {{ o: new Proxy({{ a: 1 }}, {{ get(t: any, k: any) {{ return function (this: any) {{ ext(this); }}; }} }}) }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
 /// KEEP: o is an Array (index keys + a program-added enumerable property).
 #[test]
 fn an8_keep_array_subject() {
-    let body = format!("const holder: any = {{ o: [1, 2] }};\nholder.o.f = function (this: any) {{ ext(this); }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "const holder: any = {{ o: [1, 2] }};\nholder.o.f = function (this: any) {{ ext(this); }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
@@ -146,7 +162,9 @@ fn an8_keep_array_subject() {
 /// for-in visits it and the read sees its value.
 #[test]
 fn an8_keep_object_prototype_enumerable() {
-    let body = format!("(Object.prototype as any).f = function (this: any) {{ ext(this); }};\nconst holder: any = {{ o: {{ a: 1 }} }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "(Object.prototype as any).f = function (this: any) {{ ext(this); }};\nconst holder: any = {{ o: {{ a: 1 }} }};\nconst dst: any = {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
@@ -154,7 +172,9 @@ fn an8_keep_object_prototype_enumerable() {
 /// reaches a NON-enumerable inherited accessor (missed by an enumerable read).
 #[test]
 fn an8_keep_sharp_holder() {
-    let body = format!("const P: any = {{}};\nObject.defineProperty(P, \"f\", {{ value: function (this: any) {{ ext(this); }}, enumerable: false }});\nconst X: any = Object.create(P);\nconst holder: any = {{ o: {{ o: X, f: 0 }} }};\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}");
+    let body = format!(
+        "const P: any = {{}};\nObject.defineProperty(P, \"f\", {{ value: function (this: any) {{ ext(this); }}, enumerable: false }});\nconst X: any = Object.create(P);\nconst holder: any = {{ o: {{ o: X, f: 0 }} }};\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const k in holder.o) dst[k] = holder.o[k];\n{BOX}"
+    );
     assert!(
         !witness(SETUP_ARGV, &body).0,
         "the getter reached through the replaced link stays seen"

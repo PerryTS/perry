@@ -7,7 +7,7 @@
 //! reads the solved model: a node that holds ⊤ must not also hold the
 //! shared builtin-function token (`BuiltinFn(Native::Any)`).
 use super::*;
-use crate::model::{Model, Native, TokKind, TOP};
+use crate::model::{Model, Native, TOP, TokKind};
 use std::cell::RefCell;
 
 thread_local! {

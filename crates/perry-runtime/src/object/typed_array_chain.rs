@@ -189,7 +189,7 @@ pub(crate) unsafe fn builtin_set_receiver(recv: f64) -> Option<*mut TypedArrayHe
 /// # Safety
 /// `recv` is any NaN-boxed value.
 pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool {
-    use crate::object::runtime_layouts::{declared_key, DeclaredKey};
+    use crate::object::runtime_layouts::{DeclaredKey, declared_key};
     let bits = recv.to_bits();
     if bits & !POINTER_MASK != POINTER_TAG {
         return false;
@@ -284,7 +284,7 @@ unsafe fn bagless_typed_array(value: f64) -> Option<(usize, u8)> {
 /// # Safety
 /// The realm's intrinsic prototypes, when bound, are live.
 unsafe fn declared_chain_method(kind: u8, name: &[u8]) -> bool {
-    use crate::object::runtime_layouts::{declared_key, DeclaredKey, TYPED_ARRAY_PROTOTYPE};
+    use crate::object::runtime_layouts::{DeclaredKey, TYPED_ARRAY_PROTOTYPE, declared_key};
     #[cfg(test)]
     if decl_call_sabotaged("chain") {
         return true;
@@ -395,9 +395,7 @@ unsafe fn declared_chain_call(
         );
     }
     if crate::buffer::is_registered_buffer(addr) {
-        Some(crate::typedarray_hook_slots::buffer_dispatch()(
-            addr, name, rooted,
-        ))
+        crate::typedarray_hook_slots::buffer_dispatch()(addr, name, rooted)
     } else {
         crate::typedarray_hook_slots::dispatch_typed_array_method(
             addr as *mut TypedArrayHeader,

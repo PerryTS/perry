@@ -7,7 +7,7 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 
-use perry_parser::reads::{digest_of, digest_of_text, Digest};
+use perry_parser::reads::{Digest, digest_of, digest_of_text};
 
 use super::PatchedBuiltins;
 

@@ -130,7 +130,9 @@ fn imported_function_writes() {
     refused(
         "import { setShared, shared } from './lib';
 run(() => spawn(() => setShared()), () => shared);",
-        Some("export let shared: any = 0; export function setShared() { shared = { q: 1 }; return 1; }"),
+        Some(
+            "export let shared: any = 0; export function setShared() { shared = { q: 1 }; return 1; }",
+        ),
         &["function `setShared` writes file-level variable `shared`"],
     );
 }
@@ -265,7 +267,10 @@ fn unresolved_read_of_an_object_is_a_type_error() {
         "const list: any[] = []; function add() { list.push({ w: 1 }); return list.length; }
 run(() => spawn(() => any(add, 1)()), () => list);",
         None,
-        &["rejected true perry/thread: a worker cannot read the object or string held by file-level variable 'list'", "main []"],
+        &[
+            "rejected true perry/thread: a worker cannot read the object or string held by file-level variable 'list'",
+            "main []",
+        ],
     );
 }
 
@@ -304,7 +309,9 @@ run(() => spawn(() => any(put, 1)()), () => C.v);",
     runs(
         "import * as L from './lib'; function get() { return L.grow(); }
 run(() => spawn(() => any(get, 1)()), () => L.cfg);",
-        Some("export const cfg: any = { n: 1 }; const g: any = { f() { cfg.n = cfg.n + 1; return cfg.n; } }; export function grow() { return g.f(); }"),
+        Some(
+            "export const cfg: any = { n: 1 }; const g: any = { f() { cfg.n = cfg.n + 1; return cfg.n; } }; export function grow() { return g.f(); }",
+        ),
         &["rejected true", "main {\"n\":1}"],
     );
 }

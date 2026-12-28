@@ -49,7 +49,7 @@ unsafe fn import_key(
             return reject_with_dom_exception(
                 "TypeError",
                 "Failed to execute 'importKey' on 'SubtleCrypto': format must be a string",
-            )
+            );
         }
     };
     let format_lower = format.to_ascii_lowercase();
@@ -68,7 +68,7 @@ unsafe fn import_key(
     let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
@@ -472,7 +472,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
             return reject_with_dom_exception(
                 "TypeError",
                 "Failed to execute 'exportKey' on 'SubtleCrypto': format must be a string",
-            )
+            );
         }
     };
     let format_lower = format.to_ascii_lowercase();
@@ -480,7 +480,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     if !mat.extractable {
@@ -525,13 +525,13 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
                     return reject_with_dom_exception(
                         "InvalidAccessError",
                         "Key must be a public key",
-                    )
+                    );
                 }
                 "pkcs8" | "raw-seed" => {
                     return reject_with_dom_exception(
                         "InvalidAccessError",
                         "Key must be a private key",
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -544,7 +544,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
                 let obj = match akp_jwk_export_object(&key_bytes, mat) {
                     Some(o) => o,
                     None => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 return resolve_with_bits(JSValue::pointer(obj as *const u8).bits());
@@ -619,7 +619,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
                 let alg = match aes_ocb_jwk_alg(key_bytes.len()) {
                     Some(alg) => alg,
                     None => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 fields.push((b"alg", alg));

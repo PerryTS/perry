@@ -458,6 +458,29 @@ console.log(spreads() + " | " + each() + " | " + [..."ab"].join("-") + " | " + [
     );
 }
 
+// A loop over a view asks the value for it: one of its own is a compiled function, which
+// the host cannot call.
+#[test]
+fn a_loop_over_a_view_calls_the_values_own() {
+    let output = run_web_source(
+        r#"
+const m = new Map<string, number>([["a", 1], ["b", 2]]);
+for (const [k, v] of m.entries()) console.log(k, v);
+for (const v of m.values()) console.log(v);
+const a: string[] = ["x", "y"];
+for (const [i, v] of a.entries()) console.log(i, v);
+let q: any = new Map([["z", 1]]);
+const keys = () => { for (const k of q.keys()) console.log(k); };
+keys();
+q.keys = () => ["own"];
+keys();
+q = { keys: () => ["plain"] };
+keys();
+"#,
+    );
+    assert_eq!(output, "a 1\nb 2\n1\n2\n0 x\n1 y\nz\nown\nplain");
+}
+
 // `==` / `!=` (and the `?.` guard, which is `base == null`) follow JS loose equality.
 #[test]
 fn loose_equality_follows_js() {
@@ -1100,7 +1123,9 @@ console.log(click("next"));
     let modified = "next=false next=false next=false next=false next=false\nnext=false\n";
     assert_eq!(
         run("http://h.test/a", "console.log('push ' + path);"),
-        format!("push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false")
+        format!(
+            "push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false"
+        )
     );
     for (page, push) in [
         ("file:///a/index.html", "console.log('push ' + path);"),
@@ -1108,7 +1133,9 @@ console.log(click("next"));
     ] {
         assert_eq!(
             run(page, push),
-            format!("next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false")
+            format!(
+                "next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false"
+            )
         );
     }
 }

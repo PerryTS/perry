@@ -14,8 +14,8 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::index_set::{canonicalize_raw_f64_numeric_store_value, packed_f64_loop_fact};
 use super::{
-    array_kind_fact, emit_typed_feedback_register_site, lower_expr, lower_expr_as_i32,
-    raw_f64_layout_fact, FnCtx, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind, array_kind_fact,
+    emit_typed_feedback_register_site, lower_expr, lower_expr_as_i32, raw_f64_layout_fact,
 };
 
 fn lower_packed_f64_loop_store_value(

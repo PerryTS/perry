@@ -5,9 +5,9 @@
 //! (split-large-files recipe). Proxy calls preserve creation-time callability.
 
 use super::{
-    closure_from, create_list_from_array_like, entry, handler_trap, lookup,
-    pin_proxy_for_native_call, reflect_value_is_object, revoked_return, throw_type_error,
-    value_display_string, POINTER_MASK, POINTER_TAG, TAG_NULL, TAG_UNDEFINED,
+    POINTER_MASK, POINTER_TAG, TAG_NULL, TAG_UNDEFINED, closure_from, create_list_from_array_like,
+    entry, handler_trap, lookup, pin_proxy_for_native_call, reflect_value_is_object,
+    revoked_return, throw_type_error, value_display_string,
 };
 use crate::closure::js_closure_call3;
 
@@ -237,6 +237,9 @@ pub extern "C" fn js_proxy_construct(proxy_boxed: f64, args_array: f64, new_targ
             f64::from_bits(TAG_UNDEFINED),
             false,
         ));
+    if !super::proxy_is_constructor(proxy_boxed) {
+        return throw_type_error("target is not a constructor");
+    }
     if revoked {
         return revoked_return();
     }

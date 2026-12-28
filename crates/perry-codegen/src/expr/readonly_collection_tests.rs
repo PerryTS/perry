@@ -1,4 +1,4 @@
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     Class, ClassField, Expr, Function, Interface, InterfaceProperty, Module, Param, Stmt,
@@ -13,6 +13,7 @@ fn number_param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -127,6 +128,7 @@ fn executor_class() -> Class {
                     default: None,
                     decorators: Vec::new(),
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 number_param(2, "componentType"),

@@ -1,7 +1,7 @@
 //! Array named properties are an ordinary object reached through ArrayHeader.named.
 //! Elements never move when a property is added; the collector traces the header edge.
-use super::header::{clean_arr_ptr, clean_arr_ptr_mut, string_header_as_str, string_header_bytes};
 use super::ArrayHeader;
+use super::header::{clean_arr_ptr, clean_arr_ptr_mut, string_header_as_str, string_header_bytes};
 use crate::gc::RuntimeHandleScope;
 use crate::value::TAG_HOLE;
 
@@ -59,6 +59,28 @@ pub(super) unsafe fn publish_named(arr: *mut ArrayHeader, named: *mut crate::obj
 pub(crate) unsafe fn array_property_bag_ensure(
     arr: *mut ArrayHeader,
 ) -> *mut crate::object::ObjectHeader {
+    ensure_bag(arr, |desc| {
+        crate::object::layout_desc::perry_alloc_layout(desc)
+    })
+}
+
+/// [`array_property_bag_ensure`] for an array about to get one own key: a new
+/// bag holds it inline.
+pub(crate) unsafe fn array_property_bag_ensure_with_room(
+    arr: *mut ArrayHeader,
+) -> *mut crate::object::ObjectHeader {
+    ensure_bag(arr, |desc| {
+        crate::object::layout_desc::alloc_layout_with_room(desc)
+    })
+}
+
+#[inline]
+unsafe fn ensure_bag(
+    arr: *mut ArrayHeader,
+    birth: impl FnOnce(
+        *const crate::object::layout_desc::PerryLayoutDesc,
+    ) -> *mut crate::object::ObjectHeader,
+) -> *mut crate::object::ObjectHeader {
     let arr = clean_arr_ptr_mut(arr);
     if !(*arr).named.is_null() {
         return (*arr).named;
@@ -66,9 +88,7 @@ pub(crate) unsafe fn array_property_bag_ensure(
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_raw_mut_ptr(arr);
     let (named, owner) = owner.across_mut::<ArrayHeader, _>(|| {
-        crate::object::layout_desc::perry_alloc_layout(
-            crate::object::runtime_layouts::ARRAY_NAMED::desc(),
-        )
+        birth(crate::object::runtime_layouts::ARRAY_NAMED::desc())
     });
     publish_named(owner, named);
     named

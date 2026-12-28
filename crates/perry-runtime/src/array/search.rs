@@ -26,11 +26,7 @@ pub(super) unsafe fn present_array_element(elements_ptr: *const f64, index: usiz
 #[inline]
 pub(crate) fn from_index_to_integer(from: f64) -> f64 {
     let n = crate::builtins::js_number_coerce(from);
-    if n.is_nan() {
-        0.0
-    } else {
-        n.trunc()
-    }
+    if n.is_nan() { 0.0 } else { n.trunc() }
 }
 
 #[inline(always)]
@@ -85,6 +81,26 @@ fn as_typed_array(
         }))
     } else {
         None
+    }
+}
+
+/// The length that bounds a search after the conversion of `fromIndex`, which
+/// found `len` elements before it. An index that the conversion took from the
+/// array fails HasProperty. A disposed native arena throws instead, as every
+/// access through its views does.
+#[inline]
+fn length_after_conversion(
+    ta: *const crate::typedarray_hook_slots::TypedArrayHeader,
+    len: i32,
+) -> i32 {
+    unsafe {
+        let live = crate::typedarray_hook_slots::element_length(ta) as i32;
+        if live < len {
+            crate::native_arena::validate_view_alive(
+                crate::native_arena::native_view_from_typed_array(ta),
+            );
+        }
+        live.min(len)
     }
 }
 
@@ -385,7 +401,8 @@ pub extern "C" fn js_array_indexOf_jsvalue(
             Some(s) => s as i32,
             None => return -1,
         };
-        for i in start..len {
+        let live = length_after_conversion(ta, len);
+        for i in start..live {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i),
                 value.get_nanbox_f64(),
@@ -493,7 +510,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
                 return -1;
             }
         };
-        let mut i = start;
+        let mut i = start.min(i64::from(length_after_conversion(ta, tlen)) - 1);
         while i >= 0 {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i as i32),
@@ -681,7 +698,7 @@ pub extern "C" fn js_array_includes_jsvalue(
 mod typed_search_tests {
     use super::*;
     use crate::typedarray_hook_slots::{
-        js_typed_array_new_empty, js_typed_array_set, KIND_FLOAT64, KIND_INT32,
+        KIND_FLOAT64, KIND_INT32, js_typed_array_new_empty, js_typed_array_set,
     };
 
     /// `indexOf` / `includes` on a registered TypedArray must read the typed

@@ -13,9 +13,9 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::dns_resolver::{self, DnsError, QueryType};
 
-use crate::closure::{js_closure_alloc, ClosureHeader};
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
-use crate::value::{js_nanbox_pointer, JSValue, TAG_NULL, TAG_UNDEFINED};
+use crate::closure::{ClosureHeader, js_closure_alloc};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
+use crate::value::{JSValue, TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer};
 
 mod ffi;
 pub(crate) use ffi::dispatch_export;
@@ -170,12 +170,8 @@ fn numeric_value(value: f64) -> Option<f64> {
 }
 
 fn closure_ptr_from_value(value: f64) -> Option<*const ClosureHeader> {
-    let js_value = JSValue::from_bits(value.to_bits());
-    if !js_value.is_pointer() {
-        return None;
-    }
-    let ptr = js_value.as_pointer::<u8>() as usize;
-    crate::closure::is_closure_ptr(ptr).then_some(ptr as *const ClosureHeader)
+    let callback = crate::closure::extract_closure_ptr(value);
+    (!callback.is_null()).then_some(callback)
 }
 
 fn is_callable_value(value: f64) -> bool {
@@ -215,11 +211,7 @@ fn array_ptr_from_value(value: f64) -> Option<*const crate::array::ArrayHeader> 
         return None;
     }
     let arr = crate::array::clean_arr_ptr(js_value.as_pointer::<crate::array::ArrayHeader>());
-    if arr.is_null() {
-        None
-    } else {
-        Some(arr)
-    }
+    if arr.is_null() { None } else { Some(arr) }
 }
 
 fn throw_invalid_servers_array(value: f64) -> ! {
@@ -248,11 +240,7 @@ fn parse_port(port: &str) -> Option<u16> {
         return None;
     }
     let parsed = port.parse::<u16>().ok()?;
-    if parsed == 0 {
-        None
-    } else {
-        Some(parsed)
-    }
+    if parsed == 0 { None } else { Some(parsed) }
 }
 
 fn format_ipv4_server(ip: Ipv4Addr, port: Option<u16>) -> String {

@@ -73,9 +73,10 @@ fn exact_freshness_and_duplicate_rejections() {
         let mut records = Vec::new();
         finish_module(&mut records);
         assert!(!records.is_empty(), "{reason}");
-        assert!(records.iter().all(|r| r
-            .notes
-            .contains(&format!("typed_feedback_replay_rejected={reason}"))));
+        assert!(records.iter().all(|r| {
+            r.notes
+                .contains(&format!("typed_feedback_replay_rejected={reason}"))
+        }));
     }
 }
 

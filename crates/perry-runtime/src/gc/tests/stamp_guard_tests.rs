@@ -1,7 +1,7 @@
 //! The stamp funnel keeps admission, proof retirement and carrier publication live.
 
 use super::super::*;
-use super::support::{collect_minor_trace, ptr_bits, CopyingNurseryTestGuard};
+use super::support::{CopyingNurseryTestGuard, collect_minor_trace, ptr_bits};
 use crate::object::shapes;
 
 #[test]

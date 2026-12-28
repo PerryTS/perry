@@ -1,4 +1,4 @@
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{CompareOp, Expr, Function, LogicalOp, Module, Param, Stmt};
 
@@ -35,6 +35,7 @@ fn ir(expr: Expr, extra: Vec<Stmt>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

@@ -80,7 +80,7 @@
 //!   a boolean.
 
 use std::collections::{HashMap, HashSet};
-use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
 
@@ -1360,7 +1360,9 @@ mod tests {
     #[test]
     fn import_receivers_are_deferred_and_shadows_are_not() {
         assert_eq!(
-            reach("import { SymbolFlags, X } from './types'; SymbolFlags.Function; X.Function; SymbolFlags.Function;"),
+            reach(
+                "import { SymbolFlags, X } from './types'; SymbolFlags.Function; X.Function; SymbolFlags.Function;"
+            ),
             super::Reach::Deferred(crate::eval_classifier::DeferredImports {
                 enum_receivers: vec!["SymbolFlags".into(), "X".into()],
                 symbol_keys: Vec::new(),
@@ -1515,7 +1517,9 @@ mod tests {
     #[test]
     fn imported_keys_are_deferred() {
         assert_eq!(
-            reach("import { kRetry } from './symbols'; class R { static [kRetry]() {} } export const r = (R as any)[kRetry]; (globalThis as any)[kRetry];"),
+            reach(
+                "import { kRetry } from './symbols'; class R { static [kRetry]() {} } export const r = (R as any)[kRetry]; (globalThis as any)[kRetry];"
+            ),
             super::Reach::Deferred(crate::eval_classifier::DeferredImports {
                 enum_receivers: Vec::new(),
                 symbol_keys: vec!["kRetry".into()],

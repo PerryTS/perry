@@ -8,15 +8,8 @@ use crate::codegen_abi::LayoutWord;
 /// `value` as a live ordinary object: an arena cell whose header says an
 /// unforwarded `GC_TYPE_OBJECT`, with its header's object flags.
 pub(super) fn ordinary_object(value: f64) -> Option<(*mut crate::object::ObjectHeader, u16)> {
-    let jsval = JSValue::from_bits(value.to_bits());
-    if !jsval.is_pointer() {
-        return None;
-    }
-    let addr = jsval.as_pointer::<u8>() as usize;
-
-    // SAFETY: canonical ownership admission precedes all header reads.
-    let tracked = unsafe { crate::value::addr_class::try_read_tracked_gc_header(addr) }?;
-    let header = unsafe { tracked.as_ref() };
+    let header = crate::value::addr_class::pointer_value_header(value.to_bits())?;
+    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
     (crate::gc_type_is_object!(header.obj_type)
         && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0)
         .then_some((addr as *mut crate::object::ObjectHeader, header._reserved))
@@ -915,13 +908,19 @@ fn preset_listener_slot(word: u32, event: &[u8]) -> Option<u32> {
 /// `this._events[type]` for an emitter whose shapes answer it: the stored
 /// listener (a function or an array of them), `Some(undefined)` when none.
 pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
-    use crate::object::runtime_layouts::{emitter_slot, INCOMING_MESSAGE, SERVER_RESPONSE};
+    use crate::object::runtime_layouts::{
+        EVENT_EMITTER, INCOMING_MESSAGE, SERVER_RESPONSE, emitter_slot,
+    };
     let (obj, flags) = ordinary_object(target)?;
     // SAFETY: the live emitter needs no count. HTTP layout descendants retain its
     // own data slot even after a program adds unrelated keys.
     let events = unsafe {
-        let base = crate::object::shapes::runtime_base_of_word((*obj).parent_class_id);
-        if matches!(base, INCOMING_MESSAGE::WORD | SERVER_RESPONSE::WORD)
+        let word = (*obj).parent_class_id;
+        if word == EVENT_EMITTER::WORD
+            || matches!(
+                crate::object::shapes::runtime_base_of_word(word),
+                INCOMING_MESSAGE::WORD | SERVER_RESPONSE::WORD
+            )
             || crate::object::native_instance_layout::instance_layout(obj).is_some()
         {
             slot_bits(obj, emitter_slot::EVENTS)

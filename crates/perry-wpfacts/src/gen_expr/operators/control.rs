@@ -1,7 +1,7 @@
 //! Short-circuit, conditional, sequence, `await` and `yield`.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{Expr, LogicalOp, UnaryOp};
 
 impl<'a> Gen<'a> {

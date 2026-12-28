@@ -1,8 +1,8 @@
 mod preflight;
-use super::copying_parent_facts::{weak_holder_fact, ParentRemembering};
+use super::copying_parent_facts::{ParentRemembering, weak_holder_fact};
 use super::copying_phase::{
-    finalize_dead_copied_minor_from_space_side_allocations, CopyingMinorPhase as Phase,
-    CopyingMinorPhaseDiag as PhaseDiag,
+    CopyingMinorPhase as Phase, CopyingMinorPhaseDiag as PhaseDiag,
+    finalize_dead_copied_minor_from_space_side_allocations,
 };
 use super::*;
 pub(super) use preflight::CopyingNurseryPreflight;
@@ -288,10 +288,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     }
 
     pub(super) fn rewrite_value_bits(&self, bits: u64) -> Option<u64> {
-        let (addr, is_nanbox, tag) = self.heap.ptrs.decode_bits(bits)?;
+        let (addr, is_nanbox) = self.heap.ptrs.decode_bits(bits)?;
         let new_addr = self.rewrite_raw_addr(addr)?;
         Some(if is_nanbox {
-            tag | (new_addr as u64 & POINTER_MASK)
+            crate::value::with_heap_ref_addr(bits, new_addr)
         } else {
             new_addr as u64
         })
@@ -1314,7 +1314,7 @@ impl RememberedWalkDiag {
         self.slots += 1;
         match ptrs
             .decode_bits(*slot)
-            .and_then(|(addr, _, _)| ptrs.classify(addr))
+            .and_then(|(addr, _)| ptrs.classify(addr))
         {
             Some(p) if matches!(p.kind, K::Eden | K::FromSurvivor | K::YoungLarge) => {
                 if (*p.header).gc_flags & GC_FLAG_FORWARDED != 0 {

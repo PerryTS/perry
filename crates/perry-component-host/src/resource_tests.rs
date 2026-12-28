@@ -130,29 +130,32 @@ fn resource_ownership_borrows_transfer_and_exactly_once_disposal() {
         Some(json!(42))
     );
     assert!(host.call(INTERFACE, "consume", &[borrowed]).is_err());
-    assert!(host
-        .call(
+    assert!(
+        host.call(
             INTERFACE,
             "consume-two",
             &[resource.clone(), resource.clone()]
         )
-        .is_err());
+        .is_err()
+    );
     assert!(drops.lock().unwrap().is_empty());
     host.call(INTERFACE, "consume", std::slice::from_ref(&resource))
         .unwrap();
     assert_eq!(*drops.lock().unwrap(), vec![json!(42)]);
-    assert!(host
-        .call(INTERFACE, "[method]counter.read", &[resource])
-        .is_err());
+    assert!(
+        host.call(INTERFACE, "[method]counter.read", &[resource])
+            .is_err()
+    );
     let resource = host
         .call(INTERFACE, "[constructor]counter", &[json!(7)])
         .unwrap()
         .unwrap();
     host.drop_resource(resource["$resource"].as_str().unwrap())
         .unwrap();
-    assert!(host
-        .drop_resource(resource["$resource"].as_str().unwrap())
-        .is_err());
+    assert!(
+        host.drop_resource(resource["$resource"].as_str().unwrap())
+            .is_err()
+    );
     host.call(INTERFACE, "[constructor]counter", &[json!(9)])
         .unwrap();
     host.dispose().unwrap();
@@ -227,14 +230,15 @@ fn deferred_destructor_failure_retires_ownership_before_reporting_the_error() {
         .unwrap();
     let token = resource["$resource"].as_str().unwrap().to_string();
     let mut released = false;
-    assert!(host
-        .collect_resource(
+    assert!(
+        host.collect_resource(
             CollectedResource::Guest {
                 token: token.clone()
             },
             &mut released
         )
-        .is_err());
+        .is_err()
+    );
     assert!(released);
     released = false;
     host.collect_resource(CollectedResource::Guest { token }, &mut released)

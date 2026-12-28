@@ -4,7 +4,7 @@
 //! string join sets; every other string birth is any string (`STRS_TOP`),
 //! the default of `add_prim`. A set past `STRS_K` atoms is any string.
 use crate::model::*;
-use crate::pts::{mix, FxHashMap};
+use crate::pts::{FxHashMap, mix};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -649,11 +649,7 @@ impl Model {
             }
         }
         let s = self.str_set_hashed(&v, hash);
-        if s >= STRS_SET0 {
-            s | run
-        } else {
-            s
-        }
+        if s >= STRS_SET0 { s | run } else { s }
     }
 
     /// Joins `s` into `n`'s strings; true when they grew.
@@ -2323,6 +2319,14 @@ impl Model {
     fn excl_plus(&mut self, l: NodeId, r: NodeId) -> Option<(StrSet, bool)> {
         let (lp, lg) = self.excl_parts(l)?;
         let (rp, rg) = self.excl_parts(r)?;
+        self.charge_step(lp.len() as u64 * rp.len() as u64);
+        // An operand holding a set a rule made of several strings (rule
+        // M5b, below).
+        let many_run = |m: &Self, n: NodeId| {
+            let x = &m.nodes[n as usize];
+            x.strs & STRS_RUN != 0 && (m.str_atoms(x.strs).len() > 1 || m.strs_has_span(x.strs))
+        };
+        let join = many_run(self, l) || many_run(self, r);
         if lp.iter().chain(rp.iter()).all(|p| p.is_ok()) {
             // Rule OBJECT-TO-STRING: constants beside an object's
             // "[object Object]" (`excl_parts`) are the concatenations of
@@ -2334,18 +2338,23 @@ impl Model {
             {
                 return None;
             }
-            let mut out = Vec::new();
-            for a in lp.iter() {
-                for b in rp.iter() {
-                    if let (&Ok(c), &Ok(t)) = (a, b) {
-                        let k = format!("{}{}", self.txt(c), self.txt(t));
-                        out.push(self.atom(&k));
+            // Under rule M5b's bound too: a sum beside its own earlier
+            // results (`m = {}; m = m + " u"` in a loop) would spell one
+            // longer text every round. Such a sum takes the entries below.
+            if !join {
+                let mut out = Vec::new();
+                for a in lp.iter() {
+                    for b in rp.iter() {
+                        if let (&Ok(c), &Ok(t)) = (a, b) {
+                            let k = format!("{}{}", self.txt(c), self.txt(t));
+                            out.push(self.atom(&k));
+                        }
                     }
                 }
+                out.sort_unstable();
+                out.dedup();
+                return Some((self.str_set(&out), lg || rg));
             }
-            out.sort_unstable();
-            out.dedup();
-            return Some((self.str_set(&out), lg || rg));
         }
         // Rule M5b's bound on rule M8: beside an operand holding a set a
         // rule made (`STRS_RUN`) of several strings, the entries of one
@@ -2357,11 +2366,6 @@ impl Model {
         // a `+` beside its own earlier results would mint more every round.
         // Joined, the mask of a suffix only shrinks from round to round, so
         // loops end.
-        let many_run = |m: &Self, n: NodeId| {
-            let x = &m.nodes[n as usize];
-            x.strs & STRS_RUN != 0 && (m.str_atoms(x.strs).len() > 1 || m.strs_has_span(x.strs))
-        };
-        let join = many_run(self, l) || many_run(self, r);
         let alone = lp.len() == 1;
         let mut out = Vec::new();
         for &a in lp.iter() {
@@ -3249,6 +3253,7 @@ impl Model {
     fn m3_products(&mut self, ls: StrSet, rs: StrSet, right: &SumRight) -> (StrSet, bool) {
         let (rparts, rgated) = (right.parts.as_deref(), right.gated);
         let left = self.str_atoms(ls).to_vec();
+        self.charge_step(left.len() as u64 + self.str_atoms(rs).len() as u64);
         let mut gated = false;
         let e_r = rparts.map_or(0, |ps| {
             ps.iter().fold(!0u128, |m, &p| match p {

@@ -7,9 +7,9 @@ use std::ffi::c_void;
 use perry_ffi::bun_body::{CHUNK, DONE, PENDING};
 use perry_ffi::{GcRootVisitor, TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
-use super::{abort_request, Promise};
+use super::{Promise, abort_request};
 use crate::server::response::{
-    response_socket, response_state, response_state_mut, FirstChunk, ResponseShape,
+    FirstChunk, ResponseShape, response_socket, response_state, response_state_mut,
 };
 use crate::server::server::{
     object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
@@ -110,6 +110,7 @@ pub(super) fn start(
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: state.removed,
         first: FirstChunk::Other,
     };
     state.headers_sent = true;
@@ -244,9 +245,8 @@ fn finish(response: &TransientRootedNanbox) {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        cancel_pending_for_server, controller_ptr, js_abort_controller_new,
-        js_abort_controller_signal, js_promise_new, js_promise_resolve, PendingPromise,
-        PromiseStage,
+        PendingPromise, PromiseStage, cancel_pending_for_server, controller_ptr,
+        js_abort_controller_new, js_abort_controller_signal, js_promise_new, js_promise_resolve,
     };
     use super::*;
     use crate::server::request::handle_to_pointer_f64;

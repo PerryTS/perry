@@ -12,8 +12,9 @@
 
 use super::super::*;
 use super::dead_owner_side_tables::{
-    alloc_malloc_test_object, alloc_nursery_test_array, full_gc, full_gc_with_no_block_persistence,
-    register_array_side_table_scanners, set_array_named_property, ArraySideTableTestGuard,
+    ArraySideTableTestGuard, alloc_malloc_test_object, alloc_nursery_test_array, full_gc,
+    full_gc_with_no_block_persistence, register_array_side_table_scanners,
+    set_array_named_property,
 };
 use super::support::*;
 

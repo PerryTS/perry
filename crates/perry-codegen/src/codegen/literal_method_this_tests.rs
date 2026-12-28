@@ -6,7 +6,7 @@
 //! rooted `this` slot, and `this.field` nominates the literal's shape class for the
 //! guarded class-field path instead of the generic per-site IC.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Class, ClassField, Expr, Function, Module, Param, Stmt};
 
@@ -41,6 +41,7 @@ fn anon_shape(id: u32, name: &str, ctor_id: u32, param_base: u32) -> Class {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();
@@ -386,11 +387,13 @@ fn anon_shape_is_registered_before_its_shape_id_is_minted() {
         crate::codegen::class_keys_cell_in(&permanent, &keys).is_some(),
         "a permanent image's literal keys global is the seed list cell:\n{permanent}"
     );
-    assert!(first_line_with(
-        &permanent,
-        &["call i32 @js_object_layout_for_class_keys_static"]
-    )
-    .is_none());
+    assert!(
+        first_line_with(
+            &permanent,
+            &["call i32 @js_object_layout_for_class_keys_static"]
+        )
+        .is_none()
+    );
     let opts = CompileOptions {
         emit_ir_only: true,
         unloadable_image: true,
@@ -490,8 +493,10 @@ fn a_module_is_prepared_before_its_dependencies_run() {
         "every chunk runs in the preparation: {strings}"
     );
     assert!(prepare.contains("_chunk0()"), "{prepare}");
-    assert!(body("literal_method_this_test__init_body")
-        .contains("call void @__perry_init_strings_literal_method_this_test()"));
+    assert!(
+        body("literal_method_this_test__init_body")
+            .contains("call void @__perry_init_strings_literal_method_this_test()")
+    );
 }
 
 #[test]

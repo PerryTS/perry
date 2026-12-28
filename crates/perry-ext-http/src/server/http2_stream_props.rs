@@ -1,7 +1,7 @@
 use perry_ffi::get_handle;
 
 use crate::server::http2_server::{
-    bind_handle_method, bool_value, emitter, empty_object_value, server_stream, Http2StreamHandle,
+    Http2StreamHandle, bind_handle_method, bool_value, emitter, empty_object_value, server_stream,
 };
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::{TAG_NULL, TAG_UNDEFINED};

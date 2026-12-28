@@ -46,7 +46,9 @@ fn a_class_prototype_members_not_copied() {
 /// every key of the target.)
 #[test]
 fn b_array_length_and_function_prototype_not_copied() {
-    let k = v(&format!("{R}const t: any = {{}}; Object.assign(t, []);\nconst r = new R(t.length);\nconsole.log(r.v, t[0]);\n"));
+    let k = v(&format!(
+        "{R}const t: any = {{}}; Object.assign(t, []);\nconst r = new R(t.length);\nconsole.log(r.v, t[0]);\n"
+    ));
     let c = v(&format!(
         "{R}const t: any = {{}};\nconst r = new R(t.length);\nconsole.log(r.v, t[0]);\n"
     ));
@@ -55,7 +57,9 @@ fn b_array_length_and_function_prototype_not_copied() {
         !k.top && k.prims == c.prims && k.objs.is_empty(),
         "t.length {k:?} vs {c:?}"
     );
-    let k = v(&format!("{R}function fq(this: any) {{ this.x = 1; }}\nconst t: any = {{}}; Object.assign(t, fq);\nconst r = new R(t.prototype);\nconsole.log(r.v, new (fq as any)());\n"));
+    let k = v(&format!(
+        "{R}function fq(this: any) {{ this.x = 1; }}\nconst t: any = {{}}; Object.assign(t, fq);\nconst r = new R(t.prototype);\nconsole.log(r.v, new (fq as any)());\n"
+    ));
     eprintln!("b prototype {k:?}");
     assert!(
         !k.top && k.objs.is_empty() && k.funcs == 0,
@@ -85,7 +89,9 @@ fn c_assigned_and_literal_keys_copied() {
 #[test]
 fn d_defined_enumerable_or_unknown_copied() {
     for desc in ["{ value: new K(), enumerable: true }", "mk()"] {
-        let k = v(&format!("{R}function mk(): any {{ const d: any = {{}}; d.value = new K(); if (Math.random() > 2) d.enumerable = true; return d; }}\nconst s: any = {{}}; Object.defineProperty(s, \"h\", {desc}); const t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.h);\nconsole.log(r.v);\n"));
+        let k = v(&format!(
+            "{R}function mk(): any {{ const d: any = {{}}; d.value = new K(); if (Math.random() > 2) d.enumerable = true; return d; }}\nconst s: any = {{}}; Object.defineProperty(s, \"h\", {desc}); const t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.h);\nconsole.log(r.v);\n"
+        ));
         eprintln!("d {desc} {k:?}");
         assert!(just_k(&k), "{desc}: {k:?}");
     }
@@ -96,7 +102,9 @@ fn d_defined_enumerable_or_unknown_copied() {
 #[test]
 #[ignore = "OVMB49 open: a data defineProperty stores through `field` (enumerable); exact needs the descriptor's enumerable flag"]
 fn d_defined_non_enumerable_not_copied() {
-    let k = v(&format!("{R}const s: any = {{}}; Object.defineProperty(s, \"h\", {{ value: new K() }}); const t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.h);\nconsole.log(r.v);\n"));
+    let k = v(&format!(
+        "{R}const s: any = {{}}; Object.defineProperty(s, \"h\", {{ value: new K() }}); const t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.h);\nconsole.log(r.v);\n"
+    ));
     eprintln!("d non-enum {k:?}");
     assert!(!k.top && k.objs.is_empty(), "t.h {k:?}");
 }
@@ -105,7 +113,9 @@ fn d_defined_non_enumerable_not_copied() {
 /// non-enumerable method an enumerable key for a later for-in.
 #[test]
 fn e_spread_read_does_not_make_key_enumerable() {
-    let k = v(&format!("{R}const t: any = {{}}; Object.assign(t, Qz.prototype);\nlet out: any = undefined;\nconst p0: any = Qz.prototype;\nfor (const p in p0) {{ out = p0[p]; }}\nconst r = new R(out);\nconsole.log(r.v, t);\n"));
+    let k = v(&format!(
+        "{R}const t: any = {{}}; Object.assign(t, Qz.prototype);\nlet out: any = undefined;\nconst p0: any = Qz.prototype;\nfor (const p in p0) {{ out = p0[p]; }}\nconst r = new R(out);\nconsole.log(r.v, t);\n"
+    ));
     eprintln!("e {k:?}");
     assert!(no_qz(&k), "for-in after spread {k:?}");
 }
@@ -113,7 +123,9 @@ fn e_spread_read_does_not_make_key_enumerable() {
 /// (f) control: an unknown source gives the target unknown keys, as before.
 #[test]
 fn f_unknown_source_copies_unknown() {
-    let k = v(&format!("{R}const g: any = globalThis as any; const s: any = g[String(Math.random())]();\nconst t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.q);\nconsole.log(r.v);\n"));
+    let k = v(&format!(
+        "{R}const g: any = globalThis as any; const s: any = g[String(Math.random())]();\nconst t: any = {{}}; Object.assign(t, s);\nconst r = new R(t.q);\nconsole.log(r.v);\n"
+    ));
     eprintln!("f {k:?}");
     assert!(k.top, "t.q {k:?}");
 }

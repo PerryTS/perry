@@ -1,6 +1,6 @@
 //! #8774 exact-shape ordinary-argument clone ratchets.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Expr, Function, Module, Param, Stmt};
 
@@ -27,6 +27,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

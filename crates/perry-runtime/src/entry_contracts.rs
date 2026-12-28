@@ -3,7 +3,7 @@
 //! Tagged-value proofs read the header byte directly (honest pointers:
 //! `addr_class::pointer_value_header`); raw/foreign inputs keep admission.
 
-use crate::gc::{GcHeader, GC_FLAG_FORWARDED};
+use crate::gc::{GC_FLAG_FORWARDED, GcHeader};
 use crate::value::{JSValue, POINTER_MASK};
 
 /// The kind portion of the design's closed precondition vocabulary.
@@ -36,7 +36,8 @@ impl Kind {
             if !value.is_string() {
                 return None;
             }
-            return self.prove_raw((value.bits() & POINTER_MASK) as usize);
+            return self
+                .prove_raw((crate::value::flat_string_bits(value.bits()) & POINTER_MASK) as usize);
         }
         // Honest pointers: a POINTER_TAG word names a GC-headed object, so
         // the kind is one header byte; no allocator admission precedes it.

@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::{source_snapshot, Analysis, Entry, Outcome, Position};
+use super::{Analysis, Entry, Outcome, Position, source_snapshot};
 
 /// One module's source with the proven annotations inserted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -489,7 +489,9 @@ mod tests {
         ];
         assert_eq!(
             annotate(src, &entries).as_deref(),
-            Some("function f() { let n: number = 0; let s: string = 'a'; let xs: number[] = [1, 2]; }")
+            Some(
+                "function f() { let n: number = 0; let s: string = 'a'; let xs: number[] = [1, 2]; }"
+            )
         );
     }
 

@@ -1,6 +1,6 @@
 //! Ordinary function constructor layouts. Immutable info tails name existing
 //! rooted bindings and current closure captures; admission never evaluates JS.
-use super::{section, ATOM_TY, DESC_TY, KEY_TY};
+use super::{ATOM_TY, DESC_TY, KEY_TY, section};
 use crate::{module::LlModule, strings::StringPool};
 use perry_hir::{Expr, Module, Stmt};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -95,7 +95,7 @@ fn prefix(body: &[Stmt], has_operand: &impl Fn(u32) -> bool) -> Vec<Key> {
         for stmt in body {
             match stmt {
                 Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::Let { .. } => {
-                    continue
+                    continue;
                 }
                 Stmt::Expr(e) => {
                     if !store(e, has_operand, keys) {
@@ -141,9 +141,11 @@ fn plan(
     }
     // The runtime's family chain answer (`chain_admits_family`) takes a
     // prototype desc's `store_clear`, which excludes only `__proto__`.
-    debug_assert!(!keys
-        .iter()
-        .any(|k| matches!(k, Key::String(s) if s == "__proto__")));
+    debug_assert!(
+        !keys
+            .iter()
+            .any(|k| matches!(k, Key::String(s) if s == "__proto__"))
+    );
     let operands = keys
         .iter()
         .filter_map(|k| match k {
@@ -617,7 +619,7 @@ fn current_plan<T>(ctx: &crate::expr::FnCtx<'_>, f: impl Fn(&Plan) -> Option<T>)
 /// chained `this.k = <such a value>` of a named key `k`, whose store is
 /// itself a member of the run.
 fn run_value_free(value: &Expr, keys: &[&str]) -> bool {
-    use crate::expr::layout_read::{run_value, RunValue};
+    use crate::expr::layout_read::{RunValue, run_value};
     match value {
         Expr::PropertySet {
             object,

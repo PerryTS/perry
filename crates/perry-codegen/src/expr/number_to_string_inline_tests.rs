@@ -3,7 +3,7 @@
 //! `language/number/inline-number-to-string.ts`; these pin that the inline arms
 //! are actually emitted, and emitted only where the operand is a number.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -31,6 +31,7 @@ fn param(ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

@@ -1053,9 +1053,11 @@ pub(crate) fn collect_type_facts(
         },
         materialization_hazards,
     };
-    debug_assert!(graph
-        .range_seed_locals()
-        .is_superset(graph.integer_locals()));
+    debug_assert!(
+        graph
+            .range_seed_locals()
+            .is_superset(graph.integer_locals())
+    );
     debug_assert!(graph.arrays.length_stable_locals.iter().all(|id| {
         !graph.has_materialization_hazard(*id) && !graph.array_length_mutation_locals().contains(id)
     }));
@@ -2138,8 +2140,8 @@ impl ArrayFactCollector<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn const_let(id: u32, init: Expr) -> Stmt {
         Stmt::Let {
@@ -2406,6 +2408,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         collect_type_facts(
@@ -2709,10 +2712,12 @@ mod tests {
         assert!(graph.proves_bounds_range_seed(1));
         assert!(graph.index_used_locals().contains(&1));
         assert!(graph.non_escaping_object_literals().contains_key(&3));
-        assert!(graph
-            .shape_stability
-            .scalar_replaceable_object_locals
-            .contains(&3));
+        assert!(
+            graph
+                .shape_stability
+                .scalar_replaceable_object_locals
+                .contains(&3)
+        );
         assert!(graph.scalar_replaceable_object_locals().contains(&3));
         assert!(graph.proves_scalar_replacement(3));
         assert!(!graph.has_materialization_hazard(3));
@@ -3181,6 +3186,7 @@ mod tests {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let any_const = |id: u32, init: Expr| Stmt::Let {

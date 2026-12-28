@@ -133,10 +133,12 @@ fn renamed_and_star_reexports_resolve_before_validation() {
         .unwrap()
         .exports
         .clear();
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("alias"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("alias")
+    );
 }
 
 #[test]
@@ -229,10 +231,12 @@ fn typescript_importer_is_held_only_to_names_used_as_values() {
             byte_offset: 0,
             cap_args_appended: 0,
         }));
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("DeserializeOptions"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("DeserializeOptions")
+    );
 }
 
 /// A JavaScript importer has no type-only elision: Node rejects every named
@@ -247,10 +251,12 @@ fn javascript_importer_is_held_to_every_named_specifier() {
     importer.init.clear();
     ctx.native_modules
         .insert(PathBuf::from("/repo/main.js"), importer);
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("main.js"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("main.js")
+    );
 }
 
 #[test]

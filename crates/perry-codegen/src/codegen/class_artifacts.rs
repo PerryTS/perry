@@ -15,7 +15,7 @@ use crate::strings::StringPool;
 
 use super::artifact_context::OptsView;
 use super::ctor_arity::synthesized_ctor_param_count;
-use super::indexed_method_artifacts::{compile_indexed_method_clones, IndexedMethodArtifactsCtx};
+use super::indexed_method_artifacts::{IndexedMethodArtifactsCtx, compile_indexed_method_clones};
 use super::method::{
     compile_method, compile_static_method, compile_typed_f64_method,
     compile_typed_f64_receiver_method, compile_typed_i1_method, compile_typed_i32_method,
@@ -23,7 +23,7 @@ use super::method::{
 };
 use super::opts::CrossModuleCtx;
 use super::ordinary_method_artifacts::{
-    compile_ordinary_method_artifacts, OrdinaryMethodArtifactsCtx,
+    OrdinaryMethodArtifactsCtx, compile_ordinary_method_artifacts,
 };
 use super::typed_abi::TypedFunctionTrampolineKind;
 
@@ -748,6 +748,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                             default: None,
                             decorators: Vec::new(),
                             is_rest: false,
+                            optional: false,
                             arguments_object: None,
                         })
                         .collect();

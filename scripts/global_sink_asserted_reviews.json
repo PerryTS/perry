@@ -5,14 +5,14 @@
       "crates/perry-runtime/src/buffer/backing.rs": "cfb70b4fa0cb9933881a9cde01900157fb835ae52e0244d6d5df57be88c4c3f8",
       "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "78310490b4f0ee8565bd4065f13fbfecf7da9e063441e5101d22ea1e2cb2980f",
       "crates/perry-runtime/src/buffer/store_tests.rs": "0a6ed4adbb40ff906cb54a0bfd571663a110db81239392cb4e8dd324d9e052a0",
-      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "e7bf2457497c86a32b371be0678eb952988ea0b411b1a8ac34836a745223e051",
+      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "33e947ff23c8e0dacc66da94100e8bae94040bd0b4c9fa643978f66f88194e45",
       "crates/perry-runtime/src/test_support.rs": "f81b2a516a88a1ff3465ee82b0c087492da42632eca0ebe4d0a0bef2d697d776"
     }
   },
   "crates/perry-runtime/src/loop_interrupt.rs::PERRY_LOOP_INTERRUPT_ARMED": {
     "claim": "Exported compiled-poll ABI counts cross-worker requests; its exact before/after witness runs in an isolated child process. Re-audited 2026-11-03 (RELPREP) against #13866: the diff adds exit_current_worker and two child-thread tests; the ARMED counter and its isolated-child witness are untouched. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. loop_interrupt.rs changed only in a test (js_throw -> test_throw, 8a909d2d97); the ARMED counter and its before/after witness are untouched. Re-audited 2026-12-02 against 8a909d2d97/e03e52175e..405195eb01: loop_interrupt.rs and test_support.rs change only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/loop_interrupt.rs": "3efb6b768b907cfc3910672a5037d52ca0e8ad5de178c9a1c0f730da646fec6f",
+      "crates/perry-runtime/src/loop_interrupt.rs": "0696c930bf725497c03a7934376c60e9d761af8e4f5699be17278d1064f995da",
       "crates/perry-runtime/src/test_support.rs": "f81b2a516a88a1ff3465ee82b0c087492da42632eca0ebe4d0a0bef2d697d776"
     }
   },
@@ -46,7 +46,7 @@
   "crates/perry-runtime/src/tls_os_pool/tests.rs::DROPS": {
     "claim": "Function-local counter and nested destructor belong exclusively to one test; it joins each of 32 workers before asserting 32 drops. TLS would erase the cross-thread lifetime witness. Re-audited 2026-11-15 against f639f62213 (#13836): the diff deletes one unrelated test and moves another's panic check into expect_child_panic; aligned_values_are_released_at_worker_exit, its function-local DROPS and the 32-worker join before the assertion are unchanged.",
     "source_sha256": {
-      "crates/perry-runtime/src/tls_os_pool/tests.rs": "e322e24a6eb1caefc36f9c63bc7c181f1ae092812cbfdbb336d484bec4228977"
+      "crates/perry-runtime/src/tls_os_pool/tests.rs": "23e78cdd1453ab873e61c783a0f62b35340cbc052d093d7fd2608111a5083928"
     }
   },
   "crates/perry-runtime/src/exception.rs::ON": {
@@ -58,20 +58,20 @@
   "crates/perry-runtime/src/tls/roots/macos.rs::API": {
     "claim": "Immutable OnceLock framework dispatch table: successful initialization retains both framework images permanently, and all stored CFString keys are immutable. Queries allocate separate inventory/trust objects; tests copy the table to override callbacks without mutating the cached API.",
     "source_sha256": {
-      "crates/perry-runtime/src/tls/roots/macos.rs": "8054ebf28b4fe4ca12686d4d38cf0d1813f9a5123575cb503f3455ea319b44ce",
+      "crates/perry-runtime/src/tls/roots/macos.rs": "758e4123fdedbcf4e2dd269a94b188b5ede39568feede82a680ae903e01c6599",
       "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::STATE": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "8ec38b3437a6d068a91ee9ae0a13520a74675e1bcb7febc6e086c3b5f6c07f03"
+      "crates/perry-runtime/src/wasm_discard.rs": "fee59d338cc3954fffebbcded066e7784aa724e12c0fea46a47ce0bef414c373"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::CALLS": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "8ec38b3437a6d068a91ee9ae0a13520a74675e1bcb7febc6e086c3b5f6c07f03"
+      "crates/perry-runtime/src/wasm_discard.rs": "fee59d338cc3954fffebbcded066e7784aa724e12c0fea46a47ce0bef414c373"
     }
   },
   "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs::ON": {
@@ -95,13 +95,13 @@
   "crates/perry-runtime/src/arena/alloc_life.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private allocation-census switch (alloc_life.rs has no test module) is asserted by no test; the hits are the words \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "cb1e236fe4e831394af024598e8fe748a3928635b6a764451a832b06fdb060db"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "9fd253524a8552f88d80d66485b2d84376b108ef57a589d2bb424d006bc68dc1"
     }
   },
   "crates/perry-runtime/src/arena/alloc_life.rs::SHAPE_SHARED": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private census counter (alloc_life.rs has no test module) is asserted by no test; the hit is the text \"SHAPE_SHARED\" in an assertion message of canonical_keys_tests.rs, which tests GC_FLAG_SHAPE_SHARED on a header. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "cb1e236fe4e831394af024598e8fe748a3928635b6a764451a832b06fdb060db"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "9fd253524a8552f88d80d66485b2d84376b108ef57a589d2bb424d006bc68dc1"
     }
   },
   "crates/perry-runtime/src/external_family.rs::INFO": {
@@ -131,7 +131,7 @@
   "crates/perry-runtime/src/wpfacts_check/life.rs::SABOTAGE": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Both SABOTAGE statics are fn-local OnceLock<bool> negative-control switches (minor_decides, engine_metadata), initialized once from PERRY_FACTS_SABOTAGE and never asserted; the hit is the word \"SABOTAGE\" in an assertion message of gc/large_extent_selection_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; SABOTAGE is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "3cabe50b2378e9eb5110a6e528e355bd730eb60eceb45abcf161c89a20131543"
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "09dae03945290fd429776268e9afc5fe0c21cc7ad5c0714d08d5c5fe5e3b62a9"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
@@ -149,19 +149,19 @@
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::F": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A fn-local OnceLock<bool> env switch in shift_fixed (life_regions.rs has no test module); the hits are the class name F in assertion messages and a local constant F in object/canonical_keys_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "149c9899bf4b0573f5900b1001fdf8ffe8119242d24d613e4174c5243b305a01"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "00870585d33d3e3559437eecd50034d70887f74853211b93636a352dcafc5ca2"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. A private 0/1/2 env-read cache (life_regions.rs has no test module), asserted by no test; the hits are the word \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "149c9899bf4b0573f5900b1001fdf8ffe8119242d24d613e4174c5243b305a01"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "00870585d33d3e3559437eecd50034d70887f74853211b93636a352dcafc5ca2"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_regions.rs::R": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Two fn-local OnceLock<bool> env switches named R (life_regions.rs has no test module); the hits are the letter R in assertion messages of object/class_birth_rep_tests.rs and object/region_numeric_read_tests.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "149c9899bf4b0573f5900b1001fdf8ffe8119242d24d613e4174c5243b305a01"
+      "crates/perry-runtime/src/wpfacts_check/life_regions.rs": "00870585d33d3e3559437eecd50034d70887f74853211b93636a352dcafc5ca2"
     }
   },
   "crates/perry-runtime/src/object/deferred_namespace_tests.rs::TARGET": {
@@ -211,19 +211,19 @@
   "crates/perry-runtime/src/wpfacts_check/life.rs::DIED_IN_CALL": {
     "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; DIED_IN_CALL is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "3cabe50b2378e9eb5110a6e528e355bd730eb60eceb45abcf161c89a20131543"
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "09dae03945290fd429776268e9afc5fe0c21cc7ad5c0714d08d5c5fe5e3b62a9"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life.rs::UNBORN": {
     "claim": "Reviewed 2026-11-15: a check-build total whose one assertion (life.rs tests) is a delta from a `before` read in the same test. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own (test_support.rs, current_test_name): no sibling test shares the process. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; UNBORN is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "3cabe50b2378e9eb5110a6e528e355bd730eb60eceb45abcf161c89a20131543"
+      "crates/perry-runtime/src/wpfacts_check/life.rs": "09dae03945290fd429776268e9afc5fe0c21cc7ad5c0714d08d5c5fe5e3b62a9"
     }
   },
   "crates/perry-runtime/src/arkts_callbacks.rs::CALLBACKS": {
     "claim": "Reviewed 2026-11-16: a lexical name collision, not a reader. This GC-root callback registry (read under lock_gc_root_registry) is asserted by no test; the hits read the test-private AtomicUsize named CALLBACKS in tui/run.rs tests. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/arkts_callbacks.rs": "f2edc07759c73df689aeb2f3fc289c8f03a85809e3b230875fb2290292ca4a34"
+      "crates/perry-runtime/src/arkts_callbacks.rs": "7d03bc85da847f9875b048be5b2323ab70f99875d2d9ca823a7043ad57223f9d"
     }
   },
   "crates/perry-runtime/src/bun_ffi/callback.rs::CALLBACKS": {
@@ -260,13 +260,13 @@
   "crates/perry-runtime/src/object/shapes_snap_image_delta_tests.rs::N": {
     "claim": "Reviewed 2026-11-16: a lexical name collision, not a reader. This N is the fn-local uniqueness counter of the test helper fresh_key (in shapes.rs until the test module moved to shapes_snap_image_delta_tests.rs), only fetch_add'ed to mint distinct key strings and never asserted; the hits are local `const N` loop bounds in array/tests.rs, array/dense_move_tests.rs and object/shapes_store_tests.rs. Re-audited 2026-11-16 against 954fbcfc35, 9b218ad2fd and 28a4c31ea5: the new mint-record tests call fresh_key for distinct keys; N is still only fetch_add'ed and never asserted. Re-audited 2026-11-25 against the diffs since 28a4c31ea5 (1fd72aecda, 4481a6e5df, ab0facd2a0, f516d6be14, f8450e5d3d, 7379c11b1d, 6698b83eda, 25cdfa6686): no hunk touches fresh_key or its N; it stays a fn-local fetch_add counter that no test asserts. Re-audited 2026-11-26 against f61a8fb402: the only hunk adds prototype-validity notes around the cached shape stamp; fresh_key and its N are untouched. Re-audited 2026-12-02 against f61a8fb402..405195eb01 (dc47e00460, ffa9f40561, 884839c8a5, 4a2ab6ffb9, 6a178083e1, e1f86d02a1, 8fa842a120): no hunk touches fresh_key or its N. The snap_image_delta_tests module, fresh_key and N with it, then moved verbatim to shapes_snap_image_delta_tests.rs, which this entry pins; N is still only fetch_add'ed and never asserted.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/shapes_snap_image_delta_tests.rs": "f34b964b03b99d03447163e88783a01d747b42963fa886f6343ddd3674da88e0"
+      "crates/perry-runtime/src/object/shapes_snap_image_delta_tests.rs": "98c2c88b7270720ae8ab41e6f5872486ddb1545084ad3e3174a958b098b064f2"
     }
   },
   "crates/perry-runtime/src/event_pump/loop_stats.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is the fn-local OnceLock<Instant> of now_ns, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static.",
     "source_sha256": {
-      "crates/perry-runtime/src/event_pump/loop_stats.rs": "5d9681d999f4b82aa94cc8a5a72a2451fc0d1cdb1f81a4aaec8d0db6a33f9ebe"
+      "crates/perry-runtime/src/event_pump/loop_stats.rs": "ca09b05095f6566fd2a7f07ff4f530280c973b174562aa160fc3849309df8ac7"
     }
   },
   "crates/perry-runtime/src/gc/idle_reclaim.rs::EPOCH": {
@@ -321,20 +321,20 @@
     "claim": "A lexical name collision, not a reader. This IN is the Mutex<Option<File>> holding the installed agent's duplicated stdin, written only by install/uninstall and read by the stdin readers; no test asserts it. The asserted IN is a word inside an assert! message string in timer/store_tests.rs, not an item. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
       "crates/perry-runtime/src/agent_state/stdio.rs": "22466dc74ae69fb404790dd2bfa4031762329bc3383d8730fb372fd46ee44196",
-      "crates/perry-runtime/src/timer/store_tests.rs": "56776e0dd81cecfc401334fe9fa3f830cda0d8dd903e019f3820350784216520"
+      "crates/perry-runtime/src/timer/store_tests.rs": "b6ceae90f77207ccbf7c6a06ababe68cb7a6ddf95007e5413cd8b16655fe446e"
     }
   },
   "crates/perry-runtime/src/agent_state/tests.rs::SEEN": {
     "claim": "A lexical name collision, not a reader. This SEEN is the agent_state test module's Mutex<Vec<String>>, read through take_seen() and polled by signal_once_ready(), never named by an assert. The asserted SEEN is the per_test_global! AtomicU64 inside ffi_retire_hooks_share_the_existing_once_per_agent_cleanup_list in agent.rs, a different item. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
-      "crates/perry-runtime/src/agent_state/tests.rs": "11da5fbddc6cc9c46fe4ca2ae0726c7e4d66ecf6ddaf5c7d832eb9238eeeeb29",
+      "crates/perry-runtime/src/agent_state/tests.rs": "b6f8d4eeb7c3fd9f308780204ae766fbbabd5a46db4034281830f8b575c59441",
       "crates/perry-runtime/src/agent.rs": "317c1febcb7010874a0a2674652e8f4da17afa576bd82d62e3dd313272932d0b"
     }
   },
   "crates/perry-runtime/src/buffer/wasm_memory.rs::RELEASES": {
     "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
-      "crates/perry-runtime/src/buffer/wasm_memory.rs": "bda9679e776877962e47b982c0e078e456848693898db13ccf7f830f7e3d2ac6",
+      "crates/perry-runtime/src/buffer/wasm_memory.rs": "29164fa963f6cfb1e1cda27df890f6d9df27c94cb0b9b72315de89448ffa2f32",
       "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
     }
   },

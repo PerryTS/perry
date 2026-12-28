@@ -6,7 +6,7 @@
 
 use super::class_field_barrier_tests::block_body;
 use crate::testing::root_slots::function_slice;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
@@ -19,6 +19,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

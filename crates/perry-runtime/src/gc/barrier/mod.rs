@@ -600,7 +600,7 @@ thread_local! {
 /// spent proving a null pointer was still null. This is a relaxed load of a
 /// static: `adrp` + `ldr` and a perfectly-predicted branch.
 #[inline(always)]
-pub(crate) fn incremental_mark_barrier_globally_idle() -> bool {
+pub fn incremental_mark_barrier_globally_idle() -> bool {
     PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT.load(Ordering::Relaxed) == 0
 }
 
@@ -1181,7 +1181,10 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
     {
         let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
         assert!(
-            unsafe { crate::gc_type_is_array!((*header).obj_type) && slot_takes_remembered_bit(header, slot_addr) },
+            unsafe {
+                crate::gc_type_is_array!((*header).obj_type)
+                    && slot_takes_remembered_bit(header, slot_addr)
+            },
             "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
         );
         if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
@@ -1613,14 +1616,13 @@ pub(super) fn malloc_gc_parent_addr(parent_addr: usize) -> bool {
 
 /// Decode a NaN-boxed value into a heap address. Returns 0 for
 /// non-pointer values (numbers / booleans / undefined / null).
-/// Accepts POINTER_TAG / STRING_TAG / BIGINT_TAG / SHORT_STRING_TAG;
-/// SHORT_STRING values return 0 because they're inline data, not
-/// heap pointers.
+/// Accepts what [`crate::value::is_heap_ref_bits`] accepts; an inline string
+/// returns 0, because it is data and not a pointer.
 #[inline(always)]
 pub(super) fn decode_heap_addr(bits: u64) -> usize {
     let tag = bits & TAG_MASK;
     if crate::value::is_heap_ref_bits(bits) {
-        (bits & POINTER_MASK) as usize
+        crate::value::heap_ref_addr(bits)
     } else if tag < 0x7FF8_0000_0000_0000 {
         // Possible raw pointer. Cheap shape pre-filter first (#6011): a real
         // heap address is 48-bit, above the handle band, and 8-aligned — an
@@ -1929,7 +1931,7 @@ mod maintenance;
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
 pub(super) use leaf::{decode_raw_pointer_candidate, raw_child_needs_tracking};
-pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
+pub(super) use remembered_mark::{RememberedSetRootMarkState, dirty_slot_ranges_for};
 
 pub(super) use super::barrier_store::{barrier_child_prologue, barrier_remembering_active};
 pub use maintenance::*;

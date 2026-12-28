@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 fn get(id: u32) -> Expr {
     Expr::LocalGet(id)
@@ -104,6 +104,7 @@ fn ir_loop_init(
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     m.functions.push(Function {

@@ -14,7 +14,7 @@
 //!   only an IR census catches the regression: the class fast path would just
 //!   get slower.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, Stmt};
 

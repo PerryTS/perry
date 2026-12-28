@@ -2,7 +2,7 @@
 //! forcing it, steps its elements through the lazy read policy, and follows
 //! the materialized head once that policy installs one. The protocol arm
 //! (`js_get_iterator` + one IteratorStep per element) is never taken.
-use super::iterator_stack_record::{js_array_record_stack_dispatch, ArrayStackRecord};
+use super::iterator_stack_record::{ArrayStackRecord, js_array_record_stack_dispatch};
 use super::iterator_step::js_array_record_stack_enter;
 use crate::value::TAG_UNDEFINED;
 

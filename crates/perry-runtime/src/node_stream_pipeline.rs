@@ -2,8 +2,8 @@
 //! file-size gate, #1987). Shares the parent module's constants, hidden-key
 //! accessors and state primitives via `use super::*`.
 use super::*;
-use crate::closure::{js_closure_get_capture_f64, ClosureHeader};
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_f64};
+use crate::object::{ObjectHeader, js_object_alloc};
 
 pub(super) extern "C" fn pipeline_success_callback(
     closure: *const ClosureHeader,
@@ -47,7 +47,7 @@ pub(super) extern "C" fn pipeline_success_callback(
             call_listener_args(
                 f64::from_bits(TAG_UNDEFINED),
                 callback.get_nanbox_f64(),
-                &[err.get_nanbox_f64()],
+                &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
             );
         }
         return f64::from_bits(TAG_UNDEFINED);
@@ -56,7 +56,7 @@ pub(super) extern "C" fn pipeline_success_callback(
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[],
+            &[f64::from_bits(TAG_UNDEFINED); 2],
         );
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -142,7 +142,7 @@ fn fail_pipeline(stages: f64, callback: f64, err: f64) {
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[err.get_nanbox_f64()],
+            &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
         );
     }
 }
@@ -543,7 +543,7 @@ pub(super) fn settle_pipeline_value_with_origin(value: f64) -> Result<PipelineSe
                     return Ok(PipelineSettledValue {
                         value: (*promise).value,
                         fulfilled_promise: true,
-                    })
+                    });
                 }
                 crate::promise::PromiseState::Rejected => {
                     // Reason consumed by direct read (no reaction attached);
@@ -786,7 +786,7 @@ pub(super) fn fail_collected_pipeline(
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[err.get_nanbox_f64()],
+            &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
         );
     }
 }

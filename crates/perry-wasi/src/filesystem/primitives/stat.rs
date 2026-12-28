@@ -1,7 +1,7 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 //! This defines `stat`, the primary entrypoint to sandboxed metadata querying.
 
-use crate::filesystem::primitives::{stat_impl, FollowSymlinks, Metadata};
+use crate::filesystem::primitives::{FollowSymlinks, Metadata, stat_impl};
 use std::path::Path;
 use std::{fs, io};
 

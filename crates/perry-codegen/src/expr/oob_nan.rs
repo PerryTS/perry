@@ -19,10 +19,10 @@
 //! ([`arith_operand`] adds the byte reads the HIR spells
 //! `Uint8ArrayGet` / `BufferIndexGet` without a numeric-result proof).
 
-use super::ta_element_read::{self, Want};
 use super::FnCtx;
+use super::ta_element_read::{self, Want};
 use crate::types::{DOUBLE, I1, I64};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::{BinaryOp, Expr, LogicalOp};
 
 /// The receiver and key of an element read.
@@ -109,6 +109,19 @@ pub(crate) fn element_read_may_be_undefined(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// `object[index]` holds an element: the guard of a masked window found no
+/// hole in it, or the index is in bounds of a typed array, which has no holes.
+/// An index below the length of an array is no such proof, because the array
+/// may have a hole there.
+pub(crate) fn element_is_present(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
+    let Expr::LocalGet(id) = object else {
+        return false;
+    };
+    super::masked_window_fact_for_index(ctx, *id, index).is_some()
+        || (ctx.receiver_descriptors.buffer_view(id).is_some()
+            && element_index_in_bounds(ctx, object, index))
 }
 
 /// The local receiver `object`'s length bounds `index` (see

@@ -1,7 +1,7 @@
 //! Compatibility with 447's operation boundaries, including its chain debt.
 use super::*;
 use crate::object::class_registry as registry;
-use crate::object::shapes::{identity_prototype_word, PROTO_ID_CLASS};
+use crate::object::shapes::{PROTO_ID_CLASS, identity_prototype_word};
 
 extern "C" fn method(_this: f64) -> f64 {
     1.0

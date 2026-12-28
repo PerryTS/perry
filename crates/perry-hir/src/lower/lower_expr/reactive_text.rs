@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
@@ -137,6 +137,7 @@ pub(crate) fn try_desugar_reactive_text(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let fresh_concat = lower_tpl_to_concat(ctx, tpl)?;

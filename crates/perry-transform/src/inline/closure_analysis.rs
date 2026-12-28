@@ -855,8 +855,8 @@ pub fn find_max_local_id(stmts: &[Stmt]) -> LocalId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::Param;
+    use perry_hir::types::Type;
     use std::collections::HashSet;
 
     fn param(id: LocalId) -> Param {
@@ -868,6 +868,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }
     }

@@ -99,7 +99,7 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
     if joined == node.range {
         return false;
     }
-    use crate::model::range::{widen, WIDEN_LIMIT, WIDEN_STEPS};
+    use crate::model::range::{WIDEN_LIMIT, WIDEN_STEPS, widen};
     node.rsteps = node.rsteps.saturating_add(1);
     node.range = if node.rsteps > WIDEN_LIMIT {
         Iv::TOP
@@ -131,7 +131,7 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
 /// it still climbs the ladder (a backstop that bounds even a cycle the
 /// argument missed).
 pub(crate) fn grow_rule_range(node: &mut Node, iv: Iv) -> bool {
-    use crate::model::range::{widen, WIDEN_LIMIT};
+    use crate::model::range::{WIDEN_LIMIT, widen};
     let joined = node.range.join(iv);
     if joined == node.range {
         return false;

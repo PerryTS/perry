@@ -11,12 +11,12 @@
 //! underlying iterator through such a record, or directly through a helper
 //! whose `next` is the intrinsic one, without allocating result objects.
 
-use crate::closure::{is_closure_ptr, ClosureHeader, JsThis};
+use crate::closure::{ClosureHeader, JsThis, is_closure_ptr};
 // #7564: `make_iter_result` is the one rooted, shared-shape constructor in
 // `crate::iter_result`.
 use crate::iter_result::make_iter_result;
-use crate::object::{js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader};
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_UNDEFINED};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 use std::cell::Cell;
 
 pub(crate) mod hooks;

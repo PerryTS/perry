@@ -1,4 +1,4 @@
-use perry_hir::{lower_module, Expr, Stmt};
+use perry_hir::{Expr, Stmt, lower_module};
 use perry_parser::parse_typescript;
 
 #[test]
@@ -45,10 +45,11 @@ fn import_meta_require_values_share_one_module_scoped_loader() {
         .iter()
         .find(|f| f.name == "getLoader")
         .unwrap();
-    assert!(get
-        .body
-        .iter()
-        .any(|stmt| matches!(stmt, Stmt::Return(Some(Expr::LocalGet(id)), _) if *id == loader)));
+    assert!(
+        get.body
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Return(Some(Expr::LocalGet(id)), _) if *id == loader))
+    );
 }
 
 #[test]

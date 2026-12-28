@@ -28,16 +28,16 @@ use crate::native_value::{
 };
 use crate::rooting;
 use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::{
+    BufferAccessSpec, FnCtx, PackedF64LoopFact, TypedFeedbackContract, TypedFeedbackKind,
     array_kind_fact, attach_buffer_view_pointer_state_for_expr,
     buffer_access_materialization_reason, emit_typed_feedback_register_site,
     expr_has_numeric_pointer_free_array_layout, int_range_expr, invalidate_buffer_view_pointer,
     lower_buffer_load, lower_expr, lower_expr_as_i32, lower_typed_array_load, materialize_js_value,
     raw_f64_layout_fact, try_lower_flat_const_index_get, typed_feedback_emission_enabled,
-    unbox_str_handle, unbox_to_i64, BufferAccessSpec, FnCtx, PackedF64LoopFact,
-    TypedFeedbackContract, TypedFeedbackKind,
+    unbox_str_handle, unbox_to_i64,
 };
 
 pub(crate) mod arguments_rep;
@@ -1966,9 +1966,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     return Ok(lower_symbol_property_get_ic(ctx, &obj_box, &idx_box));
                 }
                 let blk = ctx.block();
-                let obj_bits = blk.bitcast_double_to_i64(&obj_box);
-                let obj_handle =
-                    classref_preserving_handle(blk, &obj_bits, preserve_class_ref_bits);
                 let is_sym_i32 = blk.call(I32, "js_is_symbol", &[(DOUBLE, &idx_box)]);
                 let is_sym_bit = blk.icmp_ne(I32, &is_sym_i32, "0");
                 let sym_idx = ctx.new_block("iget.sym");
@@ -2063,13 +2060,32 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // through js_array_get_f64 (handles forwarding-chain follow
                 // + lazy-materialize + per-kind reads), plain objects
                 // through stringify-the-index + js_object_get_field_by_name_f64.
+                //
+                // The entry reads a word with clear top bits as a raw object
+                // pointer. Here that word is +0 or a denormal, and an indexed
+                // getter of `Number.prototype` sees which: the value entry.
                 ctx.current_block = num_idx;
+                let poly_idx = ctx.new_block("dyn_index_get.poly");
+                let small_idx = ctx.new_cold_block("dyn_index_get.small_number");
+                let poly_lbl = ctx.block_label(poly_idx);
+                let small_lbl = ctx.block_label(small_idx);
+                let blk = ctx.block();
+                let obj_bits = blk.bitcast_double_to_i64(&obj_box);
+                let is_small = blk.icmp_ult(I64, &obj_bits, RAW_SHAPE_LIMIT_I64);
+                blk.cond_br(&is_small, &small_lbl, &poly_lbl);
+                ctx.current_block = small_idx;
+                let v_small = ctx.block().call(
+                    DOUBLE,
+                    "js_dyn_index_get",
+                    &[(DOUBLE, &obj_box), (DOUBLE, &idx_box)],
+                );
+                ctx.block().br(&merge_lbl);
+                ctx.current_block = poly_idx;
                 let v_num = ctx.block().call(
                     DOUBLE,
                     "js_object_get_index_polymorphic",
-                    &[(I64, &obj_handle), (DOUBLE, &idx_box)],
+                    &[(I64, &obj_bits), (DOUBLE, &idx_box)],
                 );
-                let num_end_lbl = ctx.block().label.clone();
                 ctx.block().br(&merge_lbl);
                 // Merge.
                 ctx.current_block = merge_idx;
@@ -2078,7 +2094,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     &[
                         (&v_sym, &sym_end_lbl),
                         (&v_str, &str_end_lbl),
-                        (&v_num, &num_end_lbl),
+                        (&v_small, &small_lbl),
+                        (&v_num, &poly_lbl),
                     ],
                 );
                 Ok(merged)

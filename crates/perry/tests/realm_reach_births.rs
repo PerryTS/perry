@@ -494,7 +494,11 @@ if (cluster.isPrimary) {
         .filter(|line| line.starts_with("hooks| "))
         .map(|line| format!("{line}\n"))
         .collect();
-    assert_eq!(hooks, "hooks| MessagePort message: MESSAGEPORT\nhooks| PerformanceObserver callback: Immediate\nhooks| cluster setup event: TickObject\nhooks| cluster.disconnect callback: PROCESSWRAP\nhooks| exec callback: PIPEWRAP\nhooks| node:test body: Test\nhooks| spawn error event: TickObject\nhooks| stdin write callback: TickObject\nhooks| worker process.send callback: TickObject\n", "stdout:\n{stdout}");
+    assert_eq!(
+        hooks,
+        "hooks| MessagePort message: MESSAGEPORT\nhooks| PerformanceObserver callback: Immediate\nhooks| cluster setup event: TickObject\nhooks| cluster.disconnect callback: PROCESSWRAP\nhooks| exec callback: PIPEWRAP\nhooks| node:test body: Test\nhooks| spawn error event: TickObject\nhooks| stdin write callback: TickObject\nhooks| worker process.send callback: TickObject\n",
+        "stdout:\n{stdout}"
+    );
 }
 
 /// node:child_process alone (no net, no stream import): a spawned child's

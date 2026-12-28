@@ -32,7 +32,7 @@
 //! `PERRY_FACTS_SABOTAGE=sliceowner` skips S1-S3 and the receiver checks and
 //! drops the species construct (its result tokens). The dump prints
 //! `# ta_slice tm= kind=` or `refused=<why>`.
-use crate::model::{Atom, BuiltinNs, Model, NodeId, TmplId, Tok, TokKind, TOP};
+use crate::model::{Atom, BuiltinNs, Model, NodeId, TOP, TmplId, Tok, TokKind};
 use std::collections::HashMap;
 
 /// The typed-array kinds by constructor name.

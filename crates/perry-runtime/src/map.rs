@@ -315,6 +315,7 @@ pub(crate) fn test_map_side_deallocation_snapshot() -> (u64, u64) {
     )
 }
 
+mod copy;
 mod entry;
 pub(crate) use entry::{js_map_get_proven, js_map_has_proven, js_map_set_proven};
 mod store;
@@ -411,6 +412,7 @@ const DENSE_NUMERIC_MAX_SLOTS: usize = 1 << 20;
 /// The buffer then holds at most 4/3 of the live entries before it doubles.
 pub(crate) const MAP_COMPACT_TOMBSTONE_FRACTION: u32 = 4;
 
+#[derive(Clone)]
 struct DenseNumericIndex {
     base: u32,
     slots: Vec<u32>,
@@ -434,6 +436,7 @@ struct DenseNumericIndex {
 /// admit a wrong one, because `rebuild_dense` copies the real keys), and exact
 /// again after `clear()` and every compaction rebuild. An empty hull is
 /// `int_lo > int_hi`.
+#[derive(Clone)]
 struct NumericIndex {
     hashed: crate::fast_hash::PtrHashMap<NumericKey, u32>,
     dense: Option<DenseNumericIndex>,
@@ -781,10 +784,7 @@ impl Hash for MapPtrKey {
         if !big.is_null() {
             // Distinct domain tag so bigint content hashes never collide
             // with raw pointer-bit patterns of other key kinds.
-            0xB16_1247u32.hash(state);
-            unsafe {
-                crate::bigint::BigIntHeader::all_limbs(big).hash(state);
-            }
+            state.write_u64(0xB16_1247 ^ unsafe { crate::bigint::BigIntHeader::value_hash(big) });
             return;
         }
         bits.hash(state);
@@ -1051,7 +1051,9 @@ pub(crate) fn normalize_zero(key: f64) -> f64 {
     }
     if key == 0.0 {
         0.0
-    } else if key.is_nan() && crate::value::JSValue::from_bits(key.to_bits()).is_number() {
+    } else if !key.is_nan() || crate::value::is_heap_string_bits(key.to_bits()) {
+        key
+    } else if crate::value::JSValue::from_bits(key.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same key (23.1.3.x). The
         // bits-keyed side-table and the bit-equality fast path in `jsvalue_eq`
         // would otherwise bucket distinct NaN payloads separately. Canonicalize
@@ -1059,7 +1061,8 @@ pub(crate) fn normalize_zero(key: f64) -> f64 {
         // values (objects/strings/bigints), whose payloads must be preserved.
         f64::NAN
     } else {
-        key
+        // A stored key is never a growing string.
+        crate::value::flat_string_value(key)
     }
 }
 
@@ -2393,13 +2396,7 @@ fn map_has_receiver_fallback(map: *const MapHeader, key: f64) -> i32 {
         return 0;
     }
     let key = normalize_zero(key);
-    unsafe {
-        if find_key_index(map, key) >= 0 {
-            1
-        } else {
-            0
-        }
-    }
+    unsafe { if find_key_index(map, key) >= 0 { 1 } else { 0 } }
 }
 
 #[unsafe(no_mangle)]
@@ -3036,29 +3033,9 @@ fn copy_map_into_new(src: *const MapHeader) -> *mut MapHeader {
     if src.is_null() {
         return js_map_alloc(4);
     }
-    unsafe { compact_if_holey(src as *const MapHeader as *mut MapHeader) };
     let src_handle = scope.root_raw_const_ptr(src);
-    let size = unsafe {
-        let s = src_handle.get_raw_const_ptr::<MapHeader>();
-        (*s).size as usize
-    };
-    let map = js_map_alloc(size.max(4) as u32);
-    let map_handle = scope.root_raw_mut_ptr(map);
-    for i in 0..size {
-        let (key, value) = unsafe {
-            let s = src_handle.get_raw_const_ptr::<MapHeader>();
-            if i >= (*s).size as usize {
-                break;
-            }
-            let entries = entries_ptr(s);
-            (
-                ptr::read(entries.add(i * 2)),
-                ptr::read(entries.add(i * 2 + 1)),
-            )
-        };
-        let map = map_handle.get_raw_mut_ptr::<MapHeader>();
-        js_map_set(map, key, value);
-    }
+    let map_handle = scope.root_raw_mut_ptr(js_map_alloc(4));
+    copy::copy_entries(map_handle, src_handle);
     map_handle.get_raw_mut_ptr::<MapHeader>()
 }
 
@@ -3152,8 +3129,8 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
 /// components. A non-object yielded value throws
 /// `TypeError: Iterator value <v> is not an entry object`.
 ///
-/// The `new Map(existingMap)` fast path is preserved via `js_for_of_to_array`
-/// (Maps materialize to their `[k, v]` pair arrays) inside `classify_init`.
+/// `new Map(map)` copies the entries directly while nothing user code can
+/// replace is replaced (`copy::plain_source`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_map_from_iterable(value: f64) -> *mut MapHeader {
     map_init_iterable(js_map_alloc(4), value)
@@ -3161,7 +3138,7 @@ pub extern "C" fn js_map_from_iterable(value: f64) -> *mut MapHeader {
 
 /// The sole iterable initializer, on the receiver with its final prototype.
 pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHeader {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     // The constructor returns before Get(map, "set") for a nullish iterable.
     // In particular, a throwing accessor installed on Map.prototype.set must
@@ -3196,6 +3173,13 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
     };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
+
+    if declared || crate::object::is_builtin_map_set_value(adder) {
+        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
+            copy::copy_entries(map_handle, scope.root_raw_const_ptr(source));
+            return map_handle.get_raw_mut_ptr::<MapHeader>();
+        }
+    }
 
     fn add_entry(
         map_handle: crate::gc::RuntimeHandle<'_>,
@@ -3335,7 +3319,7 @@ fn js_map_foreach_impl(
     // numeric value — is dereferenced as a function pointer and segfaults.
     crate::array::js_validate_array_callback(callback);
     let map = clean_map_ptr(map);
-    if map.is_null() {
+    if map.is_null() || unsafe { (*map).size } == 0 {
         return;
     }
     if !map_foreach_is_active(map) {
@@ -3349,6 +3333,7 @@ fn js_map_foreach_impl(
     // survives a GC triggered inside the callback.
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     map_foreach_enter(map);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -3388,8 +3373,6 @@ fn js_map_foreach_impl(
             let args = [value, key, map_value];
             let cb = callback_handle.get_nanbox_f64();
             let this_v = crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64());
-            // `thisArg` is the callback's receiver; the value-call path
-            // dispatches the NaN-boxed callback with the full arg vector.
             #[cfg(feature = "native-host-objects")]
             if host_callbacks {
                 if let Err(reason) =
@@ -3408,7 +3391,7 @@ fn js_map_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let map = map_handle.get_raw_const_ptr::<MapHeader>();

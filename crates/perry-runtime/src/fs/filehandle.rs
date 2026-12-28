@@ -38,6 +38,8 @@ pub unsafe extern "C" fn js_register_filehandle_readable_web_stream_factory(
 
 struct ReadLinesState {
     lines: Vec<String>,
+    /// What stopped the read, given after the lines read before it.
+    failure: Option<crate::fs::errors::FsReadFailure>,
     index: usize,
     fd: i32,
     handle: f64,
@@ -264,25 +266,29 @@ extern "C" fn read_lines_next_impl(
     _arg: f64,
 ) -> f64 {
     let id = read_lines_id(closure);
-    let next_line = READ_LINES_REGISTRY.with(|states| {
+    let next = READ_LINES_REGISTRY.with(|states| {
         let mut states = states.borrow_mut();
         let Some(state) = states.get_mut(&id) else {
             return None;
         };
         if state.index >= state.lines.len() {
             close_filehandle_fd(state.fd, state.handle);
-            states.remove(&id);
-            return None;
+            return states.remove(&id)?.failure.map(Err);
         }
         let line = state.lines[state.index].clone();
         state.index += 1;
-        Some(line)
+        Some(Ok(line))
     });
-    let Some(line) = next_line else {
-        return promise_value_fs(build_read_lines_step(
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-            true,
-        ));
+    let line = match next {
+        Some(Ok(line)) => line,
+        // SAFETY: the failure is plain data; the value goes straight to the rejection.
+        Some(Err(failure)) => return promise_rejected_fs(unsafe { failure.error_value() }),
+        None => {
+            return promise_value_fs(build_read_lines_step(
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+                true,
+            ));
+        }
     };
     let s = js_string_from_bytes(line.as_ptr(), line.len() as u32);
     let value = f64::from_bits(crate::value::JSValue::string_ptr(s).bits());
@@ -729,12 +735,11 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
             let Some(file) = registry.get_mut(&fd) else {
                 return Err(crate::fs::validate::ebadf_error("read"));
             };
-            if let Some(position) = state.position {
-                if let Err(err) = file.seek(SeekFrom::Start(position)) {
-                    return Err(unsafe { fs_error_no_path(&err, "read") });
-                }
-            }
-            match file.read(&mut bytes) {
+            let read = match state.position {
+                Some(position) => file.read_at(&mut bytes, position),
+                None => file.read(&mut bytes),
+            };
+            match read {
                 Ok(n) => Ok(n),
                 Err(err) => Err(unsafe { fs_error_no_path(&err, "read") }),
             }
@@ -1143,7 +1148,7 @@ fn read_through_handle(
             validate_nullable_options(options.get_nanbox_f64());
         }
         let own = option_field(&options, b"buffer").unwrap_or_else(|| {
-            use crate::buffer::bytes::{new_bytes, Brand, Init};
+            use crate::buffer::bytes::{Brand, Init, new_bytes};
             new_bytes(Brand::Buffer, 16 * 1024, Init::Zero).0
         });
         buffer.set_nanbox_f64(own);
@@ -1347,11 +1352,12 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
         );
     }
 
-    let bytes = FD_REGISTRY.with(|r| {
+    let (bytes, failure) = FD_REGISTRY.with(|r| {
         let mut reg = r.borrow_mut();
         let mut bytes = Vec::new();
+        let mut read = Ok(0);
         let Some(file) = reg.get_mut(&fd) else {
-            return bytes;
+            return (bytes, None);
         };
         let start = unsafe { options_number_field(options, b"start") }
             .filter(|n| n.is_finite() && *n >= 0.0)
@@ -1366,12 +1372,13 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
             let start_for_len = start.unwrap_or(0);
             if end >= start_for_len {
                 let max_len = end.saturating_sub(start_for_len).saturating_add(1);
-                let _ = Read::by_ref(file).take(max_len).read_to_end(&mut bytes);
+                read = Read::by_ref(file).take(max_len).read_to_end(&mut bytes);
             }
         } else {
-            let _ = file.read_to_end(&mut bytes);
+            read = file.read_to_end(&mut bytes);
         }
-        bytes
+        let failure = read.err().map(crate::fs::errors::FsReadFailure::read);
+        (bytes, failure)
     });
     let text = String::from_utf8_lossy(&bytes);
     let lines = text.lines().map(ToOwned::to_owned).collect::<Vec<_>>();
@@ -1386,6 +1393,7 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
             id,
             ReadLinesState {
                 lines,
+                failure,
                 index: 0,
                 fd,
                 handle,

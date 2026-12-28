@@ -15,7 +15,7 @@ mod callback {
         Some(key as f64)
     }
 }
-use jni::{objects::JClass, EnvUnowned, JValue};
+use jni::{EnvUnowned, JValue, objects::JClass};
 use std::sync::atomic::{AtomicI64, Ordering};
 static TABLE: AtomicI64 = AtomicI64::new(0);
 static RENDERS: AtomicI64 = AtomicI64::new(0);

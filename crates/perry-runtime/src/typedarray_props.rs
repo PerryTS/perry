@@ -1,7 +1,7 @@
 use crate::array::ArrayHeader;
 use crate::closure::ClosureHeader;
 use crate::typedarray_hook_slots::{
-    js_typed_array_get, lookup_typed_array_kind, TypedArrayCell, TypedArrayHeader,
+    TypedArrayCell, TypedArrayHeader, js_typed_array_get, lookup_typed_array_kind,
 };
 
 #[derive(Clone)]
@@ -92,30 +92,12 @@ pub(crate) unsafe fn owner_length(owner: usize) -> u32 {
     typed_array_owner_length(owner)
 }
 
-/// Integer-indexed `[[Set]]` used to fill a species-created result. Handles
-/// both the `TypedArrayHeader` and Uint8Array-buffer representations and the
-/// per-kind `ToNumber`/`ToBigInt` element coercion (a bad BigInt coercion
-/// throws). Writes past the result length are silently dropped (a species ctor
-/// may return a shorter array; the callback still ran for those indices).
+/// Integer-indexed `[[Set]]` used to fill a species-created result. The value
+/// is converted for every index, and the conversion can run program code that
+/// detaches or shrinks the result: the bound is read after it, and a write past
+/// the end is dropped.
 pub(crate) unsafe fn species_result_store(owner: usize, index: usize, raw: f64) {
-    if index >= typed_array_owner_length(owner) as usize {
-        return;
-    }
-    match typed_array_owner_kind(owner) {
-        Some(TypedArrayOwnerKind::TypedArray) => {
-            let ta = owner as *mut TypedArrayHeader;
-            let kind = crate::typedarray_hook_slots::element_kind(ta);
-            crate::typedarray_hook_slots::species::store_coerced(ta, index, kind, raw);
-        }
-        Some(TypedArrayOwnerKind::Uint8ArrayBuffer) => {
-            crate::buffer::js_buffer_set_value(
-                owner as *mut crate::buffer::BufferHeader,
-                index as i32,
-                raw,
-            );
-        }
-        None => {}
-    }
+    typed_array_owner_set(owner, index as u32, raw);
 }
 
 /// Element read for an owner whose kind the CALLER already resolved. See
@@ -986,7 +968,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
             // `classify_element_read_receiver` keeps on the typed path.
             match crate::typedarray_hook_slots::classify_element_read_receiver(owner_bits as u64) {
                 crate::typedarray_hook_slots::ElementReadReceiver::Ordinary(receiver) => {
-                    return crate::value::js_dyn_index_get(receiver, key)
+                    return crate::value::js_dyn_index_get(receiver, key);
                 }
                 // #8116: the two receiver gates are NOT the same predicate.
                 // `classify_element_read_receiver` also accepts a
@@ -1021,7 +1003,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
                     (cell.addr(), TypedArrayOwnerKind::TypedArray)
                 }
                 crate::typedarray_hook_slots::ElementReadReceiver::Absent => {
-                    return f64::from_bits(crate::value::TAG_UNDEFINED)
+                    return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }
             }
         }

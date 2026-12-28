@@ -1,6 +1,6 @@
 //! Host-owned fixed storage and detach metadata, carried by actual byte owners.
 //! No address-keyed JS state: the managed owner's footer holds all native custody.
-use super::{backing::Backing, BufferHeader};
+use super::{BufferHeader, backing::Backing};
 use std::{cell::Cell, ffi::c_void};
 
 pub type Release = unsafe extern "C" fn(*mut c_void);

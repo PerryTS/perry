@@ -14,7 +14,7 @@
 //! `region_loop.rs` (recorded in `/root/linktime/PROGRESS.md`).
 
 use super::class_field_barrier_tests::ir_opts;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UnaryOp, UpdateOp,
@@ -42,6 +42,7 @@ fn param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

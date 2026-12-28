@@ -1,8 +1,8 @@
 //! Machine instruction ratchets for a single exported operation, including
 //! its ABI and stack guard. Semantic coverage lives in the gap fixture.
 
-use crate::{compile_module, CompileOptions};
-use perry_hir::{types::Type, CompareOp, Expr, Function, Module, Param, Stmt};
+use crate::{CompileOptions, compile_module};
+use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, types::Type};
 
 fn assembly(expr: Expr) -> String {
     let mut module = Module::new("emit_cost");
@@ -20,6 +20,7 @@ fn assembly(expr: Expr) -> String {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect(),

@@ -3,8 +3,8 @@
 //! objects whose methods live on their prototypes.
 
 use super::*;
-use crate::common::{get_handle, Handle};
-use perry_runtime::{js_array_alloc, js_array_push_f64, js_nanbox_pointer, ArrayHeader, JSValue};
+use crate::common::{Handle, get_handle};
+use perry_runtime::{ArrayHeader, JSValue, js_array_alloc, js_array_push_f64, js_nanbox_pointer};
 
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
 /// non-static forwarded property slice impossible to pass accidentally.

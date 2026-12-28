@@ -299,7 +299,9 @@ fn every_keyed_trap_gets_the_numeric_string() {
 #[test]
 fn constant_index_reaches_the_trap_as_its_digits() {
     let set = |test: &str| {
-        format!("set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}")
+        format!(
+            "set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}"
+        )
     };
     let mut cases = Vec::new();
     for op in ["px[0] = 3;", "function f(q: any) { q[0] = 3; } f(px);"] {
@@ -346,7 +348,9 @@ fn constant_index_reaches_the_trap_as_its_digits() {
 fn array_native_index_reaches_the_trap_as_a_numeric_string() {
     let op = "Array.prototype.push.call(px, 7);";
     let set = |test: &str| {
-        format!("set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}")
+        format!(
+            "set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}"
+        )
     };
     all(vec![
         (

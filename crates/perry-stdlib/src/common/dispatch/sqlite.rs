@@ -165,7 +165,7 @@ pub(crate) unsafe fn dispatch_sqlite_db(handle: i64, method: &str, args: &[f64])
 #[cfg(all(test, feature = "database-sqlite"))]
 mod tests {
     use super::dispatch_sqlite_db;
-    use perry_runtime::{js_nanbox_pointer, js_string_from_bytes, value::js_ffi_arg_ptr, JSValue};
+    use perry_runtime::{JSValue, js_nanbox_pointer, js_string_from_bytes, value::js_ffi_arg_ptr};
 
     fn short(text: &'static [u8]) -> f64 {
         assert!(text.len() <= perry_runtime::value::SHORT_STRING_MAX_LEN);

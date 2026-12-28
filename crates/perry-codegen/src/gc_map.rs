@@ -53,7 +53,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 /// Format version. Bump on any layout change — the runtime rejects others.
 ///
@@ -175,8 +175,8 @@ fn statepoint_id_chain(id: u64) -> u32 {
 mod inline_chains;
 pub(crate) use inline_chains::INLINE_CHAIN_LINE;
 use inline_chains::{
-    cold_chains, cold_len, definitions, emit_cold_chains, external_spelling, llvm_name_of,
-    macho_function_end, take_inline_chains, ColdChains, InlineChains,
+    ColdChains, InlineChains, cold_chains, cold_len, definitions, emit_cold_chains,
+    external_spelling, llvm_name_of, macho_function_end, take_inline_chains,
 };
 
 /// One safepoint: where it is in its function, and which frame slots are live.
@@ -1063,7 +1063,7 @@ fn decode_slots(
                 return Err(format!(
                     "{}: slot {slot} has reserved base tag {tag}",
                     where_()
-                ))
+                ));
             }
         };
         let delta = unzigzag((value >> 2) as u32);

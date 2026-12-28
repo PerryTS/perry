@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use crate::module::LlModule;
 use crate::strings::StringPool;
-use crate::types::{DOUBLE, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, PTR, VOID};
 
 use super::ctor_arity::{constructor_layout_params, imported_parent_ctor};
 use super::helpers::scoped_static_method_name;
-use super::spec_function_length;
+use perry_hir::expected_argument_count;
 
 mod class_birth_image;
 mod image;
@@ -1075,10 +1075,8 @@ pub(super) fn emit_string_pool(
                 .params
                 .iter()
                 .any(|p| p.is_rest && p.arguments_object.is_none());
-            // Spec `.length`: count leading formal params before the first one
-            // with a default or rest (and excluding the synthesized `arguments`
-            // slot). Distinct from the total param_count used for call dispatch.
-            let spec_length = super::class_declarations::method_spec_length(&method.params);
+            // Distinct from the total param_count used for call dispatch.
+            let spec_length = expected_argument_count(&method.params);
             method_triples.push((
                 cid,
                 method.name.clone(),
@@ -1106,18 +1104,10 @@ pub(super) fn emit_string_pool(
                 .params
                 .iter()
                 .any(|p| p.is_rest || p.arguments_object.is_some());
-            // Spec `.length`: leading formal params before the first default/rest
-            // (and excluding the synthesized `arguments` slot). For static
-            // generator/async methods the raw param_count over-counts (`static
-            // *gen(a, b = 1,).length === 1`, not 2). (Test262 *-method-static
-            // dflt-params-trailing-comma / -length.)
-            let mut spec_length = 0u32;
-            for p in &sm.params {
-                if p.arguments_object.is_some() || p.is_rest || p.default.is_some() {
-                    break;
-                }
-                spec_length += 1;
-            }
+            // For static generator/async methods the raw param_count over-counts
+            // (`static *gen(a, b = 1,).length === 1`, not 2). (Test262
+            // *-method-static dflt-params-trailing-comma / -length.)
+            let spec_length = expected_argument_count(&sm.params);
             static_method_triples.push((
                 cid,
                 sm.name.clone(),
@@ -1145,13 +1135,7 @@ pub(super) fn emit_string_pool(
             .filter(|m| m.declared_static_method().is_none())
         {
             let f = &member.function;
-            let mut spec_length = 0u32;
-            for p in &f.params {
-                if p.arguments_object.is_some() || p.is_rest || p.default.is_some() {
-                    break;
-                }
-                spec_length += 1;
-            }
+            let spec_length = expected_argument_count(&f.params);
             computed_static_entries.push(StaticMethodEntry {
                 cid,
                 llvm_name: scoped_static_method_name(module_prefix, cid, class_name, &f.name),
@@ -1749,7 +1733,7 @@ pub(super) fn emit_string_pool(
                 let inner = format!("__set_{}", setter_fn.name);
                 crate::symbol_names::method(&module_prefix, &class_name, &inner)
             };
-            let spec_length = spec_function_length(&setter_fn.params) as u32;
+            let spec_length = expected_argument_count(&setter_fn.params);
             setter_pairs.push((
                 cid,
                 prop.clone(),
@@ -2058,7 +2042,7 @@ pub(super) fn emit_string_pool(
 
 #[path = "fn_info_facts.rs"]
 mod fn_info_facts;
-use fn_info_facts::{record_fn_info_facts, FnInfoFactSources};
+use fn_info_facts::{FnInfoFactSources, record_fn_info_facts};
 
 #[path = "module_roots.rs"]
 mod module_roots;
@@ -2070,4 +2054,4 @@ mod class_name_registration_tests;
 
 #[path = "method_entries.rs"]
 pub(super) mod method_entries;
-use method_entries::{emit_class_method_entry, emit_static_method_entry, StaticMethodEntry};
+use method_entries::{StaticMethodEntry, emit_class_method_entry, emit_static_method_entry};

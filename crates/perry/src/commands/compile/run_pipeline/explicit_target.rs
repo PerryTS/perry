@@ -1,6 +1,6 @@
 //! Validation of an explicit `--target` name before anything is compiled.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// `--target` names routed to a dedicated codegen backend by the dispatch
 /// arms inside [`super::run_with_parse_cache`], instead of going through the
@@ -71,7 +71,7 @@ pub(super) fn validate_brotli(brotli: bool, target: Option<&str>) -> Result<()> 
 
 #[cfg(test)]
 mod explicit_target_validation_tests {
-    use super::{validate_brotli, validate_explicit_target, BACKEND_TARGET_NAME_GROUPS};
+    use super::{BACKEND_TARGET_NAME_GROUPS, validate_brotli, validate_explicit_target};
 
     #[test]
     fn brotli_is_only_accepted_for_a_web_runtime_page() {

@@ -394,8 +394,9 @@ mod pipe_through;
 #[cfg(test)]
 pub(crate) use native::collected_len;
 pub(crate) use native::{
-    alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
-    native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, cancel_body, collect_body, discard_body,
+    native_alive, native_capacity, native_enqueue, native_stream, release_native,
+    take_native_promise, uint8_chunk, upload_chunk,
 };
 pub(crate) use pipe_through::proxy_readable;
 pub use pipe_through::{
@@ -614,6 +615,28 @@ pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
     .flatten()
 }
 
+/// Whether a closed stream that nobody read holds a chunk that no body takes.
+pub(crate) fn buffers_a_bad_chunk(stream: RsRef) -> bool {
+    let is_bad = |chunk: f64| {
+        let is = |answer: f64| answer.to_bits() == TAG_TRUE;
+        perry_runtime::validators::is_key(chunk)
+            || !(JSValue::from_bits(chunk.to_bits()).is_any_string()
+                || is(perry_runtime::object::js_util_types_is_array_buffer_view(
+                    chunk,
+                ))
+                || is(perry_runtime::object::js_util_types_is_any_array_buffer(
+                    chunk,
+                )))
+    };
+    with_rs(stream, |s| {
+        s.state == ReadableState::Closed
+            && !s.disturbed
+            && s.reader_handle().is_none()
+            && (0..s.chunk_count()).any(|k| is_bad(s.chunk_at(k)))
+    })
+    .unwrap_or(false)
+}
+
 /// Whether a reader can still get something `stream` does not hold yet: more
 /// chunks, or the error it ends with.
 pub(crate) fn readable_is_live(stream: RsRef) -> bool {
@@ -699,6 +722,7 @@ pub(crate) unsafe fn alloc_uint8array_from_bytes(bytes: &[u8]) -> u64 {
 }
 
 unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
+    let chunk_bits = perry_runtime::value::flat_string_bits(chunk_bits);
     let top = chunk_bits >> 48;
     let addr = if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(chunk_bits) {
         (chunk_bits & POINTER_MASK) as usize
@@ -721,6 +745,7 @@ unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
 }
 
 unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     let top = bits >> 48;
     if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(bits) {
         Some((bits & POINTER_MASK) as usize)
@@ -844,11 +869,7 @@ fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
     // With highWaterMark 0, a byte stream's default, only a waiting read
     // calls `pull()`.
     if hwm.is_nan() {
-        if is_byte_stream {
-            0.0
-        } else {
-            1.0
-        }
+        if is_byte_stream { 0.0 } else { 1.0 }
     } else {
         hwm.max(0.0)
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::string_decoder::{canonical_encoding_name, DecodingMode, StringDecoderHandle};
+use crate::string_decoder::{DecodingMode, StringDecoderHandle, canonical_encoding_name};
 
 /// Per-handle cipher state. `buffer` holds the input `update()` has not
 /// emitted yet: a CBC/ECB partial (or held-back) block, or the whole input
@@ -29,7 +29,7 @@ pub struct CipherState {
     /// The last stream step's output; the runner copies it out before
     /// anything else runs (`StepOut::out` points here).
     stream_out: Vec<u8>,
-    /// AEAD encryption: the authenticator, built at the first `update()`
+    /// AEAD: the authenticator, built at the first `update()`
     /// (AAD is fixed from then on) and consumed by `final()`.
     aead_mac: Option<AeadMac>,
     /// Key wrap: an `update()` wrapped or unwrapped its input. OpenSSL wraps
@@ -515,20 +515,26 @@ impl CipherFailure {
     }
 }
 
-/// The output of `update(bytes)`, as OpenSSL emits it: AEAD encryption
-/// emits every byte, CBC/ECB every whole block (decryption with padding
-/// holds the last one back for `final()` to unpad). Key wrap and AEAD
-/// decryption buffer their input until `final()`, which unwraps or
-/// authenticates the whole of it.
+/// The output of `update(bytes)`, as OpenSSL emits it: an AEAD emits every
+/// byte, and `final()` only makes or checks the tag. CBC/ECB emit every whole
+/// block (decryption with padding holds the last one back for `final()` to
+/// unpad). Key wrap treats its input as one message.
 fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
-    if state.kind.is_aead() && state.encrypt {
+    if state.kind.is_aead() {
         if state.aead_mac.is_none() {
             state.aead_mac = Some(AeadMac::new(state.kind, &state.key, &state.iv, &state.aad)?);
         }
         let mac = state.aead_mac.as_mut()?;
         let mut output = bytes.to_vec();
-        aead_keystream(state.kind, &state.key, &state.iv, mac.ct_len, &mut output)?;
-        mac.absorb(&output);
+        let at = mac.ct_len;
+        // The authenticator reads the ciphertext, on either side.
+        if !state.encrypt {
+            mac.absorb(bytes);
+        }
+        aead_keystream(state.kind, &state.key, &state.iv, at, &mut output)?;
+        if state.encrypt {
+            mac.absorb(&output);
+        }
         return Some(output);
     }
     if state.kind.is_wrap() {
@@ -544,9 +550,6 @@ fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
         return Some(output);
     }
     state.buffer.extend_from_slice(bytes);
-    if state.kind.is_aead() {
-        return Some(Vec::new());
-    }
     let len = state.buffer.len();
     let ready = if !state.encrypt && state.auto_padding {
         len.saturating_sub(1) / 16 * 16
@@ -697,7 +700,6 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
     if block_mode && (((!state.encrypt || !state.auto_padding) && len % 16 != 0) || unpadded) {
         return Err(CipherFailure::WrongLength);
     }
-    let mut gcm_auth_failed = false;
     let output: Vec<u8> = match (state.kind, state.encrypt) {
         (CipherKind::Aes256Cbc, true) => {
             let block_size = 16;
@@ -952,9 +954,9 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
             }
             Vec::new()
         }
-        // AEAD encrypt: update emitted all the ciphertext, so final only
-        // finishes the running authenticator into the tag for getAuthTag().
-        (kind, true) if kind.is_aead() => {
+        // AEAD: update emitted every byte, so final only finishes the running
+        // authenticator, into the tag for getAuthTag() or against the given one.
+        (kind, encrypt) if kind.is_aead() => {
             let mac = match state.aead_mac.take() {
                 Some(mac) => mac,
                 None => match AeadMac::new(kind, &state.key, &state.iv, &state.aad) {
@@ -962,43 +964,20 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
                     None => return Err(CipherFailure::Failed),
                 },
             };
-            state.auth_tag = Some(mac.finish()[..state.auth_tag_len].to_vec());
+            let tag = mac.finish();
+            if encrypt {
+                state.auth_tag = Some(tag[..state.auth_tag_len].to_vec());
+            } else if let Some(given) = &state.auth_tag {
+                if given.len() != state.auth_tag_len || !tag_prefix_eq(given, &tag) {
+                    return Err(CipherFailure::Auth);
+                }
+            } else if state.tag_required {
+                return Err(CipherFailure::Auth);
+            }
             Vec::new()
-        }
-        (CipherKind::ChaCha20Poly1305, false) if state.auth_tag.is_none() => {
-            match encrypt_chacha20_poly1305(&state.key, &state.iv, &[], &plaintext_or_ct) {
-                Some((plaintext, _)) => plaintext,
-                None => return Err(CipherFailure::Failed),
-            }
-        }
-        (kind, false) if kind.is_aead() => {
-            let tag = match state.auth_tag.as_ref() {
-                Some(t) if t.len() == state.auth_tag_len => t.clone(),
-                _ => {
-                    gcm_auth_failed = true;
-                    Vec::new()
-                }
-            };
-            match decrypt_gcm_for_kind(
-                kind,
-                &state.key,
-                &state.iv,
-                &state.aad,
-                &plaintext_or_ct,
-                &tag,
-            ) {
-                Some(pt) => pt,
-                None => {
-                    gcm_auth_failed = true;
-                    Vec::new()
-                }
-            }
         }
         _ => return Err(CipherFailure::Failed),
     };
-    if gcm_auth_failed {
-        return Err(CipherFailure::Auth);
-    }
     Ok(output)
 }
 
@@ -1465,12 +1444,10 @@ mod stream_step_tests {
 
         let mut good = gcm_state(false);
         good.auth_tag = enc.auth_tag.clone();
-        step(&mut good, StreamOp::WRITE, &ct);
+        let (_, _, plain) = step(&mut good, StreamOp::WRITE, &ct);
+        assert_eq!(plain, b"hello");
         let (status, _, plain) = step(&mut good, StreamOp::FINAL, &[]);
-        assert_eq!(
-            (status, plain.as_slice()),
-            (StepStatus::ENDED, &b"hello"[..])
-        );
+        assert_eq!((status, plain.as_slice()), (StepStatus::ENDED, &[][..]));
     }
 
     #[test]
@@ -1534,10 +1511,12 @@ mod stream_step_tests {
                 ..gcm_state(true)
             };
             let (writes, last) = chunked(&mut state, &plain, &[1, 15, 16, 17, 100]);
-            assert!(writes
-                .iter()
-                .zip([1, 15, 16, 17, 100])
-                .all(|(w, n)| w.len() == n));
+            assert!(
+                writes
+                    .iter()
+                    .zip([1, 15, 16, 17, 100])
+                    .all(|(w, n)| w.len() == n)
+            );
             assert_eq!([writes.concat(), last].concat(), ct);
             assert_eq!(state.auth_tag, Some(tag));
         }

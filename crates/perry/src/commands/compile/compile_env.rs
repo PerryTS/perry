@@ -302,6 +302,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_GC_VERIFY_CLASSIFIER",
     "PERRY_GC_VERIFY_MARK",
     "PERRY_GLOBAL_SCRIPT_THIS",
+    "PERRY_GROWING_STRINGS",
     "PERRY_GUARDED_ARITH",
     "PERRY_GUARDED_PREINLINE_MAX_IR_BYTES",
     "PERRY_GUARD_BIND",
@@ -580,67 +581,250 @@ pub(super) fn compile_env_value(name: &str) -> Option<String> {
 
 #[cfg(test)]
 const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
-    ("PERRY_BLAST", "Facts-solver diagnostic: writes the hold ledger's .blast file next to PERRY_FACTS_LEDGER; no lowering decision or emitted byte depends on it."),
-    ("PERRY_CLIFFC_DIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_ANYKEY_TRACE", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_ENUMDEL_DIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_ON_ANYKEY", "Facts-solver diagnostic: prints one any-key-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_ON_ANYKEY_SKIP", "Facts-solver diagnostic: prints one any-key-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_CHAIN_TOK", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_SYMREAD", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_GUARD_BIND_TEST_CHILD", "Marks the child process of a unit test; no compile reads it."),
-    ("PERRY_GUARD_BIND_TRACE", "Prints one stderr line per rewritten guard; no lowering decision or emitted byte depends on it."),
-    ("PERRY_IOM_DUMP", "Prints one stderr line per local taken or refused; no lowering decision or emitted byte depends on it."),
-    ("PERRY_K3_CENSUS", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_PN151_DIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_TEST_LINK_INPUT_SPLIT_ONLY", "Marks the child process of a unit test; no compile reads it."),
-    ("PERRY_TOPSTOP_TOPFROM", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_TOPSTOP_VIAHOLD", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_STATIC_WRITE_REPORT", "Prints one stderr line per call site sent through a written static member or global binding during HIR lowering (with written/escaped); no lowering decision or emitted byte depends on it."),
-    ("PERRY_NODE_NS_REPORT", "Prints one stderr line per node-core namespace call site during HIR lowering; no lowering decision or emitted byte depends on it."),
-    ("PERRY_HOST_SURFACE_DRAFT", "Test-only: names an out-of-repo manifest a host-surface unit test parses; the compiler never reads it."),
-    ("PERRY_HOST_SURFACE_STEP3", "Test-only: names an out-of-repo manifest a host-surface unit test parses; the compiler never reads it."),
-    ("PERRY_HOST_SURFACE_TARGET", "Test-only: the target of the PERRY_HOST_SURFACE_STEP3 unit test; the compiler never reads it."),
-    ("PERRY_SNAP_IMAGE_OUT", "Read by the compiled binary's runtime when it captures an image; the compiler never reads it, so emitted code is unchanged."),
-    ("PERRY_FACTS_ABORT_TOP", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_ON_TOP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_ON_TOP_CLASS", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_ON_TOP_SKIP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_STOP_AT_UNKNOWN", "Facts-solver diagnostic: prints the n-th unknown seed to stderr and exits the process; no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_UNKNOWN_SEEDS", "Facts-solver diagnostic: lists the unknown seeds on stderr; no lowering decision or emitted byte depends on it."),
-    ("PERRY_HIRPOS_SAMPLE", "Facts-solver diagnostic print only, read under PERRY_FACTS_STOP_ON_TOP; stderr output, no emitted byte depends on it."),
-    ("PERRY_FACTS_ARR_WHY", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_FORIN_PATH_COUNT", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_LEDGER", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_ARRIVE", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_AT", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_LOOKUP", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_INDEXED", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_FACTS_WHY_ACT", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_ANYFALL", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_ENUMDIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_FILTER_CHECK", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_FORINDIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_IMPLSRC", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_KEYREAD", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_RESTFRONTDIAG", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_STOP_AFTER_ESCAPES", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_WPF_UNKSRC", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
-    ("PERRY_BUILD_GIT_SHA", "Baked into diagnostic rodata by build.rs; verification bypasses caches, and OFF does not read it."),
-    ("PERRY_TEST_RUN_ONCE_PROOF_CHILD", "Test-only marker that tells a perry-codegen unit test it is the re-executed child; the compiler never reads it."),
-    ("PERRY_PARSE_IR_TEXT_LEAK_PROBE", "Set only by the IR-text leak probe test to mark its own child process; the compile path never reads it."),
-    ("PERRY_DYNAMIC_REACH_REPORT", "Writes the dynamic-reach report file only; no pruning decision or emitted code depends on it."),
-    ("PERRY_EXPORT_DEMAND_REPORT", "Writes the export-demand report file only; no pruning decision or emitted code depends on it."),
-    ("PERRY_REALM_REACH", "Compiler-only diagnostic of source facts; changes no emitted bytes, runtime state or archive selection."),
-    ("PERRY_REACH_REPORT", "Compiler-only diagnostic; bypasses object caches and does not change emitted code."),
-    ("PERRY_SOURCE_NEED_REPORT", "Compiler-only retained-source census; bypasses object caches and does not change emitted code."),
-    ("PERRY_RETAIN_ALL_SOURCE", "Diagnostic: keeps retained source the compiler would drop; each module's HIR hash (its object-cache key) reflects the text, and whole-binary caching is bypassed."),
-    ("PERRY_ENUM_IMAGE_CENSUS", "Prints enum-image census diagnostics only; no lowering decision depends on this report."),
-    ("PERRY_LIFE_CENSUS", "Compiler-only lifetime census file; forces the uncached path (as PERRY_NO_CACHE=1) and does not change emitted code."),
-    ("PERRY_FALLBACK_DIAG", "Opt-in sidecar labels; all caches are bypassed while enabled. Off leaves emitted code and cache identity unchanged."),
-    ("PERRY_SNAP_IMAGE_LIST_PAST_STOPS", "Test-only: writes the names of image words past a stop to a side file; the image, its stop and the emitted binary are unchanged."),
-    ("PERRY_LOWERING_JOBS", "Changes callable scheduling only; deterministic merging preserves emitted objects."),
+    (
+        "PERRY_BLAST",
+        "Facts-solver diagnostic: writes the hold ledger's .blast file next to PERRY_FACTS_LEDGER; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_CLIFFC_DIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_ANYKEY_TRACE",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_ENUMDEL_DIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_ON_ANYKEY",
+        "Facts-solver diagnostic: prints one any-key-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_ON_ANYKEY_SKIP",
+        "Facts-solver diagnostic: prints one any-key-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_CHAIN_TOK",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_SYMREAD",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_GUARD_BIND_TEST_CHILD",
+        "Marks the child process of a unit test; no compile reads it.",
+    ),
+    (
+        "PERRY_GUARD_BIND_TRACE",
+        "Prints one stderr line per rewritten guard; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_IOM_DUMP",
+        "Prints one stderr line per local taken or refused; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_K3_CENSUS",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_PN151_DIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_TEST_LINK_INPUT_SPLIT_ONLY",
+        "Marks the child process of a unit test; no compile reads it.",
+    ),
+    (
+        "PERRY_TOPSTOP_TOPFROM",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_TOPSTOP_VIAHOLD",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_STATIC_WRITE_REPORT",
+        "Prints one stderr line per call site sent through a written static member or global binding during HIR lowering (with written/escaped); no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_NODE_NS_REPORT",
+        "Prints one stderr line per node-core namespace call site during HIR lowering; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_HOST_SURFACE_DRAFT",
+        "Test-only: names an out-of-repo manifest a host-surface unit test parses; the compiler never reads it.",
+    ),
+    (
+        "PERRY_HOST_SURFACE_STEP3",
+        "Test-only: names an out-of-repo manifest a host-surface unit test parses; the compiler never reads it.",
+    ),
+    (
+        "PERRY_HOST_SURFACE_TARGET",
+        "Test-only: the target of the PERRY_HOST_SURFACE_STEP3 unit test; the compiler never reads it.",
+    ),
+    (
+        "PERRY_SNAP_IMAGE_OUT",
+        "Read by the compiled binary's runtime when it captures an image; the compiler never reads it, so emitted code is unchanged.",
+    ),
+    (
+        "PERRY_FACTS_ABORT_TOP",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_ON_TOP",
+        "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_ON_TOP_CLASS",
+        "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_ON_TOP_SKIP",
+        "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_STOP_AT_UNKNOWN",
+        "Facts-solver diagnostic: prints the n-th unknown seed to stderr and exits the process; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_UNKNOWN_SEEDS",
+        "Facts-solver diagnostic: lists the unknown seeds on stderr; no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_HIRPOS_SAMPLE",
+        "Facts-solver diagnostic print only, read under PERRY_FACTS_STOP_ON_TOP; stderr output, no emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_ARR_WHY",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_FORIN_PATH_COUNT",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_LEDGER",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_ARRIVE",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_AT",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_LOOKUP",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_INDEXED",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_FACTS_WHY_ACT",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_ANYFALL",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_ENUMDIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_FILTER_CHECK",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_FORINDIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_IMPLSRC",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_KEYREAD",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_RESTFRONTDIAG",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_STOP_AFTER_ESCAPES",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_WPF_UNKSRC",
+        "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it.",
+    ),
+    (
+        "PERRY_BUILD_GIT_SHA",
+        "Baked into diagnostic rodata by build.rs; verification bypasses caches, and OFF does not read it.",
+    ),
+    (
+        "PERRY_TEST_RUN_ONCE_PROOF_CHILD",
+        "Test-only marker that tells a perry-codegen unit test it is the re-executed child; the compiler never reads it.",
+    ),
+    (
+        "PERRY_PARSE_IR_TEXT_LEAK_PROBE",
+        "Set only by the IR-text leak probe test to mark its own child process; the compile path never reads it.",
+    ),
+    (
+        "PERRY_DYNAMIC_REACH_REPORT",
+        "Writes the dynamic-reach report file only; no pruning decision or emitted code depends on it.",
+    ),
+    (
+        "PERRY_EXPORT_DEMAND_REPORT",
+        "Writes the export-demand report file only; no pruning decision or emitted code depends on it.",
+    ),
+    (
+        "PERRY_REALM_REACH",
+        "Compiler-only diagnostic of source facts; changes no emitted bytes, runtime state or archive selection.",
+    ),
+    (
+        "PERRY_REACH_REPORT",
+        "Compiler-only diagnostic; bypasses object caches and does not change emitted code.",
+    ),
+    (
+        "PERRY_SOURCE_NEED_REPORT",
+        "Compiler-only retained-source census; bypasses object caches and does not change emitted code.",
+    ),
+    (
+        "PERRY_RETAIN_ALL_SOURCE",
+        "Diagnostic: keeps retained source the compiler would drop; each module's HIR hash (its object-cache key) reflects the text, and whole-binary caching is bypassed.",
+    ),
+    (
+        "PERRY_ENUM_IMAGE_CENSUS",
+        "Prints enum-image census diagnostics only; no lowering decision depends on this report.",
+    ),
+    (
+        "PERRY_LIFE_CENSUS",
+        "Compiler-only lifetime census file; forces the uncached path (as PERRY_NO_CACHE=1) and does not change emitted code.",
+    ),
+    (
+        "PERRY_FALLBACK_DIAG",
+        "Opt-in sidecar labels; all caches are bypassed while enabled. Off leaves emitted code and cache identity unchanged.",
+    ),
+    (
+        "PERRY_SNAP_IMAGE_LIST_PAST_STOPS",
+        "Test-only: writes the names of image words past a stop to a side file; the image, its stop and the emitted binary are unchanged.",
+    ),
+    (
+        "PERRY_LOWERING_JOBS",
+        "Changes callable scheduling only; deterministic merging preserves emitted objects.",
+    ),
     (
         "PERRY_5951_TRACE",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",

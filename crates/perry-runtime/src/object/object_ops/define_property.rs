@@ -22,7 +22,7 @@ unsafe fn define_property_on_handle(
     descriptor: &crate::object::object_ops::DescView<'_>,
 ) -> bool {
     use crate::object::descriptor_state::{
-        set_accessor_descriptor, set_property_attrs, AccessorDescriptor,
+        AccessorDescriptor, set_accessor_descriptor, set_property_attrs,
     };
     use crate::object::handle_expando as hx;
 
@@ -581,6 +581,14 @@ pub(crate) unsafe fn apply_property_descriptor(
 
         // Constructor refs use their static property storage.
         if let Some(target_cid) = super::super::class_ref_id(obj_value) {
+            if crate::value::js_is_truthy(js_object_is_extensible(obj_value)) == 0
+                && js_object_get_own_property_descriptor(obj_value, key_value).to_bits()
+                    == crate::value::TAG_UNDEFINED
+            {
+                return false;
+            }
+            let obj_value = obj_value_handle.get_nanbox_f64();
+            let key_value = key_handle.get_nanbox_f64();
             if crate::symbol::js_is_symbol(key_value) != 0 {
                 crate::symbol::CLASS_STATIC_SYMBOLS_LATCH.arm();
                 let owner = super::super::class_value::class_value_ptr(target_cid);

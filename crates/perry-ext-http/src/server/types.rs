@@ -1,7 +1,7 @@
 //! Shared NaN-boxing constants, runtime extern declarations, and
 //! port/host extraction helpers.
 
-use perry_ffi::{read_bytes, ArrayHeader, BufferHeader, JsString, JsValue, StringHeader};
+use perry_ffi::{ArrayHeader, BufferHeader, JsString, JsValue, StringHeader, read_bytes};
 
 pub const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -271,8 +271,7 @@ pub fn jsvalue_to_owned_string(value: f64) -> Option<String> {
         return v.to_owned_string();
     }
     if v.is_string() {
-        let bits = value.to_bits();
-        let ptr = (bits & PTR_MASK) as *mut StringHeader;
+        let ptr = v.as_string_ptr();
         if ptr.is_null() {
             return None;
         }

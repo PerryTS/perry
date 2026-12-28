@@ -27,7 +27,7 @@
 //! immutable, so adding or removing a path rebuilds the stream (stop,
 //! invalidate, release, create, start) — the same thing libuv and notify do.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};

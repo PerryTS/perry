@@ -1,6 +1,6 @@
 //! Shared proof for direct compiled accessor calls. No lookup or invocation:
 //! receiver birth ShapeId and complete declaration-holder ShapeIds are authority.
-use super::{class_value::class_decl_prototype_link, ObjectHeader};
+use super::{ObjectHeader, class_value::class_decl_prototype_link};
 
 /// `chain` is immutable compiler data: class id in the low word, complete
 /// prototype ShapeId in the high word, from receiver class to accessor owner.

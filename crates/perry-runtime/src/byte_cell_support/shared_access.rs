@@ -1,7 +1,7 @@
 //! Unordered shared numeric element access. Integer atomics read/store the
 //! exact lane width; floats reinterpret the lane without changing rounding.
 use super::*;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 /// Copy one shared lane into private storage without boxing or converting it.
 /// Retain the existing unordered atomic access at exactly the element width.

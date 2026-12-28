@@ -482,7 +482,7 @@ cause_test!(
 /// their member.
 #[test]
 fn buffer_aliasing() {
-    use crate::ledger::{classify, Unknown};
+    use crate::ledger::{Unknown, classify};
     assert_eq!(
         classify("field of escaped array: B1 typed array over a shared buffer"),
         Some(Unknown::BufferAliasing)

@@ -1,5 +1,5 @@
 use perry_hir::types::{FunctionType, Type};
-use perry_hir::{infer_expr_type, BinaryOp, Expr, HirTypeFacts};
+use perry_hir::{BinaryOp, Expr, HirTypeFacts, infer_expr_type};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
@@ -1100,6 +1100,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
 
@@ -1210,6 +1211,7 @@ mod tests {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }];
             let object = Box::new(Expr::LocalGet(0));
@@ -1329,6 +1331,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let callback_param = Param {
@@ -1339,6 +1342,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let callback = Expr::Closure {
@@ -1464,6 +1468,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         let stmts = vec![Stmt::Let {

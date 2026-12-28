@@ -21,13 +21,13 @@
 //! cancels it.
 
 use crate::array::{
-    js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64, ArrayHeader,
+    ArrayHeader, js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64,
 };
 use crate::object::{
-    js_object_alloc, js_object_alloc_with_shape, js_object_get_field, js_object_set_field,
-    shaped_symbols::define_internal_slot, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_alloc_with_shape, js_object_get_field,
+    js_object_set_field, shaped_symbols::define_internal_slot,
 };
-use crate::value::{js_nanbox_get_pointer, JSValue, POINTER_MASK, POINTER_TAG, TAG_MASK};
+use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_MASK, js_nanbox_get_pointer};
 use std::cell::RefCell;
 
 pub(crate) mod operations;
@@ -287,7 +287,7 @@ fn is_callable_value(value: f64) -> bool {
         return false;
     }
 
-    crate::closure::is_closure_ptr((jv.bits() & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 #[inline]
@@ -312,7 +312,7 @@ fn heap_ptr_from_tagged_bits(bits: u64) -> Option<usize> {
     if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
-    let ptr = (bits & POINTER_MASK) as usize;
+    let ptr = crate::value::heap_ref_addr(bits);
     (ptr >= 0x1000).then_some(ptr)
 }
 
@@ -457,7 +457,7 @@ pub(crate) fn weak_target_current(
     }
     match heap_ptr_from_tagged_bits(target_bits) {
         Some(ptr) if valid_ptrs.contains(&ptr) => {
-            (target_bits & !POINTER_MASK) | weak_target_array(ptr, valid_ptrs) as u64
+            crate::value::with_heap_ref_addr(target_bits, weak_target_array(ptr, valid_ptrs))
         }
         _ => target_bits,
     }
@@ -493,7 +493,7 @@ pub(crate) fn weak_target_current_copied(
     heap_ptr_from_tagged_bits(target_bits)
         .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
         .map_or(target_bits, |current| {
-            (target_bits & !POINTER_MASK) | current as u64
+            crate::value::with_heap_ref_addr(target_bits, current)
         })
 }
 
@@ -1900,7 +1900,7 @@ include!("weakref/subclass.rs");
 /// Mirrors `js_map_from_iterable` (`map.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(iterable) {
         return map;
@@ -2011,7 +2011,7 @@ pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
 /// (`set.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(iterable) {
         return set;

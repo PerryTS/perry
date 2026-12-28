@@ -22,7 +22,7 @@
 //! slot the collector never scans, so `var head = null; head = { … }` left a
 //! live object's child unmarked and unrewritten.
 
-use crate::analysis::{infer_expr_type, HirTypeEnv};
+use crate::analysis::{HirTypeEnv, infer_expr_type};
 use crate::ir::*;
 use crate::types::{LocalId, Type};
 use std::collections::HashSet;
@@ -35,6 +35,7 @@ fn type_is_certainly_object_like(ty: &Type) -> bool {
 
 /// RHS shapes that can never evaluate to a JS number.
 fn rhs_certainly_object_like(expr: &Expr, env: &HirTypeEnv) -> bool {
+    let expr = crate::tdz_check::without_checks(expr);
     matches!(
         expr,
         Expr::This
@@ -101,6 +102,7 @@ fn rhs_certainly_nullish(expr: &Expr, env: &HirTypeEnv) -> bool {
 }
 
 fn rhs_certainly_non_array_object(expr: &Expr) -> bool {
+    let expr = crate::tdz_check::without_checks(expr);
     matches!(
         expr,
         Expr::This

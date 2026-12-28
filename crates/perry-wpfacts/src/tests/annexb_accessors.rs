@@ -516,7 +516,10 @@ fn skinacc2_builtin_fn_descriptor_lookup_adds_no_unknown() {
              if (g) g.call(o); if (h) h.call(o);\nconst r = o.m();\n"
         );
         let v = site_verdicts(&src, "m");
-        assert!(v.iter().all(|x| x.starts_with("T0Mono")), "key {key:?}: the lookup on the builtin fn added an unknown value (accessor_lookup.rs:198/:264): {v:?}");
+        assert!(
+            v.iter().all(|x| x.starts_with("T0Mono")),
+            "key {key:?}: the lookup on the builtin fn added an unknown value (accessor_lookup.rs:198/:264): {v:?}"
+        );
         assert!(!solved(&src).m.realm_held, "key {key:?}: realm held");
     }
 }

@@ -34,14 +34,14 @@
 //! false proof (rc 86 in check mode, a trap otherwise), and a function that
 //! returns a record has no boxed caller at all.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Param};
 
 use super::{ElisionFacts, FactsRecRep, FactsRecordFn, FactsRecordLanes, FactsRep, FactsSignature};
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::nanbox::double_literal;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 /// How one parameter of F crosses into `F$sig`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +234,7 @@ pub(crate) fn sig_body(
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut params = Vec::new();
@@ -340,7 +341,9 @@ pub(crate) fn lower_return(ctx: &mut FnCtx<'_>, r: FactsRecRep, e: Option<&Expr>
             // LIFE: the body returns; the lanes are read after the hook.
             crate::verify_facts::life_measure::at_return(ctx, String::new())?;
             let Some(l) = copy_lanes(&facts, r.tmpl, copy) else {
-                bail!("ICE: a value record `$sig` returns a value that is no copy of its result lanes");
+                bail!(
+                    "ICE: a value record `$sig` returns a value that is no copy of its result lanes"
+                );
             };
             let present = match l.present {
                 Some(p) => lower_expr(ctx, &Expr::LocalGet(p))?,
@@ -529,13 +532,17 @@ pub(crate) fn try_lower_call(
                 let mut lanes = Vec::with_capacity(numeric.len() + 1);
                 if matches!(copy, Expr::Undefined) {
                     if !present {
-                        bail!("ICE: value record typed call @{offset}: `undefined` in a record slot that is never absent");
+                        bail!(
+                            "ICE: value record typed call @{offset}: `undefined` in a record slot that is never absent"
+                        );
                     }
                     lanes.push(bool_lit(false));
                     lanes.extend(numeric.iter().map(|n| filler(*n)));
                 } else {
                     let Some(l) = copy_lanes(&facts, tmpl, copy) else {
-                        bail!("ICE: value record typed call @{offset}: argument {i} is no copy of a record's lanes");
+                        bail!(
+                            "ICE: value record typed call @{offset}: argument {i} is no copy of a record's lanes"
+                        );
                     };
                     match (present, l.present) {
                         (true, Some(p)) => lanes.push(lower_expr(ctx, &Expr::LocalGet(p))?),
@@ -575,7 +582,9 @@ pub(crate) fn try_lower_call(
             }
             (Slot::Lanes { present, numeric }, None) => {
                 if !present {
-                    bail!("ICE: value record typed call @{offset}: argument {i} is omitted in a record slot that is never absent");
+                    bail!(
+                        "ICE: value record typed call @{offset}: argument {i} is omitted in a record slot that is never absent"
+                    );
                 }
                 raw.push((DOUBLE, bool_lit(false)));
                 raw.extend(numeric.iter().map(|n| (DOUBLE, filler(*n))));

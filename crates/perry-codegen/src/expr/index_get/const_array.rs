@@ -2,7 +2,8 @@
 //! constant contents (wpfacts fact IM, `ElisionFacts::const_arrays`): each
 //! is an immutable program Array born from Number literals, so index `i`
 //! below its length holds the same Number for the whole program. The read
-//! is that Number: no receiver, no load.
+//! is that Number: no receiver, no load. A local whose read can throw is
+//! still read (`tdz_module_check::lower_read_of_known_local`).
 //!
 //! An index outside `[0, length)` is no element and keeps the read it had.
 //! A local the codegen keeps in scalar slots is not asked. Check mode
@@ -13,11 +14,11 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::guarded_array::{
-    emit_array_guard_word, HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64,
+    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64, emit_array_guard_word,
 };
-use super::{branch, typed_feedback_emission_enabled, FnCtx};
+use super::{FnCtx, branch, typed_feedback_emission_enabled};
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I8, I32, I64};
 
 /// The constant the read `expr` is, when the facts give one (module docs).
 pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> {
@@ -56,6 +57,7 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         || serde_json::json!({ "local": id, "index": i }),
     );
     crate::facts_consumed::used();
+    crate::expr::tdz_module_check::lower_read_of_known_local(ctx, *id)?;
     if crate::verify_facts::enabled() {
         let recv = super::lower_expr(ctx, object)?;
         witness(ctx, &recv, *id, i, bits);

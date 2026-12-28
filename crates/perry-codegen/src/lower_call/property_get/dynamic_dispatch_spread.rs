@@ -42,7 +42,7 @@
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
-use crate::expr::{unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::rooting::{self, Arg, Repr};
 use crate::types::{DOUBLE, I1, I32, I64};
@@ -408,7 +408,12 @@ pub(super) fn emit(ctx: &mut FnCtx<'_>, s: Site<'_>) -> Result<String> {
     let pre_lookup = if s.split {
         crate::expr::calls::emit_call_location_at(ctx, s.call_byte_offset);
         let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
-            ctx, s.property, &recv, &method_id, &claimed,
+            ctx,
+            s.property,
+            &recv,
+            &method_id,
+            &[],
+            &claimed,
         );
         let protect =
             stack_at.is_none() || rooting::any_operand_may_collect(ctx, exprs.iter().copied());

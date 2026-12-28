@@ -15,10 +15,10 @@
 //!
 //! The graph alone cannot tell a callback dispatch from a getter or a
 //! coercion (every body reaches a JS entry); the marker can.
-use crate::births::{body_nodes, Body, ROUTER};
-use crate::effects::realm_effect::{held_calls, held_stores, parse_held_key, HeldKey, RealmEffect};
+use crate::births::{Body, ROUTER, body_nodes};
+use crate::effects::realm_effect::{HeldKey, RealmEffect, held_calls, held_stores, parse_held_key};
 use crate::graph::Graph;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 /// One dispatch helper of the manifest.

@@ -3,9 +3,9 @@ use super::*;
 use crate::regex::perex_glob::{GlobProgram, NativeText};
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_runtime::EngineError;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, TAG_FALSE};
+use crate::value::{TAG_FALSE, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string};
 use perex::binding::BoundSubject;
-use perex::{executor::ExecError, Budget};
+use perex::{Budget, executor::ExecError};
 
 fn text<'s>(scope: &'s RuntimeHandleScope, text: &str) -> RuntimeHandle<'s> {
     scope.root_nanbox_f64(js_nanbox_string(crate::string::js_string_from_bytes(
@@ -50,19 +50,21 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
     let live = external_side_live_bytes();
     let memory = MemoryBudget::new(1 << 20);
     let mut polls = 0;
-    assert!(program
-        .test_with(
-            &subject,
-            &mut Budget::new(1_000_000),
-            &memory,
-            1,
-            &mut || {
-                polls += 1;
-                gc_collect_minor();
-                Ok(())
-            }
-        )
-        .unwrap());
+    assert!(
+        program
+            .test_with(
+                &subject,
+                &mut Budget::new(1_000_000),
+                &memory,
+                1,
+                &mut || {
+                    polls += 1;
+                    gc_collect_minor();
+                    Ok(())
+                }
+            )
+            .unwrap()
+    );
     assert!(polls > 2);
     assert_ne!(program.program_words_address(), before);
     assert_eq!(
@@ -159,7 +161,7 @@ extern "C" fn exclude(
     let scope = RuntimeHandleScope::new();
     let arg = scope.root_nanbox_f64(arg);
     gc_collect_minor();
-    let pattern = text(&scope, "*.txt");
+    let pattern = text(&scope, "*.*");
     assert!(crate::fs::bun_glob_matches(pattern.get_nanbox_f64(), arg.get_nanbox_f64()).unwrap());
     gc_collect_minor();
     f64::from_bits(if bytes(arg.get_nanbox_f64()) == b"skip.txt" {
@@ -186,7 +188,7 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
     super::perex_public::register_host_roots();
     let directory = Directory::new();
     let scope = RuntimeHandleScope::new();
-    let pattern = text(&scope, "*.txt");
+    let pattern = text(&scope, "**/*.txt");
     let cwd = text(&scope, directory.0.to_str().unwrap());
     let options = scope.root_nanbox_f64(js_nanbox_pointer(
         crate::object::js_object_alloc(0, 4) as i64

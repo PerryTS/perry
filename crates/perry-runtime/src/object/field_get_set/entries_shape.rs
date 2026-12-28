@@ -295,7 +295,7 @@ pub(super) unsafe fn array_own_enumerable(
     arr: *const crate::array::ArrayHeader,
     mode: ArrayEnum,
 ) -> *mut crate::array::ArrayHeader {
-    use crate::array::{clean_arr_ptr, ArrayHeader};
+    use crate::array::{ArrayHeader, clean_arr_ptr};
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(arr);
     let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));

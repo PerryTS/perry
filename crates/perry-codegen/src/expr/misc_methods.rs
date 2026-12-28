@@ -8,89 +8,16 @@ use anyhow::Result;
 use perry_hir::{Expr, UnaryOp};
 
 use crate::nanbox::double_literal;
-use crate::native_value::{ExpectedNativeRep, LoweredValue, MaterializationReason, NativeRep};
+use crate::native_value::{ExpectedNativeRep, LoweredValue, NativeRep};
 use crate::rooting;
-use crate::type_analysis::{is_numeric_expr, is_provably_not_bigint};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::type_analysis::expr_produces_canonical_raw_f64;
+use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value, lower_js_args_array,
-    lower_math_operand, materialize_js_value, nanbox_pointer_inline, nanbox_string_inline,
-    unbox_str_handle, unbox_to_i64, FnCtx,
+    FnCtx, i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value,
+    lower_js_args_array, lower_math_operand, nanbox_pointer_inline, nanbox_string_inline,
+    unbox_str_handle, unbox_to_i64,
 };
-
-fn lowered_value_to_iter_result_f64(
-    ctx: &mut FnCtx<'_>,
-    lowered: LoweredValue,
-) -> (LoweredValue, &'static str) {
-    match lowered.rep {
-        NativeRep::F64 => (lowered, "slot_kind=raw_f64_proven"),
-        NativeRep::F32 => {
-            let value = ctx.block().fpext(F32, &lowered.value, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::I32 => {
-            let value = ctx.block().sitofp(I32, &lowered.value, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::I8 => {
-            let widened = ctx.block().sext(I8, &lowered.value, I32);
-            let value = ctx.block().sitofp(I32, &widened, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::I16 => {
-            let widened = ctx.block().sext(I16, &lowered.value, I32);
-            let value = ctx.block().sitofp(I32, &widened, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::U8 => {
-            let widened = ctx.block().zext(I8, &lowered.value, I32);
-            let value = ctx.block().uitofp(I32, &widened, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::U16 => {
-            let widened = ctx.block().zext(I16, &lowered.value, I32);
-            let value = ctx.block().uitofp(I32, &widened, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        NativeRep::U32 | NativeRep::BufferLen => {
-            let value = ctx.block().uitofp(I32, &lowered.value, DOUBLE);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_proven")
-        }
-        _ => {
-            let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
-            let value = ctx
-                .block()
-                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &boxed)]);
-            (LoweredValue::f64(value), "slot_kind=raw_f64_coerced")
-        }
-    }
-}
-
-fn lower_iter_result_f64_payload(
-    ctx: &mut FnCtx<'_>,
-    value: &Expr,
-) -> Result<(LoweredValue, &'static str)> {
-    match value {
-        Expr::Integer(_) | Expr::Number(_) | Expr::IterResultGetValue => {
-            let Some(lowered) = lower_expr_value(ctx, value)? else {
-                let boxed = lower_expr(ctx, value)?;
-                let value = ctx
-                    .block()
-                    .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &boxed)]);
-                return Ok((LoweredValue::f64(value), "slot_kind=raw_f64_coerced"));
-            };
-            Ok(lowered_value_to_iter_result_f64(ctx, lowered))
-        }
-        _ => {
-            let boxed = lower_expr(ctx, value)?;
-            let value = ctx
-                .block()
-                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &boxed)]);
-            Ok((LoweredValue::f64(value), "slot_kind=raw_f64_coerced"))
-        }
-    }
-}
 
 fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
     matches!(
@@ -1051,8 +978,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     vec!["slot_kind=raw_i32_proven".to_string()],
                 );
                 Ok(result)
-            } else if is_numeric_expr(ctx, value) && is_provably_not_bigint(ctx, value) {
-                let (raw, slot_note) = lower_iter_result_f64_payload(ctx, value)?;
+            } else if expr_produces_canonical_raw_f64(ctx, value) {
+                // Only a proven Number may enter the slot that no collection
+                // scans. A static number type is no proof: an element read
+                // past the end is `undefined`, and a declared `number` can
+                // hold an object. AsyncBlockStart and Await pass the value on
+                // as it is (ECMA-262), so no other payload is converted.
+                let raw = LoweredValue::f64(lower_expr(ctx, value)?);
                 let result = ctx.block().call(
                     DOUBLE,
                     "js_iter_result_set_f64",
@@ -1068,7 +1000,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     None,
                     false,
                     false,
-                    vec![slot_note.to_string()],
+                    vec!["slot_kind=raw_f64_proven".to_string()],
                 );
                 Ok(result)
             } else {
@@ -1373,7 +1305,7 @@ fn get_only_descriptor_getter<'e>(
 #[cfg(test)]
 mod define_get_accessor_tests {
     use super::*;
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{Class, ClassField, Module, ModuleInitKind, Stmt};
 

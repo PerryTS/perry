@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 use super::opts::{NamespaceEntry, NamespaceEntryKind};
 
@@ -828,11 +828,7 @@ pub(super) fn collect_return_class(
             } => {
                 let lhs = resolve_class(then_expr, func_returns_class)?;
                 let rhs = resolve_class(else_expr, func_returns_class)?;
-                if lhs == rhs {
-                    Some(lhs)
-                } else {
-                    None
-                }
+                if lhs == rhs { Some(lhs) } else { None }
             }
             Expr::Sequence(exprs) => exprs
                 .last()
@@ -1152,7 +1148,7 @@ fn has_numeric_version_suffix(component: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 mod target_os_tests {
-    use super::{default_target_triple, resolve_target_triple, target_os_of, TARGET_NAMES};
+    use super::{TARGET_NAMES, default_target_triple, resolve_target_triple, target_os_of};
 
     #[test]
     fn target_aliases_resolve_and_classify_to_the_rust_target_os() {
@@ -1603,7 +1599,7 @@ mod sanitize_tests {
 #[cfg(test)]
 mod guarded_specialization_preinline_tests {
     use super::{
-        guarded_specialization_fits_preinline_budget, GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES,
+        GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES, guarded_specialization_fits_preinline_budget,
     };
 
     #[test]

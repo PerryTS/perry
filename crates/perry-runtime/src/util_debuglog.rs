@@ -6,10 +6,10 @@
 
 use std::cell::Cell;
 
-use crate::array::{js_array_length, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_length};
 use crate::closure::{
-    js_closure_alloc, js_closure_call1, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call1, js_closure_get_capture_f64,
+    js_closure_set_capture_f64,
 };
 use crate::string::StringHeader;
 use crate::value::{
@@ -30,11 +30,7 @@ fn nanbox_closure(closure: *const ClosureHeader) -> f64 {
 }
 
 fn is_callable_closure(value: f64) -> bool {
-    let bits = value.to_bits();
-    if (bits & TAG_MASK) != POINTER_TAG {
-        return false;
-    }
-    crate::closure::is_closure_ptr((bits & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 fn closure_ptr(value: f64) -> Option<*const ClosureHeader> {

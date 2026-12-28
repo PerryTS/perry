@@ -299,14 +299,24 @@ fn elems1_g3c_control_not_shown() {
 #[test]
 fn elems1_g4_own_to_json_on_array_runs() {
     // KEEP (R1): a program-written `toJSON` on the array runs under JSON.
-    let s = src("", "", &[], "y.elements.toJSON = function () { this[0] = \"s\"; return 1; };\nconsole.log(JSON.stringify(y.elements));");
+    let s = src(
+        "",
+        "",
+        &[],
+        "y.elements.toJSON = function () { this[0] = \"s\"; return 1; };\nconsole.log(JSON.stringify(y.elements));",
+    );
     assert_eq!(elem_kind(&s), "boxed");
 }
 
 #[test]
 fn elems1_g4b_own_to_string_on_array_runs() {
     // KEEP (R1): a program-written `toString` on the array runs under String().
-    let s = src("", "", &[], "y.elements.toString = function () { this[0] = \"s\"; return \"m\"; };\nconsole.log(String(y.elements));");
+    let s = src(
+        "",
+        "",
+        &[],
+        "y.elements.toString = function () { this[0] = \"s\"; return \"m\"; };\nconsole.log(String(y.elements));",
+    );
     assert_eq!(elem_kind(&s), "boxed");
 }
 
@@ -417,7 +427,9 @@ fn ortho(body: &str) -> String {
 
 #[test]
 fn elems1_u1_let_assigned_in_every_arm_but_a_throwing_else() {
-    let s = ortho("if (k === 1) { c = 1; } else if (k === 2) { c = 2; } else { throw new Error(\"x\"); } te[0] = c;");
+    let s = ortho(
+        "if (k === 1) { c = 1; } else if (k === 2) { c = 2; } else { throw new Error(\"x\"); } te[0] = c;",
+    );
     expect(&s, F4);
 }
 
@@ -454,14 +466,18 @@ fn elems1_u5_keep_loop_read_before_the_first_assignment() {
 
 #[test]
 fn elems1_u6_switch_with_throwing_default() {
-    let s = ortho("switch (k) { case 1: c = 1; break; case 2: c = 2; break; default: throw new Error(\"x\"); } te[0] = c;");
+    let s = ortho(
+        "switch (k) { case 1: c = 1; break; case 2: c = 2; break; default: throw new Error(\"x\"); } te[0] = c;",
+    );
     expect(&s, F4);
 }
 
 #[test]
 fn elems1_u7_keep_switch_break_before_the_assignment() {
     // KEEP: `break` before `c = 1` leaves the switch with `c` undefined.
-    let s = ortho("switch (k) { case 1: if (k > Number(process.argv[3])) break; c = 1; break; default: c = 2; } te[0] = c;");
+    let s = ortho(
+        "switch (k) { case 1: if (k > Number(process.argv[3])) break; c = 1; break; default: c = 2; } te[0] = c;",
+    );
     assert_eq!(elem_kind(&s), "boxed");
 }
 

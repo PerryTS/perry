@@ -11,7 +11,7 @@
 //! tests pin the emitted-IR side of that contract; the mangling side is pinned
 //! by `helpers::sanitize_tests`.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -36,6 +36,7 @@ fn number_param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

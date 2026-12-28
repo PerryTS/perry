@@ -112,11 +112,11 @@ mod core {
     #[cfg(feature = "simd")]
     pub use wasmi_core::simd;
     pub use wasmi_core::{
-        hint, wasm, DecodeUntypedSlice, ElementSegment as CoreElementSegment, EncodeUntypedSlice,
-        Fuel, FuelCostsProvider, FuncType as CoreFuncType, Global as CoreGlobal, IndexType,
-        LimiterError, Memory as CoreMemory, MemoryType as CoreMemoryType,
+        DecodeUntypedSlice, ElementSegment as CoreElementSegment, EncodeUntypedSlice, Fuel,
+        FuelCostsProvider, FuncType as CoreFuncType, Global as CoreGlobal, IndexType, LimiterError,
+        Memory as CoreMemory, MemoryType as CoreMemoryType,
         MemoryTypeBuilder as CoreMemoryTypeBuilder, ReadAs, ResourceLimiterRef, Table as CoreTable,
-        TableType as CoreTableType, Typed, TypedVal, UntypedError, UntypedVal, WriteAs,
+        TableType as CoreTableType, Typed, TypedVal, UntypedError, UntypedVal, WriteAs, hint, wasm,
     };
 }
 
@@ -174,6 +174,6 @@ use self::{
     store::Stored,
     table::{ElementSegment, ElementSegmentIdx, TableIdx},
 };
-pub use wasmi_core::{GlobalType, Mutability, ResourceLimiter, TrapCode, ValType, F32, F64, V128};
+pub use wasmi_core::{F32, F64, GlobalType, Mutability, ResourceLimiter, TrapCode, V128, ValType};
 #[cfg(feature = "perry-native-memory")]
 pub use wasmi_core::{NativeMemoryLease, NativeMemoryObserver};

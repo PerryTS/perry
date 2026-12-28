@@ -1,7 +1,7 @@
 //! Menus, toolbars, windows, sheets and alerts over DOM primitives.
 use super::dom::element;
 use super::events::{self, On};
-use super::{copy, Host, Web};
+use super::{Host, Web, copy};
 use crate::ui_text_registry::decode_jsvalue_string;
 use crate::web_state::{self, Control};
 use crate::{array, gc, value};

@@ -37,7 +37,7 @@
 //! resolved its handler having never entered `routeModule.handle`, and answered
 //! with an empty 200.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{ArgumentsObjectMeta, Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -145,6 +145,7 @@ fn synthetic_arguments_param() -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: true,
+        optional: false,
         arguments_object: Some(ArgumentsObjectMeta {
             strict: true,
             simple_parameters: false,
@@ -165,6 +166,7 @@ fn user_rest_param() -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: true,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -178,6 +180,7 @@ fn fixed(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

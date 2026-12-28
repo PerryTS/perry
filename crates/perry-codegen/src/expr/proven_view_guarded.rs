@@ -52,8 +52,8 @@ use perry_hir::Expr;
 use super::proven_view_access::{
     emit_elem_load_f64, emit_proven_view_store, load_data_and_len, proven_view_receiver,
 };
-use super::{attach_buffer_view_facts, is_numeric_expr, FnCtx};
-use crate::collectors::numeric_key_locals::{expr_is_numeric_key, KeyLeaves};
+use super::{FnCtx, attach_buffer_view_facts, is_numeric_expr};
+use crate::collectors::numeric_key_locals::{KeyLeaves, expr_is_numeric_key};
 use crate::nanbox::TAG_UNDEFINED;
 use crate::native_value::{BoundsState, BufferAccessMode, BufferElem, LoweredValue};
 use crate::rooting;

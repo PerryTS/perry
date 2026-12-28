@@ -12,8 +12,8 @@
 //! - sample_color(x, y) → packed RGB from latest frame
 //! - set_on_tap(handle, callback) → tap gesture on camera view
 
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 use crate::callback;
 use crate::jni_bridge;

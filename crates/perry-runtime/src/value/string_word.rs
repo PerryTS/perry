@@ -8,12 +8,12 @@
 //! compare with 16-bit immediates.
 
 use super::*;
-use crate::string::{string_data, StringHeader};
+use crate::string::{StringHeader, string_data};
 
 /// A string in any form.
 #[inline(always)]
 pub const fn is_string_bits(bits: u64) -> bool {
-    is_heap_string_bits(bits) || is_short_string_bits(bits)
+    is_heap_string_bits(bits) || is_short_tag_bits(bits)
 }
 
 /// A string whose payload is the address of a flat `StringHeader`. `false`
@@ -24,18 +24,94 @@ pub const fn is_heap_string_bits(bits: u64) -> bool {
     bits >> 48 == STRING_TAG >> 48
 }
 
-/// A string whose bytes are in the word itself.
+/// An inline or a growing string: the two forms share their top 16 bits.
+///
+/// The two questions below are this one and then bit 47, never one test of 17
+/// bits: the compiler then drops them where a test of the top 16 bits has
+/// already found a heap string, which is the path that has to be short.
 #[inline(always)]
-pub const fn is_short_string_bits(bits: u64) -> bool {
+pub(crate) const fn is_short_tag_bits(bits: u64) -> bool {
     bits >> 48 == SHORT_STRING_TAG >> 48
 }
 
+/// Whether a word [`is_short_tag_bits`] accepts is not `""`. One test for both
+/// forms: bit 47 is the top length bit, and a growing string is never empty.
+#[inline(always)]
+pub(crate) const fn short_tag_has_text(bits: u64) -> bool {
+    bits & SHORT_STRING_LEN_MASK != 0
+}
+
+/// Payload bit 47, which tells the two forms apart.
+const GROWING_BIT: u64 = GROWING_STRING_TAG ^ SHORT_STRING_TAG;
+
+/// A string whose bytes are in the word itself.
+#[inline(always)]
+pub const fn is_short_string_bits(bits: u64) -> bool {
+    is_short_tag_bits(bits) && bits & GROWING_BIT == 0
+}
+
+/// A string whose payload names a cell of a buffer that may still grow
+/// (`string::growing`). A caller that needs a header asks
+/// [`flat_string_bits`] or [`JSValue::as_string_ptr`].
+#[inline(always)]
+pub const fn is_growing_string_bits(bits: u64) -> bool {
+    is_short_tag_bits(bits) && bits & GROWING_BIT != 0
+}
+
+/// `bits` with a growing string replaced by its flat one, for code that then
+/// tests the tag by hand. Never collects.
+#[inline(always)]
+pub fn flat_string_bits(bits: u64) -> u64 {
+    if is_growing_string_bits(bits) {
+        return STRING_TAG | crate::string::growing::flatten(bits) as u64;
+    }
+    bits
+}
+
+/// The header behind a word that is no heap string: that of a growing string,
+/// or the payload as it is.
+#[cold]
+#[inline(never)]
+pub(super) fn header_of_other(bits: u64) -> *const StringHeader {
+    (flat_string_bits(bits) & POINTER_MASK) as *const StringHeader
+}
+
+/// [`flat_string_bits`] of a value.
+#[inline(always)]
+pub fn flat_string_value(value: f64) -> f64 {
+    f64::from_bits(flat_string_bits(value.to_bits()))
+}
+
 /// A word whose payload is the address of a collected cell: object, string or
-/// BigInt. The collector and the write barriers ask this.
+/// BigInt. The collector and the write barriers ask this, and read the address
+/// with [`heap_ref_addr`]: a growing string does not store it as it is.
 #[inline(always)]
 pub const fn is_heap_ref_bits(bits: u64) -> bool {
     let top16 = bits >> 48;
-    top16 == POINTER_TAG >> 48 || top16 == STRING_TAG >> 48 || top16 == BIGINT_TAG >> 48
+    // The growing strings and the BigInts are neighbours: one range test.
+    const _: () = assert!((GROWING_STRING_TAG >> 47) + 1 == BIGINT_TAG >> 47);
+    top16 == POINTER_TAG >> 48
+        || top16 == STRING_TAG >> 48
+        || (bits >> 47).wrapping_sub(GROWING_STRING_TAG >> 47) < 3
+}
+
+/// The address in a word [`is_heap_ref_bits`] accepts.
+#[inline(always)]
+pub const fn heap_ref_addr(bits: u64) -> usize {
+    if is_growing_string_bits(bits) {
+        return ((bits & (POINTER_MASK >> 1)) << GROWING_STRING_ADDR_SHIFT) as usize;
+    }
+    (bits & POINTER_MASK) as usize
+}
+
+/// `bits`, a word [`is_heap_ref_bits`] accepts, with another address: how the
+/// collector writes a moved cell back.
+#[inline(always)]
+pub const fn with_heap_ref_addr(bits: u64, addr: usize) -> u64 {
+    if is_growing_string_bits(bits) {
+        return GROWING_STRING_TAG | (addr as u64 >> GROWING_STRING_ADDR_SHIFT);
+    }
+    (bits & TAG_MASK) | (addr as u64 & POINTER_MASK)
 }
 
 /// `(byte_len, data)` of an inline string, with every byte at or past `len`
@@ -57,6 +133,7 @@ pub(crate) const fn short_string_parts(bits: u64) -> (u32, u64) {
 /// - Inline `SHORT_STRING_TAG` → copies into the caller's scratch
 ///   buffer (which must live at least `SHORT_STRING_MAX_LEN` bytes)
 ///   and returns a pointer into it.
+/// - A growing string → its range of the buffer, which stays open.
 /// - Anything else → `None`.
 ///
 /// Safety: the returned pointer is valid for the lifetime of either
@@ -69,6 +146,21 @@ pub fn str_bytes_from_jsvalue(
     value: f64,
     scratch: &mut [u8; SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
+    if let Some(flat) = flat_str_bytes(value, scratch) {
+        return Some(flat);
+    }
+    crate::string::growing::view(value.to_bits()).map(|(data, len, _)| (data, len))
+}
+
+/// [`str_bytes_from_jsvalue`] without the growing form, which gets `None`. An
+/// operation that is short for ordinary strings uses this one and repeats
+/// itself for a growing string where it handles `None`, in a function of its
+/// own: its ordinary path then holds neither the test nor the call.
+#[inline]
+pub(crate) fn flat_str_bytes(
+    value: f64,
+    scratch: &mut [u8; SHORT_STRING_MAX_LEN],
+) -> Option<(*const u8, u32)> {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
     unsafe {
@@ -76,8 +168,8 @@ pub fn str_bytes_from_jsvalue(
             let n = jsval.short_string_to_buf(scratch);
             return Some((scratch.as_ptr(), n as u32));
         }
-        if jsval.is_string() {
-            let hdr = jsval.as_string_ptr();
+        if is_heap_string_bits(bits) {
+            let hdr = (bits & POINTER_MASK) as *const StringHeader;
             if hdr.is_null() {
                 return Some((std::ptr::null(), 0));
             }
@@ -147,6 +239,18 @@ pub fn str_bytes_ascii_from_jsvalue(
     value: f64,
     scratch: &mut [u8; SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32, bool)> {
+    if let Some(flat) = flat_str_bytes_ascii(value, scratch) {
+        return Some(flat);
+    }
+    crate::string::growing::view(value.to_bits())
+}
+
+/// [`flat_str_bytes`] with the ASCII answer.
+#[inline]
+pub(crate) fn flat_str_bytes_ascii(
+    value: f64,
+    scratch: &mut [u8; SHORT_STRING_MAX_LEN],
+) -> Option<(*const u8, u32, bool)> {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
     unsafe {
@@ -155,8 +259,8 @@ pub fn str_bytes_ascii_from_jsvalue(
             let ascii = scratch[..n].is_ascii();
             return Some((scratch.as_ptr(), n as u32, ascii));
         }
-        if jsval.is_string() {
-            let hdr = jsval.as_string_ptr();
+        if is_heap_string_bits(bits) {
+            let hdr = (bits & POINTER_MASK) as *const StringHeader;
             if hdr.is_null() {
                 return Some((std::ptr::null(), 0, true));
             }
@@ -226,7 +330,7 @@ mod tests {
     #[test]
     fn a_claimed_length_stays_inside_the_word() {
         let full = JSValue::try_short_string(b"abcde").unwrap().bits();
-        for claimed in [6u64, 8, 255] {
+        for claimed in [6u64, 8, 127] {
             let bits = (full & !SHORT_STRING_LEN_MASK) | (claimed << SHORT_STRING_LEN_SHIFT);
             let mut scratch = [0; SHORT_STRING_MAX_LEN];
             let (ptr, len) = str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch).unwrap();

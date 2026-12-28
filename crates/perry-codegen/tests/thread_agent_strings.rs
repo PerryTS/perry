@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
@@ -77,9 +77,10 @@ fn callback<'a>(ir: &'a str, prefix: &str) -> &'a str {
 }
 
 fn assert_tls_pool(ir: &str, prefix: &str) {
-    assert!(ir
-        .lines()
-        .any(|line| line.contains(".handle = internal thread_local global double")));
+    assert!(
+        ir.lines()
+            .any(|line| line.contains(".handle = internal thread_local global double"))
+    );
     assert!(ir.contains(&format!(
         "@__perry_agent_strings_ready_{prefix} = internal thread_local global i8 0"
     )));
@@ -176,7 +177,9 @@ fn graph_emits_one_callback_in_actual_entry_and_all_launches_reference_it() {
             }
         }
         if method.is_some() {
-            assert!(ir.contains("ptrtoint (ptr @__perry_prepare_thread_strings_z_entry_ts to i64)"));
+            assert!(
+                ir.contains("ptrtoint (ptr @__perry_prepare_thread_strings_z_entry_ts to i64)")
+            );
             assert!(!ir.contains(&format!("@__perry_prepare_thread_strings_{prefix}(")));
         }
     }
@@ -202,8 +205,9 @@ fn explicit_first_prefix_owns_callback_and_owner_normalizes_duplicates() {
 #[test]
 fn thread_free_direct_module_keeps_process_wide_string_handles() {
     let ir = literal_ir("thread_direct.ts", None, options(&[], false), false);
-    assert!(ir
-        .lines()
-        .any(|line| line.contains(".handle = internal global double")));
+    assert!(
+        ir.lines()
+            .any(|line| line.contains(".handle = internal global double"))
+    );
     assert!(!ir.contains("define void @__perry_prepare_thread_strings_"));
 }

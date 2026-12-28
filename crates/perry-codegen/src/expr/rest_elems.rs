@@ -75,7 +75,7 @@ use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
 use super::FnCtx;
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// `INT32_TAG` (`0x7FFE_0000_0000_0000`) and its high half.

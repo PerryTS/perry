@@ -1,5 +1,5 @@
 //! Rust use-tree expansion for declaration body ownership.
-use super::{info, tokens, Token};
+use super::{Token, info, tokens};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -129,14 +129,20 @@ mod tests {
     fn expands_group_alias_and_glob_without_reading_function_local_imports() {
         let mut imports = Imports::default();
         imports.add("perry_runtime::install", "use super::methods::{clear, child as other}; use super::shared::*; fn f(){ use fake::clear; }").unwrap();
-        assert!(imports
-            .expand("perry_runtime::install::clear")
-            .contains(&"perry_runtime::methods::clear".into()));
-        assert!(imports
-            .expand("perry_runtime::install::other::call")
-            .contains(&"perry_runtime::methods::child::call".into()));
-        assert!(imports
-            .expand("perry_runtime::install::next")
-            .contains(&"perry_runtime::shared::next".into()));
+        assert!(
+            imports
+                .expand("perry_runtime::install::clear")
+                .contains(&"perry_runtime::methods::clear".into())
+        );
+        assert!(
+            imports
+                .expand("perry_runtime::install::other::call")
+                .contains(&"perry_runtime::methods::child::call".into())
+        );
+        assert!(
+            imports
+                .expand("perry_runtime::install::next")
+                .contains(&"perry_runtime::shared::next".into())
+        );
     }
 }

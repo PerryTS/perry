@@ -302,8 +302,8 @@ pub(super) fn select_old_page_defrag_pages(force: bool) -> OldPageDefragSelectio
 #[cfg(test)]
 mod tests {
     use super::{
-        old_page_defrag_enabled_from_value, select_old_page_defrag_pages, OldDefragTestDisable,
-        OldDefragTestEnable,
+        OldDefragTestDisable, OldDefragTestEnable, old_page_defrag_enabled_from_value,
+        select_old_page_defrag_pages,
     };
 
     #[test]

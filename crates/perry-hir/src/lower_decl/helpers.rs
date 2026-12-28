@@ -8,7 +8,7 @@ use crate::types::{LocalId, Type};
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{throw_reference_error_expr, LoweringContext};
+use crate::lower::{LoweringContext, throw_reference_error_expr};
 use crate::lower_patterns::DestructuredParams;
 use crate::lower_types::*;
 use crate::walker::walk_expr_children_mut;
@@ -144,7 +144,9 @@ pub(crate) fn prepend_param_prologue(
     body: &mut Vec<Stmt>,
 ) -> usize {
     if !params.is_empty() {
-        assign_redeclared_params(params, body);
+        let bound = params.iter().map(|p| p.id);
+        let bound = bound.chain(destructured.forward.iter().copied()).collect();
+        assign_redeclared_params(&bound, body);
     }
     let mut out: Vec<Stmt> = Vec::new();
     if !destructured.forward.is_empty() {
@@ -251,38 +253,40 @@ fn default_guard(params: &[Param], idx: usize) -> Option<Stmt> {
     })
 }
 
-fn assign_redeclared_params(params: &[Param], stmts: &mut [Stmt]) {
+fn assign_redeclared_params(bound: &std::collections::HashSet<LocalId>, stmts: &mut [Stmt]) {
     for stmt in stmts {
         match stmt {
-            Stmt::Let { id, init, .. } if params.iter().any(|p| p.id == *id) => {
+            Stmt::Let { id, init, .. } if bound.contains(id) => {
                 *stmt = Stmt::Expr(match init.take() {
                     Some(value) => Expr::LocalSet(*id, Box::new(value)),
                     None => Expr::Undefined,
                 });
             }
-            // The call gives a captured parameter its cell.
-            Stmt::PreallocateBoxes(ids) => ids.retain(|id| params.iter().all(|p| p.id != *id)),
+            // The call gives a captured parameter its cell, or the prologue does.
+            Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) => {
+                ids.retain(|id| !bound.contains(id))
+            }
             Stmt::If {
                 then_branch,
                 else_branch,
                 ..
             } => {
-                assign_redeclared_params(params, then_branch);
+                assign_redeclared_params(bound, then_branch);
                 if let Some(else_branch) = else_branch {
-                    assign_redeclared_params(params, else_branch);
+                    assign_redeclared_params(bound, else_branch);
                 }
             }
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
-                assign_redeclared_params(params, body)
+                assign_redeclared_params(bound, body)
             }
             Stmt::Labeled { body, .. } => {
-                assign_redeclared_params(params, std::slice::from_mut(body))
+                assign_redeclared_params(bound, std::slice::from_mut(body))
             }
             Stmt::For { init, body, .. } => {
                 if let Some(init) = init {
-                    assign_redeclared_params(params, std::slice::from_mut(init));
+                    assign_redeclared_params(bound, std::slice::from_mut(init));
                 }
-                assign_redeclared_params(params, body);
+                assign_redeclared_params(bound, body);
             }
             Stmt::Try {
                 body,
@@ -290,17 +294,17 @@ fn assign_redeclared_params(params: &[Param], stmts: &mut [Stmt]) {
                 finally,
                 ..
             } => {
-                assign_redeclared_params(params, body);
+                assign_redeclared_params(bound, body);
                 if let Some(catch) = catch {
-                    assign_redeclared_params(params, &mut catch.body);
+                    assign_redeclared_params(bound, &mut catch.body);
                 }
                 if let Some(finally) = finally {
-                    assign_redeclared_params(params, finally);
+                    assign_redeclared_params(bound, finally);
                 }
             }
             Stmt::Switch { cases, .. } => {
                 for case in cases {
-                    assign_redeclared_params(params, &mut case.body);
+                    assign_redeclared_params(bound, &mut case.body);
                 }
             }
             _ => {}
@@ -785,6 +789,7 @@ pub fn append_synthetic_arguments_param(
         default: None,
         decorators: Vec::new(),
         is_rest: !has_user_rest,
+        optional: false,
         arguments_object: Some(ArgumentsObjectMeta {
             strict,
             simple_parameters,

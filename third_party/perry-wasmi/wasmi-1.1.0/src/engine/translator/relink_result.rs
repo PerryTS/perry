@@ -1,8 +1,8 @@
 use crate::{
-    engine::EngineFunc,
-    ir::{index, Op, Slot, SlotSpan, VisitResults},
-    module::ModuleHeader,
     Engine, Error, FuncType,
+    engine::EngineFunc,
+    ir::{Op, Slot, SlotSpan, VisitResults, index},
+    module::ModuleHeader,
 };
 
 /// Extension trait for [`Op`] to conditionally relink result [`Slot`]s.

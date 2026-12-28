@@ -1,6 +1,6 @@
 //! Mutable-cell slots are precise roots now that cells move with the GC.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Stmt};
 

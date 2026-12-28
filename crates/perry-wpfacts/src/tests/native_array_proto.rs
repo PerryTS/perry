@@ -288,18 +288,24 @@ fn key_written_by_any_write_form_is_not_object_prototype_s() {
     const F: &str = "function (this: any) { vWritten(); return [this]; }";
     let mut failures = Vec::new();
     for setup in [
-        format!("Object.defineProperty(Array.prototype, \"valueOf\", {{ get() {{ return {F}; }} }});"),
+        format!(
+            "Object.defineProperty(Array.prototype, \"valueOf\", {{ get() {{ return {F}; }} }});"
+        ),
         format!("Object.defineProperty(Array.prototype, \"valueOf\", {{ value: {F} }});"),
         format!("Object.defineProperties(Array.prototype, {{ valueOf: {{ value: {F} }} }});"),
         format!("Object.assign(Array.prototype, {{ valueOf: {F} }});"),
         format!("Reflect.set(Array.prototype, \"valueOf\", {F});"),
         format!("const kk = [\"valueOf\"][0]; (Array.prototype as any)[kk] = {F};"),
-        format!("const o: any = {{ valueOf: {F} }}; for (const kk in o) (Array.prototype as any)[kk] = o[kk];"),
+        format!(
+            "const o: any = {{ valueOf: {F} }}; for (const kk in o) (Array.prototype as any)[kk] = o[kk];"
+        ),
     ] {
         let s = format!(
             "function vWritten() {{ return 0; }}\n{}",
             src(
-                &format!("{setup}\nconst p: any = Object.create(Array.prototype); p.push(payload); const v = p.valueOf();"),
+                &format!(
+                    "{setup}\nconst p: any = Object.create(Array.prototype); p.push(payload); const v = p.valueOf();"
+                ),
                 "v[0]",
             )
         );

@@ -1,6 +1,6 @@
 //! A class that extends nothing never emits a super-construct, even when an
 //! imported class shares its name (#12889).
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::{Class, Module};
 
 fn no_heritage_class(name: &str) -> Class {

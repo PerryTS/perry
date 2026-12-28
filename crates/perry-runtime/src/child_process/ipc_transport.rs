@@ -7,8 +7,8 @@
 
 use std::io::{self, Read, Write};
 use std::sync::{
-    atomic::{AtomicIsize, Ordering},
     Arc, Mutex,
+    atomic::{AtomicIsize, Ordering},
 };
 
 use windows_sys::Win32::Foundation::{
@@ -16,9 +16,9 @@ use windows_sys::Win32::Foundation::{
     ERROR_PIPE_NOT_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::DisconnectNamedPipe;
 use windows_sys::Win32::System::Threading::CreateEventW;
-use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 struct Inner {
     handle: AtomicIsize,

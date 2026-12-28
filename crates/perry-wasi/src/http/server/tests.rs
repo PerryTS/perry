@@ -1,7 +1,7 @@
 use super::*;
 use crate::http::{
-    body::{IncomingBody, OutgoingBody, StreamContext, CHUNK_SIZE},
     FieldMap,
+    body::{CHUNK_SIZE, IncomingBody, OutgoingBody, StreamContext},
 };
 use bytes::Bytes;
 use futures_lite::future::block_on;
@@ -173,10 +173,12 @@ fn server_missing_or_error_response_sends_500_and_preserves_failure() {
             socket.shutdown(Shutdown::Write).unwrap();
             let (exchange, done) = block_on(server.accept().unwrap().receive()).unwrap();
             if explicit {
-                assert!(exchange
-                    .response
-                    .send(Err(Error::HttpRequestDenied))
-                    .is_ok());
+                assert!(
+                    exchange
+                        .response
+                        .send(Err(Error::HttpRequestDenied))
+                        .is_ok()
+                );
             } else {
                 drop(exchange.response);
             }
@@ -336,7 +338,7 @@ fn server_head_drains_guest_body_without_sending_it_and_expect_continue_progress
 fn server_tls_uses_explicit_credentials_and_the_existing_native_driver() {
     guarded(|| {
         use crate::http::transport::{self, DestinationPolicy, RequestSpec};
-        use turnloop_tls::rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        use turnloop_tls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         let cert = include_bytes!("../../../../perry-tls-session/tests/test-cert.pem");
         let key = include_bytes!("../../../../perry-tls-session/tests/test-key.pem");
         let ca = include_bytes!("../../../../perry-tls-session/tests/test-ca.pem");
@@ -476,7 +478,7 @@ fn server_invalid_response_and_unfinished_body_never_report_success() {
 #[test]
 fn server_tls_handshake_deadline_and_configuration_are_enforced() {
     guarded(|| {
-        use turnloop_tls::rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        use turnloop_tls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         let make_tls = |alpn| {
             ServerConfig::new(
                 CertificateDer::pem_slice_iter(include_bytes!(

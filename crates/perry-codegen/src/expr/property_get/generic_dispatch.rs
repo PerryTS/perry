@@ -13,7 +13,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 /// A SPILL-located key publishes its ShapeId into the compact word with this
 /// bit flipped. **Must equal `PACKED_SPILL_FLIP` in the runtime.**
@@ -80,11 +80,7 @@ fn recv_handle(
 /// them per pointer width with `offset_of!` asserts;
 /// `collection_meta_offsets_match_the_runtime` ties these literals to them.
 pub(super) const fn collection_meta_offsets(ilp32: bool) -> (&'static str, &'static str) {
-    if ilp32 {
-        ("16", "12")
-    } else {
-        ("24", "16")
-    }
+    if ilp32 { ("16", "12") } else { ("24", "16") }
 }
 
 /// `perry_runtime::gc::GC_FLAG_FORWARDED` (0x80), spelled as a signed `i8`.
@@ -778,7 +774,7 @@ pub(crate) fn lower_property_site_tail(
         let is_sso = ctx.block().icmp_eq(I64, &obj_tag, "32761"); // 0x7FF9
         ctx.block().cond_br(&is_sso, &sso_label, &nonptr_label);
         ctx.current_block = sso_idx;
-        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits);
+        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits, Some(&obj_box));
         let sso_end_label = ctx.block().label.clone();
         ctx.block().br(&merge_label);
         ctx.current_block = nonptr_idx;

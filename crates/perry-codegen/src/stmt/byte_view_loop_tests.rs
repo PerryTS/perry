@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 /// `function inc(buf: Buffer) { for (let i = 0; i < buf.length; i++) buf[i] = (buf[i] + 1) & 255; }`
 /// with `extra` appended to the loop body.
@@ -44,6 +44,7 @@ fn ir_labelled(extra: Vec<Stmt>, label: Option<&str>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,

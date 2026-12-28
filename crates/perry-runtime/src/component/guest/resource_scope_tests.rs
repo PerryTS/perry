@@ -1,4 +1,4 @@
-use super::cleanup_tests::{record_drop, TestOps, COLLECTED};
+use super::cleanup_tests::{COLLECTED, TestOps, record_drop};
 use super::*;
 use crate::component::guest::frame as abi;
 use std::sync::atomic::Ordering;

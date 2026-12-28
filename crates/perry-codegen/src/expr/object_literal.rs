@@ -51,7 +51,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 use crate::nanbox::POINTER_MASK_I64;
 use crate::rooting::{self, Arg, Repr, RootedAcc};
 use crate::type_analysis::compute_auto_captures;
@@ -527,6 +527,7 @@ mod by_name_method_closure_tests {
                     default: None,
                     decorators: Vec::new(),
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 }],
                 return_type: Type::Any,

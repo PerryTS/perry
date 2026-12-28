@@ -1,13 +1,13 @@
 //! Array index-set fast-path lowering (extracted from `expr.rs`, issue
 //! #1098). Pure move — no logic changes.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::write_barrier::emit_append_layout_note_gated;
 use super::{
-    emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    FnCtx, emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
     emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    nanbox_pointer_inline, raw_f64_layout_fact, FnCtx,
+    nanbox_pointer_inline, raw_f64_layout_fact,
 };
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
@@ -19,8 +19,8 @@ use crate::types::{DOUBLE, I1, I16, I32, I64};
 use super::index_set_head::{emit_local_head_writeback, still_holds, store_into_assignable};
 
 use super::index_get::guarded_array::{
-    emit_array_guard_word, ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32,
-    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
+    ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
+    emit_array_guard_word, heap_pointer_store_band_span_i64,
 };
 
 /// Check mode, on the arm that fills a hole below `length` with the in-bounds
@@ -249,11 +249,12 @@ pub(crate) fn lower_index_set_fast(
         let deref_idx = ctx.new_block("idxset.guard.deref");
         let deref_label = ctx.block_label(deref_idx);
         {
+            let store_span = heap_pointer_store_band_span_i64(ctx.target_triple);
             let blk = ctx.block();
-            // A heap pointer iff the box, less `POINTER_TAG << 48 | 1 MiB`,
-            // lands below 2^47 - 1 MiB (`is_valid_obj_ptr`'s ceiling, #7396).
+            // A heap pointer iff the box, less `POINTER_TAG << 48 | floor`,
+            // lands below the target's `is_valid_obj_ptr` ceiling (#7396).
             let band_offset = blk.sub(I64, &arr_bits, HEAP_POINTER_BAND_BASE_I64);
-            let heap_candidate = blk.icmp_ult(I64, &band_offset, HEAP_POINTER_STORE_BAND_SPAN_I64);
+            let heap_candidate = blk.icmp_ult(I64, &band_offset, &store_span);
             blk.cond_br(&heap_candidate, &deref_label, &cold_label);
         }
         ctx.current_block = deref_idx;

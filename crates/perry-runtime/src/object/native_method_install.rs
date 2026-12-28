@@ -1,6 +1,6 @@
 //! Install native own methods on existing source-compiled receivers.
 use crate::closure::js_closure_alloc;
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
 use crate::value::JSValue;
 pub(crate) type StubFn = *const crate::closure::JsFunctionInfo;
 /// True when the receiver's class chain declares `name` as a real class method —

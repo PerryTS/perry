@@ -1,4 +1,4 @@
-use super::{shapes, ObjectHeader};
+use super::{ObjectHeader, shapes};
 use crate::ArrayHeader;
 
 /// The AUTHORITATIVE ordered-keys edge of a traced receiver (#8112).
@@ -90,6 +90,10 @@ pub(crate) unsafe fn gc_field_slot_range(
     if field_count > 1_000_000 {
         return None;
     }
+    debug_assert!(
+        field_count <= super::object_physical_capacity(obj) as usize,
+        "the slot count matches the object's size"
+    );
     #[cfg(any(debug_assertions, feature = "field-rep-assert", perry_gc_instruments))]
     if super::field_rep_store::field_rep_verify_enabled() {
         super::field_rep_store::assert_field_rep_lanes(obj, record, field_count);

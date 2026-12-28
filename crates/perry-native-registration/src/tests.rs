@@ -80,9 +80,11 @@ fn pending_and_retiring_slots_cannot_be_acquired_or_reused() {
         .begin_registration(NativeRegistrationKind::Payload)
         .unwrap();
     assert!(registry.identity(identity.numeric_id()).is_none());
-    assert!(registry
-        .acquire(identity, NativeLeaseKind::Wrapper)
-        .is_none());
+    assert!(
+        registry
+            .acquire(identity, NativeLeaseKind::Wrapper)
+            .is_none()
+    );
     assert_eq!(
         registry.begin_registration_with_id(identity.numeric_id(), NativeRegistrationKind::Payload),
         Err(NativeRegistrationError::Occupied)
@@ -90,9 +92,11 @@ fn pending_and_retiring_slots_cannot_be_acquired_or_reused() {
     assert!(registry.publish(identity));
     assert!(!registry.publish(identity));
     assert!(registry.begin_retirement_of(identity));
-    assert!(registry
-        .acquire(identity, NativeLeaseKind::Operation)
-        .is_none());
+    assert!(
+        registry
+            .acquire(identity, NativeLeaseKind::Operation)
+            .is_none()
+    );
     assert_eq!(registry.drain(Instant::now()), 0);
     assert_eq!(
         registry.begin_registration_with_id(identity.numeric_id(), NativeRegistrationKind::Payload),
@@ -154,12 +158,16 @@ fn reserved_slots_retire_once_and_cannot_retire_payload_slots() {
     let registry = registry();
     let reserved = live(&registry, NativeRegistrationKind::Reserved);
     let payload = live(&registry, NativeRegistrationKind::Payload);
-    assert!(registry
-        .begin_retirement(payload.numeric_id(), NativeRegistrationKind::Reserved)
-        .is_none());
-    assert!(registry
-        .begin_retirement(0, NativeRegistrationKind::Reserved)
-        .is_none());
+    assert!(
+        registry
+            .begin_retirement(payload.numeric_id(), NativeRegistrationKind::Reserved)
+            .is_none()
+    );
+    assert!(
+        registry
+            .begin_retirement(0, NativeRegistrationKind::Reserved)
+            .is_none()
+    );
     assert_eq!(
         registry.begin_retirement(reserved.numeric_id(), NativeRegistrationKind::Reserved),
         Some(reserved)
@@ -318,9 +326,11 @@ fn worker_retirement_before_publication_rejects_acquisition() {
     assert_eq!(registry.drain(Instant::now()), 1);
     let replacement = live(&registry, NativeRegistrationKind::Payload);
     assert_eq!(replacement.numeric_id(), identity.numeric_id());
-    assert!(registry
-        .acquire(identity, NativeLeaseKind::Operation)
-        .is_none());
+    assert!(
+        registry
+            .acquire(identity, NativeLeaseKind::Operation)
+            .is_none()
+    );
 }
 
 #[test]
@@ -486,9 +496,11 @@ fn permanent_retirement_is_never_reused_by_any_drain() {
         0
     );
     assert!(registry.identity(tombstoned.numeric_id()).is_none());
-    assert!(registry
-        .acquire(tombstoned, NativeLeaseKind::Wrapper)
-        .is_none());
+    assert!(
+        registry
+            .acquire(tombstoned, NativeLeaseKind::Wrapper)
+            .is_none()
+    );
     assert_eq!(
         registry
             .begin_registration_with_id(tombstoned.numeric_id(), NativeRegistrationKind::Payload),
@@ -556,9 +568,11 @@ fn proven_unreachable_retirement_skips_the_tick_quarantine() {
     let again = live(&registry, NativeRegistrationKind::Payload);
     assert_eq!(again.numeric_id(), identity.numeric_id());
     assert!(again.serial() > identity.serial());
-    assert!(registry
-        .acquire(identity, NativeLeaseKind::Operation)
-        .is_none());
+    assert!(
+        registry
+            .acquire(identity, NativeLeaseKind::Operation)
+            .is_none()
+    );
 }
 
 #[test]

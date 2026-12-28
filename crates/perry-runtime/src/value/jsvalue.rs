@@ -144,8 +144,10 @@ impl JSValue {
         (self.bits & POINTER_MASK) as usize
     }
 
-    /// Check if this is a heap-allocated string pointer
-    /// (STRING_TAG only — inline SSO values return false). This is
+    /// A string that [`as_string_ptr`](Self::as_string_ptr) gives a header
+    /// for: a heap string, or a growing one, whose buffer that call closes.
+    /// Inline SSO values return false. A caller that masks the payload itself
+    /// asks `is_heap_string_bits` or converts with `flat_string_bits`. This is
     /// the legacy predicate that most call sites rely on: they
     /// follow `is_string()` with `as_string_ptr()` assuming a real
     /// `*mut StringHeader`. Keeping this strict avoids a massive
@@ -171,6 +173,7 @@ impl JSValue {
     #[inline]
     pub fn is_string(&self) -> bool {
         string_word::is_heap_string_bits(self.bits)
+            || string_word::is_growing_string_bits(self.bits)
     }
 
     /// Accepts both heap `STRING_TAG` pointers and inline
@@ -223,11 +226,7 @@ impl JSValue {
         if self.is_number() {
             self.as_number()
         } else if self.is_bool() {
-            if self.as_bool() {
-                1.0
-            } else {
-                0.0
-            }
+            if self.as_bool() { 1.0 } else { 0.0 }
         } else if self.is_null() {
             0.0
         } else if self.is_undefined() {
@@ -355,6 +354,10 @@ impl JSValue {
     #[inline]
     pub fn as_string_ptr(&self) -> *const crate::string::StringHeader {
         debug_assert!(self.is_string(), "Value is not a string");
+        // The heap form first: after `is_string` the compiler knows that answer.
+        if !string_word::is_heap_string_bits(self.bits) {
+            return string_word::header_of_other(self.bits);
+        }
         (self.bits & POINTER_MASK) as *const crate::string::StringHeader
     }
 

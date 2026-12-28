@@ -351,7 +351,7 @@ fn the_hole_purge_drops_only_the_excluded_pages() {
 /// productivity bar is not worth its whole-heap forwarding repair.
 #[test]
 fn a_prediction_below_the_bar_is_not_worth_a_pause() {
-    use super::super::idle_compact::{prediction_worth_a_pause, IDLE_COMPACT_PRODUCTIVE_MIN_BYTES};
+    use super::super::idle_compact::{IDLE_COMPACT_PRODUCTIVE_MIN_BYTES, prediction_worth_a_pause};
     assert!(prediction_worth_a_pause(IDLE_COMPACT_PRODUCTIVE_MIN_BYTES));
     assert!(!prediction_worth_a_pause(
         IDLE_COMPACT_PRODUCTIVE_MIN_BYTES - 1
@@ -366,7 +366,7 @@ fn a_prediction_below_the_bar_is_not_worth_a_pause() {
 /// but unproductive one doubles; a productive one resets.
 #[test]
 fn a_missed_prediction_caps_the_backoff() {
-    use super::super::idle_compact::{next_backoff_shift, IDLE_COMPACT_MAX_BACKOFF_SHIFT};
+    use super::super::idle_compact::{IDLE_COMPACT_MAX_BACKOFF_SHIFT, next_backoff_shift};
     assert_eq!(
         next_backoff_shift(0, false, false),
         IDLE_COMPACT_MAX_BACKOFF_SHIFT

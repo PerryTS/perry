@@ -8,6 +8,7 @@ use crate::string::StringHeader;
 use std::alloc::Layout;
 use std::ptr;
 
+mod copy;
 mod index;
 pub(crate) use index::key_identity;
 #[cfg(test)]
@@ -166,7 +167,7 @@ pub(crate) fn test_set_side_deallocation_snapshot() -> (u64, u64) {
 }
 
 mod store;
-use store::{alloc_store, SetStore};
+use store::{SetStore, alloc_store};
 pub(crate) use store::{
     finalize_owned_store, owned_element_slot_range, owned_store_moved_for_gc,
     refresh_elements_alias,
@@ -424,13 +425,16 @@ fn normalize_zero(value: f64) -> f64 {
     }
     if value == 0.0 {
         0.0
-    } else if value.is_nan() && crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+    } else if !value.is_nan() || crate::value::is_heap_string_bits(value.to_bits()) {
+        value
+    } else if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same value (23.2.3.x).
         // Canonicalize genuine number NaNs only — `is_number()` excludes
         // NaN-boxed tagged values (objects/strings/bigints).
         f64::NAN
     } else {
-        value
+        // A stored key is never a growing string.
+        crate::value::flat_string_value(value)
     }
 }
 
@@ -492,12 +496,13 @@ pub(crate) fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
 /// Issue #434: pre-fix, `JSValueKey::hash` and `jsvalue_eq` only recognized
 /// heap-pointer string representations, so `Set.has(JSON.parse('"input"'))`
 /// missed the `"input"` literal stored as STRING_TAG.
+#[inline(always)]
 fn string_view_from_bits(
     bits: u64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
     if crate::value::is_short_string_bits(bits) {
-        return crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), scratch);
+        return crate::value::flat_str_bytes(f64::from_bits(bits), scratch);
     }
     let ptr = extract_string_ptr_from_value(bits);
     if ptr.is_null() || (ptr as usize) < 0x1000 {
@@ -1817,7 +1822,7 @@ pub extern "C" fn js_set_from_iterable(value: f64) -> *mut SetHeader {
 
 /// The sole iterable initializer, on the receiver with its final prototype.
 pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHeader {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(value) {
         return set;
@@ -1848,6 +1853,13 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
+
+    if declared || crate::object::is_builtin_set_add_value(adder) {
+        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
+            copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
+            return set_handle.get_raw_mut_ptr::<SetHeader>();
+        }
+    }
 
     let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
         let args = [element];
@@ -1953,7 +1965,7 @@ fn js_set_foreach_impl(
     // TypeError before iterating (and before any null-set early return).
     crate::array::js_validate_array_callback(callback);
     let set = clean_set_ptr(set);
-    if set.is_null() {
+    if set.is_null() || unsafe { (*set).size } == 0 {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1962,6 +1974,7 @@ fn js_set_foreach_impl(
     let this_handle = scope.root_nanbox_f64(this_arg);
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     set_foreach_enter(set);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -2016,7 +2029,7 @@ fn js_set_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let set = set_handle.get_raw_const_ptr::<SetHeader>();
@@ -2079,7 +2092,7 @@ mod tests {
 
     #[test]
     fn native_handles_are_set_identities_across_scan_and_hash_paths() {
-        use crate::value::{addr_class, POINTER_TAG};
+        use crate::value::{POINTER_TAG, addr_class};
         let handles = [
             1,
             4095,

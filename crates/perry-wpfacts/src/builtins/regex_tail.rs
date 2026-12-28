@@ -427,7 +427,7 @@ pub(crate) fn has_group_name(p: &str) -> bool {
                 && c.get(i + 2) == Some(&'<')
                 && !matches!(c.get(i + 3), Some('=') | Some('!')) =>
             {
-                return true
+                return true;
             }
             _ => {}
         }
@@ -609,11 +609,7 @@ enum Pos {
 }
 
 fn kp(p: usize) -> Pos {
-    if p == 0 {
-        Pos::X(0)
-    } else {
-        Pos::K(p)
-    }
+    if p == 0 { Pos::X(0) } else { Pos::K(p) }
 }
 
 /// What the input's head (the part before its known suffix) may be.

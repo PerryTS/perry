@@ -5,7 +5,7 @@
 //! buffers in the copying minor (`arena/owned_stores.rs`), an older one in the
 //! ordinary sweep through its finalize hook.
 use super::*;
-use crate::fast_hash::{new_ptr_hash_map, PtrHashMap};
+use crate::fast_hash::{PtrHashMap, new_ptr_hash_map};
 
 #[repr(C)]
 pub(crate) struct MapStore {
@@ -188,7 +188,7 @@ pub(crate) unsafe fn finalize_owned_store(store: *mut u8, accounting: bool) {
 
 /// Most content hashes have exactly one entry: store its offset inline.
 /// Allocate collision vectors only for actual collisions, never per key.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct StringIndex {
     first: PtrHashMap<u64, u32>,
     collisions: PtrHashMap<u64, Vec<u32>>,

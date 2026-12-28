@@ -1,6 +1,6 @@
 //! DIAGFIX1: the alloc-site sampler takes inline (codegen bump) births.
 use super::*;
-use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE, GC_TYPE_STRING};
+use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GC_TYPE_STRING, GcHeader};
 
 const INTERVAL: usize = 4096;
 const BIRTHS: usize = 200_000;

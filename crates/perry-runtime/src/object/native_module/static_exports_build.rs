@@ -2,8 +2,8 @@
 use std::{fmt::Write, path::Path};
 pub fn emit(out: &Path) {
     use perry_dispatch::native_callable_exports::{
-        canonical_native_callable_module, canonical_native_callable_property, export_bucket,
-        export_value_symbol, CALLABLE_EXPORT_TABLE,
+        CALLABLE_EXPORT_TABLE, canonical_native_callable_module,
+        canonical_native_callable_property, export_bucket, export_value_symbol,
     };
     let mut source = String::new();
     for &(module, properties) in CALLABLE_EXPORT_TABLE {
@@ -43,12 +43,24 @@ pub fn emit(out: &Path) {
                 _ => "no_decoration".to_string(),
             };
             let constructor = match bucket {
-                "fs" | "events" | "stream" | "child_process" | "cluster" | "readline"
-                | "repl" | "tls" | "tty" | "vm" | "wasi" => format!("super::super::class_registry::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
-                "crypto" | "net" => format!("super::super::native_module_dispatch::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
-                "assert" => format!("super::super::assert::assert_export_construct({property:?}, args, len)"),
-                "v8" if matches!(property, "Serializer" | "DefaultSerializer" | "Deserializer" | "DefaultDeserializer") => {
-                    format!("crate::node_v8::serde_constructor({module:?}, {property:?}, args, len)")
+                "fs" | "events" | "stream" | "child_process" | "cluster" | "readline" | "repl"
+                | "tls" | "tty" | "vm" | "wasi" => format!(
+                    "super::super::class_registry::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"
+                ),
+                "crypto" | "net" => format!(
+                    "super::super::native_module_dispatch::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"
+                ),
+                "assert" => format!(
+                    "super::super::assert::assert_export_construct({property:?}, args, len)"
+                ),
+                "v8" if matches!(
+                    property,
+                    "Serializer" | "DefaultSerializer" | "Deserializer" | "DefaultDeserializer"
+                ) =>
+                {
+                    format!(
+                        "crate::node_v8::serde_constructor({module:?}, {property:?}, args, len)"
+                    )
                 }
                 _ => "None".to_string(),
             };
@@ -72,7 +84,9 @@ pub fn emit(out: &Path) {
             } else if bucket == "worker_threads" {
                 format!("super::worker_environment::dispatch(&_ctx, {module:?}, {property:?})")
             } else {
-                format!("super::super::class_handles::handle_method_result(super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?}))")
+                format!(
+                    "super::super::class_handles::handle_method_result(super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?}))"
+                )
             };
             let receiver_init = match (bucket, property) {
                 ("net", "Socket" | "Stream" | "Server") => format!(
@@ -291,7 +305,9 @@ fn stream_constructor_member(bucket: &str, module: &str, property: &str) -> Opti
 /// directly, so the export's body names nothing but that member.
 fn stream_export_invoke(module: &str, property: &str) -> String {
     let arg = |n: usize| {
-        format!("if len > {n} && !args.is_null() {{ *args.add({n}) }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }}")
+        format!(
+            "if len > {n} && !args.is_null() {{ *args.add({n}) }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }}"
+        )
     };
     let pack = "{ let mut arr = crate::array::js_array_alloc(len as u32); for i in 0..len { arr = crate::array::js_array_push_f64(arr, *args.add(i)); } arr }";
     let undefined = "f64::from_bits(crate::value::TAG_UNDEFINED)".to_string();

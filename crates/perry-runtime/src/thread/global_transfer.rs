@@ -24,7 +24,7 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
+use crate::bigint::{self, BIGINT_LIMBS, BigIntHeader};
 use crate::string::StringHeader;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -97,6 +97,17 @@ unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
                 utf16_len: (*header).utf16_len,
                 flags: (*header).flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES,
                 bytes,
+            })
+        }
+        // The record is the bytes: another agent never sees the cell, and the
+        // owner's buffer stays open.
+        _ if crate::value::is_growing_string_bits(bits) => {
+            let (data, len, _) = crate::string::growing::view(bits)?;
+            let (utf16_len, flags) = crate::string::growing::facts(bits);
+            Some(LeafRecord::String {
+                utf16_len,
+                flags: flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES,
+                bytes: std::slice::from_raw_parts(data, len as usize).into(),
             })
         }
         BIGINT_TAG => {

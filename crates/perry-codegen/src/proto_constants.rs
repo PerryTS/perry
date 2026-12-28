@@ -24,8 +24,8 @@
 use std::sync::RwLock;
 
 use crate::layout_ordinals::StaticWord;
-use crate::read_log::{hash_of, note, Query};
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::read_log::{Query, hash_of, note};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 static PROGRAM_PROTO_CENSUS: RwLock<Option<perry_hir::ProtoCensus>> = RwLock::new(None);
 
@@ -1895,12 +1895,13 @@ fn emit_object_prototype_unwritten(ctx: &mut crate::expr::FnCtx<'_>, dir: &str, 
     let present = blk.icmp_ne(PTR, &cell, "null");
     blk.cond_br(&present, &cell_l, refused_l);
     ctx.current_block = cell_b;
+    let span = crate::expr::receiver_range::store_span(ctx.target_triple);
     let blk = ctx.block();
     let p = blk.load(I64, &cell);
     // A pointer above the handle band (the empty cell is `usize::MAX`).
     let floor = crate::runtime_abi::RECEIVER_HANDLE_FLOOR as u64;
     let rel = blk.sub(I64, &p, &floor.to_string());
-    let ordinary = blk.icmp_ult(I64, &rel, &((1u64 << 47) - floor).to_string());
+    let ordinary = blk.icmp_ult(I64, &rel, &span.to_string());
     blk.cond_br(&ordinary, &live_l, refused_l);
     ctx.current_block = live_b;
     let blk = ctx.block();

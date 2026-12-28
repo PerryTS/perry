@@ -53,12 +53,27 @@ const MAIN: &str = "import './one';\nimport './star';\nimport './late';\nimport 
 fn program(waits: &str) -> Vec<String> {
     reaching(&[
         ("main.ts", MAIN),
-        ("one.ts", "import { two } from './two';\nexport function one(): number { return two(); }\n"),
-        ("two.ts", "import { one } from './one';\nimport { w } from './waits';\nexport function two(): number { return w > 9 ? one() : 2; }\n"),
+        (
+            "one.ts",
+            "import { two } from './two';\nexport function one(): number { return two(); }\n",
+        ),
+        (
+            "two.ts",
+            "import { one } from './one';\nimport { w } from './waits';\nexport function two(): number { return w > 9 ? one() : 2; }\n",
+        ),
         ("star.ts", "export * from './waits';\n"),
-        ("late.ts", "import defer * as ns from './waits';\nexport function late() { return ns.w; }\n"),
-        ("plain.ts", "export const p = 1;\nimport('./star').then(() => 0);\n"),
-        ("dynamic.ts", "import { w } from './waits';\nconsole.log(w);\n"),
+        (
+            "late.ts",
+            "import defer * as ns from './waits';\nexport function late() { return ns.w; }\n",
+        ),
+        (
+            "plain.ts",
+            "export const p = 1;\nimport('./star').then(() => 0);\n",
+        ),
+        (
+            "dynamic.ts",
+            "import { w } from './waits';\nconsole.log(w);\n",
+        ),
         ("waits.ts", waits),
     ])
 }

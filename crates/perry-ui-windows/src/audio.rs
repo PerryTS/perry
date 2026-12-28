@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub fn start() -> i64 {
-    use windows::core::*;
     use windows::Win32::Media::Audio::*;
     use windows::Win32::System::Com::*;
+    use windows::core::*;
 
     if RUNNING.load(Ordering::Relaxed) {
         return 1;

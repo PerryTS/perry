@@ -200,12 +200,17 @@ fn promise_try_call(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Result<f64, f64> {
-    let Some(closure) = promise_try_closure_ptr(callback) else {
+    if let Some(closure) = promise_try_closure_ptr(callback) {
+        return crate::exception::catch_js_throw(|| unsafe {
+            crate::closure::js_closure_call_array(closure as i64, this, args_ptr, args_len as i64)
+        });
+    }
+    // A Proxy around a function.
+    if !super::spec_combinators::is_callable_value(callback) {
         return Err(promise_try_type_error_value(callback));
-    };
-
+    }
     crate::exception::catch_js_throw(|| unsafe {
-        crate::closure::js_closure_call_array(closure as i64, this, args_ptr, args_len as i64)
+        crate::promise::host_calls::call_value_this(callback, this, args_ptr, args_len)
     })
 }
 
@@ -388,7 +393,7 @@ pub(super) enum CombinatorItems {
 /// iterable whose iteration runs program code is answered
 /// [`CombinatorItems::Stepped`] instead of drained.
 pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<CombinatorItems, f64> {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
     use crate::value::JSValue;
 
     let jsval = JSValue::from_bits(value.to_bits());
@@ -1547,7 +1552,7 @@ extern "C" fn promise_all_settled_fulfill_handler(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    use crate::array::{js_array_get_f64, js_array_set_f64, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64, js_array_set_f64};
     use crate::closure::js_closure_get_capture_f64;
 
     // Build the entry first: it allocates, and the captures are read after.
@@ -1580,7 +1585,7 @@ extern "C" fn promise_all_settled_reject_handler(
     _this: crate::closure::JsThis,
     reason: f64,
 ) -> f64 {
-    use crate::array::{js_array_get_f64, js_array_set_f64, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64, js_array_set_f64};
     use crate::closure::js_closure_get_capture_f64;
 
     // Build the entry first: it allocates, and the captures are read after.
@@ -1687,7 +1692,7 @@ extern "C" fn promise_any_fulfill_handler(
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    use crate::array::{js_array_get_f64, js_array_set_f64, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64, js_array_set_f64};
 
     let result_promise = crate::closure::closure_capture_ref(closure, 0) as *mut Promise;
     let state_arr = crate::closure::closure_capture_ref(closure, 1) as *mut ArrayHeader;
@@ -1710,7 +1715,7 @@ extern "C" fn promise_any_reject_handler(
     _this: crate::closure::JsThis,
     reason: f64,
 ) -> f64 {
-    use crate::array::{js_array_get_f64, js_array_set_f64, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64, js_array_set_f64};
     use crate::closure::js_closure_get_capture_f64;
 
     let result_promise = crate::closure::closure_capture_ref(closure, 0) as *mut Promise;

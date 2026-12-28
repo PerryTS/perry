@@ -155,7 +155,10 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
                 );
                 return 0;
             }
-            Some(Err(error)) => perry_runtime::exception::throw_open(error),
+            Some(Err(_)) => {
+                set_pending_fetch_body_file_error(BodyFileError::Blob);
+                return 0;
+            }
             None => {}
         }
         // `new Response(Bun.file(path))`: the file's bytes, typed by its
@@ -166,7 +169,9 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
                 Ok(bytes) => set_pending_fetch_body_bytes(Some(bytes)),
                 // Bun reads the file when the body is sent, so the read error
                 // surfaces there (`js_bun_http_response_body_error`).
-                Err(errno) => set_pending_fetch_body_file_error((file.path, errno)),
+                Err(errno) => {
+                    set_pending_fetch_body_file_error(BodyFileError::BunFile(file.path, errno))
+                }
             }
             return 0;
         }
@@ -580,7 +585,7 @@ pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
                     TAG_TRUE
                 } else {
                     TAG_FALSE
-                }))
+                }));
             }
             "bodyUsed" => return Some(tagged_bool(resp.body_used)),
             "redirected" => return Some(tagged_bool(resp.redirected)),

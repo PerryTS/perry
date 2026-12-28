@@ -966,11 +966,7 @@ pub extern "C" fn js_url_search_params_has(params: *mut ObjectHeader, name_value
     let found = stored_pairs(params)
         .into_iter()
         .any(|(k, _)| stored_eq(k, &name));
-    if found {
-        1.0
-    } else {
-        0.0
-    }
+    if found { 1.0 } else { 0.0 }
 }
 
 /// Set a value (replaces existing or adds new)
@@ -1046,11 +1042,7 @@ pub extern "C" fn js_url_search_params_has2(
     let found = stored_pairs(params)
         .into_iter()
         .any(|(k, v)| stored_eq(k, &name) && stored_eq(v, &value));
-    if found {
-        1.0
-    } else {
-        0.0
-    }
+    if found { 1.0 } else { 0.0 }
 }
 
 /// Node 19+: `URLSearchParams.delete(name, value)` — drops only entries

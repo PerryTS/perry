@@ -284,7 +284,9 @@ fn installed_callback_delegation_derives_the_actual_callback_effect() {
             ("throw_helper", fixture_entry(Class::ThrowOnly, true)),
             ("reenter_helper", fixture_entry(Class::Reenters, true)),
         ] {
-            let text = format!("{RULES}\nindirect exact indirect_helper => exact {target} -- fixture of a closed installer slot with this exact callback\n");
+            let text = format!(
+                "{RULES}\nindirect exact indirect_helper => exact {target} -- fixture of a closed installer slot with this exact callback\n"
+            );
             let result = classify(&graph, &load_rules(&text).unwrap(), None).unwrap();
             assert_eq!(result.table["indirect_helper"], expected, "{tag}: {target}");
         }
@@ -297,7 +299,9 @@ fn an_active_delegation_requires_an_actual_callback_target() {
     for (tag, normal, _, _) in FORMATS {
         let lib = archive(tmp.path(), &format!("missing-callback-{tag}.a"), normal);
         let graph = build_graph(&[lib]).unwrap();
-        let text = format!("{RULES}\nindirect exact indirect_helper => exact renamed_callback -- a callback rename must not silently produce a Leaf cut\n");
+        let text = format!(
+            "{RULES}\nindirect exact indirect_helper => exact renamed_callback -- a callback rename must not silently produce a Leaf cut\n"
+        );
         let error = classify(&graph, &load_rules(&text).unwrap(), None)
             .err()
             .expect("missing callback must reject the active delegation");

@@ -28,7 +28,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::Stmt;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, lower_expr};
 
 /// Result of pattern-matching the if-statement test against the
 /// `typeof <ident> {===,!==} "<primitive>"` shape.

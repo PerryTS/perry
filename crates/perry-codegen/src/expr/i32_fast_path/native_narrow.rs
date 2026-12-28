@@ -2,11 +2,11 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::native_value::LoweredValue;
-use crate::types::{DOUBLE, I16, I64, I8};
+use crate::types::{DOUBLE, I8, I16, I64};
 
 use super::{
-    i16_lowered, i8_lowered, isize_lowered, lower_expr, native_expr_kind, u16_lowered, u8_lowered,
-    FnCtx,
+    FnCtx, i8_lowered, i16_lowered, isize_lowered, lower_expr, native_expr_kind, u8_lowered,
+    u16_lowered,
 };
 
 pub(super) fn lower_expr_native_u8(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {

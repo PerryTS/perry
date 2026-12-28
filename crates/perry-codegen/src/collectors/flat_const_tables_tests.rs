@@ -1,7 +1,7 @@
 //! Which constant tables are read flat: every read proven in range, no other
 //! use of the array or of a row.
 
-use super::{flat_const_tables, Range};
+use super::{Range, flat_const_tables};
 
 /// The names of the flat tables of `source`; `facts` names locals with a
 /// whole-program interval.

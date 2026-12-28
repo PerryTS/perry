@@ -1,5 +1,5 @@
 use objc2::rc::Retained;
-use objc2::{msg_send, MainThreadOnly};
+use objc2::{MainThreadOnly, msg_send};
 use objc2_app_kit::{NSPopUpButton, NSView};
 use objc2_foundation::MainThreadMarker;
 use perry_ui::callback::Callback;

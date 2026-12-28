@@ -587,9 +587,9 @@ impl Model {
     /// kinds have none.
     pub(crate) fn typed_array_elem_range(&self, t: Tok) -> Option<crate::model::Iv> {
         use perry_hir::{
-            TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
-            TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8,
-            TYPED_ARRAY_KIND_UINT8_CLAMPED,
+            TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32,
+            TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED, TYPED_ARRAY_KIND_UINT16,
+            TYPED_ARRAY_KIND_UINT32,
         };
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
@@ -1009,7 +1009,12 @@ impl Model {
             match key {
                 Key::Named(key) => {
                     let data = true;
-                    let define = Cons::DefineKey { key, data, reason };
+                    let define = Cons::DefineKey {
+                        key,
+                        data,
+                        reason,
+                        en: NO_NODE,
+                    };
                     self.apply_define(NO_NODE, &define, Tokens::Slice(&[t]), 0);
                 }
                 Key::Any(_) => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),

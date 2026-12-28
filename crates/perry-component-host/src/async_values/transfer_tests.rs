@@ -1,11 +1,11 @@
 use super::integration_tests::result;
 use crate::{Host, Options};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const NS: &str = "test:producer/data";
 #[test]
 fn future_transfer_checks_types_duplicates_and_aggregate_rollback_before_entering_guest() {
-    let source="package test:producer; interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); echo: func(value: future<own<thing>>) -> future<own<thing>>; wrong: func(value: future<u32>); pair: func(first: future<own<thing>>, second: future<own<thing>>); checked: func(value: future<own<thing>>, flag: bool) -> future<own<thing>>; unexpected: func() -> u32; } world plugin { export data; }";
+    let source = "package test:producer; interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); echo: func(value: future<own<thing>>) -> future<own<thing>>; wrong: func(value: future<u32>); pair: func(first: future<own<thing>>, second: future<own<thing>>); checked: func(value: future<own<thing>>, flag: bool) -> future<own<thing>>; unexpected: func() -> u32; } world plugin { export data; }";
     let world = perry_wit::parse(source, None).unwrap();
     let mut text = include_str!("producer.component.wat").to_string();
     let insertion = r#"
@@ -85,22 +85,26 @@ fn future_transfer_checks_types_duplicates_and_aggregate_rollback_before_enterin
     .unwrap()
     .unwrap();
     assert_ne!(moved, value);
-    assert!(result(
-        &mut driver,
-        &mut client.read_async_value(&value, None).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.read_async_value(&value, None).unwrap()
+        )
+        .is_err()
+    );
     let owned = result(
         &mut driver,
         &mut client.read_async_value(&moved, None).unwrap(),
     )
     .unwrap()
     .unwrap();
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))

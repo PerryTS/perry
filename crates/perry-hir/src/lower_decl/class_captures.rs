@@ -377,6 +377,7 @@ pub(super) fn default_constructor(
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         }];
         let body = vec![Stmt::Expr(Expr::SuperCallSpread(vec![CallArg::Spread(
@@ -1054,6 +1055,7 @@ pub fn synthesize_class_captures(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
         // param = js_param_or_class_capture_value(param, class_id, slot)

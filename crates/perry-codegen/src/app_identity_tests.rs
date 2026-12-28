@@ -1,7 +1,7 @@
 //! `module_reads_app_identity` reports exactly the modules whose IR changes
 //! with the app identity, whatever shape reaches the builtin.
 
-use crate::{compile_module, module_reads_app_identity, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module, module_reads_app_identity};
 
 fn lower(src: &str) -> perry_hir::Module {
     let src = src.to_string();

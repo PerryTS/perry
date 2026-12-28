@@ -1,8 +1,8 @@
 //! Native Android wheel picker backed by `android.widget.NumberPicker`.
 
 use crate::{callback, jni_bridge};
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 

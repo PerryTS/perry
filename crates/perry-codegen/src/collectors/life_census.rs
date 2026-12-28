@@ -69,7 +69,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use perry_hir::types::FuncId;
 use perry_hir::{CompareOp, Expr, Stmt};
-use perry_transform::effects::{direct_target, Fate, FateProof, Fates, FnKey, ParamFate, Proof};
+use perry_transform::effects::{Fate, FateProof, Fates, FnKey, ParamFate, Proof, direct_target};
 
 use super::life_claims::{ClaimBirth, LifeClaims};
 use crate::codegen::ElisionFacts;

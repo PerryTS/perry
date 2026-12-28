@@ -859,7 +859,7 @@ fn test_frame_root_restore_drops_orphaned_bound_slots() {
 
 #[test]
 fn manual_gc_scan_guard_forces_full_scan_only_when_unpinned() {
-    use crate::gc::roots::{ManualGcScanGuard, CONSERVATIVE_STACK_SCAN_OVERRIDE};
+    use crate::gc::roots::{CONSERVATIVE_STACK_SCAN_OVERRIDE, ManualGcScanGuard};
 
     let prev = set_conservative_stack_scan_override(None);
 

@@ -2,9 +2,9 @@
 //! file-size gate, #1987). Shares the parent module's constants, hidden-key
 //! accessors and state primitives via `use super::*`.
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::object::{
-    js_object_alloc_with_shape, js_object_set_field, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc_with_shape, js_object_set_field, js_object_set_field_by_name,
 };
 use crate::value::JSValue;
 
@@ -394,7 +394,7 @@ pub(super) fn box_string(ptr: *mut crate::string::StringHeader) -> f64 {
 
 #[inline]
 pub(super) fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let jsval = JSValue::from_bits(bits);
     if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
         return (bits & crate::value::POINTER_MASK) as usize;

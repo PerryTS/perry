@@ -88,7 +88,7 @@ pub use hooked::{js_string_replace_all_js, js_string_replace_js};
 #[cfg(feature = "regex-engine")]
 pub use literal::js_regexp_literal;
 #[cfg(all(test, feature = "regex-engine"))]
-pub(crate) use literal::{from_parts as test_regexp_literal, LiteralSite};
+pub(crate) use literal::{LiteralSite, from_parts as test_regexp_literal};
 #[cfg(feature = "regex-engine")]
 mod perex_results;
 #[cfg(feature = "regex-engine")]
@@ -575,11 +575,7 @@ pub extern "C" fn js_regexp_exec_get_index() -> f64 {
 pub extern "C" fn js_regexp_exec_get_groups() -> i64 {
     LAST_EXEC_GROUPS.with(|g| {
         let ptr = *g.borrow();
-        if ptr.is_null() {
-            0
-        } else {
-            ptr as i64
-        }
+        if ptr.is_null() { 0 } else { ptr as i64 }
     })
 }
 

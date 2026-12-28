@@ -78,32 +78,6 @@ pub(super) type Aes192EcbEnc = ecb::Encryptor<Aes192>;
 pub(super) type Aes192EcbDec = ecb::Decryptor<Aes192>;
 pub(super) type Aes256EcbEnc = ecb::Encryptor<Aes256>;
 pub(super) type Aes256EcbDec = ecb::Decryptor<Aes256>;
-pub(super) type Aes192Gcm = aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12>;
-pub(super) type Aes128Gcm12 =
-    aes_gcm::AesGcm<Aes128, aes::cipher::consts::U12, aes::cipher::consts::U12>;
-pub(super) type Aes128Gcm13 =
-    aes_gcm::AesGcm<Aes128, aes::cipher::consts::U12, aes::cipher::consts::U13>;
-pub(super) type Aes128Gcm14 =
-    aes_gcm::AesGcm<Aes128, aes::cipher::consts::U12, aes::cipher::consts::U14>;
-pub(super) type Aes128Gcm15 =
-    aes_gcm::AesGcm<Aes128, aes::cipher::consts::U12, aes::cipher::consts::U15>;
-pub(super) type Aes192Gcm12 =
-    aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12, aes::cipher::consts::U12>;
-pub(super) type Aes192Gcm13 =
-    aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12, aes::cipher::consts::U13>;
-pub(super) type Aes192Gcm14 =
-    aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12, aes::cipher::consts::U14>;
-pub(super) type Aes192Gcm15 =
-    aes_gcm::AesGcm<Aes192, aes::cipher::consts::U12, aes::cipher::consts::U15>;
-pub(super) type Aes256Gcm12 =
-    aes_gcm::AesGcm<Aes256, aes::cipher::consts::U12, aes::cipher::consts::U12>;
-pub(super) type Aes256Gcm13 =
-    aes_gcm::AesGcm<Aes256, aes::cipher::consts::U12, aes::cipher::consts::U13>;
-pub(super) type Aes256Gcm14 =
-    aes_gcm::AesGcm<Aes256, aes::cipher::consts::U12, aes::cipher::consts::U14>;
-pub(super) type Aes256Gcm15 =
-    aes_gcm::AesGcm<Aes256, aes::cipher::consts::U12, aes::cipher::consts::U15>;
-
 pub(super) type Aes128Ctr32Be = ctr::Ctr32BE<Aes128>;
 pub(super) type Aes192Ctr32Be = ctr::Ctr32BE<Aes192>;
 pub(super) type Aes256Ctr32Be = ctr::Ctr32BE<Aes256>;
@@ -169,6 +143,7 @@ pub(super) fn gcm_inc32(mut block: [u8; 16]) -> [u8; 16] {
     block
 }
 
+#[cfg(test)]
 pub(super) fn gcm_tag<C>(
     key: &[u8],
     j0: [u8; 16],
@@ -225,243 +200,9 @@ where
     Some((ciphertext, tag))
 }
 
-pub(super) fn decrypt_gcm_short_tag<C, S>(
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>>
-where
-    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
-    S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher,
-{
-    let j0 = gcm_j0::<C>(key, iv)?;
-    let counter = gcm_inc32(j0);
-    let mut plaintext = ciphertext.to_vec();
-    <S as aes::cipher::KeyIvInit>::new_from_slices(key, &counter)
-        .ok()?
-        .apply_keystream(&mut plaintext);
-
-    let expected_tag = gcm_tag::<C>(key, j0, aad, ciphertext)?;
-    tag_prefix_eq(tag, &expected_tag).then_some(plaintext)
-}
-
-pub(super) fn decrypt_gcm128_with_tag_len(
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>> {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
-    use aes_gcm::{Aes128Gcm, Nonce};
-    // Short tags, and any non-96-bit IV (#3382), go through the manual
-    // CTR32+GHASH path — the fixed-nonce `Aes128Gcm*` types only accept a
-    // 12-byte nonce.
-    if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
-        return decrypt_gcm_short_tag::<Aes128, Aes128Ctr32Be>(key, iv, aad, ciphertext, tag);
-    }
-    let nonce = &Nonce::try_from(iv).ok()?;
-    let mut combined = ciphertext.to_vec();
-    combined.extend_from_slice(tag);
-    match tag.len() {
-        12 => Aes128Gcm12::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        13 => Aes128Gcm13::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        14 => Aes128Gcm14::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        15 => Aes128Gcm15::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        16 => Aes128Gcm::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        _ => None,
-    }
-}
-
-pub(super) fn decrypt_gcm192_with_tag_len(
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>> {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
-    use aes_gcm::Nonce;
-    if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
-        return decrypt_gcm_short_tag::<Aes192, Aes192Ctr32Be>(key, iv, aad, ciphertext, tag);
-    }
-    let nonce = &Nonce::try_from(iv).ok()?;
-    let mut combined = ciphertext.to_vec();
-    combined.extend_from_slice(tag);
-    match tag.len() {
-        12 => Aes192Gcm12::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        13 => Aes192Gcm13::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        14 => Aes192Gcm14::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        15 => Aes192Gcm15::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        16 => Aes192Gcm::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        _ => None,
-    }
-}
-
-pub(super) fn decrypt_gcm256_with_tag_len(
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>> {
-    use aes_gcm::aead::{Aead, KeyInit, Payload};
-    use aes_gcm::{Aes256Gcm, Nonce};
-    if matches!(tag.len(), 4 | 8) || iv.len() != 12 {
-        return decrypt_gcm_short_tag::<Aes256, Aes256Ctr32Be>(key, iv, aad, ciphertext, tag);
-    }
-    let nonce = &Nonce::try_from(iv).ok()?;
-    let mut combined = ciphertext.to_vec();
-    combined.extend_from_slice(tag);
-    match tag.len() {
-        12 => Aes256Gcm12::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        13 => Aes256Gcm13::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        14 => Aes256Gcm14::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        15 => Aes256Gcm15::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        16 => Aes256Gcm::new_from_slice(key)
-            .ok()?
-            .decrypt(
-                nonce,
-                Payload {
-                    msg: &combined,
-                    aad,
-                },
-            )
-            .ok(),
-        _ => None,
-    }
-}
-
 /// ChaCha20-Poly1305 (RFC 8439) with a detached tag. Returns
 /// `(ciphertext, full_16_byte_tag)`.
+#[cfg(test)]
 pub(super) fn encrypt_chacha20_poly1305(
     key: &[u8],
     iv: &[u8],
@@ -487,26 +228,6 @@ pub(super) fn encrypt_chacha20_poly1305(
     Some((ciphertext, full_tag))
 }
 
-/// ChaCha20-Poly1305 decrypt against a tag of the length the `Decipheriv`
-/// was created with (node accepts a truncated tag when `authTagLength` says
-/// so). The keystream is its own inverse, so the plaintext comes from one
-/// keystream pass and the tag is recomputed over the given ciphertext by
-/// sealing that plaintext again; the tag prefix is compared in constant time.
-fn decrypt_chacha20_poly1305(
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>> {
-    if tag.is_empty() || tag.len() > 16 {
-        return None;
-    }
-    let (plaintext, _) = encrypt_chacha20_poly1305(key, iv, &[], ciphertext)?;
-    let (_, expected_tag) = encrypt_chacha20_poly1305(key, iv, aad, &plaintext)?;
-    tag_prefix_eq(tag, &expected_tag).then_some(plaintext)
-}
-
 #[cfg(test)]
 pub(super) fn encrypt_gcm_for_kind(
     kind: CipherKind,
@@ -526,24 +247,7 @@ pub(super) fn encrypt_gcm_for_kind(
     Some((ciphertext, tag[..auth_tag_len.min(tag.len())].to_vec()))
 }
 
-pub(super) fn decrypt_gcm_for_kind(
-    kind: CipherKind,
-    key: &[u8],
-    iv: &[u8],
-    aad: &[u8],
-    ciphertext: &[u8],
-    tag: &[u8],
-) -> Option<Vec<u8>> {
-    match kind {
-        CipherKind::Aes256Gcm => decrypt_gcm256_with_tag_len(key, iv, aad, ciphertext, tag),
-        CipherKind::Aes192Gcm => decrypt_gcm192_with_tag_len(key, iv, aad, ciphertext, tag),
-        CipherKind::Aes128Gcm => decrypt_gcm128_with_tag_len(key, iv, aad, ciphertext, tag),
-        CipherKind::ChaCha20Poly1305 => decrypt_chacha20_poly1305(key, iv, aad, ciphertext, tag),
-        _ => None,
-    }
-}
-
-/// The running authenticator of an AEAD encryption. The hash takes whole
+/// The running authenticator of an AEAD. The hash takes whole
 /// 16-byte blocks, so a write's ciphertext tail waits in `pending` and only
 /// `finish` pads it.
 pub(super) struct AeadMac {

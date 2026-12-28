@@ -1,13 +1,13 @@
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
-    js_closure_set_capture_f64, js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
+    js_closure_set_capture_f64, js_closure_set_capture_ptr,
 };
 use crate::node_stream::Slot;
 use crate::value::JSValue;
 
 use super::{
-    get_hidden_value, has_truthy_hidden, held_readable_state, hidden_error_key, set_hidden_value,
-    stream_value_from_handle, this_value, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, get_hidden_value, has_truthy_hidden,
+    held_readable_state, hidden_error_key, set_hidden_value, stream_value_from_handle, this_value,
 };
 
 /// The tick that starts the flow is queued, and still hands out the buffer of

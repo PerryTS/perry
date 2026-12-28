@@ -3,7 +3,7 @@
 // See PROVENANCE.md and LICENSE.
 
 use crate::io::bindings::wasi::io::{error, poll, streams};
-use crate::io::poll::{subscribe, DynFuture, DynPollable, MakeFuture};
+use crate::io::poll::{DynFuture, DynPollable, MakeFuture, subscribe};
 use bytes::Bytes;
 use core::future::Future;
 use core::pin::Pin;
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::string::String;
 use std::vec::Vec;
 use wasmtime::component::{Resource, ResourceTable};
-use wasmtime::{format_err, Result};
+use wasmtime::{Result, format_err};
 use wasmtime_wasi_io::streams::{DynInputStream, DynOutputStream, StreamError, StreamResult};
 
 impl poll::Host for ResourceTable {

@@ -8,7 +8,7 @@
 //! per-arity `js_closure_call{N}` fast path; wider calls marshal a stack buffer
 //! into `js_closure_call_array`.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 
@@ -21,6 +21,7 @@ fn param(id: u32) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

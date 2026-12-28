@@ -1,12 +1,12 @@
 //! RegExpExec: observable method lookup, JS overrides and the one builtin
 //! Perex matcher. Never retain a subject/program view across user code.
+use super::RegExpHeader;
 use super::perex_api as api;
 use super::perex_memory::MemoryBudget;
 use super::perex_runtime::{self as host, EngineError};
-use super::RegExpHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_NULL};
+use crate::value::{TAG_NULL, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
 
 pub(crate) enum ExecResult {

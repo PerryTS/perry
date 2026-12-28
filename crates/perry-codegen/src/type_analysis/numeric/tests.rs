@@ -5,7 +5,7 @@
 //! inline `fmul` fast path; a possibly-object operand must keep the
 //! BigInt-aware `js_dynamic_mul` routing from #5970.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp,
@@ -537,6 +537,7 @@ fn a_reassigned_local_seeded_from_a_parameter_keeps_the_dynamic_helper() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         mandelbrot_shaped_body(Expr::LocalGet(2), Expr::Number(0.0)),
@@ -588,6 +589,7 @@ fn dynamic_operand_multiply_keeps_bigint_aware_helper() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         vec![Stmt::Return(
@@ -757,6 +759,7 @@ fn typed_param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

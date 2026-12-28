@@ -118,6 +118,9 @@ pub(super) fn analyze(
     let proto_census = super::super::foreign_native_census::census(&ctx).into_owned();
     super::super::foreign_native_census::report(&proto_census);
     perry_codegen::set_program_proto_census(Some(proto_census));
+    perry_codegen::set_program_growing_strings_off(
+        super::super::foreign_native_census::may_decode_values(&ctx),
+    );
     // Object model §3.6: the program's export facts (constant keys, literal
     // keys) that prototype images in importing modules read.
     {
@@ -138,7 +141,9 @@ pub(super) fn analyze(
     // #11394: every method name the program writes onto a builtin prototype;
     // codegen routes those calls through a lookup-first runtime entry.
     for site in &ctx.patched_builtins.dynamic_code_reach.sites {
-        perry_parser::say!("perry: dynamic code {site}: interpreted code writes no builtin or program prototype member and withholds no whole-program fact (owner rule 2026-11-29)");
+        perry_parser::say!(
+            "perry: dynamic code {site}: interpreted code writes no builtin or program prototype member and withholds no whole-program fact (owner rule 2026-11-29)"
+        );
     }
     perry_codegen::set_program_patched_proto_methods(perry_hir::patched_prototype_methods(
         &ctx.patched_builtins,

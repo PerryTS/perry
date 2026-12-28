@@ -1,7 +1,7 @@
 //! What one module selects, and how the modules' selections make the program's.
 
-use crate::commands::compile::dynamic_code::DynamicGroup;
 use crate::commands::compile::CompilationContext;
+use crate::commands::compile::dynamic_code::DynamicGroup;
 use std::collections::BTreeSet;
 
 macro_rules! module_features {

@@ -14,10 +14,10 @@ use perry_runtime::turnloop_net as tl;
 use turnloop_http::client::{self as tlc, Acquire, PoolKey};
 use turnloop_http::http1;
 
-use super::content_decoding::{apply_default_accept_encoding, ContentDecoder};
+use super::content_decoding::{ContentDecoder, apply_default_accept_encoding};
 use super::{
-    deliver, flush_emissions, Conn, Delivery, Engine, Outcome, Req, ResponseOut, BODY_LIMIT,
-    CONNECTED, DECODED, ENGINE, REDIRECTS, REUSED, SUBSYSTEM, TUNNELS,
+    BODY_LIMIT, CONNECTED, Conn, DECODED, Delivery, ENGINE, Engine, Outcome, REDIRECTS, REUSED,
+    Req, ResponseOut, SUBSYSTEM, TUNNELS, deliver, flush_emissions,
 };
 
 /// A transport failure in the shape `fetch` reports it: Node's `cause.code`,
@@ -196,9 +196,14 @@ fn start_locked(engine: &mut Engine, id: u64) {
             attach(engine, conn_id, id);
             // As undici does, let the loop poll once more first: a server that
             // ended the connection behind its response is seen then, and the
-            // request goes out on another connection.
-            let ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
-            if tl::check_phases() >= ready {
+            // request goes out on another connection. After a longer rest too,
+            // when an end that no poll has read yet is there.
+            let now = tl::check_phases();
+            let mut ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
+            if now >= ready && tl::has_unread(conn_id) {
+                ready = now + POLLED;
+            }
+            if now >= ready {
                 send_head(engine, conn_id);
             } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
                 conn.held = true;

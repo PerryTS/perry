@@ -533,7 +533,9 @@ mod tests {
             + &String::from_utf8_lossy(&child.stderr);
         assert_eq!(child.status.code(), Some(101));
         assert!(output.contains("running 1 test"));
-        assert!(output.contains("dynamic native indexed read must validate disposal before bounds"));
+        assert!(
+            output.contains("dynamic native indexed read must validate disposal before bounds")
+        );
     }
 
     #[test]

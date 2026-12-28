@@ -24,7 +24,7 @@ use super::code::{is_this_param, is_type_import};
 use super::names::{Binding, Names};
 use super::node_ns::{self, NodeBindings, NsPath};
 use super::stores::wrapped_target;
-use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
+use super::{Kept, object_literal_keys, peel, prop_name_key, static_member_name, str_arg};
 
 /// The name of whatever a module exports as its default.
 const DEFAULT: &str = "%default";
@@ -315,6 +315,10 @@ impl Collector<'_> {
     }
 
     fn store_member(&mut self, m: &ast::MemberExpr) {
+        // `o.#x = v` names no property.
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return;
+        }
         self.store(&m.obj, |c, depth| match &m.prop {
             ast::MemberProp::Computed(k) => c.value(&k.expr, Some(depth)),
             prop => static_member_name(prop).map_or(Value::Unknown, Value::Text),
@@ -443,6 +447,7 @@ impl Collector<'_> {
 
 impl Visit for Collector<'_> {
     only_code!();
+    aliases_are_vars!();
 
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         for s in import.specifiers.iter().filter(|s| !is_type_import(s)) {

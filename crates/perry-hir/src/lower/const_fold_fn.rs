@@ -21,16 +21,16 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::error::LowerError;
-use crate::eval_classifier::{const_string_of, eval_diag_enabled, EvalSurface};
+use crate::eval_classifier::{EvalSurface, const_string_of, eval_diag_enabled};
 use crate::ir::Expr;
 
+use super::LoweringContext;
 use super::expr_function::lower_fn_expr;
 use super::global_eval_hoist::{
     apply_function_eval_hoist, apply_global_eval_hoist, apply_global_eval_hoist_with_script_vars,
     collect_nested_fn_decl_names,
 };
 use super::lower_expr::lower_expr;
-use super::LoweringContext;
 
 mod eval_body_scan;
 mod param_early_error;
@@ -548,7 +548,7 @@ fn resolve_fn_ctor_arg(
     ctx: &mut LoweringContext,
     expr: &ast::Expr,
 ) -> Option<super::fn_ctor_env::ResolvedArg> {
-    use super::fn_ctor_env::{eval_tostring, object_tostring_body, FnCtorShape, ResolvedArg};
+    use super::fn_ctor_env::{FnCtorShape, ResolvedArg, eval_tostring, object_tostring_body};
     if let Some(s) = coerce_arg_to_string(expr) {
         return Some(ResolvedArg::Str(s));
     }
@@ -733,7 +733,7 @@ pub(crate) fn try_indirect_eval_general(
                     "Unexpected end of input",
                     call.span.lo.0,
                 ),
-            ))
+            ));
         }
     };
     let mut body_stmts: Vec<ast::Stmt> = Vec::with_capacity(body_module.body.len());
@@ -747,7 +747,7 @@ pub(crate) fn try_indirect_eval_general(
                         "Cannot use import/export statements in eval code",
                         call.span.lo.0,
                     ),
-                ))
+                ));
             }
         }
     }
@@ -1537,7 +1537,7 @@ fn try_const_fold_eval(
                     ast::ModuleItem::Stmt(s) => body_stmts.push(s),
                     // `import` / `export` inside eval is a SyntaxError.
                     _ => {
-                        return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some)
+                        return synth_function_syntax_error(ctx, EvalSurface::Eval, span).map(Some);
                     }
                 }
             }

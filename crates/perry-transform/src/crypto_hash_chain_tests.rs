@@ -1,6 +1,6 @@
 use super::*;
-use perry_hir::types::Type;
 use perry_hir::Param;
+use perry_hir::types::Type;
 
 fn function(body: Vec<Stmt>, is_async: bool) -> Function {
     Function {
@@ -16,6 +16,7 @@ fn function(body: Vec<Stmt>, is_async: bool) -> Function {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -541,6 +542,7 @@ fn cjs_body(m: &mut Module, flat: bool) -> Vec<Stmt> {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let signer_body = vec![

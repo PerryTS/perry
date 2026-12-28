@@ -1,7 +1,7 @@
 //! Compiler-private box access is emitted only for an exact direct arrow
 //! literal; the public closure body and indirect closure values stay checked.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +21,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -572,14 +573,16 @@ fn versioned_callback_selector_rejects_calls_and_heap_writes() {
         &HashSet::new(),
         &crate::scope_env::ScopeMap::default(),
     );
-    assert!(select_versioned_loop_callbacks(
-        &closures,
-        &trusted,
-        &boxed,
-        &globals,
-        &crate::scope_env::ScopeMap::default()
-    )
-    .contains(&VERSIONED_FUNC));
+    assert!(
+        select_versioned_loop_callbacks(
+            &closures,
+            &trusted,
+            &boxed,
+            &globals,
+            &crate::scope_env::ScopeMap::default()
+        )
+        .contains(&VERSIONED_FUNC)
+    );
 
     for (op, prefix) in [
         (UpdateOp::Increment, false),
@@ -633,14 +636,16 @@ fn versioned_callback_selector_rejects_calls_and_heap_writes() {
             rejected_body,
         );
         let closures = vec![(VERSIONED_FUNC, rejected)];
-        assert!(select_versioned_loop_callbacks(
-            &closures,
-            &trusted,
-            &boxed,
-            &globals,
-            &crate::scope_env::ScopeMap::default()
-        )
-        .is_empty());
+        assert!(
+            select_versioned_loop_callbacks(
+                &closures,
+                &trusted,
+                &boxed,
+                &globals,
+                &crate::scope_env::ScopeMap::default()
+            )
+            .is_empty()
+        );
     }
 
     let used_first_param = callback_with(
@@ -665,14 +670,16 @@ fn versioned_callback_selector_rejects_calls_and_heap_writes() {
         &HashSet::new(),
         &crate::scope_env::ScopeMap::default(),
     );
-    assert!(select_versioned_loop_callbacks(
-        &closures,
-        &trusted,
-        &boxed,
-        &globals,
-        &crate::scope_env::ScopeMap::default()
-    )
-    .is_empty());
+    assert!(
+        select_versioned_loop_callbacks(
+            &closures,
+            &trusted,
+            &boxed,
+            &globals,
+            &crate::scope_env::ScopeMap::default()
+        )
+        .is_empty()
+    );
 }
 
 #[test]

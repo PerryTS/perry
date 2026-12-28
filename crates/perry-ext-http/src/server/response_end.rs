@@ -13,11 +13,11 @@ use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::http2_server::emit;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{
-    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write,
-    take_write_callbacks, EndOf, EndOutcome, ServerResponse,
+    EndOf, EndOutcome, ServerResponse, checked_chunk, finalize_buffered_end,
+    response_event_listeners, socket_write, take_write_callbacks,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
-use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
+use crate::server::types::{PTR_MASK, TAG_UNDEFINED, jsvalue_to_body_bytes};
 
 /// `res.end([chunk][, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. Handles the `end(cb)` form (callback
@@ -430,9 +430,14 @@ impl<'a> EndTail<'a> {
                 return false;
             }
         }
-        self.end_cbs
-            .iter()
-            .all(|cb| call_program(undefined, cb.get(), || []))
+        let compat = self.is_h2();
+        self.end_cbs.iter().all(|cb| {
+            if compat {
+                call_program(undefined, cb.get(), || [])
+            } else {
+                call_program(undefined, cb.get(), || [null])
+            }
+        })
     }
 
     /// An HTTP/2 response is the one that is still a handle.

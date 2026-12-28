@@ -1,7 +1,7 @@
 //! `[util.inspect.custom]` hooks inside a Proxy whose own hook returned it.
 
 use super::format_jsvalue;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::codegen_abi::JsThis;
 use crate::gc::RuntimeHandleScope;
 

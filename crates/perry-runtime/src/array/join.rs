@@ -3,9 +3,9 @@
 use super::join_receivers::{self, Joining};
 use super::*;
 use crate::gc::RuntimeHandle;
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::{
-    short_string_parts, JSValue, POINTER_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED,
+    JSValue, POINTER_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED, short_string_parts,
 };
 use std::ptr;
 
@@ -60,11 +60,11 @@ unsafe fn pointer_tagged_string(element_bits: u64) -> Option<*const StringHeader
         .then_some(address as *const StringHeader)
 }
 
+/// `None` for a growing string too: `element_to_string` gives its header.
 #[inline]
 unsafe fn direct_string(element_bits: u64) -> Option<*const StringHeader> {
-    let value = JSValue::from_bits(element_bits);
-    if value.is_string() {
-        Some(value.as_string_ptr())
+    if crate::value::is_heap_string_bits(element_bits) {
+        Some((element_bits & crate::value::POINTER_MASK) as *const StringHeader)
     } else {
         unsafe { pointer_tagged_string(element_bits) }
     }
@@ -169,6 +169,9 @@ unsafe fn well_formed_join_size(
 /// Exact-size direct writer for the hot well-formed path. After the sole
 /// destination allocation, both receiver and separator are re-read from their
 /// roots before any payload pointer is used.
+/// One copy for its callers: a copy in each is over what LLVM inlines, and it
+/// then makes the loop that writes the result a call.
+#[inline(never)]
 fn try_join_well_formed(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
@@ -183,7 +186,8 @@ fn try_join_well_formed(
     }
 
     let (result, mut cursor) = crate::string::string_storage_alloc(size.byte_len as u32);
-    let mut write_result = |arr: *const ArrayHeader, separator: *const StringHeader| unsafe {
+    let mut write_result = #[inline(always)]
+    |arr: *const ArrayHeader, separator: *const StringHeader| unsafe {
         let elements = array_elements_ptr(arr);
         let (separator_data, separator_len) = if separator.is_null() {
             (b",".as_ptr(), 1usize)
@@ -230,7 +234,8 @@ fn try_join_well_formed(
                 continue;
             }
             let value = JSValue::from_bits(bits);
-            if value.is_short_string() {
+            // The size pass admitted no growing string.
+            if crate::value::is_string_bits(bits) {
                 let (len, bytes) = short_string_parts(bits);
                 let (len, bytes) = (len as usize, bytes.to_le_bytes());
                 ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, len);
@@ -630,11 +635,7 @@ unsafe fn estimated_element_bytes(bits: u64) -> u32 {
     } else if value.is_short_string() {
         value.short_string_len() as u32
     } else if value.is_bool() {
-        if value.as_bool() {
-            4
-        } else {
-            5
-        }
+        if value.as_bool() { 4 } else { 5 }
     } else if value.is_null() || value.is_undefined() {
         0
     } else {

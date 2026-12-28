@@ -1,13 +1,13 @@
 use super::Executor;
 use crate::{
-    core::{wasm, UntypedVal, WriteAs},
-    ir::{index::Memory, Address32, Offset16, Offset64, Offset64Hi, Offset64Lo, Slot},
-    store::StoreInner,
     Error, TrapCode,
+    core::{UntypedVal, WriteAs, wasm},
+    ir::{Address32, Offset16, Offset64, Offset64Hi, Offset64Lo, Slot, index::Memory},
+    store::StoreInner,
 };
 
 #[cfg(feature = "simd")]
-use crate::{core::simd, V128};
+use crate::{V128, core::simd};
 
 #[cfg(doc)]
 use crate::ir::Op;

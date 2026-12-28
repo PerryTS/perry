@@ -343,7 +343,7 @@ fn readable_field(stream: f64, field: &str) -> f64 {
         "length" => get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0),
         "pipes" => hidden_array_or_empty(stream, hidden_stream_pipes_key()),
         "pipesCount" => array_len_value(hidden_array_or_empty(stream, hidden_stream_pipes_key())),
-        "flowing" => readable_flowing_value(stream),
+        "flowing" => super::readable_from_iterator::reported_flowing(stream),
         // `ended` is "EOF was pushed"; `readableEnded` is the readable side's
         // own flag (a Duplex's writable `end()` must not set it).
         "ended" => bool_bits(has_truthy_hidden(stream, Slot::ReadableEnded)),
@@ -756,7 +756,7 @@ fn fill_readable_view(view: &RuntimeHandle<'_>, hwm: f64, pipes: f64, buffer: f6
 
 fn new_state_view(stream: f64, kind: usize) -> f64 {
     use crate::object::runtime_layouts::WRITABLE_STATE as write;
-    use crate::object::slot_value::{init_key, Num, Untyped};
+    use crate::object::slot_value::{Num, Untyped, init_key};
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let view = allocate_state_view(&scope, &stream, kind);

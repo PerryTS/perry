@@ -1,6 +1,6 @@
 //! Only defining modules may publish class names and parent edges.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::{Class, Module};
 
 fn imported_class() -> ImportedClass {
@@ -233,6 +233,7 @@ fn a_local_class_declaration_is_its_static_record() {
             default: default.then(|| perry_hir::Expr::Number(1.0)),
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
             byte_offset: 0,
         }

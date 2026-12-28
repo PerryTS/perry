@@ -19,8 +19,8 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
-use crate::rooting::{with_rooted_group, Repr};
+use crate::expr::{FnCtx, lower_expr};
+use crate::rooting::{Repr, with_rooted_group};
 use crate::types::{DOUBLE, I64};
 
 mod fetch;
@@ -340,7 +340,8 @@ pub(crate) fn extract_options_fields(ctx: &FnCtx<'_>, e: &Expr) -> Option<Vec<(S
         // a key is read from it when the call reads it. Re-lowering the
         // literal's value expressions here would run them a second time. A
         // bound literal code may write is no literal here.
-        Expr::LocalGet(id) => {
+        // Nor is one whose read can throw: its constant values name no read.
+        Expr::LocalGet(id) if !crate::expr::tdz_module_check::read_can_throw(ctx, *id) => {
             let props = ctx.option_object_locals.get(id)?.as_ref()?;
             Some(
                 props

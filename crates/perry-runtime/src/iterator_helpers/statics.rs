@@ -7,14 +7,14 @@
 //! through its `return`.
 
 use super::{
-    alloc_helper, call, field, get, is_iterator_helper_addr, is_nullish, is_object, new_helper,
-    type_error, undefined, F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP,
+    F_ITERATED, F_NEXT, F_OP, OP_CONCAT, OP_WRAP, alloc_helper, call, field, get,
+    is_iterator_helper_addr, is_nullish, is_object, new_helper, type_error, undefined,
 };
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::RuntimeHandleScope;
 use crate::iter_result::make_iter_result;
 use crate::object::ObjectHeader;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// An ECMAScript Object: symbols are pointer-tagged cells too.
 pub(super) fn is_js_object(value: f64) -> bool {

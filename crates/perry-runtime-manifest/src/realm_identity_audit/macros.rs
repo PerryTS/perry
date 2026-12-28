@@ -286,7 +286,7 @@ fn fragment(frag: &str, inp: &[Tt], at: &mut usize) -> Option<Vec<Tt>> {
                 match t {
                     Tt::Punct(',' | ';') if depth == 0 => break,
                     Tt::Punct('=') if depth == 0 && inp.get(*at + 1) == Some(&Tt::Punct('>')) => {
-                        break
+                        break;
                     }
                     Tt::Punct('<') if angles => depth += 1,
                     Tt::Punct('>') if angles => depth -= 1,

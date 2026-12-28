@@ -7,9 +7,10 @@
 //! Misses enter the original loop before any body effect. Aliases are allowed:
 //! operations retain source order. Distinct receivers must have disjoint live
 //! byte spans before the region may attach its own isolated alias scopes.
-use crate::expr::byte_cell::{lane_align, shared_views, LaneMem, Owners};
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use crate::expr::byte_cell::{LaneMem, Owners, lane_align, shared_views};
+use crate::expr::tdz_module_check::{emit_is_declared, loop_can_skip_read, undeclared_in_loop};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +36,7 @@ mod number;
 use number::Number;
 #[path = "indexed_owner_window.rs"]
 mod window;
-use window::{exact_i32, scaled, static_window, Windows};
+use window::{Windows, exact_i32, scaled, static_window};
 #[path = "indexed_owner_bisect.rs"]
 mod bisect;
 #[path = "indexed_owner_storage.rs"]
@@ -724,7 +725,7 @@ fn numeric_function<'a>(
     }
     let id = match callee {
         Expr::FuncRef(id) => *id,
-        Expr::LocalGet(id) => {
+        Expr::LocalGet(id) if loop_can_skip_read(ctx, *id) => {
             let bodies = ctx.wpfacts.local_bodies.get(id)?;
             if bodies.len() != 1 || bodies[0].closure {
                 return None;
@@ -794,6 +795,9 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
         return Some(w);
     }
     if let Expr::LocalGet(id) = e {
+        if !loop_can_skip_read(ctx, *id) {
+            return None;
+        }
         if *id == p.counter {
             return Some((0, bound.saturating_sub(1)));
         }
@@ -1408,11 +1412,7 @@ fn expression(
                 values,
                 storage,
             );
-            if *prefix {
-                new
-            } else {
-                old
-            }
+            if *prefix { new } else { old }
         }
         Expr::LocalSet(id, value) => {
             let v = match sum::add(ctx, p, *id, value, values, storage) {
@@ -1974,6 +1974,11 @@ pub(super) fn lower(
     }
     // Owner rule (proof only, no guarded copies): an assign-init loop is
     // admitted only when its region needs no entry check at all.
+    let Some(undeclared) = undeclared_in_loop(ctx, body, [bound_expr, start_expr])
+        .filter(|ids| !assigned || ids.is_empty())
+    else {
+        return Ok(false);
+    };
     if assigned
         && !proof_only(
             ctx,
@@ -2011,6 +2016,10 @@ pub(super) fn lower(
         for e in own.chain([bound_expr, start_expr]) {
             index_locals(e, &mut integers);
         }
+    }
+    for id in undeclared {
+        let declared = emit_is_declared(ctx, id);
+        branch_guard(ctx, &declared, &slow_l);
     }
     let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
     if !p.strings.is_empty() {

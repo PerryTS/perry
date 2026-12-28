@@ -8,10 +8,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::consumers::{gc_type_for_ptr, raw_ptr_from_value};
-use crate::array::{js_array_get_f64, js_array_length, ArrayHeader};
-use crate::closure::{js_closure_alloc, ClosureHeader};
-use crate::object::{js_object_alloc, AccessorDescriptor, ObjectHeader, PropertyAttrs};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::array::{ArrayHeader, js_array_get_f64, js_array_length};
+use crate::closure::{ClosureHeader, js_closure_alloc};
+use crate::object::{AccessorDescriptor, ObjectHeader, PropertyAttrs, js_object_alloc};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 use super::{bool_value, boxed_ptr, get_field_value, set_field_value, throw_type_error_no_code};

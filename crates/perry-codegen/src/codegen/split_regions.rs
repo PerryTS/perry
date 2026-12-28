@@ -231,9 +231,9 @@ pub(crate) fn region_number_params(f: &Function) -> HashSet<u32> {
 #[path = "split_regions_facts.rs"]
 mod facts;
 use facts::{
-    all_module_bodies, closure_captured_ids, declarations_to_assignments, declared_ids, let_counts,
-    max_local_id, module_facts, ref_counts, ref_set, visit_stmt, visit_stmts, written_ids,
-    ModuleFacts,
+    ModuleFacts, all_module_bodies, closure_captured_ids, declarations_to_assignments,
+    declared_ids, let_counts, max_local_id, module_facts, ref_counts, ref_set, visit_stmt,
+    visit_stmts, written_ids,
 };
 use facts::{module_field_exprs, visit_expr};
 
@@ -813,6 +813,7 @@ fn try_extract(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
     }

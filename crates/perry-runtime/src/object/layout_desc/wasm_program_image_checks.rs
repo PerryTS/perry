@@ -36,8 +36,12 @@ pub(super) fn check_atoms() {
                 bytes
             );
             if bytes == b"wrt2cSharedKey" {
-                eprintln!("wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
-                    atom, (*atom).string, interned);
+                eprintln!(
+                    "wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
+                    atom,
+                    (*atom).string,
+                    interned
+                );
             }
             checked += 1;
         }

@@ -1,8 +1,8 @@
 //! Output: the facts dump (`PERRY_FACTS_DUMP`), the per-module digest, the
 //! contract-build claims section, the sabotage control.
 
-use crate::derive::{TemplateFacts, Verdict};
 use crate::ProgramFacts;
+use crate::derive::{TemplateFacts, Verdict};
 
 pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -25,7 +25,9 @@ pub(crate) fn template_lines(t: &TemplateFacts) -> Vec<String> {
         "T {} kind={} class_id={} prefix_stable={} fixed_layout={} adds_keys={} birth=[{}] late=[{}] deleted=[{}] escape=\"{}\" hard=\"{}\" chain=\"{}\" statics=[{}]",
         t.display,
         t.kind,
-        t.class_id.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
+        t.class_id
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "-".into()),
         b(t.prefix_stable),
         b(t.fixed_layout),
         t.adds_keys,

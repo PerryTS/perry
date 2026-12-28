@@ -7,14 +7,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ptr;
 
-use crate::array::{js_array_length, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_length};
 use crate::closure::{
-    js_closure_alloc, js_closure_call1, js_closure_call4, js_closure_get_capture_f64,
-    js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call1, js_closure_call4,
+    js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::ObjectHeader;
 use crate::registry_latch::RegistryLatch;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::validators::received::received_property;
 use crate::value::{JSValue, POINTER_MASK};
 
 mod resource_methods;
@@ -1747,9 +1748,7 @@ pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_
         2,
         this_arg_handle.get_nanbox_f64(),
     );
-    if let Some(length) = crate::closure::closure_length(crate::fs::extract_closure_ptr(
-        callback_handle.get_nanbox_f64(),
-    )) {
+    if let Some(length) = callback_length(callback_handle.get_nanbox_f64()) {
         crate::object::set_builtin_closure_length(
             closure_handle.get_raw_mut_ptr::<ClosureHeader>() as usize,
             length,
@@ -1762,6 +1761,38 @@ pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_
     closure_handle.get_raw_mut_ptr::<ClosureHeader>() as i64
 }
 
+/// `callback.length`. A Proxy has no closure header, and answers through its
+/// `get` trap.
+fn callback_length(callback: f64) -> Option<u32> {
+    if crate::proxy_hooks::proxy_is_proxy(callback) != 0 {
+        let length = JSValue::from_bits(received_property(callback, "length").to_bits());
+        return length.is_number().then(|| length.to_number() as u32);
+    }
+    crate::closure::closure_length(crate::fs::extract_closure_ptr(callback))
+}
+
+/// `callback.name` when it is a non-empty string.
+fn callback_name(callback: f64) -> Option<String> {
+    let own_name = if crate::proxy_hooks::proxy_is_proxy(callback) != 0 {
+        received_property(callback, "name")
+    } else {
+        let callback = crate::fs::extract_closure_ptr(callback);
+        if callback.is_null() {
+            return None;
+        }
+        let own_name = crate::closure::closure_get_dynamic_prop(callback as usize, "name");
+        if !JSValue::from_bits(own_name.to_bits()).is_any_string() {
+            return unsafe { crate::builtins::registered_name_for_closure(callback) }
+                .filter(|name| !name.is_empty());
+        }
+        own_name
+    };
+    JSValue::from_bits(own_name.to_bits())
+        .is_any_string()
+        .then(|| js_string_value_to_string(own_name))
+        .filter(|name| !name.is_empty())
+}
+
 pub extern "C" fn js_async_resource_static_bind_value(
     callback_value: f64,
     type_value: f64,
@@ -1771,20 +1802,7 @@ pub extern "C" fn js_async_resource_static_bind_value(
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle = scope.root_nanbox_f64(callback_value);
     let type_value = if JSValue::from_bits(type_value.to_bits()).is_undefined() {
-        let callback = crate::fs::extract_closure_ptr(callback_handle.get_nanbox_f64());
-        let inferred = if callback.is_null() {
-            None
-        } else {
-            let own_name = crate::closure::closure_get_dynamic_prop(callback as usize, "name");
-            let own_name = JSValue::from_bits(own_name.to_bits());
-            if own_name.is_any_string() {
-                let name = js_string_value_to_string(f64::from_bits(own_name.bits()));
-                (!name.is_empty()).then_some(name)
-            } else {
-                unsafe { crate::builtins::registered_name_for_closure(callback) }
-                    .filter(|name| !name.is_empty())
-            }
-        };
+        let inferred = callback_name(callback_handle.get_nanbox_f64());
         let default_type = inferred.as_deref().unwrap_or("bound-anonymous-fn");
         box_string(
             js_string_from_bytes(default_type.as_ptr(), default_type.len() as u32) as *const u8,

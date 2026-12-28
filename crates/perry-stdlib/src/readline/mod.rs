@@ -25,20 +25,20 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use perry_runtime::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
-    js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
+    js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use perry_runtime::object::{
-    js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field, ObjectHeader,
+    ObjectHeader, js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field,
 };
 use perry_runtime::readline_helpers::{decode_chunk, has_method, write_to_output};
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::value::{js_jsvalue_to_string, JSValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::value::{JSValue, js_jsvalue_to_string};
 
 /// Singleton handle for the legacy stdin-backed readline interface.
 /// No registry hands this id out (`perry_ffi`'s `FFI_HANDLE_ID_START`).
@@ -49,7 +49,6 @@ struct ReadlineInterfaceState {
     input: f64,
     output: f64,
     prompt: String,
-    line: String,
     pending: String,
     /// The bytes of a UTF-8 character that the last chunk cut.
     partial: Vec<u8>,
@@ -58,8 +57,8 @@ struct ReadlineInterfaceState {
     observed: bool,
     question: Option<events::Question>,
     questions_asked: u64,
-    /// node's `paused`, which `pause()` and `resume()` of the interface set.
-    paused: bool,
+    /// node's `paused`: undefined until the first `pause()`.
+    paused: Option<bool>,
     terminal: bool,
     closed: bool,
     max_listeners: f64,
@@ -87,6 +86,11 @@ struct ReadlineInterfaceState {
 }
 
 impl ReadlineInterfaceState {
+    /// node's `line`: what is typed of the next line, which only a terminal edits.
+    fn typed(&self) -> &str {
+        if self.terminal { &self.pending } else { "" }
+    }
+
     fn new(
         input: f64,
         output: f64,
@@ -98,14 +102,13 @@ impl ReadlineInterfaceState {
             input,
             output,
             prompt,
-            line: String::new(),
             pending: String::new(),
             partial: Vec::new(),
             listeners: Vec::new(),
             observed: false,
             question: None,
             questions_asked: 0,
-            paused: false,
+            paused: None,
             terminal,
             closed: false,
             max_listeners: 10.0,
@@ -211,7 +214,7 @@ static READABLE_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
 static STDIN_END_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
-pub(crate) use perry_runtime::os::{remove_fired_once, StdinListener, StdinListeners};
+pub(crate) use perry_runtime::os::{StdinListener, StdinListeners, remove_fired_once};
 
 /// True while at least one `process.stdin.on("readable", …)` listener is
 /// registered — Node's paused ("pull") mode, where bytes are buffered until the
@@ -709,11 +712,7 @@ fn raw_ptr_from_value(value: f64) -> Option<i64> {
         return None;
     }
     let raw = js.as_pointer::<u8>() as i64;
-    if raw >= 0x10000 {
-        Some(raw)
-    } else {
-        None
-    }
+    if raw >= 0x10000 { Some(raw) } else { None }
 }
 
 fn key_ptr(key: &[u8]) -> *mut StringHeader {
@@ -738,9 +737,7 @@ fn object_field(value: f64, key: &[u8]) -> Option<f64> {
 }
 
 fn is_callable(value: f64) -> bool {
-    raw_ptr_from_value(value)
-        .map(|raw| !get_valid_func_ptr(raw as *const ClosureHeader).is_null())
-        .unwrap_or(false)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 fn throw_type_error(message: &str) -> ! {
@@ -915,6 +912,11 @@ fn append_custom_input(handle: i64, chunk: f64) {
     let lines = with_interface_mut(handle, |state| take_lines(&mut state.pending, &text))
         .unwrap_or_default();
     deliver_lines(handle, lines, true);
+}
+
+/// Takes the text of a line that has not ended yet.
+fn take_pending(handle: i64) -> String {
+    with_interface_mut(handle, |state| std::mem::take(&mut state.pending)).unwrap_or_default()
 }
 
 /// Feed a line to the async iterator: resolve a waiting `next()` Promise if one
@@ -1166,8 +1168,7 @@ extern "C" fn custom_input_end(
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
     let handle = captured_handle(closure);
-    let rest = with_interface_mut(handle, |state| std::mem::take(&mut state.pending));
-    let rest = rest.unwrap_or_default();
+    let rest = take_pending(handle);
     let open = || with_interface(handle, |state| !state.closed).unwrap_or(false);
     let (ended, tail) = rest.rsplit_once('\r').unzip();
     if let Some(ended) = ended.filter(|_| open()) {
@@ -1392,7 +1393,7 @@ pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_line(handle: i64) -> *mut StringHeader {
-    let line = with_interface(handle, |state| state.line.clone()).unwrap_or_default();
+    let line = with_interface(handle, |state| state.typed().to_owned()).unwrap_or_default();
     js_string_from_bytes(line.as_ptr(), line.len() as u32)
 }
 

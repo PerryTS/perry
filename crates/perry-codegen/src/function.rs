@@ -24,10 +24,10 @@ mod entry_allocas;
 
 mod proof_dominance;
 
-#[cfg(any(test, feature = "testing"))]
-pub(crate) use precise_roots::root_box_operand;
 #[cfg(test)]
 pub(crate) use precise_roots::ROOT_BOX;
+#[cfg(any(test, feature = "testing"))]
+pub(crate) use precise_roots::root_box_operand;
 pub(crate) use precise_roots::{
     check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
 };
@@ -82,6 +82,22 @@ pub fn set_program_proper_tail_calls(on: bool) {
 /// See [`set_program_proper_tail_calls`].
 pub fn program_proper_tail_calls() -> bool {
     PROPER_TAIL_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static GROWING_STRINGS_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The program may hand values to code Perry did not compile, which can hold a
+/// `perry-ffi` that does not know a growing string: its entry turns that form
+/// off for the whole process. Set by the driver before module codegen; part of
+/// the object-cache key.
+pub fn set_program_growing_strings_off(off: bool) {
+    GROWING_STRINGS_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_program_growing_strings_off`].
+pub fn program_growing_strings_off() -> bool {
+    GROWING_STRINGS_OFF.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub struct LlFunction {
@@ -1950,14 +1966,18 @@ mod define_header_tests {
         let mut function = probe();
         function.force_inline = true;
         function.no_inline = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" noinline"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" noinline")
+        );
         function.no_inline = false;
         function.inline_hint = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" inlinehint"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" inlinehint")
+        );
     }
 
     /// The property that was actually lost, asserted directly (#7982) — in

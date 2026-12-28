@@ -133,7 +133,9 @@ fn keep_host_callee_held() {
 /// called with the array as this (no constructor) it throws (23.2.2.1 step 2).
 #[test]
 fn typedarray_from_as_join_only_throws() {
-    no_call("const a: any = [1, 2];\na[process.argv[2]] = Float32Array.from;\nconst s = String(a);\nconsole.log(s);")
+    no_call(
+        "const a: any = [1, 2];\na[process.argv[2]] = Float32Array.from;\nconst s = String(a);\nconsole.log(s);",
+    )
 }
 
 #[test]
@@ -143,7 +145,9 @@ fn typedarray_from_value_call_only_throws() {
 
 #[test]
 fn proto_in_any_key_pool_join_only_throws() {
-    no_call("class C { n() { return 2; } }\nconst a: any = [1, 2];\nconst t: any = {};\nt[process.argv[2]] = C.prototype;\na[process.argv[3]] = t[process.argv[4]];\nconst s = String(a);\nconsole.log(s);")
+    no_call(
+        "class C { n() { return 2; } }\nconst a: any = [1, 2];\nconst t: any = {};\nt[process.argv[2]] = C.prototype;\na[process.argv[3]] = t[process.argv[4]];\nconst s = String(a);\nconsole.log(s);",
+    )
 }
 
 /// KEEP: %TypedArray%.from with a constructor as this runs its steps
@@ -158,7 +162,9 @@ fn keep_typedarray_from_on_constructor_held() {
         "class F extends Float32Array {}\nconst x = F.from(o as any);",
         "const h: any = { from: Float32Array.from, C: Float32Array };\nconst x = h.from.call(h.C, o);",
     ] {
-        let src = format!("import \"unseen-host\";\n{OBJ}{call}\nconsole.log(x);\nconst r = o.m();\nconsole.log(r);\n");
+        let src = format!(
+            "import \"unseen-host\";\n{OBJ}{call}\nconsole.log(x);\nconst r = o.m();\nconsole.log(r);\n"
+        );
         assert!(held(&src), "a constructor as this: still unknown: {call:?}");
     }
 }
@@ -167,7 +173,9 @@ fn keep_typedarray_from_on_constructor_held() {
 /// Object.prototype.toString: the result is a String, its `length` is read.
 #[test]
 fn array_tostring_fallback_is_a_string() {
-    let src = format!("{OBJ}const a: any = [1, 2];\na.join = o;\nconst s = a.toString();\nconsole.log(s.length);\n");
+    let src = format!(
+        "{OBJ}const a: any = [1, 2];\na.join = o;\nconst s = a.toString();\nconsole.log(s.length);\n"
+    );
     let pf = one(&src);
     let v: Vec<String> = pf
         .sites

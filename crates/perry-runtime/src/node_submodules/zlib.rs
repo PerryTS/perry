@@ -52,11 +52,7 @@ pub extern "C" fn js_zlib_resolve_level(opts: f64) -> i32 {
         crate::fs::validate::throw_range_error_with_code(&message);
     }
 
-    if level < 0 {
-        DEFAULT_LEVEL
-    } else {
-        level
-    }
+    if level < 0 { DEFAULT_LEVEL } else { level }
 }
 
 /// Validate the `level`/`strategy` arguments to a zlib stream's
@@ -108,11 +104,7 @@ pub extern "C" fn js_zlib_validate_params(level: f64, strategy: f64) -> i32 {
         crate::fs::validate::throw_range_error_with_code(&message);
     }
 
-    if level_i < 0 {
-        DEFAULT_LEVEL
-    } else {
-        level_i
-    }
+    if level_i < 0 { DEFAULT_LEVEL } else { level_i }
 }
 
 /// Read an options-object field by name as a raw NaN-boxed `f64`. Returns the
@@ -863,10 +855,7 @@ static KEEP_JS_ZLIB_STREAM_ERROR: unsafe extern "C" fn(*const u8, usize, i32) ->
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_is_callback(value: f64) -> i32 {
-    let addr = crate::value::addr_class::object_ref_addr(value);
-    (crate::value::addr_class::is_above_handle_band(addr)
-        && !crate::closure::get_valid_func_ptr(addr as *const crate::closure::ClosureHeader)
-            .is_null()) as i32
+    i32::from(!crate::closure::extract_closure_ptr(value).is_null())
 }
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

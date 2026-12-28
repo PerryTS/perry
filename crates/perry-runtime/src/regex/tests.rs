@@ -268,10 +268,12 @@ fn regexp_brand_requires_the_private_entry_not_a_public_spelling() {
     });
     assert!(regexp_data_of(f64::from_bits(crate::value::TAG_NULL)).is_none());
     let data = scope.root_raw_const_ptr(ordinary.with_const_ptr::<ObjectHeader, _>(|o| o));
-    assert!(regexp_data_of(
-        data.with_const_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
-    )
-    .is_none());
+    assert!(
+        regexp_data_of(
+            data.with_const_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
+        )
+        .is_none()
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! method-call probes. A miss (`None`) is always safe; a hit must be exactly
 //! what `[[Get]](buf, name)` would call.
 use super::try_plain_buffer_method;
-use crate::typedarray::{js_typed_array_new, KIND_UINT8};
+use crate::typedarray::{KIND_UINT8, js_typed_array_new};
 use crate::value::JSValue;
 
 fn boxed<T>(ptr: *mut T) -> f64 {
@@ -10,7 +10,8 @@ fn boxed<T>(ptr: *mut T) -> f64 {
 }
 
 fn call(recv: f64, name: &str, args: &[f64]) -> Option<f64> {
-    unsafe { try_plain_buffer_method(recv, name, args.as_ptr(), args.len()) }
+    let key = super::MethodKey::bytes(name.as_bytes());
+    unsafe { try_plain_buffer_method(recv, &key, name, args.as_ptr(), args.len()) }
 }
 
 #[test]

@@ -27,9 +27,9 @@ use perry_perex::tooling::Regex;
 use std::fs;
 use std::sync::OnceLock;
 
+use super::ScannedPackage;
 use super::patterns::collect_entry_files;
 use super::report::{Finding, Severity};
-use super::ScannedPackage;
 
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const BASE64_MIN_LEN: usize = 1_000;
@@ -133,9 +133,11 @@ mod tests {
             json!({"name":"b","version":"1","main":"index.js"}),
             &[("index.js", body.as_str())],
         );
-        assert!(check(&p)
-            .iter()
-            .any(|f| f.rule == "obfuscation-base64-blob"));
+        assert!(
+            check(&p)
+                .iter()
+                .any(|f| f.rule == "obfuscation-base64-blob")
+        );
     }
 
     #[test]
@@ -152,9 +154,11 @@ mod tests {
             json!({"name":"b","version":"1","main":"index.js"}),
             &[("index.js", body.as_str())],
         );
-        assert!(check(&p)
-            .iter()
-            .any(|f| f.rule == "obfuscation-base64-blob"));
+        assert!(
+            check(&p)
+                .iter()
+                .any(|f| f.rule == "obfuscation-base64-blob")
+        );
     }
 
     #[test]
@@ -261,8 +265,10 @@ mod tests {
             json!({"name":"sneaky","version":"1","main":"index.js"}),
             &[("index.js", body.as_str())],
         );
-        assert!(check(&p)
-            .iter()
-            .any(|f| f.rule == "obfuscation-base64-blob"));
+        assert!(
+            check(&p)
+                .iter()
+                .any(|f| f.rule == "obfuscation-base64-blob")
+        );
     }
 }

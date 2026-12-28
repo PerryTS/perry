@@ -355,13 +355,15 @@ mod tests {
     /// comparison where none is (negative control).
     #[test]
     fn the_scan_follows_named_calls_and_macro_thunks() {
-        let files = vec!["fn engine(a: f64, b: f64) -> bool { helper(a, b) }\n\
+        let files = vec![
+            "fn engine(a: f64, b: f64) -> bool { helper(a, b) }\n\
              fn helper(a: f64, b: f64) -> bool { js_jsvalue_equals(a, b) != 0 }\n\
              fn reader(a: f64) -> f64 { other(a) }\n\
              fn other(a: f64) -> f64 { a }\n\
              search_thunk!(the_search_thunk, crate::array::engine);\n\
              search_thunk!(the_read_thunk, crate::array::reader);\n"
-            .to_string()];
+                .to_string(),
+        ];
         let fns = fn_bodies(&files);
         assert_eq!(
             reaches_identity(&fns, "the_search_thunk"),
@@ -400,7 +402,8 @@ mod tests {
     /// name either.
     #[test]
     fn a_method_call_and_a_free_call_reach_their_own_kind() {
-        let files = vec!["fn get(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
+        let files = vec![
+            "fn get(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
              fn same(&self, a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
              fn dotted_free(v: &Bag) -> bool { v.get(0) }\n\
              fn bare_method(a: f64) -> bool { same(a) }\n\
@@ -409,7 +412,8 @@ mod tests {
              fn dotted_method(v: &Bag) -> bool { v.same(0.0) }\n\
              fn path_to_free(a: f64) -> bool { bag::get(a) }\n\
              fn path_to_method(v: &Bag) -> bool { Bag::same(v, 0.0) }\n"
-            .to_string()];
+                .to_string(),
+        ];
         let fns = fn_bodies(&files);
         for other_kind in ["dotted_free", "bare_method"] {
             assert_eq!(reaches_identity(&fns, other_kind), None, "{other_kind}");

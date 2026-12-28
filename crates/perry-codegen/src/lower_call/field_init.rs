@@ -9,8 +9,8 @@
 use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
-use crate::expr::{lower_expr, FnCtx};
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::expr::{FnCtx, lower_expr};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 /// Monomorphization changes the instance layout, not the lexical private-name

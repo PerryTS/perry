@@ -6,7 +6,7 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I64};
@@ -623,6 +623,13 @@ pub(crate) fn is_global_this_builtin_name(name: &str) -> bool {
 /// while preserving the heap-string fast path internally.
 pub(crate) fn unbox_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
     blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, boxed)])
+}
+
+/// [`unbox_str_handle`] for a call that only reads the text and neither keeps
+/// nor returns the handle: a string that still grows stays open. Take it after
+/// every other operand is evaluated, because an append changes that header.
+pub(crate) fn lend_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
+    blk.call(I64, "js_string_lend_pointer", &[(DOUBLE, boxed)])
 }
 
 #[cfg(test)]

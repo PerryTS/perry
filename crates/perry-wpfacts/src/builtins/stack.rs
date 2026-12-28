@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::builtins::collections::cb_call;
-use perry_realm_table::{StackMethodResult, STACK_FRAME_METHODS};
+use perry_realm_table::{STACK_FRAME_METHODS, StackMethodResult};
 
 pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
     let literal = matches!(m.toks[t as usize], TokKind::Obj(tm, _) if
@@ -39,6 +39,7 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
             key,
             data: false,
             reason,
+            en: NO_NODE,
         },
     );
     m.cons(

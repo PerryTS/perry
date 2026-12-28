@@ -16,14 +16,14 @@ use crate::fast_hash::PtrHashMap;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::descriptors::{OwnNamesSnapshot, OwnProperty};
 
-use super::{
-    fs_thread_codec, key_thread_codec, unsupported_transfer_type_name, SerializedValue,
-    VIEW_KIND_DATA_VIEW,
-};
 use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, TAG_MASK};
+use super::{
+    SerializedValue, VIEW_KIND_DATA_VIEW, fs_thread_codec, key_thread_codec,
+    unsupported_transfer_type_name,
+};
 use super::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
-use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
-use crate::closure::{real_capture_count, ClosureHeader};
+use crate::bigint::{self, BIGINT_LIMBS, BigIntHeader};
+use crate::closure::{ClosureHeader, real_capture_count};
 use crate::gc;
 use crate::value::{JSValue, TAG_HOLE};
 
@@ -501,10 +501,12 @@ impl Writer<'_> {
         }
         match bits {
             TAG_UNDEFINED | TAG_NULL | TAG_TRUE | TAG_FALSE => {
-                return SerializedValue::Inline(bits)
+                return SerializedValue::Inline(bits);
             }
             _ => {}
         }
+        // The reader gets bytes: a buffer that grows stays on this thread.
+        let bits = crate::value::flat_string_bits(bits);
         let tag = bits & TAG_MASK;
         if tag == INTERNAL_WORD_TAG {
             return SerializedValue::Inline(bits);

@@ -12,8 +12,8 @@
 //! (`Rep::Arr` elem F64 while the length holds, Boxed once a read may be
 //! `undefined`).
 
-use crate::bindings::{ElemRep, Rep};
 use crate::FactsConfig;
+use crate::bindings::{ElemRep, Rep};
 
 fn elem(body: &str) -> ElemRep {
     let src = format!(
@@ -118,7 +118,9 @@ fn reflect_get_length_with_receiver_keeps_the_length() {
 #[test]
 fn super_buffer_on_a_view_detaches() {
     assert_eq!(
-        elem("const h: any = { b() { return super.buffer; } }; Object.setPrototypeOf(h, TAP); h.b.call(ta).transfer();"),
+        elem(
+            "const h: any = { b() { return super.buffer; } }; Object.setPrototypeOf(h, TAP); h.b.call(ta).transfer();"
+        ),
         ElemRep::Boxed
     );
 }
@@ -185,7 +187,9 @@ fn lookup_getter_detaches() {
 #[test]
 fn length_getter_by_value_keeps_the_length() {
     assert_eq!(
-        elem("const g: any = Object.getOwnPropertyDescriptor(TAP, \"length\")!.get; console.log(g.call(ta) + 1);"),
+        elem(
+            "const g: any = Object.getOwnPropertyDescriptor(TAP, \"length\")!.get; console.log(g.call(ta) + 1);"
+        ),
         ElemRep::F64
     );
 }
@@ -193,7 +197,9 @@ fn length_getter_by_value_keeps_the_length() {
 #[test]
 fn byte_stream_enqueue_detaches() {
     assert_eq!(
-        elem("new ReadableStream({ type: \"bytes\", start(c: any) { c.enqueue(ta); c.close(); } } as any);"),
+        elem(
+            "new ReadableStream({ type: \"bytes\", start(c: any) { c.enqueue(ta); c.close(); } } as any);"
+        ),
         ElemRep::Boxed
     );
 }
@@ -201,7 +207,9 @@ fn byte_stream_enqueue_detaches() {
 #[test]
 fn byob_read_detaches() {
     assert_eq!(
-        elem("const rs: any = new ReadableStream({ type: \"bytes\", pull(c: any) { c.byobRequest.respond(1); } } as any); rs.getReader({ mode: \"byob\" }).read(ta);"),
+        elem(
+            "const rs: any = new ReadableStream({ type: \"bytes\", pull(c: any) { c.byobRequest.respond(1); } } as any); rs.getReader({ mode: \"byob\" }).read(ta);"
+        ),
         ElemRep::Boxed
     );
 }
@@ -209,7 +217,9 @@ fn byob_read_detaches() {
 #[test]
 fn respond_with_new_view_detaches() {
     assert_eq!(
-        elem("const rs: any = new ReadableStream({ type: \"bytes\", pull(c: any) { c.byobRequest.respondWithNewView(ta); } } as any); rs.getReader({ mode: \"byob\" }).read(new Uint8Array(4));"),
+        elem(
+            "const rs: any = new ReadableStream({ type: \"bytes\", pull(c: any) { c.byobRequest.respondWithNewView(ta); } } as any); rs.getReader({ mode: \"byob\" }).read(new Uint8Array(4));"
+        ),
         ElemRep::Boxed
     );
 }
@@ -217,7 +227,9 @@ fn respond_with_new_view_detaches() {
 #[test]
 fn a_stream_detach_reaches_another_view_of_the_buffer() {
     assert_eq!(
-        elem("const sub = ta.subarray(0, 2); new ReadableStream({ type: \"bytes\", start(c: any) { c.enqueue(sub); c.close(); } } as any);"),
+        elem(
+            "const sub = ta.subarray(0, 2); new ReadableStream({ type: \"bytes\", start(c: any) { c.enqueue(sub); c.close(); } } as any);"
+        ),
         ElemRep::Boxed
     );
 }

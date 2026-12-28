@@ -1,6 +1,6 @@
 //! Borrowed equality for boxed strings, including inline short strings.
 
-use super::{js_string_equals, StringHeader};
+use super::{StringHeader, js_string_equals};
 
 /// The boxed counterpart of the legacy unified-pointer equality sequence.
 /// String operands already own their bytes; comparing them never needs an

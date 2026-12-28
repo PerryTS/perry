@@ -1,6 +1,6 @@
 //! Realm-owned publication of the current Promise algorithms and birth facts.
 use super::super::global_this_tables::{
-    alloc_builtin_constructor, constructor_identity, BuiltinConstructorIdentity,
+    BuiltinConstructorIdentity, alloc_builtin_constructor, constructor_identity,
 };
 use super::super::host_objects::HostObjectResult;
 use super::host_core_intrinsics::{

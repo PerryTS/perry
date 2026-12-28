@@ -499,9 +499,9 @@ fn wasm_checkpoint_restores_new_target_and_shadow_without_an_own_frame() {
 #[cfg(not(windows))]
 fn wasm_checkpoint_restores_nonempty_async_contexts() {
     use crate::async_context::{
-        capture_context, context_guard_depth, enter_context, get_store,
-        js_async_context_als_exit_enter, js_async_context_als_run_enter, push_context_guard,
-        restore_context, set_store, AsyncLocalStoragePayload, ContextGuardAction,
+        AsyncLocalStoragePayload, ContextGuardAction, capture_context, context_guard_depth,
+        enter_context, get_store, js_async_context_als_exit_enter, js_async_context_als_run_enter,
+        push_context_guard, restore_context, set_store,
     };
     use crate::exception::wasm::{js_wasm_eh_checkpoint_save, js_wasm_eh_pad_enter};
     let _lock = crate::gc::global_side_table_test_lock();

@@ -480,7 +480,7 @@ mod sign_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{BinaryOp, Function, Module, Param, Stmt};
 
@@ -510,6 +510,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -520,6 +521,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -530,6 +532,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
             ],

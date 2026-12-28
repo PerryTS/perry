@@ -69,10 +69,10 @@
 //!   and runs no code. Dump line `kind=ta-key-miss`; negative control `takeymiss`
 //!   (the key's kinds alone).
 
-use crate::bindings::{owner_metadata_written, ModuleBindings};
+use crate::bindings::{ModuleBindings, owner_metadata_written};
 use crate::derive::{SiteFacts, Verdict};
-use crate::model::{prim, Model, NodeId, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TokKind, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_QUIET_SITES=0` turns the fact off.

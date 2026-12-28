@@ -65,12 +65,16 @@ fn gk_g2_unknown_string_key() {
 /// (ToPropertyKey of a class: Function.prototype.toString, a String).
 #[test]
 fn gk_g2_entries_loop() {
-    let src = program("const classes = { A, B };\n        for (const [k, v] of Object.entries(classes)) g[k] = v;");
+    let src = program(
+        "const classes = { A, B };\n        for (const [k, v] of Object.entries(classes)) g[k] = v;",
+    );
     let (v, dump) = verdict(&src, "v", "/*A*/");
     assert!(proven(&v), "n.v proven, got {v:?}\n{dump}");
     // typed as a record: the pair's key may be a Number (an index name
     // of the global object, still a String property: 7.1.19)
-    let src = program("const classes: Record<string, unknown> = { A, B };\n        for (const [k, v] of Object.entries(classes)) g[k] = v;");
+    let src = program(
+        "const classes: Record<string, unknown> = { A, B };\n        for (const [k, v] of Object.entries(classes)) g[k] = v;",
+    );
     let (v, dump) = verdict(&src, "v", "/*A*/");
     assert!(proven(&v), "record loop: n.v proven, got {v:?}\n{dump}");
     let src = program("const k: any = process.argv[2] === \"a\" ? A : \"s\";\n        g[k] = B;");
@@ -144,7 +148,10 @@ fn gk_keep() {
     ] {
         let src = program(store);
         let (v, dump) = verdict(&src, "v", "/*A*/");
-        assert!(proven(&v), "{store}: console.warn is the realm's, got {v:?}\n{dump}");
+        assert!(
+            proven(&v),
+            "{store}: console.warn is the realm's, got {v:?}\n{dump}"
+        );
     }
     // (d) and the special cases solve.
     for store in [
