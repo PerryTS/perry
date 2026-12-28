@@ -19,7 +19,7 @@ use crate::expr::{
     FnCtx, current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr,
     nanbox_string_inline, operand_keeps_string, unbox_str_handle,
 };
-use crate::type_analysis::{is_declared_string_element, is_string_expr};
+use crate::type_analysis::{is_string_claim, is_string_expr};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use crate::rooting::{
@@ -439,7 +439,7 @@ fn lower_tag_dispatched_str_self_append(
         SHORT_STRING_TAG_TOP16_I64 as TAG_SSO_STR, STRING_TAG_TOP16_I64 as TAG_HEAP_STR,
     };
 
-    if !is_string_expr(ctx, rhs) && !is_declared_string_element(ctx, rhs) {
+    if !is_string_expr(ctx, rhs) && !is_string_claim(ctx, rhs) {
         // Snapshot lhs before evaluating rhs, as compound assignment requires.
         // Test the destination tag (and the rhs object-pointer tag) before any
         // ToString call. A pointer rhs needs Add's default-hint ToPrimitive, so

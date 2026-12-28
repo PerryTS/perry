@@ -679,11 +679,16 @@ pub(crate) fn string_proof_is_declared_only(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     is_definitely_string_expr(ctx, e) && !string_value_is_runtime_guaranteed(ctx, e)
 }
 
-/// `list[i]` with `list` declared a `string[]` or a `string`. Nothing checks a
-/// store into the array, and either read is `undefined` past the end, so a
-/// lowering that uses this tests the tag of the value. It asks the type of the
-/// receiver, not of the read like [`is_declared_string_expr`], to cover `text[i]`.
-pub(crate) fn is_declared_string_element(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+/// A value that is a string by its declared type only: `list[i]` with `list`
+/// declared a `string[]` or a `string`, and the result of a string method on
+/// such a value. Nothing checks a store into the array, and either read is
+/// `undefined` past the end, so a lowering that uses this tests the tag of the
+/// value. It asks the type of the receiver of a read, not of the read like
+/// [`is_declared_string_expr`], to cover `text[i]`.
+pub(crate) fn is_string_claim(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    if let Some(receiver) = string_method_receiver(e) {
+        return is_string_claim(ctx, receiver);
+    }
     let (Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }) = e else {
         return false;
     };
@@ -694,10 +699,46 @@ pub(crate) fn is_declared_string_element(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
+/// `r` of a call `r.trim()`, of a string method that returns a string.
+fn string_method_receiver(e: &Expr) -> Option<&Expr> {
+    let (Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = e else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        property, object, ..
+    } = callee.as_ref()
+    else {
+        return None;
+    };
+    matches!(
+        property.as_str(),
+        "toString"
+            | "toLowerCase"
+            | "toUpperCase"
+            | "trim"
+            | "trimStart"
+            | "trimEnd"
+            | "slice"
+            | "substring"
+            | "substr"
+            | "charAt"
+            | "repeat"
+            | "replace"
+            | "replaceAll"
+            | "padStart"
+            | "padEnd"
+            | "concat"
+            | "normalize"
+            | "at"
+            | "toWellFormed"
+    )
+    .then_some(object)
+}
+
 /// A property key that reads as a string, but may hold any value: no string is
 /// constructed for it. An element is one whatever its array was made from.
 pub(crate) fn is_claimed_string_key(ctx: &FnCtx<'_>, key: &Expr) -> bool {
-    is_declared_string_element(ctx, key) || !string_value_is_runtime_guaranteed(ctx, key)
+    is_string_claim(ctx, key) || !string_value_is_runtime_guaranteed(ctx, key)
 }
 
 /// Resolve the declared type of `<object>.<field>` when `object` is a
@@ -825,20 +866,13 @@ pub(crate) fn is_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         | Expr::OsVersion => true,
         // A chained string method needs evidence about the receiver.
         Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
-            if matches!(
-                callee.as_ref(),
-                Expr::PropertyGet { property, object, .. } if matches!(
-                    property.as_str(),
-                    "toString" | "toLowerCase" | "toUpperCase" | "trim"
-                        | "trimStart" | "trimEnd" | "slice" | "substring"
-                        | "substr" | "charAt" | "repeat" | "replace"
-                        | "replaceAll" | "padStart" | "padEnd" | "concat"
-                        | "normalize" | "at" | "toWellFormed"
-                ) && (
-                    is_string_expr(ctx, object)
-                        || (property == "toString" && is_numeric_expr(ctx, object))
-                )
-            ) =>
+            if string_method_receiver(e).is_some_and(|object| {
+                is_string_expr(ctx, object)
+                    || matches!(
+                        callee.as_ref(),
+                        Expr::PropertyGet { property, .. } if property == "toString"
+                    ) && is_numeric_expr(ctx, object)
+            }) =>
         {
             true
         }

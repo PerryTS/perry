@@ -56,3 +56,10 @@ fn a_key_that_is_only_declared_a_string_may_be_any_value() {
 fn a_key_that_is_a_string_by_construction_keeps_the_string_forms() {
     assert_eq!(accepts_any_key("String(at)"), (false, false));
 }
+
+#[test]
+fn a_character_of_an_element_tests_the_tag_of_the_element() {
+    let body = body_of_run("names[at][0]");
+    assert!(body.contains("claimed_index.string"), "{body}");
+    assert!(body.contains("@js_dyn_index_get("), "{body}");
+}

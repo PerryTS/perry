@@ -895,7 +895,7 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
                         | "replaceAll" | "padStart" | "padEnd" | "concat"
                         | "normalize" | "at" | "toWellFormed"
                 );
-                if returns_string && is_string_expr(ctx, object) {
+                if returns_string && (is_string_expr(ctx, object) || is_string_claim(ctx, object)) {
                     return Some(HirType::String);
                 }
             }

@@ -39,7 +39,7 @@ use crate::nanbox::POINTER_MASK_I64;
 use crate::rooting::with_operands_rooted;
 use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bigint_expr, is_bool_expr,
-    is_declared_string_element, is_declared_string_expr, is_numeric_expr, is_string_expr,
+    is_declared_string_expr, is_numeric_expr, is_string_claim, is_string_expr,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
@@ -1961,8 +1961,8 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     );
                     return Ok(blk.bitcast_i64_to_double(&tagged));
                 }
-                let left_element = is_declared_string_element(ctx, left);
-                let right_element = is_declared_string_element(ctx, right);
+                let left_element = is_string_claim(ctx, left);
+                let right_element = is_string_claim(ctx, right);
                 if matches!(op, CompareOp::Eq | CompareOp::Ne)
                     && (left_element || right_element)
                     && (left_element || is_declared_string_expr(ctx, left))

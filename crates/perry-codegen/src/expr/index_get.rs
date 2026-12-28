@@ -28,8 +28,8 @@ use crate::native_value::{
 };
 use crate::rooting;
 use crate::type_analysis::{
-    is_array_expr, is_claimed_string_key, is_declared_string_element, is_numeric_expr,
-    is_string_expr, receiver_class_name,
+    is_array_expr, is_claimed_string_key, is_numeric_expr, is_string_claim, is_string_expr,
+    receiver_class_name,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
@@ -772,7 +772,7 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
         index.as_ref(),
         Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
     ) || is_string_expr(ctx, index)
-        || is_declared_string_element(ctx, index)
+        || is_string_claim(ctx, index)
         || super::compare::is_proven_symbol_expr(ctx, index);
     if index_is_static_string_or_symbol {
         return Ok(None);
@@ -953,6 +953,31 @@ fn with_confined_read<'a, T>(
     let result = f(ctx);
     ctx.confined_array_read = previous;
     result
+}
+
+/// `value[index]` of a value that is only declared a string: the character read
+/// for a string, the read of any receiver otherwise.
+fn index_claimed_string(ctx: &mut FnCtx<'_>, value: &str, index: &str) -> String {
+    let is_string = crate::lower_call::property_get::emit_is_string_tag(ctx, value);
+    let string_idx = ctx.new_block("claimed_index.string");
+    let other_idx = ctx.new_cold_block("claimed_index.other");
+    let merge_idx = ctx.new_block("claimed_index.merge");
+    let string_l = ctx.block_label(string_idx);
+    let other_l = ctx.block_label(other_idx);
+    let merge_l = ctx.block_label(merge_idx);
+    ctx.block().cond_br(&is_string, &string_l, &other_l);
+    let operands = [(DOUBLE, value), (DOUBLE, index)];
+    ctx.current_block = string_idx;
+    let character = ctx
+        .block()
+        .call(DOUBLE, "js_string_index_get_boxed", &operands);
+    ctx.block().br(&merge_l);
+    ctx.current_block = other_idx;
+    let other = ctx.block().call(DOUBLE, "js_dyn_index_get", &operands);
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge_idx;
+    ctx.block()
+        .phi(DOUBLE, &[(&character, &string_l), (&other, &other_l)])
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -1431,6 +1456,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return Ok(v);
             }
 
+            if is_string_claim(ctx, object) {
+                return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
+                    Ok(index_claimed_string(ctx, &vals[0], &vals[1]))
+                });
+            }
             // String indexing fast path: `s[i]` returns the char at
             // position i as a single-char string. Handled before the
             // array path so `str[0]` doesn't fall through to a raw
@@ -1521,7 +1551,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     | Expr::SymbolFor(_)
                     | Expr::WellKnownSymbol(_)
             ) || is_string_expr(ctx, index)
-                || is_declared_string_element(ctx, index)
+                || is_string_claim(ctx, index)
                 || super::compare::is_proven_symbol_expr(ctx, index);
             // #7854 recovered a receiver's declared array type for a LOCAL
             // (`const names = e.names`), never for the read used directly as a
@@ -1882,7 +1912,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     handle_read,
                 ));
             }
-            if is_string_expr(ctx, index) || is_declared_string_element(ctx, index) {
+            if is_string_expr(ctx, index) || is_string_claim(ctx, index) {
                 let claimed_key = is_claimed_string_key(ctx, index);
                 // Dynamic string key: pass the key VALUE. It may be an SSO
                 // value (e.g. from JSON.parse, .slice, or any

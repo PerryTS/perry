@@ -33,3 +33,24 @@ function append(value: any, rounds: number): string {
 }
 for (const value of ["text on the heap", item, "writer", undefined, null, 7, NaN, true, 7n]) console.log(append(value, 4));
 try { append(Symbol("s"), 2); } catch (error) { console.log((error as Error).name); }
+
+// A character of an element, and the result of a string method on an element. An object
+// in the array has methods of its own, which return no string.
+const own: any = { 0: "zero", trim: () => 7, slice: () => item, at: () => undefined, split: () => 5, toUpperCase: () => null, length: 3 };
+function results(value: any, i: number, j: number): string {
+  const names: string[] = ["a", "b,c"].slice(); (names as any[])[1] = value;
+  const found: any = { 7: "seven", text: "item", undefined: "none", b: "letter" };
+  const got: string[] = [];
+  const add = (name: string, f: () => unknown): void => { try { got.push(name + "=" + String(f())); } catch (e) { got.push(name + "=" + (e as Error).name); } };
+  add("char", () => names[i][j]); add("char<", () => names[i][j] < "c"); add("char===", () => names[i][j] === "b"); add("char key", () => found[names[i][j]]);
+  add("trim", () => names[i].trim()); add("trim.length", () => names[i].trim().length); add("trim key", () => found[names[i].trim()]); add("trim===", () => names[i].trim() === "b,c");
+  add("trim let", () => { const t = names[i].trim(); return t.length + "|" + (t + "x") + "|" + (t === "b,c") + "|" + found[t]; });
+  add("append", () => { let s = "a start on the heap "; for (let k = 0; k < 3; k++) s += names[i].trim(); return s; });
+  add("slice let", () => { const t = names[i].slice(0, 1); return t + "!" + found[t]; }); add("at", () => found[names[i].at(0) as string]);
+  add("upper", () => { const t = names[i].toUpperCase(); return t.length + t.charCodeAt(0); });
+  add("split", () => names[i].split(",").length); add("split[0]", () => names[i].split(",")[0]);
+  add("split let", () => { const parts = names[i].split(","); let n = 0; for (let k = 0; k < parts.length; k++) n += parts[k].length; return n; });
+  return got.join(" ");
+}
+for (const value of ["b,c", " b text on the heap ", own, undefined, null, 7, ["b", "c"], Symbol("s")]) console.log(results(value, 1, 0));
+console.log(results("b", 5, 0));
