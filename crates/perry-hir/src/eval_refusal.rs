@@ -81,14 +81,20 @@ pub fn scan(module: &ast::Module, path: &str, wrapper_lines: u32) {
     take();
     WRAPPER_LINES.set(wrapper_lines as usize);
     if eval_strict_mode() {
-        scan_module(module, path, None);
+        scan_module(module, path, None, HashSet::new());
     }
 }
 
-fn scan_module(module: &ast::Module, path: &str, inside: Option<Span>) {
+fn scan_module(
+    module: &ast::Module,
+    path: &str,
+    inside: Option<Span>,
+    outer: HashSet<(String, Kind)>,
+) {
     crate::realm_reach::with_resolved(module, |module, unresolved| {
         let mut names = Names {
             unresolved,
+            outer,
             kinds: HashSet::new(),
         };
         loop {
@@ -121,6 +127,8 @@ enum Kind {
 /// can have several kinds.
 struct Names {
     unresolved: Mark,
+    /// For the text of a direct `eval`: the bindings around the call, by name.
+    outer: HashSet<(String, Kind)>,
     kinds: HashSet<(ast::Id, Kind)>,
 }
 
@@ -151,6 +159,14 @@ fn returns_global(text: Option<&str>) -> bool {
 }
 
 impl Names {
+    fn visible(&self) -> HashSet<(String, Kind)> {
+        let own = self
+            .kinds
+            .iter()
+            .map(|(id, kind)| (id.0.to_string(), *kind));
+        own.chain(self.outer.iter().cloned()).collect()
+    }
+
     fn is_unresolved(&self, ident: &ast::Ident, name: &str) -> bool {
         ident.sym.as_ref() == name && ident.ctxt.outer() == self.unresolved
     }
@@ -158,7 +174,9 @@ impl Names {
     fn is(&self, expr: &ast::Expr, kind: Kind) -> bool {
         match peel(expr) {
             ast::Expr::Ident(ident) => {
-                (ident.ctxt.outer() == self.unresolved && global_kind(&ident.sym) == Some(kind))
+                (ident.ctxt.outer() == self.unresolved
+                    && (global_kind(&ident.sym) == Some(kind)
+                        || self.outer.contains(&(ident.sym.to_string(), kind))))
                     || self.kinds.contains(&(ident.to_id(), kind))
             }
             ast::Expr::Fn(_) | ast::Expr::Arrow(_) => kind == Kind::Callable,
@@ -355,19 +373,29 @@ impl Sites<'_> {
             crate::dynamic_code::constant_source(if eval { &args[..1] } else { args }, eval)
         });
         let place = self.inside.unwrap_or(span);
-        match constant {
-            None => refuse(what, self.path, place),
-            Some(source) if by_name => {
-                if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
-                    scan_module(&body, self.path, Some(place));
-                }
-            }
-            Some(_) if self.inside.is_some() => refuse(what, self.path, place),
-            Some(_) => PENDING.with(|pending| {
-                let refusal = refusal(what, self.path, span);
-                pending.borrow_mut().insert(span.lo.0, refusal);
-            }),
+        let Some(source) = constant else {
+            return refuse(what, self.path, place);
+        };
+        let refusals = || REFUSED.with(|refused| refused.borrow().len());
+        let before = refusals();
+        if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
+            let outer = if eval && by_name {
+                self.names.visible()
+            } else {
+                HashSet::new()
+            };
+            scan_module(&body, self.path, Some(place), outer);
         }
+        if by_name || refusals() != before {
+            return;
+        }
+        if self.inside.is_some() {
+            return refuse(what, self.path, place);
+        }
+        PENDING.with(|pending| {
+            let refusal = refusal(what, self.path, span);
+            pending.borrow_mut().insert(span.lo.0, refusal);
+        });
     }
 
     fn call(&self, callee: &ast::Expr, args: &[ast::ExprOrSpread], span: Span) {
@@ -522,6 +550,14 @@ mod tests {
             "class X extends Function {} new X(s)",
             "class X extends Function { constructor(t) { super(t); } } new X(s)",
             "Function('s', 'return eval(s)')",
+            "Function.call(null, 's', 'return eval(s)')",
+            "const e = eval; eval('e(s)')",
+            "const F = Function; eval(\"eval('new F(s)')\")",
+            "Function.apply(null, ['s', 'return eval(s)'])",
+            "Reflect.construct(Function, ['s', 'return eval(s)'])",
+            "const F = Function; new F('s', 'return eval(s)')",
+            "(async () => {}).constructor('s', 'return eval(s)')",
+            "Function.call(null, 's', 'return Function.call(null, \"t\", \"return eval(t)\")')",
         ] {
             let text = format!("const s = process.argv[2], p = s;\n{source};");
             let found = refused(&text);
