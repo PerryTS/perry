@@ -25,7 +25,7 @@ pub(super) fn collect_at(point: Point) {
         POINT.set(None);
         // A pointer a frame kept across this collection reads the poison
         // word, whatever `PERRY_GC_PROTECT_FROMSPACE` says.
-        perry_runtime::arena::gc_collect_minor_poisoning_from_space();
+        perry_runtime::gc::gc_collect_minor();
     }
 }
 
@@ -131,7 +131,7 @@ fn recorder() -> i64 {
 
 extern "C" fn moving_size(_: *const ClosureHeader, _: JsThis, chunk: f64) -> f64 {
     if chunk == 2.0 {
-        perry_runtime::arena::gc_collect_minor_poisoning_from_space();
+        perry_runtime::gc::gc_collect_minor();
     }
     1.0
 }
@@ -840,7 +840,7 @@ fn abort_waiting_for_a_transform_keeps_its_answer_and_reason() {
         js_promise_run_microtasks();
         let reason = moving_value(scope);
         let answer = scope.root_raw_mut_ptr(js_writer_abort(writer, reason.get_nanbox_f64()));
-        perry_runtime::arena::gc_collect_minor_poisoning_from_space();
+        perry_runtime::gc::gc_collect_minor();
         for promise in [&answer, &closed, &read, &write] {
             assert_eq!(js_promise_state(promise.get_raw_mut_ptr()), 0);
         }
