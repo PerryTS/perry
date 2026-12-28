@@ -1,5 +1,6 @@
 // A program can add properties to a Map, a Set, a Promise, a Date or an Error. Object.values,
 // Object.entries and JSON.stringify read them as they read those of any other object.
+import { StringDecoder } from "node:string_decoder";
 class Cache extends Map { label = "cache"; }
 const kinds: [string, () => any][] = [
   ["Map", () => new Map([["key", 1]])], ["Map subclass", () => new Cache()], ["Set", () => new Set([1])],
@@ -81,6 +82,12 @@ headers[""] = 1;
 Object.defineProperty(headers, "g", { enumerable: true, configurable: true, get() { delete headers.later; return this === headers; } });
 headers.later = 1; headers.last = 2;
 console.log("Headers |", JSON.stringify(Object.entries(headers)), JSON.stringify(Object.values(headers)));
+const decoder: any = new StringDecoder("utf8");
+decoder.extra = 1;
+const list = (): string => JSON.stringify(Object.entries(decoder)) + " " + JSON.stringify(Object.values(decoder));
+console.log("StringDecoder |", list());
+Object.defineProperty(decoder, "g", { enumerable: true, get() { return 2; } });
+console.log("StringDecoder |", list());
 class Hidden { toJSON() { return undefined; } }
 const row = () => ({ first: new Hidden(), id: 1, last: new Hidden() });
 console.log("rows |", JSON.stringify([row(), row(), { first: new Hidden(), id: 2, last: { toJSON: () => 3 } }]), JSON.stringify([{ v: null }, { v: new Hidden() }, { v: { x: 1 } }]));

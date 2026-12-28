@@ -1028,12 +1028,20 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
         }
     };
     list(&keys, false);
-    let all = scope.root_raw_const_ptr(if has_getter {
+    // The names of a handle can be a list of the class of the handle, without
+    // the added ones: those are read from where they live.
+    let handle = JSValue::from_bits(value.to_bits());
+    let all = scope.root_raw_const_ptr(if !has_getter {
+        std::ptr::null()
+    } else if handle.is_handle() {
+        unsafe {
+            super::super::descriptors::handle_own_names_raw_array(handle.as_handle() as i64, false)
+        }
+        .cast_const()
+    } else {
         crate::value::js_nanbox_get_pointer(
             super::super::descriptors::js_object_get_own_property_names(source.get_nanbox_f64()),
         ) as *const ArrayHeader
-    } else {
-        std::ptr::null()
     });
     if has_getter {
         list(&all, true);
