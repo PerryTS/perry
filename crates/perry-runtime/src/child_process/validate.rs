@@ -132,22 +132,38 @@ fn cp_throw_options_object_type(value: f64) -> ! {
 pub(super) fn cp_validate_exec_file_options(value: f64) {
     let js = JSValue::from_bits(value.to_bits());
     if js.is_undefined() || js.is_null() || js.is_pointer() {
+        let shell = cp_get_field(value, b"shell");
+        if !JSValue::from_bits(shell.to_bits()).is_null() {
+            cp_validate_shell(shell);
+        }
         return;
     }
     cp_throw_options_object_type(value);
 }
 
+fn cp_validate_shell(shell: f64) {
+    let js = JSValue::from_bits(shell.to_bits());
+    if !js.is_undefined() && !js.is_bool() && !js.is_any_string() {
+        cp_throw_option_type("shell", shell);
+    }
+}
+
 fn cp_throw_option_type(name: &str, value: f64) -> ! {
     let message = format!(
-        "The \"options.{name}\" property must be of type {}. Received {}",
+        "The \"options.{name}\" property must be {}. Received {}",
         if name == "shell" {
-            "boolean or string"
+            "one of type boolean or string"
         } else {
-            "boolean"
+            "of type boolean"
         },
         crate::fs::validate::describe_received(value)
     );
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+}
+
+/// The `killSignal` check of `exec` and `execFile`, and their sync forms.
+pub(super) fn cp_validate_exec_kill_signal(options: f64) {
+    cp_validate_kill_signal(cp_get_field(options, b"killSignal"));
 }
 
 /// Node's `sanitizeKillSignal`.
@@ -303,13 +319,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
             cp_throw_option_type(name, item);
         }
     }
-    let shell = field(b"shell");
-    if !cp_is_undefined(shell)
-        && !JSValue::from_bits(shell.to_bits()).is_bool()
-        && !JSValue::from_bits(shell.to_bits()).is_any_string()
-    {
-        cp_throw_option_type("shell", shell);
-    }
+    cp_validate_shell(field(b"shell"));
 
     for name in ["timeout", "maxBuffer"] {
         let item = field(name.as_bytes());

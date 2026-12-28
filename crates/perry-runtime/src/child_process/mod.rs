@@ -134,8 +134,8 @@ pub(crate) use options::cp_resolve_program_path;
 pub(crate) use options::cp_stdio_js_value;
 pub(crate) use options::{
     CpStdio, cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options,
-    cp_build_command, cp_command_for_program, cp_read_abort_signal, cp_read_stdio,
-    cp_spawnargs_argv0, cp_stdio_from_fd, cp_stdio_slots, cp_stdio_stream_fd,
+    cp_build_command, cp_read_abort_signal, cp_read_stdio, cp_spawnargs_argv0, cp_stdio_from_fd,
+    cp_stdio_slots, cp_stdio_stream_fd,
 };
 
 // output.rs — output encoding, error shape, exit decoding.
