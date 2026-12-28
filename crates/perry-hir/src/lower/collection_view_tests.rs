@@ -540,3 +540,32 @@ fn an_asked_loops_bindings_have_no_trusted_type() {
         assert_eq!(format!("{proven:?}"), before, "{src}");
     }
 }
+
+/// `new Map` has no type (its constructor is a live global), so these loops
+/// are found by the name or by the view they call.
+#[test]
+fn unannotated_maps_and_array_entries_reach_the_index_walk() {
+    for src in [
+        "const m = new Map(); for (const [k, v] of m) { console.log(k, v); }",
+        "const m = new Map<string, number>(); for (const [, v] of m) { console.log(v); }",
+        "function f() { const m = new Map(); for (const k of m.keys()) { console.log(k); } }",
+        "class A { #m = new Map(); f() { for (const v of this.#m.values()) { console.log(v); } } }",
+        "const a: string[] = []; for (const [i, v] of a.entries()) { console.log(i, v); }",
+        "function f(a: number[]) { for (const [, v] of a.entries()) { console.log(v); } }",
+    ] {
+        let hir = format!("{:?}", lower(src));
+        assert!(hir.contains("\"collectionWalkIterator\""), "no walk: {src}");
+    }
+}
+
+#[test]
+fn a_name_bound_to_more_than_a_map_has_no_map_type() {
+    for src in [
+        "const m = new Map(); { const m = [1]; for (const e of m) { console.log(e); } }",
+        "const m = new Map(); function f(m) { for (const [k] of m) { console.log(k); } }",
+        "const m = new Set(); for (const [k] of m) { console.log(k); }",
+    ] {
+        let hir = format!("{:?}", lower(src));
+        assert!(!hir.contains("MapEntryKeyAt"), "walked as a Map: {src}");
+    }
+}

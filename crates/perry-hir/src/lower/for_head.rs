@@ -350,6 +350,15 @@ pub(crate) fn resolve_for_of_iterable_type(
     ctx: &LoweringContext,
     subject: &ast::Expr,
 ) -> Option<Type> {
+    match declared_iterable_type(ctx, subject) {
+        // Every loop over a source typed Map asks the value at its entry, so a
+        // name the module only gives a `new Map` to may stand for the type.
+        known @ (None | Some(Type::Any)) => ctx.map_names.type_of(subject).or(known),
+        known => known,
+    }
+}
+
+fn declared_iterable_type(ctx: &LoweringContext, subject: &ast::Expr) -> Option<Type> {
     match subject {
         ast::Expr::Ident(ident) => ctx.lookup_local_type(ident.sym.as_ref()).cloned(),
         ast::Expr::Member(m) => {
@@ -427,28 +436,6 @@ pub(crate) fn map_index_fast_path_head(left: &ast::ForHead) -> bool {
     }
 }
 
-/// The `[key, value]` pair a single-ident Map for-of head binds each step.
-///
-/// One fresh 2-element Array per iteration, read out of the entries buffer at
-/// the (delete-corrected) loop index — the same allocation node's Map iterator
-/// makes, and live where the `MapEntries` materialisation it replaces was a
-/// snapshot.
-pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
-    Expr::Array(
-        vec![
-            Expr::MapEntryKeyAt {
-                map: Box::new(Expr::LocalGet(arr_id)),
-                idx: Box::new(Expr::LocalGet(idx_id)),
-            },
-            Expr::MapEntryValueAt {
-                map: Box::new(Expr::LocalGet(arr_id)),
-                idx: Box::new(Expr::LocalGet(idx_id)),
-            },
-        ],
-        None,
-    )
-}
-
 /// Rewrite `for (… of m.values() / m.keys() / m.entries())` into the
 /// equivalent direct-collection `for-of` so it reaches the delete-safe index
 /// fast path below instead of the generic iterator protocol.
@@ -476,6 +463,7 @@ pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
 /// | `m.keys()` | plain ident `k` | `for (const [k] of m)` |
 /// | `m.values()` | plain ident `v` | `for (const [, v] of m)` |
 /// | `s.values()` / `s.keys()` | plain ident | `for (<head> of s)` |
+/// | `a.entries()`, `a` an array | as `m.entries()` | `for (<head> of a)` |
 ///
 /// `m.keys()` / `m.values()` with a destructuring head are left alone — `for
 /// (const [a, b] of m.values())` destructures the *value*, which the rewritten
@@ -486,14 +474,9 @@ pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
 /// object is live — so rewriting onto it would change what a body that mutates
 /// the collection observes.
 ///
-/// # Divergences this does NOT introduce
-///
-/// A patched `Map.prototype.values`, a patched
-/// `Map.prototype[Symbol.iterator]`, and an own-instance `values` shadow are
-/// **already** ignored by Perry before this rewrite (verified against the node
-/// oracle at the parent commit); the direct `for (… of m)` fast path has the
-/// same property. A `class MyMap extends Map` receiver types as `Type::Named`,
-/// not `Type::Generic`, so an overriding subclass method is never rewritten.
+/// The rewritten loop asks the value at its entry
+/// (`js_collection_walk_iterator`): a collection with a view of its own, or of
+/// a subclass, is iterated by what its method returns.
 pub(crate) fn rewrite_collection_view_for_of(
     ctx: &LoweringContext,
     stmt: &ast::ForOfStmt,
@@ -523,6 +506,9 @@ pub(crate) fn rewrite_collection_view_for_of(
     let receiver_ty = resolve_for_of_iterable_type(ctx, &member.obj);
     let is_map = type_proves_collection(receiver_ty.as_ref(), "Map");
     let is_set = type_proves_collection(receiver_ty.as_ref(), "Set");
+    let is_array = receiver_ty
+        .as_ref()
+        .is_some_and(|ty| super::collection_walk::array_element(ty).is_some());
 
     let ast::ForHead::VarDecl(var_decl) = &stmt.left else {
         return None;
@@ -579,6 +565,8 @@ pub(crate) fn rewrite_collection_view_for_of(
             }
             _ => return None,
         }
+    } else if is_array && view == "entries" && map_index_fast_path_head(&stmt.left) {
+        stmt.left.clone()
     } else {
         return None;
     };

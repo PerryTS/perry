@@ -704,7 +704,7 @@ pub(super) fn lower_stmt_for_of_inner(
     // form so it reaches the delete-safe index fast path instead of building a
     // `{ value, done }` object per element.
     let view_rewrite = rewrite_collection_view_for_of(ctx, for_of_stmt);
-    let view = CollectionView::of(for_of_stmt, view_rewrite.is_some());
+    let view = CollectionView::of(ctx, for_of_stmt, view_rewrite.is_some());
     let for_of_stmt = view_rewrite.as_ref().unwrap_or(for_of_stmt);
 
     // --- Iterator protocol path for generators ---
@@ -1068,7 +1068,8 @@ pub(super) fn lower_stmt_for_of_inner(
     // class instance field (`this.someMap`), plus #311's plain object
     // property access — see `for_head::resolve_for_of_iterable_type`,
     // which both for-of desugars share.
-    let iterable_type: Option<Type> = resolve_for_of_iterable_type(ctx, &for_of_stmt.right);
+    let iterable_type: Option<Type> =
+        view.source_type(resolve_for_of_iterable_type(ctx, &for_of_stmt.right));
 
     // If the iterable is a Map, wrap in MapEntries to convert to array
     // This handles: for (const [k, v] of myMap) { ... } AND
@@ -1246,13 +1247,10 @@ pub(super) fn lower_stmt_for_of_inner(
     let arr_type = if is_string_iter && !use_lazy_iter {
         Type::Array(Box::new(Type::String))
     } else if is_iterable_map {
-        Type::Generic {
-            base: "Map".to_string(),
-            type_args: vec![
-                map_key_type.clone().unwrap_or(Type::Any),
-                map_val_type.clone().unwrap_or(Type::Any),
-            ],
-        }
+        view.holder_type(vec![
+            map_key_type.clone().unwrap_or(Type::Any),
+            map_val_type.clone().unwrap_or(Type::Any),
+        ])
     } else if is_iterable_set {
         Type::Generic {
             base: "Set".to_string(),

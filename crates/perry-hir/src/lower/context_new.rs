@@ -193,6 +193,7 @@ impl LoweringContext {
             module_shadow_stack: Vec::new(),
             class_statics_index: HashMap::new(),
             weakref_locals: HashSet::new(),
+            map_names: Default::default(),
             finreg_locals: HashSet::new(),
             namespace_import_locals: HashSet::new(),
             native_namespace_imports: HashSet::new(),

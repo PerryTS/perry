@@ -245,6 +245,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Some(v) = class_field_update(ctx, object, property, *op, *prefix, *strict)? {
                 return Ok(v);
             }
+            if let Some(v) = private_field_update(ctx, object, property, *op, *prefix, *strict)? {
+                return Ok(v);
+            }
             // #7628's scope note: the same read-modify-write skeleton as
             // `Expr::IndexUpdate`, and the same repair — with one extra shape
             // on top. The read derives a RAW `i64` handle before
@@ -270,7 +273,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ctx,
                     &[(receiver.as_str(), None)],
                     |ctx, reads| {
-                        update_by_get_and_set(ctx, &reads[0], property, *op, *prefix, *strict)
+                        update_by_get_and_set(
+                            ctx, &reads[0], &reads[0], property, *op, *prefix, *strict,
+                        )
                     },
                 );
             }
@@ -676,18 +681,7 @@ fn class_field_update(
     if property.starts_with('#') {
         return Ok(None);
     }
-    let receiver_ok = match object {
-        Expr::This => !ctx.is_static_class_this(object) && !ctx.this_stack.is_empty(),
-        Expr::LocalGet(id) => {
-            ctx.locals.contains_key(id)
-                && !ctx.boxed_vars.contains(id)
-                && !ctx.closure_captures.contains_key(id)
-                && !ctx.module_globals.contains_key(id)
-                && !ctx.scalar_replaced.contains_key(id)
-        }
-        _ => false,
-    };
-    if !receiver_ok {
+    if !receiver_reads_one_value(ctx, object) {
         return Ok(None);
     }
     let Some(class_name) = crate::type_analysis::receiver_class_name(ctx, object) else {
@@ -709,19 +703,85 @@ fn class_field_update(
     if super::private_field_site::private_field_site(ctx, object, property, 1).is_some() {
         return Ok(None);
     }
-    update_by_get_and_set(ctx, object, property, op, prefix, strict).map(Some)
+    update_by_get_and_set(ctx, object, object, property, op, prefix, strict).map(Some)
+}
+
+/// `this`, or a local nothing can rebind between an update's read and store.
+fn receiver_reads_one_value(ctx: &FnCtx<'_>, object: &Expr) -> bool {
+    match object {
+        Expr::This => !ctx.is_static_class_this(object) && !ctx.this_stack.is_empty(),
+        Expr::LocalGet(id) => {
+            ctx.locals.contains_key(id)
+                && !ctx.boxed_vars.contains(id)
+                && !ctx.closure_captures.contains_key(id)
+                && !ctx.module_globals.contains_key(id)
+                && !ctx.scalar_replaced.contains_key(id)
+        }
+        _ => false,
+    }
+}
+
+/// `recv.#f++` of an instance private field: the site lowerings of
+/// `recv.#f` and `recv.#f = v`, each with its own brand check. The update's
+/// object is the write guard around the read guard.
+fn private_field_update(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    op: BinaryOp,
+    prefix: bool,
+    strict: bool,
+) -> Result<Option<String>> {
+    let Expr::PrivateGuard {
+        kind: 0,
+        op: 1,
+        object: read,
+        ..
+    } = object
+    else {
+        return Ok(None);
+    };
+    let Expr::PrivateGuard {
+        kind: 0,
+        op: 0,
+        object: receiver,
+        ..
+    } = read.as_ref()
+    else {
+        return Ok(None);
+    };
+    let update = |ctx: &mut FnCtx<'_>, receiver: &Expr| {
+        let on = |guard: &Expr| {
+            let mut guard = guard.clone();
+            if let Expr::PrivateGuard { object, .. } = &mut guard {
+                **object = receiver.clone();
+            }
+            guard
+        };
+        update_by_get_and_set(ctx, &on(read), &on(object), property, op, prefix, strict)
+    };
+    if receiver_reads_one_value(ctx, receiver) {
+        return update(ctx, receiver).map(Some);
+    }
+    let value = lower_expr(ctx, receiver)?;
+    crate::rooting::with_scoped_values(ctx, &[(value.as_str(), None)], |ctx, reads| {
+        update(ctx, &reads[0])
+    })
+    .map(Some)
 }
 
 /// `o.f++` / `--o.f` as `[[Get]]`, `ToNumeric`, step, `[[Set]]`, in that
 /// order and once each, through the ordinary `PropertyGet`/`PropertySet`
-/// lowerings of `receiver`, with the step inline for a plain double and the
+/// lowerings of the receiver, with the step inline for a plain double and the
 /// runtime `js_to_numeric`/`js_numeric_step` pair on a cold arm for anything
 /// else (an INT32 box, a string, a BigInt, an object with `valueOf`).
-/// `receiver` is read twice, so it must denote one value across a `valueOf`:
+/// `object` and `stored_to` name one receiver (a private field's guards
+/// differ). It is read twice, so it must denote one value across a `valueOf`:
 /// `this`, a local nothing can rebind, or a scoped temp.
 fn update_by_get_and_set(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
+    stored_to: &Expr,
     property: &str,
     op: BinaryOp,
     prefix: bool,
@@ -808,7 +868,7 @@ fn update_by_get_and_set(
     }
     let out = crate::rooting::with_scoped_values(ctx, &values, |ctx, reads| {
         let store = Expr::property_set_unsited(
-            Box::new(object.clone()),
+            Box::new(stored_to.clone()),
             property.to_string(),
             Box::new(reads[0].clone()),
         );

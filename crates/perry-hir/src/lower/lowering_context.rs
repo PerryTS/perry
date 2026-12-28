@@ -873,6 +873,8 @@ pub struct LoweringContext {
     /// `Expr::WeakRefDeref`). Pragmatic tracking — populated when lowering
     /// `let/const x = new WeakRef(...)`. Cleared on scope exit.
     pub(crate) weakref_locals: HashSet<String>,
+    /// The names the module only gives a `new Map` to, a hint for its loops.
+    pub(crate) map_names: super::pre_scan::MapNames,
     /// Local names whose value is a `FinalizationRegistry` instance (so
     /// `x.register(...)` / `x.unregister(...)` route to the dedicated HIR variants).
     pub(crate) finreg_locals: HashSet<String>,
