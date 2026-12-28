@@ -22,13 +22,15 @@ pub(super) fn lower_for_of_stmt(
     // Map/Set is the direct-collection loop written another way; see
     // `for_head::rewrite_collection_view_for_of`.
     let view_rewrite = crate::lower::rewrite_collection_view_for_of(ctx, for_of_stmt);
-    let view = CollectionView::of(for_of_stmt, view_rewrite.is_some());
+    let view = CollectionView::of(ctx, for_of_stmt, view_rewrite.is_some());
     let for_of_stmt = view_rewrite.as_ref().unwrap_or(for_of_stmt);
     // A short array literal: a counted loop over its elements
     // (`lower::for_of_guard`).
-    if let Some(stmts) = crate::lower::lower_body_literal_for_of(ctx, for_of_stmt)? {
-        result.extend(stmts);
-        return Ok(result);
+    if view != CollectionView::ArrayEntries {
+        if let Some(stmts) = crate::lower::lower_body_literal_for_of(ctx, for_of_stmt)? {
+            result.extend(stmts);
+            return Ok(result);
+        }
     }
 
     if let Some(stmts) = iterator_protocol::lower_iterator_protocol_for_of(ctx, stmt, for_of_stmt)?
@@ -49,8 +51,10 @@ pub(super) fn lower_for_of_stmt(
     // Issue #302 (class instance fields) + #311 (plain object property
     // access) — see `for_head::resolve_for_of_iterable_type`, which
     // both for-of desugars share.
-    let iterable_type: Option<Type> =
-        crate::lower::resolve_for_of_iterable_type(ctx, &for_of_stmt.right);
+    let iterable_type: Option<Type> = view.source_type(crate::lower::resolve_for_of_iterable_type(
+        ctx,
+        &for_of_stmt.right,
+    ));
 
     // Fast path: `for (const [k, v] of mapExpr)` reads flat entries
     // directly via `MapEntryKeyAt` / `MapEntryValueAt` — no pair-Array
@@ -203,21 +207,18 @@ pub(super) fn lower_for_of_stmt(
     let holder_type = if is_string_iter && !use_lazy_iter {
         Type::Array(Box::new(Type::String))
     } else if is_iterable_map {
-        Type::Generic {
-            base: "Map".to_string(),
-            type_args: vec![
-                map_type_args
-                    .as_ref()
-                    .and_then(|types| types.first())
-                    .cloned()
-                    .unwrap_or(Type::Any),
-                map_type_args
-                    .as_ref()
-                    .and_then(|types| types.get(1))
-                    .cloned()
-                    .unwrap_or(Type::Any),
-            ],
-        }
+        view.holder_type(vec![
+            map_type_args
+                .as_ref()
+                .and_then(|types| types.first())
+                .cloned()
+                .unwrap_or(Type::Any),
+            map_type_args
+                .as_ref()
+                .and_then(|types| types.get(1))
+                .cloned()
+                .unwrap_or(Type::Any),
+        ])
     } else if is_iterable_set {
         // Holder typed as Set so `__s.size` resolves through
         // `is_set_expr` to `js_set_size` instead of `.length`.

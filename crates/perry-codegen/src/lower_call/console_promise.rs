@@ -848,9 +848,21 @@ pub(crate) fn lower_split_method_call(
         // A getter or a nullish receiver throws from the lookup.
         crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
         ctx.map_kind_arm = map_arm;
-        let lookup = crate::expr::method_site::emit_method_site_lookup(
-            ctx, property, &recv, &method_id, lanes,
-        );
+        // A plain Buffer reads its builtin accessor, which the call then runs
+        // whatever an argument does to the member.
+        let numeric = match optional {
+            None => super::buffer_numeric::Accessor::of(property, args),
+            Some(_) => None,
+        }
+        .map(|accessor| (accessor, accessor.emit_plain_test(ctx, &recv)));
+        let lookup = match &numeric {
+            Some((_, plain)) => crate::expr::method_site::emit_method_site_lookup_unless(
+                ctx, property, &recv, &method_id, lanes, plain,
+            ),
+            None => crate::expr::method_site::emit_method_site_lookup(
+                ctx, property, &recv, &method_id, lanes,
+            ),
+        };
         ctx.map_kind_arm = false;
         let value = lookup.value.clone();
         let value_root =
@@ -965,16 +977,41 @@ pub(crate) fn lower_split_method_call(
             ctx.block()
                 .phi(DOUBLE, &[(&result, &hot_label), (&value, &cold_end_label)])
         } else {
-            emit_split_call_half(
-                ctx,
-                &lookup,
-                &recv_box,
-                &value,
-                &lowered_args,
-                property,
-                call_byte_offset,
-                &method_id,
-            )
+            let call_half = |ctx: &mut FnCtx<'_>| {
+                emit_split_call_half(
+                    ctx,
+                    &lookup,
+                    &recv_box,
+                    &value,
+                    &lowered_args,
+                    property,
+                    call_byte_offset,
+                    &method_id,
+                )
+            };
+            match &numeric {
+                Some((accessor, plain)) => {
+                    let builtin = ctx.new_block("bufnum.plain");
+                    let other = ctx.new_block("bufnum.other");
+                    let merge = ctx.new_block("bufnum.read_merge");
+                    let builtin_l = ctx.block_label(builtin);
+                    let other_l = ctx.block_label(other);
+                    let merge_l = ctx.block_label(merge);
+                    crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+                    ctx.block().cond_br(plain, &builtin_l, &other_l);
+                    ctx.current_block = builtin;
+                    let r = accessor.emit_builtin(ctx, &recv_box, &lowered_args);
+                    let r_from = ctx.block().label.clone();
+                    ctx.block().br(&merge_l);
+                    ctx.current_block = other;
+                    let o = call_half(ctx);
+                    let o_from = ctx.block().label.clone();
+                    ctx.block().br(&merge_l);
+                    ctx.current_block = merge;
+                    ctx.block().phi(DOUBLE, &[(&r, &r_from), (&o, &o_from)])
+                }
+                None => call_half(ctx),
+            }
         };
         // The rest of the chain (`recv.m?.(a).x`) runs on the live path,
         // with the call's result bound to its temp.
@@ -1374,6 +1411,8 @@ pub fn try_lower_native_method_str_dispatch(
                 let holder =
                     crate::layout_desc::create_families::holder_read(ctx, object, property);
                 let saved = std::mem::replace(&mut ctx.create_families.method_holder, holder);
+                let direct = super::buffer_numeric::Accessor::of(property, args)
+                    .map(|accessor| accessor.emit_direct(ctx, &recv_box, &lowered_args));
                 ctx.map_kind_arm = map_arm;
                 let result = emit_native_method_str_dispatch_lanes(
                     ctx,
@@ -1384,6 +1423,10 @@ pub fn try_lower_native_method_str_dispatch(
                     &lanes,
                 );
                 ctx.map_kind_arm = false;
+                let result = match direct {
+                    Some(direct) => direct.join(ctx, &result),
+                    None => result,
+                };
                 ctx.create_families.method_holder = saved;
                 // The group is released AFTER the dispatch, not before: the
                 // dispatcher allocates while it reads these values. That is the
