@@ -190,7 +190,13 @@ impl Model {
                     // An array-like keeps its place: the runtime's array arm
                     // iterates it (`js_get_iterator`), and the consumers
                     // that hold it as their record's payload step it there.
-                    if t == TOP || self.is_array_like(t) {
+                    // A Map or a Set has no such arm: its `@@iterator` makes
+                    // the iterator that a payload holds.
+                    let collection = self.tmpl_of(t).is_some_and(|tm| {
+                        matches!(self.tmpls[tm as usize].kind,
+                            TmplKind::BObj { what, .. } if crate::builtins::is_collection(what))
+                    });
+                    if t == TOP || (self.is_array_like(t) && !collection) {
                         self.add_tok(dst, t);
                         continue;
                     }
