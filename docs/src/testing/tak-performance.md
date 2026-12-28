@@ -35,7 +35,5 @@ with `tak log --limit 10`, or identify instruction-count steps with
 Instruction counts require Linux and Valgrind; Apple Silicon macOS can report
 timings only.
 
-This report complements the [app-pattern benchmarks](../../../benchmarks/app-patterns/README.md),
-which compare generated-program runtime against Bun and Node with checksummed
-outputs. It is separate from the published [Node/Bun performance baseline](../../../benchmarks/results/public-node-bun-v1.json)
-and `benchmark.yml`'s release regression gate.
+This report is about the compiler. [`benchmarks/`](../../../benchmarks/README.md) measures the
+compiled programs, beside Node, and holds the limits of the release gate.

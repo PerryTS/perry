@@ -10,7 +10,7 @@
 // so a divergence here is attributable.
 //
 // The promotions this file is *about* are asserted structurally elsewhere
-// (`benchmarks/repsel_census/fixtures/fixture_ptr_shape_elements.ts` carries
+// (`benchmarks/gates/repsel_census/fixtures/fixture_ptr_shape_elements.ts` carries
 // the census floor, and `perry <this file> --opt-report` lists the locals). A
 // green run with zero promotions would be a vacuous pass (#7024/#7025).
 //

@@ -225,7 +225,7 @@ echo "  [seeded schedule] same seed twice: $sched_retired == $sched_repeat (repr
 # It has to be a fault-based check, not an output check: evacuation copies
 # rather than zeroes, so a stale address still reads the correct old bytes.
 # Only unmapping retired from-space turns the latent access into a signal.
-PROBES="$(dirname "$0")/../../benchmarks/gc_ratchet/probes"
+PROBES="$(dirname "$0")/../../benchmarks/gates/gc_ratchet/probes"
 if [[ -d "$PROBES" ]]; then
   echo
   echo "== arm 7: quarantine over the gc_ratchet probes (allocation-point route) =="

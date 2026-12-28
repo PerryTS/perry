@@ -1063,7 +1063,7 @@ fn lower_arithmetic_operand(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<(String,
             // layout. Perry's `new Uint8Array(n)` is buffer-backed (length at
             // `data - 8`), so that load treats every index as out of bounds and
             // silently yields `undefined` — measured as `checksum:0` on
-            // benchmarks/suite/bench_int_arithmetic.ts. `f64_kind_from_class`
+            // benchmarks/language/int-arithmetic.ts. `f64_kind_from_class`
             // still maps "Uint8Array"/"Uint8ClampedArray" to a kind, so the
             // same hazard waits for any future caller that hands it one of
             // those receivers.

@@ -352,23 +352,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/check/check_changeset_fragment.sh "${{ github.repository }}" "${{ github.event.pull_request.number }}"
 
-      - name: Setup Node.js for benchmark harness tests
+      - name: Setup Node.js for the npm staging tests
         uses: ./.github/actions/perry/actions/setup-node # v7
         with:
-          # Kept in lockstep with benchmark.yml's peer-comparison Node via the
-          # shared .node-version pin — these harness tests exercise the same
-          # comparison scripts that job runs.
           node-version-file: .node-version
 
-      - name: Validate benchmark artifact and fallback gates
-        run: |
-          python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_benchmark_*.py' -v
-          ./tests/integration/test_benchmark_peer_fallback.sh
-          ./tests/integration/test_benchmark_output_verifier.sh
-          bash -n benchmarks/compare.sh benchmarks/quick.sh \
-            benchmarks/suite/run_benchmarks.sh benchmarks/honest_bench/run.sh \
-            benchmarks/honest_bench/harness/run_http_bench.sh \
-            tests/integration/test_benchmark_peer_fallback.sh
+      - name: Benchmark command and size budget tests
+        run: python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_benchmark_*.py' -v
 
       - name: Validate Windows LLVM runtime npm staging
         run: ./tests/integration/test_stage_npm_windows_llvm.sh
@@ -544,15 +534,6 @@ jobs:
       - name: Linux incident collector fixtures
         if: ${{ !cancelled() }}
         run: python3 tests/tooling/infrastructure/test_capture_linux_incident.py
-
-      - name: Public benchmark harness tests
-        if: ${{ !cancelled() }}
-        run: PYTHONPATH=. python3 tests/tooling/infrastructure/test_public_baseline.py
-
-      # Public benchmark evidence freshness is temporarily paused at
-      # maintainer request while compiler changes land. After a complete
-      # quiet-host baseline refresh, restore a step that runs:
-      # python3 benchmarks/ci_public_baseline_check.py
 
       # File-size gate (v0.5.1019): fails the PR if any tracked source
       # file exceeds the LOC threshold (5000 initially; eventual target
@@ -2315,7 +2296,7 @@ jobs:
           python scripts/check/check_thread_locals.py --self-test
           python scripts/check/check_thread_locals.py
           python -m unittest discover -s tests/tooling/infrastructure -p 'test*gc_ratchet.py' -v
-          python benchmarks/gc_ratchet/gc_ratchet.py validate --scope structural
+          python benchmarks/gates/gc_ratchet/gc_ratchet.py validate --scope structural
 
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
@@ -2975,7 +2956,7 @@ jobs:
   #
   # Counts, per workload and PER REPRESENTATION, how many values got each
   # unboxed representation, and compares each count against a ratcheted floor
-  # (benchmarks/repsel_census/baseline.json).
+  # (benchmarks/gates/repsel_census/baseline.json).
   #
   # Why this job exists: #7034 discovered by hand-instrumenting the compiler
   # that `Ptr<Shape>` promotes NOTHING on `batch.ts` — the object-heavy
@@ -5123,7 +5104,7 @@ jobs:
       # What users ship is the dead-stripped LINKED program, not the archive:
       # compile a few small fixtures through the real pipeline, prove each
       # binary still produces its expected output, and fail if its stripped
-      # size exceeds benchmarks/runtime_size_budget/budget.json. Between the
+      # size exceeds benchmarks/size/budget.json. Between the
       # July and September size campaigns a small program's size regrew by
       # ~50% (4.7 -> 7.1 MB) with no signal anywhere.
       - name: Runtime link absence (HWS)
@@ -5686,7 +5667,7 @@ jobs:
         if not ran:
             sys.exit("::error::the web-runtime suite ran no tests")
         PY
-    # Gzip size of the shipped bundles against benchmarks/web_runtime_size_budget/.
+    # Gzip size of the shipped bundles against benchmarks/gates/web_runtime_size_budget/.
     - name: web-runtime bundle size budget
       if: ${{ !cancelled() }}
       shell: bash

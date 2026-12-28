@@ -35,7 +35,7 @@ Run `--list` for the authoritative version with every exclusion and its reason.
 | Registry | Candidate files | Runner |
 |----------|-----------------|--------|
 | `tests/features/feature_matrix.toml` | `tests/features/probes/**/*.ts` | `scripts/generate/gen_feature_matrix.py` (`feature-matrix`) |
-| `benchmarks/compiler_output/workloads.toml` | `benchmarks/compiler_output/fixtures/**/*.ts` | `scripts/test/compiler_output_regression.py` (`compiler-output-regression`) |
+| `benchmarks/gates/compiler_output/workloads.toml` | `benchmarks/gates/compiler_output/fixtures/**/*.ts` | `scripts/test/compiler_output_regression.py` (`compiler-output-regression`) |
 | a `mod` declaration in the parent module | `crates/*/**/tests/**/*.rs` below a suite root | `cargo test` |
 
 The last one is the Rust analogue and it is worth spelling out: cargo

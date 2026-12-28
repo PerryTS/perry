@@ -60,7 +60,7 @@ PARSER_ROOTS = (
 CLAIM_ROOTS = (
     "docs",
     "scripts",
-    "benchmarks/gc_ratchet",
+    "benchmarks/gates/gc_ratchet",
     ".github/workflows",
 )
 CLAIM_SUFFIXES = {".json", ".md", ".po", ".pot", ".py", ".sh", ".yaml", ".yml"}

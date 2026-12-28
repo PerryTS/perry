@@ -121,7 +121,7 @@ jobs:
       - name: Harness unit tests and artifact validation
         run: |
           python3 -m unittest discover -s tests/tooling/infrastructure -p 'test*gc_ratchet.py' -v
-          python3 benchmarks/gc_ratchet/gc_ratchet.py validate --scope structural
+          python3 benchmarks/gates/gc_ratchet/gc_ratchet.py validate --scope structural
       - name: Decide whether this change can affect the collector
         id: relevance
         env:
@@ -143,7 +143,7 @@ jobs:
           # deliberately broad; it exists only to spare docs-only PRs a build.
           # If the listing is empty or the API failed, `set -e` already aborted
           # — the job does not silently fall through to "not relevant".
-          if grep -qE '^(crates/|benchmarks/gc_ratchet/|Cargo\.(toml|lock)$|\.github/workflows/(gc-ratchet|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|tests/(test_gc_ratchet|test_large_eden_gc_ratchet|test_measurement_runtime_gc_ratchet)\.py$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/gates/gc_ratchet/|Cargo\.(toml|lock)$|\.github/workflows/(gc-ratchet|gc)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|tests/(test_gc_ratchet|test_large_eden_gc_ratchet|test_measurement_runtime_gc_ratchet)\.py$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches collector-relevant paths; measuring."
           else
@@ -210,7 +210,7 @@ jobs:
           # A run that cannot reach the oracle now fails the gate — "we did not
           # verify" must not look like "verified" — so resolution must not be
           # left to chance.
-          python3 benchmarks/gc_ratchet/gc_ratchet.py measure \
+          python3 benchmarks/gates/gc_ratchet/gc_ratchet.py measure \
             --perry target/release/perry \
             --repeats 7 \
             --node "$(command -v node)" \
@@ -218,7 +218,7 @@ jobs:
       - name: Check against the pinned baseline
         if: steps.relevance.outputs.run == 'true'
         run: |
-          python3 benchmarks/gc_ratchet/gc_ratchet.py check \
+          python3 benchmarks/gates/gc_ratchet/gc_ratchet.py check \
             --current .bench-results/gc-ratchet-current.json \
             --profile shared_ci
       - name: Check large-Eden relocation separately
@@ -227,7 +227,7 @@ jobs:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
           PERRY_NO_AUTO_OPTIMIZE: "1"
         run: |
-          python3 benchmarks/gc_ratchet/check_large_eden_relocation.py \
+          python3 benchmarks/gates/gc_ratchet/check_large_eden_relocation.py \
             --perry target/release/perry \
             --node "$(command -v node)" \
             --output .bench-results/gc-ratchet-relocation.json
@@ -239,7 +239,7 @@ jobs:
           path: |
             .bench-results/gc-ratchet-current.json
             .bench-results/gc-ratchet-relocation.json
-            benchmarks/gc_ratchet/baseline/gc-ratchet-v1.json
+            benchmarks/gates/gc_ratchet/baseline/gc-ratchet-v1.json
           retention-days: 90
     needs:
       - route
@@ -732,7 +732,7 @@ jobs:
           pass=0
           total=0
           errs=""
-          for probe in benchmarks/gc_ratchet/probes/*.ts; do
+          for probe in benchmarks/gates/gc_ratchet/probes/*.ts; do
             total=$((total+1))
             name=$(basename "$probe" .ts)
             # #10385 replaced Windows funclets with Perry's landing-pad
@@ -809,7 +809,7 @@ jobs:
           # every compile printed `0 statepoints emitted` while its binary
           # carried hundreds. A label check could not see that; these can.
           ./target/perry-dev/perry \
-            benchmarks/gc_ratchet/probes/11_collect_at_depth.ts \
+            benchmarks/gates/gc_ratchet/probes/11_collect_at_depth.ts \
             -o /tmp/rs4gc-report-probe --statepoint-report=json 2> /tmp/rs4gc-report.json
           "$py" scripts/gc/statepoint_report_assert.py /tmp/rs4gc-report.json \
             --only-backend rs4gc \
@@ -822,7 +822,7 @@ jobs:
           # contain `try {}`, and RS4GC being the only backend that handles them
           # is the reason the bridge could be deleted (#7339, #7348).
           ./target/perry-dev/perry \
-            benchmarks/gc_ratchet/probes/09_try_catch_roots.ts \
+            benchmarks/gates/gc_ratchet/probes/09_try_catch_roots.ts \
             -o /tmp/rs4gc-try-probe --statepoint-report=json 2> /tmp/rs4gc-try.json
           "$py" scripts/gc/statepoint_report_assert.py /tmp/rs4gc-try.json \
             --only-backend rs4gc \
@@ -859,7 +859,7 @@ jobs:
           fi
           echo "walkers under test: $modes"
           checked=0
-          for probe in benchmarks/gc_ratchet/probes/*.ts; do
+          for probe in benchmarks/gates/gc_ratchet/probes/*.ts; do
             name=$(basename "$probe" .ts)
             # Binaries and oracles come from the matrix step above, same job and
             # same runner — as the walker-liveness assert already does. Missing
@@ -945,7 +945,7 @@ jobs:
 
           # Probe 09 is the whole point: it carries `try`, so every call in it
           # is an `invoke`, which the explicit bridge refuses outright (#7330).
-          probe=benchmarks/gc_ratchet/probes/09_try_catch_roots.ts
+          probe=benchmarks/gates/gc_ratchet/probes/09_try_catch_roots.ts
           # PERRY_GC_DIAG=1 at compile time too, as in the probe matrix (#11638).
           PERRY_LLVM_INPROCESS=1 PERRY_GC_DIAG=1 \
             ./target/perry-dev/perry "$probe" -o /tmp/inproc-09

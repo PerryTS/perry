@@ -92,17 +92,8 @@ run_check() {
 run_check "cargo fmt --all --check" cargo fmt --all -- --check
 
 # 2. Benchmark harness, fallback, verifier, and shell-syntax tests.
-run_check "benchmark harness tests" \
+run_check "benchmark command and size budget tests" \
     python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_benchmark_*.py' -v
-run_check "benchmark peer fallback tests" \
-    ./tests/integration/test_benchmark_peer_fallback.sh
-run_check "benchmark output verifier tests" \
-    ./tests/integration/test_benchmark_output_verifier.sh
-run_check "benchmark shell syntax" \
-    bash -n benchmarks/compare.sh benchmarks/quick.sh \
-        benchmarks/suite/run_benchmarks.sh benchmarks/honest_bench/run.sh \
-        benchmarks/honest_bench/harness/run_http_bench.sh \
-        tests/integration/test_benchmark_peer_fallback.sh
 
 # 3. Workspace membership, dependency-layering, and scope invariants.
 run_check "workspace architecture self-test" \
@@ -110,15 +101,7 @@ run_check "workspace architecture self-test" \
 run_check "workspace architecture audit" \
     python3 scripts/check/workspace_architecture.py --check --print-summary
 
-# 4. Public-artifact freshness. The freshness check fingerprints the root
-#    Cargo.toml, so editing workspace deps or lints invalidates it and the
-#    artifact needs regenerating with ./benchmarks/run_public_baseline.sh.
-run_check "public benchmark baseline tests" \
-    env PYTHONPATH=. python3 tests/tooling/infrastructure/test_public_baseline.py
-run_check "public benchmark evidence freshness" \
-    python3 benchmarks/ci_public_baseline_check.py
-
-# 5. File-size cap — a long doc comment is enough to trip this.
+# 4. File-size cap — a long doc comment is enough to trip this.
 run_check "file size limit" ./scripts/check/check_file_size.sh
 
 run_check "local binding type-proof audit self-test" \

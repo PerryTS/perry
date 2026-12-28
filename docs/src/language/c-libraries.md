@@ -396,7 +396,7 @@ rustc -O main.rs -L . -l static=calc                           # static
 
 A call into the library costs what a call into the same library written in C
 costs. There is no entry code, no check and no conversion.
-[`benchmarks/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/native-call-cost)
+[`benchmarks/gates/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/gates/native-call-cost)
 compares the two.
 
 ## What is refused
