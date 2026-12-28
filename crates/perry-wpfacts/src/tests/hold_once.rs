@@ -154,6 +154,9 @@ fn the_seeded_solve_reads_the_constructor_beside_an_unknown_callee() {
 
 /// The value of `c` is the native `native` or an unknown value; `use_` is
 /// what the program does with it.
+/// The unknown value must not be a global read by an unknown key: that may be
+/// `Function` itself, and unknown code then states a site of its own, which
+/// would stand for every row (the first reason stated is the one named).
 fn beside_unknown(native: &str, use_: &str) -> String {
     format!(
         r#"
@@ -162,7 +165,7 @@ class P {{ x: number; constructor(x: number) {{ this.x = x; }} }}
 function thr(o: any) {{ return o.x; }}
 (globalThis as any).thr = thr;
 console.log(thr(new P(1)));
-const u: any = (globalThis as any)[process.argv[2]];
+const u: any = JSON.parse(process.argv[2]);
 const src: any = process.argv[4];
 const c: any = process.argv.length > 3 ? {native} : u;
 {use_}
