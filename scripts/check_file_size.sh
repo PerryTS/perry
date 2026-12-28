@@ -28,7 +28,7 @@ crates/perry-runtime/src/map.rs	3062
 # Representation-aware set core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/set.rs	2114
 # Representation feedback core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/typed_feedback.rs	2454
+crates/perry-runtime/src/typed_feedback.rs	2450
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
 crates/perry-runtime/src/snap_census/runner.rs	4943
 # Native ABI proof cases; test organization is a separate follow-up.
