@@ -21,7 +21,7 @@ pub(crate) struct CallableModuleOutput {
     constants: Vec<String>,
     /// The content of each `add_string_constant` line, by its name here.
     literals: HashMap<String, String>,
-    ic_count: u32,
+    birth_table_count: u32,
     metadata_count: u32,
     alias_scopes: Vec<u32>,
     coalesced: HashMap<String, String>,
@@ -75,7 +75,7 @@ impl LlModule {
                 .into_iter()
                 .map(|(value, name)| (name, value))
                 .collect(),
-            ic_count: self.ic_counter,
+            birth_table_count: self.birth_table_counter,
             metadata_count: self.next_metadata_id - 1,
             alias_scopes: self.buffer_alias_scopes,
             coalesced: self.coalesced_definitions,
@@ -93,11 +93,7 @@ impl LlModule {
         mut symbols: HashMap<String, String>,
     ) -> crate::codegen::callable_reloc::Relocations {
         use crate::codegen::callable_reloc::Relocations;
-        let mut reloc = Relocations::new(
-            &self.symbol_prefix,
-            self.ic_counter,
-            self.next_metadata_id - 1,
-        );
+        let mut reloc = Relocations::new(self.birth_table_counter, self.next_metadata_id - 1);
         // A literal another group already brought keeps its one definition.
         let mut repeated = HashSet::new();
         for line in &output.constants {
@@ -160,7 +156,7 @@ impl LlModule {
             reloc.text(&mut line);
             self.string_constants.push(line);
         }
-        self.ic_counter += output.ic_count;
+        self.birth_table_counter += output.birth_table_count;
         let metadata_base = self.next_metadata_id - 1;
         self.buffer_alias_scopes
             .extend(output.alias_scopes.into_iter().map(|id| id + metadata_base));
@@ -196,14 +192,14 @@ mod tests {
             local.add_site_global(
                 "@perry_births_h_0_captures = private constant [1 x i32] [i32 1]".into(),
             );
-            local.ic_counter = 1;
+            local.birth_table_counter = 1;
             let f = local.define_function(function, crate::types::VOID, vec![]);
             f.create_block("entry").emit_raw(format!(
                 "; @perry_ic_{function}__0, @perry_births_h_0, @perry_births_h_0_captures"
             ));
             module.merge_callable(local.into_callable_output(), &input, HashMap::new());
         }
-        module.check_site_globals().unwrap();
+        module.check_sites().unwrap();
         let ir = module.to_ir();
         assert!(ir.contains("; @perry_ic_f__0, @perry_births_h_0, @perry_births_h_0_captures"));
         assert!(ir.contains("; @perry_ic_g__0, @perry_births_h_1, @perry_births_h_1_captures"));
@@ -214,11 +210,26 @@ mod tests {
         let mut module = LlModule::new("x86_64-unknown-linux-gnu");
         module.add_site_global("@perry_ic_f__0 = private global ptr null".into());
         module.add_site_global("@perry_ic_f__1 = private global ptr null".into());
-        module.check_site_globals().unwrap();
+        module.check_sites().unwrap();
         // The same name as a site that lost its ordinal would give.
         module.add_site_global("@perry_ic_f__0 = private global ptr null".into());
-        let error = module.check_site_globals().unwrap_err().to_string();
+        let error = module.check_sites().unwrap_err().to_string();
         assert!(error.contains("@perry_ic_f__0 twice"), "{error}");
+    }
+
+    #[test]
+    fn two_sites_with_one_operand_fail_the_build() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        for function in ["f", "g"] {
+            let f = module.define_function(function, crate::types::VOID, vec![]);
+            assert_eq!((f.next_site(), f.next_site()), (0, 1));
+        }
+        module.check_sites().unwrap();
+        // Two bodies of one symbol claim the same ordinals.
+        let twin = module.define_function("f", crate::types::VOID, vec![]);
+        twin.next_site();
+        let error = module.check_sites().unwrap_err().to_string();
+        assert!(error.contains("one of them in f"), "{error}");
     }
 
     /// Literals are named by content, so groups that share one share its name

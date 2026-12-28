@@ -2056,9 +2056,9 @@ pub(crate) struct FnCtx<'a> {
     /// manual SIMD = 310-320 ms vs with manual SIMD = 350-360 ms.
     pub was_unrolled: bool,
 
-    /// Module-wide number of the next closure birth table and feedback site.
-    /// Site globals do not use it: see `Self::next_site`.
-    pub ic_site_counter: u32,
+    /// Module-wide number of the next closure birth table. Sites do not use it:
+    /// see `Self::next_site`.
+    pub birth_table_counter: u32,
 
     /// (Issue #51) Names of IC globals created during lowering. After
     /// the function is emitted, the caller emits one
@@ -2943,7 +2943,9 @@ pub(crate) fn element_shape_loop_fact_for_property_get<'f>(
 mod array_iteration;
 mod inline_cache_global;
 pub(crate) use array_iteration::{array_iteration_facts, array_program_facts};
-pub(crate) use inline_cache_global::{inline_cache_global_definition, inline_cache_global_name};
+pub(crate) use inline_cache_global::{
+    inline_cache_global_definition, inline_cache_global_name, site_operands,
+};
 
 /// Record a cold-arm bailout for a compiler-private versioned-loop callback.
 /// The stack context is `[counter_slot_ptr, original_bound, resume_index]` as
@@ -3534,13 +3536,9 @@ impl<'a> FnCtx<'a> {
             .expect("valid block index")
     }
 
-    fn typed_feedback_site_id(&self, local_site_id: u32) -> u64 {
-        let mut h = 0x811c9dc5u32;
-        for b in self.strings.module_prefix().bytes() {
-            h ^= b as u32;
-            h = h.wrapping_mul(0x0100_0193);
-        }
-        (((h & 0x7fff_ffff) as u64) << 32) | local_site_id as u64
+    /// The feedback key of `site` of this function (`site_operand`).
+    fn typed_feedback_site_id(&self, site: u32) -> u64 {
+        inline_cache_global::site_operand(self.strings.module_prefix(), &self.func.name, site)
     }
 
     pub fn current_block_label(&self) -> String {

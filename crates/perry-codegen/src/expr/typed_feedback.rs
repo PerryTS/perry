@@ -290,14 +290,12 @@ pub(crate) fn emit_typed_feedback_register_site(
     contract: TypedFeedbackContract,
 ) -> String {
     let site = ctx.next_site();
-    let local_site_id = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let site_id = ctx.typed_feedback_site_id(local_site_id);
+    let site_id = ctx.typed_feedback_site_id(site);
     crate::typed_feedback_profile::register_site(site_id, &ctx.func.name, kind.label(), operation);
     // Default build: skip the no-op registration call (and its byte globals)
     // but keep the site-id stable for the guard call.
     if !typed_feedback_emission_enabled() {
-        return ctx.strings.callable_site_operand(local_site_id, site_id);
+        return site_id.to_string();
     }
     let module = if ctx.strings.module_prefix().is_empty() {
         "main".to_string()
@@ -313,7 +311,7 @@ pub(crate) fn emit_typed_feedback_register_site(
     let guard_global = emit_typed_feedback_bytes_global(ctx, site, "guard", contract.guard_name);
     let fallback_global =
         emit_typed_feedback_bytes_global(ctx, site, "fallback", contract.fallback_name);
-    let site_id_arg = ctx.strings.callable_site_operand(local_site_id, site_id);
+    let site_id_arg = site_id.to_string();
     let kind_arg = kind.raw().to_string();
     let module_len_arg = module.len().to_string();
     let function_len_arg = function.len().to_string();
@@ -340,7 +338,7 @@ pub(crate) fn emit_typed_feedback_register_site(
             (I64, &fallback_len_arg),
         ],
     );
-    ctx.strings.callable_site_operand(local_site_id, site_id)
+    site_id.to_string()
 }
 
 pub(crate) fn native_region_slug(raw: &str) -> String {
