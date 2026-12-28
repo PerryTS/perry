@@ -85,8 +85,8 @@ pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
     collect_module_const_locals, detect_top_level_await, dynamic_import_glob_pattern,
     flatten_exports, for_each_dynamic_import, for_each_dynamic_import_mut, for_each_module_expr,
-    for_each_worker_new, for_each_worker_new_mut, local_definitions, module_uses_worker_threads,
-    resolve_import_path, resolve_import_path_with_consts,
+    for_each_worker_new, for_each_worker_new_mut, import_url_address, local_definitions,
+    module_uses_worker_threads, resolve_import_path, resolve_import_path_with_consts,
     resolve_import_path_with_consts_and_params, resolve_import_path_with_context,
     resolve_worker_eval_source, resolve_worker_path, worker_url_literals,
 };
@@ -94,9 +94,9 @@ pub use egress::{EgressRefusalReason, EgressViolation, audit_module_egress};
 pub use enums::fix_imported_enums;
 pub use eval_classifier::{
     DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision, EvalSurface,
-    UNIMPLEMENTED_API_KIND, UnimplementedDecision, check_unimplemented_api,
+    UNIMPLEMENTED_API_KIND, URL_IMPORT_KIND, UnimplementedDecision, check_unimplemented_api,
     classify as classify_eval_surface, has_deferred_dynamic_code_sites, interpreted_source_sites,
-    location_string, note_dynamic_function_reachable, record_deferred_aot_site,
+    location_string, note_dynamic_function_reachable, record_deferred_aot_site, record_url_import,
     set_eval_strict_mode, set_unimplemented_strict_mode, take_deferred_eval_sites,
 };
 pub use ir::*;

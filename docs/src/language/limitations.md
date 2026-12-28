@@ -37,6 +37,8 @@ A program with such bodies links every runtime subsystem they could name. A host
 
 Dynamic `import()` and `require()` can resolve supported builtins and modules included in the compiled graph. Installing a package after compilation does not add it to that graph. Unavailable code targets fail at runtime; resolvable literals and supported finite-specifier forms can be compiled into the executable.
 
+`import(new URL("./file.js", base))`, also with `.href` or `String(...)`, can have a base that is known only at run time, such as `pathToFileURL(process.argv[1])`. When a script stands at that relative path from the importing module, Perry compiles it into the executable and prints an `Import by URL:` line. The program loads it when the address computed at run time is the `file:` URL of the script where it stood at compile time. `process.argv[1]` and `import.meta.url` give the place of the source, so it does not matter where the executable stands. A base of `process.execPath` is the place of the executable: it names the script only when both are in the same folder. Any other address, and one with a query or a fragment, rejects with `ERR_MODULE_NOT_FOUND`. The address must be written in the `import()` itself: a URL held in a variable is not followed.
+
 ### Native OpenCode plugins (#10105)
 
 The first native OpenCode deliverable follows **option A** from

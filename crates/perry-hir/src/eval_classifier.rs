@@ -594,6 +594,21 @@ pub fn record_deferred_aot_site(kind: impl Into<String>, location: impl Into<Str
     });
 }
 
+/// The kind of an `import(new URL(...))` whose file is compiled into the
+/// program. It is reported with the deferred sites, but only an address of
+/// another file fails at run time.
+pub const URL_IMPORT_KIND: &str = "import(new URL(...))";
+
+/// Record that `file` is compiled in for the `import()` at `location`.
+pub fn record_url_import(location: impl Into<String>, file: impl Into<String>) {
+    push_deferred_site(DeferredEvalSite {
+        kind: URL_IMPORT_KIND.to_string(),
+        location: location.into(),
+        detail: Some(file.into()),
+        remedy: None,
+    });
+}
+
 impl DeferredEvalSite {
     /// Is the site an `eval`/`Function` one, whose source is left to the
     /// interpreter?
