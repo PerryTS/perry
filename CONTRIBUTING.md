@@ -56,7 +56,8 @@ jobs. Never replace it with `cargo test --workspace`: Perry's per-crate feature
 sets must remain isolated.
 
 For a faster inner loop, use `cargo check -p perry` (correctness only),
-`make build-dev` (fast debug build), or `make build-prod` (opt-level 3 with
+`cargo build -p perry` (the `perry-dev` profile; `--profile dev` for the plain
+debug build), `make build-dev` (a debug build through Blaze), or `make build-prod` (opt-level 3 with
 ThinLTO and parallel codegen). The
 `.a` static archives now come from dedicated wrapper crates — build them with
 `cargo build --profile prod -p perry-runtime-static -p perry-stdlib-static` when you

@@ -10,7 +10,7 @@ program's stdout and exit status match and the host's observations (poll
 counts, descriptor numbers) satisfy the case's check.
 
     python3 tests/integration/wasi/p1-host/suite.py target/perry-dev/perry \\
-        --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \\
+        --host tests/integration/wasi/p1-host/target/perry-dev/perry-p1-host \\
         --output target/wasi-validation/p1-host --min-cases 10
 """
 
