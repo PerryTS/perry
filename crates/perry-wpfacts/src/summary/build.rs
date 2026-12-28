@@ -1912,9 +1912,9 @@ fn args_index_reads(
         }
         let nd = &nodes[n as usize];
         (labels[n as usize] == "NUMLIT"
-            && nd.range.lo == nd.range.hi
-            && (0..=u32::MAX as i64).contains(&{ nd.range.lo }))
-        .then_some(nd.range.lo as u32)
+            && nd.range().lo == nd.range().hi
+            && (0..=u32::MAX as i64).contains(&{ nd.range().lo }))
+        .then_some(nd.range().lo as u32)
     };
     let mut reads = Vec::new();
     for (ci, (h, c)) in s.cons.iter().enumerate() {

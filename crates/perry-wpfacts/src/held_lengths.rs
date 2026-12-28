@@ -321,7 +321,7 @@ pub(crate) fn collect(
 fn defined(m: &Model, t: Tok) -> bool {
     match m.arr_len.get(&t) {
         Some(&ln) => {
-            let r = m.nodes[ln as usize].range;
+            let r = m.nodes[ln as usize].range();
             !r.is_top() && !r.is_empty()
         }
         None => matches!(m.toks[t as usize], TokKind::Obj(tm, _)

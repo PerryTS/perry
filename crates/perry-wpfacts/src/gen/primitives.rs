@@ -132,7 +132,7 @@ impl<'a> Gen<'a> {
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.set_ruled(true);
-            nd.range = iv;
+            nd.set_range(iv);
         }
         self.m.add_prim(n, prim::NUM);
         self.num_lits.insert(iv.lo, n);

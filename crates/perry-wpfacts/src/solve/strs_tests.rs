@@ -388,7 +388,7 @@ fn substring_span_is_the_listed_set_for_every_reader() {
                             let mut p = 0;
                             if let Some((lo, hi)) = iv {
                                 p |= prim::NUM;
-                                m.nodes[n as usize].range = Iv::int(lo, hi);
+                                m.nodes[n as usize].set_range(Iv::int(lo, hi));
                             }
                             if u {
                                 p |= prim::UNDEF;
@@ -509,7 +509,7 @@ fn substring_of_a_long_constant_by_a_counter_is_one_entry() {
     let (start, end) = (m.node_l("start"), m.node_l("end"));
     for (n, lo) in [(start, -1), (end, 0)] {
         m.nodes[n as usize].prim = prim::NUM;
-        m.nodes[n as usize].range = Iv::int(lo, 1_i64 << 40);
+        m.nodes[n as usize].set_range(Iv::int(lo, 1_i64 << 40));
     }
     let atoms = m.atoms.len();
     let dst = m.node_l("substring-result");

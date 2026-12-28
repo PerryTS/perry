@@ -623,10 +623,10 @@ fn birth_interval_sabotage(m: &Model, tm: u32) -> Option<u32> {
         return None;
     }
     let src = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
-    if src.prim & !crate::model::prim::NUM == 0 || src.range.is_top() || src.range.is_empty() {
+    if src.prim & !crate::model::prim::NUM == 0 || src.range().is_top() || src.range().is_empty() {
         return None;
     }
-    u32::try_from(src.range.hi).ok()
+    u32::try_from(src.range().hi).ok()
 }
 
 /// The tokens `nodes` hold together, sorted and distinct.
@@ -659,7 +659,7 @@ fn const_length(m: &Model, nodes: &[NodeId]) -> Option<i64> {
         }
         let birth = *m.arr_birth_len.get(&tm)?;
         if let Some(&ln) = m.arr_len.get(&t) {
-            let r = m.nodes[ln as usize].range;
+            let r = m.nodes[ln as usize].range();
             if r.is_top() || r.lo != birth || r.hi != birth {
                 return None;
             }
@@ -1067,7 +1067,7 @@ pub(crate) fn number_range(m: &Model, n: NodeId) -> Option<(i64, i64)> {
     if node.prim != crate::model::prim::NUM || !node.pts.is_empty() {
         return None;
     }
-    let r = node.range;
+    let r = node.range();
     (!r.is_top() && !r.is_empty()).then_some((r.lo, r.hi))
 }
 
@@ -1096,7 +1096,7 @@ pub(crate) fn number_range_of(m: &Model, nodes: &[NodeId]) -> Option<(i64, i64)>
 /// nothing where every value of that instance fails it, and the prims stay).
 /// `None`: its Numbers have no bound.
 fn copy_interval(node: &crate::model::Node) -> Option<crate::model::Iv> {
-    (!node.range.is_top()).then_some(node.range)
+    (!node.range().is_top()).then_some(node.range())
 }
 
 /// `facts_of` of one node, for a caller that joins over the nodes itself
@@ -1147,7 +1147,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         out.int_demand |= node.int_demand();
         out.zero_tol |= node.zs_tol();
         if i == 0 {
-            range = node.range;
+            range = node.range();
             unbounded = range.is_top() || range.is_empty();
         } else {
             match copy_interval(node) {
@@ -1195,7 +1195,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
         out.int_range = Some((range.lo, range.hi));
     } else if let Some(shared) = nodes
         .first()
-        .map(|&n| m.nodes[n as usize].range)
+        .map(|&n| m.nodes[n as usize].range())
         .filter(|r| !r.is_top() && !r.is_empty())
     {
         out.price_range = Some((shared.lo, shared.hi));
@@ -1330,7 +1330,7 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
 pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep {
     let (lo, fixed) = match m.arr_len.get(&t) {
         Some(&ln) => {
-            let r = m.nodes[ln as usize].range;
+            let r = m.nodes[ln as usize].range();
             if r.is_top() || r.is_empty() {
                 (0, false)
             } else {
@@ -1351,10 +1351,10 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
     let elem = match m.all_fields.get(&t) {
         Some(&e) => {
             let node = &m.nodes[e as usize];
-            let int32 = !node.range.is_top()
-                && !node.range.is_empty()
-                && node.range.lo >= i64::from(i32::MIN)
-                && node.range.hi <= i64::from(i32::MAX);
+            let int32 = !node.range().is_top()
+                && !node.range().is_empty()
+                && node.range().lo >= i64::from(i32::MIN)
+                && node.range().hi <= i64::from(i32::MAX);
             let numbers = node.prim == crate::model::prim::NUM && node.pts.is_empty();
             if m.arr_elem_sabotage && node.prim & crate::model::prim::NUM != 0 {
                 ElemRep::F64
@@ -1428,7 +1428,7 @@ pub(crate) fn number_rep_of_nodes(m: &Model, nodes: &[NodeId]) -> Rep {
             return Rep::Boxed;
         }
         values |= node.prim != 0;
-        range = range.join(node.range);
+        range = range.join(node.range());
         demand |= node.int_demand();
     }
     if !values {
@@ -1496,12 +1496,12 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                         .iter()
                         .map(|&c| {
                             let nd = &m.nodes[c as usize];
-                            let r = if nd.range.is_top() {
+                            let r = if nd.range().is_top() {
                                 "top".to_string()
-                            } else if nd.range.is_empty() {
+                            } else if nd.range().is_empty() {
                                 "none".to_string()
                             } else {
-                                format!("[{},{}]", { nd.range.lo }, { nd.range.hi })
+                                format!("[{},{}]", { nd.range().lo }, { nd.range().hi })
                             };
                             format!("{:#x}/{}/{r}", nd.prim, nd.pts.to_sorted().len())
                         })
@@ -1579,7 +1579,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
                 let node = &m.nodes[n as usize];
                 prims |= node.prim;
                 other |= !node.pts.is_empty();
-                range = range.join(node.range);
+                range = range.join(node.range());
                 demand |= node.int_demand();
                 zsign |= node.zsign();
             }

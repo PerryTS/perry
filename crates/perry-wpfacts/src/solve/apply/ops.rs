@@ -50,7 +50,7 @@ impl Model {
                             && nd.prim & prim::NUM != 0
                             && nd.prim & !(prim::NUM | prim::STR) == 0
                         {
-                            nd.range
+                            nd.range()
                         } else {
                             m.range_input(x)
                         }

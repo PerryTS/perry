@@ -230,7 +230,7 @@ impl Model {
     pub(super) fn excl_parts(&mut self, n: NodeId) -> Option<(Arc<[Part]>, bool)> {
         let (p, toks, strs, rg) = {
             let x = &self.nodes[n as usize];
-            (x.prim, x.pts.to_sorted(), x.strs, x.range)
+            (x.prim, x.pts.to_sorted(), x.strs, x.range())
         };
         let mut out = Vec::new();
         // Rule NUM-TEXT, ECMA-262 6.1.6.1.20 Number::toString(x, 10): the
@@ -647,7 +647,7 @@ impl Model {
     /// The one integer Number `n` holds (nothing else), within ±2^53.
     pub(super) fn one_int_point(&self, n: NodeId) -> Option<i64> {
         let x = &self.nodes[n as usize];
-        let iv = x.range;
+        let iv = x.range();
         (x.prim == prim::NUM
             && x.pts.is_empty()
             && !x.frac()
@@ -962,7 +962,7 @@ impl Model {
         if x.prim != prim::NUM || !x.pts.is_empty() {
             return Some(None);
         }
-        let iv = x.range;
+        let iv = x.range();
         if iv.is_empty() {
             return None;
         }
