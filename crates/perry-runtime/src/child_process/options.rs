@@ -871,16 +871,20 @@ mod tests {
     fn a_closed_extra_slot_cannot_be_duplicated_to_a_different_slot() {
         use super::{CpStdio, cp_apply_extra_stdio};
         use std::os::fd::AsRawFd;
-        let (reader, writer) = std::io::pipe().unwrap();
-        let same = reader.as_raw_fd();
-        let other = writer.as_raw_fd();
-        drop((reader, writer));
+        let file = std::fs::File::open("/dev/null").unwrap();
+        // Keep the closed number out of the range reused by the test harness.
+        // SAFETY: file is live and F_DUPFD_CLOEXEC returns an owned descriptor.
+        let closed = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 64) };
+        assert!(closed >= 64);
+        assert_eq!(unsafe { libc::close(closed) }, 0);
+
         let mut command = std::process::Command::new("/bin/sh");
-        let mut slots = vec![CpStdio::Ignore; same as usize + 1];
-        slots[same as usize] = CpStdio::Fd(same);
+        let mut slots = vec![CpStdio::Ignore; closed as usize + 1];
+        slots[closed as usize] = CpStdio::Fd(closed);
         cp_apply_extra_stdio(&mut command, &slots).unwrap();
         drop(command);
-        slots[same as usize] = CpStdio::Fd(other);
+        slots[closed as usize] = CpStdio::Ignore;
+        slots.push(CpStdio::Fd(closed));
         let mut command = std::process::Command::new("/bin/sh");
         let err = cp_apply_extra_stdio(&mut command, &slots).unwrap_err();
         assert_eq!(err.raw_os_error(), Some(libc::EBADF));
