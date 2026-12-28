@@ -429,6 +429,9 @@ pub const fn fill_birth_layout(rest: bool) -> u16 {
 /// `gc::GC_ARRAY_CUSTOM_PROTO`: a `GC_TYPE_ARRAY`'s `_reserved` bit saying its
 /// `[[Prototype]]` was retargeted.
 pub const GC_ARRAY_CUSTOM_PROTO: u16 = 0x40;
+/// `gc::GC_ARRAY_ARGUMENTS_OBJECT`: a `GC_TYPE_ARRAY`'s `_reserved` bit saying
+/// that it is a function's `arguments`.
+pub const GC_ARRAY_ARGUMENTS_OBJECT: u16 = 0x200;
 /// The largest capacity the packed-f64 counted loop admits
 /// (`typed_feedback::packed_f64_loop_admits_live_array`).
 pub const PACKED_F64_LOOP_MAX_CAPACITY: u32 = 16_000_000;
@@ -1359,31 +1362,6 @@ pub const BUFFER_NUMERIC_BIG_ENDIAN: i32 = 1 << 4;
 pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
 pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
 pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
-
-/// The class ids of the built-in iterator objects that compiled loops step in
-/// place.
-pub const ARRAY_ITERATOR_CLASS_ID: u32 = 0xFFFF_0006;
-pub const MAP_ITERATOR_CLASS_ID: u32 = 0xFFFF_0007;
-pub const SET_ITERATOR_CLASS_ID: u32 = 0xFFFF_0008;
-/// The slots of those objects: what they iterate, the next index, one of the
-/// `ITERATOR_KIND_*` and, for a `Map` or a `Set`, the compaction epoch that the
-/// index counts from.
-pub const ITERATOR_BACKING_SLOT: usize = 0;
-pub const ITERATOR_CURSOR_SLOT: usize = 1;
-pub const ITERATOR_KIND_SLOT: usize = 2;
-pub const ITERATOR_EPOCH_SLOT: usize = 3;
-pub const ITERATOR_KIND_VALUES: i32 = 0;
-pub const ITERATOR_KIND_KEYS: i32 = 1;
-pub const ITERATOR_KIND_ENTRIES: i32 = 2;
-
-/// Operand bits of `js_array_record_stack_enter`: ask for the packed-f64
-/// admission of an array, or for the kind of a built-in iterator.
-pub const RECORD_ENTER_COUNTED: u32 = 1;
-pub const RECORD_ENTER_ITERATOR_KIND: u32 = 2;
-/// Where its verdict holds the kind that [`RECORD_ENTER_ITERATOR_KIND`] asks
-/// for, plus one. Zero: the record holds no iterator that a loop may step in
-/// place.
-pub const RECORD_ITERATOR_KIND_SHIFT: u32 = 2;
 
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen

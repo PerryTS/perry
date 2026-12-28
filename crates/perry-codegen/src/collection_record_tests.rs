@@ -201,40 +201,64 @@ fn a_plain_collection_is_entered_and_ended_inline() {
     }
 }
 
-/// The method is called as anywhere else, and the loop steps the iterator that
-/// it returned.
+/// IR of a loop over `m.<method>()`, of an `m` whose type is not known.
+fn view_loop(head: &str, method: &str) -> String {
+    ir(&format!(
+        "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += 1; return t; }}\n"
+    ))
+}
+
+/// A `Map`, a `Set` or an Array with nothing of its own goes around the call,
+/// and the loop steps it as a loop over the collection itself.
 #[test]
-fn a_view_is_called_and_its_iterator_steps_inline() {
-    for method in ["keys", "values", "entries"] {
-        let head = if method == "entries" { "[k, v]" } else { "k" };
-        let f = ir(&format!(
-            "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += k; return t; }}\n"
-        ));
+fn a_view_of_a_plain_receiver_makes_no_call() {
+    for (head, method) in [("k", "keys"), ("v", "values"), ("[k, v]", "entries")] {
+        let f = view_loop(head, method);
         assert!(f.contains(&format!("@js_bm_{method}0(")), "{method}: {f}");
-        assert!(!has_block(&f, "collection.entry.cell"), "{method}: {f}");
-        for block in ["view.step", "collection.map.live", "collection.set.live"] {
-            assert!(has_block(&f, block), "{method} {block}: {f}");
+        for name in ["collection.entry.plain", "view.source.plain_array"] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                let goes_around = block.iter().any(|i| i.contains("%view.source.done."));
+                assert!(goes_around, "{method} {name}: {block:#?}");
+            }
         }
+        for name in [
+            "collection.entry.plain",
+            "view.source.plain_array",
+            "view.source.done",
+            "view.entry.held",
+            "collection.step",
+            "collection.map.live",
+            "collection.set.live",
+        ] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                assert!(
+                    !block.iter().any(|i| may_collect(i)),
+                    "{method} {name}: {block:#?}"
+                );
+            }
+        }
+        assert!(dispatches(&f, 7) && dispatches(&f, 9), "{method}: {f}");
         let takes_pairs = method == "entries";
-        for block in ["view.array", "apattern.entry"] {
-            assert_eq!(has_block(&f, block), takes_pairs, "{method} {block}: {f}");
-        }
-        for block in blocks(&f, "view.step") {
-            assert!(
-                !block.iter().any(|i| may_collect(i)),
-                "{method}: {block:#?}"
-            );
-        }
+        assert_eq!(
+            has_block(&f, "apattern.entry"),
+            takes_pairs,
+            "{method}: {f}"
+        );
     }
 }
 
-/// Only the runtime makes the pair that the program sees.
+/// The dispatcher makes the pair of a `Map`. Any other receiver is called.
 #[test]
-fn an_entries_loop_that_needs_the_pair_steps_in_the_runtime() {
-    let f = ir(
-        "export function f(m: any): any { let t = 0; for (const e of m.entries()) t += e.length; return t; }\n",
-    );
-    assert!(!has_block(&f, "view.step") && dispatches(&f, 6), "{f}");
+fn an_entries_loop_that_needs_the_pair_goes_around_the_call_for_a_map() {
+    let f = view_loop("e", "entries");
+    assert!(has_block(&f, "view.source.map"), "{f}");
+    assert!(!has_block(&f, "view.source.array"), "{f}");
+    assert!(dispatches(&f, 6), "{f}");
+    assert!(!dispatches(&f, 7) && !dispatches(&f, 9), "{f}");
 }
 
 /// A program's own `values()` may return an array, which keeps its indexed head.

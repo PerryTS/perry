@@ -115,9 +115,12 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
         return make_pair_array(read!(value), read!(index));
     }
     let unpaired = op == 7;
-    let op = if unpaired { 6 } else { op };
-    let collection =
-        read!(protocol) != 0.0 && JSValue::from_bits(read!(next).to_bits()).is_number();
+    // Operation 9 is 6 for a loop that steps an array by index in protocol mode.
+    let viewed_array = op == 9;
+    let op = if unpaired || viewed_array { 6 } else { op };
+    let collection = !viewed_array
+        && read!(protocol) != 0.0
+        && JSValue::from_bits(read!(next).to_bits()).is_number();
     if collection && matches!(op, 1 | 6) {
         return f64::from_bits(if step_collection(record, unpaired) {
             crate::value::TAG_TRUE
@@ -132,7 +135,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     let index = read!(index);
     // Closing a collection's intrinsic iterator is unobservable.
     let state = if collection { 2.0 } else { read!(state) };
-    let protocol = read!(protocol);
+    let protocol = if viewed_array { 0.0 } else { read!(protocol) };
     clear_record(record);
     match op {
         1 | 6 if op == 1 || protocol != 0.0 => {
@@ -181,6 +184,11 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             let current = super::iterator_step::record_current_head(payload.get_nanbox_f64(), true);
             write!(payload, current);
             write!(value, value);
+            if viewed_array {
+                // `clear_record` took the number that says the record has no
+                // iterator to close.
+                write!(next, 0.0);
+            }
             return f64::from_bits(crate::value::TAG_FALSE);
         }
         5 => {
@@ -362,6 +370,33 @@ mod tests {
             );
             assert_eq!(record.payload.to_bits(), TAG_UNDEFINED);
             assert_eq!(record.value.to_bits(), TAG_UNDEFINED);
+        }
+    }
+    /// The record of a loop over a view of an array stays one with no iterator.
+    #[test]
+    fn a_viewed_array_steps_by_index_in_protocol_mode() {
+        let _stable = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let array = super::super::js_array_push_f64(super::super::js_array_alloc(1), 17.0);
+            let mut record = ArrayStackRecord {
+                payload: crate::value::js_nanbox_pointer(array as i64),
+                next: 0.0,
+                value: f64::from_bits(TAG_UNDEFINED),
+                index: 0.0,
+                state: 0.0,
+                protocol: 1.0,
+            };
+            assert_eq!(
+                js_array_record_stack_dispatch(&mut record, 9).to_bits(),
+                crate::value::TAG_FALSE
+            );
+            assert_eq!((record.value, record.next), (17.0, 0.0));
+            record.index = 1.0;
+            assert_eq!(
+                js_array_record_stack_dispatch(&mut record, 9).to_bits(),
+                crate::value::TAG_TRUE
+            );
+            assert_eq!(record.payload.to_bits(), TAG_UNDEFINED);
         }
     }
     #[test]

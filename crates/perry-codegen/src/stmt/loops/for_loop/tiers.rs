@@ -65,7 +65,7 @@ fn lower_for_after_bases(
     update: Option<&perry_hir::Expr>,
     body: &[Stmt],
 ) -> Result<()> {
-    let outer = crate::collection_record::begin(ctx, condition, body)?;
+    let outer = crate::collection_record::begin(ctx, condition);
     lower_for_in_its_tier(ctx, init, condition, update, body)?;
     crate::collection_record::end(ctx, outer)
 }
