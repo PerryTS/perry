@@ -109,3 +109,11 @@ class Asked { get toJSON() { asked++; return undefined; } }
 const boxed: any = Object(1);
 boxed.toJSON = () => { asked++; return "boxed"; };
 console.log("indented array |", JSON.stringify([{ toJSON: () => () => 1 }, { toJSON: () => undefined }, { toJSON: () => Symbol("s") }, nested, quiet, [nested], new Asked(), boxed, new Map(), new Proxy({ x: 1 }, {}), Object(1), new Date(0), null], null, 1), asked);
+// A getter that deletes the last property of a view, and a callable proxy that answers with itself the first time.
+for (const run of [(v: any) => JSON.stringify(v), (v: any) => JSON.stringify(v, null, 1), (v: any) => JSON.stringify(v, (_, x) => x), (v: any) => JSON.stringify(v, ["a", "b", "0"])]) {
+  const once = (make: () => any): any => { const v = make(); Object.defineProperty(v, "toJSON", { configurable: true, get() { delete v.toJSON; return undefined; } }); return v; };
+  for (const make of [() => Buffer.from([1]), () => new Uint8Array([1]), () => new DataView(new ArrayBuffer(1))]) console.log("last |", run({ a: once(make) }), run([once(make)]), run(once(make)));
+  let calls = 0;
+  const p: any = new Proxy(function () {}, { get: (target, key, receiver) => (key === "toJSON" ? () => (++calls === 1 ? p : 7) : Reflect.get(target, key, receiver)) });
+  console.log("proxy |", run({ a: p, b: { toJSON() { return [p]; } } }), calls);
+}

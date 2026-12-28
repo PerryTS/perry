@@ -19,9 +19,16 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
     let is_view = super::replacer::is_buffer_family(ptr);
-    // Only the walk of a view with properties of its own takes the verdict.
+    // A verdict that no walk takes would answer for a later occurrence of the
+    // value. The bytes of a view without properties of its own have their own
+    // writer, and a callable proxy has no JSON text.
+    let is_walked = if is_view {
+        view_has_own_names(ptr)
+    } else {
+        !crate::proxy_hooks::proxy_wraps_callable(value)
+    };
     let hand_over = |live: usize| {
-        if !is_view || view_has_own_names(live as *const u8) {
+        if is_walked {
             TO_JSON_RESOLVED_FOR.with(|c| c.set(live));
         }
     };
@@ -122,8 +129,10 @@ pub(super) unsafe fn view_has_own_names(ptr: *const u8) -> bool {
 }
 
 /// Serialize a typed array, Buffer, ArrayBuffer or DataView by its properties
-/// when it has some of its own, or when a replacer sees them. `false` leaves it
-/// to the writer of its bytes.
+/// when it has some of its own, or when a replacer sees them. So is one whose
+/// `toJSON` was looked up: the getter can have deleted the last of them, and the
+/// writer of a Buffer's bytes would apply the inherited `toJSON`. `false` leaves
+/// it to the writer of its bytes.
 pub(super) unsafe fn try_stringify_view(
     ptr: *const u8,
     buf: &mut String,
@@ -132,7 +141,10 @@ pub(super) unsafe fn try_stringify_view(
     replacer: Replacer<'_>,
     prepared: bool,
 ) -> bool {
-    if matches!(replacer, Replacer::None) && !view_has_own_names(ptr) {
+    if matches!(replacer, Replacer::None)
+        && !view_has_own_names(ptr)
+        && TO_JSON_RESOLVED_FOR.with(|c| c.get()) != ptr as usize
+    {
         return false;
     }
     stringify_members(
