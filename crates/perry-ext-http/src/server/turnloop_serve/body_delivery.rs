@@ -111,7 +111,7 @@ fn flush_body(id: &RootedSocket) -> bool {
     if ended {
         // The `'end'` listeners answer before a deferred EOF closes the
         // connection, as they do after node's `kOnMessageComplete`.
-        unsafe { crate::server::types::js_promise_run_microtasks() };
+        unsafe { crate::server::types::js_promise_run_microtasks_await_loop() };
         end_feed(id, state.get());
     } else {
         set_reading(id, wants);

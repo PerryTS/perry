@@ -10,7 +10,7 @@ use perry_ffi::{get_handle, get_handle_mut};
 use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
 use crate::server::server::{HttpPendingRequest, finalize_or_park_request};
 use crate::server::turnloop_serve as serve;
-use crate::server::types::{js_promise_run_microtasks, js_promise_run_microtasks_await_loop};
+use crate::server::types::js_promise_run_microtasks_await_loop;
 
 /// Non-blocking try_recv for HTTP/2 pending requests. Called by
 /// `js_node_http_server_process_pending` in `server.rs` each tick.
@@ -202,7 +202,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         crate::server::response_end::run_held_tail(pending.response_handle());
         super::server_stream::settle(pending.h2_stream_handle);
     }
-    unsafe { js_promise_run_microtasks() };
+    unsafe { js_promise_run_microtasks_await_loop() };
     // A listener may resume after `drain`, a timer, or an await. Keep the
     // handles alive and let the shared pump deliver drain events.
     pending.response = res_root.get();
