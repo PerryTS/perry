@@ -2680,6 +2680,10 @@ pub struct Model {
     /// (`builtins::runs_source_text`), a bit per token, set when the token
     /// is made. `escaped_beside_top` keeps them beside ⊤.
     pub source_text_bits: Vec<u64>,
+    /// Rule R-HOLD-FIRST: this analysis is the held one solved first (the
+    /// realm held and the interpreter's effects in force from the seed,
+    /// before any site named itself).
+    pub held_first: bool,
     /// Negative control `sitetoken`: `source_text_bits` stays empty.
     pub source_text_off: bool,
     /// How many distinct intrinsics have reached unknown code

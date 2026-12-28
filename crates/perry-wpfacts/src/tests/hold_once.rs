@@ -128,7 +128,9 @@ fn the_seeded_solve_keeps_the_site_that_held() {
     for order in orders() {
         let interp = held_interp(order, None);
         assert!(
-            interp.as_deref().is_some_and(|s| s.contains("Function(...)")),
+            interp
+                .as_deref()
+                .is_some_and(|s| s.contains("Function(...)")),
             "{order:?}: {interp:?}"
         );
     }
@@ -142,7 +144,9 @@ fn the_seeded_solve_reads_the_constructor_beside_an_unknown_callee() {
     for order in orders() {
         let interp = held_interp(order, Some("holdcause"));
         assert!(
-            interp.as_deref().is_some_and(|s| s.contains("Function(...)")),
+            interp
+                .as_deref()
+                .is_some_and(|s| s.contains("Function(...)")),
             "{order:?}: {interp:?}"
         );
     }
@@ -174,17 +178,49 @@ fn every_call_of_a_source_text_native_beside_an_unknown_value_is_a_site() {
     let rows = [
         ("Function", "console.log(c(src));", "Function(...)"),
         ("Function", "console.log(new c(src));", "Function(...)"),
-        ("Function", "console.log(c.call(null, src));", "Function(...)"),
-        ("Function", "console.log(c.apply(null, [src]));", "Function(...)"),
-        ("Function", "console.log(c.bind(null, src)());", "Function(...)"),
-        ("Function", "console.log(Reflect.construct(c, [src]));", "Function(...)"),
-        ("Function", "console.log(Reflect.apply(c, null, [src]));", "Function(...)"),
+        (
+            "Function",
+            "console.log(c.call(null, src));",
+            "Function(...)",
+        ),
+        (
+            "Function",
+            "console.log(c.apply(null, [src]));",
+            "Function(...)",
+        ),
+        (
+            "Function",
+            "console.log(c.bind(null, src)());",
+            "Function(...)",
+        ),
+        (
+            "Function",
+            "console.log(Reflect.construct(c, [src]));",
+            "Function(...)",
+        ),
+        (
+            "Function",
+            "console.log(Reflect.apply(c, null, [src]));",
+            "Function(...)",
+        ),
         ("(0, eval)", "console.log(c(src));", "indirect eval"),
-        ("(0, eval)", "console.log(c.call(null, src));", "indirect eval"),
+        (
+            "(0, eval)",
+            "console.log(c.call(null, src));",
+            "indirect eval",
+        ),
         ("vm.runInNewContext", "console.log(c(src, {}));", "node:vm"),
-        ("vm.runInNewContext", "console.log(c.call(null, src, {}));", "node:vm"),
+        (
+            "vm.runInNewContext",
+            "console.log(c.call(null, src, {}));",
+            "node:vm",
+        ),
         ("vm.Script", "console.log(new c(src));", "node:vm"),
-        ("vm.Script", "console.log(Reflect.construct(c, [src]));", "node:vm"),
+        (
+            "vm.Script",
+            "console.log(Reflect.construct(c, [src]));",
+            "node:vm",
+        ),
     ];
     let mut bad = Vec::new();
     for (native, use_, want) in rows {
@@ -227,7 +263,77 @@ fn a_source_text_native_beside_an_unknown_value_changes_no_verdict() {
                 };
                 shape(&facts_with(&beside_unknown("Function", use_), cfg)).1
             };
-            assert_eq!(verdicts("holdfirst"), verdicts("holdfirst,sitetoken"), "{order:?} {use_}");
+            assert_eq!(
+                verdicts("holdfirst"),
+                verdicts("holdfirst,sitetoken"),
+                "{order:?} {use_}"
+            );
         }
     }
+}
+
+fn interp_of(src: &str, sabotage: Option<&str>) -> Option<String> {
+    let cfg = FactsConfig {
+        dynamic_code: Some("E14 test".into()),
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    facts_with(src, cfg).interp
+}
+
+/// R-HOLD-FIRST: with the interpreter linked the held analysis is solved
+/// first; the site ran in it, so it is the result (the same one the unheld
+/// solve reaches after it stops at the site and starts again held).
+#[test]
+fn held_first_is_the_result_where_a_site_runs() {
+    let on = held_interp(crate::model::WlOrder::Fifo, None);
+    let off = held_interp(crate::model::WlOrder::Fifo, Some("holdfirst"));
+    assert!(
+        on.as_deref().is_some_and(|s| s.contains("Function(...)")),
+        "{on:?}"
+    );
+    assert_eq!(on, off);
+}
+
+/// No site runs, held or not: the unheld analysis is the result, as without
+/// the rule.
+#[test]
+fn held_first_gives_way_where_no_site_runs() {
+    let src = r#"
+class P { x: number; constructor(x: number) { this.x = x; } }
+function thr(o: any) { return o.x; }
+console.log(thr(new P(1)));
+"#;
+    let cfg = |sabotage: Option<&str>| FactsConfig {
+        dynamic_code: Some("E14 test".into()),
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    let on = facts_with(src, cfg(None));
+    let off = facts_with(src, cfg(Some("holdfirst")));
+    assert_eq!(on.interp, None);
+    assert_eq!(shape(&on), shape(&off));
+    assert!(matches!(
+        site(&on, "x").verdict,
+        Verdict::T0Mono | Verdict::T0Set
+    ));
+}
+
+/// A site that only a held realm could make live (the function is stored on
+/// `Math` and the program never calls it): the held analysis meets no site
+/// that runs, so the result is the unheld one, as without the rule
+/// (`holdfirst`).
+#[test]
+fn held_first_keeps_no_site_only_a_held_realm_reaches() {
+    let src = r#"
+(Math as any).zzRun = function () { return new Function("return 1")(); };
+console.log([1, 2].length);
+"#;
+    let on = interp_of(src, None);
+    let off = interp_of(src, Some("holdfirst"));
+    assert!(
+        !on.as_deref().is_some_and(|s| s.contains("new Function")),
+        "{on:?}"
+    );
+    assert_eq!(on, off);
 }

@@ -596,6 +596,11 @@ enum Hold {
     /// named it (`Model::hold_why`), and with what the stopped solve had
     /// derived about interpreted code in force from the seed.
     Seeded(Option<String>, InterpCause),
+    /// Rule R-HOLD-FIRST: held from the seed with the interpreter's effects
+    /// in force and no site named (`Model::dyn_eval` unset), before any
+    /// unheld solve. A provenance or ledger run (they trace the first hold
+    /// of the unheld solve) takes it as `Once`.
+    First,
 }
 
 /// Rule R-HOLD-CAUSE: what the solve that stopped at its first hold had
@@ -668,7 +673,17 @@ fn generate<'a>(
         g.m.source_text_off = true;
         g.m.source_text_bits.clear();
     }
+    let hold = match hold {
+        Hold::First if g.m.prov.is_some() || g.m.ledger.is_some() => Hold::Once,
+        h => h,
+    };
     match &hold {
+        Hold::First => {
+            let r =
+                g.m.reason("an intrinsic of the realm: unknown code holds the realm");
+            g.m.hold_realm(r);
+            g.m.held_first = true;
+        }
         Hold::Once => g.m.restart_on_hold = loud && g.m.prov.is_none(),
         Hold::Seeded(why, _) => {
             let r = match why {
@@ -1196,12 +1211,19 @@ fn generate<'a>(
     if (cfg.profile || cfg.explain) && loud {
         eprintln!("perry: wpfacts {}", g.m.sum.stats);
     }
-    // R-HOLD-CAUSE: interpreted code runs from the first step of the solve.
-    // Stated here, after generation, it meets what a site met in the solve
-    // meets: every global and field generation made.
+    // R-HOLD-CAUSE, R-HOLD-FIRST: interpreted code runs from the first step
+    // of the solve. Stated here, after generation, it meets what a site met
+    // in the solve meets: every global and field generation made. The place
+    // decides no fact: a global made later is handed over as it is made
+    // (`builtins::global_field` under `global_in_top`), and a store of a
+    // global solved after this statement still takes the global's field
+    // (`Model::store_into`), so the facts are those of stating it before
+    // generation.
     match &hold {
         Hold::Seeded(_, InterpCause::Site(why)) => builtins::set_dyn_eval(&mut g.m, why),
-        Hold::Seeded(_, InterpCause::Runs) => builtins::interpreted_code_runs(&mut g.m),
+        Hold::Seeded(_, InterpCause::Runs) | Hold::First => {
+            builtins::interpreted_code_runs(&mut g.m)
+        }
         _ => {}
     }
     (g, gen_ms, t1)
@@ -1464,22 +1486,69 @@ fn compute_act<'a>(
     let (mut g, gen_ms, t1, activation, first_solve_ms) = {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
-        let (mut g, mut gen_ms, mut t1) = generate(&sorted, cfg, act.take(), Hold::Once, t0, spent);
+        // Rule R-HOLD-FIRST (the whole program, the interpreter linked): the
+        // held analysis is solved first, the realm held and the
+        // interpreter's effects in force from the seed. A held analysis is
+        // sound for every program: it only withdraws premises.
+        // - A site of interpreted code ran in it (`Model::dyn_eval`; a held
+        //   realm runs none by itself, `solve/escape.rs`), or the program
+        //   imports a `data:` URL: it is the result. The unheld solve, which
+        //   would meet that site, stop and start again held, is never made.
+        //   Where the unheld solve would meet no site, the held result is
+        //   kept all the same: sound, and coarser there only.
+        // - No site ran: the unheld analysis below, unchanged. With no call
+        //   of an unknown callee either, the unheld solve cannot hold: each
+        //   of its values is a value of the held one or covered by an unknown
+        //   value there, and a covered callee is a call of an unknown callee.
+        // Negative control `holdfirst`: the unheld analysis only.
+        let hold_first = (cfg.dynamic_code.is_some() || cfg.dynamic_code_reach.globals)
+            && act.as_ref().is_none_or(|a| a.fixed || a.inert)
+            && !sabotage_names(cfg, "holdfirst");
+        let (mut g, mut gen_ms, mut t1) = generate(
+            &sorted,
+            cfg,
+            act.take(),
+            if hold_first { Hold::First } else { Hold::Once },
+            t0,
+            spent,
+        );
         crate::diagnostics::keysnap_plan(&mut g);
+        let solved = g.m.held_first;
+        if solved {
+            g.m.solve();
+            let kept = g.m.dyn_eval.is_some() || cfg.data_url_import || g.m.work_exceeded();
+            if !kept {
+                let never_holds = g.m.top_calls == 0;
+                spent = g.m.phase_work();
+                drop(g);
+                let t2 = std::time::Instant::now();
+                let (g2, _, t3) = generate(&sorted, cfg, again.clone(), Hold::Once, t2, spent);
+                g = g2;
+                gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
+                t1 = t3;
+                crate::diagnostics::keysnap_plan(&mut g);
+                g.m.solve();
+                debug_assert!(
+                    !(never_holds && g.m.hold_restart),
+                    "R-HOLD-FIRST: the held solve met no site and no unknown callee, the unheld one holds"
+                );
+            }
+        }
         let activation =
             activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));
         // The whole program: a hold met in generation or the solve restarts the
         // analysis with the realm held from the seed (`Model::restart_on_hold`).
         // Provenance runs (they trace the first hold) keep the one analysis.
-        g.m.solve();
+        if !solved {
+            g.m.solve();
+        }
         if g.m.hold_restart && !g.m.work_exceeded() {
             let why = g.m.hold_why.take();
             let cause = InterpCause::of(&mut g.m, cfg);
             spent = g.m.phase_work();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) =
-                generate(&sorted, cfg, again, Hold::Seeded(why, cause), t2, spent);
+            let (g2, _, t3) = generate(&sorted, cfg, again, Hold::Seeded(why, cause), t2, spent);
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
