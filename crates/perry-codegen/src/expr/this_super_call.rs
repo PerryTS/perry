@@ -1861,13 +1861,18 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     ctx.block().store(DOUBLE, &undef, &slot);
                     slot
                 });
-                crate::lower_call::call_imported_parent_ctor(
+                let bound = crate::lower_call::call_imported_parent_ctor(
                     ctx,
                     &ctor,
                     super_args.len(),
                     &mut args_group,
                     &this_slot,
                 )?;
+                // The binding is found by the instance in the slot, and a
+                // second `super()` throws with the first `this` still in it.
+                bind_derived_this_after_super(ctx);
+                super_binding_done = true;
+                ctx.block().store(DOUBLE, &bound, &this_slot);
             }
 
             // After the parent body has run (which may have set `this.config`

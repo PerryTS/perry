@@ -1831,7 +1831,9 @@ fn lower_new_impl_inner<'a>(
                 let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
-                call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
+                let bound =
+                    call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
+                ctx.block().store(DOUBLE, &bound, &this_slot);
                 crate::rooting::new_target_restore(ctx, &nt_save);
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
