@@ -370,6 +370,8 @@ fn emit_copy(
     );
     let bits = ctx.block().bitcast_double_to_i64(source);
     let (ready, ready_label) = block(ctx, "spread.ready");
+    let miss = ctx.new_cold_block("spread.runtime");
+    let miss_label = ctx.block_label(miss);
     // (the handle, the slots, the block it comes from) of each way here.
     let mut made: Vec<(String, String, String)> = Vec::new();
     let (first, layout) = match prefix {
@@ -381,14 +383,21 @@ fn emit_copy(
             (fields, ctx.block().load(I32, &word))
         }
         None => {
+            // [`COPY`] declines a source that is no such object too.
+            let foreign = ctx.new_cold_block("spread.foreign");
+            let foreign_label = ctx.block_label(foreign);
             made.push(emit_known(
                 ctx,
                 &bits,
                 before,
                 (&table, &literal, &literal_row),
                 &state,
-                &ready_label,
+                (&ready_label, &foreign_label),
             ));
+            let other = std::mem::replace(&mut ctx.current_block, foreign);
+            store_values(ctx, before, &values);
+            ctx.block().br(&miss_label);
+            ctx.current_block = other;
             (values.clone(), "0".to_string())
         }
     };
@@ -409,8 +418,6 @@ fn emit_copy(
     );
     let copied = ctx.block().icmp_ne(I64, &copy, "0");
     let (known, known_label) = block(ctx, "spread.copied");
-    let miss = ctx.new_cold_block("spread.runtime");
-    let miss_label = ctx.block_label(miss);
     ctx.block().cond_br(&copied, &known_label, &miss_label);
     ctx.current_block = known;
     let word = ctx.block().load(I64, &slots);
@@ -451,21 +458,22 @@ fn store_values(ctx: &mut FnCtx<'_>, values: &[String], to: &str) {
 }
 
 /// The copy of a source whose layout the table knows, after the values
-/// `before`, in the nursery. Everything else goes on in the block this leaves
-/// current; the copy goes to `ready`.
+/// `before`, in the nursery. A source that is no object of the ordinary kind
+/// goes to `foreign`, any other on in the block this leaves current; the copy
+/// goes to `ready`.
 fn emit_known(
     ctx: &mut FnCtx<'_>,
     source: &str,
     before: &[String],
     (table, literal, literal_row): (&str, &str, &str),
     state: &str,
-    ready: &str,
+    (ready, foreign): (&str, &str),
 ) -> (String, String, String) {
     let other = ctx.new_block("spread.other");
     let other_label = ctx.block_label(other);
-    let check = |ctx: &mut FnCtx<'_>, holds: &str, name: &str| {
+    let check = |ctx: &mut FnCtx<'_>, holds: &str, name: &str, otherwise: &str| {
         let (next, next_label) = block(ctx, name);
-        ctx.block().cond_br(holds, &next_label, &other_label);
+        ctx.block().cond_br(holds, &next_label, otherwise);
         ctx.current_block = next;
     };
     let field = |ctx: &mut FnCtx<'_>, base: &str, offset: i64| {
@@ -477,7 +485,7 @@ fn emit_known(
     let receiver = receiver_range::emit_fused_receiver_test(ctx.block(), source);
     let some = ctx.block().icmp_ne(PTR, table, "null");
     let both = ctx.block().and(I1, &receiver.is_object_pointer, &some);
-    check(ctx, &both, "spread.cell");
+    check(ctx, &both, "spread.cell", foreign);
     let address = receiver_range::emit_handle(ctx.block(), &receiver.biased);
     let object = ctx.block().inttoptr(I64, &address);
     let header = field(ctx, &object, -cell);
@@ -485,7 +493,7 @@ fn emit_known(
     let kind = ctx.block().and(I32, &header, &KIND_MASK.to_string());
     let object_type = crate::runtime_abi::GC_TYPE_OBJECT.to_string();
     let ordinary = ctx.block().icmp_eq(I32, &kind, &object_type);
-    check(ctx, &ordinary, "spread.layout");
+    check(ctx, &ordinary, "spread.layout", foreign);
     let layout = field(ctx, &object, OBJECT_SHAPE_OFFSET as i64);
     let layout = ctx.block().load(I32, &layout);
     let layout = ctx.block().zext(I32, &layout, I64);
@@ -503,7 +511,7 @@ fn emit_known(
     let row_literal = ctx.block().load(PTR, &row_literal);
     let same_literal = ctx.block().icmp_eq(PTR, &row_literal, literal);
     let same = ctx.block().and(I1, &same, &same_literal);
-    check(ctx, &same, "spread.known");
+    check(ctx, &same, "spread.known", &other_label);
     let packed = field(ctx, row, spread_table::HEADER as i64);
     let packed = ctx.block().load(I64, &packed);
     let size = ctx.block().lshr(I64, &packed, "32");
@@ -513,7 +521,7 @@ fn emit_known(
     let next = ctx.block().add(I64, &cursor, &size);
     let (_, limit) = super::inline_birth::arena_load(ctx.block(), &arena, state, arena.limit);
     let fits = ctx.block().icmp_ule(I64, &next, &limit);
-    check(ctx, &fits, "spread.birth");
+    check(ctx, &fits, "spread.birth", &other_label);
     super::inline_birth::arena_store(ctx.block(), &arena, &next, &cursor_at);
     let nursery = ctx.block().load(PTR, state);
     let raw = ctx.block().gep(I8, &nursery, &[(I64, &cursor)]);
@@ -659,7 +667,10 @@ search:
   br i1 %known, label %found, label %other
 other:
   %probe_next = add i64 %probe, 1
-  %more = icmp ult i64 %probe_next, {probes}
+  %probes_left = icmp ult i64 %probe_next, {probes}
+  ; No row is emptied: a copy is in none after the first empty row.
+  %used = icmp ne i64 %way_key, 0
+  %more = and i1 %probes_left, %used
   br i1 %more, label %search, label %miss
 found:
   %facts_at = getelementptr i8, ptr %way, i64 {facts_at}

@@ -291,6 +291,11 @@ unsafe fn spread_with_keys(
         return (js_object_literal_spread(target, source), u64::MAX);
     }
     let room = keys.after() + keys.room();
+    let value = JSValue::from_bits(source.to_bits());
+    if value.is_undefined() || value.is_null() || value.is_bool() {
+        let empty = js_object_alloc_plain(room);
+        return (crate::value::js_nanbox_pointer(empty as i64), u64::MAX);
+    }
     if let Some(result) = accessor_spread(source, room) {
         return (result, u64::MAX);
     }
@@ -341,7 +346,8 @@ const KEYS_BEFORE: u64 = 1;
 /// source's layout, the prefix object's and the literal. A row answers for a
 /// source on its layout only, and that layout's shape keeps the step's target
 /// (`ShapeSteps::spreads`), so a row never names a layout that is gone. A copy
-/// is in one of the rows from its own on (`spread_table::PROBES`), or in none.
+/// is in one of the rows from its own on (`spread_table::PROBES`), before the
+/// first empty one, or in none: no row is emptied.
 struct Spreads(*mut SpreadWay);
 
 crate::perry_thread_local! {
@@ -456,6 +462,7 @@ impl Spreads {
             // SAFETY: the table has `ROWS` rows.
             Self::rows(key, keys)
                 .map(|at| unsafe { *table.0.add(at) })
+                .take_while(|way| way.key != 0)
                 .find(|way| way.key == key && way.literal & !NOT_PLAIN == keys.packed)
         })
     }
@@ -995,11 +1002,14 @@ unsafe fn clone_table(source: &Copied, table: *const overflow::Table, tail: u32)
         .inline
         .max(overflow::plain_enumerable_strings(table)?);
     let _suppress = crate::gc::GcSuppressScope::new();
-    let result = allocate_fields(slots, tail);
+    let width = birth_width(slots, tail);
+    let size = meta_form_alloc_bytes(width);
+    let result = crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT).cast();
     finish_header(result, LayoutWord(source.word));
     for slot in 0..slots as usize {
         copy_value(result, slot, *fields(source.object).add(slot));
     }
+    initialize_slack(result, slots as usize, width);
     overflow::clone_plain_into(result, table);
     Some(crate::value::js_nanbox_pointer(result as i64))
 }
