@@ -7,6 +7,6 @@ Fixes a group of faults in which a program sent wrong data, lost data or waited 
 - `write(cb)` and `end(cb)` of a net, TLS or HTTP socket that is destroyed at once report what Node reports: no error for data that left the socket, an error for data that did not.
 - `'clientError'` hears `ERR_HTTP_REQUEST_TIMEOUT` also after the response has started (#17688).
 - `readLines()` of a handle that cannot be read rejects with `EBADF`. An AES-GCM or ChaCha20-Poly1305 decipher returns the bytes of each `update()` at once (#17636, that part).
-- A `Proxy` around a function is accepted as a callback everywhere and runs its `apply` trap (#17707). `crypto.randomBytes(n, value)` refuses a value that is no function.
+- A `Proxy` around a function is accepted as a callback by the Node modules, `JSON.parse`, `JSON.stringify` and `Array.from`, and runs its `apply` trap (#17707). `JSON.stringify` ignored such a replacer and wrote the fields that it drops. `crypto.randomBytes(n, value)` refuses a value that is no function.
 - `removeHeader("Content-Length")` and `removeHeader("Transfer-Encoding")` on a response are kept, and `errored` of a client response holds its error.
 - A readline interface has `closed`, `paused` and `cursor`. In a terminal, `rl.write()` types into the line, and on stdin the rest of the line completes it.
