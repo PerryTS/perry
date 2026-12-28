@@ -10,6 +10,7 @@ benchmarks/README.md says how to add a case and how to read the numbers.
 """
 import argparse
 import datetime
+import functools
 import json
 import os
 import platform
@@ -61,12 +62,19 @@ def header(source):
 # --- one process ---------------------------------------------------------------
 
 
+@functools.cache
+def perf_counts(*perf):
+    """Whether perf is there and the kernel lets this user count."""
+    return bool(shutil.which(perf[0])) and subprocess.run([*perf, "true"], capture_output=True).returncode == 0
+
+
 def counted(cmd):
     """The command that also counts instructions, and how to read the count from its stderr."""
     if MAC:
         return ["/usr/bin/time", "-l", *cmd], r"(\d+)\s+instructions retired"
-    if shutil.which("perf"):
-        return ["perf", "stat", "-x,", "-e", "instructions:u", *cmd], r"(?m)^(\d+),[^,]*,instructions"
+    perf = ["perf", "stat", "-x,", "-e", "instructions:u"]
+    if perf_counts(*perf):
+        return [*perf, *cmd], r"(?m)^(\d+),[^,]*,instructions"
     return cmd, None
 
 
@@ -175,7 +183,8 @@ def summary(samples):
 
 
 def compile_case(perry, source, exe):
-    env = {**os.environ, "PERRY_RUNTIME_DIR": os.environ.get("PERRY_RUNTIME_DIR") or str(Path(perry).parent)}
+    # The archives beside each compiler: an older one must not link the runtime under test.
+    env = {**os.environ, "PERRY_RUNTIME_DIR": str(Path(perry).parent)}
     sample = measure([perry, "compile", str(source), "-o", str(exe), "--no-cache"], source.parent, env)
     if sample["exit"] != 0 or not exe.exists():
         return None, f"compile failed ({sample['exit']}): {(sample['err'] or sample['out'])[-600:]}"
