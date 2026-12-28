@@ -95,6 +95,7 @@ mod precompile_capture;
 mod program_facts;
 mod reach_report;
 mod reachability;
+mod require_scan;
 mod size_report;
 mod solid_config;
 mod source_need;
