@@ -627,12 +627,8 @@ pub fn scan_node_api_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) 
             if reference.deleted {
                 continue;
             }
-            if reference.weak {
-                let mut target = f64::from_bits(reference.value_bits);
-                if visitor.visit_metadata_nanbox_f64_slot(&mut target) {
-                    reference.value_bits = target.to_bits();
-                }
-            } else {
+            // A weak reference is not a root and nothing moves: no visit.
+            if !reference.weak {
                 visitor.visit_nanbox_u64_slot(&mut reference.value_bits);
             }
             if let Some((holder, _)) = reference.finalizer_link.as_mut() {

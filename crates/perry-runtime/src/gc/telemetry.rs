@@ -545,10 +545,6 @@ impl ShadowRootTraceStats {
             self.pointer_roots = self.pointer_roots.saturating_add(1);
         }
     }
-
-    pub(super) fn record_rewrite(&mut self) {
-        self.rewritten_slots = self.rewritten_slots.saturating_add(1);
-    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -575,11 +571,6 @@ impl RootSourceSlotTraceStats {
     #[inline]
     pub(super) fn record_registered_scanners(&mut self, count: usize) {
         self.registered_scanners = self.registered_scanners.max(count);
-    }
-
-    #[inline]
-    pub(super) fn record_rewrite(&mut self) {
-        self.rewritten_slots = self.rewritten_slots.saturating_add(1);
     }
 }
 

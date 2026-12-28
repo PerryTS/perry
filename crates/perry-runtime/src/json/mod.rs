@@ -890,19 +890,7 @@ pub(crate) fn scan_parser_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<
         }
     });
     // PARSE_KEY_RING mirrors the cache's hottest values. It does not own
-    // their liveness, but its duplicate addresses must follow an old-page
-    // move after PARSE_KEY_CACHE has kept the strings alive.
-    PARSE_KEY_RING.with(|ring| {
-        for ptr in ring.borrow_mut().iter_mut() {
-            if ptr.is_null() {
-                continue;
-            }
-            let mut addr = *ptr as usize;
-            if visitor.visit_metadata_usize_slot(&mut addr) {
-                *ptr = addr as *const StringHeader;
-            }
-        }
-    });
+    // their liveness and nothing moves: it has no visit.
     PARSE_SHAPE_CACHE.with(|c| {
         for entry in c.borrow_mut().iter_mut() {
             visitor.visit_raw_mut_ptr_slot(&mut entry.keys_array);

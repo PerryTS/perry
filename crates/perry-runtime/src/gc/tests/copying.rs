@@ -779,11 +779,10 @@ fn root_source_native_stack_slot_has_a_distinct_telemetry_bucket() {
     let mut sources = RootSourcesTraceStats::default();
     root_source_for_mutable_slot(&mut sources, MutableRootSlotKind::NativeStack)
         .record_scan(true, true);
-    root_source_for_mutable_slot(&mut sources, MutableRootSlotKind::NativeStack).record_rewrite();
 
     assert_eq!(sources.compiled_native.slots_scanned, 1);
     assert_eq!(sources.compiled_native.pointer_roots, 1);
-    assert_eq!(sources.compiled_native.rewritten_slots, 1);
+    assert_eq!(sources.compiled_native.rewritten_slots, 0);
     assert_eq!(sources.compiled_shadow.slots_scanned, 0);
 }
 

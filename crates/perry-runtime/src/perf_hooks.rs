@@ -1815,21 +1815,9 @@ pub fn scan_perf_entries_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
             c.set(bits);
         }
     });
-    // These are identity indices into structurally rooted entry objects, not
-    // owners. Follow a forwarding address without keeping the keys array
-    // alive on its own.
-    for cell in [
-        &PERF_ENTRY_KEYS_ARRAY,
-        &RESOURCE_ENTRY_KEYS_ARRAY,
-        &NODE_TIMING_KEYS_ARRAY,
-    ] {
-        cell.with(|c| {
-            let mut addr = c.get();
-            if addr != 0 && visitor.visit_metadata_usize_slot(&mut addr) {
-                c.set(addr);
-            }
-        });
-    }
+    // PERF_ENTRY_KEYS_ARRAY, RESOURCE_ENTRY_KEYS_ARRAY and NODE_TIMING_KEYS_ARRAY
+    // are identity indices into structurally rooted entry objects, not owners:
+    // nothing moves, so they have no visit.
 }
 
 #[cfg(test)]

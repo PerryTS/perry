@@ -114,42 +114,6 @@ pub(super) unsafe fn slot_is_external_to(parent_header: *mut GcHeader, slot: *mu
     slot_addr < start || slot_addr >= start + total_size
 }
 
-// Out of line: inlined, it changes its caller's code (see `repair_promoted_leaf_edges`).
-#[inline(never)]
-pub(super) unsafe fn remember_evacuated_old_copy_young_slots<const DIAGNOSTICS: bool>(
-    sticky: &mut StickyRememberedSet,
-    header: *mut GcHeader,
-) {
-    if header.is_null() {
-        return;
-    }
-    let flags = crate::gc::mark_state::flags(header);
-    if flags & GC_FLAG_FORWARDED != 0 || flags & (GC_FLAG_MARKED | GC_FLAG_PINNED) == 0 {
-        return;
-    }
-    let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-    if !crate::arena::pointer_in_old_gen(user_ptr as usize) {
-        return;
-    }
-    // #10362: no child slot means no old->young edge to remember. This pass
-    // ignores `PointerFreeRange`, so unlike the full mark it needs no proxy
-    // term.
-    if crate::gc::gc_object_yields_no_child_slots(header) {
-        return;
-    }
-    visit_gc_rewrite_slots_shared::<DIAGNOSTICS>(header, |slot| unsafe {
-        if crate::weakref::is_weak_target_trace_slot(header, slot.slot)
-            && (*header).obj_type != GC_TYPE_WEAK_STORAGE
-        {
-            return;
-        }
-        if DIAGNOSTICS {
-            slot.record_layout_read()
-        };
-        remember_mutable_old_to_young_slot(sticky, header, slot);
-    });
-}
-
 /// Post-cycle remembered-set repair (#5029): after `remembered_set_clear` +
 /// sticky restore, rescan every PRE-cycle dirty page (and external dirty
 /// entry) with the same slot predicate `verify_old_to_young_edges_covered`
@@ -373,24 +337,6 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
             remember_mutable_old_to_young_slot(sticky, header, slot);
         });
     }
-}
-
-/// The debug/test twin of the rebuild over every moved object: looks the bits
-/// up instead of setting them (`StickyRememberedSet::probe`).
-#[cfg(any(test, debug_assertions))]
-pub(super) fn probe_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
-    evacuated_headers: &[*mut GcHeader],
-) -> StickyRememberedSet {
-    let mut sticky = StickyRememberedSet {
-        probe: true,
-        ..StickyRememberedSet::default()
-    };
-    for &header in evacuated_headers {
-        unsafe {
-            remember_evacuated_old_copy_young_slots::<DIAGNOSTICS>(&mut sticky, header);
-        }
-    }
-    sticky
 }
 
 // Out of line: inlined, it changes its caller's code (see `repair_promoted_leaf_edges`).

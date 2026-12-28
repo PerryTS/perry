@@ -1076,13 +1076,11 @@ pub fn scan_async_step_thunk_cache(mark: &mut dyn FnMut(f64)) {
 
 pub fn scan_async_step_thunk_cache_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     LAST_ASYNC_STEP_THUNKS.with(|c| {
-        let (mut key, mut fulfill, mut reject) = c.get();
-        let mut changed = visitor.visit_metadata_usize_slot(&mut key);
-        changed |= visitor.visit_raw_mut_ptr_slot(&mut fulfill);
-        changed |= visitor.visit_raw_mut_ptr_slot(&mut reject);
-        if changed {
-            c.set((key, fulfill, reject));
-        }
+        // The key is an identity, not an owner; nothing moves, so the
+        // visits write nothing back.
+        let (_, mut fulfill, mut reject) = c.get();
+        visitor.visit_raw_mut_ptr_slot(&mut fulfill);
+        visitor.visit_raw_mut_ptr_slot(&mut reject);
     });
 }
 

@@ -33,19 +33,6 @@ pub(crate) fn for_each_live_object_at_sweep_start(
     });
 }
 
-#[inline]
-pub(super) fn old_young_external_slot_covered(
-    snapshot: &RememberedDirtySnapshot,
-    parent_header: usize,
-    slot: *mut u64,
-) -> bool {
-    let page = crate::arena::generation_page_for_addr(slot as usize);
-    snapshot
-        .external_dirty_entries
-        .iter()
-        .any(|&(entry_page, entry_header)| entry_page == page && entry_header == parent_header)
-}
-
 /// Can the next minor's dirty scan actually REACH `slot`?
 ///
 /// Two coverage forms, and which one applies is a question of CONTAINMENT,
@@ -67,21 +54,12 @@ pub(super) fn old_young_external_slot_covered(
 /// (`runtime_write_barrier_gc_slot`) legitimately emits it.
 #[inline]
 pub(super) unsafe fn old_young_slot_covered(
-    snapshot: &RememberedDirtySnapshot,
+    _snapshot: &RememberedDirtySnapshot,
     parent_header: usize,
-    slot: *mut u64,
+    _slot: *mut u64,
 ) -> bool {
     // The page heap's record is the parent's REMEMBERED flag.
-    if crate::pheap::ALL_CELLS_PAGED {
-        return (*(parent_header as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0;
-    }
-    if old_young_external_slot_covered(snapshot, parent_header, slot) {
-        return true;
-    }
-    if slot_is_external_to(parent_header as *mut GcHeader, slot) {
-        return false;
-    }
-    crate::arena::remembered_slot_is_set(slot as usize)
+    (*(parent_header as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
 }
 
 #[inline]
@@ -136,13 +114,7 @@ pub(super) unsafe fn verify_old_young_slot_covered(
     }
     let child_addr = decode_heap_addr(mutable_slot.read());
     // On the page heap only a young page-heap child needs a record.
-    if crate::pheap::ALL_CELLS_PAGED {
-        if child_addr <= GC_HEADER_SIZE
-            || !crate::pheap::is_young_cell(child_addr - GC_HEADER_SIZE)
-        {
-            return;
-        }
-    } else if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
+    if child_addr <= GC_HEADER_SIZE || !crate::pheap::is_young_cell(child_addr - GC_HEADER_SIZE) {
         return;
     }
     stats.checked_old_to_young_edges = stats.checked_old_to_young_edges.saturating_add(1);

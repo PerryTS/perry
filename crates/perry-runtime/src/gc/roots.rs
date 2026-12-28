@@ -1467,16 +1467,6 @@ pub(super) fn record_mutable_slot_scan_source(
     }
 }
 
-#[inline]
-pub(super) fn record_mutable_slot_rewrite_source(
-    slot: MutableRootSlot,
-    root_sources: &mut Option<&mut RootSourcesTraceStats>,
-) {
-    if let Some(sources) = root_sources {
-        root_source_for_mutable_slot(sources, slot.kind).record_rewrite();
-    }
-}
-
 /// Mark mutable roots (shadow-stack slots and registered globals).
 ///
 /// Source encoding is shared with rewriting: generated slots hold JSValues,
