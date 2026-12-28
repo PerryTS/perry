@@ -74,9 +74,7 @@ fn non_array_this(m: &mut Model, t: Tok, name: &str, call: CallId) {
     let recv = match m.array_like_this.get(&(t, a)) {
         Some(&r) => r,
         None => {
-            // Made once per (receiver, method), whatever the call: its
-            // nodes are this receiver's (NATIVE-RUN), not the call's.
-            let r = m.per_token_nodes(|m| array_like_model(m, t, name));
+            let r = array_like_model(m, t, name);
             m.array_like_this.insert((t, a), r);
             r
         }
@@ -121,12 +119,9 @@ fn program_join(m: &mut Model, t: Tok) -> NodeId {
     if let Some(&n) = m.array_program_join.get(&t) {
         return n;
     }
-    let n = m.per_token_nodes(|m| {
-        let n = m.node_l("array-program-join");
-        let join = m.atom("join");
-        m.load_program_key(t, join, n);
-        n
-    });
+    let n = m.node_l("array-program-join");
+    let join = m.atom("join");
+    m.load_program_key(t, join, n);
     m.array_program_join.insert(t, n);
     n
 }
@@ -241,21 +236,19 @@ fn concat_operand(m: &mut Model, a: NodeId) {
     {
         return;
     }
-    m.per_token_nodes(|m| {
-        spreadable_get(m, a);
-        let key = Key::Named(m.atom("length"));
-        let len = m.node_l("array-like-length");
-        m.cons(
-            a,
-            Cons::Load {
-                key,
-                dst: len,
-                region: m.thrown,
-            },
-        );
-        to_prim(m, len, "array-like length (ToLength)");
-        index_presence(m, a, "concat");
-    });
+    spreadable_get(m, a);
+    let key = Key::Named(m.atom("length"));
+    let len = m.node_l("array-like-length");
+    m.cons(
+        a,
+        Cons::Load {
+            key,
+            dst: len,
+            region: m.thrown,
+        },
+    );
+    to_prim(m, len, "array-like length (ToLength)");
+    index_presence(m, a, "concat");
 }
 
 /// Argument `a` of a `concat` as one of its items (ECMA-262 23.1.3.2 step
@@ -267,27 +260,25 @@ fn concat_item(m: &mut Model, a: NodeId) -> ConcatItem {
         return item;
     }
     concat_operand(m, a);
-    let item = m.per_token_nodes(|m| {
-        let whole = m.node_l("concat-item");
-        let elems = m.node_l("concat-item-elements");
-        let of = RecordOf::Spreadable;
-        m.cons(a, Cons::RecordEntry { dst: whole, of });
-        let key = m.elem_key();
-        let region = m.thrown;
-        m.cons(
-            a,
-            Cons::Load {
-                key,
-                dst: elems,
-                region,
-            },
-        );
-        ConcatItem {
-            given: a,
-            whole,
-            elems,
-        }
-    });
+    let whole = m.node_l("concat-item");
+    let elems = m.node_l("concat-item-elements");
+    let of = RecordOf::Spreadable;
+    m.cons(a, Cons::RecordEntry { dst: whole, of });
+    let key = m.elem_key();
+    let region = m.thrown;
+    m.cons(
+        a,
+        Cons::Load {
+            key,
+            dst: elems,
+            region,
+        },
+    );
+    let item = ConcatItem {
+        given: a,
+        whole,
+        elems,
+    };
     m.concat_items.insert(a, item);
     item
 }
@@ -297,18 +288,16 @@ fn concat_receiver(m: &mut Model, t: Tok, elems: NodeId) -> ConcatItem {
     if let Some(&item) = m.concat_receivers.get(&t) {
         return item;
     }
-    let item = m.per_token_nodes(|m| {
-        let given = m.node_l("concat-this");
-        m.add_tok(given, t);
-        let whole = m.node_l("concat-item");
-        let of = RecordOf::Spreadable;
-        m.cons(given, Cons::RecordEntry { dst: whole, of });
-        ConcatItem {
-            given,
-            whole,
-            elems,
-        }
-    });
+    let given = m.node_l("concat-this");
+    m.add_tok(given, t);
+    let whole = m.node_l("concat-item");
+    let of = RecordOf::Spreadable;
+    m.cons(given, Cons::RecordEntry { dst: whole, of });
+    let item = ConcatItem {
+        given,
+        whole,
+        elems,
+    };
     m.concat_receivers.insert(t, item);
     item
 }
@@ -418,7 +407,6 @@ fn proxy_index_access(m: &mut Model, t: Tok, recv: NodeId, name: &str) {
 /// objects whose writes other units replay).
 fn realm_object_token(m: &Model, t: Tok) -> bool {
     t != TOP
-        && !m.unit_mode
         && matches!(
             m.toks[t as usize],
             TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
@@ -443,7 +431,6 @@ fn index_delete_on_realm_object(m: &mut Model, t: Tok, name: &str) {
     m.map_open(t);
     m.index_slots_merge(t);
     m.mark_hole(t);
-    m.virt_revoke(t, Some(num));
     if matches!(m.toks[t as usize], TokKind::NativeProto(..)) {
         m.reshape(Some(num));
     }

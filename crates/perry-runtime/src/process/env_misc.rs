@@ -148,7 +148,12 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
     let code = js_process_pending_exit_code();
     crate::os_hook_slots::js_process_emit_exit(code as f64);
     if crate::gc::gc_log_enabled() {
-        crate::state::state().shapes.report_dynamic_rows("exit");
+        if let Some(report) = crate::object_value_doors::object_door!(
+            REPORT_SHAPES,
+            crate::object::shapes::report_dynamic_rows
+        ) {
+            report("exit");
+        }
     }
     js_process_pending_exit_code()
 }
@@ -189,6 +194,15 @@ fn pending_exit_code_or(code: i32) -> i32 {
 /// more, and clearing `process.exitCode` keeps the status `exit` was given.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
+    use crate::object_value_doors::object_door;
+    if let Some(run) = object_door!(EXIT_SEQUENCE, run_exit_sequence_with_listeners) {
+        run();
+    }
+}
+
+/// The body of [`js_process_run_exit_sequence`]: without a function value there
+/// is no `exit` listener.
+pub(crate) fn run_exit_sequence_with_listeners() {
     crate::mimalloc_os_tag::keep_allocator_through_exit();
     crate::os_hook_slots::rearm_process_exit_event();
     let code = js_process_pending_exit_code();
@@ -1064,12 +1078,17 @@ pub extern "C" fn js_process_exit_code_get() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_exit_code_set(value: f64) -> f64 {
     match validate_exit_code(value) {
-        Some(code) => PROCESS_EXIT_CODE.with(|c| c.set(JSValue::number(code as f64).bits())),
+        Some(code) => store_exit_code(code),
         // Nullish (`process.exitCode = null` / `undefined`) resets to the
         // unset state, so natural exit falls back to 0.
         None => PROCESS_EXIT_CODE.with(|c| c.set(JSValue::undefined().bits())),
     }
     value
+}
+
+/// Store an already validated `process.exitCode`.
+pub(crate) fn store_exit_code(code: i32) {
+    PROCESS_EXIT_CODE.with(|c| c.set(JSValue::number(code as f64).bits()));
 }
 
 /// Resolve the process's final exit status from the stored `process.exitCode`.

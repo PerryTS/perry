@@ -2062,8 +2062,7 @@ pub(crate) const ENUM_INTERNAL_KEY: u32 = 1 << 10;
 /// of the table's keys decodes each name. ORed with no decode by the general
 /// insert (`overflow::insert_key_bits`: any key may arrive there; a per-key
 /// decode on the insert cost tssrc +0.17%) and by a table born from a
-/// non-empty layout (`overflow::ensure_adding`).
-/// A spread's table birth (`spread::table_born`) ORs it once. The plain
+/// non-empty layout (`overflow::ensure_adding`). The plain
 /// append (`overflow::append_plain`) writes none: its admission
 /// (`layout_probe::table_add_admitted`) refuses non-strings and every hidden
 /// name. User names such as `_x` or `#y` are ordinary enumerable keys.
@@ -2129,18 +2128,17 @@ pub(crate) unsafe fn key_enum_bits(key: u64, entry: u8) -> u32 {
     let v = crate::JSValue::from_bits(key);
     let first = if v.is_short_string() {
         key as u8
-    } else if v.is_string() {
-        let p = v.as_string_ptr();
-        if p.is_null() {
+    } else {
+        let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+        let Some((data, len)) =
+            crate::string::str_bytes_from_jsvalue(f64::from_bits(key), &mut scratch)
+        else {
+            return 0;
+        };
+        if data.is_null() {
             return 0;
         }
-        if (*p).byte_len == 0 {
-            0
-        } else {
-            *crate::string::string_data(p)
-        }
-    } else {
-        return 0;
+        if len == 0 { 0 } else { *data }
     };
     let mut bits = if entry & (ENTRY_NON_ENUMERABLE | ENTRY_PRIVATE) == 0 {
         ENUM_ANY

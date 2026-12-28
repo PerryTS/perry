@@ -742,7 +742,7 @@ pub(super) fn compile_closure(
     let mut closure_boxed_vars: HashSet<u32> = closure_relevant_ids
         .iter()
         .filter(|id| module_boxed_vars.contains(id))
-        .copied()
+        .flat_map(|id| cross_module.scope_map.with_capture_key(*id))
         .collect();
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never
@@ -1204,6 +1204,7 @@ pub(super) fn compile_closure(
             slot
         })
     };
+    let step_cells = crate::expr::step_cells::enter(lf, body);
 
     // The private exact-arrow clone is entered only after the runtime has
     // verified the public closure identity and its compiler-installed raw-box
@@ -1495,6 +1496,7 @@ pub(super) fn compile_closure(
         closure_captures,
         current_closure_ptr: Some("%this_closure".to_string()),
         current_closure_slot,
+        step_cells,
         enums,
         // Async closures (arrow functions declared `async () => ...`)
         // must wrap their return values in `js_promise_resolved` so the

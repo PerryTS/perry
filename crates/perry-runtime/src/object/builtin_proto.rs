@@ -2348,9 +2348,13 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     let Some(family) = family else {
         // R-DECL-CALL: a typed array whose chain structure answers the `Get`.
         if let Ok(name) = std::str::from_utf8(&name) {
-            if let Some(value) =
-                super::typed_array_chain::try_declared_chain_call(recv, name, args, argc)
-            {
+            if let Some(value) = super::typed_array_chain::try_declared_chain_call(
+                recv,
+                &super::native_call_method::class_holder::MethodKey::bytes(name.as_bytes()),
+                name,
+                args,
+                argc,
+            ) {
                 return value;
             }
         }

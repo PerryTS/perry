@@ -193,11 +193,11 @@ fn runs_at_any_time(default: &Expr, bound: &std::collections::HashSet<LocalId>) 
         | Expr::String(_)
         | Expr::FuncRef(_) => true,
         Expr::Closure { captures, .. } => captures.iter().all(|id| !bound.contains(id)),
-        Expr::Array(items, _) => items.iter().all(|item| runs_at_any_time(item, bound)),
-        Expr::New {
-            class_name, args, ..
-        } if class_name.starts_with("__AnonShape") => {
-            args.iter().all(|arg| runs_at_any_time(arg, bound))
+        Expr::Array(..) => {
+            crate::walker::all_expr_children(default, |child| runs_at_any_time(child, bound))
+        }
+        Expr::New { class_name, .. } if class_name.starts_with("__AnonShape") => {
+            crate::walker::all_expr_children(default, |child| runs_at_any_time(child, bound))
         }
         _ => false,
     }

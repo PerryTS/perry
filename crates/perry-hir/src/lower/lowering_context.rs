@@ -59,12 +59,17 @@ impl InferredClassBindings {
         self.by_local.insert(local, class_key);
     }
 
+    /// The registration key of the class the declaration of `local` evaluated.
+    pub(crate) fn recorded_class(&self, local: LocalId) -> Option<&str> {
+        self.by_local.get(&local).map(String::as_str)
+    }
+
     /// The registration key of the class the in-scope local `local` (a binding
     /// named `name`) provably holds, or `None` when it must be treated as an
     /// arbitrary runtime value.
     pub(crate) fn class_key_for(&self, local: LocalId, name: &str) -> Option<&str> {
-        if let Some(key) = self.by_local.get(&local) {
-            return Some(key.as_str());
+        if let Some(key) = self.recorded_class(local) {
+            return Some(key);
         }
         (self.names.contains(name) && !self.contested.contains(name))
             .then(|| self.names.get(name).map(String::as_str))
@@ -407,6 +412,9 @@ pub struct LoweringContext {
     /// nested class's heritage and body still see an enclosing class's own
     /// name, exactly like any other binding of that enclosing class scope.
     pub(crate) enclosing_class_inner_names: Vec<(String, String, Option<usize>)>,
+    /// A class, or a function by its id -> the classes whose bodies it is written
+    /// in: see `class_tdz::apply_local`.
+    pub(crate) class_bodies: HashMap<String, Vec<String>>,
     /// Active lexical self-bindings for named class expressions that can be
     /// evaluated more than once. The source name is deliberately separate
     /// from the compiler-private local so the binding remains visible only
@@ -701,6 +709,9 @@ pub struct LoweringContext {
     /// enclosing function's variable scope.
     pub(crate) lowering_arrow_body: bool,
     pub(crate) var_hoisted_ids: HashSet<LocalId>,
+    /// Bindings that a closure in a parameter list reads: a `var` of the body
+    /// with the same name does not share them.
+    pub(crate) closure_read_params: HashSet<LocalId>,
     /// LocalIds of lexical let/const bindings that are forward-referenced
     /// (read before their declaration, directly or via a closure) in the
     /// current function/module body. These get a TDZ-seeded box via

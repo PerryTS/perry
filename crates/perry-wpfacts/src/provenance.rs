@@ -136,8 +136,16 @@ impl Prov {
     }
 }
 
-fn short(f: &str) -> &str {
-    f.rsplit_once("src/").map_or(f, |(_, x)| x)
+pub(crate) fn short(f: &str) -> std::borrow::Cow<'_, str> {
+    let path = f
+        .rsplit_once("src/")
+        .or_else(|| f.rsplit_once("src\\"))
+        .map_or(f, |(_, x)| x);
+    if path.contains('\\') {
+        path.replace('\\', "/").into()
+    } else {
+        path.into()
+    }
 }
 
 impl Model {
@@ -544,6 +552,7 @@ fn cons_call(c: &Cons) -> Option<u32> {
         Cons::Call { call }
         | Cons::CallThis { call, .. }
         | Cons::New { call }
+        | Cons::NewViewSpecies { call, .. }
         | Cons::NewProgram { call }
         | Cons::ReflectNew { call, .. }
         | Cons::ReflectNewTarget { call, .. }

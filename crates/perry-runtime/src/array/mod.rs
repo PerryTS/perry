@@ -15,8 +15,6 @@ mod concat_reverse;
 mod custom_proto_scope_tests;
 mod dense_append;
 #[cfg(test)]
-pub(crate) use self::dense_append::js_array_push_spread;
-#[cfg(test)]
 mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]
@@ -95,6 +93,10 @@ pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;
+mod private_slots;
+pub(crate) use private_slots::{
+    listed_element, private_slot, set_collected, set_private_number, undefined_array,
+};
 #[cfg(test)]
 mod named_props_tests;
 #[cfg(test)]
@@ -432,7 +434,7 @@ pub(crate) use self::header::{
     MIN_ARRAY_CAPACITY, NumericArrayLayout, array_byte_size, array_byte_size_within_ceiling,
     array_gc_header, array_has_default_prototype_resolved, array_has_element_accessors_resolved,
     array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
-    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend,
+    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend, array_is_sparse,
     array_numeric_layout_resolved, array_numeric_raw_f64_get,
     array_numeric_raw_f64_push_inbounds_resolved, array_numeric_raw_f64_set_inbounds,
     array_object_flags, array_object_flags_from_tag, array_object_flags_resolved,

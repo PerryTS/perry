@@ -283,7 +283,7 @@ pub(super) extern "C" fn finreg_proto_unregister_thunk(
 ///
 /// Arities are the spec `.length` values: `deref` 0, `register` 2 (the
 /// unregister token is optional and does not count), `unregister` 1.
-pub(super) fn install_weakref_proto_methods(
+pub(crate) fn install_weakref_proto_methods(
     builtin_name: &str,
     proto_obj: *mut ObjectHeader,
 ) -> bool {

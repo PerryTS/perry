@@ -49,6 +49,13 @@ fn dynamic_static_accessor_owner(class_id: u32, receiver: f64) -> usize {
     0
 }
 
+/// Does a static of `class_id` read through `receiver` belong to the class
+/// object of one evaluation, whose own keys are the authority?
+fn evaluation_owns_statics(class_id: u32, receiver: f64) -> bool {
+    let owner = dynamic_static_accessor_owner(class_id, receiver);
+    owner != 0 && is_class_object_ptr(owner as *const u8)
+}
+
 fn dynamic_static_accessor_storage_key(owner: usize, name: &str) -> String {
     if is_class_object_ptr(owner as *const u8) {
         name.to_string()

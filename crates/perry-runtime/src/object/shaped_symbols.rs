@@ -652,6 +652,23 @@ pub(crate) unsafe fn own_writable_slot(
     (slot < object_inline_capacity(obj)).then_some((slot, value))
 }
 
+/// The value of `slot`, which [`own_writable_slot`] found in `obj`, while
+/// `obj` still has the unshadowed layout word it had then and is not frozen.
+/// The word names the key list with its attributes, so it pins the slot.
+///
+/// # Safety
+/// As [`own_listed`]; `slot` was found under `word`.
+#[inline]
+pub(crate) unsafe fn held_writable_slot(
+    obj: *const ObjectHeader,
+    word: u32,
+    slot: u32,
+) -> Option<u64> {
+    let gc = crate::gc::header_from_trusted_user_ptr(obj as *const u8);
+    ((*obj).parent_class_id == word && (*gc)._reserved & crate::gc::OBJ_FLAG_FROZEN == 0)
+        .then(|| super::object_field_at_with_live(obj, slot, slot + 1).bits())
+}
+
 /// Mint the declared instance layout of a runtime family whose prototype
 /// `proto` is being created: ordinary objects inheriting from `proto` whose
 /// own keys are `keys` (symbol address, attribute entry) in that order, key

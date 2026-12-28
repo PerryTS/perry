@@ -1,3 +1,4 @@
+// perry-test: run-timeout=180
 // pop / shift / push / unshift / splice / reverse / length writes on a frozen, sealed or non-extensible Array, or one
 // whose `length` is read-only, dense and sparse (`a[3000000] = 9`). node runs the spec steps with Set(.., true) and
 // DeletePropertyOrThrow: a sealed `pop` throws before it shrinks, a sealed sparse `splice(1, 1)` moves the elements

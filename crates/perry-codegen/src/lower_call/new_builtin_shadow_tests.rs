@@ -144,6 +144,7 @@ fn imported_class_of_the_same_name_already_shadowed_the_builtin() {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: Vec::new(),
         unlisted_fields: Vec::new(),
         field_types: Vec::new(),

@@ -1117,7 +1117,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             }
 
             // Inline and bound constructors both need their providers.
-            if is_fetch_constructor_name(&class_name)
+            if (is_fetch_constructor_name(&class_name) && !shadowed_by_user_binding)
                 || matches!(
                     class_name.as_str(),
                     "ReadableStream"
@@ -1903,6 +1903,10 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         class_name = key.to_string();
                         class_binding = Some(local_id);
                     }
+                    // The own name of a class expression, in the body of the
+                    // class that `const B = class Named {}` registers as `B`.
+                    None if is_current_class_self && ctx.module_lexical_ids.contains(&local_id) => {
+                    }
                     None => {
                         return Ok(Expr::NewDynamic {
                             cjs_class_ref: None,
@@ -2163,6 +2167,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     .iter()
                     .any(|cid| !ctx.locals.id_set().contains(cid))
             {
+                ctx.uses_fetch |= is_fetch_constructor_name(source_class_name);
                 return Ok(Expr::NewDynamic {
                     cjs_class_ref: None,
                     byte_end: 0,

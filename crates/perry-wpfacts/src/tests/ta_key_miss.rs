@@ -33,7 +33,6 @@ fn verdict_of(
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig {
-        unit_io: true,
         diagnostics: true,
         sabotage: sabotage.map(str::to_string),
         dynamic_code: dynamic.then(|| "test linked interpreter".into()),

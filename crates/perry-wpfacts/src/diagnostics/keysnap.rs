@@ -350,7 +350,11 @@ impl Model {
                         ..
                     } if Some(*a) == name_a => stores.push((n, *src, *site)),
                     Cons::Call { call } if Some(*call) == uc => callee.push((n, "Call".into())),
-                    Cons::New { call } | Cons::NewProgram { call } if Some(*call) == uc => {
+                    Cons::New { call }
+                    | Cons::NewViewSpecies { call, .. }
+                    | Cons::NewProgram { call }
+                        if Some(*call) == uc =>
+                    {
                         callee.push((n, "New".into()))
                     }
                     Cons::CallThis { call, this } if Some(*call) == uc => {
@@ -454,7 +458,7 @@ impl Model {
                     );
                 }
                 eprintln!(
-                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new={} ctor={}",
+                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new=false ctor=false",
                     self.made_root.get(&c),
                     self.solver_keyed
                         .iter()
@@ -463,9 +467,7 @@ impl Model {
                         .take(3)
                         .collect::<Vec<_>>(),
                     self.bound_synth.contains(&c),
-                    self.protocol_calls.contains(&c),
-                    self.contract_new.contains(&c),
-                    self.ctor_calls.contains(&c)
+                    self.protocol_calls.contains(&c)
                 );
                 if let ThisArg::Node(tn) = cs.this {
                     eprintln!("KS2   this {}", self.ks2_node(ks, tn));

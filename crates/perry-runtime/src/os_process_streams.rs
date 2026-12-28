@@ -18,23 +18,11 @@ use std::cell::RefCell;
 /// Pick the trailing callback and schedule it on the next tick (matching Node's
 /// async completion contract). A missing/non-function arg is a no-op.
 fn schedule_write_callback(arg2: f64, arg3: f64) {
-    // `write(chunk, cb)` puts the callback at arg2; `write(chunk, encoding, cb)`
-    // at arg3. Prefer the later slot, falling back to arg2.
-    let cb_ptr = match callable_closure_ptr(arg3) {
-        0 => callable_closure_ptr(arg2),
-        p => p,
-    };
-    if cb_ptr != 0 {
-        // `js_queue_next_tick` takes the raw closure pointer (drained as
-        // `*const ClosureHeader`); no error argument is forwarded, so on the
-        // JS side `cb(err)` sees `err === undefined` and reports success.
-        crate::builtins::js_queue_next_tick(cb_ptr as i64);
-        return;
-    }
-    // A Proxy of a function has no closure of its own to queue.
-    let is_callable = crate::proxy_hooks::proxy_wraps_callable;
-    if let Some(callback) = [arg3, arg2].into_iter().find(|arg| is_callable(*arg)) {
-        crate::node_stream::queue_write_callback(callback);
+    // `write(chunk, cb)` or `write(chunk, encoding, cb)`.
+    let callable = crate::object::value_is_callable;
+    if let Some(callback) = [arg3, arg2].into_iter().find(|arg| callable(*arg)) {
+        let null = f64::from_bits(crate::value::TAG_NULL);
+        crate::node_stream::queue_write_error_callback(callback, null);
     }
 }
 
@@ -96,6 +84,17 @@ fn write_receiver_fd(this: f64) -> i32 {
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
     crate::validators::refuse_key_chunk(chunk);
     crate::validators::validate_write_encoding(chunk, arg2);
+    if end::is_ending(fd) {
+        let callback = match callable_closure_ptr(arg3) {
+            0 => arg2,
+            _ => arg3,
+        };
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let callback = scope.root_nanbox_f64(callback);
+        let error = crate::node_stream::writable_write_after_end_error();
+        crate::node_stream::queue_write_error_callback(callback.get_nanbox_f64(), error);
+        return f64::from_bits(crate::value::TAG_FALSE);
+    }
     if fd == 2 {
         with_write_bytes(chunk, arg2, write_stderr);
     } else {
@@ -163,16 +162,18 @@ pub(super) fn process_stdio_prototype_bits() -> u64 {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let writable = scope.root_nanbox_f64(crate::node_stream::stream_prototype_value("Writable"));
-    let keys = b"write\0";
+    let keys = b"write\0end\0";
     let proto = scope.root_raw_mut_ptr(crate::realm_decl! { birth crate::object::js_object_alloc_with_shape(
         0x7FFF_FF2A,
-        1,
+        2,
         keys.as_ptr(),
         keys.len() as u32,
-    ); realm { "process.stdio.<prototype>", extends = "node:stream.Writable.prototype", members = { write, attrs = writable | enumerable | configurable; }; } });
+    ); realm { "process.stdio.<prototype>", extends = "node:stream.Writable.prototype", members = { write, attrs = writable | enumerable | configurable; end, attrs = writable | enumerable | configurable; }; } });
     let write = process_stream_write_value();
+    let end = end::process_stream_end_value();
     let proto = proto.with_mut_ptr::<crate::object::ObjectHeader, _>(|p| {
         crate::object::js_object_set_field(p, 0, crate::value::JSValue::from_bits(write.to_bits()));
+        crate::object::js_object_set_field(p, 1, crate::value::JSValue::from_bits(end.to_bits()));
         crate::object::prototype_chain::object_set_static_prototype(
             p as usize,
             writable.get_nanbox_u64(),
@@ -305,6 +306,8 @@ thread_local! {
 
 crate::perry_thread_local! {
     static STDIO_PROTOTYPE: RefCell<usize> = const { RefCell::new(0) };
+    /// `end()` of stdout and of stderr waits for its tick.
+    static STDIO_ENDING: std::cell::Cell<[bool; 2]> = const { std::cell::Cell::new([false; 2]) };
 }
 
 fn string_key(key: &[u8]) -> *mut StringHeader {
@@ -1986,6 +1989,8 @@ pub extern "C" fn js_process_stderr() -> f64 {
 
 #[path = "os_process_streams_build.rs"]
 mod build;
+#[path = "os_process_streams_end.rs"]
+pub(crate) mod end;
 use build::build_stream_object_with_write;
 
 #[path = "os_process_streams_unborn.rs"]

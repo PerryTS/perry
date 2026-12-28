@@ -26,7 +26,7 @@ const SRC: &str = r#"
 /// the computed `require` cached does not reach `cached.exports.x`.
 #[test]
 fn a_loaded_json_record_is_not_cached_under_a_compiled_path() {
-    let pf = facts(&format!(
+    let pf = cjs_facts(&format!(
         "{SRC}    const cached = cache[\"/cjsf-a.js\"];\n    console.log(cached.exports.x);\n"
     ));
     let site = pf.sites.iter().find(|s| s.key == "x").expect("site");
@@ -37,7 +37,7 @@ fn a_loaded_json_record_is_not_cached_under_a_compiled_path() {
 /// Control: a file name no compiled module has still reads that record.
 #[test]
 fn a_loaded_json_record_is_cached_under_another_name() {
-    let pf = facts(&format!(
+    let pf = cjs_facts(&format!(
         "{SRC}    const other = cache[\"/data-1.json\"];\n    if (other !== undefined) console.log(other.loaded);\n"
     ));
     let site = pf.sites.iter().find(|s| s.key == "loaded").expect("site");
@@ -49,7 +49,7 @@ fn a_loaded_json_record_is_cached_under_another_name() {
 /// `require` ran, and its slot still holds its own record only.
 #[test]
 fn a_module_walked_after_the_computed_require_is_excluded() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
     class B { x = 1; }
     const cache = __perry_declared_keys("/cjsf-b.js");
@@ -79,7 +79,7 @@ fn a_module_walked_after_the_computed_require_is_excluded() {
 /// the runtime makes when it reads the file before the module ran.
 #[test]
 fn a_compiled_json_modules_slot_holds_both_records() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
     const cache = __perry_declared_keys("/cjsf-d.json");
     const rd = { exports: { x: 1 }, __perry_cjs_record: true, loaded: false };

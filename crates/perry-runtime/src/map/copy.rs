@@ -23,25 +23,23 @@ pub(super) fn copy_entries(
     source: crate::gc::RuntimeHandle<'_>,
 ) {
     unsafe {
-        let from = source.get_raw_const_ptr::<MapHeader>();
-        if (*from).used == (*from).size {
-            copy_dense(map.get_raw_mut_ptr(), from);
+        let (used, size) =
+            source.with_const_ptr::<MapHeader, _>(|from| ((*from).used, (*from).size));
+        if used == size {
+            source.with_const_ptr(|from| map.with_mut_ptr(|dest| copy_dense(dest, from)));
             return;
         }
-        // The source has tombstones. A cursor may be walking it, so it stays
-        // as it is and its live entries are inserted. An insert can collect.
-        let mut i = 0;
-        loop {
-            let from = source.get_raw_const_ptr::<MapHeader>();
-            if i >= (*from).used {
-                return;
+        // A cursor can be walking the source. Skip holes in place and reload
+        // the source for each entry because insertion can collect.
+        for i in 0..used {
+            let pair = source.with_const_ptr::<MapHeader, _>(|from| {
+                let entry = entries_ptr(from).add(i as usize * 2);
+                let key = ptr::read(entry);
+                (key.to_bits() != MAP_HOLE_KEY_BITS).then(|| (key, ptr::read(entry.add(1))))
+            });
+            if let Some((key, value)) = pair {
+                map.with_mut_ptr(|map| js_map_set(map, key, value));
             }
-            let entry = entries_ptr(from).add(i as usize * 2);
-            let key = ptr::read(entry);
-            if key.to_bits() != MAP_HOLE_KEY_BITS {
-                js_map_set(map.get_raw_mut_ptr(), key, ptr::read(entry.add(1)));
-            }
-            i += 1;
         }
     }
 }

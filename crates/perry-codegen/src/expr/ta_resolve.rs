@@ -91,10 +91,7 @@ fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         !cfg!(feature = "native-frontend-host")
-            && !matches!(
-                std::env::var("PERRY_TA_RESOLVE").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::switch_on("PERRY_TA_RESOLVE")
     })
 }
 

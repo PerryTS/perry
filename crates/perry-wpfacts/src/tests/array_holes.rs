@@ -59,8 +59,6 @@ fn site(m: &mut Model) -> u32 {
         ctor_phase_of: None,
         birth: false,
         ctor_fn: None,
-        rooted: false,
-        deep: false,
         key_value: None,
         proto_named: false,
         assign: false,
@@ -69,6 +67,7 @@ fn site(m: &mut Model) -> u32 {
         proto_checked: false,
         proto_of: None,
         in_loop: None,
+        run_own: Default::default(),
         define_attrs: None,
     });
     (m.stores.len() - 1) as u32

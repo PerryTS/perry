@@ -81,7 +81,7 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     // through `js_get_global_this`, and every program read of the name
     // (bare `globalThis`, `globalThis.X`, `typeof globalThis`) reads the
     // field (`declared_global_value`).
-    if !m.unit_mode && super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
+    if super::global_object(m, t) && !super::global_store_escapes(m, t, _key) {
         return;
     }
     // PROCON4: a host object whose own properties the realm declares
@@ -93,17 +93,15 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     // another key is a write of that object whose value the solver names
     // (`note_native_data_write`, read back by the named and any-key loads of
     // the object), no E20 sink.
-    if !m.unit_mode {
-        if let TokKind::Builtin(ns) = m.toks[t as usize] {
-            let key = match _key {
-                Key::Named(a) => Some(m.atoms[a as usize].clone()),
-                Key::Any(_) => None,
-            };
-            if super::realm_declares_own_props(ns)
-                && !super::members::host_runtime_reads(ns, key.as_deref())
-            {
-                return;
-            }
+    if let TokKind::Builtin(ns) = m.toks[t as usize] {
+        let key = match _key {
+            Key::Named(a) => Some(m.atoms[a as usize].clone()),
+            Key::Any(_) => None,
+        };
+        if super::realm_declares_own_props(ns)
+            && !super::members::host_runtime_reads(ns, key.as_deref())
+        {
+            return;
         }
     }
     // RTOBJ25 S3: a realm-born object the runtime reads no member of on its
@@ -139,7 +137,7 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
         | TokKind::ModNs(_)
         | TokKind::NativeProto(..) => {
             // E20: stored where the runtime / unmodeled code reads it.
-            if m.explain && !m.shared_replay {
+            if m.explain {
                 let kn = match _key {
                     Key::Named(a) => m.atoms[a as usize].clone(),
                     Key::Any(_) => "[computed]".into(),
@@ -161,14 +159,14 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
             // own value of the key. next.js's enhanceGlobals stores
             // `process.env = global.process.env` back on `process`.
             let host_value = match (_key, &m.toks[t as usize]) {
-                (Key::Named(a), TokKind::Builtin(BuiltinNs::Process)) if !m.unit_mode => {
+                (Key::Named(a), TokKind::Builtin(BuiltinNs::Process)) => {
                     m.process_arrays.iter().find(|p| p.0 == a).map(|p| p.2)
                 }
                 _ => None,
             };
             let retained = if host_value.is_some() {
                 host_value
-            } else if !m.unit_mode && super::global_object(m, t) {
+            } else if super::global_object(m, t) {
                 match _key {
                     Key::Named(a) => m
                         .native_property(t, &m.atoms[a as usize])
@@ -720,7 +718,7 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         TokKind::Func(..) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
         TokKind::Builtin(ns) => name.as_deref().is_some_and(|n| {
             n.starts_with(WK_PREFIX)
-                && (members::ns_member(*ns, n).is_some() || super::declaration_answers_keys(m, *ns))
+                && (members::ns_member(*ns, n).is_some() || super::declaration_answers_keys(*ns))
         }),
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Arr { .. } => true,
@@ -1159,9 +1157,6 @@ fn bobj_chain_members(m: &mut Model, what: &'static str, key: Key) -> Option<(Ve
 /// (An object a realm declaration made runs every member of its declared
 /// chain under a computed key: rule ANY-METHOD.)
 fn emitter_methods(m: &Model, t: Tok) -> Vec<&'static str> {
-    if m.unit_mode {
-        return Vec::new();
-    }
     let holds = |n: &str| match &m.toks[t as usize] {
         TokKind::Builtin(ns) => m
             .namespace_property(*ns, n)
@@ -1479,8 +1474,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // Object.prototype is a modeled holder: the define records the accessor
     // there as defineProperty does (an accessor on it is E23), under a
     // computed key too (the AccessorInstall any-key branch). Any other
-    // object that is not a builtin prototype (⊤ may be one; a receiver
-    // marker stands for other units' objects) gets an own accessor on that
+    // object that is not a builtin prototype gets an own accessor on that
     // one object: a receiver whose keys have no modeled holder group (a
     // builtin function or namespace under a key it declares or a computed
     // one, `Object.prototype`'s method stand-in) as the any-key accessor
@@ -1491,7 +1485,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // `Object.defineProperty(p, ..)`.
     let proxy = matches!(m.toks[origin as usize], TokKind::Proxy(_));
     let modeled = accessor_receiver(m, origin, key) || objproto || proxy;
-    let own = !modeled && origin != TOP && !m.is_marker(origin) && !m.is_chain_proto(origin);
+    let own = !modeled && origin != TOP && !m.is_chain_proto(origin);
     // A runtime object (a builtin namespace or prototype): B.2.2.2 step 3
     // defines under ToPropertyKey(P) alone. A literal key is that key; any
     // other key node defines under each of its String constants when it
@@ -1591,8 +1585,10 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                 let f = m.node_l("annexb-define-fn");
                 m.edge(c.args[1], f);
                 let none = m.node_l("annexb-define-none");
+                // `__defineSetter__` alone defines no getter (B.2.2.3
+                // step 4: a descriptor with [[Set]] only).
                 let (get, set) = match setter {
-                    true => (none, f),
+                    true => (m.prim_src(prim::UNDEF, "undef"), f),
                     false => (f, none),
                 };
                 let define = m.define_rule(crate::model::DefineAny {
@@ -1623,6 +1619,10 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                         en: crate::model::NO_NODE,
                     },
                 );
+                if setter {
+                    let get = m.prim_src(prim::UNDEF, "undef");
+                    m.cons(holder, Cons::NoGetter { key, get });
+                }
             }
         }
         // Spread positions are not retained in CallSite: any direct or
@@ -1672,19 +1672,18 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
 
 /// Receiver shapes for which descriptor accessors have modeled holder groups.
 pub(crate) fn accessor_receiver(m: &Model, t: Tok, key: Atom) -> bool {
-    !m.is_marker(t)
-        && (matches!(
-            m.toks[t as usize],
-            TokKind::Obj(..) | TokKind::Func(..) | TokKind::Proto(_) | TokKind::ClassObj(_)
-        ) || super::undeclared(m, t, key))
+    (matches!(
+        m.toks[t as usize],
+        TokKind::Obj(..) | TokKind::Func(..) | TokKind::Proto(_) | TokKind::ClassObj(_)
+    ) || super::undeclared(m, t, key))
 }
 
 /// IsCallable (ECMA-262 7.2.3) of a token that is surely a function: a
 /// program function, a bound function, a class, a native function, a
-/// builtin constructor. ⊤, a marker and every other token may be no
+/// builtin constructor. ⊤ and every other token may be no
 /// function.
 pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
-    if t == TOP || m.is_marker(t) {
+    if t == TOP {
         return false;
     }
     match m.toks[t as usize] {

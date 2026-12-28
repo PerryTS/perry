@@ -542,9 +542,14 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
             pays_diag,
         )
     };
+    // A Windows target keeps a recording body out of line: its physical
+    // frame names it.
+    let triple = module.get_triple();
+    let chains =
+        crate::codegen::target_os_of(&triple.as_str().to_string_lossy()) != Some("windows");
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
-        let stack_maps = carries_chain(*f);
+        let stack_maps = chains && carries_chain(*f);
         for &(call, callee) in calls {
             let records = recording.contains(&(callee as usize));
             if judged(*f, call, callee) {

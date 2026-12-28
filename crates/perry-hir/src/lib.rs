@@ -53,6 +53,7 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
 }
 pub mod builtin_write_flag;
 pub mod collection_walk;
+pub mod fact_flags;
 pub mod namespace_pairs;
 pub mod patched_builtins;
 pub mod private_names;
@@ -84,10 +85,10 @@ pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
     collect_module_const_locals, detect_top_level_await, dynamic_import_glob_pattern,
     flatten_exports, for_each_dynamic_import, for_each_dynamic_import_mut, for_each_module_expr,
-    for_each_worker_new, for_each_worker_new_mut, module_uses_worker_threads, resolve_import_path,
-    resolve_import_path_with_consts, resolve_import_path_with_consts_and_params,
-    resolve_import_path_with_context, resolve_worker_eval_source, resolve_worker_path,
-    worker_url_literals,
+    for_each_worker_new, for_each_worker_new_mut, local_definitions, module_uses_worker_threads,
+    resolve_import_path, resolve_import_path_with_consts,
+    resolve_import_path_with_consts_and_params, resolve_import_path_with_context,
+    resolve_worker_eval_source, resolve_worker_path, worker_url_literals,
 };
 pub use egress::{EgressRefusalReason, EgressViolation, audit_module_egress};
 pub use enums::fix_imported_enums;

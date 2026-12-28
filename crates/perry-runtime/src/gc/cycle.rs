@@ -515,7 +515,12 @@ impl RootScanCycleState {
                 false
             }
             RootScanSubphase::ImageCells => {
-                super::image_cells::mark_image_roots(valid_ptrs, self.minor_only);
+                if let Some(mark) = crate::object_value_doors::object_door!(
+                    in crate::gc::object_support, IMAGE_MARK,
+                    super::image_cells::mark_image_roots
+                ) {
+                    mark(valid_ptrs, self.minor_only);
+                }
                 self.subphase = RootScanSubphase::Done;
                 false
             }
@@ -1721,7 +1726,12 @@ impl GcCycleState {
                     // purging, so the freed table pages are part of what the
                     // purge below hands back to the OS.
                     if self.minor.is_none() {
-                        crate::object::shapes::shrink_shape_tables();
+                        if let Some(shrink) = crate::object_value_doors::object_door!(
+                            SHRINK_SHAPES,
+                            crate::object::shapes::shrink_shape_tables
+                        ) {
+                            shrink();
+                        }
                         super::shrink_malloc_registry();
                         crate::arena::shrink_page_tables();
                     }

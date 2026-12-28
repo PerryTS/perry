@@ -31,7 +31,7 @@ unsafe fn rooted_property_key_get(raw: u64, idx: f64) -> f64 {
     let key_h = scope.root_nanbox_f64(key);
     let key = key_h.get_nanbox_f64();
     let recv_bits =
-        crate::value::js_nanbox_pointer(recv.get_raw_const_ptr::<ObjectHeader>() as i64);
+        recv.with_const_ptr(|p: *const ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
     if crate::symbol::js_is_symbol(key) != 0 {
         return crate::symbol::js_object_get_symbol_property(recv_bits, key);
     }
@@ -62,14 +62,14 @@ unsafe fn rooted_property_key_set(raw: u64, idx: f64, value: f64) {
     let key_h = scope.root_nanbox_f64(key);
     // The built-in-member guard: `idx` is a run-time key.
     crate::builtin_write_guard::checked_set(
-        crate::value::js_nanbox_pointer(recv.get_raw_const_ptr::<ObjectHeader>() as i64),
+        recv.with_const_ptr(|p: *const ObjectHeader| crate::value::js_nanbox_pointer(p as i64)),
         key_h.get_nanbox_f64(),
         value_handle.get_nanbox_f64(),
     );
     let key = key_h.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let recv_bits =
-        crate::value::js_nanbox_pointer(recv.get_raw_const_ptr::<ObjectHeader>() as i64);
+        recv.with_const_ptr(|p: *const ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
     if crate::symbol::js_is_symbol(key) != 0 {
         crate::symbol::js_object_set_symbol_property(recv_bits, key, value);
         return;
@@ -546,7 +546,7 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         && crate::buffer::is_non_indexed_buffer_view(raw as usize)
     {
         if let Some(key) = crate::buffer::canonical_index_key(idx) {
-            crate::buffer::buffer_set_own_prop(raw as usize, &key, value);
+            super::property_ops::set::set_buffer_index_property(raw as usize, &key, value, true);
             return;
         }
     }

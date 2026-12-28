@@ -550,6 +550,21 @@ pub(crate) mod sabotage {
     }
 }
 
+/// Visit only the words owned by the image cell, by offset from its header.
+/// Shape and prototype roots live outside the bytes copied into the image.
+///
+/// # Safety
+/// `header` addresses a live cell and the visitor must not collect.
+pub(crate) unsafe fn visit_own_slots(header: usize, mut visit: impl FnMut(usize, u64)) {
+    unsafe {
+        visit_cell_slots_raw(header as *mut GcHeader, &mut |slot, bits, own| {
+            if own {
+                visit(slot - header, bits);
+            }
+        });
+    }
+}
+
 /// The traced slots of `header` as (slot address, word, parent owned), for
 /// the image run. A slot that is not parent owned is a runtime root the
 /// receiver's tracing also emits (its shape record's keys and prototype

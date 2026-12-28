@@ -263,10 +263,8 @@ pub(crate) fn lower_object_literal(
     // by-name tests below pin the fallback arm by flipping the env under a
     // module-local mutex — an OnceLock would freeze whichever state ran
     // first and silently un-pin the arm the tests exist to exercise.
-    let shape_path_methods_enabled = !matches!(
-        std::env::var("PERRY_OBJECT_LITERAL_SHAPE_METHODS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
+    let shape_path_methods_enabled =
+        perry_hir::fact_flags::switch_on("PERRY_OBJECT_LITERAL_SHAPE_METHODS");
 
     if !any_method_closure || shape_path_methods_enabled {
         // Build packed keys "k1\0k2\0…" interned in the StringPool (shared

@@ -1,5 +1,6 @@
-//! Store sites: construction-phase writers, rooted and element stores.
+//! Construction-phase writers and element stores.
 
+use crate::r#gen::run_own::Own;
 use crate::r#gen::{Fx, Gen};
 use crate::model::*;
 use perry_hir::Expr;
@@ -60,13 +61,14 @@ impl<'a> Gen<'a> {
         desc: String,
         owner: Option<TmplId>,
         key_value: Option<NodeId>,
+        run_own: RunOwn,
     ) -> SiteId {
         let site = self.store_site(fx.module, fx.f, desc, owner, false);
         // The key node is on the site before its constraint exists: the
         // solve is online, so the store may fire inside `cons`.
         self.m.stores[site as usize].key_value = key_value;
+        self.m.stores[site as usize].run_own = run_own;
         self.mark_fn_phase(fx, e, object, site);
-        self.mark_rooted(e, site);
         self.m.cons(
             recv,
             Cons::Store {
@@ -79,20 +81,29 @@ impl<'a> Gen<'a> {
         site
     }
 
-    /// DECISIONS 149b: a receiver-rooted store's site says so before its
-    /// constraint exists (generation solves online).
-    pub(super) fn mark_rooted(&mut self, e: &Expr, site: SiteId) {
-        if let Some(&deep) = self.rooted_stores.get(&(e as *const Expr as usize)) {
-            self.m.stores[site as usize].rooted = true;
-            self.m.stores[site as usize].deep = deep;
+    /// R-RUN-OWN: was the object `recv` evaluates to in this body born in
+    /// the same run of it?
+    pub(super) fn run_own(&self, fx: &Fx, recv: &Expr) -> RunOwn {
+        if !self.run_own_fns.contains(&fx.f) {
+            return RunOwn::No;
+        }
+        match self.run_own[fx.module as usize].of(recv) {
+            Some(Own::Run { .. }) => RunOwn::Run,
+            Some(Own::Kept(class, key)) => {
+                let tm = self.mods[fx.module as usize].classes.get(&class);
+                match (tm, self.m.atom_index.get(&key)) {
+                    (Some(&tm), Some(&key)) => RunOwn::Kept(tm, key),
+                    _ => RunOwn::No,
+                }
+            }
+            None => RunOwn::No,
         }
     }
 
-    /// An element store (`o[k] = v`): no construction phase, maybe rooted.
+    /// Element stores have no construction phase.
     pub(super) fn store_elem(
         &mut self,
         fx: &Fx,
-        e: &Expr,
         recv: NodeId,
         key: Key,
         key_value: NodeId,
@@ -101,7 +112,6 @@ impl<'a> Gen<'a> {
     ) -> SiteId {
         let site = self.store_site(fx.module, fx.f, desc.into(), None, false);
         self.m.stores[site as usize].key_value = Some(key_value);
-        self.mark_rooted(e, site);
         match key {
             Key::Named(_) => self.m.cons(
                 recv,

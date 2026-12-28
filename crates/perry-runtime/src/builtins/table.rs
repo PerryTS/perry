@@ -363,7 +363,7 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             let map = raw_addr as *const crate::map::MapHeader;
             let entries: Vec<_> = (0..crate::map::js_map_size(map))
                 .map(|i| {
-                    let key = crate::map::js_map_entry_key_at(map, i);
+                    let key = crate::collection_hook_slots::js_map_entry_key_at(map, i);
                     let value = crate::map::js_map_entry_value_at(map, i);
                     scope.root_nanbox_f64_slice(&[key, value])
                 })
@@ -372,7 +372,11 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         } else if crate::set::is_registered_set(raw_addr) {
             let set = raw_addr as *const crate::set::SetHeader;
             let entries: Vec<_> = (0..crate::set::js_set_size(set))
-                .map(|i| scope.root_nanbox_f64_slice(&[crate::set::js_set_value_at(set, i)]))
+                .map(|i| {
+                    scope.root_nanbox_f64_slice(&[crate::collection_hook_slots::js_set_value_at(
+                        set, i,
+                    )])
+                })
                 .collect();
             table_of_entries(&["Values"], &entries);
         } else {

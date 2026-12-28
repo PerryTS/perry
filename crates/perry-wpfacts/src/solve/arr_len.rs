@@ -41,7 +41,6 @@
 //! - a copy of another object's own properties into it (`Object.assign`:
 //!   `Cons::SpreadFrom`) and a `defineProperty` of an index or `length`;
 //! - an escape or a hard marker (`mark_escaped`, `mark_hard`);
-//! - another unit's array, whose stores this unit does not see.
 //!
 //! So `length >= lo` and `capacity >= lo` hold for the token's whole life
 //! while the interval is not ⊤ (every `capacity` write in the runtime
@@ -70,7 +69,7 @@ impl Model {
         // A literal's or `new Array(k)`'s birth length, or the interval a
         // copy is born with (rule COPY-LEN, `arr_copy_len`).
         let birth = match self.toks[t as usize] {
-            TokKind::Obj(tm, _) if !self.foreign.contains_key(&tm) && !self.is_escaped(t) => self
+            TokKind::Obj(tm, _) if !self.is_escaped(t) => self
                 .arr_birth_len
                 .get(&tm)
                 .map(|&k| Iv::int(k, k))
@@ -93,7 +92,7 @@ impl Model {
             Some(Iv::int(k, k))
         });
         let iv = birth.unwrap_or(Iv::TOP);
-        self.nodes[n as usize].range = iv;
+        self.nodes[n as usize].set_range(iv);
         self.add_prim(n, prim::NUM);
         n
     }
@@ -118,7 +117,7 @@ impl Model {
             return;
         }
         let sn = (src != TOP && self.is_arr(src)).then(|| self.arr_len(src));
-        let mut siv = sn.map_or(Iv::TOP, |n| self.nodes[n as usize].range);
+        let mut siv = sn.map_or(Iv::TOP, |n| self.nodes[n as usize].range());
         if self.copy_len_sabotage && !siv.is_top() {
             siv = Iv::int(siv.lo + 1, siv.hi.saturating_add(1));
         }
@@ -130,7 +129,7 @@ impl Model {
             return;
         }
         let n = self.arr_len(out);
-        let len = self.nodes[n as usize].range;
+        let len = self.nodes[n as usize].range();
         if siv.is_top() || (!len.is_top() && siv.lo < len.lo) {
             self.arr_len_grow(n, Iv::TOP);
             return;
@@ -156,12 +155,12 @@ impl Model {
     /// covers the source's interval. A source that may be shorter than the
     /// copy's lowest length makes it ⊤ (the copy's floor no longer holds).
     pub(crate) fn arr_copy_len_check(&mut self, sn: NodeId, out: Tok) {
-        let siv = self.nodes[sn as usize].range;
+        let siv = self.nodes[sn as usize].range();
         if siv.is_empty() {
             return;
         }
         let n = self.arr_len(out);
-        let len = self.nodes[n as usize].range;
+        let len = self.nodes[n as usize].range();
         if siv.is_top() || (!len.is_top() && !len.is_empty() && siv.lo < len.lo) {
             self.arr_len_grow(n, Iv::TOP);
         } else {
@@ -177,15 +176,13 @@ impl Model {
     /// interval is the union over those calls (`Cons::RestLen` on the run's
     /// rest node, one per bound call); it is empty until the first call is
     /// bound, and a call found later widens it. After the birth the array's
-    /// own events move the length as any Array's. Not in a per-unit solve
-    /// (the other units' calls are not seen), nor with the floor off.
+    /// own events move the length as for any Array.
     pub(crate) fn rest_len_born(&self, t: Tok) -> bool {
         t != TOP
             && self.len_u32
             && !self.arr_floor_off
-            && !self.unit_mode
             && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
-                if self.rest_param_tmpls.contains(&tm) && !self.foreign.contains_key(&tm))
+                if self.rest_param_tmpls.contains(&tm))
     }
 
     /// A call bound to the run of rest node `rest` leaves `lo..=hi`
@@ -203,7 +200,7 @@ impl Model {
             return;
         }
         let n = self.arr_len(t);
-        if self.nodes[n as usize].range.is_top() {
+        if self.nodes[n as usize].range().is_top() {
             return;
         }
         let iv = match self.rest_len_sabotage {
@@ -234,7 +231,7 @@ impl Model {
         }
         for t in std::mem::take(&mut self.rest_len_watch) {
             let n = self.arr_len(t);
-            if self.nodes[n as usize].range.is_empty() {
+            if self.nodes[n as usize].range().is_empty() {
                 self.arr_len_grow(n, Iv::TOP);
             }
         }
@@ -344,23 +341,18 @@ impl Model {
         }
     }
 
-    /// Array `t` is born in this unit and no event may shrink it
-    /// (`arr_shrunk`). One unit of a per-unit solve sees the other units'
-    /// writes only through contracts: no Array is grow-only there.
+    /// No observed event can shrink this array.
     pub(crate) fn arr_grow_only(&self, t: Tok) -> bool {
-        if self.unit_mode || self.arr_shrunk.contains(&t) || self.is_marker(t) {
+        if self.arr_shrunk.contains(&t) {
             return false;
         }
-        match self.toks[t as usize] {
-            TokKind::Obj(tm, _) => !self.foreign.contains_key(&tm),
-            _ => false,
-        }
+        matches!(self.toks[t as usize], TokKind::Obj(..))
     }
 
     /// Token `t`'s length may be up to `hi` from now on (the floor).
     fn arr_len_raise(&mut self, t: Tok, hi: i64) {
         let n = self.arr_len(t);
-        let len = self.nodes[n as usize].range;
+        let len = self.nodes[n as usize].range();
         if len.is_empty() {
             // No birth is known yet: the first one is raised to `hi`.
             let h = self.len_raised_empty.entry(t).or_insert(hi);
@@ -430,7 +422,7 @@ impl Model {
             None => {
                 let n = self.node_named("len-u32", || "len-u32".to_string());
                 self.nodes[n as usize].set_ruled(true);
-                self.nodes[n as usize].range = Iv::U32;
+                self.nodes[n as usize].set_range(Iv::U32);
                 self.add_prim(n, prim::NUM);
                 self.len_u32_src = Some(n);
                 n
@@ -498,7 +490,7 @@ impl Model {
             self.arr_len_top(t);
         } else if self.arr_append_sabotage {
             let n = self.arr_len(t);
-            let len = self.nodes[n as usize].range;
+            let len = self.nodes[n as usize].range();
             self.arr_len_raise(t, len.hi.saturating_add(1));
         } else if !self.arr_fwd_sabotage {
             self.arr_len_raise(t, i64::from(u32::MAX));
@@ -511,7 +503,7 @@ impl Model {
             return;
         }
         let n = self.arr_len(t);
-        let len = self.nodes[n as usize].range;
+        let len = self.nodes[n as usize].range();
         if self.arr_floor_off {
             // Off: the length is kept only inside the birth length.
             let inside = !len.is_top()
@@ -553,7 +545,7 @@ impl Model {
 
     /// `Cons::LenPermuted` on token `t`'s length node `n`.
     pub(crate) fn arr_len_permuted_check(&mut self, n: NodeId, t: Tok) {
-        let len = self.nodes[n as usize].range;
+        let len = self.nodes[n as usize].range();
         if !len.is_top() && !len.is_empty() && len.hi > len.lo {
             self.arr_len_top(t);
         }
@@ -564,7 +556,7 @@ impl Model {
     /// this unit whose birth recorded a length and whose length is not ⊤
     /// yet. Any other token's read adds it at once, as before.
     pub(crate) fn elem_undef_watched(&mut self, t: Tok) -> bool {
-        if !self.elem_undef || t == TOP || self.is_marker(t) {
+        if !self.elem_undef || t == TOP {
             return false;
         }
         // Rule TA-LEN: a typed array whose length never moves from its
@@ -574,7 +566,7 @@ impl Model {
                 return false;
             }
             let n = self.arr_len(t);
-            return !self.nodes[n as usize].range.is_top();
+            return !self.nodes[n as usize].range().is_top();
         }
         if !self.is_arr(t) {
             return false;
@@ -583,11 +575,11 @@ impl Model {
             return false;
         };
         let born = self.arr_birth_len.contains_key(&tm) || self.arr_copy_birth.contains_key(&t);
-        if !born || self.foreign.contains_key(&tm) {
+        if !born {
             return false;
         }
         let n = self.arr_len(t);
-        !self.nodes[n as usize].range.is_top()
+        !self.nodes[n as usize].range().is_top()
     }
 
     /// `Cons::ElemUndef`: the read of `t` under key node `key` into `dst`
@@ -654,10 +646,9 @@ impl Model {
             || nd.pts.to_sorted().into_iter().all(|b| {
                 b != TOP
                     && matches!(self.toks[b as usize], TokKind::Obj(bm, _)
-                        if matches!(self.tmpls[bm as usize].kind,
-                            TmplKind::BObj { what: "ArrayBuffer", .. })
-                            && !self.foreign.contains_key(&bm))
-                    && !self.is_marker(b)
+                    if matches!(self.tmpls[bm as usize].kind,
+                        TmplKind::BObj { what: "ArrayBuffer", .. })
+                        )
                     && !self.is_escaped(b)
                     && !self.hard.contains_key(&b)
             })
@@ -672,8 +663,7 @@ impl Model {
     /// not resizable keeps its construction length until the buffer is
     /// detached. So the length is the birth length (`ta_birth_len`, a fresh
     /// buffer) while
-    /// - `t` is a typed array of this program (not foreign, no marker, not
-    ///   a per-unit solve);
+    /// - the program creates the typed array,
     /// - nothing detaches or resizes its storage (rule TA-ATTACHED,
     ///   `ta_attached`: the array and every buffer it views);
     /// - each Array literal it was built from still iterates intrinsically
@@ -682,20 +672,12 @@ impl Model {
     ///   construction listed exactly its elements.
     /// Every condition only turns false during a solve (`settle_ta_len`).
     pub(crate) fn ta_fixed_len(&self, t: Tok) -> Option<i64> {
-        if t == TOP
-            || self.unit_mode
-            || !self.typed_array_elements(t)
-            || self.is_marker(t)
-            || !self.ta_attached(t)
-        {
+        if t == TOP || !self.typed_array_elements(t) || !self.ta_attached(t) {
             return None;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
-        if self.foreign.contains_key(&tm) {
-            return None;
-        }
         let (len, srcs) = self.ta_birth_len.get(&tm)?;
         if *len < 0 {
             return None;
@@ -781,7 +763,7 @@ impl Model {
         let Some(&ln) = self.arr_len.get(&t) else {
             return Some(false);
         };
-        let len = self.nodes[ln as usize].range;
+        let len = self.nodes[ln as usize].range();
         let k = self.range_input(key);
         if k.is_empty() {
             return None;

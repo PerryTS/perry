@@ -123,6 +123,13 @@ pub(crate) fn state() -> &'static RuntimeState {
     }
 }
 
+/// This thread's [`RuntimeState`], if something has created it.
+#[cfg(target_family = "wasm")]
+pub(crate) fn existing() -> Option<&'static RuntimeState> {
+    // SAFETY: as in [`state`].
+    STATE_PTR.with(|c| unsafe { c.get().as_ref() })
+}
+
 #[cold]
 #[inline(never)]
 fn init_state() -> &'static RuntimeState {

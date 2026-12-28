@@ -1,5 +1,5 @@
 //! CopyDataProperties admission from the existing shape authority.
-use super::{ShapeObjectKind, ShapeRecordRef};
+use super::{ShapeObjectKind, ShapeRecordRef, ShapeSlab, SpreadStep, SpreadTarget};
 
 impl ShapeRecordRef {
     /// An immutable all-default ordinary key list answers identity without
@@ -69,18 +69,46 @@ impl ShapeRecordRef {
             && self.enum_bits() & crate::object::key_attrs::ENUM_INTERNAL_KEY == 0
     }
 
-    /// E4 table-born spread source: ordinary, any prototype, holes allowed
-    /// (skipped per slot), otherwise only plain enumerable string data keys
-    /// with no index or internal key (layout order is then key order).
+    /// A spread copies such a source by its layout: ordinary, any prototype,
+    /// every own key enumerable string-keyed data with a name every
+    /// enumeration lists. A key may be absent (`SUMMARY_HOLES`).
     #[inline]
-    pub(crate) fn spread_plain_slots(self) -> bool {
+    pub(crate) fn spread_by_layout(self) -> bool {
         let r = unsafe { &*self.0.as_ptr() };
         r.kind_is(ShapeObjectKind::Ordinary)
-            && r.summary() & !crate::object::key_attrs::SUMMARY_HOLES == 0
-            && r.proves_no_symbols()
-            && self.enum_bits()
-                & (crate::object::key_attrs::ENUM_INDEX_KEY
-                    | crate::object::key_attrs::ENUM_INTERNAL_KEY)
+            && r.hole_count == 0
+            && r.summary()
+                & (crate::object::key_attrs::SUMMARY_ACCESSOR
+                    | crate::object::key_attrs::SUMMARY_NON_ENUMERABLE
+                    | crate::object::key_attrs::SUMMARY_PRIVATE)
                 == 0
+            && r.proves_no_symbols()
+            && self.enum_bits() & crate::object::key_attrs::ENUM_INTERNAL_KEY == 0
     }
+
+    /// The layout a copy of this shape's keys is born on
+    /// (`ShapeSteps::spreads`), when the step is known and its target lives.
+    #[inline]
+    pub(crate) fn spread_target(self, step: SpreadStep) -> Option<(ShapeRecordRef, SpreadTarget)> {
+        let target = unsafe { &*self.0.as_ptr() }.spread_target(step)?;
+        let record = ShapeSlab::agent_record_for_word_present(target.layout)
+            .and_then(std::ptr::NonNull::new)?;
+        Some((ShapeRecordRef(record), target))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn spread_step_count(self) -> usize {
+        // SAFETY: a live slab record of this agent (type docs).
+        unsafe { &*self.0.as_ptr() }.spread_steps().count()
+    }
+
+    pub(crate) fn note_spread_target(self, step: SpreadStep, target: SpreadTarget) {
+        // SAFETY: a live slab record of this agent (type docs).
+        unsafe { &mut *self.0.as_ptr() }.note_spread_target(step, target)
+    }
+}
+
+/// How many dynamic layouts this agent has made.
+pub(crate) fn shapes_minted() -> u64 {
+    crate::state::state().shapes.slab().dynamic_row_usage().2
 }

@@ -14,10 +14,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn facts(src: &str) -> crate::ProgramFacts {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 

@@ -56,10 +56,7 @@ use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_REST_FIELDS=0` turns the field lanes off.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REST_FIELDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REST_FIELDS")
 }
 
 impl Model {
@@ -119,11 +116,10 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::Objects { .. }
         | Cons::TypeofObject { .. }
         | Cons::Brand { .. }
-        | Cons::RetInto { .. }
-        | Cons::ArgInto { .. }
         | Cons::Call { .. }
         | Cons::CallThis { .. }
         | Cons::New { .. }
+        | Cons::NewViewSpecies { .. }
         | Cons::NewNamed { .. }
         | Cons::ThisFrom { .. }
         | Cons::ThisTo { .. }
@@ -345,7 +341,7 @@ fn field_refusal(f: &crate::derive::FieldFacts) -> Option<&'static str> {
 /// field of a class template.
 pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String> {
     let m = &g.m;
-    if !m.rest_fields || m.aborted || m.unit_mode {
+    if !m.rest_fields || m.aborted {
         return Vec::new();
     }
     let extended: FxHashSet<u32> = templates

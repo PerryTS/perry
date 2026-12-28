@@ -2143,6 +2143,20 @@ mod tests {
     use perry_hir::BinaryOp;
     use perry_hir::types::Type;
 
+    fn parameter(id: u32, name: String, ty: Type) -> perry_hir::Param {
+        perry_hir::Param {
+            byte_offset: 0,
+            id,
+            name,
+            ty,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: false,
+            optional: false,
+            arguments_object: None,
+        }
+    }
+
     fn const_let(id: u32, init: Expr) -> Stmt {
         Stmt::Let {
             lexical: false,
@@ -2400,17 +2414,7 @@ mod tests {
     }
 
     fn facts_with_spec_numeric_param(stmts: &[Stmt]) -> TypeFacts {
-        let params = vec![perry_hir::Param {
-            byte_offset: 0,
-            id: 1,
-            name: "n".into(),
-            ty: Type::Number,
-            default: None,
-            decorators: Vec::new(),
-            is_rest: false,
-            optional: false,
-            arguments_object: None,
-        }];
+        let params = vec![parameter(1, "n".into(), Type::Number)];
         collect_type_facts(
             stmts,
             &params,
@@ -3178,17 +3182,7 @@ mod tests {
     /// parameter) still proves the Number result.
     #[test]
     fn bigint_capable_bitwise_init_is_not_an_integer_local() {
-        let any_param = |id: u32| perry_hir::Param {
-            byte_offset: 0,
-            id,
-            name: format!("p{id}"),
-            ty: Type::Any,
-            default: None,
-            decorators: vec![],
-            is_rest: false,
-            optional: false,
-            arguments_object: None,
-        };
+        let any_param = |id: u32| parameter(id, format!("p{id}"), Type::Any);
         let any_const = |id: u32, init: Expr| Stmt::Let {
             lexical: false,
             byte_offset: 0,

@@ -637,6 +637,58 @@ fn require_used_as_a_value_is_top() {
 }
 
 #[test]
+fn a_declaration_without_a_value_leaves_the_global() {
+    let reach = |source: String| {
+        let module = perry_parser::parse_typescript(&source, "realm.ts").expect(&source);
+        scan(&module, CATALOG)
+    };
+    for declaration in [
+        "import type { Map } from './m.ts';",
+        "import type Map from './m.ts';",
+        "import { type Map, helper } from './m.ts';",
+        "import { type Other as Map } from './m.ts';",
+        "interface Map {}",
+        "type Map = {};",
+        "declare class Map {}",
+        "declare function Map(): void;",
+        "declare const Map: any;",
+        "declare enum Map { A }",
+        "declare namespace Map { const size: number; }",
+        "declare namespace Map.Inner { const size: number; }",
+        "namespace Map { export type Key = string; }",
+        "declare global { class Map {} var Set: any; }",
+        "declare module 'm' { export class Map {} }",
+        "import type Map = require('./m.ts');",
+        "import Map = require('./m.ts');",
+    ] {
+        let value = reach(format!("{declaration} export const m = new Map();"));
+        assert!(value.names.contains("Map"), "{declaration}");
+        let types = reach(format!(
+            "{declaration} export class M implements Map {{ m?: Map }}"
+        ));
+        assert!(!types.names.contains("Map"), "{declaration}");
+    }
+    for binding in [
+        "import { Map } from './m.ts';",
+        "import { type Other, Map } from './m.ts';",
+        "class Map {}",
+        "function Map(): void; function Map() {}",
+        "enum Map { A }",
+        "namespace Map { export const size = 1; }",
+        "import Map = Own.Map;",
+        "using Map = open();",
+        "class Map {} namespace Map { export type Key = string; }",
+    ] {
+        let own = reach(format!("{binding} export const m = new Map();"));
+        assert!(!own.names.contains("Map"), "{binding}");
+    }
+    for alias in ["import M = Map;", "import M = globalThis.Map;"] {
+        let read = reach(format!("{alias} export const m = new M();"));
+        assert!(read.names.contains("Map"), "{alias}");
+    }
+}
+
+#[test]
 fn an_ambient_require_declaration_keeps_require_the_loader() {
     // HIR lowering erases `declare function require` (#8447) and `declare
     // var`; the scan must read the same: an ES module still loads node:fs.

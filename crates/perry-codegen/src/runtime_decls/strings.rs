@@ -726,6 +726,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // SHORT_STRING_TAG value is decoded by tag instead of being mask-cast into
     // a bogus pointer (which segfaulted on `(a + b)[0]`).
     module.declare_function("js_string_index_get_boxed", DOUBLE, &[DOUBLE, DOUBLE]);
+    // The same read for a key proven a Number, which names no method.
+    module.declare_function("js_string_index_get_number", DOUBLE, &[DOUBLE, DOUBLE]);
     // #2787: NaN-safe JS index coercion (undefined/NaN -> 0, trunc, clamp) for
     // the char-access methods, replacing a raw `fptosi` that is UB on a NaN.
     module.declare_function("js_string_index_to_i32", I32, &[DOUBLE]);

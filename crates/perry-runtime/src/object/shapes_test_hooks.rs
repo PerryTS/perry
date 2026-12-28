@@ -20,6 +20,12 @@ pub(crate) fn shape_is_retired(shape_id: LayoutWord) -> bool {
     !found
 }
 
+/// Retire a layout no live object carries, as a collection does.
+pub(crate) fn retire_layout(word: LayoutWord) {
+    let mut inner = crate::state::state().shapes.inner.borrow_mut();
+    super::remove_descriptor_and_reverse_indices(&mut inner, word);
+}
+
 /// Test-only: a word a test kept after its owner died. Production holders are
 /// carriers (never retired while named), so only tests may ask this question.
 pub(crate) fn test_descriptor_for_retained_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {

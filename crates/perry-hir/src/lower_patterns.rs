@@ -485,6 +485,10 @@ pub(crate) fn lower_param_bindings<'a>(
     // A store by a default can run before the name is bound.
     ctx.switch_case_tdz_ids.extend(&forward);
     let mut bindings = Vec::new();
+    let mut closure_reads = std::collections::HashSet::new();
+    for pat in &pats {
+        crate::lower_decl::cic_pat(pat, &mut closure_reads);
+    }
     for (param, pat) in params.iter_mut().zip(pats) {
         param.optional = matches!(pat, ast::Pat::Ident(ident) if ident.optional);
         param.default = get_param_default(ctx, pat)?;
@@ -512,6 +516,11 @@ pub(crate) fn lower_param_bindings<'a>(
     for id in &forward {
         ctx.switch_case_tdz_ids.remove(id);
     }
+    let read = closure_reads
+        .iter()
+        .filter_map(|name| ctx.lookup_local(name));
+    let read: Vec<LocalId> = read.collect();
+    ctx.closure_read_params.extend(read);
     Ok(DestructuredParams { forward, bindings })
 }
 

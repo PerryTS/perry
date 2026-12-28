@@ -483,6 +483,7 @@ fn agent_ptr_accessor(slot: usize) -> &'static str {
     match slot {
         crate::runtime_abi::AGENT_PTR_SHAPE_DIR => "perry_shape_dir_cell",
         crate::runtime_abi::AGENT_PTR_CLASS_VALUES => "perry_class_value_dir_cell",
+        crate::runtime_abi::AGENT_PTR_SPREADS => "perry_spreads_cell",
         _ => unreachable!("agent pointer slot {slot} has no accessor"),
     }
 }

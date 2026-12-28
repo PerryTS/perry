@@ -1048,7 +1048,8 @@ pub(crate) unsafe fn arguments_object_set_index(
     }
     // Interning the key can move both operands. Only non-arguments receivers
     // can decline the store and let the caller reuse its original operands.
-    let target = crate::value::js_nanbox_pointer(obj_h.get_raw_mut_ptr::<ObjectHeader>() as i64);
+    let target =
+        obj_h.with_const_ptr(|p: *const ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
     Some(crate::proxy::js_put_value_set(
         target,
         crate::value::js_nanbox_string(key as i64),

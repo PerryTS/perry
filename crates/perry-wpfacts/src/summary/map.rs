@@ -156,6 +156,10 @@ pub fn map_cons(
             this,
         },
         New { call } => New { call: k(call) },
+        NewViewSpecies { call, view } => NewViewSpecies {
+            call: k(call),
+            view,
+        },
         NewProgram { call } => NewProgram { call: k(call) },
         FromArrayLike { dst } => FromArrayLike { dst: n(dst) },
         ReflectNew { call, new_target } => ReflectNew {
@@ -181,45 +185,6 @@ pub fn map_cons(
         Raise { region } => Raise { region: n(region) },
         HandRaise { region } => HandRaise { region: n(region) },
         RuntimeStore { reason, retained } => RuntimeStore { reason, retained },
-        HandOver { reason, ctor, arg } => HandOver { reason, ctor, arg },
-        OwnOnly { f, dst } => OwnOnly { f, dst: n(dst) },
-        CallerValue { dst, reason } => CallerValue {
-            dst: n(dst),
-            reason,
-        },
-        StoreOut {
-            f,
-            dst,
-            reach,
-            via,
-            named,
-            key,
-            reason,
-            at,
-            to,
-        } => StoreOut {
-            f,
-            dst,
-            reach,
-            via,
-            named,
-            key,
-            reason,
-            at,
-            to,
-        },
-        ContractThis {
-            tmpl,
-            reason,
-            statics,
-            this,
-        } => ContractThis {
-            tmpl,
-            reason,
-            statics,
-            this,
-        },
-        OverrideThis { tmpl, key, reason } => OverrideThis { tmpl, key, reason },
         Guard { test, from, dst } => Guard {
             test,
             from: n(from),
@@ -256,7 +221,11 @@ pub fn map_cons(
             d,
             region: n(region),
         },
-        TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
+        TypeIs { mask, unknown, dst } => TypeIs {
+            mask,
+            unknown,
+            dst: n(dst),
+        },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
         NotBuffer { shared, dst } => NotBuffer {
@@ -307,7 +276,6 @@ pub fn map_cons(
             reason,
         },
         Hard { kind, reason } => Hard { kind, reason },
-        Miss { key } => Miss { key },
         DeleteKey { key, reason } => DeleteKey { key, reason },
         AddsKeys => AddsKeys,
         DefineKey {
@@ -321,6 +289,7 @@ pub fn map_cons(
             reason,
             en: if en == NO_NODE { NO_NODE } else { n(en) },
         },
+        NoGetter { key, get } => NoGetter { key, get: n(get) },
         DefineAll {
             o,
             descs,
@@ -866,12 +835,6 @@ pub fn map_cons(
         BoundCall { reason, bound } => BoundCall { reason, bound },
         ThisTo { origin } => ThisTo { origin },
         CallArgs { call } => CallArgs { call: k(call) },
-        RetInto { call, run } => RetInto { call: k(call), run },
-        ArgInto { call, run, i } => ArgInto {
-            call: k(call),
-            run,
-            i,
-        },
         Spread { into, site } => Spread {
             into: n(into),
             site,
@@ -899,7 +862,6 @@ pub fn map_cons(
         },
         ThisInst { call, ft } => ThisInst { call: k(call), ft },
         NativeThis { call, f } => NativeThis { call: k(call), f },
-        WalkLive => WalkLive,
         BuiltinCallee => BuiltinCallee,
         ProxyCallee { p } => ProxyCallee { p },
         HolderStep { key, pass, stop } => HolderStep {
@@ -1039,6 +1001,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Store { .. }
             | Call { .. }
             | New { .. }
+            | NewViewSpecies { .. }
             | NewProgram { .. }
             | FromArrayLike { .. }
             | ReflectNew { .. }
@@ -1048,9 +1011,6 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | TopSink { .. }
             | Raise { .. }
             | RuntimeStore { .. }
-            | HandOver { .. }
-            | ContractThis { .. }
-            | OverrideThis { .. }
             | TopIfAny { .. }
             | RequireSpec { .. }
             | ImportSpec { .. }
@@ -1087,7 +1047,6 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
-            | Miss { .. }
             | DeleteKey { .. }
             // Rule PXINV: what a Proxy receiver does under a computed key
             // (`delete o[k]`, `Object.hasOwn(o, k)`) and the tests an
@@ -1097,6 +1056,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnProp { .. }
             | Meta { .. }
             | DefineKey { .. }
+            | NoGetter { .. }
             | DefineAll { .. }
             | AddsKeys
             | Implicit { .. }

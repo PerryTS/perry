@@ -1332,8 +1332,8 @@ pub(crate) mod home;
 /// A summary with neither `TABLE_KEY_HIDDEN` nor a per-key attribute bit
 /// answers without the scan (DYNKEYS R1): every key was written by the plain
 /// append, whose admission refuses non-strings and every hidden name (each
-/// other key writer, the general insert, a table born from a non-empty
-/// layout and `spread::table_born`, ORs `TABLE_KEY_HIDDEN`); every attribute
+/// other key writer, the general insert and a table born from a non-empty
+/// layout, ORs `TABLE_KEY_HIDDEN`); every attribute
 /// write ORs its entry's summary, so each entry's attributes have a zero
 /// summary (a plain data entry, cloned as it is); and a keyed slot reference
 /// is written only after the general insert, so the slot references are the
@@ -1404,30 +1404,6 @@ pub(crate) unsafe fn clone_plain_into(obj: *mut ObjectHeader, src: *const Table)
         }
     }
     install(obj, t);
-}
-
-/// [`start_empty`] sized once for `entries` appended entries (E4 spread).
-pub(crate) unsafe fn start_sized(obj: *mut ObjectHeader, live: u32, entries: u32) -> *mut Table {
-    super::layout_desc::diag_note_install(obj);
-    super::object_meta_ensure(
-        crate::meta_obj_runtime_born!(obj),
-        super::MetaReason::Overflow,
-    );
-    let prefix = live.max(super::INLINE_SLOT_FLOOR as u32);
-    let t = allocate(prefix.saturating_add(entries).next_power_of_two().max(4));
-    for i in 0..prefix {
-        *key_at(t, i) = TAG_HOLE;
-        *value_at(t, i) = crate::value::INTERNAL_WORD_TAG | i as u64;
-        *attrs_at(t, i) = SLOT_REF;
-    }
-    (*t).length = prefix;
-    (*t).fixed_prefix = prefix;
-    t
-}
-
-/// Append a property atom with its stored hash (E4 spread; room is sized).
-pub(crate) unsafe fn append_atom(t: *mut Table, key: u64, value: u64) {
-    append_plain(t, key, key_hash(key), value);
 }
 
 #[cfg(test)]

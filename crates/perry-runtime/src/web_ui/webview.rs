@@ -5,8 +5,7 @@ use super::Host;
 use super::dom::{Dom, element};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 #[cfg(test)]
 use self::sink::*;
@@ -35,7 +34,7 @@ mod op {
 }
 
 #[derive(Default)]
-struct View {
+pub(super) struct View {
     on_should_navigate: Option<Callback>,
     on_loaded: Option<Callback>,
     on_error: Option<Callback>,
@@ -43,12 +42,11 @@ struct View {
     evaluations: VecDeque<Option<Callback>>,
 }
 
-crate::perry_thread_local! {
-    static VIEWS: RefCell<BTreeMap<i64, View>> = RefCell::default();
-}
-
 fn view<T>(node: i64, f: impl FnOnce(&mut View) -> T) -> Option<T> {
-    VIEWS.with(|views| views.borrow_mut().get_mut(&node).map(f))
+    crate::web_state::with_widgets(|w| match w.nodes.get_mut(&node)? {
+        super::Widget::View(state) => Some(f(state)),
+        _ => None,
+    })
 }
 
 fn throw(message: &str) -> ! {
@@ -159,8 +157,8 @@ pub extern "C-unwind" fn perry_ui_webview_create(
         let points = if points > 0.0 { points } else { default };
         Dom::set_style(node, name, &format!("{points}px"));
     }
-    VIEWS.with(|views| views.borrow_mut().insert(node, View::default()));
     let listener = web_state::listener(Control::Widget { widget: node });
+    super::register_widget(node, super::Widget::View(View::default()), listener);
     unsafe { perry_dom_webview_create(node as i32, listener) }
     host(node, op::OPEN, &url);
     node

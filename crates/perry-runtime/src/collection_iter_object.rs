@@ -212,7 +212,7 @@ unsafe fn make_pair_array(a: f64, b: f64) -> f64 {
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Map iterator object.
 pub unsafe fn dispatch_map_iterator_method(iter_obj: *mut ObjectHeader, method_name: &str) -> f64 {
-    dispatch_map_iterator_method_emit(
+    crate::collection_hook_slots::map_iterator_step()(
         iter_obj,
         method_name,
         crate::iter_result::IterResultTarget::Object,
@@ -230,7 +230,7 @@ pub(crate) unsafe fn dispatch_map_iterator_method_builtin(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
 ) -> f64 {
-    dispatch_map_iterator_method_emit(
+    crate::collection_hook_slots::map_iterator_step()(
         iter_obj,
         method_name,
         crate::iter_result::IterResultTarget::Object,
@@ -238,7 +238,7 @@ pub(crate) unsafe fn dispatch_map_iterator_method_builtin(
     )
 }
 
-unsafe fn dispatch_map_iterator_method_emit(
+pub(crate) unsafe fn dispatch_map_iterator_method_emit(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
     target: crate::iter_result::IterResultTarget,
@@ -309,7 +309,7 @@ unsafe fn dispatch_map_iterator_method_emit(
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Set iterator object.
 pub unsafe fn dispatch_set_iterator_method(iter_obj: *mut ObjectHeader, method_name: &str) -> f64 {
-    dispatch_set_iterator_method_emit(
+    crate::collection_hook_slots::set_iterator_step()(
         iter_obj,
         method_name,
         crate::iter_result::IterResultTarget::Object,
@@ -322,7 +322,7 @@ pub(crate) unsafe fn dispatch_set_iterator_method_builtin(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
 ) -> f64 {
-    dispatch_set_iterator_method_emit(
+    crate::collection_hook_slots::set_iterator_step()(
         iter_obj,
         method_name,
         crate::iter_result::IterResultTarget::Object,
@@ -330,7 +330,7 @@ pub(crate) unsafe fn dispatch_set_iterator_method_builtin(
     )
 }
 
-unsafe fn dispatch_set_iterator_method_emit(
+pub(crate) unsafe fn dispatch_set_iterator_method_emit(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
     target: crate::iter_result::IterResultTarget,
@@ -470,10 +470,10 @@ pub(crate) unsafe fn dispatch_collection_iterator_step(
     let target = crate::iter_result::IterResultTarget::Step(out);
     match (*obj).class_id {
         MAP_ITERATOR_CLASS_ID => {
-            dispatch_map_iterator_method_emit(obj, "next", target, false);
+            crate::collection_hook_slots::map_iterator_step()(obj, "next", target, false);
         }
         SET_ITERATOR_CLASS_ID => {
-            dispatch_set_iterator_method_emit(obj, "next", target, false);
+            crate::collection_hook_slots::set_iterator_step()(obj, "next", target, false);
         }
         _ => unreachable!(),
     }

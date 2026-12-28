@@ -41,22 +41,7 @@ impl Model {
         };
         let mut admits = bits != 0;
         for &t in toks {
-            if self.is_marker(t) && self.beside_values(t) {
-                if self.beside_markers.contains(&t) {
-                    let rule = proxy.map_or(arm, |proxy| Cons::ProxyArmTarget {
-                        owner,
-                        index,
-                        proxy,
-                    });
-                    let wake = GuardWake::Rule(n, rule);
-                    let waiting = self.beside_guard.entry(t).or_default();
-                    if !waiting.contains(&wake) {
-                        waiting.push(wake);
-                    }
-                }
-                continue;
-            }
-            let matches = if t == TOP || self.is_marker(t) {
+            let matches = if t == TOP {
                 true
             } else if matches!(kind, Defined | NonNullish | Truthy) {
                 true
@@ -108,33 +93,12 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
     ) {
-        if matches!(
-            c,
-            Cons::GreaterThan { .. }
-                | Cons::IntegerEqual { .. }
-                | Cons::PrimEqual { .. }
-                | Cons::PrimNoneOf { .. }
-                | Cons::TypeofValue { .. }
-                | Cons::SameObject { .. }
-        ) {
-            for &t in toks.iter().filter(|t| self.beside_markers.contains(t)) {
-                let wake = GuardWake::Rule(n, *c);
-                let waiting = self.beside_guard.entry(t).or_default();
-                if !waiting.contains(&wake) {
-                    waiting.push(wake);
-                }
-            }
-        }
         match *c {
             Cons::GreaterThan { left, right, dst } => {
                 let alternatives = |n: NodeId| {
                     let node = &self.nodes[n as usize];
-                    let objects = node
-                        .pts
-                        .to_sorted()
-                        .into_iter()
-                        .any(|t| !self.beside_values(t));
-                    (node.prim, objects, node.range)
+                    let objects = !node.pts.is_empty();
+                    (node.prim, objects, node.range())
                 };
                 let (a, a_objects, ai) = alternatives(left);
                 let (b, b_objects, bi) = alternatives(right);
@@ -200,14 +164,7 @@ impl Model {
             Cons::IntegerEqual { value, dst } => {
                 let mut out = 0;
                 for &t in toks {
-                    if self.beside_values(t) {
-                        continue;
-                    }
-                    out |= if t == TOP || self.is_marker(t) {
-                        prim::BOOL
-                    } else {
-                        prim::FALSE
-                    };
+                    out |= if t == TOP { prim::BOOL } else { prim::FALSE };
                 }
                 if prim & !prim::NUM != 0 {
                     out |= prim::FALSE;
@@ -218,7 +175,7 @@ impl Model {
                     out |= prim::BOOL;
                 }
                 if prim & prim::NUM != 0 {
-                    let iv = self.nodes[n as usize].range;
+                    let iv = self.nodes[n as usize].range();
                     let k = i64::from(value);
                     if !iv.is_empty() {
                         if iv.lo <= k && k <= iv.hi {
@@ -242,13 +199,8 @@ impl Model {
             } => {
                 let a = &self.nodes[left as usize];
                 let b = &self.nodes[right as usize];
-                let concrete = |values: &crate::pts::Pts| {
-                    values
-                        .to_sorted()
-                        .into_iter()
-                        .filter(|&t| !self.beside_values(t))
-                        .collect::<Vec<_>>()
-                };
+                let concrete =
+                    |values: &crate::pts::Pts| values.to_sorted().into_iter().collect::<Vec<_>>();
                 let av = concrete(&a.pts);
                 let bv = concrete(&b.pts);
                 if (a.prim == 0 && av.is_empty()) || (b.prim == 0 && bv.is_empty()) {
@@ -269,13 +221,14 @@ impl Model {
                         out |= prim::TRUE;
                     }
                     if shared & prim::NUM != 0
-                        && a.range.lo <= b.range.hi
-                        && b.range.lo <= a.range.hi
+                        && a.range().lo <= b.range().hi
+                        && b.range().lo <= a.range().hi
                     {
                         out |= prim::TRUE;
                     }
-                    let one_number =
-                        shared == prim::NUM && a.range.lo == a.range.hi && a.range == b.range;
+                    let one_number = shared == prim::NUM
+                        && a.range().lo == a.range().hi
+                        && a.range() == b.range();
                     let one_constant = shared.count_ones() == 1
                         && shared & (prim::UNDEF | prim::NULL | prim::BOOL) != 0;
                     if a.prim != b.prim || !(one_number || one_constant) {
@@ -289,7 +242,7 @@ impl Model {
                     out |= prim::FALSE;
                 }
                 if !av.is_empty() && !bv.is_empty() {
-                    let unknown = |&t: &Tok| t == TOP || self.is_marker(t);
+                    let unknown = |&t: &Tok| t == TOP;
                     let shared = av.iter().any(|&t| b.pts.contains_tok(t));
                     if same_binding || shared || av.iter().any(unknown) || bv.iter().any(unknown) {
                         out |= prim::TRUE;
@@ -323,15 +276,6 @@ impl Model {
                     let every = self.guard_every_run(from);
                     self.edge(from, dst);
                     self.guard_fired = every;
-                } else {
-                    for &t in toks {
-                        if self.beside_markers.contains(&t) {
-                            self.beside_guard
-                                .entry(t)
-                                .or_default()
-                                .push(GuardWake::Edge(from, dst));
-                        }
-                    }
                 }
                 self.guard_by = Some(by);
             }
@@ -407,7 +351,6 @@ impl Model {
                 if part == events_part::OWNED_MAP || part == events_part::MIRROR_LIST {
                     for &t in toks {
                         let pass = t != TOP
-                            && !self.is_marker(t)
                             && match part {
                                 events_part::OWNED_MAP => self.ee_owned_map(t),
                                 _ => self.ee_mirror_list(t),
@@ -421,10 +364,9 @@ impl Model {
                 if part == events_part::OWNER {
                     for &t in toks {
                         let program = t != TOP
-                            && (self.is_marker(t)
-                                || self
-                                    .tmpl_of(t)
-                                    .is_some_and(|tm| self.tmpls[tm as usize].kind.is_fact_unit()));
+                            && (self
+                                .tmpl_of(t)
+                                .is_some_and(|tm| self.tmpls[tm as usize].kind.is_fact_unit()));
                         if program {
                             self.add_tok(dst, t);
                         }
@@ -434,8 +376,6 @@ impl Model {
                 for &t in toks {
                     let pass = if t == TOP {
                         part != events_part::MAP
-                    } else if self.is_marker(t) {
-                        true
                     } else {
                         match part {
                             // Rule EE-REALM: the map an emitter's birth
@@ -489,12 +429,10 @@ impl Model {
                     self.cur_range = saved;
                 }
             }
-            // Rule T6: the primitives of `mask`; ⊤ and markers (values
-            // of other units, which may be of that type) pass, no other
-            // token (an object's typeof is "object" or "function").
-            Cons::TypeIs { mask, dst } => {
+            // TOP can pass any primitive type test. Objects cannot.
+            Cons::TypeIs { mask, unknown, dst } => {
                 for &t in toks {
-                    if t == TOP || self.is_marker(t) {
+                    if unknown && t == TOP {
                         self.add_tok(dst, t);
                     }
                 }
@@ -509,7 +447,7 @@ impl Model {
                 for &t in toks {
                     if let TokKind::Proxy(p) = self.toks[t as usize] {
                         self.proxy_call(n, c.clone(), p);
-                    } else if self.is_marker(t) || builtins::accessor_callable(self, t) {
+                    } else if builtins::accessor_callable(self, t) {
                         self.add_tok(dst, t);
                     }
                 }
@@ -524,7 +462,6 @@ impl Model {
                             ..
                         })
                     ) && (t == TOP
-                        || self.is_marker(t)
                         || builtins::accessor_callable(self, t)
                         || matches!(k, TokKind::Proxy(_)))
                     {
@@ -566,15 +503,13 @@ impl Model {
                 }
             }
             // HOSTSURF: the WebIDL brand check of interface type `proto`
-            // (`host::effects::branded`); ⊤ and markers may be one.
+            // (`host::effects::branded`); ⊤ may be one.
             // A program class instance passes once `super()` into an
             // interface's construct made it a platform object
             // (`host::construct::brand_slot`).
             Cons::Brand { proto, dst } => {
                 let (pass, rest): (Vec<Tok>, Vec<Tok>) = toks.iter().copied().partition(|&t| {
-                    t == TOP
-                        || self.is_marker(t)
-                        || crate::host::effects::branded(self, t, &self.atoms[proto as usize])
+                    t == TOP || crate::host::effects::branded(self, t, &self.atoms[proto as usize])
                 });
                 for t in pass {
                     self.add_tok(dst, t);
@@ -637,7 +572,6 @@ impl Model {
                     true => "Array.prototype.includes",
                     false => "Array.prototype.indexOf",
                 };
-                let unknown = |s: &Self, t: Tok| t == TOP || s.is_marker(t);
                 // The values that arrived (at any of the four nodes) decide
                 // by the node they are in.
                 let other = toks.iter().any(|&t| {
@@ -646,7 +580,7 @@ impl Model {
                             self.toks[t as usize],
                             TokKind::BuiltinFn(Native::Member { identity, .. }) if identity == want
                         ))
-                        || (unknown(self, t)
+                        || (t == TOP
                             && (self.nodes[elems as usize].pts.contains_tok(t)
                                 || self.nodes[arr as usize].pts.contains_tok(t)))
                 });
@@ -680,10 +614,7 @@ impl Model {
                             | TokKind::Bound(_)
                             | TokKind::Proxy(_)
                     );
-                    if !program
-                        || unknown(self, t)
-                        || self.nodes[elems as usize].pts.contains_tok(t)
-                    {
+                    if !program || t == TOP || self.nodes[elems as usize].pts.contains_tok(t) {
                         self.add_tok(dst, t);
                     }
                 }
@@ -814,11 +745,7 @@ impl Model {
     /// value (6.1.5.1), so a Symbol whose identity atom (`Node::syms`) is
     /// the literal's is equal, one with another identity atom (another
     /// well-known Symbol, a `Symbol.for` key, a `Symbol()` site) is not,
-    /// and a Symbol of unknown identity gives both. ⊤ and a marker alone
-    /// may be anything: both. A marker beside
-    /// values waits for them (`beside_guard`). Monotone: each value adds
-    /// its own Booleans, and nothing is taken back when more arrive
-    /// (`syms` only grows).
+    /// and a Symbol of unknown identity gives both. TOP admits either outcome.
     pub(in crate::solve::apply) fn prim_equal(
         &mut self,
         n: NodeId,
@@ -852,14 +779,9 @@ impl Model {
     /// The values of node `n` as IsStrictlyEqual (ECMA-262 7.2.15) tells
     /// them apart from a String, Boolean, `null`, `undefined` or
     /// well-known Symbol literal, one call of `f` per value (`PrimVal`).
-    /// A marker beside values waits for them (`beside_guard`) and is no
-    /// value here.
     fn prim_vals(&self, n: NodeId, toks: Tokens<'_>, prim: u16, f: &mut dyn FnMut(PrimVal)) {
         for &t in toks.iter() {
-            if self.beside_values(t) {
-                continue;
-            }
-            f(if t == TOP || self.is_marker(t) {
+            f(if t == TOP {
                 PrimVal::Any
             } else {
                 PrimVal::Object
@@ -945,7 +867,7 @@ impl Model {
     /// Rule R-SWITCH-TOTAL (`Cons::PrimNoneOf`): `dst` gains `undefined`
     /// when a value of `n` may be strictly equal to none of the case
     /// literals (`kinds`, `strs`): for every literal, `v === lit` may be
-    /// `false` (`prim_val_equal`). So the gate opens for ⊤, a marker, an
+    /// `false` (`prim_val_equal`). So the gate opens for ⊤, an
     /// object, a kind no case literal has, any String and a String constant
     /// that is no case literal; a constant that is one of them, and the
     /// one value of a kind a case names, keep it shut. Monotone: a value
@@ -1024,8 +946,7 @@ impl Model {
     /// "number", "string", "symbol", "bigint". A Proxy (its [[Call]] is
     /// found during the solve) and an object of unsure callability give
     /// both "object" and "function", the same split as `guard::TYPEOF_OBJ`
-    /// / `TYPEOF_FN`; the runtime has no [[IsHTMLDDA]] object. ⊤ and a
-    /// marker alone give every name; a marker beside values waits for them.
+    /// TYPEOF_FN. TOP gives every name.
     pub(in crate::solve::apply) fn typeof_value(
         &mut self,
         dst: NodeId,
@@ -1066,10 +987,8 @@ impl Model {
             ALL.into_iter().for_each(&mut push);
         }
         for &t in toks {
-            if t == TOP || (self.is_marker(t) && !self.beside_values(t)) {
+            if t == TOP {
                 ALL.into_iter().for_each(&mut push);
-            } else if self.is_marker(t) {
-                continue;
             } else if matches!(self.toks[t as usize], TokKind::Proxy(_)) {
                 push("object");
                 push("function");
@@ -1102,7 +1021,7 @@ impl Model {
 /// `undefined` or well-known Symbol literal (`Model::prim_vals`).
 #[derive(Clone, Copy)]
 enum PrimVal {
-    /// ⊤, a marker alone or the decline sentinel: anything.
+    /// ⊤, the decline sentinel: anything.
     Any,
     /// An object.
     Object,

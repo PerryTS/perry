@@ -405,6 +405,7 @@ pub(crate) fn note_realm_intrinsic(
     let entry = intrinsic_entry(identity);
     if prototype != 0 && entry.prototype.get() == 0 {
         entry.prototype.set(prototype);
+        crate::object::typed_array_chain::cells::note_kind_prototype(identity, prototype);
     }
     if constructor != 0 && entry.constructor.get() == 0 {
         entry.constructor.set(constructor);
@@ -715,6 +716,9 @@ pub fn scan_prototype_addr_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootV
         rewrite_prototype_addr_slot(cell, visitor);
     }
     for cell in &crate::state::state().realm_intrinsics.functions {
+        rewrite_prototype_addr_slot(cell, visitor);
+    }
+    for cell in crate::object::typed_array_chain::cells::cells() {
         rewrite_prototype_addr_slot(cell, visitor);
     }
 }

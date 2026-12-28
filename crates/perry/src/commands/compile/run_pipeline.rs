@@ -68,6 +68,7 @@ mod program_shape;
 mod realm_reach;
 mod session_knobs;
 mod static_shapes;
+pub(crate) use dynamic_imports::KeptDynamicImports;
 use explicit_target::{
     ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES, WATCHOS_WIDGET_TARGET_NAMES,
     WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
@@ -169,7 +170,7 @@ fn compile_target(
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
-    web_ui: Option<&mut bool>,
+    web_host: Option<&mut explicit_target::WebHost>,
 ) -> Result<CompileResult> {
     let started = std::time::SystemTime::now();
     if let Some(walks) = walks.as_deref_mut() {
@@ -289,7 +290,12 @@ fn compile_target(
     module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
-    if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
+    if let Some(result) =
+        tiny_program::try_compile(&args, &ctx, web_host.is_some(), format, verbose)?
+    {
+        if let Some(host) = web_host {
+            *host = explicit_target::WebHost::Tiny;
+        }
         return Ok(result);
     }
 
@@ -557,11 +563,7 @@ fn compile_target(
     let perry_version = env!("CARGO_PKG_VERSION");
 
     let dynamic_imports::DynamicImportTables {
-        dyn_target_paths,
-        namespace_reexport_targets,
-        deferred_namespace_export_targets,
-        per_module_namespace_entries,
-        cjs_namespace_paths,
+        namespaces,
         per_module_dyn_import_targets,
         program_may_register_loader_hooks,
     } = dynamic_imports::build(
@@ -570,7 +572,7 @@ fn compile_target(
         &entry_path,
         all_module_exports,
         program_has_worker,
-    );
+    )?;
     // A program that can register a loader hook, or resolve a builtin by a
     // run-time name, can reach `node:crypto` by name.
     ctx.crypto_names_open |= program_may_register_loader_hooks;
@@ -767,7 +769,7 @@ fn compile_target(
         all_type_aliases: &all_type_aliases,
         args: &args,
         bundled_extensions: &bundled_extensions,
-        cjs_namespace_paths: &cjs_namespace_paths,
+        cjs_namespace_paths: &namespaces.cjs_namespace_paths,
         class_canonical_path: &class_canonical_path,
         class_proven_this_methods: &class_proven_this_methods,
         class_proven_this_tower_methods: &class_proven_this_tower_methods,
@@ -775,10 +777,10 @@ fn compile_target(
         ctx: &ctx,
         edges: super::resolve::edges::Edges::new(&ctx),
         namespace_starts: Default::default(),
-        deferred_namespace_export_targets: &deferred_namespace_export_targets,
+        deferred_namespace_export_targets: &namespaces.deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
-        dyn_target_paths: &dyn_target_paths,
+        dyn_target_paths: &namespaces.dyn_target_paths,
         entry_path: &entry_path,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,
@@ -797,14 +799,14 @@ fn compile_target(
         i18n_snapshot: &i18n_snapshot,
         js_module_specifiers: &js_module_specifiers,
         modules_reaching_tla: &modules_reaching_tla,
-        namespace_reexport_targets: &namespace_reexport_targets,
+        namespace_reexport_targets: &namespaces.namespace_reexport_targets,
         native_module_paths_by_prefix: &native_module_paths_by_prefix,
         native_provider_installs: &native_provider_installs,
         non_entry_module_names: &non_entry_module_names,
         object_literal_method_candidates: &object_literal_method_candidates,
         opt_report_format,
         per_module_dyn_import_targets: &per_module_dyn_import_targets,
-        per_module_namespace_entries: &per_module_namespace_entries,
+        per_module_namespace_entries: &namespaces.per_module_namespace_entries,
         program_deferred_module_prefixes: &program_deferred_module_prefixes,
         program_has_thread_agents,
         program_has_worker,
@@ -1130,8 +1132,8 @@ fn compile_target(
         obj_paths.push(path);
     }
 
-    if let Some(ui) = web_ui {
-        *ui = ctx.needs_ui;
+    if let Some(host) = web_host.filter(|_| ctx.needs_ui) {
+        *host = explicit_target::WebHost::Dom;
     }
     link_stage::finish(link_stage::LinkInputs {
         args,

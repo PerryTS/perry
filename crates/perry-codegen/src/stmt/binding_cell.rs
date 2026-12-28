@@ -210,7 +210,7 @@ pub(crate) fn declared_cell_roots(ctx: &FnCtx<'_>, stmt: &perry_hir::Stmt) -> Ve
         perry_hir::Stmt::Let { id, .. } => vec![*id],
         perry_hir::Stmt::PreallocateBoxes(ids) | perry_hir::Stmt::PreallocateTdzBoxes(ids) => ids
             .iter()
-            .flat_map(|id| [*id, ctx.scope_map.capture_key(*id)])
+            .flat_map(|id| ctx.scope_map.with_capture_key(*id))
             .collect(),
         _ => Vec::new(),
     }

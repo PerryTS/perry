@@ -27,14 +27,6 @@ pub(super) fn map_arm(
 ) -> bool {
     let mut maps: Vec<Tok> = Vec::new();
     for &t in toks {
-        // A closed parameter marker records uses; its callers' values are
-        // the stand-ins beside it (decision 13).
-        if m.closed_marker(t) {
-            continue;
-        }
-        if m.is_marker(t) {
-            return false;
-        }
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return false;
         };

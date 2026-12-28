@@ -765,7 +765,7 @@ pub(crate) fn static_type_of(ctx: &FnCtx<'_>, e: &Expr) -> Option<HirType> {
                 callee.as_ref(),
                 Expr::PropertyGet { property, object, .. } if matches!(
                     property.as_str(), "split" | "match"
-                ) && is_string_expr(ctx, object)
+                ) && reads_as_string(ctx, object)
             ) =>
         {
             Some(HirType::Array(Box::new(HirType::String)))

@@ -83,6 +83,14 @@ pub(crate) fn prop_plan_semantic_epoch() -> u64 {
     PROP_PLAN_SEMANTIC_EPOCH.load(Ordering::Relaxed)
 }
 
+/// Current full epoch — see [`PROP_PLAN_EPOCH`]. For a cache that compares an
+/// address it recorded and cannot tell a new cell there from the old one: every
+/// collection that frees or moves a cell advances it.
+#[inline]
+pub(crate) fn prop_plan_address_epoch() -> u64 {
+    PROP_PLAN_EPOCH.load(Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy)]
 struct PlanEntry {
     /// Interned key pointer (pointer identity within an epoch window).

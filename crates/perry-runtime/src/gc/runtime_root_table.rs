@@ -336,12 +336,128 @@ const fn concat_segments<const N: usize>(
 pub(super) static RUNTIME_ROOT_SCANNERS: [MutableRootScannerEntry; RUNTIME_ROOT_SCANNER_COUNT] =
     concat_segments(SEGMENTS);
 
+/// The scanners whose tables hold only objects, functions and the names of
+/// their fields: a program that holds none (`object_value_doors`) leaves them
+/// empty. A scanner missing here is run by every program.
+#[cfg(target_family = "wasm")]
+const OBJECT_SCANNERS: &[&str] = &[
+    "crate::promise::scan_native_async_completion_roots_mut",
+    "crate::module_require::scan_cjs_main_module_root_mut",
+    "promise_mutable_root_scanner",
+    "timer_mutable_root_scanner",
+    "crate::object::shapes::scan_shape_table_rekey_mut",
+    "async_context_mutable_root_scanner",
+    "shape_cache_mutable_root_scanner",
+    "crate::regex::scan_last_exec_groups_root_mut",
+    "crate::array::scan_prototype_addr_cache_roots_mut",
+    "crate::object::prototype_chain::scan_prototype_resolution_stack_roots_mut",
+    "crate::v8::scan_v8_promise_hook_roots_mut",
+    "transition_cache_mutable_root_scanner",
+    "crate::object::scan_object_cache_roots_mut",
+    "crate::bun_ffi::scan_bun_ffi_roots_mut",
+    "crate::object::scan_class_side_table_roots_mut",
+    "crate::object::scan_dispatch_binding_roots_mut",
+    "crate::object::scan_private_lexical_brand_roots_mut",
+    "crate::node_inspector::scan_inspector_roots_mut",
+    "crate::object::scan_class_inheritance_roots_mut",
+    "crate::child_process::reactor::cp_reactor_scan_roots_mut",
+    "crate::buffer::pool::scan_pool_roots_mut",
+    "crate::builtins::scan_console_log_singleton_roots_mut",
+    "crate::builtins::scan_inspect_runs_mut",
+    "crate::weakref::scan_pending_finalization_jobs_roots_mut",
+    "crate::weakref::scan_weak_holders_roots_mut",
+    "ephemeron::scan_ephemeron_seeds_roots_mut",
+    "crate::node_submodules::scan_node_submodule_singleton_roots_mut",
+    "crate::promise::scan_iter_result_root_mut",
+    "crate::promise::scan_async_step_thunk_cache_mut",
+    "crate::closure::scan_singleton_closure_roots_mut",
+    "crate::object::scan_native_callable_export_roots_mut",
+    "crate::object::scan_class_capture_value_roots_mut",
+    "crate::object::scan_class_env_roots_mut",
+    "crate::node_vm::scan_vm_roots_mut",
+    "crate::tls::scan_tls_roots_mut",
+    "crate::process::scan_process_finalization_roots_mut",
+    "crate::process::scan_process_module_loader_roots_mut",
+    "crate::process::scan_process_env_cache_roots_mut",
+    "crate::process::argv_once::scan_process_argv_roots_mut",
+    "crate::process::scan_permission_cache_roots_mut",
+    "crate::object::scan_error_constructor_root_mut",
+    "crate::tty::scan_tty_resize_callback_root_mut",
+    "crate::frame::scan_frame_callback_roots_mut",
+    "crate::tui::input::scan_tui_input_handler_root_mut",
+    "crate::object::scan_current_new_target_root_mut",
+    "crate::object::scan_accessor_receiver_override_root_mut",
+    "crate::object::scan_pending_fetch_signal_root_mut",
+    "crate::promise::scan_unhandled_rejection_roots_mut",
+    "crate::geisterhand_registry::scan_geisterhand_roots_mut",
+    "crate::ui_text_registry::scan_ui_text_registry_roots_mut",
+    "crate::tools::scan_tool_roots_mut",
+    "crate::tui::hooks::scan_hook_slot_roots_mut",
+    "crate::tui::state::scan_state_slot_roots_mut",
+];
+
+#[cfg(target_family = "wasm")]
+pub(super) const fn same_name(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < a.len() {
+        if a[index] != b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg(target_family = "wasm")]
+fn no_roots(_: &mut RuntimeRootVisitor<'_>) {}
+
+/// [`RUNTIME_ROOT_SCANNERS`] with [`no_roots`] in the place of every object
+/// scanner. The positions are the same, so the scanners registered between two
+/// segments keep theirs when [`install_object_scanners`] swaps the tables.
+#[cfg(target_family = "wasm")]
+static CORE_ROOT_SCANNERS: [MutableRootScannerEntry; RUNTIME_ROOT_SCANNER_COUNT] = {
+    let mut table: [MutableRootScannerEntry; RUNTIME_ROOT_SCANNER_COUNT] =
+        concat_segments(SEGMENTS);
+    let mut object = 0;
+    while object < OBJECT_SCANNERS.len() {
+        let mut index = 0;
+        while !same_name(
+            table[index].name.as_bytes(),
+            OBJECT_SCANNERS[object].as_bytes(),
+        ) {
+            index += 1;
+        }
+        table[index] = entry!(no_roots);
+        object += 1;
+    }
+    table
+};
+
+#[cfg(target_family = "wasm")]
+use CORE_ROOT_SCANNERS as STARTUP_ROOT_SCANNERS;
+#[cfg(not(target_family = "wasm"))]
+use RUNTIME_ROOT_SCANNERS as STARTUP_ROOT_SCANNERS;
+
+/// Run the object scanners from now on. The feature installer calls it at the
+/// end of start-up, before the program makes a value.
+#[cfg(target_family = "wasm")]
+pub(super) fn install_object_scanners() {
+    MUTABLE_ROOT_SCANNERS.with(|scanners| {
+        scanners
+            .borrow_mut()
+            .replace_runtime_table(&RUNTIME_ROOT_SCANNERS);
+    });
+}
+
 /// Make the first `len` runtime table entries present in this thread's scanner
 /// list. Scanners registered afterwards follow them.
 pub(super) fn install_runtime_root_scanners_through(len: usize) {
     MUTABLE_ROOT_SCANNERS.with(|scanners| {
         scanners
             .borrow_mut()
-            .install_runtime_through(&RUNTIME_ROOT_SCANNERS, len);
+            .install_runtime_through(&STARTUP_ROOT_SCANNERS, len);
     });
 }

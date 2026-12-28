@@ -27,10 +27,7 @@ impl<'a> Gen<'a> {
             return None;
         }
         let mi = fx.module;
-        let e = match self.ns_member(mi, inner, p, false) {
-            Some(e) => e,
-            None => self.expr(fx, inner),
-        };
+        let e = self.expr(fx, inner);
         let pa = self.member_atom(inner, p);
         self.read_sites.push(ReadSite {
             global_get: false,
@@ -85,10 +82,7 @@ impl<'a> Gen<'a> {
                     self.m.cons(e, Cons::ProtoKey { key: a, dst });
                     return dst;
                 }
-                let o = match self.ns_member(mi, object, property, false) {
-                    Some(o) => o,
-                    None => self.expr(fx, object),
-                };
+                let o = self.expr(fx, object);
                 let a = self.member_atom(object, property);
                 if !component {
                     self.read_sites.push(ReadSite {
@@ -185,6 +179,7 @@ impl<'a> Gen<'a> {
                     format!(".{property}="),
                     owner,
                     None,
+                    self.run_own(fx, object),
                 );
                 v
             }
@@ -235,6 +230,7 @@ impl<'a> Gen<'a> {
                     format!(".{property}++"),
                     owner,
                     None,
+                    self.run_own(fx, object),
                 );
                 nv2
             }

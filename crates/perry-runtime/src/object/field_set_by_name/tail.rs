@@ -374,19 +374,15 @@ pub(crate) fn set_field_by_name_object_tail(
                 // non-UTF8 static keys; retain this string path for private
                 // names and existing diagnostic behavior.
                 if crate::object::is_class_object_ptr(obj.cast()) {
-                    if let Some(name) = name {
-                        if super::class_registry::static_accessor_in_chain(class_id, name) {
-                            // A real `static set name(v)` (own or inherited
-                            // through `extends`) must still fire.
-                            if super::class_registry::class_static_accessor_setter_apply(
+                    // A real `static set name(v)` (own or inherited through
+                    // `extends`) fires; one without a setter throws.
+                    if name.is_some_and(|name| {
+                        !name.starts_with('#')
+                            && super::class_registry::class_static_accessor_setter_apply(
                                 class_id, name, this_f64, value,
-                            ) {
-                                return;
-                            }
-                            // Static accessor with no setter: same strict-mode
-                            // refusal the instance side gives.
-                            throw_getter_only();
-                        }
+                            )
+                    }) {
+                        return;
                     }
                     // No static accessor of this name: fall through to the
                     // ordinary own-property store below.

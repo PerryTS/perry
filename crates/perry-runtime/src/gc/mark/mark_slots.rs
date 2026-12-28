@@ -309,7 +309,11 @@ unsafe fn trace_heap_rewrite_slots_impl<
     // An object on a family layout is walked straight from its descriptor's
     // static plan (`static_scan`); every other object takes the generic walk.
     if super::super::static_scan::static_scan_admissible(header) && !facts.layout_scan_trace {
-        if let Some(scan) = super::super::static_scan::static_scan(header, Some(facts.full_trace)) {
+        #[cfg(target_family = "wasm")]
+        let scan = super::super::object_support::static_scan_of(header, facts.full_trace);
+        #[cfg(not(target_family = "wasm"))]
+        let scan = super::super::static_scan::static_scan(header, Some(facts.full_trace));
+        if let Some(scan) = scan {
             // The two explicit edges (few objects have one) share one visit.
             if scan.prototype.is_some() || scan.meta_edge.is_some() {
                 super::super::static_scan::for_each_mark_prefix_slot(&scan, |slot| {

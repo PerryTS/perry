@@ -128,15 +128,16 @@ macro_rules! cteval_callee {
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]
 pub mod per_test_global;
+// Before every module that declares a thread-local.
+#[cfg(all(target_family = "wasm", not(target_feature = "atomics")))]
+#[macro_use]
+mod single_thread_local;
 /// The realm declaration guard, for this crate's tests and for test crates
 /// that link providers of its hooks.
 #[cfg(any(test, feature = "declaration-guard"))]
 pub mod declaration_guard;
 #[cfg(test)]
 pub(crate) mod test_isolation;
-
-#[macro_use]
-mod wasm_image;
 
 pub mod abi_trampoline;
 pub mod agent;
@@ -227,6 +228,7 @@ pub mod clone_markers;
 pub mod closure;
 pub mod cluster;
 pub mod cluster_sched;
+pub(crate) mod collection_hook_slots;
 pub mod collection_iter;
 pub mod collection_iter_object;
 pub mod collection_receiver;
@@ -353,6 +355,7 @@ pub use node_submodules::{
 #[cfg(feature = "external-gc")]
 pub mod frontend_module;
 pub mod object;
+pub(crate) mod object_value_doors;
 pub mod os;
 pub mod path;
 pub mod perf_histogram;

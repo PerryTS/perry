@@ -1228,8 +1228,10 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // The array copy below reads the slots, and a slot does not say whether its
     // element is enumerable. It also reads the named properties first, which a
     // getter among them would show.
+    // A sparse array lists its keys instead of being walked up to its length.
     let array_with_attributes = source_is_array
-        && (super::owner_has_property_descriptors(src as usize)
+        && (crate::array::array_is_sparse(src.cast())
+            || super::owner_has_property_descriptors(src as usize)
             || crate::array::array_has_element_descriptors(src.cast())
             || (crate::array::array_has_named_layout(src.cast())
                 && !super::accessor_descriptor_keys_for_obj(src as usize).is_empty()));

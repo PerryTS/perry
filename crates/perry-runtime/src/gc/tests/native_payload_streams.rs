@@ -146,6 +146,7 @@ fn z8_churn_releases_every_codec_at_completion_and_drops_every_payload() {
         crate::node_stream::js_node_stream_method_destroy(
             handle(rot.get_nanbox_f64()),
             f64::from_bits(TAG_UNDEFINED),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
         );
         pump();
     }

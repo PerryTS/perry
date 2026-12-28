@@ -885,19 +885,11 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
             // Without this refinement, `const fixed = s.toWellFormed()`
             // gets typed as Any and chained `fixed.isWellFormed()` routes
             // through dynamic dispatch (which prints `[object Object]`).
-            // Mirrors the `is_string_expr` logic just below.
-            if let Expr::PropertyGet { property, object, .. } = callee.as_ref() {
-                let returns_string = matches!(
-                    property.as_str(),
-                    "toString" | "toLowerCase" | "toUpperCase" | "trim"
-                        | "trimStart" | "trimEnd" | "slice" | "substring"
-                        | "substr" | "charAt" | "repeat" | "replace"
-                        | "replaceAll" | "padStart" | "padEnd" | "concat"
-                        | "normalize" | "at" | "toWellFormed"
-                );
-                if returns_string && is_string_expr(ctx, object) {
-                    return Some(HirType::String);
-                }
+            // Mirrors the `is_string_expr` logic.
+            if super::strings::string_method_receiver(init)
+                .is_some_and(|object| reads_as_string(ctx, object))
+            {
+                return Some(HirType::String);
             }
             if let Some(ret_ty) = static_type_of(ctx, init) {
                 if !matches!(ret_ty, HirType::Any | HirType::Void | HirType::Function(_)) {

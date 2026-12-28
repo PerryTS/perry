@@ -1,4 +1,5 @@
-//! Temporal Dead Zone for module-level class declarations (#15750).
+//! Temporal Dead Zone for module-level class declarations (#15750), and for a
+//! `let` or `const` whose initializer is a class expression.
 //!
 //! A class declaration's binding is uninitialized until the declaration runs.
 //! Perry registers classes statically and reads them by id, so lowering
@@ -9,11 +10,17 @@
 //! static elements finish. A read of the class that can run before the binding
 //! carries a `tdz_check` of it, except in the bracketed statements and the
 //! class body, which read the inner binding. Decorators run after the binding.
+//! A `let` or `const` that holds a class expression gets the same markers around
+//! its declarator: a read of the binding is `module_tdz`'s, but `new C()` and
+//! an access to a static field name the class.
+//! A class nested in a function reads its superclass where the function
+//! evaluates it: a `ClassExprFresh` stands there, or, for a definition that runs
+//! once and leaves no expression, a [`heritage`] marker.
 //! Markers no check names are removed ([`strip_unused_markers`]), so a module
 //! with no such read keeps exactly the HIR it had.
 //!
 //! Which reads carry a check:
-//! - in the defining module ([`apply_local`]), the `module_tdz` reach rule:
+//! - in the defining module ([`apply_local`], [`apply_in_cycle`]), the `module_tdz` reach rule:
 //!   top-level code before the marker, and function and class bodies whose
 //!   reach position is at or before it, except the class's own body. Exported
 //!   functions reach from the start only when the module is in an import cycle.
@@ -28,9 +35,11 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::collection_walk::each_list;
+use crate::destructuring::var_decl::class_expr_value_key;
 use crate::ir::*;
 use crate::tdz_check;
-use crate::types::{LocalId, Type};
+use crate::types::{FuncId, LocalId, Type};
 use crate::walker::walk_expr_children_mut;
 
 use super::module_tdz::{ModuleTdzFacts, function_positions};
@@ -40,6 +49,10 @@ pub const CLASS_BINDING_PREFIX: &str = "__perry_class_binding_";
 
 /// Prefix of the statement that starts a class declaration's evaluation.
 const CLASS_START_PREFIX: &str = "__perry_class_start_";
+
+/// Prefix of the statement a nested class reads its superclass at. The space
+/// keeps it apart from every name a program can declare.
+const CLASS_HERITAGE_PREFIX: &str = "class heritage ";
 
 /// The marker binding's name for class `class`.
 pub fn binding_name(class: &str) -> String {
@@ -78,6 +91,41 @@ pub(crate) fn marker(id: LocalId, class: &str, byte_offset: u32) -> Stmt {
     }
 }
 
+/// The statement that stands where a nested class declaration evaluates its
+/// superclass `parent`, which lowering resolved to a class by name.
+pub(crate) fn heritage(id: LocalId, parent: &str, byte_offset: u32) -> Stmt {
+    Stmt::Let {
+        lexical: true,
+        byte_offset,
+        id,
+        name: format!("{CLASS_HERITAGE_PREFIX}{parent}"),
+        ty: Type::Boolean,
+        mutable: false,
+        init: Some(Expr::Bool(true)),
+    }
+}
+
+/// The superclass a [`heritage`] marker stands for.
+fn heritage_parent(stmt: &Stmt) -> Option<&str> {
+    match stmt {
+        Stmt::Let { name, .. } => name.strip_prefix(CLASS_HERITAGE_PREFIX),
+        _ => None,
+    }
+}
+
+/// Nested class -> the superclass its definition reads by name alone: no
+/// expression of the class holds that read.
+fn named_parents(module: &Module) -> HashMap<String, String> {
+    module
+        .classes
+        .iter()
+        .filter(|class| {
+            class.is_nested && class.extends_expr.is_none() && class.native_extends.is_none()
+        })
+        .filter_map(|class| Some((class.name.clone(), class.extends_name.clone()?)))
+        .collect()
+}
+
 /// `(init index, binding id, class name)` of every marker in `module`.
 fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
     module
@@ -91,6 +139,24 @@ fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// The name a dead-zone ReferenceError reports for class `class`: the binding
+/// that `declaration`, the statements between its markers, declares for a class
+/// expression, else the class's own.
+fn reported_name(declaration: &[Stmt], class: &str) -> String {
+    declaration
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::Let {
+                name,
+                init: Some(init),
+                ..
+            } if class_expr_value_key(init) == Some(class) => Some(name.as_str()),
+            _ => None,
+        })
+        .unwrap_or(class)
+        .to_string()
 }
 
 /// Class name -> init index of its start marker.
@@ -120,66 +186,150 @@ pub(super) fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
     }
 }
 
-/// Checks the reads in `module` of its own classes that can run before their
-/// declaration. `in_cycle`: an importer of `module` can run before its body.
-pub fn apply_local(module: &mut Module, in_cycle: bool) {
-    if module.is_commonjs_wrap() {
-        return;
+/// The classes of `module` as their declarations stand in its init: what a check
+/// of a read of one needs.
+struct Declared {
+    /// Class -> its marker's init index and id, and the name a check reports.
+    decl: HashMap<String, (usize, LocalId, String)>,
+    /// Class -> its marker's init index.
+    positions: HashMap<String, usize>,
+    /// Class -> its start marker's init index.
+    starts: HashMap<String, usize>,
+    /// The init index of the last marker: code that runs after it needs no check.
+    last: usize,
+}
+
+impl Declared {
+    /// `None` when `module` declares no class with a marker.
+    fn of(module: &Module) -> Option<Self> {
+        if module.is_commonjs_wrap() {
+            return None;
+        }
+        let marks = markers(module);
+        let last = marks.iter().map(|(index, ..)| *index).max()?;
+        let starts = starts(module);
+        let mut positions = HashMap::new();
+        let mut decl = HashMap::new();
+        for (index, id, class) in marks {
+            let start = starts.get(&class).copied().unwrap_or(index);
+            let declaration = module.init.get(start..index).unwrap_or_default();
+            let name = reported_name(declaration, &class);
+            positions.insert(class.clone(), index);
+            decl.insert(class, (index, id, name));
+        }
+        Some(Declared {
+            decl,
+            positions,
+            starts,
+            last,
+        })
     }
-    let marks = markers(module);
-    let Some(last) = marks.iter().map(|(index, ..)| *index).max() else {
+
+    fn reach(&self, module: &Module, in_cycle: bool) -> HashMap<FuncId, usize> {
+        function_positions(
+            module,
+            &ModuleTdzFacts {
+                lexical_ids: &HashSet::new(),
+                class_positions: &self.positions,
+                exports_may_run_early: in_cycle,
+                nested_vars: &[],
+            },
+        )
+    }
+}
+
+/// Checks the reads in `module` of its own classes that can run before their
+/// declaration, as far as the module alone shows. Lowering ends with this, while
+/// each body is where it was written: the inliner copies a check with its access,
+/// and an `await` in the access runs after it.
+///
+/// `enclosing`: a class, or a function by its id -> the classes whose bodies it
+/// is written in. It sees their inner bindings, which are initialized while the
+/// static elements run.
+pub(crate) fn apply_local(module: &mut Module, enclosing: &HashMap<String, Vec<String>>) {
+    let Some(declared) = Declared::of(module) else {
+        strip_heritage(module);
         return;
     };
-    let positions: HashMap<String, usize> = marks
-        .iter()
-        .map(|(index, _, class)| (class.clone(), *index))
-        .collect();
-    let decl: HashMap<String, (usize, LocalId)> = marks
-        .iter()
-        .map(|(index, id, class)| (class.clone(), (*index, *id)))
-        .collect();
-    let no_lexical = HashSet::new();
-    let reach = function_positions(
-        module,
-        &ModuleTdzFacts {
-            lexical_ids: &no_lexical,
-            class_positions: &positions,
-            exports_may_run_early: in_cycle,
-            nested_vars: &[],
-        },
-    );
-    let own_statements: Vec<(usize, usize, String)> = starts(module)
-        .into_iter()
-        .filter_map(|(class, start)| Some((start, positions.get(&class).copied()?, class)))
-        .collect();
-    let guard = |threshold: usize, own: Option<String>| Local {
-        decl: &decl,
+    let reach = declared.reach(module, false);
+    let parents = named_parents(module);
+    let guard = |threshold: usize, own: Vec<String>| Local {
+        decl: &declared.decl,
+        parents: &parents,
         threshold,
         own,
     };
+    let own_statements: Vec<(usize, usize, &String)> = declared
+        .starts
+        .iter()
+        .filter_map(|(class, start)| Some((*start, *declared.positions.get(class)?, class)))
+        .collect();
+    let around = |member: &str| enclosing.get(member).cloned().unwrap_or_default();
     for (index, stmt) in module.init.iter_mut().enumerate() {
-        if index >= last {
+        if index >= declared.last {
             break;
         }
         let own = own_statements
             .iter()
-            .find(|(start, end, _)| (*start..*end).contains(&index))
-            .map(|(.., class)| class.clone());
+            .filter(|(start, end, _)| (*start..*end).contains(&index))
+            .map(|(.., class)| (*class).clone())
+            .collect();
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
         if let Some(&position) = reach.get(&function.id) {
-            if position <= last {
-                rw_function(function, &guard(position, None));
+            if position <= declared.last {
+                let own = around(&function.id.to_string());
+                rw_function(function, &guard(position, own));
             }
         }
     }
     for class in &mut module.classes {
-        let position = positions.get(&class.name).copied().unwrap_or(0);
-        if position <= last {
-            let own = Some(class.name.clone());
+        let position = declared.positions.get(&class.name).copied().unwrap_or(0);
+        if position <= declared.last {
+            let mut own = around(&class.name);
+            own.push(class.name.clone());
             rw_class(class, &guard(position, own));
         }
+    }
+    strip_heritage(module);
+}
+
+/// Checks the reads in `module`, which is in an import cycle, that only an
+/// importer can run before the declaration: those of the functions its exports
+/// make reachable earlier than [`apply_local`] knew. Only the whole program shows
+/// the cycle, so this runs after the transforms.
+pub fn apply_in_cycle(module: &mut Module) {
+    let Some(declared) = Declared::of(module) else {
+        return;
+    };
+    let alone = declared.reach(module, false);
+    let reach = declared.reach(module, true);
+    let parents = named_parents(module);
+    for function in &mut module.functions {
+        let Some(&threshold) = reach.get(&function.id) else {
+            continue;
+        };
+        if alone.get(&function.id).is_none_or(|at| threshold < *at) {
+            let guard = Local {
+                decl: &declared.decl,
+                parents: &parents,
+                threshold,
+                own: Vec::new(),
+            };
+            rw_function(function, &guard);
+        }
+    }
+}
+
+/// Removes the superclass markers that no check took the place of. They live in
+/// lowering alone: a later pass sees no statement the program did not make.
+fn strip_heritage(module: &mut Module) {
+    let nested = |class: &Class| class.is_nested && class.extends_name.is_some();
+    if module.classes.iter().any(nested) {
+        each_list(module, &mut |list| {
+            list.retain(|stmt| heritage_parent(stmt).is_none());
+        });
     }
 }
 
@@ -362,21 +512,32 @@ fn class_named(expr: &Expr) -> Option<&str> {
 }
 
 struct Local<'a> {
-    decl: &'a HashMap<String, (usize, LocalId)>,
+    /// Class -> its marker's init index and id, and the name a check reports.
+    decl: &'a HashMap<String, (usize, LocalId, String)>,
+    /// See [`named_parents`].
+    parents: &'a HashMap<String, String>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
-    /// The class whose own body this is: it reads the inner binding.
-    own: Option<String>,
+    /// The classes whose own body this is: it reads their inner bindings.
+    own: Vec<String>,
 }
 
 impl Guard for Local<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
-        let class = class_named(expr)?;
-        if self.own.as_deref() == Some(class) {
+        let class = match expr {
+            // The definition reads the superclass before anything else.
+            Expr::ClassExprFresh {
+                template,
+                evaluated_parent: None,
+                ..
+            } => self.parents.get(template)?,
+            _ => class_named(expr)?,
+        };
+        if self.own.iter().any(|own| own == class) {
             return None;
         }
-        let (index, id) = self.decl.get(class)?;
-        (*index >= self.threshold).then(|| tdz_check::check(*id, class, 0))
+        let (index, id, name) = self.decl.get(class)?;
+        (*index >= self.threshold).then(|| tdz_check::check(*id, name, 0))
     }
 }
 
@@ -450,6 +611,12 @@ fn rw_stmts(stmts: &mut [Stmt], g: &dyn Guard) {
 }
 
 fn rw_stmt(stmt: &mut Stmt, g: &dyn Guard) {
+    if let Some(parent) = heritage_parent(stmt) {
+        if let Some(check) = g.check_for(&Expr::ClassRef(parent.to_string())) {
+            *stmt = Stmt::Expr(check);
+        }
+        return;
+    }
     match stmt {
         Stmt::Let { init, .. } => {
             if let Some(init) = init {
@@ -595,12 +762,27 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
     if tdz_check::for_each_check_value_mut(expr, &mut |value| rw_expr(value, g)) {
         return;
     }
+    // An access that has its check already.
+    if let Expr::Sequence(parts) = expr {
+        if let [check, access] = parts.as_mut_slice() {
+            let checked = tdz_check::checked_binding(check);
+            let needed = g.check_for(access);
+            if checked.is_some() && checked == needed.as_ref().and_then(tdz_check::checked_binding)
+            {
+                walk_expr_children_mut(access, &mut |child| rw_expr(child, g));
+                return;
+            }
+        }
+    }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, g));
     if let Some(check) = g.check_for(expr) {
         // The left operand runs before the class is read.
         if let (Expr::InstanceOf { expr: left, ty, .. }, Some(id)) =
             (&mut *expr, tdz_check::checked_binding(&check))
         {
+            if tdz_check::checked_binding(left) == Some(id) {
+                return;
+            }
             if !is_pure(left) {
                 let value = std::mem::replace(left.as_mut(), Expr::Undefined);
                 **left = tdz_check::check_then(id, ty, value, 0);
@@ -614,16 +796,26 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
     }
 }
 
-/// `(guard, C).p` becomes `(guard, C.p)`, and likewise for a call, `new` or
-/// `instanceof` whose class operand carries the guard: the class operand is
-/// evaluated first, and the access keeps the shape later passes recognize (a
-/// static member read, a static call, a class `instanceof`).
+/// `(guard, C).p` becomes `(guard, C.p)`, and likewise for a call, `new`,
+/// `instanceof` or store of an evaluated class whose class operand carries the
+/// guard: the class operand is evaluated first, and the access keeps the shape
+/// later passes recognize (a static member read, a static call, a class
+/// `instanceof`, a class in its owner). Any other assignment keeps the guard in
+/// its value: that is the shape of a parameter's default.
 fn lift(expr: &mut Expr) {
     let operand = match expr {
         Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object.as_mut(),
         Expr::Call { callee, .. }
         | Expr::CallSpread { callee, .. }
         | Expr::NewDynamic { callee, .. } => callee.as_mut(),
+        Expr::LocalSet(_, value)
+            if matches!(
+                tdz_check::without_checks(value),
+                Expr::ClassExprFresh { .. }
+            ) =>
+        {
+            value.as_mut()
+        }
         // An impure left operand runs before the guard, which stays on the class.
         Expr::InstanceOf {
             expr: left,

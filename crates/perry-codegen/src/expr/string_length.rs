@@ -5,7 +5,7 @@ use perry_hir::Expr;
 
 use super::nanbox_inline::GROWING_STRING_BIT;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::type_analysis::{is_array_expr, is_string_expr, string_value_is_runtime_guaranteed};
+use crate::type_analysis::{is_array_expr, reads_as_string, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use super::{FnCtx, lower_expr, static_string_lowering_enabled};
@@ -18,12 +18,18 @@ use super::{FnCtx, lower_expr, static_string_lowering_enabled};
 /// removes both the second tag branch and the runtime helper from the clone.
 pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<String>> {
     if !static_string_lowering_enabled()
-        || !is_string_expr(ctx, object)
+        || !reads_as_string(ctx, object)
         || is_array_expr(ctx, object)
     {
         return Ok(None);
     }
 
+    lower_string_first(ctx, object).map(Some)
+}
+
+/// `object.length` with the String representations inline and every other
+/// receiver in `js_value_length_property_f64`, whatever the static type.
+pub(crate) fn lower_string_first(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<String> {
     let proven_string = string_value_is_runtime_guaranteed(ctx, object);
     let recv_box = lower_expr(ctx, object)?;
     let bits = ctx.block().bitcast_double_to_i64(&recv_box);
@@ -77,14 +83,14 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
         ctx.block().br(&merge_label);
 
         ctx.current_block = merge_idx;
-        return Ok(Some(ctx.block().phi(
+        return Ok(ctx.block().phi(
             DOUBLE,
             &[
                 (&sso_len, &sso_pred),
                 (&heap_len, &heap_pred),
                 (&slow_len, &slow_pred),
             ],
-        )));
+        ));
     }
 
     ctx.current_block = heap_idx;
@@ -95,10 +101,9 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
-    Ok(Some(ctx.block().phi(
-        DOUBLE,
-        &[(&sso_len, &sso_pred), (&heap_len, &heap_pred)],
-    )))
+    Ok(ctx
+        .block()
+        .phi(DOUBLE, &[(&sso_len, &sso_pred), (&heap_len, &heap_pred)]))
 }
 
 /// Read an already tag-checked SSO receiver's UTF-16 length without calls or

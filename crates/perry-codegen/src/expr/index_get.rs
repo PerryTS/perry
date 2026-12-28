@@ -27,7 +27,10 @@ use crate::native_value::{
     BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep, SemanticKind,
 };
 use crate::rooting;
-use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
+use crate::type_analysis::{
+    is_array_expr, is_claimed_string_key, is_numeric_expr, is_string_expr, reads_as_string,
+    receiver_class_name,
+};
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::{
@@ -229,6 +232,16 @@ fn numeric_index_needs_runtime_key(ctx: &FnCtx<'_>, object: &Expr, index: &Expr)
 fn typed_array_index_needs_runtime_key(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
     !numeric_index_has_integer_array_index_proof(ctx, index)
         && !numeric_index_has_loop_array_index_proof(ctx, object, index)
+}
+
+/// The runtime entry of `s[index]` on a string: a key proven a Number names no
+/// method, so its entry never yields a function value.
+pub(crate) fn string_index_entry(ctx: &FnCtx<'_>, index: &Expr) -> &'static str {
+    if crate::type_analysis::is_numeric_expr(ctx, index) {
+        "js_string_index_get_number"
+    } else {
+        "js_string_index_get_boxed"
+    }
 }
 
 fn is_proven_canonical_numeric_string_literal(key: &[u8]) -> bool {
@@ -768,7 +781,7 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
     let index_is_static_string_or_symbol = matches!(
         index.as_ref(),
         Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
-    ) || is_string_expr(ctx, index)
+    ) || reads_as_string(ctx, index)
         || super::compare::is_proven_symbol_expr(ctx, index);
     if index_is_static_string_or_symbol {
         return Ok(None);
@@ -1430,13 +1443,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // String indexing fast path: `s[i]` returns the char at
             // position i as a single-char string. Handled before the
             // array path so `str[0]` doesn't fall through to a raw
-            // double load.
-            if is_string_expr(ctx, object) {
+            // double load. The entry tests the tag of the receiver, so a claim
+            // is enough.
+            if reads_as_string(ctx, object) {
                 // #7640 section B: the receiver is a HEAP STRING and the index
                 // is unconstrained here — `s[f()]` lowers arbitrary user code
                 // between the two. The group states the decision; when the
                 // index provably cannot collect (a literal, a plain local)
                 // `operand_protection` answers `Reuse` and this emits nothing.
+                let entry = string_index_entry(ctx, index);
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
                     let (s_box, idx_d) = (vals[0].clone(), vals[1].clone());
                     let blk = ctx.block();
@@ -1452,11 +1467,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // the characters themselves, so the mask produced a garbage
                     // pointer and `(a + b)[0]` segfaulted on any short
                     // concatenation. The boxed entry point decides by tag.
-                    Ok(blk.call(
-                        DOUBLE,
-                        "js_string_index_get_boxed",
-                        &[(DOUBLE, &s_box), (DOUBLE, &idx_d)],
-                    ))
+                    Ok(blk.call(DOUBLE, entry, &[(DOUBLE, &s_box), (DOUBLE, &idx_d)]))
                 });
             }
             if let Some(value) = crate::try_lower!(
@@ -1516,7 +1527,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     | Expr::WtfString(_)
                     | Expr::SymbolFor(_)
                     | Expr::WellKnownSymbol(_)
-            ) || is_string_expr(ctx, index)
+            ) || reads_as_string(ctx, index)
                 || super::compare::is_proven_symbol_expr(ctx, index);
             // #7854 recovered a receiver's declared array type for a LOCAL
             // (`const names = e.names`), never for the read used directly as a
@@ -1877,7 +1888,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     handle_read,
                 ));
             }
-            if is_string_expr(ctx, index) {
+            if reads_as_string(ctx, index) {
+                let claimed_key = is_claimed_string_key(ctx, index);
                 // Dynamic string key: pass the key VALUE. It may be an SSO
                 // value (e.g. from JSON.parse, .slice, or any
                 // short-string-producing op); the by-key entry's generic
@@ -1931,7 +1943,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // (`perry_probe_get_keyed`, a GC leaf); only a decline
                     // takes the complete keyed read.
                     Ok(symbol_ic::emit_keyed_probe(ctx, obj_box, key_box, |ctx| {
-                        symbol_ic::keyed_slow(ctx, obj_box, key_box, &site_id, false)
+                        symbol_ic::keyed_slow(ctx, obj_box, key_box, &site_id, claimed_key)
                     }))
                 });
             }

@@ -4,8 +4,6 @@ use super::dom::{Dom, element, rgba};
 use super::{Host, copy, with_text};
 use crate::object::js_object_get_field_by_name_f64;
 use crate::{StringHeader, gc, promise, string, value};
-use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 #[cfg(test)]
@@ -42,7 +40,7 @@ unsafe extern "C" {
 }
 
 #[derive(Default)]
-struct Canvas {
+pub(super) struct Canvas {
     /// The size in CSS pixels, known before the canvas has a box.
     width: f64,
     height: f64,
@@ -51,14 +49,11 @@ struct Canvas {
     path: Vec<f64>,
 }
 
-crate::perry_thread_local! {
-    static CANVASES: RefCell<BTreeMap<i64, Canvas>> = RefCell::default();
-    /// Loaded images by URL: the node and its natural size.
-    static IMAGES: RefCell<BTreeMap<Vec<u8>, (i64, f64, f64)>> = RefCell::default();
-}
-
 fn canvas<T>(node: i64, f: impl FnOnce(&mut Canvas) -> T) -> Option<T> {
-    CANVASES.with(|all| all.borrow_mut().get_mut(&node).map(f))
+    crate::web_state::with_widgets(|w| match w.nodes.get_mut(&node)? {
+        super::Widget::Canvas(state) => Some(f(state)),
+        _ => None,
+    })
 }
 
 fn op(node: i64, name: &str, text: &[u8], args: &[f64]) {
@@ -90,14 +85,15 @@ pub extern "C" fn perry_ui_canvas_create(width: f64, height: f64) -> i64 {
     Dom::set_style(node, "width", &format!("{width}px"));
     Dom::set_style(node, "height", &format!("{height}px"));
     Dom::set_style(node, "flex", "0 0 auto");
-    CANVASES.with(|all| {
-        let state = Canvas {
+    super::register_widget(
+        node,
+        super::Widget::Canvas(Canvas {
             width,
             height,
             path: Vec::new(),
-        };
-        all.borrow_mut().insert(node, state)
-    });
+        }),
+        0,
+    );
     // Round caps and joins, as macOS and GTK stroke a path.
     op(node, "lineCap", b"round", &[]);
     op(node, "lineJoin", b"round", &[]);
@@ -279,7 +275,7 @@ pub extern "C" fn perry_ui_canvas_set_font(node: i64, spec: i64) {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_load_image(url: i64) -> i64 {
     let bytes = copy(url);
-    let known = IMAGES.with(|all| all.borrow().get(&bytes).copied());
+    let known = crate::web_state::with_widgets(|w| w.images.get(&bytes).copied());
     let (node, width, height) = match known {
         Some(image) => image,
         None => {
@@ -296,7 +292,11 @@ pub extern "C" fn perry_ui_load_image(url: i64) -> i64 {
                 Dom::property(node, "naturalWidth"),
                 Dom::property(node, "naturalHeight"),
             );
-            IMAGES.with(|all| all.borrow_mut().insert(bytes, image));
+            Dom::set_property(node, "_perryLoadedImage", 1.0);
+            crate::web_state::with_widgets(|w| w.images.insert(bytes.clone(), image));
+            super::owners::on_widget_cleanup(move || {
+                crate::web_state::with_widgets(|w| w.release_image(&bytes, node));
+            });
             image
         }
     };
@@ -328,14 +328,15 @@ pub extern "C" fn perry_ui_canvas_draw_image(
     let key = string::js_string_from_builder_bytes(b"__perryImageHandle");
     let image = value::js_nanbox_get_pointer(image.get_nanbox_f64());
     let source = js_object_get_field_by_name_f64(image as *const _, key);
-    let Some((source, width, height)) = IMAGES.with(|all| {
-        all.borrow()
-            .values()
-            .find(|(node, ..)| *node as f64 == source)
-            .copied()
-    }) else {
+    // A caller can keep the image after the row that cached its URL goes away.
+    if source <= 0.0
+        || source != (source as i32) as f64
+        || Dom::property(source as i64, "_perryLoadedImage") != 1.0
+    {
         return;
-    };
+    }
+    let width = Dom::property(source as i64, "naturalWidth");
+    let height = Dom::property(source as i64, "naturalHeight");
     let or = |size: f64, natural: f64| if size > 0.0 { size } else { natural };
     let (sw, sh) = (or(sw, width), or(sh, height));
     let args = [sx, sy, sw, sh, dx, dy, or(dw, sw), or(dh, sh)];

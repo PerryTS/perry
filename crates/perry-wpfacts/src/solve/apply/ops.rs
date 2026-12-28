@@ -50,7 +50,7 @@ impl Model {
                             && nd.prim & prim::NUM != 0
                             && nd.prim & !(prim::NUM | prim::STR) == 0
                         {
-                            nd.range
+                            nd.range()
                         } else {
                             m.range_input(x)
                         }
@@ -132,17 +132,8 @@ impl Model {
                     0
                 };
                 let objs = prim::NUM | big;
-                // A described parameter's marker is no value (DECISIONS 74);
-                // an argument marker is none while it stands for such
-                // markers alone, and adds the kinds if it leaves (75).
-                if toks.iter().any(|&t| !self.beside_values(t)) {
+                if !toks.is_empty() {
                     out |= objs;
-                } else {
-                    for &t in toks {
-                        if self.beside_markers.contains(&t) {
-                            self.beside_arith.entry(t).or_default().push((dst, objs));
-                        }
-                    }
                 }
                 if prim & prim::BIGINT != 0 {
                     out |= big;
@@ -238,7 +229,7 @@ impl Model {
     /// both operands, and a TypeError when one is a BigInt and the other a
     /// Number. `other` (a binary operator's other operand) may be a BigInt
     /// after ToNumeric when it holds a BigInt or any value whose
-    /// ToPrimitive may return one (an object, ⊤, a marker); `NO_NODE` (a
+    /// ToPrimitive may return one (an object, ⊤); `NO_NODE` (a
     /// unary operator) puts no condition.
     pub(in crate::solve) fn may_be_bigint(&self, other: NodeId) -> bool {
         if other == NO_NODE {

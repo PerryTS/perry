@@ -2388,6 +2388,20 @@ fn index_value_to_property_key(index: f64) -> *const crate::StringHeader {
     crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32)
 }
 
+#[inline]
+fn array_store_observation(raw_addr: usize, index: u32, value: f64) -> Observation {
+    let (class_id, heap_type, aux, _) = classify_array(raw_addr, Some(index));
+    Observation {
+        source: ObservationSource::Array,
+        shape_id: LayoutWord(0),
+        key_hash: 0,
+        class_id,
+        heap_type,
+        aux,
+        value_tag: stable_value_kind(value.to_bits()),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_f64(
     site_id: u64,
@@ -2403,17 +2417,7 @@ pub extern "C" fn js_typed_feedback_array_set_f64(
         return;
     }
     let raw_addr = normalize_raw_object_addr(arr as u64);
-    let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(index));
-    let observation = Observation {
-        source: ObservationSource::Array,
-
-        shape_id: LayoutWord(0),
-        key_hash: 0,
-        class_id,
-        heap_type,
-        aux,
-        value_tag: stable_value_kind(value.to_bits()),
-    };
+    let observation = array_store_observation(raw_addr, index, value);
     let pass = guard_observe(
         site_id,
         TypedFeedbackSiteKind::ArrayElement,
@@ -2457,17 +2461,7 @@ fn observe_array_extend(site_id: u64, arr: *mut ArrayHeader, index: u32, value: 
         return;
     }
     let raw_addr = normalize_raw_object_addr(arr as u64);
-    let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(index));
-    let observation = Observation {
-        source: ObservationSource::Array,
-
-        shape_id: LayoutWord(0),
-        key_hash: 0,
-        class_id,
-        heap_type,
-        aux,
-        value_tag: stable_value_kind(value.to_bits()),
-    };
+    let observation = array_store_observation(raw_addr, index, value);
     let pass = guard_observe(
         site_id,
         TypedFeedbackSiteKind::ArrayElement,
@@ -2497,17 +2491,7 @@ pub extern "C" fn js_typed_feedback_plain_array_index_set_guard(
             )) as i32;
     }
     let observed_index = if index >= 0 { index as u32 } else { u32::MAX };
-    let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(observed_index));
-    let observation = Observation {
-        source: ObservationSource::Array,
-
-        shape_id: LayoutWord(0),
-        key_hash: 0,
-        class_id,
-        heap_type,
-        aux,
-        value_tag: stable_value_kind(value.to_bits()),
-    };
+    let observation = array_store_observation(raw_addr, observed_index, value);
     let contract_valid = index >= 0
         && plain_array_index_set_guard(
             raw_addr as *const ArrayHeader,
@@ -2542,17 +2526,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_index_set_guard(
             )) as i32;
     }
     let observed_index = if index >= 0 { index as u32 } else { u32::MAX };
-    let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(observed_index));
-    let observation = Observation {
-        source: ObservationSource::Array,
-
-        shape_id: LayoutWord(0),
-        key_hash: 0,
-        class_id,
-        heap_type,
-        aux,
-        value_tag: stable_value_kind(value.to_bits()),
-    };
+    let observation = array_store_observation(raw_addr, observed_index, value);
     let contract_valid = index >= 0
         && is_numeric_value_bits(value.to_bits())
         && numeric_array_index_set_guard(
@@ -2590,17 +2564,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_push_guard(
         },
         _ => u32::MAX,
     };
-    let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(push_index));
-    let observation = Observation {
-        source: ObservationSource::Array,
-
-        shape_id: LayoutWord(0),
-        key_hash: 0,
-        class_id,
-        heap_type,
-        aux,
-        value_tag: stable_value_kind(value.to_bits()),
-    };
+    let observation = array_store_observation(raw_addr, push_index, value);
     let pass = guard_observe(
         site_id,
         TypedFeedbackSiteKind::ArrayElement,
@@ -2679,7 +2643,8 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
         && crate::buffer::is_non_indexed_buffer_view(raw_addr)
     {
         if let Some(key) = crate::buffer::canonical_index_key(index) {
-            crate::buffer::buffer_set_own_prop(raw_addr, &key, value);
+            let store = crate::object::property_ops::set::set_buffer_index_property;
+            store(raw_addr, &key, value, strict != 0);
             return receiver;
         }
     }

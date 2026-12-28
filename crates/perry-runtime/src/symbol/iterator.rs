@@ -240,31 +240,32 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// iterator the loop steps, `GetIterator(value)` (ECMA-262 7.4.3), which throws
 /// for a value that is not iterable.
 ///
-/// `view` names what the loop iterates: 0 the collection, 1 / 2 / 3 the result
-/// of its `entries()` / `keys()` / `values()` (`rewrite_collection_view_for_of`)
-/// and 4 that of an array's `entries()`. The builtin prototypes cannot be
-/// written, so the answer holds for the whole loop: only a member of the value
+/// `view` names what the loop iterates (`perry_abi::WALK_VIEW_DEFAULT` and its
+/// siblings). The builtin prototypes cannot be written, so the answer holds for the whole loop: only a member of the value
 /// itself, or its prototype, replaces the intrinsic one.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_collection_walk_iterator(value: f64, is_set: i32, view: i32) -> f64 {
+    use crate::codegen_abi::{
+        WALK_VIEW_ARRAY_ENTRIES, WALK_VIEW_DEFAULT, WALK_VIEW_ENTRIES, WALK_VIEW_KEYS,
+    };
     use crate::object::map_set_subclass::{CollectionKind, walked_by_index};
     let kind = if is_set != 0 {
         CollectionKind::Set
     } else {
         CollectionKind::Map
     };
-    let walked = if view == 4 {
+    let walked = if view == WALK_VIEW_ARRAY_ENTRIES {
         is_plain_array(value)
     } else {
-        walked_by_index(value, kind, view != 0)
+        walked_by_index(value, kind, view != WALK_VIEW_DEFAULT)
     };
     if walked {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let source = match view {
-        0 => value,
-        1 | 4 => call_view(value, b"entries"),
-        2 => call_view(value, b"keys"),
+        WALK_VIEW_DEFAULT => value,
+        WALK_VIEW_ENTRIES | WALK_VIEW_ARRAY_ENTRIES => call_view(value, b"entries"),
+        WALK_VIEW_KEYS => call_view(value, b"keys"),
         _ => call_view(value, b"values"),
     };
     js_get_iterator(source)

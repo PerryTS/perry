@@ -1,10 +1,10 @@
 //! A `fetch` whose body is a stream: the engine sends a body whole, so the
 //! request is dispatched once the stream has ended.
 
+use super::abort_bridge::with_uploads;
 use super::*;
 use perry_runtime::closure::{ClosureHeader, js_closure_alloc, js_closure_set_capture_f64};
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
-use std::cell::RefCell;
 
 struct Upload {
     inputs: request_handle::FetchInputs,
@@ -17,25 +17,35 @@ struct Upload {
     promise: usize,
 }
 
-perry_runtime::perry_thread_local! {
-    static UPLOADS: RefCell<HashMap<u64, Upload>> = RefCell::new(HashMap::new());
-    static NEXT_UPLOAD: Cell<u64> = const { Cell::new(0) };
+#[derive(Default)]
+pub(super) struct Uploads {
+    next: u64,
+    active: HashMap<u64, Upload>,
 }
 
-/// The streams and signals of the uploads still reading their body: GC roots.
-pub(super) fn visit_uploads<V: gc::FetchRootVisitor>(visitor: &mut V) {
-    UPLOADS.with(|uploads| {
-        for upload in uploads.borrow_mut().values_mut() {
+impl Uploads {
+    // IDs travel through a JS number in the failure continuation.
+    fn issue(&mut self) -> u64 {
+        loop {
+            self.next = (self.next + 1) & ((1 << 53) - 1);
+            if !self.active.contains_key(&self.next) {
+                return self.next;
+            }
+        }
+    }
+
+    pub(super) fn visit<V: gc::FetchRootVisitor>(&mut self, visitor: &mut V) {
+        for upload in self.active.values_mut() {
             visitor.visit_nanbox_u64_slot(&mut upload.stream);
             if upload.signal != 0 {
                 visitor.visit_nanbox_u64_slot(&mut upload.signal);
             }
         }
-    });
+    }
 }
 
 fn take(id: u64) -> Option<Upload> {
-    UPLOADS.with(|uploads| uploads.borrow_mut().remove(&id))
+    with_uploads(|uploads| uploads.active.remove(&id))
 }
 
 pub(super) fn start(
@@ -47,7 +57,7 @@ pub(super) fn start(
     gc::ensure_gc_registered();
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream.value());
-    let id = NEXT_UPLOAD.with(|next| next.replace(next.get() + 1));
+    let id = with_uploads(Uploads::issue);
     let failed = scope.root_raw_mut_ptr(js_closure_alloc(
         perry_runtime::fn_info!(upload_failed, 1; with_declared(1)),
         1,
@@ -68,7 +78,7 @@ pub(super) fn start(
         signal,
         promise,
     };
-    UPLOADS.with(|uploads| uploads.borrow_mut().insert(id, upload));
+    with_uploads(|uploads| uploads.active.insert(id, upload));
     let stream = crate::streams::RsRef::from_value(stream.get_nanbox_f64());
     read.with_mut_ptr(|read| unsafe {
         crate::streams::collect_body(
@@ -113,9 +123,11 @@ extern "C" fn upload_failed(
 /// Reject the fetches of `signal` whose body is still being read.
 pub(super) fn abort(signal: *mut perry_runtime::ObjectHeader, reason: u64) {
     let signal = JSValue::pointer(signal.cast()).bits();
-    let aborted: Vec<u64> = UPLOADS.with(|uploads| {
-        let uploads = uploads.borrow();
-        let of_signal = uploads.iter().filter(|(_, upload)| upload.signal == signal);
+    let aborted: Vec<u64> = with_uploads(|uploads| {
+        let of_signal = uploads
+            .active
+            .iter()
+            .filter(|(_, upload)| upload.signal == signal);
         of_signal.map(|(id, _)| *id).collect()
     });
     for upload in aborted.into_iter().filter_map(take) {
@@ -168,7 +180,7 @@ mod tests {
                 signal: signal.with_mut_ptr(|signal: *mut u8| JSValue::pointer(signal).bits()),
                 promise: perry_runtime::js_promise_new_cross_thread() as usize,
             };
-            UPLOADS.with(|uploads| uploads.borrow_mut().insert(id, upload));
+            with_uploads(|uploads| uploads.active.insert(id, upload));
         }
         let bits =
             |i: usize| signals[i].with_mut_ptr(|signal: *mut u8| JSValue::pointer(signal).bits());

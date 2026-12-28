@@ -186,7 +186,7 @@ fn summarized_native(
         return None;
     }
     let n = member_native(m, fam, what, name)?;
-    match canonical_native(TokKind::BuiltinFn(n), !m.unit_mode) {
+    match canonical_native(TokKind::BuiltinFn(n), true) {
         TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
         _ => None,
     }

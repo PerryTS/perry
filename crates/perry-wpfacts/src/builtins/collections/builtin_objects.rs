@@ -610,12 +610,25 @@ pub(in crate::builtins) fn bobj_method(
         }
         (
             "TypedArray" | "ArrayBuffer" | "SharedArrayBuffer",
-            Some("transfer" | "transferToFixedLength" | "resize" | "grow"),
+            Some(n @ ("transfer" | "transferToFixedLength" | "resize" | "grow")),
         ) => {
             let r = m.reason("B2 buffer transfer/resize");
             m.mark_hard(t, Hard::B2BufferResize, r);
-            ret_tok(m, call, t);
             implicit_args(m, call, "buffer resize argument", Protocol::ToPrimitive);
+            if matches!(n, "resize" | "grow") {
+                // 25.1.6.6, 25.2.5.3: `undefined`.
+                ret_prim(m, call, prim::UNDEF);
+            } else {
+                // ArrayBufferCopyAndDetach (25.1.3.3) allocates the result:
+                // a new ArrayBuffer without the receiver's properties.
+                // `transfer` keeps a resizable receiver's maximum length.
+                let out = site_tmpl(m, call, "ArrayBuffer");
+                if n == "transfer" {
+                    let r = m.reason("B4 transfer keeps resizability");
+                    m.mark_hard(out, Hard::B4Resizable, r);
+                }
+                ret_tok(m, call, out);
+            }
         }
         // DataView.prototype get*/set* (ECMA-262 25.3.4.5-25.3.4.26, GetViewValue
         // and SetViewValue 25.3.1.5/25.3.1.6): ToIndex of the offset and

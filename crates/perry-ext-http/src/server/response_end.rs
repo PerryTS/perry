@@ -57,12 +57,13 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
             return;
         }
 
+        let has_chunk = super::response_payload::truthy(real_chunk);
         // `None`: this response already ended, so this call finishes nothing.
         let (finished, finish_listeners, close_listeners) =
             match finalize_buffered_end(response_root.get(), real_chunk, callback) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
-                None if end_again(response_root.get(), callback) => return,
+                None if end_again(response_root.get(), has_chunk, callback) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -142,11 +143,12 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
         // #4909 — Node's flush ordering, matching `js_node_http_res_end_full`:
         // queued write callbacks → end callback → `'finish'` → `'close'` (node's
         // `onFinish` flushes the end callbacks before it emits).
+        let has_chunk = super::response_payload::truthy(chunk);
         let (finished, finish_listeners, close_listeners) =
             match finalize_buffered_end(response_root.get(), chunk, callback_root.get()) {
                 Some(EndOutcome::Deferred) => return,
                 Some(EndOutcome::Immediate { finish, close }) => (true, finish, close),
-                None if end_again(response_root.get(), callback_root.get()) => return,
+                None if end_again(response_root.get(), has_chunk, callback_root.get()) => return,
                 None => (false, Vec::new(), Vec::new()),
             };
         let write_cbs = super::response::take_write_callbacks(response_root.get());
@@ -526,13 +528,24 @@ impl<'a> EndTail<'a> {
     }
 }
 
-/// `end(callback)` of an HTTP/2 response that already ended; whether `handle`
-/// is one. Node runs `callback` on the next tick, which comes after the first
+/// `end([chunk][, callback])` of a response that already ended; whether `handle`
+/// is one. For HTTP/2, Node runs `callback` on the next tick, which comes after the first
 /// `end()`'s own only when that had nothing to send.
-fn end_again(handle: i64, callback: i64) -> bool {
-    let response = perry_ffi::get_handle_mut::<ServerResponse>(handle);
-    let Some(sr) = response.filter(|sr| sr.http2_compat) else {
+fn end_again(handle: i64, has_chunk: bool, callback: i64) -> bool {
+    let state = super::response::response_state_mut(handle);
+    if state.is_none() && !super::response_payload::is_response(handle) {
         return false;
+    }
+    if !state.is_some_and(|sr| sr.http2_compat) {
+        if !has_chunk {
+            end_again_h1(handle, callback);
+        } else if !super::response::response_destroyed(handle) {
+            super::response_cork::queue_write_after_end(handle, callback, false);
+        }
+        return true;
+    }
+    let Some(sr) = perry_ffi::get_handle_mut::<ServerResponse>(handle) else {
+        return true;
     };
     match &mut sr.held_end {
         _ if callback == 0 => {}
@@ -540,6 +553,44 @@ fn end_again(handle: i64, callback: i64) -> bool {
         _ => unsafe { js_queue_next_tick(callback) },
     }
     true
+}
+
+/// A later `end(callback)` of an HTTP/1 response: `callback` runs behind that of
+/// the first one, and gets an error when the response finished before.
+fn end_again_h1(handle: i64, callback: i64) {
+    if callback == 0 {
+        return;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(handle_to_pointer_f64(handle));
+    let callback = scope.root_addr(callback);
+    if super::response::js_node_http_res_writable_finished(handle) != 0 {
+        let error = perry_ffi::error_value_with_code(
+            "Cannot call end after a stream was finished",
+            "ERR_STREAM_ALREADY_FINISHED",
+            perry_ffi::ErrorKind::Error,
+        );
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        call_program(undefined, callback.get(), || [f64::from_bits(error.bits())]);
+        return;
+    }
+    let job = perry_ffi::alloc_closure(perry_ffi::js_function_info!(call_with_null, 0), 1);
+    let callback = f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits());
+    // SAFETY: the fresh closure has one capture slot; nothing allocates here.
+    unsafe { perry_ffi::set_closure_capture_f64(job, 0, callback) };
+    let job = scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(job).bits()));
+    let event =
+        f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string("finish").as_raw()).bits());
+    // SAFETY: the rooted response, and values read after the last allocation.
+    unsafe { perry_ffi::runtime_call(response.get(), b"once", &[event, job.get()]) };
+}
+
+extern "C" fn call_with_null(closure: *const RawClosureHeader, _this: JsThis) -> f64 {
+    // SAFETY: the closure was allocated with one capture slot.
+    let callback = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    let null = f64::from_bits(JsValue::NULL.bits());
+    perry_ffi::call_destroy_callback(callback, false, null);
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// Until [`run_held_tail`], ending `handle` leaves its tail for that call.

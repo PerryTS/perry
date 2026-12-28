@@ -99,6 +99,35 @@ use std::collections::HashMap;
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, UpdateOp};
 
+// The proof and emitter must agree on the operators admitted above a leaf.
+enum LaneNode<'a> {
+    Local(&'a u32),
+    Binary(&'a BinaryOp, &'a Expr, &'a Expr),
+    BitNot(&'a Expr),
+    Logical(&'a LogicalOp, &'a Expr, &'a Expr),
+    Other,
+}
+
+fn lane_node(e: &Expr) -> LaneNode<'_> {
+    match e {
+        Expr::LocalGet(id) => LaneNode::Local(id),
+        Expr::Binary {
+            op, left, right, ..
+        } => LaneNode::Binary(op, left, right),
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand,
+        } => LaneNode::BitNot(operand),
+        Expr::Logical {
+            op: op @ (LogicalOp::Or | LogicalOp::And),
+            left,
+            right,
+            ..
+        } => LaneNode::Logical(op, left, right),
+        _ => LaneNode::Other,
+    }
+}
+
 use super::FnCtx;
 use super::i32_fast_path::exact;
 use crate::types::{DOUBLE, I1, I32, I64};
@@ -200,12 +229,7 @@ impl State {
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_OR_MISS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_OR_MISS"))
 }
 
 fn sabotaged(rule: &str) -> bool {
@@ -691,12 +715,7 @@ pub(crate) fn pair_key_bounds_sabotaged() -> bool {
 /// `PERRY_IOM_FACTS=0`: no node rests on a whole-program fact of a binding.
 fn fact_leaves() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_FACTS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_FACTS"))
 }
 
 fn interval_bits(range: Option<&(i64, i64)>) -> Option<u32> {
@@ -766,8 +785,8 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
             miss: Miss::Undef,
         });
     }
-    let own = match e {
-        Expr::LocalGet(id) => ctx.iom.locals.get(id).map(|l| Shape {
+    let own = match lane_node(e) {
+        LaneNode::Local(id) => ctx.iom.locals.get(id).map(|l| Shape {
             bits: l.bits,
             miss: if here && is_clear(ctx, *id) {
                 Miss::Never
@@ -775,9 +794,7 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
                 l.kind
             },
         }),
-        Expr::Binary {
-            op, left, right, ..
-        } if is_sum(*op) => (|| {
+        LaneNode::Binary(op, left, right) if is_sum(*op) => (|| {
             let (l, r) = if *op == BinaryOp::Mul {
                 // Only by a positive literal: `0 * -1` is `-0`.
                 match (literal(left), literal(right)) {
@@ -812,28 +829,18 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
             };
             (bits <= if sabotaged("iomcap") { 63 } else { 53 }).then_some(Shape { bits, miss })
         })(),
-        Expr::Binary {
-            op, left, right, ..
-        } if is_bitwise(*op) => {
+        LaneNode::Binary(op, left, right) if is_bitwise(*op) => {
             let nodes = shape(ctx, left, here).is_some() && shape(ctx, right, here).is_some();
             (nodes || (here && exact_bitwise(ctx, e))).then_some(Shape {
                 bits: 32,
                 miss: Miss::Never,
             })
         }
-        Expr::Unary {
-            op: UnaryOp::BitNot,
-            operand,
-        } => shape(ctx, operand, here).map(|_| Shape {
+        LaneNode::BitNot(operand) => shape(ctx, operand, here).map(|_| Shape {
             bits: 32,
             miss: Miss::Never,
         }),
-        Expr::Logical {
-            op: op @ (LogicalOp::Or | LogicalOp::And),
-            left,
-            right,
-            ..
-        } if pure(ctx, right) => (|| {
+        LaneNode::Logical(op, left, right) if pure(ctx, right) => (|| {
             let (l, r) = (shape(ctx, left, here)?, shape(ctx, right, here)?);
             Some(Shape {
                 bits: l.bits.max(r.bits),
@@ -844,7 +851,7 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
                 },
             })
         })(),
-        _ => None,
+        LaneNode::Binary(..) | LaneNode::Logical(..) | LaneNode::Other => None,
     };
     if own.is_some() {
         return own;
@@ -910,10 +917,9 @@ fn contains_own(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
     match e {
         Expr::LocalGet(id) => ctx.iom.locals.contains_key(id),
-        Expr::Binary { left, right, .. } | Expr::Logical { left, right, .. } => {
-            contains_own(ctx, left) || contains_own(ctx, right)
+        Expr::Binary { .. } | Expr::Logical { .. } | Expr::Unary { .. } => {
+            perry_hir::walker::any_expr_child(e, |child| contains_own(ctx, child))
         }
-        Expr::Unary { operand, .. } => contains_own(ctx, operand),
         _ => false,
     }
 }
@@ -925,10 +931,9 @@ fn contains_local(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
     match e {
         Expr::LocalGet(id) => ctx.iom.locals.contains_key(id),
-        Expr::Binary { left, right, .. } | Expr::Logical { left, right, .. } => {
-            contains_local(ctx, left) || contains_local(ctx, right)
+        Expr::Binary { .. } | Expr::Logical { .. } | Expr::Unary { .. } => {
+            perry_hir::walker::any_expr_child(e, |child| contains_local(ctx, child))
         }
-        Expr::Unary { operand, .. } => contains_local(ctx, operand),
         _ => false,
     }
 }
@@ -954,12 +959,7 @@ fn contains_pair_key(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// node position takes a pair (A/B arm).
 fn value_reads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_VALUE_READS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_VALUE_READS"))
 }
 
 /// `e` is a node that is no miss here and has a leaf of this module: an
@@ -977,12 +977,7 @@ pub(crate) fn clear_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// a binding proven a Number has no pair (A/B arm).
 fn pair_keys() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_KEYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_KEYS"))
 }
 
 /// R-IOM-KEY: `index` is `+ - *` over at least one read or local of this
@@ -1102,16 +1097,14 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
     if is_foreign(ctx, e) {
         return Ok((exact::lower(ctx, e, exact::Width::I64)?, "false".to_owned()));
     }
-    match e {
-        Expr::LocalGet(id) => {
+    match lane_node(e) {
+        LaneNode::Local(id) => {
             let Some(local) = ctx.iom.locals.get(id).cloned() else {
                 anyhow::bail!("R-INT-OR-MISS: local {id} has no pair");
             };
             Ok(load_local(ctx, *id, &local))
         }
-        Expr::Binary {
-            op, left, right, ..
-        } if is_sum(*op) => {
+        LaneNode::Binary(op, left, right) if is_sum(*op) => {
             let (lv, lm) = lower(ctx, left)?;
             let (rv, rm) = lower(ctx, right)?;
             let blk = ctx.block();
@@ -1127,9 +1120,7 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
             };
             Ok((v, miss))
         }
-        Expr::Binary {
-            op, left, right, ..
-        } => {
+        LaneNode::Binary(op, left, right) => {
             let (lv, lm) = lower(ctx, left)?;
             let (rv, rm) = lower(ctx, right)?;
             let blk = ctx.block();
@@ -1157,16 +1148,14 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
             };
             Ok((blk.sext(I32, &v, I64), "false".to_owned()))
         }
-        Expr::Unary { operand, .. } => {
+        LaneNode::BitNot(operand) => {
             let (v, m) = lower(ctx, operand)?;
             let blk = ctx.block();
             let a = to_int32(blk, &v, &m);
             let v = blk.xor(I32, &a, "-1");
             Ok((blk.sext(I32, &v, I64), "false".to_owned()))
         }
-        Expr::Logical {
-            op, left, right, ..
-        } => {
+        LaneNode::Logical(op, left, right) => {
             let (lv, lm) = lower(ctx, left)?;
             let (rv, rm) = lower(ctx, right)?;
             let blk = ctx.block();
@@ -1204,7 +1193,7 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
                 Ok((v, miss))
             }
         }
-        _ => anyhow::bail!("R-INT-OR-MISS: not a node"),
+        LaneNode::Other => anyhow::bail!("R-INT-OR-MISS: not a node"),
     }
 }
 
@@ -1319,12 +1308,7 @@ pub(crate) fn lower_toint32_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Str
 /// `PERRY_INT_ADD=0` keeps the double form of such a tree (A/B arm).
 fn int_add() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_ADD").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_ADD"))
 }
 
 /// A free id for a private binding that carries one value into the
@@ -1525,12 +1509,7 @@ fn value_shape(ctx: &FnCtx<'_>, e: &Expr) -> Option<Shape> {
 /// of a `+` over a pair (A/B arm).
 fn add_number() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_ADD_NUMBER").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_ADD_NUMBER"))
 }
 
 /// R-ADD-NUMBER: `e` is a read of a local with a pair, or an element read

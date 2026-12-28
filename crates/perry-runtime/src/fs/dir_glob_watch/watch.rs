@@ -38,6 +38,60 @@ struct WatchListener {
     once: bool,
 }
 
+#[cfg(any(target_os = "wasi", test))]
+pub(super) fn poll_timer(id: usize) {
+    if FS_WATCHERS.with(|watchers| {
+        if let Some(state) = watchers.borrow_mut().get_mut(&id)
+            && let Backend::Timer(timer) = &mut state.backend
+        {
+            timer.step(id);
+            return true;
+        }
+        false
+    }) {
+        return;
+    }
+    PROMISE_WATCHERS.with(|watchers| {
+        if let Some(Backend::Timer(timer)) = watchers
+            .borrow_mut()
+            .get_mut(&id)
+            .and_then(|state| state.backend.as_mut())
+        {
+            timer.step(id);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn install_test_timer(id: usize, backend: Backend) {
+    FS_WATCHERS.with(|watchers| {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        watchers.borrow_mut().insert(
+            id,
+            FsWatchState {
+                path: String::new(),
+                recursive: false,
+                encoding: String::new(),
+                object_value: undefined,
+                backend,
+                refed: false,
+                listeners: HashMap::new(),
+                signal: undefined,
+                abort_listener: undefined,
+                async_ids: crate::async_hook_slots::AsyncResourceIds {
+                    async_id: 0,
+                    trigger_async_id: 0,
+                },
+            },
+        );
+    });
+}
+
+#[cfg(test)]
+pub(super) fn remove_test_timer(id: usize) {
+    FS_WATCHERS.with(|watchers| watchers.borrow_mut().remove(&id));
+}
+
 struct FsWatchState {
     path: String,
     recursive: bool,

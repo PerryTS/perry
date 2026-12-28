@@ -1923,7 +1923,7 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
 /// (`shapes::family_steps_reach`).
 ///
 /// A shape reached once stays reached (its list never changes and its word is
-/// never reissued), so the walk runs once per family and shape.
+/// never reissued), so a bounded cache can reuse positive results.
 pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
     let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
         return false;
@@ -1941,9 +1941,18 @@ fn word_is_family_sibling(word: u32, desc: *const PerryLayoutDesc) -> bool {
         return false;
     }
     SIBLINGS.with(|known| {
-        known.borrow().contains(&(own, word))
-            || super::shapes::family_steps_reach(LayoutWord(own), LayoutWord(word))
-                && known.borrow_mut().insert((own, word))
+        if known.borrow().contains(&(own, word)) {
+            return true;
+        }
+        if !super::shapes::family_steps_reach(LayoutWord(own), LayoutWord(word)) {
+            return false;
+        }
+        let mut known = known.borrow_mut();
+        if known.len() >= 4096 {
+            known.clear();
+        }
+        known.insert((own, word));
+        true
     })
 }
 

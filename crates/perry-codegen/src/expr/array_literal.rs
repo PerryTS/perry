@@ -672,10 +672,7 @@ pub(crate) fn emit_array_birth<'f>(
 /// reverts every large constant literal to the procedural construction path
 /// (A/B bisection, and an escape hatch if a descriptor ever proves wrong).
 fn const_array_descriptor_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_CONST_ARRAY_DESCRIPTOR").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_CONST_ARRAY_DESCRIPTOR")
 }
 
 /// A value the const-descriptor path can materialize with no JS evaluation:

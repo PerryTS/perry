@@ -343,6 +343,22 @@ pub(in crate::rooting) fn rooted_array_begin(ctx: &mut FnCtx<'_>, cap: &str) -> 
     temp_root_push_i64(ctx, &arr)
 }
 
+/// [`rooted_array_begin`] for the arguments of a console call.
+pub(in crate::rooting) fn rooted_console_args_begin(ctx: &mut FnCtx<'_>, count: &str) -> String {
+    let arr = ctx
+        .block()
+        .call(I64, "js_console_args_alloc", &[(I32, count)]);
+    temp_root_push_i64(ctx, &arr)
+}
+
+/// [`temp_rooted_array_push`] for an array of [`rooted_console_args_begin`]:
+/// it has its room from birth, so the push publishes no new pointer.
+pub(in crate::rooting) fn rooted_console_args_push(ctx: &mut FnCtx<'_>, idx: &str, value: &str) {
+    let arr = temp_root_get_i64(ctx, idx);
+    ctx.block()
+        .call_void("js_console_args_push", &[(I64, &arr), (DOUBLE, value)]);
+}
+
 /// Root an array the caller has already built, in the same slot shape
 /// [`rooted_array_begin`] produces. The inline construction path builds the
 /// whole array before anything else can collect; what follows (another

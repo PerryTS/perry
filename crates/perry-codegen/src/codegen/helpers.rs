@@ -213,12 +213,7 @@ pub(crate) fn inline_shadow_slot_enabled() -> bool {
 pub(crate) fn inline_hot_small_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INLINE_HOT_SMALL").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INLINE_HOT_SMALL"))
 }
 
 /// LLVM `-inlinehint-threshold` used for `inlinehint`-marked callees when the
@@ -472,12 +467,7 @@ pub(crate) fn check_contracts() -> bool {
 pub(crate) fn write_barriers_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WRITE_BARRIERS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WRITE_BARRIERS"))
 }
 
 thread_local! {
@@ -527,10 +517,7 @@ pub(crate) fn jscvt_enabled() -> bool {
 }
 
 pub(crate) fn set_jscvt_for_target(triple: &str) {
-    let env_off = matches!(
-        std::env::var("PERRY_JSCVT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
+    let env_off = !perry_hir::fact_flags::switch_on("PERRY_JSCVT");
     let target_has_jscvt = (triple.starts_with("arm64") || triple.starts_with("aarch64"))
         && target_os_of(triple) == Some("macos");
     JSCVT.with(|c| c.set(target_has_jscvt && !env_off));
@@ -1665,12 +1652,7 @@ mod native_roots_target_tests {
 pub(super) fn callee_binding_resolution_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_CALLEE_BINDING_RESOLUTION").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CALLEE_BINDING_RESOLUTION"))
 }
 
 /// Populate `resolved_plain_callback_targets` for loop-called immutable callee
