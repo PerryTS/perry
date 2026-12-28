@@ -38,7 +38,7 @@ system-interface = { version = "0.27.3", features = ["cap_std_impls"] }
 perry-wasi = { path = "../perry-wasi", features = ["p3"] }
 
 
-wac-graph = { version = "=0.12.0", path = "../../third_party/wac-graph" }
+wac-graph = "=0.12.1"
 wat = "1.254"
 
 wasm-encoder = { version = "=0.258.3", features = ["wasmparser"] }
