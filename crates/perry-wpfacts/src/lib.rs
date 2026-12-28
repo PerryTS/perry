@@ -722,6 +722,11 @@ fn generate<'a>(
     g.m.offered_node_sabotage = cfg.sabotage.as_deref() == Some("offered-other-node");
     g.m.offered_epoch_sabotage = cfg.sabotage.as_deref() == Some("offered-epoch");
     g.m.offered_pop_sabotage = cfg.sabotage.as_deref() == Some("offered-pop-late");
+    g.m.esc_pop_sabotage = match cfg.sabotage.as_deref() {
+        Some("esc-pop-mark") => 1,
+        Some("esc-pop-top") => 2,
+        _ => 0,
+    };
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
         Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
