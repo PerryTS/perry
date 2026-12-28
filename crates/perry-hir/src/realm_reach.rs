@@ -34,6 +34,10 @@ impl RealmTop {
 pub struct RealmReach {
     pub names: BTreeSet<String>,
     pub top: BTreeSet<RealmTop>,
+    /// The modules a loader call names (`createRequire(..)("http")`,
+    /// `process.getBuiltinModule("http")`), without `node:`. No import names
+    /// them, so the driver links what they need from here.
+    pub loaded: BTreeSet<String>,
 }
 
 impl RealmReach {
@@ -44,6 +48,7 @@ impl RealmReach {
     pub fn merge(&mut self, other: &Self) {
         self.names.extend(other.names.iter().cloned());
         self.top.extend(other.top.iter().cloned());
+        self.loaded.extend(other.loaded.iter().cloned());
     }
 
     /// Apply the exact program-level signals, including patches discovered in
@@ -659,6 +664,10 @@ impl Scan<'_> {
                 .and_then(|a| constant_string(&a.expr, self.constants))
             {
                 self.native_module(&name);
+                if callee.is_some() {
+                    let name = name.strip_prefix("node:").unwrap_or(&name);
+                    self.out.loaded.insert(name.to_string());
+                }
             } else {
                 self.out.top.insert(RealmTop::DynamicModule);
             }
