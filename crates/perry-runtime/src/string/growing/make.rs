@@ -8,8 +8,9 @@ use crate::value::{GROWING_STRING_TAG, JSValue, SHORT_STRING_MAX_LEN, with_heap_
 /// exercises every reader.
 pub(super) fn switch_is_on() -> bool {
     use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1"))
+    static GROWING_STRINGS_ENABLED: OnceLock<bool> = OnceLock::new();
+    *GROWING_STRINGS_ENABLED
+        .get_or_init(|| std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1"))
 }
 
 fn new_cell(utf16_len: u32, byte_len: u32, flags: u32) -> *mut GrowingString {
