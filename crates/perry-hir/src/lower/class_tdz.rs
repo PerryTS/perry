@@ -1,4 +1,5 @@
-//! Temporal Dead Zone for module-level class declarations (#15750).
+//! Temporal Dead Zone for module-level class declarations (#15750), and for a
+//! `let` or `const` whose initializer is a class expression.
 //!
 //! A class declaration's binding is uninitialized until the declaration runs.
 //! Perry registers classes statically and reads them by id, so lowering
@@ -9,6 +10,9 @@
 //! static elements finish. A read of the class that can run before the binding
 //! carries a `tdz_check` of it, except in the bracketed statements and the
 //! class body, which read the inner binding. Decorators run after the binding.
+//! A `let` or `const` that holds a class expression gets the same markers around
+//! its declarator: a read of the binding is `module_tdz`'s, but `new C()` and
+//! an access to a static field name the class.
 //! Markers no check names are removed ([`strip_unused_markers`]), so a module
 //! with no such read keeps exactly the HIR it had.
 //!
@@ -28,6 +32,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::destructuring::var_decl::class_expr_value_key;
 use crate::ir::*;
 use crate::tdz_check;
 use crate::types::{FuncId, LocalId, Type};
@@ -93,6 +98,24 @@ fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
         .collect()
 }
 
+/// The name a dead-zone ReferenceError reports for class `class`: the binding
+/// that `declaration`, the statements between its markers, declares for a class
+/// expression, else the class's own.
+fn reported_name(declaration: &[Stmt], class: &str) -> String {
+    declaration
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::Let {
+                name,
+                init: Some(init),
+                ..
+            } if class_expr_value_key(init) == Some(class) => Some(name.as_str()),
+            _ => None,
+        })
+        .unwrap_or(class)
+        .to_string()
+}
+
 /// Class name -> init index of its start marker.
 pub(super) fn starts(module: &Module) -> HashMap<String, usize> {
     module
@@ -123,8 +146,8 @@ pub(super) fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
 /// The classes of `module` as their declarations stand in its init: what a check
 /// of a read of one needs.
 struct Declared {
-    /// Class -> its marker's init index and id.
-    decl: HashMap<String, (usize, LocalId)>,
+    /// Class -> its marker's init index and id, and the name a check reports.
+    decl: HashMap<String, (usize, LocalId, String)>,
     /// Class -> its marker's init index.
     positions: HashMap<String, usize>,
     /// Class -> its start marker's init index.
@@ -141,16 +164,20 @@ impl Declared {
         }
         let marks = markers(module);
         let last = marks.iter().map(|(index, ..)| *index).max()?;
+        let starts = starts(module);
         let mut positions = HashMap::new();
         let mut decl = HashMap::new();
         for (index, id, class) in marks {
+            let start = starts.get(&class).copied().unwrap_or(index);
+            let declaration = module.init.get(start..index).unwrap_or_default();
+            let name = reported_name(declaration, &class);
             positions.insert(class.clone(), index);
-            decl.insert(class, (index, id));
+            decl.insert(class, (index, id, name));
         }
         Some(Declared {
             decl,
             positions,
-            starts: starts(module),
+            starts,
             last,
         })
     }
@@ -425,7 +452,8 @@ fn class_named(expr: &Expr) -> Option<&str> {
 }
 
 struct Local<'a> {
-    decl: &'a HashMap<String, (usize, LocalId)>,
+    /// Class -> its marker's init index and id, and the name a check reports.
+    decl: &'a HashMap<String, (usize, LocalId, String)>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
     /// The classes whose own body this is: it reads their inner bindings.
@@ -438,8 +466,8 @@ impl Guard for Local<'_> {
         if self.own.iter().any(|own| own == class) {
             return None;
         }
-        let (index, id) = self.decl.get(class)?;
-        (*index >= self.threshold).then(|| tdz_check::check(*id, class, 0))
+        let (index, id, name) = self.decl.get(class)?;
+        (*index >= self.threshold).then(|| tdz_check::check(*id, name, 0))
     }
 }
 

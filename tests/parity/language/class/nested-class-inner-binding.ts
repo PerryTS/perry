@@ -38,5 +38,7 @@ console.log(out.join(" "), "|", N.x, O.x, P.x, Q.x);
 // A generator in the body calls a function outside it, which reads the outer binding.
 class Ga { static make() { function* f() { const c = kind(); yield c; } return [...f()][0]; } static x = t(() => Ga.make()); }
 function kind() { return typeof Ga; }
+const Gb = class Inner { static n = 6; static make() { function* f() { const v = readGb(); yield v; } return [...f()][0]; } static x = t(() => Inner.make()); };
+function readGb() { return Gb.n; }
 class Gc { static n = 7; static make() { function* f() { yield Gc.n; } return [...f()][0]; } static x = t(() => Gc.make()); }
-console.log(Ga.x, Gc.x, "|", kind());
+console.log(Ga.x, Gb.x, Gc.x, "|", kind(), readGb());

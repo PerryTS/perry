@@ -207,11 +207,79 @@ fn an_immediately_constructed_class_in_a_function_is_evaluated_each_time() {
     assert!(!format!("{:?}", top.init).contains("NewDynamic"));
 }
 
+#[test]
+fn a_binding_of_a_class_expression_is_checked_where_the_class_is_named() {
+    for declaration in [
+        "const C = class { static s = 1; };",
+        "let C = class { static s = 1; };",
+        "const C = class Inner { static s = new Inner(); };",
+        "export const C = class { static s = 1; };",
+    ] {
+        let module = lower(&format!(
+            "early();\n\
+             {declaration}\n\
+             function early() {{ return [new C(), C.s]; }}\n\
+             export {{}};"
+        ));
+        assert_eq!(class_checks(&module), ["C", "C"], "{module:#?}");
+    }
+}
+
+#[test]
+fn a_binding_of_a_class_expression_read_only_later_has_no_marker() {
+    let mut module = lower(
+        "const C = class { static s = 1; };\n\
+         early();\n\
+         function early() { return [new C(), C.s]; }\n\
+         export {};",
+    );
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+    strip_unused_markers(&mut module);
+    assert!(!has_marker(&module));
+}
+
+#[test]
+fn a_var_that_holds_a_class_expression_has_no_dead_zone() {
+    let module = lower(
+        "early();\n\
+         var C = class {};\n\
+         function early() { return new C(); }\n\
+         export {};",
+    );
+    assert!(!has_marker(&module));
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+}
+
+#[test]
+fn a_class_registered_under_another_key_reports_its_binding() {
+    // An exported binding has its own check between its declarator and the marker.
+    for (import, export) in [("", "export {};"), ("import './peer';", "export { C };")] {
+        let mut module = lower(&format!(
+            "{import}\n\
+             early();\n\
+             {{ const C = class {{}}; new C(); }}\n\
+             const C = class {{ x = 1; }};\n\
+             function early() {{ return new C(); }}\n\
+             {export}"
+        ));
+        apply_in_cycle(&mut module);
+        assert_eq!(class_checks(&module).len(), 1, "{module:#?}");
+        tdz_check::for_each_module_expr(&module, &mut |expr| {
+            if let (Some(_), Expr::Call { args, .. }) = (tdz_check::checked_binding(expr), expr) {
+                assert!(
+                    matches!(args.get(1), Some(Expr::String(name)) if name == "C"),
+                    "{module:#?}"
+                );
+            }
+        });
+    }
+}
+
 /// The body of a class sees its inner binding, which is initialized while the
 /// static elements run, and so does a class nested in it at any depth.
 #[test]
 fn a_class_nested_in_a_class_reads_its_inner_binding() {
-    for name in ["class C"] {
+    for name in ["class C", "const B = class C"] {
         for used in ["new C()", "C.n"] {
             let module = lower(&format!(
                 "{name} {{\n\
