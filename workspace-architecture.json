@@ -366,7 +366,7 @@
     "perry-ui": {
       "category": "platform-core",
       "decision": "keep",
-      "what": "What every native UI backend shares, and the FFI parity tests between them.",
+      "what": "What every native UI backend shares.",
       "platforms": "A backend exports what it lacks through export_unsupported_*, which does nothing or warns; those calls are the list of its gaps."
     },
     "perry-ui-android": {
@@ -403,6 +403,11 @@
       "decision": "keep",
       "what": "The macOS backend, an archive.",
       "platforms": "The most complete backend. Missing: camera, tab bar, split frames and scroll refresh."
+    },
+    "perry-ui-test": {
+      "category": "test-support",
+      "decision": "keep",
+      "what": "The FFI parity matrix of the UI backends and its test. Separate because it builds without the runtime, which the tests of perry-ui link."
     },
     "perry-ui-tvos": {
       "category": "platform-adapter",

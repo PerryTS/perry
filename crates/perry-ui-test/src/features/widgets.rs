@@ -2,7 +2,7 @@
 //! layout primitives (Layout/ForEach), and visual widgets
 //! (Picker/Image/ProgressView).
 
-use crate::matrix::{Category::*, Feature, S, U};
+use crate::{Category::*, Feature, S, U};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── Widget Creation ──────────────────────────────────────────────────

@@ -8,7 +8,7 @@
 //! this matrix claims `Wired`. The generator (same binary, `--gen`) writes
 //! `docs/src/ui/styling-matrix.md`; CI fails if the file drifts.
 //!
-//! Sibling matrix: `crates/perry-ui/tests/ffi_parity/matrix.rs::FEATURES` covers the
+//! Sibling matrix: `crates/perry-ui-test/src/lib.rs::FEATURES` covers the
 //! broader FFI-parity surface (app lifecycle, widget creation, child mgmt,
 //! etc.) across an older 5-platform set. This file is the styling-focused
 //! subset structured for issue #185's audit + Phase B gap-closure work,
@@ -173,7 +173,7 @@ const M_ALL: [Status; 9] = [Missing; 9];
 
 /// The styling matrix. Each row encodes one (widget, prop, ffi) triple
 /// and the per-platform implementation status as of the file's last
-/// edit. The conformance test in `tests/ffi_parity` cross-checks Wired
+/// edit. The conformance test in `perry-ui-test` cross-checks Wired
 /// entries against the actual `lib.rs` exports of each platform.
 ///
 /// Rows are grouped by widget for readability:

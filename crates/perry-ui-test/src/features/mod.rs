@@ -4,7 +4,7 @@
 //! new entries kept landing, the file kept brushing up against the 2000-LOC
 //! repo limit, so it's now organised into topical sub-modules. Each module
 //! exports a `pub(crate) const ROWS: &[Feature]` that `lib.rs` concatenates
-//! into the public [`crate::matrix::FEATURES`] via [`LazyLock`].
+//! into the public [`crate::FEATURES`] via [`LazyLock`].
 
 pub(crate) mod app;
 pub(crate) mod interaction;
@@ -13,10 +13,10 @@ pub(crate) mod styling;
 pub(crate) mod system;
 pub(crate) mod widgets;
 
-use crate::matrix::Feature;
+use crate::Feature;
 
 /// All per-area slices in display order. Concatenated lazily by
-/// [`crate::matrix::FEATURES`].
+/// [`crate::FEATURES`].
 pub(crate) const ALL: &[&[Feature]] = &[
     app::ROWS,
     widgets::ROWS,

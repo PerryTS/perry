@@ -5,7 +5,7 @@
 //! Split out from `lib.rs` (issue followup to #1864) to keep that file
 //! under the 2000-LOC limit while making this matrix easier to navigate.
 
-use crate::matrix::{Category::*, Feature, S};
+use crate::{Category::*, Feature, S};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── AppLifecycle ──────────────────────────────────────────────────────

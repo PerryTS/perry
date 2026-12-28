@@ -63,6 +63,7 @@ members = [
     "crates/perry-codegen-widget",
     "crates/perry-codegen-arkts",
     "crates/perry-codegen-wasm",
+    "crates/perry-ui-test",
     "crates/perry-doc-tests",
     "crates/perry-updater",
     "crates/perry-runtime-static",

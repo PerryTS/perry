@@ -1,7 +1,7 @@
 //! Feature parity rows for advanced widgets (Sheet/Toolbar),
 //! `perry_system_*` APIs, and web-only FFI surfaces.
 
-use crate::matrix::{Category::*, Feature, S, U};
+use crate::{Category::*, Feature, S, U};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── Advanced (Sheet, Toolbar) ────────────────────────────────────────

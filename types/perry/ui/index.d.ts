@@ -41,7 +41,7 @@ export type Widget = number & WidgetMethods & { readonly [__widget]: void };
  *
  * Native platform support: stubs exist on all targets; GTK4, Android, and
  * Windows have the path/gradient primitives. Full rasterization of the
- * stateful API is tracked in perry-ui/tests/ffi_parity (`U` → in progress).
+ * stateful API is tracked in perry-ui-test (`U` → in progress).
  */
 export interface CanvasMethods {
     setFillColor(r: number, g: number, b: number, a: number): void;
@@ -516,7 +516,7 @@ export function ZStack(): Widget;
 /**
  * 2D drawing canvas. Returns a Canvas handle with drawing methods.
  * Compile-and-link supported on all native targets; visual rendering of the
- * stateful color/path API is tracked in perry-ui/tests/ffi_parity.
+ * stateful color/path API is tracked in perry-ui-test.
  */
 export function Canvas(width: number, height: number): Canvas;
 

@@ -1,7 +1,5 @@
-mod matrix;
-
-use matrix::{FEATURES, Support};
 use perry_ui::styling_matrix::{Platform, drift};
+use perry_ui_test::{FEATURES, Support};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -277,8 +275,8 @@ fn codegen_signature(row: &perry_dispatch::MethodRow, has_receiver: bool) -> Abi
 fn check_platform(
     platform_name: &str,
     symbols: &HashSet<String>,
-    get_support: impl Fn(&matrix::Feature) -> Support,
-    get_expected_name: impl Fn(&matrix::Feature) -> &str,
+    get_support: impl Fn(&perry_ui_test::Feature) -> Support,
+    get_expected_name: impl Fn(&perry_ui_test::Feature) -> &str,
 ) {
     let mut missing = Vec::new();
     let mut expected_names: HashSet<String> = HashSet::new();

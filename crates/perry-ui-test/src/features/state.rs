@@ -1,6 +1,6 @@
 //! Feature parity rows for the reactive state primitives.
 
-use crate::matrix::{Category::*, Feature, S};
+use crate::{Category::*, Feature, S};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── State System ─────────────────────────────────────────────────────

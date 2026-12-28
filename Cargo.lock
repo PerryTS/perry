@@ -5735,6 +5735,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "perry-ui-test"
+version = "0.1.0"
+dependencies = [
+ "perry-dispatch",
+ "perry-ui",
+]
+
+[[package]]
 name = "perry-ui-tvos"
 version = "0.5.1663"
 dependencies = [

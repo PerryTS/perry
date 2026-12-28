@@ -1,7 +1,7 @@
 //! Feature parity rows for visual styling: text, generic style props,
 //! and Canvas drawing operations.
 
-use crate::matrix::{Category::*, Feature, S};
+use crate::{Category::*, Feature, S};
 
 pub(crate) const ROWS: &[Feature] = &[
     // ── Text Styling ─────────────────────────────────────────────────────
