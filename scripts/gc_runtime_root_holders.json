@@ -2732,6 +2732,12 @@
       "why": "Boolean state flag for driver colouring for test. The type cannot encode an address."
     },
     {
+      "file": "crates/perry-runtime/src/object/method_call.rs",
+      "name": "CALLS_WITHOUT_PROTOTYPE",
+      "verdict": "not_a_gc_pointer",
+      "why": "A saturating Cell<u32> count of the method calls answered while the prototype of their receiver was not born. It holds no address."
+    },
+    {
       "file": "crates/perry-runtime/src/object/layout_probe/chain_glue.rs",
       "name": "BUILD_ONLY",
       "verdict": "not_a_gc_pointer",
