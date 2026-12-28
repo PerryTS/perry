@@ -31,6 +31,7 @@ fn number_param(id: u32) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

@@ -407,6 +407,18 @@ pub(crate) fn queued(link: OwnerLink) -> usize {
     }
 }
 
+/// Whether the kernel took the records of every write.
+pub(crate) fn all_sent(link: OwnerLink) -> bool {
+    // SAFETY: the projection is live and ends without an allocation or JS.
+    unsafe {
+        p::socket_ptr(link).is_ok_and(|payload| {
+            let layer = (*payload).ext.tls.as_ref();
+            layer.is_some_and(|layer| layer.pending.iter().all(|write| write.mark.is_some()))
+                && tl::link_queued_bytes(&mut (*payload).core, link) == 0
+        })
+    }
+}
+
 pub(crate) fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);

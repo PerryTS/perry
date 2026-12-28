@@ -18,6 +18,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

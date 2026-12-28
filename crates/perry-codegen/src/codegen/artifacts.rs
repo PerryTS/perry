@@ -20,7 +20,6 @@ use super::entry::compile_module_entry;
 use super::export_value_wrappers::{ExportValueWrapperCtx, emit_export_value_wrappers};
 use super::helpers::{namespace_live_getter_wrapper_symbol, unknown_func_wrapper_name};
 use super::native_namespace_exports::emit_native_namespace_reexport_getters;
-use super::spec_function_length;
 use super::string_pool::emit_string_pool;
 
 /// Emit the artifact tail: bodies, wrappers, namespace globals, entry
@@ -895,7 +894,7 @@ pub(super) fn emit_module_artifacts(
             func_names.get(&f.id).map(|name| {
                 (
                     format!("__perry_wrap_{}", name),
-                    spec_function_length(&f.params) as u32,
+                    perry_hir::expected_argument_count(&f.params),
                 )
             })
         })

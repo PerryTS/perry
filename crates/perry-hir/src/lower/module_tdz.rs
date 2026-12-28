@@ -94,6 +94,7 @@ fn apply_lexical(
         return;
     }
     let last_decl = decl.values().map(|(index, _)| *index).max().unwrap_or(0);
+    drop_needless_checks(module, facts, &decl, reach);
 
     for (index, stmt) in module.init.iter_mut().enumerate() {
         if index > last_decl {
@@ -188,6 +189,28 @@ fn apply_lexical(
                 *init = Some(Expr::Undefined);
             }
         }
+    }
+}
+
+/// Removes the checks lowering placed (`LoweringContext::guard_builtin_alias`)
+/// where the binding is always initialized: lowering places them before the
+/// order of the module's statements and functions is known.
+fn drop_needless_checks(
+    module: &mut Module,
+    facts: &ModuleTdzFacts<'_>,
+    decl: &HashMap<LocalId, (usize, String)>,
+    reach: &HashMap<FuncId, usize>,
+) {
+    for (index, stmt) in module.init.iter_mut().enumerate() {
+        rw_stmt(stmt, &Rw::strips(decl, index), 0);
+    }
+    for function in &mut module.functions {
+        let threshold = reach.get(&function.id).copied().unwrap_or(usize::MAX);
+        rw_function(function, &Rw::strips(decl, threshold));
+    }
+    for class in &mut module.classes {
+        let threshold = facts.class_positions.get(&class.name).copied().unwrap_or(0);
+        rw_class(class, &Rw::strips(decl, threshold), 0);
     }
 }
 
@@ -940,8 +963,12 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
         }
         return;
     }
+    // A sequence that held no check keeps its shape, also with one part: a
+    // class definition holds its steps in one (`shared_first_evaluation`).
+    let mut stripped = false;
     if let Expr::Sequence(parts) = expr {
-        let last = parts.len().saturating_sub(1);
+        let whole = parts.len();
+        let last = whole.saturating_sub(1);
         let mut index = 0;
         parts.retain(|part| {
             let keep = index == last
@@ -950,10 +977,11 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
             index += 1;
             keep
         });
+        stripped = parts.len() < whole;
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, rw, at));
     if let Expr::Sequence(parts) = expr {
-        if parts.len() == 1 {
+        if stripped && parts.len() == 1 {
             *expr = parts.pop().expect("one part");
         }
     }

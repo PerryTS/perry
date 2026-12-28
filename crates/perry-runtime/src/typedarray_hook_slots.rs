@@ -481,17 +481,6 @@ pub(crate) unsafe fn prototype_constructor_patch(kind: u8, owner: usize) -> Opti
         .get()
         .map_or_else(|| None, |run| unsafe { run(kind, owner) })
 }
-static STORE_COERCED: Hook<unsafe fn(*mut TypedArrayHeader, usize, u8, f64) -> ()> = Hook::empty();
-pub(crate) unsafe fn store_coerced(
-    ta: *mut TypedArrayHeader,
-    index: usize,
-    kind: u8,
-    raw: f64,
-) -> () {
-    STORE_COERCED
-        .get()
-        .map_or_else(|| (), |run| unsafe { run(ta, index, kind, raw) })
-}
 static TO_BIGINT_FOR_STORE: Hook<fn(f64) -> f64> = Hook::empty();
 pub(crate) fn to_bigint_for_store(value: f64) -> f64 {
     TO_BIGINT_FOR_STORE.get().map_or_else(
@@ -573,7 +562,7 @@ pub(crate) fn typed_array_to_array(ta: *const TypedArrayHeader) -> *mut crate::a
         .map_or_else(|| std::ptr::null_mut(), |run| run(ta))
 }
 pub(crate) mod species {
-    pub(crate) use super::{prototype_constructor_patch, store_coerced, to_number};
+    pub(crate) use super::{prototype_constructor_patch, to_number};
 }
 pub(crate) mod bigint {
     pub(crate) use super::{coerce_for_kind, to_bigint_for_store};
@@ -729,7 +718,6 @@ pub(crate) fn install() {
         #[cfg(test)]
         JS_UINT8ARRAY_SET.set(crate::typedarray::js_uint8array_set);
         PROTOTYPE_CONSTRUCTOR_PATCH.set(crate::typedarray::species::prototype_constructor_patch);
-        STORE_COERCED.set(crate::typedarray::species::store_coerced);
         TO_BIGINT_FOR_STORE.set(crate::typedarray::bigint::to_bigint_for_store);
         TO_NUMBER.set(crate::typedarray::species::to_number);
         TYPED_ARRAY_FAST_INDEX_GET.set(crate::typedarray::typed_array_fast_index_get);

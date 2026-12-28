@@ -124,3 +124,73 @@ fn the_prototype_census_reads_every_target() {
         assert!(census.written.contains("run"), "{store}");
     });
 }
+
+/// `body` in a method of a class with the private names `#x` and `#y`.
+fn in_class(body: &str) -> String {
+    format!("class C {{ #x: any; #y: any; m(f: any, k: any, o: any) {{ {body} }} }}")
+}
+
+/// A private name is no property key: a store to one writes no property.
+#[test]
+fn a_store_to_a_private_name_writes_no_property() {
+    let nothing = scan(&in_class(""));
+    for body in [
+        "this.#x = 1;",
+        "this.#x += 1;",
+        "this.#x ??= 1;",
+        "this.#x++;",
+        "--this.#x;",
+        "(this.#x as any) = 1;",
+        "this.#x! = 1;",
+        "o.#x = 1;",
+        "this.#x.#y = 1;",
+        "[this.#x] = [1];",
+        "[...this.#x] = [1];",
+        "[this.#x = 2] = [1];",
+        "({ a: this.#x } = { a: 1 });",
+        "({ a: this.#x = 2 } = { a: 1 });",
+        "({ ...this.#x } = { a: 1 });",
+        "({ a: [this.#x] } = { a: [1] });",
+        "for (this.#x of [1]);",
+        "for (this.#x in { a: 1 });",
+    ] {
+        let set = scan(&in_class(body));
+        assert_eq!(set, nothing, "{body}");
+    }
+    // A private name read off a namespace is no key only known at run time.
+    assert_eq!(scan(&in_class("Math.#x;")), scan(&in_class("Math.abs;")));
+}
+
+/// What such a store evaluates is read, and a property behind it is one.
+#[test]
+fn a_store_through_a_private_name_is_read() {
+    let writes = |body: &str| {
+        let set = scan(&in_class(body));
+        static_written_in(&set, "Buffer", "byteLength")
+    };
+    for body in [
+        "this.#x = Buffer.byteLength = f;",
+        "this.#x += (Buffer.byteLength = f);",
+        "(Buffer.byteLength = f).#x = 1;",
+        "(Buffer.byteLength = f).#x++;",
+        "[this.#x] = [Buffer.byteLength = f];",
+        "[this.#x = Buffer.byteLength = f] = [];",
+        "({ a: (Buffer.byteLength = f).#x } = o);",
+        "for ((Buffer.byteLength = f).#x of o);",
+        "[this.#x, Buffer.byteLength] = [1, f];",
+    ] {
+        assert!(writes(body), "{body}");
+    }
+    let unresolved = |body: &str| scan(&in_class(body)).static_unresolved.clone();
+    assert!(unresolved("this.#x.byteLength = f;").contains("byteLength"));
+    assert!(unresolved("[this.#x.byteLength] = [f];").contains("byteLength"));
+    // A key the scan cannot read, on an object it does not know.
+    for body in ["this.#x[k] = f;", "this.#x[k]++;", "[this.#x[k]] = [f];"] {
+        assert_eq!(
+            scan(&in_class(body)),
+            scan(&in_class(&body.replace("#x", "x"))),
+            "{body}"
+        );
+        assert_ne!(scan(&in_class(body)), scan(&in_class("")), "{body}");
+    }
+}

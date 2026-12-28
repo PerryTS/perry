@@ -26,7 +26,7 @@
 /// reads that the per-module arms above already lower to `PropertyGet` are NOT
 /// listed here — they keep reading as bound-method values, and the call form
 /// `x.method(args)` goes through the call-expression path, unaffected.
-pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -> bool {
+pub fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -> bool {
     match module {
         // Data getters resolved by FFI.
         "fetch" => is_fetch_response_getter_name(prop),

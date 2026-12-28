@@ -261,6 +261,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: rest,
+            optional: false,
             arguments_object: None,
         }
     }

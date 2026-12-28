@@ -226,6 +226,9 @@ pub(super) unsafe fn construct_function_impl(
     // the callee is a proxy statically (e.g. `new record.proxy()`). newTarget
     // for a plain `new` is the constructor being invoked — the proxy itself.
     if crate::proxy_hooks::proxy_is_proxy(func_value) == 1 {
+        if !crate::proxy_hooks::proxy_is_constructor(func_value) {
+            throw_named_not_constructor(callee_text);
+        }
         let arr = crate::array::js_array_alloc(0);
         let mut a = arr;
         if !args_ptr.is_null() {

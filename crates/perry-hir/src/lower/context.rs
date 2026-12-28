@@ -130,6 +130,33 @@ impl LoweringContext {
         }
     }
 
+    /// `access`, what a call or a `new` through `name`'s local `id` lowers to
+    /// when the builtin the local holds is known, behind the read of the local
+    /// it leaves out: the callee is read before the arguments are evaluated
+    /// (ECMA-262 13.3.6.1, 13.3.5.1.1), and throws in its dead zone. Only a
+    /// read that can run before the declaration is kept, as in
+    /// [`Self::guard_store`]; `module_tdz` drops the checks of a module-level
+    /// binding from the functions that cannot.
+    pub(crate) fn guard_builtin_alias(
+        &self,
+        id: LocalId,
+        name: &str,
+        access: Expr,
+        byte_offset: u32,
+    ) -> Expr {
+        let nested = self.lookup_local_in_current_scope(name) != Some(id);
+        let read = if self.switch_case_tdz_ids.contains(&id)
+            || (nested && self.early_store_ids.contains(&id))
+        {
+            Expr::LocalGet(id)
+        } else if nested && self.module_lexical_ids.contains(&id) {
+            crate::tdz_check::check(id, name, byte_offset)
+        } else {
+            return access;
+        };
+        Expr::Sequence(vec![read, access])
+    }
+
     pub(crate) fn is_local_immutable(&self, id: LocalId) -> bool {
         self.immutable_locals.contains(&id)
     }
@@ -187,6 +214,7 @@ impl LoweringContext {
                         default: None,
                         decorators: Vec::new(),
                         is_rest: false,
+                        optional: false,
                         arguments_object: None,
                     }],
                     return_type: Type::Any,
@@ -1225,6 +1253,7 @@ impl LoweringContext {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
             ctor_body.push(Stmt::Expr(Expr::PropertySet {

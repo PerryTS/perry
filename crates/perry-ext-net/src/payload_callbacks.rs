@@ -38,6 +38,34 @@ unsafe fn vacant_callback_entry(queue: *mut ArrayHeader) -> Option<*mut ArrayHea
     }
 }
 
+/// `value`, or a closure that calls it when it is a function without a heap cell
+/// of its own, as a class reference is: the callback queue holds addresses.
+pub(crate) fn as_callback(value: f64) -> f64 {
+    unsafe extern "C" {
+        fn js_value_typeof_tag(value: f64) -> u32;
+    }
+    const FUNCTION: u32 = 5;
+    // SAFETY: The classifier accepts any NaN-boxed JS value.
+    if is_callback(value) || unsafe { js_value_typeof_tag(value) } != FUNCTION {
+        return value;
+    }
+    let scope = TransientRootScope::enter();
+    let value = scope.root_nanbox(value);
+    let info = perry_ffi::js_function_info!(call_captured, 1; with_flags(perry_ffi::FN_BUILTIN));
+    let closure = perry_ffi::alloc_closure(info, 1);
+    // SAFETY: The closure was allocated with this slot, and nothing allocates in between.
+    unsafe { perry_ffi::set_closure_capture_f64(closure, 0, value.get()) };
+    f64::from_bits(JsValue::from_object_ptr(closure).bits())
+}
+
+unsafe extern "C" fn call_captured(closure: *const RawClosureHeader, _: JsThis, arg: f64) -> f64 {
+    // SAFETY: `as_callback` stored a function in the slot.
+    unsafe {
+        let callback = perry_ffi::closure_capture_f64(closure, 0);
+        perry_ffi::call_value(callback, JsThis::UNDEFINED, &[arg])
+    }
+}
+
 pub(crate) fn register_callback(owner: f64, callback: f64, kind: CallbackKind) -> u64 {
     if !is_callback(callback) {
         return 0;
@@ -168,6 +196,8 @@ unsafe extern "C" fn cancel_tick(closure: *const RawClosureHeader, _: JsThis) ->
         let callbacks = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
         let failure = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
         let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 3));
+        let submitted = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 4));
+        let submitted_until = perry_ffi::closure_capture_f64(closure, 5);
         // An undefined failure is the stream's own destroyed error, named for the
         // call each callback belongs to.
         let failure_for = |end: bool| {
@@ -211,12 +241,17 @@ unsafe extern "C" fn cancel_tick(closure: *const RawClosureHeader, _: JsThis) ->
             }
             let entry = scope.root_nanbox(js_array_shift_f64(array_ptr(callbacks.get())));
             if perry_ffi::js_array_get(array_ptr(entry.get()), 2).bits() == JsValue::TRUE.bits() {
-                let position =
-                    perry_ffi::js_array_get(array_ptr(entry.get()), 1).to_number() as u32;
-                let callback = scope.root_nanbox(f64::from_bits(
-                    perry_ffi::js_array_get(end_callbacks.get() as *mut ArrayHeader, position)
-                        .bits(),
-                ));
+                // One that joined while this job ran still holds the callback itself.
+                let slot = perry_ffi::js_array_get(array_ptr(entry.get()), 1);
+                let callback = scope.root_nanbox(f64::from_bits(if slot.is_number() {
+                    perry_ffi::js_array_get(
+                        end_callbacks.get() as *mut ArrayHeader,
+                        slot.to_number() as u32,
+                    )
+                    .bits()
+                } else {
+                    slot.bits()
+                }));
                 // The real queued TickObject already owns context/exception restoration.
                 // Reload the rooted dispatch array after each potentially reentrant call.
                 events::call(
@@ -225,15 +260,16 @@ unsafe extern "C" fn cancel_tick(closure: *const RawClosureHeader, _: JsThis) ->
                     &[failure_for(true)],
                 );
             } else {
+                let token = perry_ffi::js_array_get(array_ptr(entry.get()), 0).to_number();
                 let callback = scope.root_nanbox(f64::from_bits(
                     perry_ffi::js_array_get(array_ptr(entry.get()), 1).bits(),
                 ));
-                events::call_in(
-                    resource.get(),
-                    callback.get(),
-                    JsThis::UNDEFINED,
-                    &[failure_for(false)],
-                );
+                let result = if token < submitted_until {
+                    submitted.get()
+                } else {
+                    failure_for(false)
+                };
+                events::call_in(resource.get(), callback.get(), JsThis::UNDEFINED, &[result]);
             }
         }
         let _ = owner;
@@ -241,19 +277,55 @@ unsafe extern "C" fn cancel_tick(closure: *const RawClosureHeader, _: JsThis) ->
     }
 }
 
+/// Which of the owed write callbacks belong to data that left the Socket.
+pub(crate) enum Submitted {
+    None,
+    /// Every one before this callback.
+    Before(u64),
+    /// Only the oldest: Node has one write in flight and buffers the others.
+    Oldest,
+}
+
+/// End every owed callback on the next tick with `error`; undefined is the
+/// stream's own ERR_STREAM_DESTROYED.
 pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
+    if let Some(job) = cancel_job(owner, state, Submitted::None, p::undefined(), error) {
+        // SAFETY: the fresh closure goes to the tick queue before anything allocates.
+        unsafe { js_queue_next_tick(job) };
+    }
+}
+
+/// Take the owed callbacks into a job that calls them: the `submitted` writes
+/// with `result`, the others with `error` as [`cancel_callbacks`] does.
+pub(crate) fn cancel_job(
+    owner: f64,
+    state: f64,
+    submitted: Submitted,
+    result: f64,
+    error: f64,
+) -> Option<i64> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let state = scope.root_nanbox(state);
     let error = scope.root_nanbox(error);
+    let result = scope.root_nanbox(result);
     let callbacks = scope.root_nanbox(p::record_get(state.get(), "callbacks"));
     // SAFETY: The queue and its entries are rooted, private dense arrays.
     if unsafe {
         let queue = array_ptr(callbacks.get());
         perry_ffi::js_array_length(queue) == 0 || vacant_callback_entry(queue).is_some()
     } {
-        return;
+        return None;
     }
+    let submitted_until = match submitted {
+        Submitted::None => 0.0,
+        Submitted::Before(token) => token as f64,
+        // SAFETY: the rooted queue is not empty and its entries are arrays.
+        Submitted::Oldest => unsafe {
+            let entry = perry_ffi::js_array_get(array_ptr(callbacks.get()), 0);
+            perry_ffi::js_array_get(entry.as_pointer(), 0).to_number() + 1.0
+        },
+    };
     // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed
     // into a rooted record before further allocation.
     let replacement = unsafe { perry_ffi::js_array_alloc(0) };
@@ -261,7 +333,7 @@ pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
     let resource = scope.root_nanbox(provider::write_resource(owner.get()));
     let job = scope.root_addr(perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(cancel_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        4,
+        6,
     ) as i64);
     // SAFETY: The rooted closure was allocated with these capture slots; every JS capture is rooted
     // until the scheduled job owns its traced edge.
@@ -271,6 +343,43 @@ pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
         perry_ffi::set_closure_capture_f64(job_ptr, 1, callbacks.get());
         perry_ffi::set_closure_capture_f64(job_ptr, 2, error.get());
         perry_ffi::set_closure_capture_f64(job_ptr, 3, resource.get());
-        js_queue_next_tick(job.get());
+        perry_ffi::set_closure_capture_f64(job_ptr, 4, result.get());
+        perry_ffi::set_closure_capture_f64(job_ptr, 5, submitted_until);
     }
+    p::record_set(state.get(), CANCELLED, callbacks.get());
+    Some(job.get())
+}
+
+/// The queue of the last cancelled job, which is empty once the job has run.
+const CANCELLED: &str = "cancelledCallbacks";
+
+/// Hands the callback of an `end()` on a destroyed Socket to the job that calls
+/// the owed write callbacks. False when none is owed any more.
+pub(crate) fn join_cancelled(state: f64, callback: f64) -> bool {
+    let scope = TransientRootScope::enter();
+    let callbacks = scope.root_nanbox(p::record_get(state, CANCELLED));
+    let callback = scope.root_nanbox(callback);
+    if !JsValue::from_bits(callbacks.get().to_bits()).is_pointer() {
+        return false;
+    }
+    // SAFETY: the queue is a rooted private array, and growth leaves a forward
+    // behind for the job, which holds the same array.
+    unsafe {
+        if perry_ffi::js_array_length(array_ptr(callbacks.get())) == 0 {
+            return false;
+        }
+        let entry = scope.root_addr(perry_ffi::js_array_alloc(3) as i64);
+        for value in [
+            JsValue::from_number(0.0),
+            JsValue::from_bits(callback.get().to_bits()),
+            JsValue::TRUE,
+        ] {
+            perry_ffi::js_array_push(entry.get() as *mut ArrayHeader, value);
+        }
+        perry_ffi::js_array_push(
+            array_ptr(callbacks.get()),
+            JsValue::from_bits(p::boxed_addr(entry.get()).to_bits()),
+        );
+    }
+    true
 }

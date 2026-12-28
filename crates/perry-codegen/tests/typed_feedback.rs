@@ -191,6 +191,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -1188,6 +1189,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,
@@ -1229,6 +1231,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: Some(ArgumentsObjectMeta {
                 strict: false,
                 simple_parameters: true,

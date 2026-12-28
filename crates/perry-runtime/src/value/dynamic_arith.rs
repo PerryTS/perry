@@ -597,29 +597,21 @@ unsafe extern "C" fn dynamic_add_non_plain(a: f64, b: f64) -> f64 {
         if has_symbol {
             throw_add_type_error(b"Cannot convert a Symbol value to a string");
         }
-        let a_str = if JSValue::from_bits(a_prim_handle.get_nanbox_f64().to_bits()).is_any_string()
-        {
-            js_get_string_pointer_unified(a_prim_handle.get_nanbox_f64())
-                as *const crate::string::StringHeader
-        } else {
-            js_jsvalue_to_string(a_prim_handle.get_nanbox_f64())
-                as *const crate::string::StringHeader
+        // The shared concat takes both operands boxed, so a string that still
+        // grows is not closed for the text of a number.
+        let text_of = |handle: &crate::gc::RuntimeHandle<'_>| {
+            let value = handle.get_nanbox_f64();
+            if !JSValue::from_bits(value.to_bits()).is_any_string() {
+                let text = js_jsvalue_to_string(value);
+                handle.set_nanbox_f64(f64::from_bits(JSValue::string_ptr(text).bits()));
+            }
         };
-        let a_str_handle = scope.root_string_ptr(a_str);
-        let b_str = if JSValue::from_bits(b_prim_handle.get_nanbox_f64().to_bits()).is_any_string()
-        {
-            js_get_string_pointer_unified(b_prim_handle.get_nanbox_f64())
-                as *const crate::string::StringHeader
-        } else {
-            js_jsvalue_to_string(b_prim_handle.get_nanbox_f64())
-                as *const crate::string::StringHeader
-        };
-        let b_str_handle = scope.root_string_ptr(b_str);
-        let result = crate::string::js_string_concat(
-            a_str_handle.get_raw_const_ptr(),
-            b_str_handle.get_raw_const_ptr(),
+        text_of(&a_prim_handle);
+        text_of(&b_prim_handle);
+        return crate::string::js_string_concat_box(
+            a_prim_handle.get_nanbox_f64(),
+            b_prim_handle.get_nanbox_f64(),
         );
-        return f64::from_bits(JSValue::string_ptr(result).bits());
     }
 
     if has_symbol {

@@ -170,9 +170,13 @@ pub(super) fn compile_module_job(
 
     let check_slice = super::super::object_cache::check_key_slice();
     let mut told_the_same = None;
-    if let Some((entry, (cached_path, ffi_symbols, seeds))) =
-        cache_key.and_then(|k| object_cache.lookup_told(k, &opts, &places))
-    {
+    let kept_entries = ctx.pass_results.as_deref().map(|kept| &kept.cache_entries);
+    let told = cache_key
+        .map(|k| object_cache.lookup_told(kept_entries, path, k, &opts, &places))
+        .transpose()
+        .map_err(|error| error.to_string())?
+        .flatten();
+    if let Some((entry, (cached_path, ffi_symbols, seeds))) = told {
         if check_slice {
             told_the_same = Some((entry, cached_path));
         } else {

@@ -213,7 +213,7 @@ pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
     emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
-    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name,
+    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
     unbox_str_handle, unbox_to_i64,
 };
@@ -299,6 +299,8 @@ mod array_push_receiver_tests;
 #[cfg(test)]
 mod array_unshift_receiver_tests;
 #[cfg(test)]
+mod async_result_tests;
+#[cfg(test)]
 mod barrier1_tests;
 #[cfg(test)]
 mod barrier_stem_census_tests;
@@ -337,6 +339,8 @@ mod instanceof_imported_rhs_tests;
 mod method_value_shape_tests;
 #[cfg(test)]
 mod oob_nan_tests;
+#[cfg(test)]
+mod private_callee_order_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]

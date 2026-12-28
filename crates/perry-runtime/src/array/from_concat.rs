@@ -129,6 +129,7 @@ pub(crate) fn boxed_primitive_source(value: f64, bits: u64) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
+    let boxed = crate::value::flat_string_value(boxed);
     let bits = boxed.to_bits();
     if bits == TAG_UNDEFINED {
         throw_not_iterable("undefined");
@@ -269,17 +270,14 @@ pub extern "C" fn js_array_from_mapped(
 static KEEP_ARRAY_FROM_MAPPED: extern "C" fn(f64, f64, f64) -> *mut ArrayHeader =
     js_array_from_mapped;
 
-/// Validate a mapFn argument is callable, returning its `ClosureHeader*`.
-/// Throws `TypeError` for any non-callable value.
+/// The address of a callable mapFn, see [`crate::closure::extract_closure_ptr`].
+/// Throws `TypeError` for any other value.
 fn resolve_callable(map_fn: f64) -> *const ClosureHeader {
-    let jv = JSValue::from_bits(map_fn.to_bits());
-    if jv.is_pointer() {
-        let ptr = jv.as_pointer::<ClosureHeader>();
-        if !ptr.is_null() && crate::closure::is_closure_ptr(ptr as usize) {
-            return ptr;
-        }
+    let callback = crate::closure::extract_closure_ptr(map_fn);
+    if callback.is_null() {
+        throw_map_fn_not_callable(map_fn);
     }
-    throw_map_fn_not_callable(map_fn);
+    callback
 }
 
 /// `Array.prototype.concat(...args)` — spec-complete, non-mutating.

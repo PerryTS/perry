@@ -282,6 +282,7 @@ fn lower_method_prop(
             default: None,
             decorators: Vec::new(),
             is_rest: is_rest_param(&param.pat),
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);
@@ -581,6 +582,7 @@ fn lower_accessor_prop(
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
         }
@@ -688,7 +690,7 @@ fn lower_accessor_prop(
         is_arrow: false,
         is_async: false,
         is_generator: false,
-        is_strict: ctx.current_strict,
+        is_strict: accessor_strict,
     };
     Ok(Some((accessor_key, closure)))
 }
@@ -1035,6 +1037,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
 
@@ -1549,6 +1552,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut body: Vec<Stmt> = Vec::with_capacity(computed_post_init.len() * 4 + 1);
