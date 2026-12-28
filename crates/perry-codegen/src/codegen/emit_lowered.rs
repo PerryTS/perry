@@ -51,7 +51,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     let mut feedback_records = Vec::new();
     crate::typed_feedback_profile::finish_module(&mut feedback_records);
     llmod.publish_native_rep_records(feedback_records);
-    llmod.report_native_rep_retention(progress.enabled(), &module_name);
+    llmod.report_native_rep_retention(progress.detailed(), &module_name);
     crate::verify_facts::finish(&mut llmod);
 
     // The retention policy was resolved from the same option and environment

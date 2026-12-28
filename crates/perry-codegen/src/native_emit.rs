@@ -540,6 +540,7 @@ fn compile_module_units_native_with_workers(
         std::env::var("PERRY_CODEGEN_PROGRESS").as_deref(),
         Ok("1" | "all")
     ) || unit_timings;
+    let phase_lines = crate::codegen::phase_lines();
     let unit_total = parts.len();
     // Root lowering was selected while the module was produced. Preserve that
     // exact backend choice across the worker boundary instead of re-reading
@@ -684,8 +685,8 @@ fn compile_module_units_native_with_workers(
     if let Some(charge) = &mut charge {
         charge.set(waiting_bytes + unit_memory);
     }
+    let estimated_mib = waiting_bytes as f64 / 1_048_576.0;
     if show_progress {
-        let estimated_mib = waiting_bytes as f64 / 1_048_576.0;
         eprintln!(
             "[perry] codegen: {module_prefix}: freeze/LLVM pipeline started: {unit_total} units, {jobs} workers, ~{estimated_mib:.1} MiB estimated IR"
         );
@@ -827,6 +828,7 @@ fn compile_module_units_native_with_workers(
         }
 
         let mut done = 0usize;
+        let mut slowest = (std::time::Duration::ZERO, 0);
         while done < unit_total && in_flight != 0 {
             let Ok((i, attempt_elapsed, out)) = result_receiver.recv() else {
                 break;
@@ -851,7 +853,9 @@ fn compile_module_units_native_with_workers(
                 done,
                 total: unit_total,
             });
-            if show_progress {
+            crate::codegen::note(|| format!("LLVM units {done}/{unit_total}"));
+            slowest = slowest.max((attempt_elapsed, i + 1));
+            if show_progress || (phase_lines && !error.is_empty()) {
                 let elapsed = llvm_started.elapsed().as_secs_f64();
                 let eta = if done < unit_total {
                     elapsed / done as f64 * (unit_total - done) as f64
@@ -880,6 +884,14 @@ fn compile_module_units_native_with_workers(
             }
         }
         drop(sender);
+        if phase_lines {
+            eprintln!(
+                "[perry] codegen: {module_prefix}: {done} LLVM units in {:.1}s ({jobs} workers, ~{estimated_mib:.1} MiB estimated IR, slowest unit {}: {:.1}s)",
+                llvm_started.elapsed().as_secs_f64(),
+                slowest.1,
+                slowest.0.as_secs_f64()
+            );
+        }
     });
     let mut objs = Vec::with_capacity(unit_total);
     for (i, slot) in slots.into_iter().enumerate() {
@@ -896,7 +908,7 @@ fn compile_module_units_native_with_workers(
         );
     }
     let merged = crate::linker::merge_unit_objects(&objs);
-    if show_progress {
+    if show_progress || phase_lines {
         match &merged {
             Ok(bytes) => eprintln!(
                 "[perry] codegen: {module_prefix}: merged {unit_total} unit objects into {:.1} MiB in {:.1}s",

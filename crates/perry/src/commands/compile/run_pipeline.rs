@@ -195,7 +195,7 @@ fn compile_target(
         trace_hir,
         opt_report_format,
         statepoint_report_format,
-    } = session_knobs::configure(&mut args, format)?;
+    } = session_knobs::configure(&mut args, format, verbose)?;
 
     let context::ProgramContext {
         project_root,
@@ -228,8 +228,10 @@ fn compile_target(
 
     // Tier 2.x: package.json + perry.toml + i18n + google_auth config
     // loading lifted into compile/host_config.rs::apply_pkg_and_toml_config.
-    let mut collect =
-        |ctx: &mut _| collect::run(&args, ctx, format, &mut parse_cache, &project_root, verbose);
+    let mut collect = |ctx: &mut _| {
+        let _warnings = reads::count_warnings();
+        collect::run(&args, ctx, format, &mut parse_cache, &project_root, verbose)
+    };
     let collect::Collected {
         i18n_config,
         i18n_translations,
@@ -850,10 +852,9 @@ fn compile_target(
         if !codegen_progress_enabled {
             return;
         }
-        let resident = super::host_memory::resident()
-            .map(|rss| format!(" (resident {:.0} MiB)", rss as f64 / 1_048_576.0))
-            .unwrap_or_default();
+        let resident = super::host_memory::resident_note();
         match started {
+            None if perry_codegen::phase_lines() => {}
             None => eprintln!("[perry] codegen: {label}{resident}"),
             Some(started) => eprintln!(
                 "[perry] codegen: {label} done in {:.1}s{resident}",

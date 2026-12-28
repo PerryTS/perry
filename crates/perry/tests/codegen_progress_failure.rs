@@ -109,3 +109,52 @@ fn a_failed_unit_is_not_reported_as_finished() {
     );
     assert!(stderr.contains("no object: codegen FAILED"), "{stderr}");
 }
+
+/// `phases` is what `-v` sets in a terminal.
+#[test]
+fn the_phases_of_a_verbose_compile_have_no_two_equal_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.js");
+    let mut source = String::from("function f0(x) { return x > 1 ? window.a : window.b; }\n");
+    for i in 1..1100 {
+        source += &format!("function f{i}(x) {{ return [f{}(x)]; }}\n", i - 1);
+    }
+    source += "if (typeof f1 === 'number') console.log(window.c, f1099(1));\nconsole.log('end');\n";
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .args(["-v", "compile"])
+        .arg(&entry)
+        .args(["--no-cache", "--no-link", "-o"])
+        .arg(dir.path().join("out"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env("PERRY_CODEGEN_PROGRESS", "phases")
+        .env("PERRY_CODEGEN_UNITS", "2")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let text = format!("{stdout}{stderr}");
+    assert!(output.status.success(), "{text}");
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        assert!(seen.insert(line), "twice: {line}\n{text}");
+    }
+    let warnings: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("unknown identifier 'window'"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{text}");
+    assert!(warnings[0].ends_with(" (and 2 more places)"), "{text}");
+    for phase in [
+        "whole-program analysis done in ",
+        "births pre-pass done in ",
+        "entry.js: top-level function bodies and export stubs in ",
+        "2 LLVM units in ",
+    ] {
+        assert_eq!(text.matches(phase).count(), 1, "{phase}\n{text}");
+    }
+    assert!(
+        !text.contains("ETA"),
+        "a line for a part of a phase:\n{text}"
+    );
+}

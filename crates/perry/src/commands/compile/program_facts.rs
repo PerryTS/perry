@@ -671,6 +671,14 @@ pub(crate) fn run(
     let watch = facts_memory::Watch::start(std::time::Duration::from_secs_f64(activation_secs));
     let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
     drop(watch);
+    if perry_codegen::phase_lines() {
+        eprintln!(
+            "[perry] whole-program analysis {} in {:.1}s{}",
+            if pf.stats.aborted { "stopped" } else { "done" },
+            activation_secs + started.elapsed().as_secs_f64(),
+            super::host_memory::resident_note()
+        );
+    }
     // Production mode (owner 2026-12-17): past its limit the program is
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.

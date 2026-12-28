@@ -9,9 +9,10 @@
 use super::terminal_progress::ProgressBar;
 use crate::OutputFormat;
 use perry_codegen::JobProgress;
-use std::collections::HashSet;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 /// Codegen's own progress lines; a user who sets it wants those lines.
 const LINES: &str = "PERRY_CODEGEN_PROGRESS";
@@ -75,17 +76,39 @@ pub fn show(format: OutputFormat, quiet: bool, verbose: u8) -> Option<Shown> {
     None
 }
 
-/// Turns codegen's progress lines off while the line shows what they say, and
-/// on for a log.
-pub fn choose_codegen_lines(format: OutputFormat) {
+/// Turns codegen's progress lines off while the line shows what they say; asks
+/// for one line per phase for `-v` in a terminal, and for all lines in a log.
+pub fn choose_codegen_lines(format: OutputFormat, verbose: u8) {
     let value = match (active(), format) {
         (true, _) | (_, OutputFormat::Json) => "0",
+        (false, OutputFormat::Text) if verbose == 1 && stderr_is_terminal() => "phases",
         (false, OutputFormat::Text) => "1",
     };
     if active() || std::env::var_os(LINES).is_none() {
         // SAFETY: set before the compile starts the threads that read it.
         unsafe { std::env::set_var(LINES, value) };
     }
+}
+
+/// The line after the result of a long compile that names the fast mode.
+/// `debug`: this compile was one already.
+pub fn fast_mode_hint(
+    took: Duration,
+    input: &Path,
+    debug: bool,
+    format: OutputFormat,
+    quiet: bool,
+    verbose: u8,
+    terminal: bool,
+) -> Option<String> {
+    let person = terminal && !quiet && verbose < 2 && matches!(format, OutputFormat::Text);
+    (person && !debug && took > Duration::from_secs(30)).then(|| {
+        format!(
+            "This took {} s. `perry compile {} --debug` builds much faster and gives a slower program.",
+            took.as_secs(),
+            input.display()
+        )
+    })
 }
 
 pub fn tell(event: Event) {
@@ -302,44 +325,27 @@ impl Progress {
     }
 }
 
-/// Which lines go above the progress line.
-#[derive(Default)]
-struct Notes {
-    seen: HashSet<Vec<u8>>,
-    repeating: bool,
-}
-
-impl Notes {
-    /// `line` has its end of line. Says no to the notes the progress line
-    /// replaces, and to a warning that was printed before with the lines that
-    /// belong to it; the lines of other messages may repeat.
-    fn keep(&mut self, line: &[u8]) -> bool {
-        let step = [
-            &b"Collecting modules..."[..],
-            b"Generating code...",
-            b"Linking (",
-            b"[perry] codegen: ",
-            b"perry: dynamic reach: ",
-            b"perry: in-process LLVM backend active",
-        ];
-        let text = String::from_utf8_lossy(line);
-        if step.iter().any(|note| line.starts_with(note))
-            || (text.starts_with("Found ") && text.contains(" module(s): "))
-        {
-            return false;
-        }
-        let warning = text.trim_start().starts_with("Warning: ");
-        let known = !self.seen.insert(line.to_vec());
-        self.repeating = known && (warning || (self.repeating && line.starts_with(b" ")));
-        !self.repeating
-    }
+/// Whether `line` goes above the progress line: the notes the line replaces
+/// do not.
+fn is_kept(line: &[u8]) -> bool {
+    let step = [
+        &b"Collecting modules..."[..],
+        b"Generating code...",
+        b"Linking (",
+        b"[perry] codegen: ",
+        b"perry: dynamic reach: ",
+        b"perry: in-process LLVM backend active",
+    ];
+    let text = String::from_utf8_lossy(line);
+    !(step.iter().any(|note| line.starts_with(note))
+        || (text.starts_with("Found ") && text.contains(" module(s): ")))
 }
 
 #[cfg(unix)]
 mod screen {
     //! The terminal of a compile that shows its line.
 
-    use super::{Line, Notes};
+    use super::{Line, is_kept};
     use std::cell::UnsafeCell;
     use std::fs::File;
     use std::io::{IsTerminal, PipeReader, PipeWriter, Read, Write};
@@ -562,7 +568,6 @@ mod screen {
     }
 
     fn read(mut input: PipeReader, line: &Line) {
-        let mut notes = Notes::default();
         let mut buffer = vec![0; 1 << 16];
         let mut pending: Vec<u8> = Vec::new();
         // The start of the pending line is already on the screen.
@@ -596,7 +601,7 @@ mod screen {
             let mut start = 0;
             while let Some(length) = pending[start..].iter().position(|byte| *byte == b'\n') {
                 let text = &pending[start..=start + length];
-                if std::mem::take(&mut open) || notes.keep(text) {
+                if std::mem::take(&mut open) || is_kept(text) {
                     line.bar.print(text);
                 }
                 start += length + 1;
@@ -720,7 +725,7 @@ mod tests {
             events.extend((2..=9).map(|done| Event::Job(0, units(done, 9))));
             events.extend([Event::JobDone(0), Event::Linking]);
             let seen = percents(&mut progress, events);
-            let distinct: HashSet<_> = seen.iter().collect();
+            let distinct: std::collections::HashSet<_> = seen.iter().collect();
             assert!(distinct.len() > 8, "{seen:?}");
             // Linking follows the last module without a jump.
             let [.., before, after] = seen[..] else {
@@ -754,17 +759,12 @@ mod tests {
     }
 
     #[test]
-    fn a_repeated_warning_is_told_once_and_errors_stay_whole() {
-        let mut notes = Notes::default();
-        let mut kept = |text: &str| -> String {
+    fn the_line_replaces_step_notes_and_nothing_else() {
+        let kept = |text: &str| -> String {
             text.split_inclusive('\n')
-                .filter(|line| notes.keep(line.as_bytes()))
+                .filter(|line| is_kept(line.as_bytes()))
                 .collect()
         };
-        let window = "  Warning: unknown identifier 'window'\n";
-        assert_eq!(kept(&window.repeat(3)), window);
-        let two = "  Warning: could not link\n    a.ts\n";
-        assert_eq!(kept(&two.repeat(2)), two);
         let error = "error: a\n  {\n  }\n  {\n  }\n";
         assert_eq!(kept(&error.repeat(2)), error.repeat(2));
         assert_eq!(
@@ -772,6 +772,27 @@ mod tests {
             ""
         );
         assert_eq!(kept("Wrote executable: a\n"), "Wrote executable: a\n");
+    }
+
+    #[test]
+    fn a_long_compile_at_a_terminal_names_the_fast_mode() {
+        let hint = |secs, debug, format, quiet, verbose, terminal| {
+            let took = Duration::from_secs(secs);
+            let input = Path::new("app.ts");
+            fast_mode_hint(took, input, debug, format, quiet, verbose, terminal)
+        };
+        let text = OutputFormat::Text;
+        assert_eq!(
+            hint(82, false, text, false, 0, true).unwrap(),
+            "This took 82 s. `perry compile app.ts --debug` builds much faster and gives a slower program."
+        );
+        assert!(hint(31, false, text, false, 1, true).is_some());
+        assert!(hint(30, false, text, false, 0, true).is_none());
+        assert!(hint(82, true, text, false, 0, true).is_none());
+        assert!(hint(82, false, OutputFormat::Json, false, 0, true).is_none());
+        assert!(hint(82, false, text, true, 0, true).is_none());
+        assert!(hint(82, false, text, false, 2, true).is_none());
+        assert!(hint(82, false, text, false, 0, false).is_none());
     }
 
     #[test]

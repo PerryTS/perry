@@ -136,10 +136,18 @@ errors and the result are printed above the line, a repeated warning once, and
 the line goes away at the end. `perry run` and `perry dev` show the same line
 while they compile.
 
-With `-v`, with `TERM=dumb`, on Windows, or when stderr is not a terminal (CI, a
-pipe, a file), Perry prints its steps as plain lines instead; `-q` shows no
-progress line either. Set `PERRY_CODEGEN_PROGRESS=1` to get the plain lines of
-code generation in a terminal.
+`-v` is the technical view, for a compile that is slow: one line per phase when
+it ends, with its time, memory and LLVM units, and a line every 10 seconds while
+a phase runs long. `-vv` prints every step.
+
+With `TERM=dumb`, on Windows, or when stderr is not a terminal (CI, a pipe, a
+file), Perry prints its steps as plain lines instead; `-q` shows no progress line
+either. Set `PERRY_CODEGEN_PROGRESS=1` to get the plain lines of code generation
+in a terminal. A warning of several places is printed once in every view, with
+the number of further places.
+
+After a compile of more than 30 seconds a line names [`--debug`](flags.md), which
+builds much faster and gives a slower program.
 
 ## run
 

@@ -408,6 +408,9 @@ pub(super) fn compile_module_job(
     })
 }
 
+/// When the phase lines last said how many modules are done.
+static SAID: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
 struct ModuleCodegenCompletion<'a> {
     completed: &'a AtomicUsize,
     total: usize,
@@ -421,9 +424,20 @@ impl Drop for ModuleCodegenCompletion<'_> {
         if !self.enabled || self.total == 0 {
             return;
         }
-        let report_step = (self.total / 20).max(1);
-        if done != self.total && done % report_step != 0 {
-            return;
+        if perry_codegen::phase_lines() {
+            // The one module of a program says itself that it is done.
+            let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+            let lately =
+                said.unwrap_or(self.started).elapsed() < std::time::Duration::from_secs(10);
+            if self.total == 1 || (done != self.total && lately) {
+                return;
+            }
+            *said = (done != self.total).then(Instant::now);
+        } else {
+            let report_step = (self.total / 20).max(1);
+            if done != self.total && done % report_step != 0 {
+                return;
+            }
         }
         let elapsed = self.started.elapsed().as_secs_f64();
         let eta = if done < self.total {
