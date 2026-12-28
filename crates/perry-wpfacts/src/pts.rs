@@ -37,6 +37,8 @@ pub struct SetData {
     /// Rule GROWN-NAME: not 0: a name of this content (`SetTable::grown`).
     /// Two sets with one name are equal; equal sets may have two names.
     name: Cell<u32>,
+    /// Changed by `SetData::insert` alone, which updates `hash` and drops
+    /// `name`: a name that outlives its content makes two sets equal.
     items: Items,
 }
 
