@@ -69,6 +69,8 @@ pub const SAB_MINORDISARM: u16 = 128;
 pub const SAB_NOLOG: u16 = 256;
 /// The shape rows of t0 are not roots of the cycle.
 pub const SAB_NOROWS: u16 = 512;
+/// A weak slot hands the program its value without logging it.
+pub const SAB_NOWEAKLOG: u16 = 1024;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
@@ -380,6 +382,7 @@ impl Cm {
                     "minordisarm" => SAB_MINORDISARM,
                     "nolog" => SAB_NOLOG,
                     "norows" => SAB_NOROWS,
+                    "noweaklog" => SAB_NOWEAKLOG,
                     _ => 0,
                 };
             }
@@ -1120,6 +1123,19 @@ pub fn end_due() -> bool {
             h.cm.late_left == 0
         }
         _ => false,
+    }
+}
+
+/// A weak slot (a WeakRef or WeakMap entry, a FinalizationRegistry token, a
+/// hidden atom, a native id's object) is about to hand the program `bits` as
+/// a strong value. True while the marker owns the log: the caller logs the
+/// value, because the snapshot holds no edge to it and it may be white.
+#[inline]
+pub fn weak_read(bits: u64) -> bool {
+    BUILT && {
+        let h = heap();
+        let _ = bits;
+        matches!(h.cm.phase, Phase::Marking | Phase::Done) && h.cm.sab & SAB_NOWEAKLOG == 0
     }
 }
 
