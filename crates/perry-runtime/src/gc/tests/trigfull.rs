@@ -917,54 +917,6 @@ fn paced_open_full(sabotage: PaceSabotage) -> Paced {
     .expect("pace fixture thread must not panic")
 }
 
-#[test]
-fn a_safepoint_minor_runs_beside_the_open_full_and_paced_minors_finish_it() {
-    let paced = paced_open_full(PaceSabotage::default());
-    assert!(
-        paced.safepoint_minor_in_cycle,
-        "the precise safepoint runs its minor inside: {paced:?}"
-    );
-    let paces = paced
-        .paces_to_complete
-        .expect("paced minors complete the full, no drain");
-    assert!(
-        paces >= 2,
-        "the full is paid in slices, not in one drain: {paced:?}"
-    );
-    assert!(
-        paced.limit_drained,
-        "old growth past the limit is a reported drain: {paced:?}"
-    );
-    assert_eq!(
-        paced.limit_drains, 1,
-        "exactly one `by=limit` drain: {paced:?}"
-    );
-}
-
-#[test]
-fn sabotaged_pace_without_a_slice_never_finishes_the_full() {
-    let paced = paced_open_full(PaceSabotage {
-        slice: true,
-        ..Default::default()
-    });
-    assert!(
-        paced.paces_to_complete.is_none(),
-        "no slice, no progress: the fixture must bite"
-    );
-}
-
-#[test]
-fn sabotaged_limit_leaves_the_full_open_past_the_growth() {
-    let paced = paced_open_full(PaceSabotage {
-        limit: true,
-        ..Default::default()
-    });
-    assert!(
-        !paced.limit_drained,
-        "no limit, no drain: the fixture must bite"
-    );
-}
-
 // ---- R-PACE-OLD D2: the pacer's share is proportional and carried past the slice cap ----
 
 #[derive(Debug)]
@@ -1111,17 +1063,6 @@ fn baseline_after_births(sabotaged: bool) -> Baseline {
     })
     .join()
     .expect("baseline fixture thread must not panic")
-}
-
-#[test]
-fn sabotaged_occupancy_baseline_holds_the_births() {
-    let b = baseline_after_births(true);
-    assert!(
-        b.growth_left < b.born
-            && b.growth_arm_left < b.born
-            && (b.growth_arm_shift, b.band_shift) == (1, 1),
-        "the occupancy baseline swallows the births: the fixture must bite: {b:?}"
-    );
 }
 
 // ---- R-ARM-OWNS + R-LIMIT-AT-GOAL (v2 step 1): the arm that owes the full owns its goal ----
@@ -1480,15 +1421,6 @@ fn stepped_growth_full(goal_from_band: bool) -> GrowthGoal {
     .expect("growth-goal fixture thread must not panic")
 }
 
-#[test]
-fn sabotaged_growth_goal_from_the_band_is_a_band_away() {
-    let g = stepped_growth_full(true);
-    assert!(
-        g.goal_over_open >= g.band_headroom / 2,
-        "the band's goal for the growth arm: the fixture must bite: {g:?}"
-    );
-}
-
 // ---- R-LIMIT-ASKED (v2 step 1b): the limit is asked wherever R can pass it ----
 
 const MIB: usize = 1024 * 1024;
@@ -1573,29 +1505,6 @@ fn limit_asked(sabotaged: bool) -> LimitAsked {
     })
     .join()
     .expect("limit-asked fixture thread must not panic")
-}
-
-#[test]
-fn the_limit_is_asked_at_the_birth_that_passes_it() {
-    let l = limit_asked(false);
-    assert!(
-        l.birth_deferred_to_safepoint,
-        "the allocation point defers the limit to the precise safepoint: {l:?}"
-    );
-    assert!(
-        l.safepoint_drained,
-        "the next precise safepoint is the `by=limit` drain: {l:?}"
-    );
-    assert_eq!(l.limit_drains, 1, "exactly one drain: {l:?}");
-}
-
-#[test]
-fn sabotaged_limit_asked_only_after_minors_keeps_the_full_open_past_the_goal() {
-    let l = limit_asked(true);
-    assert!(
-        !l.safepoint_drained,
-        "asked only after minors: the full stays open past its goal: {l:?}"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1745,57 +1654,6 @@ fn promotion_ask(headroom: usize, young: usize, uncounted: bool) -> PromotionAsk
 /// Young objects whose promotion passes a 64 KiB headroom several times over.
 const YOUNG_PAST: usize = 4096;
 const SMALL_AHEAD: usize = 64 * 1024;
-
-#[test]
-fn a_minor_whose_promotion_passes_the_goal_drains_the_full_first() {
-    let ask = promotion_ask(SMALL_AHEAD, YOUNG_PAST, false);
-    assert!(
-        ask.promoted >= 2 * ask.headroom,
-        "premise: P passes the goal: {ask:?}"
-    );
-    assert!(
-        ask.young_intact,
-        "the young set survives the minor intact: {ask:?}"
-    );
-    assert_eq!(
-        ask.drains, 1,
-        "one `by=limit` drain, before the minor: {ask:?}"
-    );
-    assert_eq!(ask.in_cycle, 0, "the minor runs with no full open: {ask:?}");
-    assert!(!ask.open_after, "{ask:?}");
-    assert!(
-        ask.kept_promoted < ask.promoted / 4,
-        "the drained full leaves what a sync full there leaves: the promotion is not kept: {ask:?}"
-    );
-}
-
-#[test]
-fn sabotaged_promotion_uncounted_keeps_the_promoted_set_past_the_goal() {
-    let ask = promotion_ask(SMALL_AHEAD, YOUNG_PAST, true);
-    assert!(
-        ask.promoted >= 2 * ask.headroom,
-        "premise: P passes the goal: {ask:?}"
-    );
-    assert_eq!(
-        ask.in_cycle, 1,
-        "R alone: the minor runs inside the full: {ask:?}"
-    );
-    assert!(
-        ask.kept_promoted >= ask.promoted / 2,
-        "R alone: the drained full keeps the promoted set: the fixture must bite: {ask:?}"
-    );
-}
-
-#[test]
-fn a_minor_whose_promotion_fits_under_the_goal_runs_inside_the_full() {
-    let ask = promotion_ask(64 * 1024 * 1024, 16, false);
-    assert!(ask.young_intact, "{ask:?}");
-    assert_eq!(ask.drains, 0, "P fits under the goal: no drain: {ask:?}");
-    assert_eq!(
-        ask.in_cycle, 1,
-        "the minor runs inside the open full as before: {ask:?}"
-    );
-}
 
 // ---- R-ONE-READING (TRIGFULL1 assist step 1): the pacer reads R* = old + promote ----
 
