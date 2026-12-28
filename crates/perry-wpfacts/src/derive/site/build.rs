@@ -25,9 +25,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     let mut first: FxHashMap<(u32, u32, u32, bool, bool, Access), usize> = FxHashMap::default();
     let mut groups: Vec<(usize, Vec<u32>, Vec<FnIdx>)> = Vec::new();
     // The functions only the runtime has (a promise's resolvers, a promise
-    // capability's executor). Every other function token is a body:
-    // compiled here, or another unit's, held by its contract (a stand-in, a
-    // foreign class's method).
+    // capability's executor). Every other function token has a body.
     let runtime: FxHashSet<FnIdx> = m
         .resolvers
         .values()
@@ -80,11 +78,11 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         }
         // Throws, a claim naming the TypeError arm of a nullish receiver
         // (`nullish_arms`) and a member claim on a receiver set of
-        // primitives only (every token a closed marker) need every value of
+        // primitives only need every value of
         // the sources too: a source that left a value out (`dropped`) holds
         // a set that is not the whole truth.
         let nullish = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF) != 0;
-        let only_prims = prim != 0 && toks.iter().all(|&t| m.closed_marker(t));
+        let only_prims = prim != 0 && toks.is_empty();
         if (verdict == Verdict::Throws
             || ((nullish || only_prims)
                 && matches!(
@@ -358,10 +356,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             builtin_dispatch: false,
             bodies,
             diagnostic_copies: diagnostic_copies.unwrap_or_default(),
-            diagnostic_unit: g
-                .diagnostic
-                .as_ref()
-                .map(|_| g.view.map_or("<whole>", |v| v.key.as_str()).to_owned()),
+            diagnostic_unit: g.diagnostic.as_ref().map(|_| "<whole>".to_owned()),
             module: s.module,
             byte_offset: s.byte_offset,
             key,
@@ -409,9 +404,8 @@ fn nullish_only(prims: u16) -> bool {
 /// A call through a value has the callee node's values as its set.
 #[allow(clippy::too_many_arguments)]
 /// The receivers of an `OwnLength` read: every token an Array exotic
-/// ([`exact_array`]) or a closed marker (its callers' values are beside
-/// it), every primitive a String, and at least one receiver.
-/// A receiver set of primitives only (every token a closed marker) that
+/// (exact_array), every primitive a String, and at least one receiver. A receiver
+/// set consisting only of primitives that
 /// holds `undefined` and/or `null` beside the primitives `rest`: the
 /// operation's own dispatch on the value's kind throws the TypeError for a
 /// nullish value (ECMA-262 13.3.2.1, 7.1.18 ToObject) and runs `rest`'s
@@ -420,14 +414,10 @@ fn nullish_only(prims: u16) -> bool {
 /// nullish value flows or an object token sits beside it. The sibling arm
 /// beside DataView / typed-array objects (R-NULLISH-FAMILY) is checked in
 /// `native_member` and `indexed_length`, once the family is known.
-pub(in crate::derive) fn nullish_arms(
-    m: &Model,
-    toks: &[Tok],
-    prim: u16,
-) -> Option<(u16, Vec<String>)> {
+pub(in crate::derive) fn nullish_arms(toks: &[Tok], prim: u16) -> Option<(u16, Vec<String>)> {
     use crate::model::prim::{NULL, UNDEF};
     let nn = prim & (NULL | UNDEF);
-    if nn == 0 || !toks.iter().all(|&t| m.closed_marker(t)) {
+    if nn == 0 || !toks.is_empty() {
         return None;
     }
     Some((prim & !nn, typeerror_arms(nn)))

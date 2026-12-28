@@ -1438,11 +1438,7 @@ impl<'a> super::Gen<'a> {
             return None;
         }
         let ws = f.split.get(&id)?.clone();
-        if self
-            .view
-            .is_some_and(|v| v.foreign_locals.contains_key(&id))
-            || self.for_in_key_param(mi, id).is_some()
-        {
+        if self.for_in_key_param(mi, id).is_some() {
             return None;
         }
         Some(ws)
@@ -1603,7 +1599,7 @@ impl<'a> super::Gen<'a> {
     /// The nodes a def of local `id` at `site` writes.
     pub(crate) fn local_def(&mut self, mi: u32, site: Site, id: u32) -> Vec<crate::model::NodeId> {
         match self.local_def_to(mi, site, id) {
-            DefTo::Local => vec![self.local_write(mi, id)],
+            DefTo::Local => vec![self.local(mi, id)],
             DefTo::Web(k) => vec![self.web_node(mi, id, k)],
             DefTo::Join => vec![self.local(mi, id)],
             DefTo::Every(ks) => {

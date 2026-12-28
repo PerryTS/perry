@@ -33,7 +33,7 @@ pub(in crate::builtins) fn namespace_getter_load(
     a: Atom,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode || !namespace_receiver_getter(m, holder, &m.atoms[a as usize]) {
+    if !namespace_receiver_getter(m, holder, &m.atoms[a as usize]) {
         return false;
     }
     if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
@@ -100,7 +100,7 @@ fn host_prototype_object(m: &mut Model) -> Tok {
 /// realm: it reaches the object of its `prototype`, if it may have one, and
 /// may write any key of it, as of any ordinary object it holds.
 pub(crate) fn host_prototype_escapes(m: &mut Model, t: Tok, reason: u32) {
-    if m.unit_mode || !may_have_host_prototype(m, t) {
+    if !may_have_host_prototype(m, t) {
         return;
     }
     let object = host_prototype_object(m);
@@ -111,8 +111,7 @@ pub(crate) fn host_prototype_escapes(m: &mut Model, t: Tok, reason: u32) {
 /// members: the object MakeConstructor made, if `t` may have one. (A read of
 /// `Native::Any` joins the reads of the functions it may be.)
 pub(crate) fn host_prototype_any(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
-    if m.unit_mode
-        || matches!(m.toks[t as usize], TokKind::BuiltinFn(Native::Any))
+    if matches!(m.toks[t as usize], TokKind::BuiltinFn(Native::Any))
         || !may_have_host_prototype(m, t)
         || !m.key_may_name_str(key, "prototype")
     {
@@ -146,9 +145,6 @@ pub(crate) fn native_own_load(
     key: Key,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode {
-        return false;
-    }
     let Key::Named(a) = key else {
         return false;
     };

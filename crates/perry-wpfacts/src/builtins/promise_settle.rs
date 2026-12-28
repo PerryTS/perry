@@ -87,7 +87,6 @@ fn settle_fn(m: &mut Model, name: &str, dst: NodeId, plain: bool) -> (Tok, NodeI
         forwards_super: false,
         at_most_once: None,
         parent: NO_FN,
-        forwarded: false,
         ret_param: None,
     });
     m.add_prim(ret, prim::UNDEF);

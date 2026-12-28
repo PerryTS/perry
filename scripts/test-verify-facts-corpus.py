@@ -37,7 +37,7 @@ def main():
     tmp = args.out / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
 
-    env = dict(os.environ, PERRY_VERIFY_FACTS="1", PERRY_FACTS_UNITS="0", PERRY_NO_CACHE="1",
+    env = dict(os.environ, PERRY_VERIFY_FACTS="1", PERRY_NO_CACHE="1",
                PERRY_ALLOW_PERRY_FEATURES="1", TMPDIR=str(tmp))
     for k in ("PERRY_FACTS_SABOTAGE", "PERRY_FACTS_EXPLAIN", "PERRY_FACTS_MAX_WORK"):
         env.pop(k, None)

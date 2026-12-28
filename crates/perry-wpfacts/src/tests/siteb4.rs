@@ -9,10 +9,7 @@ fn facts_at(path: &str, src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", path).expect("lowers");
     let h = vec![(path.to_string(), hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -62,10 +59,7 @@ fn facts_multi(mods: &[(&str, &str)]) -> crate::ProgramFacts {
         })
         .collect();
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -162,10 +156,7 @@ fn whole_inh(mods: &[(&str, String)], inherited: &Inherited) -> crate::ProgramFa
             (path, hir)
         })
         .collect();
-    let mut cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let mut cfg = FactsConfig::default();
     for (path, hir) in &hirs {
         for e in &hir.exports {
             let (perry_hir::Export::ReExport { source, .. }

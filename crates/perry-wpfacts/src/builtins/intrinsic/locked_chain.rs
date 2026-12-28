@@ -273,7 +273,7 @@ pub(crate) fn lock_key(
 fn lock_family(m: &Model, t: Tok) -> Option<Family> {
     match &m.toks[t as usize] {
         TokKind::ClassObj(c) => program_class_chain(m, *c).then_some(Family::Function),
-        TokKind::Obj(tm, _) if !m.virt_protos.contains_key(&t) => match &m.tmpls[*tm as usize] {
+        TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize] {
             tm if matches!(tm.kind, TmplKind::Class { .. }) => {
                 (tm.parent.is_none() && tm.native_parent.is_none() && tm.parent_value.is_none())
                     .then_some(Family::Object)

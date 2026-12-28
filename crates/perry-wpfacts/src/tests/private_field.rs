@@ -40,7 +40,7 @@ const MAIN: &str =
 
 #[test]
 fn a_private_map_field_initializer_reaches_its_reads() {
-    let pf = modules(&[("a", TABLE), ("m", MAIN)], false);
+    let pf = modules(&[("a", TABLE), ("m", MAIN)]);
     let dump = || pf.dump_text();
     // Base: "primitive receiver" (the read held only `undefined`).
     for key in ["set", "get", "clear"] {
@@ -62,38 +62,19 @@ fn a_private_map_field_initializer_reaches_its_reads() {
             dump()
         );
     }
-    // Per unit is never stronger than whole, and in both modes the class
-    // keeps its fixed layout. The private field's entry is claimed where it is
+    // The private field keeps its entry in the layout where it is
     // declared (#8969, `perry_hir::private_names::construction_entries`): the
     // public field defined after it is at slot 1, as the runtime builds it.
-    let pu = modules(&[("a", TABLE), ("m", MAIN)], true);
-    for s in &pu.sites {
-        if matches!(s.verdict, Verdict::No(_)) {
-            continue;
-        }
-        let w = pf
-            .sites
-            .iter()
-            .find(|x| x.module == s.module && x.byte_offset == s.byte_offset && x.key == s.key);
-        assert!(
-            w.is_some_and(|w| !matches!(w.verdict, Verdict::No(_))),
-            "per unit proves {} at {} but whole does not",
-            s.key,
-            s.byte_offset
-        );
-    }
-    for p in [&pf, &pu] {
-        let n = verdicts(p, "n", false);
-        assert!(all(&n, |v| matches!(v, Verdict::T0Mono)), "n: {n:?}");
-        let e = p
-            .templates
-            .iter()
-            .find(|t| t.display.ends_with(":E"))
-            .expect("E");
-        assert!(e.prefix_stable && e.fixed_layout, "{}", p.dump_text());
-        let n = e.fields.iter().find(|f| f.key == "n").expect("n");
-        assert_eq!(n.slot, Some(1), "{}", p.dump_text());
-    }
+    let n = verdicts(&pf, "n", false);
+    assert!(all(&n, |v| matches!(v, Verdict::T0Mono)), "n: {n:?}");
+    let e = pf
+        .templates
+        .iter()
+        .find(|t| t.display.ends_with(":E"))
+        .expect("E");
+    assert!(e.prefix_stable && e.fixed_layout, "{}", pf.dump_text());
+    let n = e.fields.iter().find(|f| f.key == "n").expect("n");
+    assert_eq!(n.slot, Some(1), "{}", pf.dump_text());
 }
 
 #[test]
@@ -149,7 +130,7 @@ fn a_private_map_handed_to_unknown_code_keeps_its_calls() {
     );
 }
 
-fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
+fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -168,10 +149,7 @@ fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }
 
 /// A computed key takes a slot at its declaration: the fields before it keep
@@ -190,23 +168,19 @@ class N { a: number = 1; b: number = 2; sum(): number { return this.a + this.b; 
 const p = new P(), c = new C(), n = new N();
 console.log(p.sum(), c.sum(), c.own(), n.sum());
 "#;
-    for per_unit in [false, true] {
-        let pf = modules(&[("a", base), ("m", main)], per_unit);
-        let slot = |class: &str, key: &str| {
-            let t = pf
-                .templates
-                .iter()
-                .find(|t| t.display.ends_with(&format!(":{class}")))
-                .expect(class);
-            t.fields.iter().find(|f| f.key == key).expect(key).slot
-        };
-        let dump = pf.dump_text();
-        assert_eq!(slot("P", "b"), None, "{dump}");
-        assert_eq!(slot("C", "b"), None, "{dump}");
-        assert_eq!(slot("C", "c"), None, "{dump}");
-        assert_eq!(slot("N", "b"), Some(1), "{dump}");
-        if !per_unit {
-            assert_eq!(slot("P", "a"), Some(0), "{dump}");
-        }
-    }
+    let pf = modules(&[("a", base), ("m", main)]);
+    let slot = |class: &str, key: &str| {
+        let t = pf
+            .templates
+            .iter()
+            .find(|t| t.display.ends_with(&format!(":{class}")))
+            .expect(class);
+        t.fields.iter().find(|f| f.key == key).expect(key).slot
+    };
+    let dump = pf.dump_text();
+    assert_eq!(slot("P", "b"), None, "{dump}");
+    assert_eq!(slot("C", "b"), None, "{dump}");
+    assert_eq!(slot("C", "c"), None, "{dump}");
+    assert_eq!(slot("N", "b"), Some(1), "{dump}");
+    assert_eq!(slot("P", "a"), Some(0), "{dump}");
 }

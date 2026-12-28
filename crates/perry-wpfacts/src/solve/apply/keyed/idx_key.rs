@@ -270,21 +270,15 @@ impl Model {
                 }
                 // ToPropertyKey of a Number or BigInt is a numeric string: the
                 // own fields a number key may name (DECISIONS 217); the chain
-                // is `plain_key`'s. A marker has no own fields (`Model::field`:
-                // its fields are its reach markers): what a number key reads
-                // from it is its `[]` path step, which `IdxLoad` edged in
-                // under the path's loop collapse (DECISIONS 158). An own-field
-                // node of a marker stands outside that collapse: in
-                // `x = x.next[0]` per unit it made a marker per iteration
-                // (CHB11: 27k markers and 25 GB on tssrc).
+                // is the one selected by plain_key.
                 // HOSTINDEX: a legacy platform object's indexed (and named)
                 // properties under a Number key (WebIDL §3.9.1), beside the
                 // element read below.
-                if !self.is_marker(obj) && index_has_numeric_key(prim) {
+                if index_has_numeric_key(prim) {
                     let i = self.num_literal_index(n);
                     crate::host::legacy::load_number(self, obj, i, dst);
                 }
-                let exact = match !self.is_marker(obj) && index_has_numeric_key(prim) {
+                let exact = match index_has_numeric_key(prim) {
                     true => self.exact_index_slot(n, obj),
                     false => None,
                 };
@@ -299,8 +293,7 @@ impl Model {
                         self.builtin_field_use(obj, key, ChainAct::Load(dst, self.thrown));
                         self.edge(slot, dst);
                     }
-                } else if !self.is_marker(obj)
-                    && index_has_numeric_key(prim)
+                } else if index_has_numeric_key(prim)
                     && self
                         .idx_done
                         .insert((n, obj, dst, crate::model::IDX_NUM_OWN))
@@ -388,12 +381,11 @@ impl Model {
                         self.method_on(t, Key::Named(a), call);
                     }
                     for t in rest {
-                        if t == TOP || (self.is_marker(t) && !self.virt_protos.contains_key(&t)) {
+                        if t == TOP {
                             self.method_on(t, Key::any(), call);
                             continue;
                         }
                         if self.idx_done.insert((idx, t, call, IDX_MCALL_TOKEN)) {
-                            self.mark_use(t, crate::model::MARK_ESCAPE);
                             if self.index_needs_all_own_fields(t) {
                                 let own = self.key_fields(t, Key::Any(shape));
                                 self.bind_via(own, call, t);
@@ -432,14 +424,12 @@ impl Model {
                     }
                 }
                 for &t in toks {
-                    // ⊤ and a parameter marker take any key (the call
-                    // escapes; the marker's reader replays the call).
-                    if t == TOP || (self.is_marker(t) && !self.virt_protos.contains_key(&t)) {
+                    // An unknown receiver can take any key.
+                    if t == TOP {
                         self.method_on(t, Key::any(), call);
                         continue;
                     }
                     if self.idx_done.insert((idx, t, call, IDX_MCALL_TOKEN)) {
-                        self.mark_use(t, crate::model::MARK_ESCAPE);
                         if self.index_needs_all_own_fields(t) {
                             let own = self.key_fields(t, Key::Any(shape));
                             self.bind_via(own, call, t);
@@ -560,7 +550,7 @@ impl Model {
                         }
                     }
                 }
-                if obj != TOP && !self.is_marker(obj) && index_has_numeric_key(prim) {
+                if obj != TOP && index_has_numeric_key(prim) {
                     let exact = self.exact_index_slot(n, obj);
                     let tag = if exact.is_some() {
                         crate::model::IDX_CALL_NUM_EXACT

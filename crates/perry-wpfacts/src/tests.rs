@@ -1041,9 +1041,7 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // An explicit node limit (max_pts / 8) far below what generation
-    // creates: the analysis stops at it, claims nothing and names the limit
-    // (the compile fails; there is no fallback).
+    // Generation alone exceeds the node limit (max_pts / 8).
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -1621,9 +1619,6 @@ fn new_subscribers_receive_current_values_once_and_then_later_deliveries() {
 #[path = "tests_cjs_cases.rs"]
 mod cjs_cases;
 
-mod markers;
-use markers::marker_model;
-
 mod array_iter_lock;
 mod async_result;
 mod async_step_done;
@@ -2072,7 +2067,6 @@ mod w3k;
 mod w3l;
 mod wbound;
 mod whyhold1;
-mod widened_finite_keys;
 mod worker_msg;
 mod worker_report;
 mod worker_then;

@@ -1,10 +1,3 @@
-//! A key the defining unit's layout never holds (`units::unheld`): its
-//! own method calls it on the instance (`this.status()` in `play`), so the
-//! layout's facts name `status` as a field, never written, whose kind is
-//! the `undefined` of a key not present. Another unit's stand-in must not
-//! seed that `undefined` into an own field: the key is the chain's, and a
-//! call of it there finds the method, as in the defining unit.
-
 use super::*;
 
 /// Every `.status` call site of module `m.ts`, proven with one target.
@@ -40,11 +33,9 @@ console.log(new Chess().status());
 "#;
 
 #[test]
-fn a_method_its_class_calls_on_itself_is_found_on_the_chain_per_unit() {
-    let w = modules(&[("a", ENG), ("m", MAIN)], false);
+fn a_method_its_class_calls_on_itself_is_found_on_the_chain() {
+    let w = modules(&[("a", ENG), ("m", MAIN)]);
     assert!(status_calls_proven(&w), "whole program");
-    let u = modules(&[("a", ENG), ("m", MAIN)], true);
-    assert!(status_calls_proven(&u), "per unit as whole");
 }
 
 #[test]
@@ -58,7 +49,7 @@ console.log(c.status());
 c.status = () => "x";
 console.log(c.status());
 "#;
-    let u = modules(&[("a", ENG), ("m", main)], true);
+    let u = modules(&[("a", ENG), ("m", main)]);
     let s: Vec<_> = u
         .sites
         .iter()
@@ -72,7 +63,7 @@ console.log(c.status());
     );
 }
 
-fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
+fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -90,8 +81,5 @@ fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
     let list: Vec<(String, &perry_hir::Module)> =
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
     let cfg = FactsConfig::default();
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }

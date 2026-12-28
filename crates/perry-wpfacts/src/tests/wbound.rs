@@ -82,8 +82,6 @@ fn wbound_holds_inside_one_fill_and_replay() {
             let (mut graph, _, _) = crate::generate(
                 &sorted,
                 &cfg,
-                None,
-                None,
                 Some(act),
                 crate::Hold::Midway,
                 std::time::Instant::now(),
@@ -103,9 +101,7 @@ fn wbound_holds_inside_one_fill_and_replay() {
                 charged <= bound.max(gen_work) + 100,
                 "v={v} b={bound}: charged {charged}, the build {gen_work}"
             );
-            // Past an explicit limit the analysis stops, claims nothing and
-            // names the limit: the compile fails (owner 2026-12-12: there
-            // is no fallback to regenerate in).
+            // No partial result may escape when the work limit interrupts solving.
             let pf = run(&src, Some(bound));
             assert!(pf.stats.aborted && !pf.stats.widened, "v={v} b={bound}");
             assert!(pf.sites.is_empty(), "v={v} b={bound}: no fact claimed");

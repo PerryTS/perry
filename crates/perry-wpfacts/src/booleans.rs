@@ -24,10 +24,7 @@ use crate::model::{Model, NodeId, prim};
 
 /// `PERRY_FACTS_BOOLEANS=0` turns the fact off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_BOOLEANS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_BOOLEANS")
 }
 
 /// The switch and the negative control (module docs).

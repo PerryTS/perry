@@ -309,7 +309,7 @@ pub enum Protocol {
     /// read), calls nothing, and never writes, detaches, transfers or
     /// wraps the buffer, so the buffer is not observed. It reads
     /// `byteLength` (node's [[Get]] of `data.byteLength`: an accessor there
-    /// runs) and the elements (a DataView: none). Every other value (⊤, a marker, a
+    /// runs) and the elements (a DataView: none). Every other value (⊤, a
     /// Proxy, a subclass instance, any other object or function) is
     /// touched exactly as `Any`: the TypeError path may format it.
     BytesOperand,
@@ -345,7 +345,6 @@ impl Model {
         match self.toks[t as usize] {
             TokKind::Obj(tm, _)
                 if t != TOP
-                    && !self.is_marker(t)
                     && matches!(
                         self.tmpls[tm as usize].kind,
                         TmplKind::BObj {
@@ -497,46 +496,6 @@ impl Protocol {
         )
     }
 
-    /// The use bit of a touch by this protocol (`MARK_TOUCH*`).
-    pub fn touch_bit(self) -> u8 {
-        match self {
-            Protocol::ToPrimitive => MARK_TOUCH_PRIMITIVE,
-            Protocol::Iterate => MARK_TOUCH_ITERATE,
-            Protocol::IterNext => MARK_TOUCH_ITER_NEXT,
-            Protocol::IterResult => MARK_TOUCH_ITER_RESULT,
-            Protocol::HasInstance => MARK_TOUCH_HAS_INSTANCE,
-            Protocol::Json
-            | Protocol::JsonValue
-            | Protocol::Inspect(_)
-            | Protocol::InspectShown(_)
-            | Protocol::InspectTarget(_)
-            | Protocol::ShallowInspect
-            | Protocol::Clone
-            | Protocol::OwnKeys
-            | Protocol::AsyncIterate
-            | Protocol::AsyncIterNext
-            | Protocol::AsyncIterResult
-            | Protocol::BufferFrom
-            | Protocol::BytesOperand
-            | Protocol::Any
-            | Protocol::Callback => MARK_TOUCH,
-        }
-    }
-
-    /// The protocols the touch bits of `uses` name, each once.
-    pub fn of_touches(uses: u8) -> impl Iterator<Item = Protocol> {
-        [
-            Protocol::Any,
-            Protocol::ToPrimitive,
-            Protocol::Iterate,
-            Protocol::IterNext,
-            Protocol::IterResult,
-            Protocol::HasInstance,
-        ]
-        .into_iter()
-        .filter(move |p| uses & p.touch_bit() != 0)
-    }
-
     /// The protocol run on what the called methods return.
     pub fn of_result(self) -> Option<Protocol> {
         match self {
@@ -636,32 +595,6 @@ pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
 /// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
 pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
 
-/// Work waiting for a marker to stand for a value of its own.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GuardWake {
-    Edge(NodeId, NodeId),
-    Rule(NodeId, Cons),
-}
-
-/// DECISIONS 118: (function, parameter, into its reach, via, key).
-pub type StoreFlowKey = (FnIdx, u32, bool, Option<Atom>, Key);
-
-/// DECISIONS 118: one stored key of a contract function's parameter.
-#[derive(Clone, Debug, Default)]
-pub struct StoreFlow {
-    pub from: Vec<u32>,
-    /// DECISIONS 136: what parameter `j`'s argument holds under `via`
-    /// (its keyed reach), or reaches (`None`), stored here.
-    pub from_reach: Vec<(u32, Option<Atom>)>,
-    pub top: bool,
-    pub prim: u16,
-    /// DECISIONS 176: this unit's values stored here (its own instances,
-    /// other units' stand-ins), handed to the caller's unit as a result is
-    /// (`Gen::publish_result`); `vals_top` once no contract describes them.
-    pub vals: Option<NodeId>,
-    pub vals_top: bool,
-}
-
 #[derive(Default, Clone, Debug)]
 pub struct Node {
     #[cfg(test)]
@@ -711,11 +644,8 @@ pub struct Node {
     /// read sites; only read rules apply to it, it never feeds a node that
     /// is not an observation node, and its effects are skipped.
     pub obs: bool,
-    /// The run this node belongs to (DECISIONS 44 (b)): an instance + 1, or
-    /// `FN_RUN | f` for a function with one body for every call (another
-    /// unit's function); 0: none. Its fresh slots, the field nodes of its
-    /// argument markers' families, the temporaries of its calls. What it
-    /// holds is one run's.
+    /// The owning run, encoded as instance + 1 or FN_RUN | f for a function with
+    /// one shared body. Zero means no owning run.
     pub frame: u32,
     /// No value leaves the node (no successor, its rules only use what it
     /// holds): a value entering it reaches no run (DECISIONS 44 (b)).
@@ -771,13 +701,6 @@ node_flags! {
     /// `syms` grew since the node was last popped.
     2 dsyms set_dsyms;
     3 in_wl set_in_wl;
-    /// A field node of a marker (its any-key, keyed and all-fields
-    /// nodes): it holds the marker's reach markers as themselves.
-    4 of_marker set_of_marker;
-    /// NATIVE-SITE (widened): a node a builtin model made past the work
-    /// bound, shared by every run of the model at its call
-    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
-    5 native_shared set_native_shared;
     /// R-CONST-SRC: a constant source node (`Model::tok_src`,
     /// `Model::prim_src`). It holds its one value and takes no in-edge;
     /// the checked builds assert that. A call other callers join takes
@@ -828,19 +751,9 @@ node_flags! {
     17 frac set_frac;
     /// One of its values can reach an int consumer (`demand::solve`).
     18 int_demand set_int_demand;
-    /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
-    /// this node no longer holds every value of its sources, so it never
-    /// takes a source's set by sharing (`copy_to`, `try_copy_delivery`).
+    /// Dropping an escaped writer beside TOP prevents sharing the source set.
     19 dropped set_dropped;
-    /// A parameter node (an instance's, a function's): it holds its
-    /// argument marker in place of the markers that arrive (DECISIONS 44).
     20 param set_param;
-    /// A parameter slot only the instance's calls write: its argument
-    /// marker is the caller's argument at each call's result
-    /// (DECISIONS 44 (b)).
-    21 rel set_rel;
-    /// The result node of a run: what it returns of no parameter of the
-    /// run leaves through it as one marker (MRK, `Model::crosses`).
     22 result set_result;
     /// Rule R-GATE-RANGE: a gate relay (DEADARM `live-read`, R2
     /// `guard-read`, `gen_expr/regions.rs`). Once its gate opens it holds
@@ -877,12 +790,6 @@ pub struct StoreSite {
     /// `this.f = v` in this function's body before `this` leaks: a
     /// construction-phase writer for `new f()` instances.
     pub ctor_fn: Option<FnIdx>,
-    /// DECISIONS 149b: the object stored into is reached from `func`'s
-    /// receiver by a chain of loads (`rooted.rs`).
-    pub rooted: bool,
-    /// DECISIONS 149d: rooted, and the object is a load (not `this`): it
-    /// holds a reach marker of the receiver.
-    pub deep: bool,
     /// The evaluated key of an indexed source store. Its solved scalar kind
     /// distinguishes element effects from arbitrary named-property writes.
     pub key_value: Option<NodeId>,
@@ -1000,27 +907,6 @@ pub struct LitSpread {
     pub named: Vec<Atom>,
     pub sites: Vec<(SiteId, Option<Vec<Atom>>)>,
 }
-
-/// DECISIONS 241: the join's values of one function's own properties
-/// (`Model::fn_joined`).
-#[derive(Default, Clone, Debug)]
-pub struct FnJoined {
-    pub keys: Vec<(Atom, NodeId)>,
-    pub any: Option<NodeId>,
-}
-
-/// NATIVE-RUN (CASCADE3): which model a widened builtin run is, for its
-/// shared nodes (`Model::native_site_key`): the builtin function or
-/// namespace dispatched at the call (`NO_RUN` when the run names none),
-/// and its receiver when that is a runtime object (`Object.prototype`, a
-/// builtin prototype or namespace; `NO_RUN` for any other receiver). Two
-/// models dispatched at one call never share a node: each attaches its
-/// own rules to its own nodes. A runtime object's run shares none with a
-/// program object's: an effect a model decides for one receiver (an exact
-/// key on a runtime object, CASCADE F2) is never applied to the other's
-/// values. Runtime objects are finitely many, so the nodes stay finite.
-pub type NativeRun = (Tok, Tok);
-pub const NO_RUN: Tok = u32::MAX;
 
 /// Rule R-SHARED-RELAY: the relays of one store name (`Model::store_relays`).
 #[derive(Default)]

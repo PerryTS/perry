@@ -1,6 +1,45 @@
-//! Product-mode element identity cannot introduce verdict sites or elisions.
+//! Projection of element and array proofs into codegen.
 use super::*;
 use perry_hir::{Expr, Stmt};
+
+#[test]
+fn array_projection_uses_the_control_of_the_analyzed_program() {
+    use perry_wpfacts::{ArrRep, BindingFacts, ElemRep, ModuleBindings, ProgramFacts, Rep};
+
+    let mut facts = ProgramFacts::default();
+    facts.module_paths.push("array.ts".into());
+    let mut bindings = ModuleBindings::default();
+    for (id, elem) in [(7, ElemRep::I32), (8, ElemRep::Boxed)] {
+        bindings.locals.push((
+            id,
+            BindingFacts {
+                rep: Rep::Arr(ArrRep {
+                    elem,
+                    noptr: elem == ElemRep::I32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ));
+    }
+    facts.bindings.push(bindings);
+
+    for (control, at_rest, noptr) in [
+        (None, false, false),
+        (Some("restrep"), true, false),
+        (Some("noptr"), false, true),
+        (None, false, false),
+    ] {
+        facts.sabotage = control.map(str::to_owned);
+        let out = elision_for(&facts, "array.ts", &|_, _, _, _, _| None);
+        let array = |id| match out.local_reps.get(&id) {
+            Some(perry_codegen::FactsRep::Arr(rep)) => *rep,
+            _ => panic!("missing array {id}"),
+        };
+        assert_eq!((array(7).at_rest, array(7).noptr), (at_rest, true));
+        assert_eq!((array(8).at_rest, array(8).noptr), (false, noptr));
+    }
+}
 
 fn clear_element_identity(expr: &mut Expr) {
     match expr {

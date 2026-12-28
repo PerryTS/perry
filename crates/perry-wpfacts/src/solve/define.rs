@@ -71,7 +71,6 @@ impl Model {
         );
         if !literal
             || tpl.has_computed_members
-            || self.is_marker(t)
             || self.is_escaped(t)
             || self.hard.contains_key(&t)
             || self.any_key_written(t)
@@ -375,12 +374,12 @@ impl Model {
         // A `set` that is not callable (nor undefined) makes the define
         // throw (ToPropertyDescriptor 6.2.6.5 step 15.b): no define.
         let no_set = !self.may_hold_callable(d.set);
-        let ok = !self.unit_mode && (sym || (str_key && no_set && !self.global_any_off));
+        let ok = sym || (str_key && no_set && !self.global_any_off);
         // E5 exact key set: a key that is one of finitely many String
         // constants defines exactly those keys (each as a named define does).
         // A key that may be a Symbol: its String spellings (none for a value
         // call, which defined them above).
-        let exact = match (&split, no_set && !self.unit_mode) {
+        let exact = match (&split, no_set) {
             (_, false) => None,
             (Some(_), true) if d.desc != NO_NODE => Some(Vec::new()),
             (Some(atoms), true) => Some(atoms.clone()),
@@ -534,8 +533,7 @@ impl Model {
     }
 
     fn ordinary_symbol_holder(&self, t: Tok) -> bool {
-        !self.unit_mode
-            && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,
                 TmplKind::Class { .. } | TmplKind::Lit { .. } | TmplKind::ObjCreate { .. } | TmplKind::FnInst { .. }))
     }
@@ -561,17 +559,15 @@ impl Model {
     /// known identity defines each by name: the DEFKEY-PROTO receivers and
     /// a function of the program (an ordinary function object, 10.2).
     fn sym_define_holder(&self, t: Tok) -> bool {
-        self.exact_key_define_holder(t)
-            || (!self.unit_mode && matches!(self.toks[t as usize], TokKind::Func(..)))
+        self.exact_key_define_holder(t) || (matches!(self.toks[t as usize], TokKind::Func(..)))
     }
 
     fn exact_key_define_holder(&self, t: Tok) -> bool {
         self.ordinary_symbol_holder(t)
-            || (!self.unit_mode
-                && matches!(
-                    self.toks[t as usize],
-                    TokKind::Proto(_) | TokKind::ClassObj(_)
-                ))
+            || (matches!(
+                self.toks[t as usize],
+                TokKind::Proto(_) | TokKind::ClassObj(_)
+            ))
     }
 
     /// Rule DEF-SHAPE: `Object.defineProperty(o, k, d)` (direct or a value
@@ -589,11 +585,7 @@ impl Model {
     /// any-key path) on a receiver every shape splits (`shape_splits`);
     /// any other define keeps `define_any_old`. True when taken.
     fn define_shaped_key(&mut self, d: DefineAny, t: Tok) -> bool {
-        if self.unit_mode
-            || d.accessor
-            || self.may_hold_callable(d.get)
-            || self.may_hold_callable(d.set)
-        {
+        if d.accessor || self.may_hold_callable(d.get) || self.may_hold_callable(d.set) {
             return false;
         }
         // A Number or BigInt key defines a numeric name, which this rule
@@ -719,7 +711,7 @@ impl Model {
         for &a in atoms {
             // Accessors can arrive after the initial data/getter projection.
             // Their node-to-holder constraints must remain live in that case.
-            if !crate::builtins::global_any_names(self, &self.atoms[a as usize]) {
+            if !crate::builtins::global_any_names(&self.atoms[a as usize]) {
                 continue;
             }
             if !self.global_named_accessor_done.insert((d.id(), a)) {
@@ -810,9 +802,7 @@ impl Model {
     /// The access reaches this holder. OrdinaryGet and OrdinarySet use
     /// the original receiver, and keep the exception in the access's region.
     pub(super) fn symbol_access(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
-        if self.unit_mode
-            || !(crate::builtins::global_object(self, holder)
-                || self.ordinary_symbol_holder(holder))
+        if !(crate::builtins::global_object(self, holder) || self.ordinary_symbol_holder(holder))
             || !self.overlaps_global_symbol(key)
         {
             return;
@@ -853,7 +843,7 @@ impl Model {
             }
         };
         let callee = if setter { set } else { get };
-        let key = (callee, self.acc_lay(origin));
+        let key = (callee, self.recv_lay(origin));
         let (call, this, made) = match self.symbol_calls.get(&key) {
             Some(&(call, this)) => (call, this, false),
             None => {
@@ -1068,8 +1058,7 @@ impl Model {
         // store of `value` under any key, a write whose value the solver
         // names (a read of a declared key takes the declared value and it).
         // No accessor is installed, so no E5 HARD.
-        let host = !self.unit_mode
-            && !d.accessor
+        let host = !d.accessor
             && !self.may_hold_callable(d.get)
             && !self.may_hold_callable(d.set)
             && matches!(self.toks[t as usize],
@@ -1167,7 +1156,7 @@ impl Model {
         // descriptor names, under any key: the store and the accessors
         // below, and `undefined` for an accessor without `get` (10.1.8.1
         // step 6). The rule runs again as `get` and `set` grow.
-        let named = self.ordinary_symbol_holder(t) && !self.is_marker(t);
+        let named = self.ordinary_symbol_holder(t);
         if named {
             if self.any_define_marked.insert((d.id(), t)) {
                 self.mark_hard_any_define(t, d.reason);

@@ -79,7 +79,7 @@ fn seeded_realm_still_runs_interpreter_sinks() {
     m.interp_linked = true;
     crate::builtins::interpreted_code_runs(&mut m);
     assert!(m.realm_held && m.interp_runs && m.global_in_top);
-    assert!(m.thrown_reason.is_some());
+    assert!(m.sunk_nodes.contains(&m.thrown));
     assert!(!m.hold_restart && !m.aborted);
 }
 

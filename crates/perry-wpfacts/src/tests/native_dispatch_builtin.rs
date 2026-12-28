@@ -197,10 +197,6 @@ fn native_dispatch_builtin_refuses_check_sabotage_and_incomplete_worlds() {
             ..Default::default()
         },
         FactsConfig {
-            unit: true,
-            ..Default::default()
-        },
-        FactsConfig {
             max_work: Some(1),
             ..Default::default()
         },

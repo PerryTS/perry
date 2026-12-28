@@ -7,7 +7,7 @@ use super::*;
 /// A: one runtime `Error` for the program. A captured stack on an unknown
 /// target throws the runtime error and the caught one is the next target:
 /// with an error per request each round made a new one and the solve did
-/// not end (also not in the finite fallback). With one it is a few
+/// not end. With one it is a few
 /// thousand units of work.
 #[test]
 fn one_runtime_error_per_program() {

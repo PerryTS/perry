@@ -12,10 +12,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 

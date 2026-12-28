@@ -167,8 +167,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // own Symbol entry, which only a program store makes, or the vtable slot
     // of a program class, which HIR lowering alone registers; no realm object
     // has either), what the program stored once written.
-    if !m.unit_mode
-        && name.as_deref() == Some(crate::model::INSPECT_CUSTOM_METHOD)
+    if name.as_deref() == Some(crate::model::INSPECT_CUSTOM_METHOD)
         && matches!(
             m.toks[t as usize],
             TokKind::Builtin(BuiltinNs::Module(_) | BuiltinNs::Process)
@@ -199,18 +198,18 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 if let Some(ns) = ns_by_name(n) {
                     let birth = m.tok(TokKind::Builtin(ns));
                     declared_global_load(m, t, birth, n, dst);
-                } else if realm_global_object(m, n) {
+                } else if realm_global_object(n) {
                     let birth = super::super::native_protocol::navigator_object(m);
                     declared_global_load(m, t, birth, n, dst);
-                } else if let Some(e) = declared_global_getter(m, n) {
+                } else if let Some(e) = declared_global_getter(n) {
                     declared_global_getter_load(m, t, e, n, dst);
-                } else if !m.unit_mode && global_function(m, n) {
+                } else if global_function(m, n) {
                     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     let key = Key::Named(m.atom(n));
                     m.load_from(g, g, key, dst);
                 } else if matches!(n, "undefined" | "NaN" | "Infinity") {
                     m.add_prim(dst, prim::NUM | prim::UNDEF);
-                } else if !m.unit_mode {
+                } else {
                     // S8: a name the realm declares neither on the global
                     // object nor on its chain: the read is [[Get]](globalThis,
                     // n) (ECMA-262 9.1.1.4.6 GetBindingValue of the global
@@ -223,27 +222,20 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     // object's [[Get]] reads its declared value.
                     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     tok_load(m, g, key, dst);
-                } else {
-                    m.add_top(dst, |_| format!("global {n}"));
-                    m.add_prim(dst, prim::ALL);
                 }
             }
             // REALMVAL: a computed name on the sentinel is [[Get]] of the
             // global object under it (`global_shaped_read`).
-            None if !m.unit_mode => {
+            None => {
                 let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 tok_load(m, g, key, dst);
-            }
-            None => {
-                m.add_top(dst, |_| "global[computed]".into());
-                m.add_prim(dst, prim::ALL);
             }
         },
         TokKind::Builtin(BuiltinNs::GlobalThis) => {
             match name.as_deref() {
-                Some(n) if global_user_key(m, n) || (!m.unit_mode && !global_own_declared(n)) => {
+                Some(n) if global_user_key(m, n) || (!global_own_declared(n)) => {
                     let Key::Named(a) = key else { unreachable!() };
-                    if super::super::native_protocol::global_any_names(m, n) {
+                    if super::super::native_protocol::global_any_names(n) {
                         super::super::native_protocol::global_any_read(m, n, dst);
                     }
                     let f = global_field(m, t, a);
@@ -287,15 +279,15 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     let birth = m.tok(TokKind::Builtin(global_namespace_birth(m, n).unwrap()));
                     declared_global_load(m, t, birth, n, dst);
                 }
-                Some(n) if realm_global_object(m, n) => {
+                Some(n) if realm_global_object(n) => {
                     let birth = super::super::native_protocol::navigator_object(m);
                     declared_global_load(m, t, birth, n, dst);
                 }
-                Some(n) if declared_global_getter(m, n).is_some() => {
-                    let e = declared_global_getter(m, n).unwrap();
+                Some(n) if declared_global_getter(n).is_some() => {
+                    let e = declared_global_getter(n).unwrap();
                     declared_global_getter_load(m, t, e, n, dst);
                 }
-                Some(n) if !m.unit_mode && global_function(m, n) => {
+                Some(n) if global_function(m, n) => {
                     let Key::Named(a) = key else { unreachable!() };
                     super::super::native_protocol::global_any_read(m, n, dst);
                     // What the program stored over it (`program_global_fn`).
@@ -307,7 +299,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
                 // REALMVAL: a computed key, shaped or not, reads the union of
                 // the declared members and program keys it may spell.
-                None if !m.unit_mode => {
+                None => {
                     global_shaped_read(m, t, key, dst);
                 }
                 // PN151 what-if (env PERRY_PN151_GLOBVAL=1): the global
@@ -317,30 +309,13 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 // global_this/populate.rs:827), so no store changes them.
                 // globalThis/global name the global object itself, plus what
                 // was stored there (declared_global_load).
-                Some("NaN" | "Infinity") if !m.unit_mode => m.add_prim(dst, prim::NUM),
-                Some("undefined") if !m.unit_mode => m.add_prim(dst, prim::UNDEF),
-                Some(n @ ("globalThis" | "global")) if !m.unit_mode => {
-                    declared_global_load(m, t, t, n, dst)
-                }
+                Some("NaN" | "Infinity") => m.add_prim(dst, prim::NUM),
+                Some("undefined") => m.add_prim(dst, prim::UNDEF),
+                Some(n @ ("globalThis" | "global")) => declared_global_load(m, t, t, n, dst),
                 Some(n) if hostval_global(m, t, key, n, dst) => {}
                 // REALMVAL: every member %Global% owns has a value side
                 // (RealmManifest::validate) that an arm above reads.
-                Some(n) if !m.unit_mode => unmodelled_member(m, "%Global%", n, dst),
-                _ => {
-                    // A host global, or under a computed key any global: the
-                    // Function constructor only under a key that may be
-                    // "Function" (E14, DECISIONS 235). The program stores
-                    // into the global object only through `__` keys or as
-                    // an escape.
-                    if name.is_none() {
-                        let f = m.tok(TokKind::Builtin(BuiltinNs::Function));
-                        m.add_tok(dst, f);
-                    }
-                    m.add_top(dst, |_| {
-                        format!("globalThis.{}", name.as_deref().unwrap_or("[computed]"))
-                    });
-                    m.add_prim(dst, prim::ALL);
-                }
+                Some(n) => unmodelled_member(m, "%Global%", n, dst),
             }
         }
         TokKind::Builtin(BuiltinNs::ReadlineStdinHandle) => {
@@ -387,22 +362,12 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
             _ if require_function_member(m, t, key, name.as_deref(), dst) => {}
-            _ if !m.unit_mode => {
-                unmodelled_member(m, "require", name.as_deref().unwrap_or("[computed]"), dst)
-            }
-            _ => {
-                let bf = builtin_fn(m, "require.<x>");
-                m.add_tok(dst, bf);
-                m.add_top(dst, |_| {
-                    format!("require.{}", name.as_deref().unwrap_or("[computed]"))
-                });
-                m.add_prim(dst, prim::ALL);
-            }
+            _ => unmodelled_member(m, "require", name.as_deref().unwrap_or("[computed]"), dst),
         },
         TokKind::Builtin(BuiltinNs::Process) => {
             // IPC bootstrap may supply a native closure. Keep the ordinary
             // lookup below too: a process without a channel lacks the key.
-            if !m.unit_mode && !m.process_ipc_sabotage {
+            if !m.process_ipc_sabotage {
                 process_ipc_load(m, key, dst);
             }
             // `process.mainModule` is the CommonJS main record the support
@@ -414,7 +379,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // The namespace object of `node:process` is this token too
             // (`node_module_ns`): its `default` export is the process object
             // itself, which has no such key (`undefined`, below).
-            if !m.unit_mode && m.key_may_name_str(key, "default") {
+            if m.key_may_name_str(key, "default") {
                 m.add_tok(dst, t);
             }
             // A key the realm declares as a host array of strings (`argv`,
@@ -437,9 +402,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 // runtime's value has that type; a write of the
                 // key (a program store, `Object.defineProperty`, unknown code),
                 // now or later in the solve, makes the read opaque.
-                Some(n)
-                    if !m.unit_mode && m.native_property(t, n).and_then(|p| p.prim).is_some() =>
-                {
+                Some(n) if m.native_property(t, n).and_then(|p| p.prim).is_some() => {
                     let p = m
                         .native_property(t, n)
                         .and_then(|p| p.prim)
@@ -451,24 +414,14 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     m.add_prim(dst, p);
                 }
                 // A key the realm declares as a native function reads it.
-                Some(n)
-                    if !m.unit_mode && namespace_native(m, t, BuiltinNs::Process, n).is_some() =>
-                {
+                Some(n) if namespace_native(m, t, BuiltinNs::Process, n).is_some() => {
                     let Key::Named(a) = key else { unreachable!() };
                     ns_load(m, t, BuiltinNs::Process, a, dst);
                 }
                 _ if hostval_load(m, t, "process", key, name.as_deref(), dst) => {}
                 _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
                 // REALMVAL: as `require` above, for the process declaration.
-                _ if !m.unit_mode => {
-                    unmodelled_member(m, "process", name.as_deref().unwrap_or("[computed]"), dst)
-                }
-                _ => {
-                    m.add_top(dst, |_| {
-                        format!("process.{}", name.as_deref().unwrap_or("[computed]"))
-                    });
-                    m.add_prim(dst, prim::ALL);
-                }
+                _ => unmodelled_member(m, "process", name.as_deref().unwrap_or("[computed]"), dst),
             }
         }
         // A node module object: a key its realm declaration names as a
@@ -478,14 +431,11 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         // the program stored there); any other key is not described: ⊤,
         // named.
         TokKind::Builtin(BuiltinNs::Module(module)) => match name.as_deref() {
-            Some(n)
-                if !m.unit_mode
-                    && namespace_native(m, t, BuiltinNs::Module(module), n).is_some() =>
-            {
+            Some(n) if namespace_native(m, t, BuiltinNs::Module(module), n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
                 ns_load(m, t, BuiltinNs::Module(module), a, dst);
             }
-            Some(n) if !m.unit_mode && module_object(m, t, n).is_some() => {
+            Some(n) if module_object(m, t, n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
                 let ns = module_object(m, t, n).expect("guarded");
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -496,7 +446,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // An accessor the object holds or inherits (`performance
             // .timeOrigin`, on `Performance.prototype`) with a declared
             // getter: its declared result on this object.
-            Some(n) if !m.unit_mode && module_getter(m, t, n).is_some() => {
+            Some(n) if module_getter(m, t, n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
                 let e = module_getter(m, t, n).expect("guarded");
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -508,9 +458,8 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // reference (`tls.rootCertificates`): the one array the runtime
             // made, or what the program stored there.
             Some(n)
-                if !m.unit_mode
-                    && m.namespace_string_array(BuiltinNs::Module(module), n)
-                        .is_some() =>
+                if m.namespace_string_array(BuiltinNs::Module(module), n)
+                    .is_some() =>
             {
                 let Key::Named(a) = key else { unreachable!() };
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
@@ -522,7 +471,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 m.edge(arr, dst);
             }
             // Declared as a namespace, `assert.strict` is a host function.
-            Some("prototype") if !m.unit_mode && module == "node:assert.strict" => {
+            Some("prototype") if module == "node:assert.strict" => {
                 let Key::Named(a) = key else { unreachable!() };
                 namespace_members::own_loads::host_prototype(m, t, a, dst, (true, true));
             }
@@ -530,18 +479,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: as `require` above, for the module's namespace
             // declaration.
-            _ if !m.unit_mode => {
-                unmodelled_member(m, module, name.as_deref().unwrap_or("[computed]"), dst)
-            }
-            _ => {
-                m.add_top(dst, |_| {
-                    format!(
-                        "native module ref {module}.{}",
-                        name.as_deref().unwrap_or("[computed]")
-                    )
-                });
-                m.add_prim(dst, prim::ALL);
-            }
+            _ => unmodelled_member(m, module, name.as_deref().unwrap_or("[computed]"), dst),
         },
         // A method has no `prototype`.
         TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_))
@@ -581,9 +519,8 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             Some(n)
                 if members::ns_member(ns, n).is_some()
                     || members::is_host(ns)
-                    || (!m.unit_mode
-                        && (namespace_native(m, t, ns, n).is_some()
-                            || namespace_receiver_getter(m, t, n))) =>
+                    || (namespace_native(m, t, ns, n).is_some()
+                        || namespace_receiver_getter(m, t, n)) =>
             {
                 let Key::Named(a) = key else { unreachable!() };
                 ns_load(m, t, ns, a, dst);
@@ -626,7 +563,6 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let star = m.atom(crate::STAR_KEY);
                 if opaque_written(m, t, star, NativeMiss::Load(dst)) {
                     opaque_member(m, dst);
-                } else {
                 }
                 family_any(m, Some(t), members::ns_chain(ns), None, key, dst);
             }
@@ -666,29 +602,6 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let fc = m.tok(TokKind::Builtin(BuiltinNs::Function));
                 m.add_tok(dst, fc);
             }
-            // DECISIONS 210: another unit's constructor function: its
-            // prototype is its owner's layout's once the owner published it
-            // (a store there is this unit's census report); before that an
-            // unknown value, never a prototype of this unit's own.
-            Some("prototype") if m.foreign_ctor.contains_key(&f) => match m.foreign_ctor[&f] {
-                Some((_, tm)) => {
-                    let p = m.tok(TokKind::Proto(tm));
-                    let a = m.atom("prototype");
-                    let fl = m.field_r(t, a);
-                    m.add_tok(fl, p);
-                }
-                None => {
-                    // Beyond the contract: the owner's chain would take
-                    // what is stored through it unseen. Reported, so the
-                    // owner escapes the function (its chain is ⊤ there).
-                    m.fn_touched.insert(t);
-                    m.add_top(dst, |_| {
-                        "prototype of another unit's constructor function (layout not published)"
-                            .into()
-                    });
-                    m.add_prim(dst, prim::ALL);
-                }
-            },
             Some("prototype") => {
                 m.fn_birth_prototype(t, f);
             }

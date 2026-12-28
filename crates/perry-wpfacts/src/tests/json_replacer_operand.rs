@@ -17,7 +17,7 @@ fn solve(src: &str, rule: bool) -> Model {
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
     let mut g = Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
-    crate::reach::configure(&mut g.m, (!rule).then_some("noreachjsonreplacer"));
+    crate::reach::configure(&mut g, (!rule).then_some("noreachjsonreplacer"));
     g.register_all();
     g.link_exports();
     g.walk_all();

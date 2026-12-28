@@ -96,37 +96,6 @@ impl Model {
         }
     }
 
-    /// Unknown code calls `f`: its `this` is ⊤ (the unknown-code instance's
-    /// and the shared node).
-    /// DECISIONS 116: a contract method published with sealed classes'
-    /// receivers only.
-    pub(crate) fn sealed_method(&self, f: FnIdx) -> bool {
-        self.contract_fns.contains(&f)
-            && self.published_this.get(&f).is_some_and(|rs| {
-                !rs.is_empty()
-                    && rs.iter().all(|r| {
-                        self.recv_class
-                            .get(r)
-                            .is_some_and(|c| self.sealed.contains(c))
-                    })
-            })
-    }
-
-    /// DECISIONS 125: a method run on published receivers runs on an
-    /// instance `t` this unit gave out when the join names `t`'s class (its
-    /// own token `Obj(tm, NO_CTX)` is in the join, `Gen::published_receivers`).
-    pub(crate) fn join_holds(&self, f: FnIdx, t: Tok) -> bool {
-        let Some(&n) = self.this_args.get(&f) else {
-            return true;
-        };
-        let Some(tm) = self.tmpl_of(t) else {
-            return false;
-        };
-        self.tok_index
-            .get(&TokKind::Obj(tm, NO_CTX))
-            .is_some_and(|&w| self.nodes[n as usize].pts.contains_tok(w))
-    }
-
     /// The nodes `this` of function value `ft` reaches its body through:
     /// the shared node, and its instance's when the body is summarized.
     pub(crate) fn this_nodes(&mut self, ft: Tok) -> Vec<NodeId> {
@@ -152,11 +121,7 @@ impl Model {
         let f = self.tok_fn(ft);
         let why = |m: &Self| format!("this of escaped function: {}", m.reasons[reason as usize]);
         let mut dsts = self.this_nodes(ft);
-        // A constructor's field initializers run on every object it runs on
-        // (before its body, as `run_ctor_chain` runs them for a `new`):
-        // another unit's `super()` reaches them through the constructor's
-        // contract, so their stores into the receiver are the contract's
-        // (`this_stores`, DECISIONS 179), not only the body's.
+        // The constructor's field initializers run on the same receivers.
         if let Some(fi) = self.funcs[f as usize]
             .ctor_of
             .filter(|&tm| self.tmpls[tm as usize].ctor == Some(f))
@@ -165,93 +130,15 @@ impl Model {
             let fit = self.funcs[fi as usize].token;
             dsts.extend(self.this_nodes(fit));
         }
-        let insts = self.published_this.get(&f).cloned().unwrap_or_default();
-        // DECISIONS 116: a method of sealed classes only, published through
-        // its contract, runs on the instances this unit gave out (and the
-        // ones it gives out later, `give_out`): no other unit constructs or
-        // extends them, and a reader's `ContractThis` admits nothing else.
-        if self.pub_reason == Some(reason) && self.sealed_method(f) {
-            let given: Vec<Tok> = insts
-                .iter()
-                .flat_map(|r| self.contract_recv.get(r).cloned().unwrap_or_default())
-                .collect();
-            for &d in &dsts {
-                for &t in &given {
-                    self.add_tok(d, t);
-                }
-            }
-            self.given_this.entry(f).or_default().extend(dsts);
-            return;
-        }
-        // A published method's receiver is one more contract parameter
-        // (DECISIONS 57): its marker records what the body does to it, and
-        // stands for instances of the classes it is published with
-        // (DECISIONS 59).
-        let mk = (!insts.is_empty() && self.contract_fns.contains(&f)).then(|| {
-            let mk = self.param_marker_tok(f, u32::MAX);
-            let classes: Vec<TmplId> = insts
-                .iter()
-                .filter_map(|r| self.recv_class.get(r).copied())
-                .collect();
-            self.register_virt(mk, &classes);
-            mk
-        });
-        // Published through its contract, the receiver is the class's
-        // instances (the receiver token) or what the marker stands for: a
-        // reader's `ContractThis` admits nothing else, and reports a use
-        // beyond that (DECISIONS 85). Any other escape lets unknown code
-        // call it with any receiver.
-        let contract_only = mk.is_some() && self.pub_reason == Some(reason);
-        let joined = contract_only && self.this_args.contains_key(&f);
-        if joined {
-            self.given_this
-                .entry(f)
-                .or_default()
-                .extend(dsts.iter().copied());
-        }
         // A method or accessor unknown code holds runs on any receiver that
         // code hands it, as a plain function does (owner 11-26: no class
         // family narrowing until a proof exists; no runtime check backs it).
         for d in dsts {
-            if !contract_only {
-                // The receivers its callers hand: as its parameters.
-                let bound = crate::family_reach::param_bound(self, reason);
-                let sv = self.seed_fn_enter(f);
-                self.add_top_bounded(d, bound, why);
-                self.seed_fn_leave(sv);
-                self.add_prim(d, prim::ALL);
-            }
-            // DECISIONS 107: the receivers the running units published.
-            // DECISIONS 125: they include the instances this unit gave out
-            // (a published class's instance another unit holds may be one
-            // of them), and the ones it gives out later (`give_out`).
-            match self.this_args.get(&f) {
-                Some(&n) if joined => {
-                    self.edge(n, d);
-                    let given: Vec<Tok> = insts
-                        .iter()
-                        .flat_map(|r| self.contract_recv.get(r).cloned().unwrap_or_default())
-                        .filter(|&t| self.join_holds(f, t))
-                        .collect();
-                    for t in given {
-                        self.add_tok(d, t);
-                    }
-                }
-                // DECISIONS 231(a): a constructor runs on its receiver
-                // marker (another unit's `super()`) and on the instances
-                // `new` makes (the contract's construction, DECISIONS 125),
-                // never on the receiver token: no unit calls a constructor
-                // as a method of an instance it holds.
-                _ if self.funcs[f as usize].ctor_of.is_some() => {}
-                _ => {
-                    for &i in &insts {
-                        self.add_tok(d, i);
-                    }
-                }
-            }
-            if let Some(mk) = mk {
-                self.add_tok(d, mk);
-            }
+            let bound = crate::family_reach::param_bound(self, reason);
+            let sv = self.seed_fn_enter(f);
+            self.add_top_bounded(d, bound, why);
+            self.seed_fn_leave(sv);
+            self.add_prim(d, prim::ALL);
         }
     }
 }

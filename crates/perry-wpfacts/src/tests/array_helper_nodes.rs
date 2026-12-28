@@ -49,8 +49,6 @@ fn one_array_used_by_fifty_calls_has_one_helper_node_of_each_kind() {
         &sorted,
         &cfg,
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,
@@ -99,15 +97,7 @@ fn one_array_used_by_fifty_calls_has_one_helper_node_of_each_kind() {
     let read = |v: Vec<u32>| -> Vec<u32> {
         let top = v.contains(&crate::model::TOP);
         v.into_iter()
-            .filter(|&t| {
-                !(top
-                    && crate::solve::escaped_beside_top(
-                        &m.esc_bits,
-                        &m.param_marker,
-                        &m.arg_bits,
-                        t,
-                    ))
-            })
+            .filter(|&t| !(top && crate::solve::escaped_beside_top(&m.esc_bits, t)))
             .collect()
     };
     let mut want = set(fa as usize);

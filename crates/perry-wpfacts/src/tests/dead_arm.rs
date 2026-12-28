@@ -221,8 +221,6 @@ dispatch(b, new Ev());
         &[("t.ts", &hir)],
         &FactsConfig::default(),
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,

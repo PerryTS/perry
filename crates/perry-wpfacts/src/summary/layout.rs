@@ -82,15 +82,6 @@ impl Model {
         if let Some(&c) = self.sum.made_of.get(&key) {
             return c;
         }
-        // WIDEN10: past the work bound (widened) no new maker context: the
-        // birth is the site's own context, the allocation-site token
-        // `Obj(tm, site)` every context-free birth at `site` already is.
-        // It stands for every object a new context would have named (a
-        // join: a token is a summary object, never strongly updated), so
-        // the births past the switch are at most templates x sites.
-        if self.widened {
-            return site;
-        }
         let c = BORN - 1 - self.sum.made.len() as CallId;
         self.sum.made.push((site, maker));
         self.sum.made_of.insert(key, c);
@@ -185,16 +176,8 @@ impl Model {
     /// from, as it births as that object's (`maker_key`): every object of
     /// a persistent structure births the same (site, origin) objects, so
     /// one instance per origin holds them all. What a method reads from
-    /// its receiver stays per receiver (argument markers, DECISIONS 44).
-    /// An argument marker is no object of this unit and births nothing
-    /// here: its runs share the context of a call with no receiver
-    /// (DECISIONS 201). There is one per node, and a run's closure context
-    /// is storage that takes its own marker, so a context per marker made
-    /// a new run per run.
+    /// its receiver stays per receiver.
     pub(crate) fn recv_lay(&self, t: Tok) -> u32 {
-        if marker_top_bit(&self.arg_bits, t) {
-            return LAY_NONE;
-        }
         match self.toks[t as usize] {
             TokKind::Obj(..) if t <= LAY_MASK => LAY_TOK | self.maker_key(t, true),
             _ => self.layout_of(t),

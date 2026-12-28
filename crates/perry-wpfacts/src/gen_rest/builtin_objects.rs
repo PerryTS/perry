@@ -1423,7 +1423,7 @@ impl<'a> Gen<'a> {
     /// a program that stores no handler births none of their families.
     pub(crate) fn runtime_global_handlers(&mut self) {
         let names = perry_realm_table::RUNTIME_GLOBAL_READS;
-        if self.m.unit_mode || self.modules.is_empty() || names.is_empty() {
+        if self.modules.is_empty() || names.is_empty() {
             return;
         }
         let ev = self.m.node_l("runtime-message-event");

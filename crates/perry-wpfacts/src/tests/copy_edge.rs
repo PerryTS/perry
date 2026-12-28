@@ -164,3 +164,56 @@ fn a_node_is_popped_only_after_its_bodys_edges_are_registered() {
     assert_eq!(pops, 1, "copyedge-woken pops the node before the wake");
     assert_ne!(got, want, "copyedge-woken loses the target's own members");
 }
+
+#[test]
+fn a_node_that_dropped_an_escaped_value_keeps_its_own_set() {
+    use crate::model::{TOP, TokKind};
+    let mut m = copy_solver_model();
+    let escaped = m.tok(TokKind::ModNs(900));
+    let a = m.tok(TokKind::ModNs(901));
+    let b = m.tok(TokKind::ModNs(902));
+    let (s, d, e) = (m.node_l("s"), m.node_l("d"), m.node_l("e"));
+    let r = m.reason("escape before delivery");
+    m.escape(escaped, r);
+    m.add(s, &[escaped, a], 0);
+    m.add_tok(d, TOP);
+    m.edge(s, d);
+    m.edge(s, e);
+    m.solve();
+    let has = |m: &crate::model::Model, n, t| m.nodes[n as usize].pts.contains_tok(t);
+    assert!(
+        has(&m, d, TOP) && has(&m, d, a) && !has(&m, d, escaped),
+        "copy_to"
+    );
+    assert!(
+        has(&m, e, escaped) && has(&m, e, a),
+        "no ⊤ beside: delivered"
+    );
+    m.add_tok(s, b);
+    m.solve();
+    assert!(has(&m, d, TOP) && has(&m, d, b), "try_copy_delivery");
+}
+
+#[test]
+fn a_delivery_drops_a_value_that_escapes_before_it_arrives() {
+    use crate::model::{TOP, TokKind};
+    let mut m = copy_solver_model();
+    let escaped = m.tok(TokKind::ModNs(900));
+    let a = m.tok(TokKind::ModNs(901));
+    let (x, s, d) = (m.node_l("x"), m.node_l("s"), m.node_l("d"));
+    m.add(s, &[a], 0);
+    m.add_tok(s, TOP);
+    m.edge(s, d);
+    m.edge(x, s);
+    let r = m.reason("escape during delivery");
+    m.sink_node(x, r);
+    m.solve();
+    m.add(x, &[escaped], 0);
+    m.solve();
+    let has = |m: &crate::model::Model, n, t| m.nodes[n as usize].pts.contains_tok(t);
+    assert!(m.is_escaped_writer(escaped));
+    assert!(
+        has(&m, d, TOP) && has(&m, d, a) && !has(&m, d, escaped),
+        "left out beside ⊤"
+    );
+}

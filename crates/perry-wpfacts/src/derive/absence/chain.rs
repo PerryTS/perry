@@ -185,7 +185,6 @@ pub(in crate::derive) fn class_absent(m: &Model, kind: &TmplKind, ts: &[Tok], a:
 /// is one: no lookup of the solve took it as a receiver.
 pub(crate) fn unmade_literal_proto(m: &Model, t: Tok) -> bool {
     !m.proto_node.contains_key(&t)
-        && !m.virt_protos.contains_key(&t)
         && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(m.tmpls[tm as usize].kind, TmplKind::Lit { enum_image: false, .. }))
 }

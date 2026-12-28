@@ -230,10 +230,9 @@ impl<'a> Gen<'a> {
             return a;
         }
         let name = format!(
-            "{}{}{}#{}",
+            "{}{}#{}",
             crate::model::SY_PREFIX,
             self.mods[mi as usize].path_short(),
-            self.unit_suffix(),
             self.sym_sites.len()
         );
         let a = self.m.atom(&name);

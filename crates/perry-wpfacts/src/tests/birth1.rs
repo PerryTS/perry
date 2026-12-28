@@ -23,7 +23,6 @@ fn facts_cfg(src: &str, dynamic_code: Option<String>) -> crate::ProgramFacts {
     crate::compute(
         &list,
         &FactsConfig {
-            unit_io: true,
             dynamic_code,
             ..Default::default()
         },
@@ -74,13 +73,7 @@ fn birth1_a_keep_frozen_global() {
     assert!(v.iter().all(no), "{v:?}");
 }
 
-// KEEP (rule GS): code the program cannot see may overwrite a program-owned
-// global key: interpreted code (`new Function` of a run-time string) and,
-// in unit mode, the stores of another unit. R-GLOBAL (owner 2026-11-18)
-// covers only unknown code holding the realm in whole-program mode. The
-// interpreter is linked (`dynamic_code`): without it no interpreted code
-// runs. The call of the constructed value, which holds the realm, replaces no
-// global under R-GLOBAL step 2 (owner 2026-11-18, closed world 2026-11-14).
+// The interpreter must be linked for the dynamic call to hold the realm.
 #[test]
 fn birth1_a_keep_interpreted_code() {
     let pf = facts_cfg(
@@ -95,25 +88,28 @@ fn birth1_a_keep_interpreted_code() {
 }
 
 #[test]
-fn birth1_a_keep_unit_mode() {
-    let src = "const g = globalThis as Record<string, unknown>;\n\
-               g[\"myWindow\"] = 1;\n";
-    let path = "a.ts".to_string();
-    let module = perry_parser::parse_typescript(src, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
-    let h = [(path, hir)];
-    let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let pf = crate::compute(
-        &list,
-        &FactsConfig {
-            unit: true,
-            unit_io: true,
-            ..Default::default()
-        },
-    );
-    let v = verdicts(&pf, "myWindow", true);
-    eprintln!("BIRTH1 A-keep-unit {v:?}");
-    assert!(v.iter().all(no), "{v:?}");
+fn birth1_a_imported_freeze_blocks_a_global_store() {
+    let source =
+        r#"import "./lock"; const g = globalThis as Record<string, unknown>; g["myWindow"] = 1;"#;
+    let ast = perry_parser::parse_typescript(source, "a.ts").unwrap();
+    let mut main = perry_hir::lower_module(&ast, "a", "a.ts").unwrap();
+    main.imports[0].resolved_path = Some("lock.ts".into());
+    for (init, frozen) in [
+        ("export {};", false),
+        ("Object.freeze(globalThis); export {};", true),
+    ] {
+        let ast = perry_parser::parse_typescript(init, "lock.ts").unwrap();
+        let lock = perry_hir::lower_module(&ast, "lock", "lock.ts").unwrap();
+        let pf = crate::compute(
+            &[("a.ts".into(), &main), ("lock.ts".into(), &lock)],
+            &FactsConfig::default(),
+        );
+        let v = verdicts(&pf, "myWindow", true);
+        assert!(
+            !v.is_empty() && v.iter().all(|x| no(x) == frozen),
+            "{init}: {v:?}"
+        );
+    }
 }
 
 // KEEP (rule B): a getter of the key on a class the receiver's class

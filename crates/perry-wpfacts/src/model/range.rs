@@ -46,12 +46,7 @@ pub const BIG: i64 = 1 << 60;
 /// product was assigned to kept the interval of its other values.
 fn sound_bounds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_INT_BOUNDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_INT_BOUNDS"))
 }
 
 /// Growths of one node's interval before its bounds widen to the next
@@ -89,12 +84,7 @@ const WIDE_LADDER: [i64; 6] = [
 /// bound past u32::MAX jumps to 2^53 as before the rule.
 fn wide_rungs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_WIDE_RUNGS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_WIDE_RUNGS"))
 }
 
 /// The next threshold at or above an upper bound: a [`LADDER`] rung, then a

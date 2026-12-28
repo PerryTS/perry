@@ -293,7 +293,7 @@ pub(in crate::builtins) fn accessor_call(
     nargs: usize,
     result: bool,
 ) -> (CallId, bool) {
-    let home = m.fam_home(t);
+    let home = 0;
     let mk = |m: &mut Model, l: &'static str| {
         let n = m.node_l(l);
         m.set_native_frame(n, home);

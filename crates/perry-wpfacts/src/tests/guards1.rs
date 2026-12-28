@@ -11,10 +11,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -129,10 +126,7 @@ fn interp_facts(src: &str) -> crate::ProgramFacts {
     let path = fixture_source_path("a.ts");
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = foreign_code(perry_hir::lower_module(&module, "a", &path).expect("lowers"));
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..interp_cfg()
-    };
+    let cfg = FactsConfig { ..interp_cfg() };
     crate::compute(&[(path.clone(), &hir)], &cfg)
 }
 

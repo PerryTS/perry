@@ -5,6 +5,73 @@ use crate::builtins;
 use crate::model::*;
 
 impl Model {
+    /// A [[Set]] of `a` on an instance of `tm` may make no own data
+    /// property: ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor climbs the
+    /// chain while the key is absent (step 1.b), and a property it finds
+    /// there decides the store: an accessor's setter runs, or the store
+    /// fails without one (steps 5-7), and a non-writable data property makes
+    /// it fail (step 2.a). Either way the receiver gains no own `a`, and a
+    /// later [[Get]] (10.1.8.1) answers from the chain. Such a property is
+    /// an accessor a class body of the chain declares (`Tmpl::accessor_keys`),
+    /// a computed member that may name `a`, or a key a definition put on
+    /// one of the chain's prototypes while solving (`proto_defined_key`).
+    pub(super) fn chain_accessor_key(&self, tm: TmplId, a: Atom) -> bool {
+        let mut cur = Some(tm);
+        while let Some(c) = cur {
+            let t = &self.tmpls[c as usize];
+            if t.accessor_keys.contains(&a)
+                || t.has_computed_members
+                || self.proto_defined_key(c, a)
+            {
+                return true;
+            }
+            cur = t.parent;
+        }
+        false
+    }
+
+    /// The prototype of class `c` holds `a` (or any key: `STAR_KEY`) as a
+    /// key a definition made: `Model::accessor_keys` of the prototype, which
+    /// `Object.defineProperty` / `defineProperties` and an accessor install
+    /// fill for an accessor and for a data descriptor alike (its attributes
+    /// may make it non-writable). `note_proto_key_defined` re-runs the
+    /// lookups an own key answered before the definition was seen.
+    fn proto_defined_key(&self, c: TmplId, a: Atom) -> bool {
+        if self.protodef_sabotage {
+            return false;
+        }
+        self.tok_index
+            .get(&TokKind::Proto(c))
+            .and_then(|p| self.accessor_keys.get(p))
+            .is_some_and(|ks| {
+                self.accessor_key_in(ks, a)
+                    || self
+                        .atom_index
+                        .get(crate::STAR_KEY)
+                        .is_some_and(|s| ks.contains(s))
+            })
+    }
+
+    /// Is `owner` `tm` or an ancestor of it: the static parent, then the
+    /// parents `super()` ran (`parent_links`, §17.2).
+    pub(crate) fn has_ancestor(&self, tm: TmplId, owner: TmplId) -> bool {
+        let mut work = vec![tm];
+        let mut seen: Vec<TmplId> = Vec::new();
+        while let Some(c) = work.pop() {
+            if c == owner {
+                return true;
+            }
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
+            let t = &self.tmpls[c as usize];
+            work.extend(t.parent);
+            work.extend(t.parent_links.iter().copied());
+        }
+        false
+    }
+
     /// `a` is a key every object of spread literal `tm` holds.
     pub(crate) fn spread_sure(&self, tm: TmplId, a: Atom) -> bool {
         self.lit_spread.get(&tm).is_some_and(|l| {
@@ -61,8 +128,7 @@ impl Model {
     /// DECISIONS 234: does own key `a` shadow the builtin prototypes on
     /// every object `t` denotes? It does when each of them holds `a` as an
     /// own data property from birth (a definite birth key of a fact unit,
-    /// no key of which can disappear; for a receiver token or marker, of
-    /// each class it stands for, `class_holds`), and nothing redefined `a`
+    /// no key of which can disappear), and nothing redefined the key
     /// on a builtin prototype or through ⊤ (`reshaped_keys`), where a setter
     /// or a read-only value would intercept the store that makes the key.
     pub(crate) fn shadows(&self, t: Tok, a: Atom) -> bool {
@@ -93,15 +159,6 @@ impl Model {
             return false;
         }
         let top = self.top_reshaped_any || self.top_reshaped_keys.contains(&a);
-        if let Some(classes) = self.virt_protos.get(&t) {
-            if self.virt_tok_open.contains(&t) {
-                return false;
-            }
-            // Instances of these classes made in another unit may have
-            // escaped there, unseen here: a delete or defineProperty
-            // through ⊤ revokes the key on them.
-            return !top && !classes.is_empty() && classes.iter().all(|&p| self.class_holds(p, a));
-        }
         match self.tmpl_of(t) {
             Some(tm) => {
                 self.tmpls[tm as usize].kind.is_fact_unit()
@@ -112,27 +169,6 @@ impl Model {
             }
             None => false,
         }
-    }
-
-    /// Every instance of class `p` and of each subclass holds `a` as an own
-    /// data property: a definite birth key of `p` (its constructor runs in
-    /// every subclass's `super()`), no instance or receiver of `p` met a
-    /// delete, defineProperty or `with` (`inst_lose`; the keys an instance
-    /// gains, `virt_open`, take none away), no accessor on the chain
-    /// intercepts the store,
-    /// and no subclass of another unit defines `a` or deletes or redefines
-    /// a key (census `override a of p`, `override * of p`).
-    fn class_holds(&self, p: TmplId, a: Atom) -> bool {
-        let tp = &self.tmpls[p as usize];
-        let star = self.atom_index.get(crate::STAR_KEY).copied();
-        tp.definite.contains(&a)
-            && !self.keys_unsure.contains(&p)
-            && !self.inst_lose.contains(&p)
-            && !self.chain_accessor_key(p, a)
-            && !self
-                .override_keys
-                .get(&p)
-                .is_some_and(|v| v.contains(&a) || star.is_some_and(|s| v.contains(&s)))
     }
 
     /// The key a lookup of `key` on `t` finds as an own data property of
@@ -151,7 +187,6 @@ impl Model {
         self.optimistic_json_key
             && matches!(key, Key::Any(_))
             && t != TOP
-            && !self.is_marker(t)
             && match &self.toks[t as usize] {
                 // A template's prototype stands for the rest of the chain of
                 // its instances (the transitive link `cv_of(q, ..)` of
@@ -219,35 +254,28 @@ impl Model {
                         .is_some_and(|&f| self.nodes[f as usize].pts.contains_tok(p))
                 });
         }
-        let mut cs: Vec<TmplId> = self.tmpl_of(t).into_iter().collect();
-        if let Some(ps) = self.virt_protos.get(&t) {
-            cs.extend(ps.iter().copied());
-        }
-        if cs.is_empty()
-            || !cs
-                .iter()
-                .all(|&c| !self.inst_escaped.contains(&c) && !self.chain_accessor_key(c, a))
-        {
+        let Some(c) = self.tmpl_of(t) else {
+            return false;
+        };
+        if self.inst_escaped.contains(&c) || self.chain_accessor_key(c, a) {
             return false;
         }
-        if !self.virt_protos.contains_key(&t) {
-            if let Some(tm) = self.tmpl_of(t) {
-                let tp = &self.tmpls[tm as usize];
-                // A realm birth's declared own field (`realm_born`) is made
-                // as a literal's is.
-                if matches!(
-                    tp.kind,
-                    crate::model::TmplKind::Lit { .. }
-                        | crate::model::TmplKind::Class {
-                            literal_shape: true,
-                            ..
-                        }
-                ) || self.realm_born.contains(&tm)
-                {
-                    return !self.keys_unsure.contains(&tm)
-                        && !self.inst_lose.contains(&tm)
-                        && (tp.definite.contains(&a) || self.spread_sure(tm, a));
-                }
+        if let Some(tm) = self.tmpl_of(t) {
+            let tp = &self.tmpls[tm as usize];
+            // A realm birth's declared own field (`realm_born`) is made
+            // as a literal's is.
+            if matches!(
+                tp.kind,
+                crate::model::TmplKind::Lit { .. }
+                    | crate::model::TmplKind::Class {
+                        literal_shape: true,
+                        ..
+                    }
+            ) || self.realm_born.contains(&tm)
+            {
+                return !self.keys_unsure.contains(&tm)
+                    && !self.inst_lose.contains(&tm)
+                    && (tp.definite.contains(&a) || self.spread_sure(tm, a));
             }
         }
         self.shadows(t, a) && !self.chain_takes_set(t, a)
@@ -266,7 +294,7 @@ impl Model {
     /// object, the accessors and computed members of its template,
     /// `defined_keys`), an object a HARD operation met (defineProperty
     /// under a computed key, freeze / seal: its keys' attributes are no
-    /// longer known), one the model does not hold (⊤, a marker), or an
+    /// longer known), one the model does not hold (⊤), or an
     /// object whose [[Set]] is not the ordinary one or that holds
     /// non-writable keys from birth (a Proxy, a function, a native object).
     /// `%Object.prototype%` and the realm's prototypes are `shadows`'s
@@ -284,20 +312,11 @@ impl Model {
                 work.push(p);
             }
         };
-        match self.virt_protos.get(&t) {
-            Some(cs) => {
-                for &c in cs {
-                    class_proto(self, c, &mut work);
-                }
-            }
-            None => {
-                if let Some(c) = self.tmpl_of(t) {
-                    class_proto(self, c, &mut work);
-                }
-                if let Some(&pn) = self.proto_node.get(&t) {
-                    work.extend(self.nodes[pn as usize].pts.to_sorted());
-                }
-            }
+        if let Some(c) = self.tmpl_of(t) {
+            class_proto(self, c, &mut work);
+        }
+        if let Some(&pn) = self.proto_node.get(&t) {
+            work.extend(self.nodes[pn as usize].pts.to_sorted());
         }
         let mut seen: Vec<Tok> = Vec::new();
         while let Some(o) = work.pop() {
@@ -305,7 +324,7 @@ impl Model {
                 continue;
             }
             seen.push(o);
-            if o == TOP || self.is_marker(o) {
+            if o == TOP {
                 return true;
             }
             if matches!(self.toks[o as usize], TokKind::ObjectProto)
@@ -413,11 +432,8 @@ impl Model {
     /// A lookup (a read or a method call) that skipped the builtin members
     /// (`shadows`): resumed by `flush_shadowed` once the key no longer
     /// shadows them.
-    pub(crate) fn note_shadowed(&mut self, t: Tok, a: Atom, act: ChainAct, own_members: bool) {
-        self.shadowed
-            .entry(t)
-            .or_default()
-            .push((a, act, own_members));
+    pub(crate) fn note_shadowed(&mut self, t: Tok, a: Atom, act: ChainAct) {
+        self.shadowed.entry(t).or_default().push((a, act));
         self.file_shadow_index(t, a);
     }
 
@@ -429,11 +445,7 @@ impl Model {
             self.shadowed_by_key.entry(a).or_default().push(t);
         }
         if self.shadowed_classed.insert(t) {
-            let mut cs: Vec<TmplId> = self.tmpl_of(t).into_iter().collect();
-            if let Some(ps) = self.virt_protos.get(&t) {
-                cs.extend(ps.iter().copied());
-            }
-            for c in cs {
+            if let Some(c) = self.tmpl_of(t) {
                 self.shadowed_by_class.entry(c).or_default().push(t);
             }
         }
@@ -506,23 +518,19 @@ impl Model {
     }
 
     /// The builtin members a lookup of `key` on `t` finds unless an own key
-    /// shadows them (`shadow_key`): those of `t`'s own kind (`own_members`)
+    /// shadows them (`shadow_key`): those of `t`'s own kind
     /// and the chain's builtin prototypes; for a method call, each of them
     /// is a callee.
-    pub(crate) fn builtin_members(&mut self, t: Tok, key: Key, act: ChainAct, own_members: bool) {
+    pub(crate) fn builtin_members(&mut self, t: Tok, key: Key, act: ChainAct) {
         match act {
             ChainAct::Lookup { .. } => self.chain_step(0, t, t, key, act),
             ChainAct::Load(dst, _) => {
                 let cv = self.cv(t, key);
                 self.edge(cv, dst);
-                if own_members {
-                    self.with_b(|m| builtins::tok_load(m, t, key, dst));
-                }
+                self.with_b(|m| builtins::tok_load(m, t, key, dst));
             }
             ChainAct::Call(call) => {
-                if own_members {
-                    self.with_native(call, |m, call| builtins::own_method(m, t, key, call));
-                }
+                self.with_native(call, |m, call| builtins::own_method(m, t, key, call));
                 // Methods on the chain (shared) and builtin prototype
                 // methods.
                 let cv = self.cv(t, key);
@@ -561,12 +569,12 @@ impl Model {
                 continue;
             };
             let mut kept = Vec::new();
-            for (a, act, own_members) in reads.into_list() {
+            for (a, act) in reads.into_list() {
                 if self.shadows(t, a) {
-                    kept.push((a, act, own_members));
+                    kept.push((a, act));
                     continue;
                 }
-                self.builtin_members(t, Key::Named(a), act, own_members);
+                self.builtin_members(t, Key::Named(a), act);
             }
             if !kept.is_empty() {
                 self.shadowed.insert(t, kept.into_iter().collect());
@@ -617,12 +625,8 @@ impl Model {
         crate::host::legacy::replay_hidden(self);
     }
 
-    /// The template of object `t` and its classes up the chain (for a
-    /// receiver token or marker: the classes it stands for).
+    /// The template of the object and its ancestor classes.
     fn inst_classes(&self, t: Tok) -> Vec<TmplId> {
-        if let Some(ps) = self.virt_protos.get(&t) {
-            return ps.clone();
-        }
         let Some(tm) = self.tmpl_of(t) else {
             return Vec::new();
         };
@@ -672,22 +676,6 @@ impl Model {
     /// the object; a key a class prototype of its chain defines stops it
     /// before `Object.prototype`.
     pub(crate) fn note_chain_miss(&mut self, t: Tok, key: Key) {
-        // On a marker the miss site is another unit's: the contract names
-        // it (`reach_keys`) and the caller runs it on its argument
-        // (`Cons::Miss`), where the argument may not own the key
-        // (DECISIONS 242, contract half).
-        if self.is_marker(t) {
-            if let Key::Named(a) = key {
-                if self.is_private_atom(a) {
-                    return;
-                }
-            }
-            let ks = self.marker_reads.entry(t).or_default();
-            if !ks.contains(&key) {
-                ks.push(key);
-            }
-            return;
-        }
         let Some(tm) = self.tmpl_of(t) else {
             return;
         };
@@ -717,14 +705,5 @@ impl Model {
         let tpl = &mut self.tmpls[tm as usize];
         tpl.chain_miss = true;
         tpl.chain_miss_open |= open;
-    }
-
-    /// DECISIONS 242 (contract half): a defineProperty on marker `t`
-    /// (`None`: under a computed key), published per parameter.
-    pub(crate) fn note_marker_define(&mut self, t: Tok, key: Option<Atom>, data: bool) {
-        let ds = self.marker_defines.entry(t).or_default();
-        if !ds.contains(&(key, data)) {
-            ds.push((key, data));
-        }
     }
 }

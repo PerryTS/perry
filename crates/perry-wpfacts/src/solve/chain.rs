@@ -52,15 +52,6 @@ impl Model {
                 }
                 // What the walk's accessors throw reaches each site's region.
                 let rn = self.node_l("walk-raise");
-                // FB-WALK-SITE: the sites wait for the walk's first value.
-                if self.fb_walk && !self.unit_mode {
-                    for w in [n, rn] {
-                        if w != n || !store {
-                            self.walk_live_pending.insert(w, Vec::new());
-                            self.cons(w, Cons::WalkLive);
-                        }
-                    }
-                }
                 self.walk_nodes.insert((origin, t, key, kind), (n, rn));
                 ((n, rn), true)
             }
@@ -71,7 +62,7 @@ impl Model {
             ChainAct::Lookup { .. } => NO_NODE,
         };
         if region != NO_NODE {
-            self.walk_edge(rn, region);
+            self.edge(rn, region);
         }
         match act {
             ChainAct::Load(dst, _) | ChainAct::Lookup { dst, .. } => {
@@ -80,7 +71,7 @@ impl Model {
                         d.acc_src.entry(n).or_insert(origin);
                     }
                 }
-                self.walk_edge(n, dst)
+                self.edge(n, dst)
             }
             ChainAct::Store(src, _) => match self.walk_store_pending.get_mut(&n) {
                 Some(v) => v.push(src),
@@ -149,25 +140,6 @@ impl Model {
         };
         self.cons(p, Cons::VisitHolders { origin, key, act });
         self.cons(s, Cons::VisitStop { origin, key, act });
-    }
-
-    /// FB-WALK-SITE: walk node `n`'s edge to site node `dst`, made now if
-    /// `n` already holds a value, else when it first does (`walk_live`).
-    fn walk_edge(&mut self, n: NodeId, dst: NodeId) {
-        match self.walk_live_pending.get_mut(&n) {
-            Some(v) => v.push(dst),
-            None => self.edge(n, dst),
-        }
-    }
-
-    /// FB-WALK-SITE: walk node `n` holds its first value: the site edges
-    /// it waited with are made, and it feeds its sites from now on.
-    pub(crate) fn walk_live(&mut self, n: NodeId) {
-        if let Some(dsts) = self.walk_live_pending.remove(&n) {
-            for dst in dsts {
-                self.edge(n, dst);
-            }
-        }
     }
 
     /// A store walk found a consumer: its sites' sources flow from now on.
@@ -333,7 +305,7 @@ impl Model {
                 vec![c]
             }
             TokKind::Proto(c) => vec![c],
-            _ => self.virt_protos.get(&of).cloned().unwrap_or_default(),
+            _ => Vec::new(),
         };
         for c in starts {
             let mut cur = Some(c);
@@ -429,7 +401,7 @@ impl Model {
                 // what it hands to unknown code raises into the call's region.
                 let native = builtins::proto_native(self, start, key);
                 self.with_native(call, |m, call| {
-                    m.native_frame(call, native, Some(start), |m| {
+                    m.native_frame(call, native, |m| {
                         builtins::proto_method(m, start, origin, key, call)
                     })
                 });

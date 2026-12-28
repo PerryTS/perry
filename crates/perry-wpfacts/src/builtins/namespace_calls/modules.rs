@@ -10,8 +10,8 @@ use crate::builtins::*;
 /// answers [[Get]] of every key on it, a well-known symbol key included
 /// (`loads::tok_load`, REALMVAL: a key it lacks reads `undefined`, or what
 /// a write stored).
-pub(crate) fn declaration_answers_keys(m: &Model, ns: BuiltinNs) -> bool {
-    !m.unit_mode && ns != BuiltinNs::Other && members::ns_statics(ns).members.is_none()
+pub(crate) fn declaration_answers_keys(ns: BuiltinNs) -> bool {
+    ns != BuiltinNs::Other && members::ns_statics(ns).members.is_none()
 }
 
 /// A call of the Worker global's own native `n` (`%WorkerGlobal%.<n>`,
@@ -136,7 +136,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // literal (`createRequire(import.meta.url)("./l.cjs")`) names no
     // registered path either. Per unit the registry is another unit's
     // value, ⊤, as in `requirePathModule`.
-    if !m.unit_mode {
+    {
         let reg = m.cjs_union;
         m.cons(reg, Cons::CjsPublish { dst: ret });
     }

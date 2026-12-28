@@ -12,7 +12,7 @@ use crate::model::{Atom, Model, TOP, Tok, TokKind};
 /// Whole program only (no unit mode, no unseen module, whose writes the
 /// solve does not replay). The receiver holds no primitive (`undefined`
 /// throws, a primitive's family member is another proof), no ⊤ and no
-/// Proxy, left nothing out, and every token that is not a closed marker
+/// Proxy, left nothing out, and every token
 /// (at least one) is
 /// - G: the global object, the key a realm-declared own data property of
 ///   %Global% no store reaches (`builtins::global_declared_unwritten`);
@@ -24,7 +24,7 @@ use crate::model::{Atom, Model, TOP, Tok, TokKind};
 ///   a builtin prototype, by the program or through ⊤, unless the DEC 250
 ///   lock makes the read final (`builtin_protos_unwritten`).
 pub(crate) fn pure_read(m: &Model, a: Atom, toks: &[Tok], prim: u16, dropped: bool) -> bool {
-    if m.unit_mode || m.unseen_module_runs || m.aborted || m.is_private_atom(a) {
+    if m.unseen_module_runs || m.aborted || m.is_private_atom(a) {
         return false;
     }
     if prim != 0 || dropped || toks.contains(&TOP) {
@@ -32,9 +32,6 @@ pub(crate) fn pure_read(m: &Model, a: Atom, toks: &[Tok], prim: u16, dropped: bo
     }
     let mut any = false;
     for &t in toks {
-        if m.closed_marker(t) {
-            continue;
-        }
         any = true;
         let pure = match m.toks[t as usize] {
             TokKind::Builtin(_) if crate::builtins::global_object(m, t) => {

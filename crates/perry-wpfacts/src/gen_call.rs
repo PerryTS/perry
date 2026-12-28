@@ -295,10 +295,7 @@ impl<'a> Gen<'a> {
                     && spread.is_empty()
                     && fused_fill_receiver(object);
                 self.new_array_site = None;
-                let o = match self.ns_member(fx.module, object, property, true) {
-                    Some(o) => o,
-                    None => self.expr(fx, object),
-                };
+                let o = self.expr(fx, object);
                 if fused_fill {
                     // DESIGN-p4l1 §2.6: `new Array(k).fill(v)` is born
                     // hole-free. The receiver is the fresh array, with no
@@ -462,18 +459,6 @@ impl<'a> Gen<'a> {
             // as globalThis.setTimeout. Import/module bindings shadow them.
             // Unit contracts retain their direct model. The whole-program
             // path below reads the same value an alias reads.
-            Expr::ExternFuncRef { name, .. }
-                if self.m.unit_mode
-                    && crate::builtins::global_function(&self.m, name)
-                    && !self.is_import(fx.module, name)
-                    && !self.mods[fx.module as usize].scope.contains_key(name) =>
-            {
-                let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
-                let recv = self.tok_node(t);
-                let recv = self.callee_gate(fx, recv);
-                let key = self.m.atom(name);
-                self.mcall(recv, Key::Named(key), args, spread)
-            }
             Expr::ExternFuncRef { name, .. } if self.is_runtime_extern(fx.module, name) => {
                 self.zs_observe(&args);
                 self.runtime_extern(fx, name, args, spread, vec![])
@@ -555,8 +540,7 @@ impl<'a> Gen<'a> {
     /// name and the main realm declares neither on the global object nor
     /// on its chain (`sentinel_user_global`).
     pub(crate) fn bare_user_global(&self, mi: u32, object: &Expr, property: &str) -> bool {
-        !self.m.unit_mode
-            && matches!(object, Expr::GlobalGet(0))
+        matches!(object, Expr::GlobalGet(0))
             && !self.modules[mi as usize]
                 .1
                 .globals
@@ -605,7 +589,7 @@ impl<'a> Gen<'a> {
             .extern_funcs
             .iter()
             .any(|(n, _, _)| n == name);
-        if !self.m.unit_mode && !name.starts_with("js_") && !declared_extern {
+        if !name.starts_with("js_") && !declared_extern {
             let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
             let dst = self.m.node_l("global-function-value");
             let key = Key::Named(self.m.atom(name));
@@ -1071,9 +1055,6 @@ impl<'a> Gen<'a> {
     /// (the runtime's ReferenceError) for a name nobody declares. `None` in
     /// unit mode (another unit may bind the name).
     pub(crate) fn global_binding(&mut self, name: &str) -> Option<NodeId> {
-        if self.m.unit_mode {
-            return None;
-        }
         let g = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
         let gn = self.tok_node(g);
         let a = self.m.atom(name);
@@ -1631,7 +1612,7 @@ impl<'a> Gen<'a> {
             // `typeof` = "undefined"), as the load `globalThis.NAME` is.
             // Whole-program mode only: in per-unit mode another unit's
             // stores are unseen, so the read stays unknown.
-            "js_global_get_or_throw_unresolved" | "js_global_get_optional" if !self.m.unit_mode => {
+            "js_global_get_or_throw_unresolved" | "js_global_get_optional" => {
                 let Some(k) = lit(0) else {
                     return self.extern_fail(name, &args, &spread);
                 };
@@ -1655,7 +1636,7 @@ impl<'a> Gen<'a> {
             // `syncBuiltinESMExports()`, which copies `module.exports[k]`. So
             // it holds what key `k` of the module object reads: the realm's
             // declaration, or what the program stored there.
-            "js_native_module_named_esm_export_value" if !self.m.unit_mode => {
+            "js_native_module_named_esm_export_value" => {
                 let (Some(module), Some(k)) = (lit(0), lit(1)) else {
                     return self.extern_fail(name, &args, &spread);
                 };

@@ -8,6 +8,54 @@ use super::*;
 const PRECISE_HANDED_INTRINSICS: u32 = 64;
 
 impl Model {
+    /// Everything that reaches `n` escapes (once per node: no sink nodes).
+    #[track_caller]
+    pub fn sink_node(&mut self, n: NodeId, reason: u32) {
+        if let Some(l) = self.ledger.as_mut() {
+            if l.dropped(std::panic::Location::caller(), n, false) {
+                return;
+            }
+            l.sink(n, reason, std::panic::Location::caller());
+        }
+        if self.stop_top.is_some() {
+            self.seed_sink(n, reason, true);
+        }
+        if let Some(d) = &mut self.diagnostic {
+            if let Some(c) = d.cause_node.filter(|&c| c != n) {
+                d.store_top.entry(n).or_insert(c);
+            }
+        }
+        // The native's region gets what that code may throw once a value
+        // reaches `n` (HandRaise), not when the sink is attached: an empty
+        // slot (`fetch(url)`: no `init`, no `init.body`) hands nothing.
+        if let Some(c) = self.cur_native_call {
+            let region = self.calls[c as usize].region;
+            let seen = self.hand_raise.get(&(n, region)).is_some_and(|&k| k != 0);
+            debug_assert_eq!(
+                seen,
+                self.nodes[n as usize]
+                    .cons
+                    .iter()
+                    .any(|x| matches!(x, Cons::HandRaise { region: r } if *r == region)),
+                "hand_raise of ({n}, {region}) differs from the live HandRaise rules of the node"
+            );
+            if region != u32::MAX && !seen {
+                self.cons(n, Cons::HandRaise { region });
+            }
+        }
+        // Per level: a node sunk with a contract reason is sunk again with
+        // a writer reason (`Model::writes_any`), never the other way.
+        let first = if self.writes_any(reason) {
+            self.sunk_nodes.insert(n);
+            self.sunk_writer_nodes.insert(n)
+        } else {
+            !self.sunk_writer_nodes.contains(&n) && self.sunk_nodes.insert(n)
+        };
+        if first {
+            self.cons(n, Cons::TopSink { reason });
+        }
+    }
+
     /// Unknown code calls `fi`: every argument is unknown (`args_all`), and
     /// its `arguments` object holds ⊤ at any index: an element store, which
     /// ends an exact object's exactness (rule ARGS-POS, `index_slots_merge`).
@@ -309,9 +357,7 @@ impl Model {
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
         // global; interpreted code that runs writes any program global.)
-        if (self.unit_mode || self.unseen_module_runs)
-            && crate::builtins::dynamic_function_ctor(self, t)
-        {
+        if (self.unseen_module_runs) && crate::builtins::dynamic_function_ctor(self, t) {
             crate::builtins::interpreted_code_runs(self);
         }
         // Unknown code may call the `syncBuiltinESMExports` it holds.
@@ -320,126 +366,17 @@ impl Model {
         {
             crate::builtins::esm_sync_may_run(self);
         }
-        // Another unit's function the census broke, forwarded where no
-        // contract describes it: its owner already lets unknown code call it
-        // (any receiver, any arguments, DECISIONS 209), so its leaving tells
-        // nothing more, and no class it is a member of leaves with it
-        // (DECISIONS 212).
-        if let TokKind::Func(f, _) = self.toks[t as usize] {
-            let fi = &self.funcs[f as usize];
-            if fi.func_id == u32::MAX
-                && !self.broken_fns.is_empty()
-                && self.broken_fns.contains(&format!("fn:{}", fi.name))
-                && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED
-            {
-                return;
-            }
-        }
         // Each time: `t` itself, an intrinsic, is written by no code it is
         // handed to (`escape_writes`), but this code may be the first that
         // may write the object of its `prototype`.
         if !self.chain_escape && builtins::builtin_function(self, t) {
             builtins::host_prototype_escapes(self, t, reason);
         }
-        if let Some(&old) = self.escaped.get(&t) {
-            let contract = |m: &Self, r: u32| {
-                m.pub_reason == Some(r)
-                    || m.field_fn_reason == Some(r)
-                    || m.closed_pub_reason == Some(r)
-            };
-            if contract(self, old) && !contract(self, reason) {
-                if let TokKind::Func(f, _) = self.toks[t as usize] {
-                    // DECISIONS 212: a contract function that left through
-                    // its contract only and now also through no contract (a
-                    // value no contract describes, DECISIONS 203; unknown
-                    // code) is called by that code with any receiver and
-                    // any arguments, which no unit publishes: its `this` and
-                    // parameters take ⊤ beside what the contract gave them.
-                    if self.contract_fns.contains(&f) && self.funcs[f as usize].func_id != u32::MAX
-                    {
-                        self.escaped.insert(t, reason);
-                        if !self.funcs[f as usize].lexical_this {
-                            self.escape_this(t, reason);
-                        }
-                        self.escape_fn_params(t, reason);
-                    }
-                    // DECISIONS 210: one that left with its properties
-                    // (`escape_props`): that code may construct it, which no
-                    // unit publishes (`ctor_runs`).
-                    if self.props_escaped.contains_key(&t) {
-                        self.construct_unknown(t, f, reason);
-                    }
-                }
-            }
-            // Handed by contract before, now to code that may write it under
-            // any key: it gets those writes, and what it reaches is held
-            // by that code too (once per token).
+        if self.escaped.contains_key(&t) {
             if !self.is_escaped_writer(t) && self.escape_writes(t, reason) {
                 self.with_s(|m| m.escape_inner(t, reason, true));
             }
             return;
-        }
-        // Another unit's class, instance, prototype or function (a
-        // stand-in) published onward leaves with its owner's contract, as a
-        // result forwards it (DECISIONS 79/104; DECISIONS 120: every
-        // publication): the next unit reads it through that contract,
-        // nothing of this unit leaves with it, and it is no census report
-        // of this unit. What this unit stores into it is (`Gen::reports`).
-        // A closed contract's users are known to its owner: it escapes.
-        // Interpreted code would hold it beyond any contract (decision 150).
-        if self.interp_free
-            && self.dyn_eval.is_none()
-            && (self.pub_reason == Some(reason) || self.closed_pub_reason == Some(reason))
-            && !self.is_cell_arr(t)
-            && self.stand_in(t)
-        {
-            return;
-        }
-        // DECISIONS 174: another unit's value read through cell `thrown`
-        // reaches interpreted code as that unit threw it. The first unit to
-        // throw it escaped it (each thrower sinks what it throws), and that
-        // is its write; the others re-escaped it, each publishing ⊤ for
-        // what it reaches (opencode: every unit ⊤ for the ~210 arrays the
-        // program throws, 27M cell writes in round 3).
-        if self.thrown_reason == Some(reason) && self.thrown_in.contains(&t) && self.stand_in(t) {
-            return;
-        }
-        if self.closed_pub_reason == Some(reason) {
-            if let TokKind::Func(f, _) = self.toks[t as usize] {
-                if self.closed_params.contains_key(&f) {
-                    if self.closed_pub.insert(t) {
-                        self.escape_fn_params(t, reason);
-                    }
-                    return;
-                }
-            }
-        }
-        // DECISIONS 210: a function of this unit published through its
-        // contract (`contract_fns`; an export, a published literal's field,
-        // a contract result): its code is the contract (markers on its
-        // parameters, any receiver), and its own properties leave with it
-        // (`escape_props`), all but `prototype`: a reader reaches that only
-        // as the owner's published `new <f>` layout's (`foreign_ctor`), a
-        // store into it or a read of it before the layout exists is its
-        // census report (`fn_touched`). So the instances this unit
-        // constructs keep their chain, as a published class's do.
-        if self.pub_reason == Some(reason) || self.field_fn_reason == Some(reason) {
-            if let TokKind::Func(f, _) = self.toks[t as usize] {
-                if self.contract_fns.contains(&f) && self.funcs[f as usize].func_id != u32::MAX {
-                    self.mark_use(t, crate::model::MARK_ESCAPE);
-                    self.mark_escaped(t, reason);
-                    self.rel(|| format!("escaped {t}"));
-                    // Its own properties are read by code no contract
-                    // describes (DECISIONS 212).
-                    let rp = self.beyond_contract(reason);
-                    self.escape_props(t, rp);
-                    if !self.funcs[f as usize].lexical_this {
-                        self.escape_this(t, reason);
-                    }
-                    self.escape_fn_params(t, reason);
-                    return;
-                }
-            }
         }
         // A builtin prototype as the operand of a compiled construct the
         // model does not follow (`Gen::fail_closed`) may get any key written
@@ -469,9 +406,6 @@ impl Model {
         {
             let what = format!("reaches unmodeled code ({})", self.reasons[reason as usize]);
             crate::builtins::note_native_write(self, t, None, &what);
-            if let Some(s) = self.shared_of(t) {
-                self.note_shared(SharedWrite::Unmodeled(s));
-            }
         }
         // The global object given to unknown code puts ⊤ in reach of the
         // program's stores into ⊤ (`global_in_top`): each is recorded with
@@ -486,20 +420,9 @@ impl Model {
         // writes an arbitrary global name.
         if builtins::global_object(self, t) {
             crate::builtins::note_global_in_top(self);
-            self.note_shared(SharedWrite::Unmodeled(Shared::Builtin(
-                BuiltinNs::GlobalThis,
-            )));
         }
-        // Per unit, unknown code includes the other units' code: a
-        // runtime-owned object escaping reaches code that holds it as ⊤, and
-        // that code's stores into ⊤ may land in it (`units::shared_closure`).
-        // A value contract names one instead (`ValueContract::shared`): its
-        // readers hold it, nothing escapes. The runtime's own code never
-        // writes one (above). One reached along an escaped value's prototype
-        // chain is not given: a store into ⊤ is no store into a builtin
-        // prototype, as whole-program facts hold of ⊤ from unknown code. The
-        // global object takes no part: escaped, it already puts ⊤ in reach
-        // of stores into ⊤ (`global_in_top`).
+        // Only a value handed directly to unknown code exposes the shared object to
+        // writes. The global object uses global_in_top instead.
         if self.chain_escape && builtins::builtin_function(self, t) {
             return;
         }
@@ -508,14 +431,16 @@ impl Model {
                 .shared_of(t)
                 .filter(|_| !builtins::global_object(self, t))
             {
-                if self.explain && !self.shared_out.contains(&SharedWrite::Handed(s.clone())) {
-                    eprintln!(
-                        "perry: wpfacts explain: handed {} by {}",
-                        self.tok_name(t),
-                        self.reasons[reason as usize]
-                    );
+                if self.handed_shared.insert(s) {
+                    if self.explain {
+                        eprintln!(
+                            "perry: wpfacts explain: handed {} by {}",
+                            self.tok_name(t),
+                            self.reasons[reason as usize]
+                        );
+                    }
+                    builtins::note_handed_to_unknown(self);
                 }
-                self.note_shared(SharedWrite::Handed(s));
             }
         }
         // Runtime-owned objects do not "escape": unknown code already holds
@@ -562,34 +487,6 @@ impl Model {
         self.with_s(|m| m.escape_inner(t, reason, false));
         for s in self.wide_sites(t) {
             self.escape(s, reason);
-        }
-    }
-
-    /// Another unit's class, instance, prototype, function or array this
-    /// unit holds through a contract (a stand-in).
-    fn stand_in(&self, t: Tok) -> bool {
-        let fwd = |f: Option<FnIdx>| f.is_some_and(|f| self.funcs[f as usize].forwarded);
-        match self.toks[t as usize] {
-            TokKind::Obj(tm, _) if self.is_cell_arr(t) => matches!(
-                self.tmpls[tm as usize].kind,
-                TmplKind::Arr { site: u32::MAX, .. } | TmplKind::BObj { site: u32::MAX, .. }
-            ),
-            TokKind::Obj(tm, _) | TokKind::ClassObj(tm) | TokKind::Proto(tm) => {
-                self.foreign.contains_key(&tm) && fwd(self.tmpls[tm as usize].ctor)
-            }
-            TokKind::Func(f, _) => fwd(Some(f)),
-            _ => false,
-        }
-    }
-
-    /// DECISIONS 212: the reason what a value escaping with `reason`
-    /// reaches escapes with: a publication (`pub_reason`, a published
-    /// literal's field function) describes the value itself, not what
-    /// unknown code then reads from it (DECISIONS 203, `UNDESCRIBED`).
-    pub(crate) fn beyond_contract(&mut self, reason: u32) -> u32 {
-        match self.pub_reason == Some(reason) || self.field_fn_reason == Some(reason) {
-            true => self.reason(crate::r#gen::UNDESCRIBED),
-            false => reason,
         }
     }
 
@@ -642,10 +539,7 @@ impl Model {
         if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
             self.seed_tok(t, false);
         }
-        if fresh
-            && self.stop_top.is_some()
-            && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
-        {
+        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_bits, t) {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons
@@ -681,15 +575,7 @@ impl Model {
         if fresh {
             self.later_changed();
         }
-        if fresh
-            && self.stop_top.is_some()
-            && super::escaped_beside_top(
-                &self.esc_writer_bits,
-                &self.param_marker,
-                &self.arg_bits,
-                t,
-            )
-        {
+        if fresh && self.stop_top.is_some() && super::escaped_beside_top(&self.esc_writer_bits, t) {
             let why = format!(
                 "a value is marked escaped ({}): beside ⊤ it is that ⊤ (escaped_beside_top)",
                 self.reasons
@@ -736,18 +622,6 @@ impl Model {
         }
     }
 
-    /// Escaped `f` (`reason`) has callers in unknown code, which retain its
-    /// result and may catch what it throws: true unless it is a contract
-    /// function published through its contract (an export or a published
-    /// literal's field, DECISIONS 210) or with known closed callers
-    /// (DECISIONS 19), whose callers are the units' modeled calls.
-    pub(crate) fn unknown_caller(&self, f: FnIdx, reason: u32) -> bool {
-        !self.contract_fns.contains(&f)
-            || (self.pub_reason != Some(reason)
-                && self.field_fn_reason != Some(reason)
-                && !(self.closed_pub_reason == Some(reason) && self.closed_params.contains_key(&f)))
-    }
-
     /// Unknown code calls `f`: unknown arguments, the result escapes.
     pub(crate) fn escape_fn_params(&mut self, ft: Tok, reason: u32) {
         self.diagnostic_entry_begin(ft, reason);
@@ -765,7 +639,7 @@ impl Model {
         // known closed callers), it may catch what it throws: the throw
         // region feeds ESCRAISE, the escape sink of escape-made calls
         // (DESIGN SEEDE section 8).
-        if self.unknown_caller(f, reason) {
+        {
             let raise = self.raise_of(f);
             let esc = self.esc_raise;
             if let Some(d) = &mut self.diagnostic {
@@ -779,17 +653,6 @@ impl Model {
         }
         let fi = self.funcs[f as usize].clone();
         let why = |m: &Self| format!("param of escaped function: {}", m.reasons[reason as usize]);
-        // A closed function's callers are known: what they pass. Only
-        // through its publication (decision 19); any other escape lets
-        // unknown code call it.
-        let closed = if self.closed_pub_reason == Some(reason) {
-            self.closed_params.get(&f).cloned()
-        } else {
-            None
-        };
-        // DECISIONS 119: published through its contract only, a parameter
-        // is its marker, the whole argument: no ⊤, no primitive kinds.
-        let contract_only = self.contract_fns.contains(&f) && self.pub_reason == Some(reason);
         for (i, &p) in fi.params.iter().enumerate() {
             // A hidden capture parameter holds its class environment slot
             // whoever calls (DECISIONS 117).
@@ -797,16 +660,9 @@ impl Model {
                 self.edge(env, p);
                 continue;
             }
-            match closed.as_ref().and_then(|c| c.get(i).copied()) {
-                Some(a) => self.edge(a, p),
-                None => {
-                    if !contract_only {
-                        let bound = crate::family_reach::param_bound(self, reason);
-                        self.add_top_bounded(p, bound, why);
-                        self.add_prim(p, prim::ALL);
-                    }
-                }
-            }
+            let bound = crate::family_reach::param_bound(self, reason);
+            self.add_top_bounded(p, bound, why);
+            self.add_prim(p, prim::ALL);
         }
         // The rest parameter is the fresh array the call makes, whoever
         // calls: unknown arguments are its elements, never the array itself
@@ -818,30 +674,6 @@ impl Model {
             let bound = crate::family_reach::param_bound(self, reason);
             self.add_top_bounded(r, bound, why);
             self.add_prim(r, prim::ALL);
-        }
-        if self.contract_fns.contains(&f) {
-            // Design §11.2: other units call it through its contract.
-            for (i, &p) in fi.params.iter().enumerate() {
-                if self.capture_param(f, i).is_some() {
-                    continue;
-                }
-                let mk = self.param_marker_tok(f, i as u32);
-                self.add_tok(p, mk);
-                // DECISIONS 148: what the running units pass, beside it.
-                if contract_only {
-                    if let Some(&a) = self.method_params.get(&f).and_then(|v| v.get(i)) {
-                        if a != NO_NODE {
-                            self.edge(a, p);
-                        }
-                    }
-                }
-            }
-            self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
-            self.contract_rets.push((f, fi.ret));
-            if self.unknown_caller(f, reason) {
-                self.sink_node(fi.ret, reason);
-            }
-            return;
         }
         self.args_unknown(&fi, crate::family_reach::param_bound(self, reason), why);
         // A constructor's `this` is the instance it makes, whoever calls:
@@ -960,271 +792,6 @@ impl Model {
         self.term_preds = Some(tp);
     }
 
-    /// A class published to other units as a contract (design §11.2), not
-    /// an escape: they may construct it with unknown arguments, read every
-    /// field of what they construct (getters run, contents leave), call its
-    /// methods and accessors on those instances, and use its static members
-    /// as unknown code does. Its methods run with `this` = ⊤ (any receiver)
-    /// and that instance. Everything else they do to it (stores, opening
-    /// operations, the prototype or a method used as a value, passing it to
-    /// code outside the program) is their census report; a broken class is
-    /// published as an escape instead.
-    ///
-    /// A method called by another unit runs on one of those instances: its
-    /// `this` holds the class's receiver token. Reading through it gives ⊤
-    /// (as reading through ⊤ does: the method sees whatever other units did),
-    /// and storing into it, an opening operation on it or its escape happen
-    /// to the constructed instance (`contract_recv`). Reading the instance's
-    /// own contents there would run every method over every value other
-    /// units can put in it (commander's Command: 217 receiver layouts per
-    /// method).
-    ///
-    /// When a class of another unit extends it (`extended`), its
-    /// constructor is a function contract as well, run on any receiver (a
-    /// subclass instance's `super()`): `this` is ⊤ there, so its sites are
-    /// proven behind the entry guard only (DECISIONS 57). A class with no
-    /// constructor code publishes an empty constructor contract.
-    ///
-    /// A `sealed` class (DECISIONS 116) is one no other unit names: it is
-    /// published because this unit gives its instances out. No other unit
-    /// constructs or extends it, so its methods run on those instances
-    /// only (`Model::escape_this`), never on an unknown receiver.
-    pub(crate) fn publish_class(
-        &mut self,
-        tm: TmplId,
-        reason: u32,
-        extended: bool,
-        no_code: bool,
-        sealed: bool,
-    ) -> Vec<(Atom, NodeId)> {
-        if sealed {
-            self.sealed.insert(tm);
-        }
-        let cobj = self.tok(TokKind::ClassObj(tm));
-        let inst = self.tok(TokKind::Obj(tm, NO_CTX));
-        let rt = self.tmpls.len() as TmplId;
-        let display = format!("{}:receiver", self.tmpls[tm as usize].display);
-        self.tmpls.push(Template {
-            kind: TmplKind::BObj {
-                module: 0,
-                site: 0,
-                what: "contract receiver",
-            },
-            display,
-            birth_keys: Vec::new(),
-            definite: Vec::new(),
-            declared: Vec::new(),
-            reserved: Vec::new(),
-            inert_definite: Vec::new(),
-            inert_reads: Vec::new(),
-            parent: None,
-            ctor: None,
-            native_parent: None,
-            accessor_keys: Vec::new(),
-            has_computed_members: false,
-            named_writes: false,
-            field_init: None,
-            proto_members: Vec::new(),
-            parent_value: None,
-            parent_links: Vec::new(),
-            null_proto: false,
-            chain_miss: false,
-            chain_miss_open: false,
-            species: None,
-            per_evaluation: false,
-            static_methods: Vec::new(),
-        });
-        let recv = self.tok(TokKind::Obj(rt, NO_CTX));
-        let any = self.field_any(recv);
-        self.add_top(any, |m| {
-            format!(
-                "receiver of a method another unit calls: {}",
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(any, prim::ALL);
-        // The instance other units construct has the class's prototype.
-        self.proto_node(inst);
-        // A sealed class's receiver stands for the instances given out
-        // only: no other unit constructs one.
-        self.contract_recv
-            .insert(recv, if sealed { Vec::new() } else { vec![inst] });
-        self.contract_recv_of.insert(tm, recv);
-        self.recv_class.insert(recv, tm);
-        // `this.m()` through the receiver finds the class's `m` (DECISIONS 59).
-        self.register_virt(recv, &[tm]);
-        // Static members and the class object's own fields. A static
-        // private field (`#x`, `Model::private_atom`) is named by the
-        // class body only: it is no member of the published class.
-        let pa = self.atom("prototype");
-        let mut named: Vec<(Atom, NodeId)> = self
-            .fields
-            .iter()
-            .filter(|&(&(h, a), _)| h == cobj && a != pa && !self.is_private_atom(a))
-            .map(|(&(_, a), &n)| (a, n))
-            .collect();
-        named.sort_unstable();
-        let mut statics: Vec<NodeId> = named.iter().map(|&(_, n)| n).collect();
-        statics.extend(self.field_any.get(&cobj).copied());
-        statics.sort_unstable();
-        // Other units call a static method on the class object, through
-        // its function contract (§11.2: a static member is part of the
-        // class contract; its result is checked like any contract result).
-        for &n in &statics {
-            for t in self.nodes[n as usize].pts.to_sorted() {
-                if let TokKind::Func(f, _) = self.toks[t as usize] {
-                    let broken = self
-                        .broken_fns
-                        .contains(&format!("fn:{}", self.funcs[f as usize].name));
-                    if !self.is_escaped(t) && self.funcs[f as usize].func_id != u32::MAX && !broken
-                    {
-                        self.contract_fns.insert(f);
-                        // A static function leaves through its contract
-                        // (markers on its parameters), whatever else the
-                        // static holds (DECISIONS 173).
-                        self.escape(t, reason);
-                    }
-                    // Its receiver is the class object, whatever call
-                    // runs it: every instance of a summarized body sees it.
-                    if !self.funcs[f as usize].lexical_this {
-                        let this = self.this_any(t);
-                        self.add_tok(this, cobj);
-                    }
-                }
-            }
-        }
-        // A named static leaves as a published value binding does (DECISIONS
-        // 173): the caller checks it after the solve (`Gen::contract_check`),
-        // so an instance of this class it holds is given out, not escaped
-        // with its prototype chain. What a computed key holds is unknown.
-        if let Some(&any) = self.field_any.get(&cobj) {
-            self.sink_node(any, reason);
-        }
-        // Methods along the chain inside the unit: they run on `inst` and on
-        // unknown receivers.
-        let ca = self.atom("constructor");
-        let mut cur = Some(tm);
-        let mut members: Vec<NodeId> = Vec::new();
-        while let Some(c) = cur {
-            // Another unit's class (a stand-in parent): its methods are that
-            // unit's, called through its contract (DECISIONS 57).
-            if self.foreign.contains_key(&c) {
-                break;
-            }
-            let proto = self.tok(TokKind::Proto(c));
-            members.extend(
-                self.fields
-                    .iter()
-                    .filter(|&(&(h, a), _)| h == proto && a != ca)
-                    .map(|(_, &n)| n),
-            );
-            members.extend(self.field_any.get(&proto).copied());
-            cur = self.tmpls[c as usize].parent;
-        }
-        members.sort_unstable();
-        // Each method (and the constructor) is also a function contract
-        // (DECISIONS 57): other units pass its arguments by their marks,
-        // and its receiver marker publishes what it does to `this`, so a
-        // subclass instance of another unit can run it.
-        for &n in &members {
-            for t in self.nodes[n as usize].pts.to_sorted() {
-                if let TokKind::Func(f, _) = self.toks[t as usize] {
-                    let rs = self.published_this.entry(f).or_default();
-                    if !rs.contains(&recv) {
-                        rs.push(recv);
-                    }
-                    let broken = self
-                        .broken_fns
-                        .contains(&format!("fn:{}", self.funcs[f as usize].name));
-                    if !self.is_escaped(t) && self.funcs[f as usize].func_id != u32::MAX && !broken
-                    {
-                        self.contract_fns.insert(f);
-                    }
-                }
-            }
-        }
-        let t = &self.tmpls[tm as usize];
-        match t.ctor {
-            Some(ctor) if extended => {
-                let ft = self.funcs[ctor as usize].token;
-                let broken = self
-                    .broken_fns
-                    .contains(&format!("fn:{}", self.funcs[ctor as usize].name));
-                if !self.is_escaped(ft) && self.funcs[ctor as usize].func_id != u32::MAX && !broken
-                {
-                    self.published_this.entry(ctor).or_default().push(recv);
-                    self.contract_fns.insert(ctor);
-                    self.escape_fn_params(ft, reason);
-                    self.escape_this(ft, reason);
-                    self.ctor_published.insert(tm);
-                }
-            }
-            // No constructor code: what construction does to the receiver
-            // is the class's own shape (its field initializers), whoever
-            // extends it; an extension through a value (a CommonJS
-            // `require`) names no import the census could match
-            // (DECISIONS 99).
-            None if no_code => {
-                self.ctor_published.insert(tm);
-            }
-            _ => {}
-        }
-        for n in members {
-            self.sink_node(n, reason);
-        }
-        if sealed {
-            return named;
-        }
-        // Other units construct it with unknown arguments.
-        let ret = self.node_l("contract-new");
-        let args_n = self.node_l("contract-args");
-        self.add_top(args_n, |m| {
-            format!(
-                "constructor args from another unit: {}",
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(args_n, prim::ALL);
-        // A closed class (design §18.13): what the constructing units pass.
-        let ctor = self.tmpls[tm as usize].ctor;
-        let mut args = match ctor.and_then(|f| self.closed_params.get(&f)) {
-            Some(nodes) => nodes.clone(),
-            None => vec![args_n; 8],
-        };
-        // Its hidden capture parameters take the class's environment, not
-        // what the constructing unit passes (DECISIONS 117).
-        if let Some(f) = ctor {
-            for i in 0..self.funcs[f as usize].params.len() {
-                if let Some(env) = self.capture_param(f, i) {
-                    if args.len() <= i {
-                        args.resize(i + 1, args_n);
-                    }
-                    args[i] = env;
-                }
-            }
-        }
-        let call = self.calls.len() as CallId;
-        self.calls.push(CallSite {
-            arg_list: crate::model::ArgList::Unstated,
-            ordered_spreads: Vec::new(),
-            first_arg_fixed: false,
-            spread_pos: None,
-            this: ThisArg::Undef,
-            args,
-            spread: vec![],
-            ret,
-            site: 0,
-            region: self.esc_raise,
-            fwd_of: None,
-        });
-        self.contract_new.insert(call);
-        self.why_mint(call, None, u32::MAX);
-        self.construct(call, cobj);
-        // ... and read its fields: they leave key by key, described by the
-        // class contract (`Gen::fields_leave`, DECISIONS 88).
-        named
-    }
-
     /// DECISIONS 210/211: unknown code constructs a function of this unit
     /// that escaped, with unknown arguments, and its instance escapes, as
     /// for an escaped class (`escape_inner`). The one path for "unknown code
@@ -1247,11 +814,7 @@ impl Model {
     pub(crate) fn construct_unknown(&mut self, t: Tok, f: FnIdx, reason: u32) {
         let fi = &self.funcs[f as usize];
         let np = fi.params.len().max(1);
-        // Published through its contract, the units constructing it pass
-        // their arguments (`ctor_runs`): constructed by `Gen::published_ctors`.
-        let published = self.pub_reason == Some(reason) || self.field_fn_reason == Some(reason);
-        if published
-            || fi.lexical_this
+        if fi.lexical_this
             || fi.gen_step()
             || fi.ctor_of.is_some()
             || fi.func_id == u32::MAX
@@ -1288,220 +851,23 @@ impl Model {
         self.sink_node(ret, reason);
     }
 
-    /// DECISIONS 210: unknown code holds function `t` (published through
-    /// its contract): it reads and writes any own property but `prototype`
-    /// (that one is the published layout's chain, `escape`). Each named
-    /// property leaves; what a computed key stores leaves; a read under an
-    /// unknown key reads what unknown code wrote; its accessors run as for
-    /// any escaped object.
-    pub(crate) fn escape_props(&mut self, t: Tok, reason: u32) {
-        if self.props_escaped.insert(t, reason).is_some() {
-            return;
-        }
-        let published =
-            self.unit_mode && self.reasons[reason as usize] == crate::r#gen::UNDESCRIBED;
-        let pa = self.atom("prototype");
-        let keys: Vec<Atom> = self.field_keys.get(&t).cloned().unwrap_or_default();
-        for a in keys {
-            if a != pa {
-                let n = self.fields[&(t, a)];
-                match published {
-                    true => self.cons(n, Cons::TopSink { reason }),
-                    false => self.escape_prop(t, n, reason),
-                }
-            }
-        }
-        let any = self.field_any(t);
-        self.cons(any, Cons::TopSink { reason });
-        // DECISIONS 241: published to another unit (`UNDESCRIBED`), its own
-        // properties hold what the units store there, each publishing its
-        // stores (`fn_stored`): every holder reads their join. Only unknown
-        // code makes them unknown (`fn_props_top`).
-        if !published {
-            self.fn_props_top.insert(t);
-            let all = self.all_fields(t);
-            self.add_top_held(
-                all,
-                t,
-                Some(crate::family_reach::TopBound::Propagated),
-                |m| {
-                    format!(
-                        "property of an escaped function: {}",
-                        m.reasons[reason as usize]
-                    )
-                },
-            );
-            self.add_prim(all, prim::ALL);
-        }
-        let w = self.node_l("escaped-store");
-        self.add_top_held(w, t, Some(crate::family_reach::TopBound::Propagated), |m| {
-            format!(
-                "stored into an escaped function: {}",
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(w, prim::ALL);
-        self.escaped_accessor_runs(t, w, reason);
-    }
-
-    /// A named property `n` of function `t` whose properties left
-    /// (`escape_props`): unknown code writes it and reads what it holds.
-    pub(crate) fn escape_prop(&mut self, t: Tok, n: NodeId, reason: u32) {
-        self.add_top_held(n, t, Some(crate::family_reach::TopBound::Propagated), |m| {
-            format!(
-                "property of an escaped function {t}: {}",
-                m.reasons[reason as usize]
-            )
-        });
-        self.add_prim(n, prim::ALL);
-        self.cons(n, Cons::TopSink { reason });
-    }
-
-    /// DECISIONS 210: the instances of this unit's constructor function
-    /// `f` (template `tm`), constructed here for the units that construct
-    /// it, are a layout those units hold (`contracts::fn_inst_contract`).
-    /// The functions on its prototype (`Proto(tm)`, what `f.prototype`
-    /// holds) run on `inst` and on unknown receivers, each a contract
-    /// function, as a published class's methods do (`publish_class`); any
-    /// other value there leaves.
-    pub(crate) fn publish_fn_inst(&mut self, f: FnIdx, tm: TmplId, inst: Tok, reason: u32) {
-        let ca = self.atom("constructor");
-        let proto = self.tok(TokKind::Proto(tm));
-        let mut members: Vec<NodeId> = self
-            .field_keys
-            .get(&proto)
-            .into_iter()
-            .flatten()
-            .filter(|&&a| a != ca)
-            .map(|&a| self.fields[&(proto, a)])
-            .collect();
-        members.extend(self.field_any.get(&proto).copied());
-        members.sort_unstable();
-        members.dedup();
-        for &n in &members {
-            for t in self.nodes[n as usize].pts.to_sorted() {
-                if let TokKind::Func(g, _) = self.toks[t as usize] {
-                    let broken = self
-                        .broken_fns
-                        .contains(&format!("fn:{}", self.funcs[g as usize].name));
-                    if !self.is_escaped(t) && self.funcs[g as usize].func_id != u32::MAX && !broken
-                    {
-                        self.contract_fns.insert(g);
-                    }
-                    if !self.funcs[g as usize].lexical_this {
-                        for this in self.this_nodes(t) {
-                            self.add_tok(this, inst);
-                        }
-                    }
-                }
-            }
-        }
-        for n in members {
-            self.sink_node(n, reason);
-        }
-        let _ = f;
-    }
-
-    /// This unit gives `t`, an instance of its published class `tm`, to
-    /// other units (a contract result or value): they call its methods, so
-    /// what those do to their receiver happens to `t` as well, replayed
-    /// from the receiver's log and forwarded from now on. True when `t` is
-    /// new here.
-    pub(crate) fn give_out(&mut self, tm: TmplId, t: Tok) -> bool {
-        let Some(&recv) = self.contract_recv_of.get(&tm) else {
-            return false;
-        };
-        let given = self.contract_recv.entry(recv).or_default();
-        if given.contains(&t) {
-            return false;
-        }
-        given.push(t);
-        // A sealed class's methods (DECISIONS 116) and the methods run on
-        // published receivers (DECISIONS 125) run on `t` from now on.
-        let sealed = self.sealed.contains(&tm);
-        let ds: Vec<NodeId> = self
-            .given_this
-            .iter()
-            .filter(|(f, _)| {
-                self.published_this
-                    .get(f)
-                    .is_some_and(|rs| rs.contains(&recv))
-            })
-            .filter(|&(&f, _)| sealed || self.join_holds(f, t))
-            .flat_map(|(_, ds)| ds.iter().copied())
-            .collect();
-        for d in ds {
-            self.add_tok(d, t);
-        }
-        for e in self.recv_log.get(&recv).cloned().unwrap_or_default() {
-            match e {
-                crate::model::RecvEffect::Store(key, src, site) => {
-                    self.store_into(t, key, src, site)
-                }
-                crate::model::RecvEffect::Hard(kind, reason) => self.mark_hard(t, kind, reason),
-                crate::model::RecvEffect::Escape(reason) => self.escape(t, reason),
-            }
-        }
-        true
-    }
-
     /// `up`: `t` escaped by contract before and is now handed to code that
     /// may write it (`writes_any`): only the writes and what carries the
     /// escape on run again; what the first escape did once stays done.
     pub(super) fn escape_inner(&mut self, t: Tok, reason: u32, up: bool) {
-        // DECISIONS 212: a value that escapes beyond any contract under the
-        // publication reason (no stand-in forwarded, no contract function)
-        // is held by code no contract describes: what it reaches leaves
-        // beyond any contract too (DECISIONS 203), its contract functions
-        // included (`escape`).
-        let reason = self.beyond_contract(reason);
         if matches!(
             self.toks[t as usize],
             TokKind::BuiltinFn(Native::StackGetter(_))
         ) {
             builtins::stack_hook_escape(self, reason);
         }
-        self.mark_escape_why(t, &|m: &Self| match m
-            .diagnostic
-            .as_ref()
-            .and_then(|d| d.esc_ctx.last())
-        {
-            Some(o) => format!("{o} / escape: {}", m.reasons[reason as usize]),
-            None => format!("escape: {}", m.reasons[reason as usize]),
-        });
         // Handed by contract (owner premise Phase B, 2026-11-23: the runtime
         // and host act on a handed value only as the builtin's contract
         // states): no write under any key, no unknown value stored. Code no
         // contract describes (`writes_any`) may write it.
         let wr = self.escape_writes(t, reason);
         if !up {
-            self.virt_escape(t);
             self.note_inst(t, false);
-        }
-        if let Some(is) = self.contract_recv.get(&t).cloned() {
-            self.recv_log
-                .entry(t)
-                .or_default()
-                .push(crate::model::RecvEffect::Escape(reason));
-            for i in is {
-                self.escape(i, reason);
-            }
-        }
-        // A marker: unknown code gets what it stands for, and what that
-        // reaches (its fields are its reach markers). The values sit beside
-        // it and escape there (DECISIONS 111).
-        if self.is_marker(t) {
-            let r = self.reach_of(t);
-            self.mark_escape_why(r, &|m: &Self| match m
-                .diagnostic
-                .as_ref()
-                .and_then(|d| d.esc_ctx.last())
-            {
-                Some(o) => format!("{o} / escape: {}", m.reasons[reason as usize]),
-                None => format!("escape: {}", m.reasons[reason as usize]),
-            });
-            self.mark_escaped(t, reason);
-            return;
         }
         if up {
             self.mark_writer(t, reason);
@@ -1514,17 +880,12 @@ impl Model {
             self.rel(|| format!("escaped {t}"));
         }
         // DECISIONS 241: unknown code may store any key of a function.
-        if matches!(self.toks[t as usize], TokKind::Func(..)) && wr {
-            self.fn_props_top.insert(t);
-        }
         // Overlapping abstract native tokens contribute read values, never
         // writes into each other's storage: the overlap is not transitive.
         if builtins::builtin_function(self, t) {
             let read = self.node_l("escaped-native-fields");
             self.builtin_field_use(t, Key::any(), ChainAct::Load(read, self.thrown));
-            if !self.unit_mode {
-                self.proto_value(t, read);
-            }
+            self.proto_value(t, read);
             self.sink_node(read, reason);
         }
         // Unknown code reads every field (and, `wr`, can write any key).
@@ -1892,14 +1253,10 @@ impl Model {
         }
         let lock_delete =
             kind == Hard::E7Delete && matches!(self.toks[t as usize], TokKind::ObjectProto);
-        self.virt_revoke(t, None);
         // DECISIONS 234: under a computed key, a defineProperty on a
         // prototype of the runtime, or through ⊤ (which may be one), may
         // redefine any key there (`reshape`); a delete or `with` through ⊤
-        // may remove any key of an escaped object (`top_reshape`). Every
-        // unit sees it: the other units' objects escape into ⊤ too. On an
-        // object it may remove its own keys; on a receiver marker, those of
-        // the other units' instances of its class, which are ⊤ here.
+        // may remove any key of an escaped object (top_reshape).
         if matches!(
             kind,
             Hard::E5DefineProperty | Hard::E7Delete | Hard::E15With
@@ -1907,10 +1264,9 @@ impl Model {
             if t == TOP {
                 if kind == Hard::E5DefineProperty {
                     self.reshape(None);
-                    self.note_shared(SharedWrite::Hard(Shared::Top, kind));
+                    self.top_store(None);
                 }
                 self.top_reshape(None);
-                self.note_shared(SharedWrite::Removed(None));
             } else if self.is_chain_proto(t) {
                 if !lock_delete {
                     self.reshape(None);
@@ -1970,28 +1326,16 @@ impl Model {
                         crate::builtins::WriteValue::Absent,
                     );
                 }
-            } else if kind != Hard::E6SetPrototypeOf || self.shared_replay {
+            } else if kind != Hard::E6SetPrototypeOf {
                 crate::builtins::note_native_write(self, t, None, &what);
             }
         }
         if t == TOP {
-            // Another unit passes the same runtime objects: an E6 on ⊤ is
-            // its E6 too (`replay_shared`); before, it reached no other unit.
             if kind == Hard::E6SetPrototypeOf {
-                self.note_shared(SharedWrite::Hard(Shared::Top, kind));
+                self.top_store(None);
             }
             return;
         }
-        if let Some(is) = self.contract_recv.get(&t).cloned() {
-            self.recv_log
-                .entry(t)
-                .or_default()
-                .push(crate::model::RecvEffect::Hard(kind, reason));
-            for i in is {
-                self.mark_hard(i, kind, reason);
-            }
-        }
-        self.mark_escape_why(t, &|_| "hard: reflective operation".into());
         // `Object.setPrototypeOf(Object.prototype, p)` throws unless `p` is
         // null (its [[Prototype]] already): nothing changes (immutable
         // prototype exotic object). A ⊤ target that may be it is no E6 on it.
@@ -2014,9 +1358,6 @@ impl Model {
             Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
         ) && matches!(self.toks[t as usize], TokKind::ObjectProto)
         {
-            if let Some(s) = self.shared_of(t) {
-                self.note_shared(SharedWrite::Hard(s, kind));
-            }
             if self.objproto_frozen.is_none() {
                 self.objproto_frozen = Some((kind, reason));
                 self.objproto_frozen_sets_fail();
@@ -2024,15 +1365,9 @@ impl Model {
             }
             return;
         }
-        // DECISIONS 217: another unit's lookups see a HARD shared object.
-        if let Some(s) = self.shared_of(t) {
-            self.note_shared(SharedWrite::Hard(s, kind));
-        }
         // DECISIONS 242(1): a defineProperty under a computed key on
-        // `Object.prototype` is an accessor under any key there, in every
-        // mode (another unit's arrives as `Hard(ObjectProto, E5)` and runs
-        // here too): it reaches an object only through a key the object does
-        // not own (derive), never as a HARD chain.
+        // Object.prototype is an accessor under any key there. It reaches an object
+        // only through a key the object does not own.
         if kind == Hard::E5DefineProperty && matches!(self.toks[t as usize], TokKind::ObjectProto) {
             self.objproto_any_accessor();
             return;

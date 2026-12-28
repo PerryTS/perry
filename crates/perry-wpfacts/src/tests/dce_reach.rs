@@ -37,7 +37,6 @@ fn inactive_is_the_complement_of_reach_for_classified_bodies() {
 #[test]
 fn an_incomplete_reach_marks_nothing_inactive() {
     // A zero wall-clock budget interrupts this graph before it can classify bodies.
-    // (The points-to bound switches to the finite fallback instead.)
     let big = format!(
         "{SRC}function f(x: any) {{ return x.k; }} {}",
         "console.log(f({k: 1}));".repeat(256)

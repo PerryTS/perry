@@ -46,9 +46,6 @@ impl<'a> Gen<'a> {
         args: &[Expr],
         a: &[NodeId],
     ) -> Option<NodeId> {
-        if self.m.unit_mode {
-            return None;
-        }
         let (row, hand) = Self::ui_row(recv.is_some(), method)?;
         // A callback this call is handed may run inside it (a run loop),
         // and any callback of the module may run in a loop this call runs.

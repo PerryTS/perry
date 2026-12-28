@@ -21,7 +21,7 @@ def main():
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     fixtures = Path(__file__).with_name("dce_stub").resolve()
-    base = dict(os.environ, PERRY_FACTS_UNITS="0", PERRY_NO_CACHE="1", PERRY_DISABLE_BUILD_CACHE="1",
+    base = dict(os.environ, PERRY_NO_CACHE="1", PERRY_DISABLE_BUILD_CACHE="1",
                 PERRY_NO_LINK_CACHE="1", PERRY_NO_ARCHIVE_CACHE="1", PERRY_ALLOW_PERRY_FEATURES="1")
     for k in ("PERRY_FACTS_DCE", "PERRY_VERIFY_FACTS", "PERRY_FACTS_SABOTAGE", "PERRY_FACTS_MAX_WORK"):
         base.pop(k, None)

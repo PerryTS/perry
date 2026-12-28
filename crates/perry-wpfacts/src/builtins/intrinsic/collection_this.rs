@@ -21,13 +21,10 @@ use crate::builtins::*;
 /// `Receiver::Prototype`.
 ///
 /// `false` (the receiver may carry the slot, or the model does not know):
-/// ⊤, a marker, a Proxy, an instance of a class whose chain may reach a
+/// ⊤, a Proxy, an instance of a class whose chain may reach a
 /// built-in constructor, a builtin object of an undescribed kind, a realm
 /// prototype object.
 pub(crate) fn no_collection_slot(m: &Model, r: Tok) -> bool {
-    if m.is_marker(r) {
-        return false;
-    }
     match &m.toks[r as usize] {
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             // A Map, Set, WeakMap or WeakSet here is one of another kind

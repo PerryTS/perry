@@ -12,8 +12,8 @@ use super::*;
 /// the key (rule D2 marks no HARD), no computed store onto
 /// it (a computed `__proto__` [[Set]] relinks it, B.3.1), never HARD (no
 /// freeze / seal / preventExtensions, defineProperty, delete, relink or
-/// Proxy target: E5-E9), not escaped (no unknown code holds it) and no
-/// marker. Chain: exactly %Object.prototype% (a `__proto__: x` entry sets
+/// Proxy target: E5-E9), and not escaped. The chain must be exactly
+/// %Object.prototype% (a __proto__: x entry sets
 /// another), which lacks the key (`__proto__` included: refused) and which
 /// no program write or definition reaches under it. Each run of the site
 /// is one object; the verdict holds for every run, under any branch.
@@ -31,7 +31,7 @@ pub(in crate::derive) fn literal_store(
         TmplKind::Class { literal_shape, .. } => *literal_shape,
         _ => false,
     };
-    if !literal || m.is_marker(t) || m.closed_marker(t) {
+    if !literal {
         return Err("not an object literal".into());
     }
     if m.is_private_atom(a) {
@@ -85,7 +85,6 @@ pub(in crate::derive) fn literal_store(
         Some([p]) if *p == op => true,
         Some([p]) => {
             m.toks[*p as usize] == TokKind::Proto(tm)
-                && !m.is_marker(*p)
                 && !m.is_escaped(*p)
                 && !m.hard.contains_key(p)
                 && !m.super_relink.contains(p)
@@ -165,7 +164,7 @@ pub(in crate::derive) fn known_object_store(
         if h != t && !matches!(m.toks[h as usize], TokKind::Proto(_) | TokKind::ClassObj(_)) {
             return Err("a prototype from unmodeled code".into());
         }
-        if m.is_marker(h) || m.is_escaped(h) {
+        if m.is_escaped(h) {
             return Err("a known object unknown code may hold".into());
         }
         if m.hard.contains_key(&h) || m.super_relink.contains(&h) {

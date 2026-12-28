@@ -93,20 +93,14 @@ impl Model {
             }
         };
         let this = tr(s.this);
-        // Its result: what it returns of no parameter leaves as one marker
-        // (MRK, `Model::crosses`).
         let ret = tr(s.ret);
         if ret != NO_NODE && self.nodes[ret as usize].frame == inst + 1 {
             self.nodes[ret as usize].set_result(true);
         }
-        // Its parameters hold argument markers (DECISIONS 44), relative
-        // ones while only the calls write them (44 (b)).
-        for (j, &p) in s.params.iter().enumerate() {
+        for &p in &s.params {
             if is_slot(p) {
                 let n = &mut self.nodes[tr(p) as usize];
                 n.set_param(true);
-                n.set_rel(s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1);
-                self.param_at.insert(tr(p), (f, j as u32));
             }
         }
         let lay = match key.0 {
@@ -296,7 +290,6 @@ impl Model {
         if self.past_work_bound() {
             return;
         }
-        let widened = self.widened;
         let lay = match x {
             Some(t) if self.has_this_term(f) => self.recv_lay(t),
             _ => LAY_NONE,
@@ -324,24 +317,16 @@ impl Model {
             }
             _ => (1, lay, ft),
         };
-        // Preserve only contexts already distinguished by the precise
-        // key and statically named by program text. All others share the
-        // function's ordinary run and receive its arguments and receiver.
-        let key = match widened {
-            true if self.finite_fallback && !self.text_key(key) => (1, LAY_NONE, ft),
-            true => self.widened_key(key),
-            false => key,
-        };
         // A function that only calls a parameter runs once per function
         // value a call passes there alone; checked again once the
         // worklist is empty (`settle_val_runs`).
-        let val = match by_val && !widened {
+        let val = match by_val {
             true => self.called_val(call, f),
             false => RunVal::Any,
         };
         // Its argument holds nothing yet: the run is chosen once the
         // worklist is empty (`settle_val_runs`).
-        if val == RunVal::Any && by_val && !widened && self.called_pending(call, f) {
+        if val == RunVal::Any && by_val && self.called_pending(call, f) {
             self.val_runs.push((call, ft, x, prim, RunVal::Any));
             return;
         }
@@ -350,16 +335,16 @@ impl Model {
         }
         // Rule M1: an argument that holds only string constants runs the
         // run of each one (the clauses a value it holds selects, none other).
-        let vals = match val == RunVal::Any && by_val && !widened {
+        let vals = match val == RunVal::Any && by_val {
             true => self.switch_vals(call, f),
             false => Vec::new(),
         };
         if vals.is_empty() {
-            self.bind_instance(call, f, key, val, x, prim);
+            self.bind_instance(call, key, val, x, prim);
         }
         for v in vals {
             self.val_runs.push((call, ft, x, prim, v));
-            self.bind_instance(call, f, key, v, x, prim);
+            self.bind_instance(call, key, v, x, prim);
         }
     }
 
@@ -377,93 +362,9 @@ impl Model {
         self.sum.tmpl_of.get(&root).copied().unwrap_or(root)
     }
 
-    /// The key a call with run key `key` runs past the work bound
-    /// (widened): no new calling context the solve itself made. The call
-    /// runs the function's shared instance, which gets this receiver and
-    /// these arguments by the same edges (`bind_instance`): a merge of
-    /// callers. A birth's run (5) stays per object: its key is what it
-    /// births. A key the program text bounds before the solve stays too
-    /// (`text_key`, owner 11-26), and so does a run that already exists.
-    pub(crate) fn widened_key(&mut self, key: (u8, u32, Tok)) -> (u8, u32, Tok) {
-        match key.0 {
-            0 | 1 | 7 | 8 | 9
-                if !self.text_key(key)
-                    && !self
-                        .sum
-                        .inst_key
-                        .contains_key(&(key.0, key.1, key.2, RunVal::Any)) =>
-            {
-                (1, LAY_NONE, key.2)
-            }
-            _ => key,
-        }
-    }
-
-    /// WIDEN9 (owner 11-26): a run key the program text alone bounds, so a
-    /// widened solve keeps it: a per-site key (kinds 0, 7, 9) every part of
-    /// which ranges over a finite set the program text fixes. Its site is a
-    /// program call or a summary template (`n_prog`); its function token
-    /// is a function value born at a program site under a program-root
-    /// context: no closure context, or one made by a run keyed by such a
-    /// site (or by none) under a chain of program strings (`n_prog_atoms`).
-    /// A receiver layout or a trap context is a set the solve computes
-    /// (births x makers x tokens), so those keys merge as before (owner
-    /// 11-28, CWN). A part the solve made (a nested-site chain copy, a
-    /// closure made in a context of an object or of a solver call:
-    /// SHARED-SITE-RUN runs per closure token, so such a token would name
-    /// a new run per token) merges the key.
-    pub(crate) fn text_key(&mut self, key: (u8, u32, Tok)) -> bool {
-        let program_key = match key.0 {
-            0 | 7 => (key.1 as usize) < self.sum.n_prog,
-            // The handed-down function value is a part of the key too.
-            9 => {
-                let (site, by) = self.sum.shared_ctx[key.1 as usize];
-                (site as usize) < self.sum.n_prog && by.is_none_or(|t| self.text_tok(t))
-            }
-            // A constructor run binds this to the object it initializes.
-            // Both coordinates of this receiver are fixed by generation.
-            5 => matches!(self.toks[key.1 as usize], TokKind::Obj(tm, site)
-                if (tm as usize) < self.sum.n_prog_tmpls && self.call_place.contains_key(&site)),
-            _ => false,
-        };
-        program_key && self.text_tok(key.2)
-    }
-
-    /// Function token `t` is born at a program site under a program-root
-    /// context (`text_key`). A context made for an outer context's closure
-    /// (`CAP_OUTER`) has that context's lexical context and extends its
-    /// value chain, so the context's own pair covers its whole chain.
-    fn text_tok(&mut self, t: Tok) -> bool {
-        let c = match self.toks[t as usize] {
-            TokKind::Func(_, c) => c,
-            _ => return false,
-        };
-        if c == NO_CTX {
-            return true;
-        }
-        let lay = self.sum.ctx_lay[c as usize];
-        let site_lay = lay == LAY_NONE
-            || (lay & !LAY_MASK == LAY_SITE && ((lay & LAY_MASK) as usize) < self.sum.n_prog);
-        if !site_lay {
-            return false;
-        }
-        let mut vc = self.sum.ctx_vc[c as usize];
-        while vc != NO_VC {
-            // The walk is solve work, as the maker walk (`made_ctx`) is.
-            self.charge_work(1);
-            let (parent, _, v) = self.sum.vctx[vc as usize];
-            if matches!(v, RunVal::Atom(x) if (x as usize) >= self.sum.n_prog_atoms) {
-                return false;
-            }
-            vc = parent;
-        }
-        true
-    }
-
     fn bind_instance(
         &mut self,
         call: CallId,
-        f: FnIdx,
         key: (u8, u32, Tok),
         val: RunVal,
         x: Option<Tok>,
@@ -472,11 +373,6 @@ impl Model {
         let inst = self.instance_v(key, val);
         let it = self.sum.insts[inst as usize].this;
         if it != NO_NODE {
-            // FB-RECV-BIND: a method call's run takes its receivers from
-            // the function's lookup node (`fb_bind_run`).
-            if let Some(src) = self.fb_run_this {
-                self.edge(src, it);
-            }
             if let Some(t) = x {
                 self.add_tok(it, t);
             }
@@ -486,16 +382,6 @@ impl Model {
         }
         if call != NO_NODE && self.sum.bound.insert((call, inst)) {
             self.wire_args(call, inst);
-        }
-        // A contract function run on a receiver no call of this unit holds
-        // (`this_any`: another unit runs it there): no call takes its
-        // result, its contract does (design §11.2), as for its escaped
-        // instance (`escape_summarized`).
-        if call == NO_NODE && self.contract_fns.contains(&f) {
-            let r = self.sum.insts[inst as usize].ret;
-            if r != NO_NODE && !self.contract_rets.contains(&(f, r)) {
-                self.contract_rets.push((f, r));
-            }
         }
     }
 

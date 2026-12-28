@@ -1,14 +1,12 @@
 use super::*;
 
-/// [`Verdict::IntrinsicCall`]: the callee set is one `BuiltinFn` token of a
-/// named native (closed markers stand for their callers' values beside
-/// them), no ⊤, no primitive. Its name. The caller adds
-/// `!unseen_builtin_writer` (INTERP PREMISE, owner 2026-11-29).
+/// A single named builtin with no primitive alternatives. The caller checks for
+/// unseen builtin writers.
 pub(super) fn intrinsic_callee(m: &Model, toks: &[Tok], prim: u16) -> Option<String> {
     if prim != 0 {
         return None;
     }
-    let mut it = toks.iter().copied().filter(|&t| !m.closed_marker(t));
+    let mut it = toks.iter().copied();
     let t = it.next()?;
     if it.next().is_some() {
         return None;
@@ -61,11 +59,7 @@ pub(crate) fn namespace_callee(
     dropped: bool,
 ) -> Option<IntrinsicCallee> {
     use crate::model::BuiltinNs;
-    let named: Vec<Tok> = toks
-        .iter()
-        .copied()
-        .filter(|&t| !m.closed_marker(t))
-        .collect();
+    let named: Vec<Tok> = toks.iter().copied().collect();
     // The namespace and member the site names.
     let (ns, member): (BuiltinNs, String) = if s.value_call {
         let mut ids = named.iter().filter_map(|&t| match m.toks[t as usize] {
@@ -106,9 +100,6 @@ pub(crate) fn namespace_callee(
     }
     if dropped {
         return no("a source left a value out");
-    }
-    if m.unit_mode {
-        return no("units mode: the facts-off rule decides");
     }
     // CLOSED-WORLD PREMISE: unknown code that holds the realm is the
     // runtime's natives, which replace no namespace member (R-GLOBAL step 3);
@@ -229,11 +220,6 @@ fn resolve_export(m: &Model, ns: Tok, a: Atom, seen: &mut Vec<Tok>) -> Result<Op
     }
     seen.push(ns);
     if m.ns_own.contains(&(ns, a)) {
-        // A name exported to the module's other units only is no key of
-        // the namespace (§12.3): what a read of it gives is not modeled here.
-        if m.ns_unit_only.contains(&(ns, a)) {
-            return Err(());
-        }
         return Ok(Some(ns));
     }
     if &*m.atoms[a as usize] == "default" {
@@ -285,7 +271,6 @@ pub(super) fn callee_set(
                 out.insert(*f, body_name(m, *f));
                 continue;
             }
-            TokKind::Obj(..) if m.closed_marker(t) => continue,
             TokKind::BuiltinFn(_) | TokKind::Builtin(_) => {
                 "callee set holds a builtin function value".into()
             }

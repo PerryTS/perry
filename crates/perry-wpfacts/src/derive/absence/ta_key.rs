@@ -82,7 +82,7 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
                 ..
             }
         );
-        if !typed || !m.typed_array_elements(t) || m.is_marker(t) {
+        if !typed || !m.typed_array_elements(t) {
             return Err("receiver:not-typed-array");
         }
         if !native_own_free(m, NativeFamily::TypedArray, t, a) {
@@ -100,9 +100,6 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
         };
         if holds(m.fields.get(&(t, a))) || holds(m.named_any.get(&t)) {
             return Err("own:unnamed-key-write");
-        }
-        if m.virt_protos.contains_key(&t) || m.foreign.contains_key(&tm) {
-            return Err("chain:foreign-prototype");
         }
         if !crate::builtins::typed_array_chain_absent(m, t, "undefined") {
             return Err("chain:declares-the-name");

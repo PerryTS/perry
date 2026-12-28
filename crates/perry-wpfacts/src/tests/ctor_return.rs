@@ -1,9 +1,6 @@
 //! A `new C(...)` is an instance of C only when no constructor on C's chain
 //! returns an object: `return expr` with an object value makes that value the
-//! result of `new` (and a primitive return is ignored). Per unit, the class
-//! is another unit's stand-in: its owner publishes whether its chain can
-//! return (`ClassContract::ctor_returns`), and the reader's `new` result is
-//! unknown then. Per unit must never prove a read the whole program does not.
+//! result of `new` (and a primitive return is ignored).
 
 use super::*;
 
@@ -28,8 +25,7 @@ fn inst_proven(pf: &ProgramFacts) -> bool {
             .any(|r| !r.contains("__AnonShape_"))
 }
 
-/// Two modules (`lib` imported by `main`), per unit and whole program.
-fn two(lib: &str, main: &str) -> (ProgramFacts, ProgramFacts) {
+fn two(lib: &str, main: &str) -> ProgramFacts {
     let mods = [("lib", lib), ("main", main)];
     let h: Vec<(String, perry_hir::Module)> = mods
         .iter()
@@ -47,25 +43,12 @@ fn two(lib: &str, main: &str) -> (ProgramFacts, ProgramFacts) {
         .collect();
     let list: Vec<(String, &perry_hir::Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig::default();
-    (crate::compute(&list, &cfg), crate::compute(&list, &cfg))
+    crate::compute(&list, &cfg)
 }
 
-/// The reader's `new` of another unit's constructor: per unit proves `x`
-/// only if the whole program does, and exactly when `instance`.
 fn check_two(lib: &str, main: &str, instance: bool) {
-    let (pu, pw) = two(lib, main);
-    let (u, w) = (proven(&pu, "x"), proven(&pw, "x"));
-    assert!(
-        u <= w,
-        "per unit proves {u} > whole {w}\n{}",
-        pu.dump_text()
-    );
-    assert_eq!(
-        inst_proven(&pu),
-        instance,
-        "per unit: {u} proven\n{}",
-        pu.dump_text()
-    );
+    let pf = two(lib, main);
+    assert_eq!(inst_proven(&pf), instance, "{}", pf.dump_text());
 }
 
 const MAIN_F: &str = r#"
@@ -87,14 +70,13 @@ fn another_units_function_constructor_with_a_primitive_return_is_the_instance() 
 
 #[test]
 fn another_units_function_constructor_returning_this_stays_sound() {
-    // Not asserted precise: `this` returned from a function leaves it.
-    let (pu, pw) = two(
+    check_two(
         r#"
         export function F(this: any): any { this.x = 5; return this; }
         "#,
         MAIN_F,
+        true,
     );
-    assert!(proven(&pu, "x") <= proven(&pw, "x"), "{}", pu.dump_text());
 }
 
 #[test]

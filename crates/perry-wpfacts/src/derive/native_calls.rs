@@ -64,14 +64,6 @@ pub fn native_member_calls_of(
 /// No receiver, a primitive or any other kind refuses the site: it reads the
 /// member at run time. Any copy that fails removes the offset.
 ///
-/// A `closed_marker` is no receiver. `Model::closed_marker`
-/// (model/operations/second_half.rs) is true only of a parameter marker
-/// (`param_marker_tok`): a token the solver invents to record what a function
-/// does with a parameter, which no expression evaluates to. It is closed only
-/// when what the callers pass is in the solve (`closed_params`, `this_args`,
-/// a described parameter), and those values sit in the same receiver set,
-/// where each is tested here. A set of closed markers alone names nobody and
-/// is refused; an open marker stands for unknown values and is refused.
 pub fn function_member_calls_of(
     pf: &crate::ProgramFacts,
     module: usize,
@@ -84,14 +76,13 @@ pub fn function_member_calls_of(
             && s.key != "()"
             && !matches!(s.verdict, crate::Verdict::Dead)
     }) {
-        let mut named = s.receiver_values.iter().filter(|v| !v.closed_marker);
         let function_proto = matches!(s.key.as_str(), "call" | "apply")
             && !s.top
             && s.receiver_prims == 0
-            && named.clone().next().is_some()
-            && named.all(|v| {
-                !v.marker && reads_function_proto(&v.kind, &s.key, s.intrinsic_callee.as_ref())
-            });
+            && !s.receiver_values.is_empty()
+            && s.receiver_values
+                .iter()
+                .all(|v| reads_function_proto(&v.kind, &s.key, s.intrinsic_callee.as_ref()));
         if !function_proto {
             out.remove(&s.byte_offset);
         }
@@ -239,13 +230,12 @@ pub fn url_getter_reads_of(pf: &crate::ProgramFacts, module: usize) -> BTreeSet<
             && matches!(s.verdict, crate::Verdict::NativeMember)
             && s.receiver_prims == 0
             && crate::builtins::url_attribute(&s.key)
-            && s.receiver_values.iter().any(|v| !v.closed_marker)
+            && !s.receiver_values.is_empty()
             && s.receiver_values.iter().all(|v| {
-                v.closed_marker
-                    || matches!(
-                        v.template_kind,
-                        Some(crate::model::TmplKind::BObj { what: "URL", .. })
-                    )
+                matches!(
+                    v.template_kind,
+                    Some(crate::model::TmplKind::BObj { what: "URL", .. })
+                )
             });
         if url {
             out.insert(site);

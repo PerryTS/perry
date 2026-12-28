@@ -23,8 +23,7 @@
 //!   own helpers store through them: `js_weakmap_set`);
 //! - a birth by anything but `new Map(..)` / `new WeakMap(..)`.
 //!
-//! Every other Map (another unit's, a marker, a subclass instance, a
-//! per-unit solve) is never closed. The contents node is
+//! Other Maps are never closed. The contents node is
 //! unchanged, so no other reader sees a difference.
 //!
 //! Rule R-MAP-GET-KEY: a closed Map's values are also kept apart per String
@@ -57,10 +56,7 @@ pub(crate) const MAP_KEYS: &str = "[[MapKeys]]";
 /// `PERRY_FACTS_MAP_VALUES=0` (`off`, `false`): `Map.prototype.get` reads
 /// the Map's whole contents, its keys included.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_MAP_VALUES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_MAP_VALUES")
 }
 
 impl Model {
@@ -80,11 +76,8 @@ impl Model {
             return;
         }
         let first = self.map_seen.insert(t);
-        let own = match self.toks[t as usize] {
-            TokKind::Obj(tm, _) => !self.foreign.contains_key(&tm),
-            _ => false,
-        };
-        if first && own && !self.unit_mode && !self.is_marker(t) && !self.is_escaped(t) {
+        let own = matches!(self.toks[t as usize], TokKind::Obj(..));
+        if first && own && !self.is_escaped(t) {
             self.map_closed.insert(t);
         }
     }

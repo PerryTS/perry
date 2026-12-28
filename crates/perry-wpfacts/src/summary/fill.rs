@@ -223,7 +223,7 @@ impl Model {
         // A run's rest array or arguments object is its own birth too (8.6.3,
         // 10.4.4.6/10.4.4.7: each call makes a fresh one, `call_filled`).
         // Rule R-ARGS-RUN: in the run no site, object or value keys (the
-        // escaped, widened or unknown callers' run) it is born per
+        // escaped or unknown callers' run) it is born per
         // (template, the run's function value) (`Maker::Run`): a real token
         // the run reads and whose escape sinks what it holds. Calls of
         // different function values never share it (10.2.11 steps 22/26).
@@ -394,19 +394,6 @@ impl Model {
         vc: u32,
         nodes: &[NodeId],
     ) -> Tok {
-        // A lexical maker named by a program call has finitely many
-        // environments: one per (closure definition, maker site). An
-        // outer-only capture inherits the maker's lexical layout. Keep
-        // synthetic layouts and value chains out of the finite key.
-        let (key, lay, vc) = if self.finite_fallback {
-            if lay & !LAY_MASK == LAY_SITE && self.call_place.contains_key(&(lay & LAY_MASK)) {
-                (lay, lay, NO_VC)
-            } else {
-                (0, LAY_NONE, NO_VC)
-            }
-        } else {
-            (key, lay, vc)
-        };
         let ctx = match self.sum.ctx_of.get(&(g, key, vc)) {
             Some(&c) => c,
             None => {

@@ -190,13 +190,6 @@ impl Model {
             self.toks[target as usize],
             TokKind::ClassObj(_) | TokKind::Func(_, _)
         ) {
-            if self.bare_marker(target) {
-                self.mark_escape_why(target, &|_| {
-                    "Reflect.construct: unknown constructor target".into()
-                });
-                self.reflect_construct(call, TOP, new_target);
-                return;
-            }
             // Rule PXNEWT: a builtin target with a Proxy newTarget: the
             // builtin's own construct, its object given the prototype
             // Get(newTarget, "prototype") returns (a superset: the
@@ -254,10 +247,9 @@ impl Model {
             // `new F` layout (its prototype read from F's `prototype`
             // field). F's body does not run; the new target's instances
             // are E11 (`Cons::NewTargetHard`), so no layout fact of F's
-            // body is claimed for them. Another unit's contract function
-            // has its owner's layout, which this unit cannot allocate.
+            // body is claimed for them.
             // `PERRY_FACTS_NEWTFN=0` turns the rule off.
-            TokKind::Func(f, _) if newtfn_on() && !self.foreign_ctor.contains_key(&f) => {
+            TokKind::Func(f, _) if newtfn_on() => {
                 let tm = self.fn_inst_template(f);
                 let ctx = self.birth_ctx(call);
                 let inst = self.site_tok(tm, ctx);
@@ -280,20 +272,10 @@ impl Model {
         match self.toks[target as usize] {
             TokKind::ClassObj(tm) => {
                 self.run_ctor_chain(call, tm, inst);
-                if self.chain_has_foreign_returning_ctor(tm) {
-                    self.add_top(c.ret, |_| {
-                        "Reflect.construct of a class whose constructor (another unit's) returns an object".into()
-                    });
-                }
             }
-            TokKind::Func(f, _) => {
+            TokKind::Func(..) => {
                 self.call_tok(call, target, Some(inst));
                 self.ctor_ret_objects(call, target, c.ret);
-                if self.foreign_ctor.contains_key(&f) {
-                    self.add_top(c.ret, |_| {
-                        "Reflect.construct of another unit's constructor function that returns an object".into()
-                    });
-                }
             }
             _ => unreachable!("constructor target checked above"),
         }

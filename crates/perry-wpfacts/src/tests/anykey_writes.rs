@@ -123,7 +123,7 @@ const ARRAY_MUTATORS: &str = "const o: any = Math; const p: any = Object.prototy
      try { Array.prototype.splice.call(p, 0, 1); } catch (e) { console.log(2); }\n\
      try { Array.prototype.reverse.call(o); } catch (e) { console.log(3); }\n\
      console.log(Math.max(1, 2), [1].indexOf(1));\n";
-/// Q1 (NATIVE-SITE): one call runs two `Object` statics, `create` and
+/// One call runs two `Object` statics, `create` and
 /// `defineProperty`; the descriptor value handed to `defineProperty` is a
 /// builtin namespace. Neither static writes it: `create` defines the keys
 /// of its properties argument on the object it makes (ECMA-262 20.1.2.2),
@@ -133,11 +133,10 @@ const TWO_STATICS: &str = "const fs: any[] = [Object.create, Object.defineProper
      const out: any[] = [];\n\
      for (const f of fs) { try { out.push(f(target, \"k\", { value: Math, configurable: true })); } catch (e) { out.push(e); } }\n\
      console.log(out.length, Math.max(1, 2), target.k);\n";
-/// NATIVE-RUN: one call site applies `Array.prototype.pop` to a program
+/// One call site applies `Array.prototype.pop` to a program
 /// array-like and to a builtin namespace. On the program object the model
 /// keeps the E7 delete; on `Math` it deletes the index keys alone (CASCADE
-/// F2). Past the work bound the two runs at the call must not share the
-/// receiver node, or the program run's E7 reaches `Math`.
+/// F2). Sharing the receiver node would let the E7 delete reach `Math`.
 const SHARED_RECEIVERS: &str = "function popIt(o: any) { try { return Array.prototype.pop.call(o); } catch (e) { return e; } }\n\
      const objs: any[] = [{ 0: 1, length: 1 }, Math, { 0: 2, 1: 3, length: 2 }];\n\
      const out: any[] = [];\n\

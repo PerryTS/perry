@@ -75,10 +75,7 @@ pub struct DvWatch {
 
 /// `PERRY_FACTS_DV_READONLY=0` turns the rule off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_DV_READONLY").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_DV_READONLY")
 }
 
 /// The generator: `arg` is the `.buffer` read node of a `new DataView`

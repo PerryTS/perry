@@ -35,12 +35,8 @@ console.log(h.m);
 /// The leak stores into a global an unseen module can read.
 fn leaks(body: &str, call: &str) {
     let src = unseen(&program(body, call));
-    let w = run(&src, false);
+    let w = run(&src);
     assert!(!proven(&w, "m"), "whole program\n{}", w.dump_text());
-    assert!(
-        !proven(&run(&src, true), "m"),
-        "per unit never stronger than whole"
-    );
 }
 
 // Node: prints `3`; `globalThis.g` is h.
@@ -73,19 +69,16 @@ fn a_bind_of_a_bound_function_in_a_summary_keeps_the_outer_bound_argument() {
 }
 
 // Negative: the same shapes with a target that keeps its argument stay
-// proven, whole and per unit.
+// proven.
 #[test]
 fn a_bound_argument_made_in_a_summary_that_stays_local_is_proven() {
     let src = program("return same.bind(null, o);", "g()");
-    assert!(proven(&run(&src, false), "m"), "whole program");
+    assert!(proven(&run(&src), "m"), "whole program");
 }
 
-fn run(src: &str, units: bool) -> ProgramFacts {
+fn run(src: &str) -> ProgramFacts {
     let module = perry_parser::parse_typescript(src, "m.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "m", "m.ts").expect("lowers"));
     let list = vec![("m.ts".to_string(), &hir)];
-    match units {
-        true => crate::compute(&list, &FactsConfig::default()),
-        false => crate::compute(&list, &FactsConfig::default()),
-    }
+    crate::compute(&list, &FactsConfig::default())
 }

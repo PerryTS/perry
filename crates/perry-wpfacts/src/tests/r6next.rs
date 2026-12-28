@@ -17,10 +17,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn verdicts(src: &str, key: &str, call: bool) -> Vec<crate::Verdict> {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths
@@ -54,10 +51,7 @@ fn all_proven(src: &str, key: &str, call: bool) {
 fn keeps_null(src: &str, key: &str) {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths
@@ -258,10 +252,7 @@ fn r6next_t5_other_module_var_is_not_a_global() {
         perry_hir::lower_module(&bm, "b", &bp).expect("lowers"),
     ));
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths

@@ -193,7 +193,6 @@ fn set(names: &[&str]) -> BTreeSet<String> {
 /// The solved model of `src`, set up by `set`.
 fn model(
     src: &str,
-    fallback: bool,
     order: WlOrder,
     set: impl FnOnce(&mut crate::model::Model),
 ) -> crate::model::Model {
@@ -202,8 +201,7 @@ fn model(
         perry_parser::parse_typescript(src, "t.ts").unwrap(),
     ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
-    let mut g =
-        crate::r#gen::Gen::new_observed(vec![("t.ts", &*hir)], false, false, false, fallback);
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
     g.m.wl_order = order;
     set(&mut g.m);
@@ -248,8 +246,8 @@ fn the_helper_shape_keeps_each_result_apart() {
     assert_eq!(classes(&p, "v"), set(&["Const"]));
     let p = pf(SHAPE, Some("gatecallee"), WlOrder::Fifo);
     assert_eq!(classes(&p, "a"), set(&["Const", "NodeA", "TexB"]));
-    let on = model(SHAPE, false, WlOrder::Fifo, |_| {});
-    let off = model(SHAPE, false, WlOrder::Fifo, |m| m.gate_callee_off = true);
+    let on = model(SHAPE, WlOrder::Fifo, |_| {});
+    let off = model(SHAPE, WlOrder::Fifo, |m| m.gate_callee_off = true);
     for (f, n_on, n_off) in [("obj", 3, 1), ("kind", 3, 1), ("mk", 1, 1), ("wrap", 1, 1)] {
         assert_eq!((runs(&on, f), runs(&off, f)), (n_on, n_off), "runs of {f}");
     }
@@ -267,21 +265,11 @@ fn a_gated_call_of_a_module_binding_runs_per_site() {
         let p = pf(&src, Some("gatecallee"), WlOrder::Fifo);
         assert_eq!(classes(&p, ka), set(&["NodeA", "TexB"]), "{ka} off");
         assert_eq!(classes(&p, kb), set(&["NodeA", "TexB"]), "{kb} off");
-        let on = model(&src, false, WlOrder::Fifo, |_| {});
-        let off = model(&src, false, WlOrder::Fifo, |m| m.gate_callee_off = true);
+        let on = model(&src, WlOrder::Fifo, |_| {});
+        let off = model(&src, WlOrder::Fifo, |m| m.gate_callee_off = true);
         assert_eq!((runs(&on, f), runs(&off, f)), (2, 1), "runs of {f}");
         assert_eq!((site_tmpls(&on).len(), site_tmpls(&off).len()), (1, 0));
     }
-}
-
-/// A callee the work bound widened keeps its one shared run (`bind.rs`:
-/// every key not named by program text falls to the function's own run).
-#[test]
-fn a_widened_callee_keeps_one_run() {
-    let src = format!("{AB}{GATE}");
-    let m = model(&src, true, WlOrder::Fifo, |_| {});
-    assert_eq!(site_tmpls(&m).len(), 1);
-    assert_eq!(runs(&m, "idc"), 1);
 }
 
 /// Recursion through a gated name: one run per call from outside, however
@@ -296,7 +284,7 @@ fn gated_recursion_folds() {
         let p = pf(&src, None, WlOrder::Fifo);
         assert_eq!(classes(&p, ka), set(&["NodeA"]), "{ka}");
         assert_eq!(classes(&p, kb), set(&["TexB"]), "{kb}");
-        let m = model(&src, false, WlOrder::Fifo, |_| {});
+        let m = model(&src, WlOrder::Fifo, |_| {});
         for f in fns {
             assert_eq!(runs(&m, f), 2, "runs of {f}");
         }
@@ -312,7 +300,7 @@ fn a_token_without_a_context_writes_the_shared_cell() {
         let p = pf(&src, sab, WlOrder::Fifo);
         assert_eq!(classes(&p, "ca"), set(&["NodeA", "TexB"]), "{sab:?}");
     }
-    let m = model(&src, false, WlOrder::Fifo, |m| m.fnbirth_off = true);
+    let m = model(&src, WlOrder::Fifo, |m| m.fnbirth_off = true);
     assert_eq!(runs(&m, "setc"), 2);
     for i in m.sum.insts.iter() {
         if m.funcs[i.f as usize].name.contains(":setc#") {
@@ -347,8 +335,8 @@ fn the_controls_keep_their_values() {
         }
     }
     // `set(v)` twice in one arm and once in the other: a run per call.
-    let on = model(CTL, false, WlOrder::Fifo, |_| {});
-    let off = model(CTL, false, WlOrder::Fifo, |m| m.gate_callee_off = true);
+    let on = model(CTL, WlOrder::Fifo, |_| {});
+    let off = model(CTL, WlOrder::Fifo, |m| m.gate_callee_off = true);
     assert_eq!((runs(&on, "set"), runs(&off, "set")), (3, 1));
 }
 
@@ -357,8 +345,8 @@ fn the_controls_keep_their_values() {
 #[test]
 fn a_called_parameter_stays_keyed_by_value() {
     let src = format!("{AB}{PARAM}");
-    let on = model(&src, false, WlOrder::Fifo, |_| {});
-    let off = model(&src, false, WlOrder::Fifo, |m| m.gate_callee_off = true);
+    let on = model(&src, WlOrder::Fifo, |_| {});
+    let off = model(&src, WlOrder::Fifo, |m| m.gate_callee_off = true);
     assert_eq!(site_tmpls(&on), site_tmpls(&off));
     assert_eq!(on.sum.insts.len(), off.sum.insts.len());
 }
@@ -372,7 +360,7 @@ fn the_site_templates_do_not_depend_on_the_worklist_order() {
     for src in [SHAPE, CTL, &gate, &rec2] {
         let first =
             super::order_independence::order_free(&pf(src, None, WlOrder::Fifo).dump_text());
-        let tm = site_tmpls(&model(src, false, WlOrder::Fifo, |_| {}));
+        let tm = site_tmpls(&model(src, WlOrder::Fifo, |_| {}));
         assert!(first.lines().any(|l| l.starts_with("S ")), "no sites");
         for order in [
             WlOrder::Lifo,
@@ -382,7 +370,7 @@ fn the_site_templates_do_not_depend_on_the_worklist_order() {
         ] {
             let d = super::order_independence::order_free(&pf(src, None, order).dump_text());
             assert!(first == d, "FIFO and {order:?} differ");
-            assert_eq!(tm, site_tmpls(&model(src, false, order, |_| {})));
+            assert_eq!(tm, site_tmpls(&model(src, order, |_| {})));
         }
     }
 }

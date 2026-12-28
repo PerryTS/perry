@@ -384,11 +384,7 @@ impl<'a> Gen<'a> {
     /// writers of `this`, decided per function).
     pub(crate) fn for_in_of<'s>(&mut self, fx: &Fx, body: &'s [Stmt]) -> Option<ForIn<'s>> {
         let mi = fx.module;
-        // A module-level variable another unit may write (a unit solve sees
-        // only its own items' writes).
-        let fi = &self.m.funcs[fx.f as usize];
-        let top_level = fi.parent == NO_FN && fi.func_id == u32::MAX;
-        if fx.ctor_of.is_some() || (top_level && self.unit_view(mi as usize).is_some()) {
+        if fx.ctor_of.is_some() {
             return None;
         }
         let keys_of = |k| self.for_in_keys_of.get(&(mi, k)).copied();
@@ -498,7 +494,6 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: fx.f,
-            forwarded: false,
             ret_param: None,
         });
         // A per-key body has no separate HIR deferral point. In a
@@ -1143,12 +1138,6 @@ impl<'a> Gen<'a> {
         if fi.parent == NO_FN && fi.func_id == u32::MAX {
             return false;
         }
-        if self
-            .view
-            .is_some_and(|v| v.foreign_locals.contains_key(&src))
-        {
-            return false;
-        }
         match self.mods[mi as usize].locals.get(&src) {
             Some(&n) if self.m.node_fn[n as usize] == fx.f => {}
             _ => return false,
@@ -1228,14 +1217,7 @@ impl<'a> Gen<'a> {
                         }
                     }
                 };
-                match self.unit_view(mi) {
-                    None => scan(None, Vec::new(), &self.modules[mi].1.init),
-                    Some(_) => {
-                        for s in &w.init {
-                            scan(None, Vec::new(), std::slice::from_ref(*s));
-                        }
-                    }
-                }
+                scan(None, Vec::new(), &self.modules[mi].1.init);
                 for f in &w.fns {
                     scan(Some(f.id), f.params.iter().map(|p| p.id).collect(), &f.body);
                 }
@@ -1265,9 +1247,7 @@ impl<'a> Gen<'a> {
                         bound.insert(*id, *func_id);
                     }
                 };
-                for s in &w.init {
-                    for_each_stmt_deep(std::slice::from_ref(*s), &mut note);
-                }
+                for_each_stmt_deep(w.init, &mut note);
                 for f in &w.fns {
                     for_each_stmt_deep(&f.body, &mut note);
                 }
@@ -1305,29 +1285,26 @@ impl<'a> Gen<'a> {
     }
 }
 
-/// The HIR a solve walks of one module: a unit's items (a unit view borrows
-/// the whole module), else the module's.
+/// The declarations and bodies walked for a module.
 pub(super) struct Walked<'a> {
     /// Declarations and class members (closures are found as expressions).
     pub(super) fns: Vec<&'a Function>,
-    decls: Vec<&'a Function>,
-    classes: Vec<&'a Class>,
-    pub(super) init: Vec<&'a Stmt>,
+    decls: &'a [Function],
+    classes: &'a [Class],
+    pub(super) init: &'a [Stmt],
     globals: Vec<&'a Expr>,
 }
 
 impl<'a> Walked<'a> {
     /// Every expression, closure bodies included.
     pub(super) fn each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        for func in &self.decls {
+        for func in self.decls {
             for_each_function_expr(func, f);
         }
-        for c in &self.classes {
+        for c in self.classes {
             for_each_class_expr(c, f);
         }
-        for s in &self.init {
-            for_each_stmts_expr(std::slice::from_ref(*s), f);
-        }
+        for_each_stmts_expr(self.init, f);
         for e in &self.globals {
             for_each_expr_in(e, f);
         }
@@ -1346,7 +1323,7 @@ impl<'a> Walked<'a> {
             }
             for_each_stmt_deep(&func.body, f);
         }
-        for c in &self.classes {
+        for c in self.classes {
             for d in &c.decorators {
                 for a in &d.args {
                     for_each_expr_stmt_deep(a, f);
@@ -1367,9 +1344,7 @@ impl<'a> Walked<'a> {
                 }
             }
         }
-        for s in &self.init {
-            for_each_stmt_deep(std::slice::from_ref(*s), f);
-        }
+        for_each_stmt_deep(self.init, f);
         for e in &self.globals {
             for_each_expr_stmt_deep(e, f);
         }
@@ -1380,8 +1355,8 @@ impl<'a> Gen<'a> {
     pub(super) fn walked(&self, mi: usize) -> Walked<'a> {
         let classes = self.classes_of(mi);
         let decls = self.functions_of(mi);
-        let mut fns = decls.clone();
-        for c in &classes {
+        let mut fns: Vec<_> = decls.iter().collect();
+        for c in classes {
             fns.extend(c.constructor.iter());
             fns.extend(c.methods.iter().chain(&c.static_methods));
             fns.extend(c.getters.iter().chain(&c.setters).map(|(_, f)| f));

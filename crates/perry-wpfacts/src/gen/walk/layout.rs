@@ -4,8 +4,7 @@ use super::*;
 
 impl<'a> Gen<'a> {
     pub(super) fn compute_birth_keys(&mut self, tm: TmplId, module: &Module) {
-        // Another unit's class: its keys are its contract's.
-        if !self.m.tmpls[tm as usize].birth_keys.is_empty() || self.stand_in_cc.contains_key(&tm) {
+        if !self.m.tmpls[tm as usize].birth_keys.is_empty() {
             return;
         }
         let mut keys = Vec::new();
@@ -518,9 +517,6 @@ impl<'a> Gen<'a> {
         }
         let mut cur = Some(tm);
         while let Some(c) = cur {
-            if self.stand_in_cc.get(&c).is_some_and(|cc| cc.ctor_returns) {
-                return true;
-            }
             if let Some(f) = self.m.tmpls[c as usize].ctor {
                 if self.m.ctor_returns_object(f) {
                     return true;
@@ -894,7 +890,6 @@ impl<'a> Gen<'a> {
         let mut cur = self.m.tmpls[tm as usize].parent;
         while let Some(p) = cur {
             if self.ctor_phase.get(&p).is_some_and(|ph| ph.leaks)
-                || self.stand_in_cc.get(&p).is_some_and(|c| c.ctor_leaks)
                 || self.m.tmpls[p as usize].native_parent.is_some()
                 || self.realm_parent_leaks(p)
             {

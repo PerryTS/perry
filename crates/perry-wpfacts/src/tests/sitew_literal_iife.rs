@@ -53,8 +53,6 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         &[("t.ts", &hir)],
         &FactsConfig::default(),
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,
@@ -115,8 +113,6 @@ console.log(mixer.read(a), mixer.read(b));
     let (mut g, _, _) = crate::generate(
         &[("t.ts", &hir)],
         &FactsConfig::default(),
-        None,
-        None,
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),

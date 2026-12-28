@@ -22,7 +22,7 @@ use super::*;
 /// the global object (`global_object`) of a whole-program solve whose realm
 /// declares `%Global%`.
 pub(crate) fn global_copy_declared(m: &Model, t: Tok) -> bool {
-    !m.unit_mode && global_object(m, t) && members::realm_entry("%Global%").is_some()
+    global_object(m, t) && members::realm_entry("%Global%").is_some()
 }
 
 /// The copy from the global object `s` into `d` at `site` (`any`: `d`'s

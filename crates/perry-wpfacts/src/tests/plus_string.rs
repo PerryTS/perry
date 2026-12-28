@@ -27,19 +27,15 @@ fn proven(v: &Verdict) -> bool {
 /// proven in both modes.
 fn proves(body: &str, call: &str, marker: &str) {
     let src = format!("{body}\nconsole.log({call});\n");
-    for per_unit in [false, true] {
-        let v = length_at(&facts_of(&src, per_unit), &src, marker);
-        assert!(proven(&v), "per_unit={per_unit} {marker}: {v:?}");
-    }
+    let v = length_at(&facts_of(&src), &src, marker);
+    assert!(proven(&v), "{marker}: {v:?}");
 }
 
 /// The `.length` read after `marker` stays unproven in both modes.
 fn unproven(body: &str, call: &str, marker: &str) {
     let src = format!("{body}\nconsole.log({call});\n");
-    for per_unit in [false, true] {
-        let v = length_at(&facts_of(&src, per_unit), &src, marker);
-        assert!(!proven(&v), "per_unit={per_unit} {marker}: {v:?}");
-    }
+    let v = length_at(&facts_of(&src), &src, marker);
+    assert!(!proven(&v), "{marker}: {v:?}");
 }
 
 // A host value (`process.argv[2]`: a String or `undefined`) or an unknown
@@ -120,15 +116,12 @@ fn object_plus_object_stays_unknown() {
     );
 }
 
-fn facts_of(src: &str, per_unit: bool) -> ProgramFacts {
+fn facts_of(src: &str) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }

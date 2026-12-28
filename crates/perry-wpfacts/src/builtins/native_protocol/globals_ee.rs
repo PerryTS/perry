@@ -6,10 +6,8 @@ use super::*;
 /// non-configurable `undefined`, `NaN`, `Infinity` (ECMA-262 19.1: the
 /// [[Set]] returns false, a strict store throws) and the getter-only
 /// `navigator` (no setter: the same).
-pub fn global_any_names(m: &Model, n: &str) -> bool {
-    !m.unit_mode
-        && !matches!(n, "undefined" | "NaN" | "Infinity" | "navigator")
-        && n != crate::STAR_KEY
+pub fn global_any_names(n: &str) -> bool {
+    !matches!(n, "undefined" | "NaN" | "Infinity" | "navigator") && n != crate::STAR_KEY
 }
 
 /// G2: what a global binding read names: one global name, the names a
@@ -34,9 +32,6 @@ pub(super) fn global_any_hits(m: &Model, s: KeyShapeId, r: &GlobalAnyRead) -> bo
 }
 
 pub(super) fn global_any_link(m: &mut Model, r: GlobalAnyRead, dst: NodeId) {
-    if m.unit_mode {
-        return;
-    }
     let hits: Vec<NodeId> = m
         .global_any_fields
         .iter()
@@ -151,9 +146,6 @@ pub fn global_any_read_key(m: &mut Model, key: Key, dst: NodeId) {
 /// stored under unknown String keys that can spell `K` (13.3.5.1
 /// evaluates `K`).
 pub fn global_any_new(m: &mut Model, name: &str, call: CallId) {
-    if m.unit_mode {
-        return;
-    }
     let hits: Vec<NodeId> = m
         .global_any_fields
         .iter()
@@ -255,9 +247,6 @@ pub fn global_def_field(m: &mut Model) -> NodeId {
 /// GLOBK3: a read of `navigator` also reads what a computed-key define
 /// put on the global object.
 pub fn global_def_nav_read(m: &mut Model, dst: NodeId) {
-    if m.unit_mode {
-        return;
-    }
     match m.global_def {
         Some(d) => m.edge(d, dst),
         None => m.global_def_navs.push(dst),
@@ -303,7 +292,7 @@ pub fn global_any_navigator(m: &mut Model) {
 /// `.constructor`, perry-runtime class_meta): the stores under unknown
 /// String keys take the realm's sink as before G2.
 pub fn global_any_disable(m: &mut Model) {
-    if m.global_any_off || m.unit_mode {
+    if m.global_any_off {
         return;
     }
     m.global_any_off = true;
@@ -329,14 +318,6 @@ pub fn global_field(m: &mut Model, g: Tok, a: Atom) -> NodeId {
         global_field_read_by_unknown(m, n);
     }
     super::loads::global_shaped_replay(m, a);
-    if m.global_cells {
-        m.global_late = true;
-        m.global_written_own |= !m.shared_replay;
-        m.add_top(n, |_| "global named after the unit boundary".into());
-        m.add_prim(n, prim::ALL);
-        let r = m.reason("stored into a global named after the unit boundary");
-        m.sink_node(n, r);
-    }
     n
 }
 
@@ -922,7 +903,7 @@ pub(super) fn ee_wire_map(m: &mut Model, owner: Tok, map: Tok, key: Option<Atom>
 ///   anonymous): a runtime map stored as an object's `_events` escapes
 ///   (only its owner's cells read it).
 pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteId) {
-    if !ee_store_on() || t == TOP || m.is_marker(t) {
+    if !ee_store_on() || t == TOP {
         return;
     }
     let program = m

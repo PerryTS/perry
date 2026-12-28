@@ -97,8 +97,8 @@ impl NativeFamily {
 /// A realm prototype `what` whose declared fresh objects form a
 /// `NativeFamily::Declared` (whole-program only: a unit does not see the
 /// other units' stores onto it).
-pub(crate) fn declared_family(m: &Model, what: &str) -> bool {
-    !m.unit_mode && what.ends_with(".prototype") && members::realm_entry(what).is_some()
+pub(crate) fn declared_family(what: &str) -> bool {
+    what.ends_with(".prototype") && members::realm_entry(what).is_some()
 }
 
 /// An object the runtime births as a declaration's `fresh(P)` result for a
@@ -108,7 +108,7 @@ pub(crate) fn declared_family(m: &Model, what: &str) -> bool {
 /// so a shaped key writes only the names it admits (`shape_splits`).
 pub(crate) fn declared_box(m: &Model, t: Tok) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if declared_family(m, what)))
+        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if declared_family(what)))
 }
 
 /// Does the intrinsic chain of every value of `fam` define `name` before

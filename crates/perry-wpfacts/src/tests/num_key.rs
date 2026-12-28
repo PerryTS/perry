@@ -4,10 +4,10 @@
 //! markers): what a number key reads from one is its `[]` path step, which
 //! `IdxLoad` edges in under the path's loop collapse (DECISIONS 158). The
 //! own-field edge on a marker stood outside that collapse and made a marker
-//! per iteration of `x = x.next[0]` (tssrc per unit: 27k markers, 25 GB).
+//! per iteration of `x = x.next[0]`.
 use super::*;
 
-fn facts_of(src: &str, per_unit: bool, max_pts: Option<u64>) -> ProgramFacts {
+fn facts_of(src: &str, max_pts: Option<u64>) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
@@ -15,10 +15,7 @@ fn facts_of(src: &str, per_unit: bool, max_pts: Option<u64>) -> ProgramFacts {
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
     cfg.max_pts = max_pts;
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }
 
 /// The verdict of the one site of `key` that follows `marker` in `src`.
@@ -71,29 +68,10 @@ const SELF_WALK: &str = "function innermost(p: any, depth: number): any {\n\
      }\n\
      console.log(innermost([[[\"a\"]]], 3), innermost([\"b\"], 1));\n";
 
-/// Per unit never claims a site whole does not: the marker's `[]` step is
-/// unknown, whole's concrete chain is not.
 #[test]
-fn per_unit_walk_is_never_stronger_than_whole() {
-    let whole = facts_of(CHAIN_WALK, false, None);
-    let units = facts_of(CHAIN_WALK, true, None);
-    assert!(!whole.stats.aborted && !units.stats.aborted);
-    for s in units.sites.iter().filter(|s| proven(&s.verdict)) {
-        let w = whole
-            .sites
-            .iter()
-            .find(|t| t.byte_offset == s.byte_offset && t.key == s.key)
-            .unwrap_or_else(|| panic!("no whole site for {}@{}", s.key, s.byte_offset));
-        assert!(
-            proven(&w.verdict),
-            "per unit stronger at .{}@{}: {:?} vs whole {:?}",
-            s.key,
-            s.byte_offset,
-            s.verdict,
-            w.verdict
-        );
-    }
-    // Whole proves the walk over its concrete chain objects.
+fn a_number_key_walk_proves_the_length_of_the_chain_text() {
+    let whole = facts_of(CHAIN_WALK, None);
+    assert!(!whole.stats.aborted);
     assert!(proven(&verdict_at(
         &whole,
         CHAIN_WALK,
@@ -118,17 +96,12 @@ const OWN_NUM: &str = "function f(): number {\n\
 
 #[test]
 fn number_key_on_a_program_object_reads_its_numeric_fields_only() {
-    for per_unit in [false, true] {
-        let pf = facts_of(OWN_NUM, per_unit, None);
-        let num = verdict_at(&pf, OWN_NUM, "(o[i]", "length");
-        assert!(proven(&num), "per_unit={per_unit} o[i].length: {num:?}");
-        // The control: a string key reads every own field, `name` among them.
-        let named = verdict_at(&pf, OWN_NUM, "(o[k]", "length");
-        assert!(
-            !proven(&named),
-            "per_unit={per_unit} o[k].length: {named:?}"
-        );
-    }
+    let pf = facts_of(OWN_NUM, None);
+    let num = verdict_at(&pf, OWN_NUM, "(o[i]", "length");
+    assert!(proven(&num), "o[i].length: {num:?}");
+    // The control: a string key reads every own field, `name` among them.
+    let named = verdict_at(&pf, OWN_NUM, "(o[k]", "length");
+    assert!(!proven(&named), "o[k].length: {named:?}");
 }
 
 #[test]
@@ -146,6 +119,6 @@ fn number_key_walk_on_a_marker_is_finite() {
 
 /// The whole-program walk finishes within the budget.
 fn finite(src: &str) {
-    let whole = facts_of(src, false, Some(WALK_BUDGET));
+    let whole = facts_of(src, Some(WALK_BUDGET));
     assert!(!whole.stats.aborted, "whole: {:?}", whole.stats);
 }

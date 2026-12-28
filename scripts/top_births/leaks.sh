@@ -1,6 +1,6 @@
 #!/bin/bash
 # leaks.sh DIR NAME SOURCE_ROOT: the leak table of one census run.
-# DIR holds NAME.dump (PERRY_FACTS_BIRTH_CENSUS=1 PERRY_FACTS_UNITS=0 PERRY_FACTS_DUMP=...) and
+# DIR holds NAME.dump (PERRY_FACTS_BIRTH_CENSUS=1 PERRY_FACTS_DUMP=...) and
 # NAME.ledger.tsv.gz (scripts' ledger.py output). Writes the analysis files into DIR
 # (NAME.openers.tsv: the first write that opened each native-write gate, openers.py)
 # and prints the table (TOTAL, injector_locations, one row per injection kind) to stdout.

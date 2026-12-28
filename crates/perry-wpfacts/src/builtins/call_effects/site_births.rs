@@ -184,10 +184,7 @@ pub(in crate::builtins) fn site_slice_arr(m: &mut Model, call: CallId) -> Tok {
 /// `PERRY_FACTS_SLICE_BIRTHS=0` (`off`, `false`): a `slice` result is no
 /// plain Array (`site_slice_arr`).
 pub(crate) fn slice_births_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_SLICE_BIRTHS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_SLICE_BIRTHS")
 }
 
 /// The Array `new Array(...)` or `Array(...)` births (`BuiltinNs::Array`):
@@ -282,11 +279,6 @@ fn site_template(
     plain: bool,
     literal: Option<(&'static str, usize)>,
 ) -> TmplId {
-    let site = if m.finite_fallback {
-        m.fallback_origin(site)
-    } else {
-        site
-    };
     let key = (site, what, plain, literal);
     if let Some(&t) = m.site_tmpls.get(&key) {
         return m.tmpl_of(t).expect("site template");

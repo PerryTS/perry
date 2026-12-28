@@ -16,16 +16,14 @@ impl Model {
     /// `t` is a native-born value (`Gen::native_value_tok`).
     #[inline]
     pub(crate) fn is_native_value(&self, t: Tok) -> bool {
-        marker_top_bit(&self.native_value_bits, t)
+        token_bit(&self.native_value_bits, t)
     }
 
-    /// The kind of `t` is not known to the analysis: the unknown value, a
-    /// marker, or a native-born value (which native code made: a plain
-    /// object, an Array, a closure, a Promise, an Error, a buffer). No
-    /// rule may decide what such a value surely is or surely is not.
+    /// Neither TOP nor values produced by native code guarantee a particular object
+    /// kind.
     #[inline]
     pub(crate) fn unknown_kind(&self, t: Tok) -> bool {
-        t == TOP || self.is_marker(t) || self.is_native_value(t)
+        t == TOP || self.is_native_value(t)
     }
 
     /// The node of what foreign code holds (`Model::foreign_held`).
@@ -316,10 +314,7 @@ impl Model {
             | Cons::HandRaise { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }
-            | Cons::WalkLive
             | Cons::CallArgs { .. }
-            | Cons::RetInto { .. }
-            | Cons::ArgInto { .. }
             | Cons::Defined { .. }
             | Cons::NotNullish { .. }
             | Cons::NotUndefined { .. }

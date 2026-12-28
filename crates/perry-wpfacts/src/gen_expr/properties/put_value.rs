@@ -157,7 +157,6 @@ impl<'a> Gen<'a> {
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
                         self.mark_fn_phase(fx, e, target, site);
-                        self.mark_rooted(e, site);
                         self.m.stores[site as usize].key_value = Some(k);
                         if idx_self {
                             self.m.idx_self.sites.insert(site);

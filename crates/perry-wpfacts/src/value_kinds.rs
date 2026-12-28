@@ -36,9 +36,6 @@ pub(crate) type ValueSite = (u32, u32, String, Option<NodeId>);
 
 /// The object kinds token `t` may be.
 fn object_kinds(m: &Model, t: Tok) -> u16 {
-    if m.is_marker(t) {
-        return K::OBJECTS;
-    }
     match &m.toks[t as usize] {
         // A generator object is its step closure in the model
         // (`FuncInfo::gen_step`); in the program it is an ordinary object
@@ -106,7 +103,7 @@ pub(crate) fn node_kinds(m: &Model, n: NodeId) -> u16 {
 /// Fill `ModuleBindings::value_kinds` (module docs).
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings], sabotage: bool) {
     let m = &g.m;
-    if m.aborted || m.unit_mode {
+    if m.aborted {
         return;
     }
     let mut sites: BTreeMap<(u32, u32, &str), u16> = BTreeMap::new();

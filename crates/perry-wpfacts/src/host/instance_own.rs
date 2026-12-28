@@ -17,9 +17,6 @@ use perry_hir::realm_manifest::{RealmEntry, RealmKind, RealmOwnValue as V};
 /// namespace: `host::effects::singleton_parent`) nor a marker.
 pub(super) fn instance_proto(m: &Model, t: Tok) -> Option<&'static RealmEntry> {
     let h = super::current()?;
-    if m.is_marker(t) {
-        return None;
-    }
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
         return None;
     };

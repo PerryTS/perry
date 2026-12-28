@@ -991,7 +991,6 @@ impl<'a> Gen<'a> {
         // presence.
         // The global object (rule T5) is a host in every body, whole-program
         // only (a unit does not see the other units' stores into it).
-        let unit_mode = self.m.unit_mode;
         facts.retain(|x| match x {
             Implied::Clip(id, ..) | Implied::Present(id, _) if Some(*id) == skip => false,
             // A falsy local alone is not narrowed: it is a side of rule
@@ -1003,7 +1002,7 @@ impl<'a> Gen<'a> {
                 false
             }
             Implied::Clip(..) => self.guard_ranges && local_scope,
-            Implied::Present(GLOBAL_LOCAL, _) => self.guard_presence && !unit_mode,
+            Implied::Present(GLOBAL_LOCAL, _) => self.guard_presence,
             Implied::Present(..) => self.guard_presence && local_scope,
         });
         if facts.is_empty() {

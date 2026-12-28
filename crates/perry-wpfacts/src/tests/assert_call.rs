@@ -19,10 +19,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn facts(src: &str) -> crate::ProgramFacts {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -409,10 +406,7 @@ f(Number(process.argv.length));
             .collect::<Vec<_>>()
     );
     let list = vec![("a.ts".to_string(), &hir)];
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let v = reads(&pf, "slice");
     assert!(
@@ -473,7 +467,6 @@ fn facts_sabotaged(src: &str) -> crate::ProgramFacts {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig {
-        unit_io: true,
         sabotage: Some("aliaswrite".to_string()),
         ..Default::default()
     };

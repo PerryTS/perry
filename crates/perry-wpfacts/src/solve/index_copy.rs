@@ -151,7 +151,7 @@ impl Model {
         let chain = match self.index_copy_chain.get(&t) {
             Some(&n) => n,
             None => {
-                let n = self.per_token_nodes(|m| m.node_l("index-copy-chain"));
+                let n = self.node_l("index-copy-chain");
                 self.index_copy_chain.insert(t, n);
                 let region = self.thrown;
                 self.plain_key(t, ChainAct::Load(n, region));
@@ -193,10 +193,10 @@ impl Model {
         if t == TOP || !self.is_arr(t) || self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
-        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+        let TokKind::Obj(..) = self.toks[t as usize] else {
             return false;
         };
-        if self.foreign.contains_key(&tm) || self.any_key_written(t) {
+        if self.any_key_written(t) {
             return false;
         }
         let key = self

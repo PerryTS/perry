@@ -64,19 +64,13 @@ use perry_hir::{BinaryOp, Expr, Stmt, UpdateOp};
 /// `PERRY_FACTS_INBOUNDS_STORE=0` (`off`, `false`) turns the in-bounds
 /// stores off: every index store may leave a hole again.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INBOUNDS_STORE").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INBOUNDS_STORE")
 }
 
 /// `PERRY_FACTS_INBOUNDS_READ=0` (`off`, `false`) turns the in-bounds
 /// reads off: every computed read may be past the end again.
 pub(crate) fn read_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INBOUNDS_READ").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INBOUNDS_READ")
 }
 
 /// The in-bounds reads' switch and negative control (`inread`).
@@ -764,7 +758,7 @@ fn read_copy(g: &Gen<'_>, recv: NodeId, idx: NodeId) -> Option<bool> {
     }
     let mut present = true;
     for t in node.pts.to_sorted() {
-        if !m.kept_read(t) || m.is_marker(t) {
+        if !m.kept_read(t) {
             return None;
         }
         present &= m

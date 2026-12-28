@@ -15,7 +15,7 @@
 //!    (a) the call's argument `k` is a Number with a finite integer
 //!    interval, so ToPropertyKey runs nothing;
 //!    (b) every copy of F's element read has only program Array tokens as
-//!    its receiver (no primitive, ⊤ or marker): the base is never nullish or
+//!    its receiver (no primitive, ⊤): the base is never nullish or
 //!    a proxy;
 //!    (c) no unit solved a native-prototype or global write, so no index accessor sits on the
 //!    arrays' prototype chain (interpreted code writes none, owner rule
@@ -113,10 +113,7 @@ type Shape = (String, usize, Option<FieldReadDefault>, u32, u32);
 
 /// `PERRY_FACTS_FIELD_READ_CALLS=0` turns the fact off.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_FIELD_READ_CALLS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_FIELD_READ_CALLS")
 }
 
 /// The shape of F's body (3): field, parameter index, default, element
@@ -227,9 +224,7 @@ pub(crate) fn collect(
                         .all(|t| match m.toks[t as usize] {
                             TokKind::Obj(tm, _) => {
                                 m.is_arr(t)
-                                    && !m.is_marker(t)
                                     && !m.is_escaped(t)
-                                    && !m.foreign.contains_key(&tm)
                                     && !owner_metadata_written(m, tm)
                                     && m.birth_proto_kept(t)
                             }

@@ -1,66 +1,8 @@
-//! Declaration units inside a module (design §12.1, §12.6 steps 1-2): the
-//! module scope's declarations and statements, joined along references,
-//! cut into the SCCs of that graph. A unit is solved over a view of the
-//! module: its own items, every other unit's declaration entering as an
-//! import of that unit, exactly as another module's export does (§11).
+//! Module bindings used only as callees.
 
 use crate::pts::{FxHashMap, FxHashSet};
 use perry_hir::tdz_check::{for_each_class_expr, for_each_expr_in, for_each_function_expr};
-use perry_hir::{Export, Expr, Import, Module, Stmt};
-
-/// A declaration unit's view of its module: the HIR ids of the other
-/// units' declarations it refers to, each bound to the import named by the
-/// declaration (module-scope names are unique: lowering keeps one function
-/// and one class per name), and its own declarations other units import.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct UnitView<'a> {
-    pub closure_bodies: FxHashMap<u32, &'a Expr>,
-    pub foreign_locals: FxHashMap<u32, String>,
-    pub foreign_funcs: FxHashMap<u32, String>,
-    pub foreign_globals: FxHashMap<u32, String>,
-    /// Names exported only to the other units of the module (§12.3): the
-    /// cut's own plumbing, not exports of the module, so the module's
-    /// namespace object does not hold them.
-    pub unit_exports: FxHashSet<String>,
-    /// The unit's key (`unit_path`): a cell it reads joins the other units'
-    /// writes, not its own (design §17.16 (b)).
-    pub key: String,
-    /// Its closed functions (decision 13, [`closed_bindings`]): name, HIR
-    /// id of the body.
-    pub closed: FxHashMap<String, u32>,
-    /// The other units' closed functions it refers to (it calls them).
-    pub closed_refs: Vec<String>,
-    /// DECISIONS 195: its closed locals (decision 23) passed by name as a
-    /// direct argument: the only ones whose value can reach another unit's
-    /// code. Any other closed local is called only here.
-    pub closed_passed: FxHashSet<String>,
-    /// Its index among its module's units ([`unit_path`]).
-    pub unit: usize,
-    /// The other units' module-scope bindings it writes (`currentFlow = f`,
-    /// `n++`), by HIR id with the local name of their import: written
-    /// through the binding's write effect (`Gen::local_write`), not joined.
-    pub written: Vec<(u32, String)>,
-    /// Its items, as indices into the one module it is cut from: a view
-    /// borrows the module, it copies nothing of it (phase 03m, CWN3M: the
-    /// per-unit module clones were 16.4 GB of tscwork's 23 GB). `classes`
-    /// holds its own classes, then the literal shapes it births (one class
-    /// seen by every unit that names it, under the shared class id rule).
-    pub funcs: Vec<usize>,
-    pub classes: Vec<usize>,
-    pub globals: Vec<usize>,
-    pub init: Vec<usize>,
-    /// The synthetic imports of the other units' names (`unit_path`), read
-    /// after the module's own imports.
-    pub imports: Vec<Import>,
-    /// Its exports: the module's own that it owns (re-exports in unit 0)
-    /// and the names other units import, as `Export::Named`.
-    pub exports: Vec<Export>,
-    /// The module-wide item tables, its own entries only (each unit exports
-    /// what it owns; the whole table in every unit made each unit publish
-    /// ⊤ under every name).
-    pub exported_objects: Vec<String>,
-    pub exported_functions: Vec<(String, u32)>,
-}
+use perry_hir::{Export, Expr, Module, Stmt};
 
 /// One item of the module scope.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -69,20 +11,6 @@ pub(crate) enum Item {
     Class(usize),
     Global(usize),
     Init(usize),
-}
-
-/// The path of unit `k` of module `path`: the key its contracts are
-/// published under.
-pub(crate) fn unit_path(path: &str, k: usize) -> String {
-    format!("{path}#u{k}")
-}
-
-/// The module path of a unit path (any other path: itself).
-pub(crate) fn module_of(p: &str) -> &str {
-    match p.rsplit_once("#u") {
-        Some((m, k)) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()) => m,
-        _ => p,
-    }
 }
 
 /// The class names an item refers to: read edges and joins (a class's

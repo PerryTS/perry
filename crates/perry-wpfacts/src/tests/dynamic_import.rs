@@ -34,7 +34,7 @@ const CONTROL: &str = r#"import("./m.js").then((m: any) => console.log(m.V));"#;
 /// entry (`is_dynamic_target` on a static import of the same source, else
 /// a new `is_dynamic` edge), relative sources resolved to `<name>.ts`.
 /// `WPFACTS_TEST_SABOTAGE` reaches the analysis (the red control).
-fn program(main: &str, paths: &[&str], units: bool, sabotage: Option<&str>) -> ProgramFacts {
+fn program(main: &str, paths: &[&str], sabotage: Option<&str>) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = [("m", M), ("main", main)]
         .iter()
         .map(|(name, src)| {
@@ -90,11 +90,7 @@ fn program(main: &str, paths: &[&str], units: bool, sabotage: Option<&str>) -> P
             .or_else(|| std::env::var("WPFACTS_TEST_SABOTAGE").ok()),
         ..Default::default()
     };
-    if units {
-        crate::compute(&list, &cfg)
-    } else {
-        crate::compute(&list, &cfg)
-    }
+    crate::compute(&list, &cfg)
 }
 
 fn mk(pf: &ProgramFacts) -> Vec<&SiteFacts> {
@@ -120,19 +116,17 @@ fn an_imported_module_is_called_through_its_namespace() {
     // main-red: on main every site below proved `base.mk` T0 on m.ts's
     // receiver (the literal one miscompiled: 5 for 105).
     for (what, main) in [("literal", LITERAL), ("computed", COMPUTED), ("read", READ)] {
-        for units in [false, true] {
-            let pf = program(main, &["./m.js"], units, None);
-            assert!(
-                !mk(&pf).is_empty(),
-                "{what}: no .mk site\n{}",
-                pf.dump_text()
-            );
-            assert!(
-                !one_receiver(&pf),
-                "{what} units={units}: base.mk proven on m.ts's receiver alone\n{}",
-                pf.dump_text()
-            );
-        }
+        let pf = program(main, &["./m.js"], None);
+        assert!(
+            !mk(&pf).is_empty(),
+            "{what}: no .mk site\n{}",
+            pf.dump_text()
+        );
+        assert!(
+            !one_receiver(&pf),
+            "{what} base.mk proven on m.ts's receiver alone\n{}",
+            pf.dump_text()
+        );
     }
 }
 
@@ -140,7 +134,7 @@ fn an_imported_module_is_called_through_its_namespace() {
 fn a_namespace_read_without_a_call_keeps_the_proof() {
     // The control: the edge adds what the importer does, nothing more. Reading
     // `m.V` neither calls nor escapes `make`; m.ts's other sites keep theirs.
-    let pf = program(CONTROL, &["./m.js"], false, None);
+    let pf = program(CONTROL, &["./m.js"], None);
     let s = mk(&pf);
     assert!(
         !s.is_empty() && s.iter().all(|s| proven(s)),
@@ -163,7 +157,7 @@ fn a_namespace_read_without_a_call_keeps_the_proof() {
 fn a_mixed_set_keeps_the_module_and_the_fallback() {
     // A builtin target has no compiled module: the fallback's ⊤ holds it,
     // next to the compiled target's namespace.
-    let pf = program(READ, &["./m.js", "node:fs"], false, None);
+    let pf = program(READ, &["./m.js", "node:fs"], None);
     assert!(!one_receiver(&pf), "{}", pf.dump_text());
 }
 
@@ -173,18 +167,8 @@ fn the_sabotaged_mapping_proves_wrongly() {
     // mapping each site holds ⊤ alone and the wrong fact comes back, so the
     // tests above can fail.
     for main in [LITERAL, COMPUTED, READ] {
-        let pf = program(main, &["./m.js"], false, Some("dynimport"));
+        let pf = program(main, &["./m.js"], Some("dynimport"));
         assert!(one_receiver(&pf), "{}", pf.dump_text());
-    }
-}
-
-#[test]
-fn per_unit_is_never_stronger_than_whole() {
-    for main in [LITERAL, COMPUTED, READ, CONTROL] {
-        let w = program(main, &["./m.js"], false, None);
-        let u = program(main, &["./m.js"], true, None);
-        let s = super::body_activation::stronger_sites(&u, &w);
-        assert!(s.is_empty(), "{s:?}\n{}", u.dump_text());
     }
 }
 
@@ -201,10 +185,10 @@ fn a_module_only_import_loads_runs_only_through_the_import_path() {
     // alone. Its init runs; with the `import` path left out the pass would
     // claim the init never runs (its site is dropped as dead), which is the
     // claim codegen must never act on. Leaving out `call` keeps it.
-    let pf = program(CONTROL, &["./m.js"], false, None);
+    let pf = program(CONTROL, &["./m.js"], None);
     assert!(init_ran(&pf), "{}", pf.dump_text());
-    let pf = program(CONTROL, &["./m.js"], false, Some("activation:call"));
+    let pf = program(CONTROL, &["./m.js"], Some("activation:call"));
     assert!(init_ran(&pf), "{}", pf.dump_text());
-    let pf = program(CONTROL, &["./m.js"], false, Some("activation:import"));
+    let pf = program(CONTROL, &["./m.js"], Some("activation:import"));
     assert!(!init_ran(&pf), "{}", pf.dump_text());
 }

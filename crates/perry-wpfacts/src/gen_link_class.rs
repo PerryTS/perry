@@ -82,9 +82,6 @@ impl<'a> Gen<'a> {
         c: &Class,
         n: &str,
     ) -> Option<&'static str> {
-        if self.m.unit_mode {
-            return None;
-        }
         let ns = match c.native_extends.as_ref().filter(|(_, name)| name == n) {
             Some((module, _)) => crate::builtins::node_module_ns(module)?,
             None if self.module_binds(mi as usize, n) => return None,
@@ -118,32 +115,6 @@ impl<'a> Gen<'a> {
                         }
                     })
             })
-    }
-
-    /// DECISIONS 95/96: per unit, a class and the evaluation of its parent
-    /// may be cut apart (`RegisterClassParentDynamic` in a CommonJS factory,
-    /// or a class expression whose template another unit holds). The
-    /// evaluated parent `v` is then cell `parent:<module>:<class>`, which the
-    /// class's unit reads (`feed_parent_values`). False: this unit holds the
-    /// class and `feed_parent` takes `v`.
-    pub(crate) fn parent_to_cell(
-        &mut self,
-        mi: u32,
-        class_name: &str,
-        tm: Option<TmplId>,
-        v: NodeId,
-    ) -> bool {
-        if self.unit_in.is_none() || tm.is_some_and(|tm| !self.stand_in_cc.contains_key(&tm)) {
-            return false;
-        }
-        let key = format!(
-            "parent:{}:{class_name}",
-            self.mods[mi as usize].path_short()
-        );
-        let n = self.m.node_named("cell", || format!("cell({key})"));
-        self.m.edge(v, n);
-        self.cells.push((key, n));
-        true
     }
 
     /// Class `tm`'s parent is the evaluated value `v` (§17.2). A class with
@@ -249,17 +220,6 @@ impl<'a> Gen<'a> {
             };
             match bound {
                 Some(b) => self.m.edge(b, pv),
-                // DECISIONS 95: per unit, another unit may evaluate the
-                // parent (`RegisterClassParentDynamic` in the CommonJS
-                // factory): what it evaluates is cell `parent:<module>:<class>`.
-                None if self.unit_in.is_some() && cname.is_some() => {
-                    let key = format!(
-                        "parent:{}:{}",
-                        self.mods[mi as usize].path_short(),
-                        cname.unwrap()
-                    );
-                    self.seed_cell(&key, pv);
-                }
                 // The class is defined only where its definition runs, and
                 // that definition evaluates the heritage there
                 // (`RegisterClassParentDynamic`, a class expression's
@@ -375,27 +335,7 @@ impl<'a> Gen<'a> {
         if let Some(&tm) = self.mods[mi as usize].classes.get(name) {
             return Some(tm);
         }
-        if self.m.unit_mode || self.unit_in.is_some() {
-            // A unit sees another unit's export as its contract stand-in:
-            // the class is the one token that binding holds.
-            let imp = self.import_value(mi, name)?;
-            return self.static_class_of_node(imp);
-        }
         self.binding_class(mi, name)
-    }
-
-    pub(super) fn static_class_of_node(&self, n: NodeId) -> Option<TmplId> {
-        let toks = self.m.nodes[n as usize].pts.to_sorted();
-        let mut found = None;
-        for t in toks {
-            if let TokKind::ClassObj(tm) = self.m.toks[t as usize] {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(tm);
-            }
-        }
-        found
     }
 
     /// What a local's cell holds before its declaration runs: the TDZ seed

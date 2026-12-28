@@ -52,7 +52,7 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, Some(t), |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_define(m, t, call, setter)
                         })
                     });
@@ -68,14 +68,14 @@ impl Model {
                 let native = builtins::proto_native(self, op, Key::Named(a));
                 for &t in toks {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, Some(t), |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_lookup(m, Some(t), call, setter)
                         })
                     });
                 }
                 if prim & !(prim::NULL | prim::UNDEF) != 0 {
                     self.with_native(call, |m, call| {
-                        m.native_frame(call, native, None, |m| {
+                        m.native_frame(call, native, |m| {
                             builtins::annexb_lookup_prim(m, prim, call, setter)
                         })
                     });
@@ -157,16 +157,15 @@ impl Model {
                         }
                         continue;
                     }
-                    if let Some(s) = self.shared_of(t) {
-                        let k = self.atoms[key as usize].clone();
-                        if self.explain && !self.shared_replay && s != Shared::Top {
-                            eprintln!(
-                                "perry: wpfacts explain: accessor {} on shared {} key {k:?}",
-                                self.tok_name(f),
-                                self.tok_name(t)
-                            );
-                        }
-                        self.note_shared(SharedWrite::Accessor(s, k));
+                    if t == TOP {
+                        self.top_accessor(key);
+                    } else if self.explain && self.shared_of(t).is_some() {
+                        eprintln!(
+                            "perry: wpfacts explain: accessor {} on shared {} key {:?}",
+                            self.tok_name(f),
+                            self.tok_name(t),
+                            self.atoms[key as usize]
+                        );
                     }
                     self.note_fnproto_write(t, Some(Key::Named(key)), "accessor");
                     self.note_array_member_write(t, Some(Key::Named(key)), None, "accessor");

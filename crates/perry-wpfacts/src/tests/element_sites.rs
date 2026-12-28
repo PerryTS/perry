@@ -30,7 +30,6 @@ fn array_argument_has_array_token_without_string() {
     assert!(!site.receivers.is_empty());
     for value in &site.receivers {
         assert!(matches!(value.kind, TokKind::Obj(..)), "{value:?}");
-        assert!(!value.marker);
         assert!(
             matches!(value.template_kind, Some(TmplKind::Arr { .. })),
             "{value:?}"
@@ -171,7 +170,6 @@ fn string_key_variable_does_not_invent_a_constant_set() {
 #[test]
 fn an_aborted_solve_publishes_no_element_proofs() {
     // A zero wall-clock budget interrupts the graph before the element proof settles.
-    // (The points-to bound switches to the finite fallback instead.)
     let pad: String = (0..400)
         .map(|i| format!("const o{i} = {{ a: {i} }}; console.log(o{i}.a);\n"))
         .collect();

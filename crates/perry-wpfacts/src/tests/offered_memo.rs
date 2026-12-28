@@ -3,8 +3,7 @@
 //! node again; the registration costs a probe. Cost only: every node's set
 //! and `dropped` mark are the same with and without the rule. Each fixture
 //! names what it pins. Negative controls: `offered-stale` (a set grown in
-//! place keeps its id), `offered-marker` (asked while a parameter marker is
-//! live), `offered-other-node` (a record keyed by the target's set),
+//! place keeps its id), offered-other-node (a record keyed by the target set),
 //! `offered-epoch` (a ⊤ holder that left nothing out answers whatever
 //! happened since the record) and `offered-pop-late` (a pop asks and learns
 //! although the node's set changed after the pop took its delta).
@@ -18,7 +17,6 @@ enum Arm {
     On,
     Off,
     Stale,
-    Marker,
     OtherNode,
     Epoch,
     PopLate,
@@ -30,7 +28,6 @@ fn model(arm: Arm) -> Model {
     m.sets.subset_off = true;
     m.sets.offered_off = arm == Arm::Off;
     m.sets.stale_id_sabotage = arm == Arm::Stale;
-    m.offered_marker_sabotage = arm == Arm::Marker;
     m.offered_node_sabotage = arm == Arm::OtherNode;
     m.offered_epoch_sabotage = arm == Arm::Epoch;
     m.offered_pop_sabotage = arm == Arm::PopLate;
@@ -208,55 +205,31 @@ fn a_member_pruned_after_arrival_is_not_offered_again() {
     assert!(on.1 && on.0.len() == 3);
 }
 
-/// The three events after which a second offer still has an effect at a ⊤
-/// holder that left nothing out: its `dropped` mark. The target right after
-/// the second offer (no solve between: no prune).
-fn mark_case(case: u8, arm: Arm) -> (Vec<Tok>, bool) {
+/// An escape can change the effect of a second offer before the next prune.
+fn mark_case(arm: Arm) -> (Vec<Tok>, bool) {
     let mut m = model(arm);
     let a = toks(&mut m, 900, 2);
     let (s1, s2, d) = (m.node_l("s1"), m.node_l("s2"), m.node_l("d"));
     m.add(s1, &a, 0);
     m.add(s2, &a, 0);
-    match case {
-        // (a) a member listed beside ⊤ starts to read as ⊤ (a marker).
-        0 => {
-            m.add_tok(d, TOP);
-            m.edge(s1, d);
-            m.set_marker_top(a[0], "test");
-        }
-        // (b) a member listed beside ⊤ escapes, and no prune runs.
-        1 => {
-            m.add_tok(d, TOP);
-            m.edge(s1, d);
-            escape_all(&mut m, &a[..1]);
-        }
-        // (c) a marker that reads as ⊤ is listed without ⊤; ⊤ arrives.
-        _ => {
-            m.set_marker_top(a[0], "test");
-            m.edge(s1, d);
-            m.add_tok(d, TOP);
-        }
-    }
+    m.add_tok(d, TOP);
+    m.edge(s1, d);
+    escape_all(&mut m, &a[..1]);
     assert!(!m.nodes[d as usize].dropped() && set(&m, d).len() == 3);
     m.edge(s2, d);
     m.later_epoch_check();
     state(&m, d)
 }
 
-/// (5) After each of the three events the offer is made as before: the
-/// target is marked as holding less than its sources. The negative control
-/// `offered-epoch` skips it and loses the mark (the flag itself is what the
-/// readers after the solve take).
+/// An escape invalidates the first offer so the second can set the dropped flag.
 #[test]
 fn an_event_beside_top_makes_the_offer_again() {
-    for case in 0..3u8 {
-        let on = mark_case(case, Arm::On);
-        assert_eq!(on, mark_case(case, Arm::Off), "case {case}");
-        assert!(on.1, "case {case}: the second offer marks the target");
-        let bad = mark_case(case, Arm::Epoch);
-        assert!(!bad.1, "case {case}: offered-epoch loses the mark");
-        assert_eq!(on.0, bad.0);
-    }
+    let on = mark_case(Arm::On);
+    assert_eq!(on, mark_case(Arm::Off));
+    assert!(on.1);
+    let bad = mark_case(Arm::Epoch);
+    assert!(!bad.1, "offered-epoch loses the mark");
+    assert_eq!(on.0, bad.0);
 }
 
 /// Both orders in which two sources of one set take a new member, before a
@@ -338,36 +311,6 @@ fn a_source_grown_in_place_is_offered() {
         !m.nodes[d as usize].pts.contains_tok(t),
         "offered-stale loses it"
     );
-}
-
-/// `d` after a second offer of a recorded set, made while a member of it
-/// is a live parameter marker.
-fn marker_live(arm: Arm) -> (Vec<Tok>, bool) {
-    let mut m = model(arm);
-    let t = toks(&mut m, 900, 3);
-    let (mk, a, b) = (t[0], t[1], t[2]);
-    let (s1, s2, d) = (m.node_l("s1"), m.node_l("s2"), m.node_l("d"));
-    m.add(s1, &[mk, a], 0);
-    m.add(s2, &[mk, a], 0);
-    m.add(d, &[mk, a, b], 0);
-    m.edge(s1, d);
-    m.param_marker.insert(mk, (0, 0));
-    assert!(m.crosses(d, mk), "the marker crosses into storage (MRK)");
-    m.edge(s2, d);
-    state(&m, d)
-}
-
-/// (8) While a parameter marker is live nothing is skipped: the marker
-/// crosses into the target as the target's own marker and marks it.
-/// `offered-marker` skips the offer: no mark.
-#[test]
-fn a_live_marker_still_crosses_into_an_offered_node() {
-    let on = marker_live(Arm::On);
-    assert_eq!(on, marker_live(Arm::Off));
-    assert!(on.1, "the marker crossed");
-    let bad = marker_live(Arm::Marker);
-    assert!(!bad.1, "offered-marker skips it");
-    assert_ne!(on.0, bad.0, "the target's own marker is not listed");
 }
 
 /// Two nodes with one set {⊤, x, y}; a set of escaped values is offered to
@@ -531,7 +474,9 @@ fn mark_at_pop(arm: Arm) -> (Vec<Tok>, bool) {
     m.add(f1, &a, 0);
     m.solve_fixpoint();
     assert!(!m.nodes[d as usize].dropped() && set(&m, d).len() == 4);
-    m.set_marker_top(a[0], "test");
+    // A prune would set the same mark and hide a missed delivery.
+    m.late_esc_at = u64::MAX;
+    escape_all(&mut m, &a[..1]);
     m.add(f2, &a, 0);
     m.solve_fixpoint();
     m.later_epoch_check();
@@ -546,34 +491,6 @@ fn an_event_between_two_pops_makes_the_delivery_again() {
     assert_eq!(on, mark_at_pop(Arm::Off));
     assert!(on.1);
     assert!(!mark_at_pop(Arm::Epoch).1, "offered-epoch loses the mark");
-}
-
-/// `d` holds a set; a second field with that set is popped while a member
-/// of it is a live parameter marker.
-fn marker_at_pop(arm: Arm) -> (Vec<Tok>, bool) {
-    let mut m = model(arm);
-    let t = toks(&mut m, 900, 3);
-    let (f1, f2, d) = (m.node_l("f1"), m.node_l("f2"), m.node_l("d"));
-    m.add_tok(d, t[2]);
-    m.edge(f1, d);
-    m.edge(f2, d);
-    m.add(f1, &t[..2], 0);
-    m.solve_fixpoint();
-    m.add(f2, &t[..2], 0);
-    m.param_marker.insert(t[0], (0, 0));
-    assert!(m.crosses(d, t[0]), "the marker crosses into storage (MRK)");
-    m.solve_fixpoint();
-    state(&m, d)
-}
-
-/// (14) While a parameter marker is live a pop skips nothing: the marker
-/// crosses into the reader. `offered-marker` skips it.
-#[test]
-fn a_live_marker_still_crosses_at_a_pop() {
-    let on = marker_at_pop(Arm::On);
-    assert_eq!(on, marker_at_pop(Arm::Off));
-    assert!(on.1, "the marker crossed");
-    assert!(!marker_at_pop(Arm::Marker).1, "offered-marker skips it");
 }
 
 /// Field `f` takes two escaped values, another value and a rest array. The

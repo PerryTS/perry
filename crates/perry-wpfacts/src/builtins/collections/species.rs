@@ -225,7 +225,6 @@ fn synthetic_fn(m: &mut Model, name: &str, params: Vec<NodeId>) -> (Tok, FnIdx, 
         forwards_super: false,
         at_most_once: None,
         parent: NO_FN,
-        forwarded: false,
         ret_param: None,
     });
     (tok, fx, ret)

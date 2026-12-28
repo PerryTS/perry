@@ -94,7 +94,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     fixtures = Path(__file__).with_name("verify_facts_s0").resolve()
     native = fixtures / "native-escape"
-    env = dict(os.environ, PERRY_VERIFY_FACTS="1", PERRY_FACTS_UNITS="0", PERRY_NO_CACHE="1",
+    env = dict(os.environ, PERRY_VERIFY_FACTS="1", PERRY_NO_CACHE="1",
                PERRY_DISABLE_BUILD_CACHE="1", PERRY_NO_LINK_CACHE="1", PERRY_NO_ARCHIVE_CACHE="1",
                PERRY_ALLOW_PERRY_FEATURES="1", PERRY_CONTRACTS_REPORT="1")
     env.pop("PERRY_FACTS_SABOTAGE", None)

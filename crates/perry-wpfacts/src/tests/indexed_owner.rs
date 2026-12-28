@@ -1,6 +1,6 @@
 use crate::{FactsConfig, ProgramFacts, compute};
 
-fn run(src: &str, units: bool) -> (perry_hir::Module, ProgramFacts) {
+fn run(src: &str) -> (perry_hir::Module, ProgramFacts) {
     let ast = perry_parser::parse_typescript(src, "owner.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "owner", "owner.ts").unwrap();
     let cfg = FactsConfig {
@@ -8,11 +8,7 @@ fn run(src: &str, units: bool) -> (perry_hir::Module, ProgramFacts) {
         ..Default::default()
     };
     let input = [("owner.ts".to_string(), &hir)];
-    let facts = if units {
-        compute(&input, &cfg)
-    } else {
-        compute(&input, &cfg)
-    };
+    let facts = compute(&input, &cfg);
     assert!(!facts.stats.aborted);
     (hir, facts)
 }
@@ -51,12 +47,10 @@ fn fresh_owner_return_and_closed_argument_keep_the_allocation_contract() {
         function use(a: Float64Array) { return a[0] + a[1]; }
         console.log(use(x));
     "#;
-    for units in [false, true] {
-        let (h, f) = run(src, units);
-        let p = owner(&h, &f, "x").expect("fresh returned owner reaches caller");
-        assert_eq!((p.kind, p.min_len, p.exact_len), (7, 64, Some(64)));
-        assert!(!p.allocations.is_empty());
-    }
+    let (h, f) = run(src);
+    let p = owner(&h, &f, "x").expect("fresh returned owner reaches caller");
+    assert_eq!((p.kind, p.min_len, p.exact_len), (7, 64, Some(64)));
+    assert!(!p.allocations.is_empty());
 }
 #[test]
 fn views_exposure_mixed_values_and_bad_annotations_cannot_publish_a_fresh_owner() {
@@ -66,29 +60,20 @@ fn views_exposure_mixed_values_and_bad_annotations_cannot_publish_a_fresh_owner(
         "(Math.random() ? new Float64Array(8) : new Int32Array(8))",
     ] {
         let src = format!("const x = {expr}; console.log(x[0]);");
-        for units in [false, true] {
-            let (h, f) = run(&src, units);
-            assert!(owner(&h, &f, "x").is_none(), "{expr}, units={units}");
-        }
+        let (h, f) = run(&src);
+        assert!(owner(&h, &f, "x").is_none(), "{expr}");
     }
     let src = "const x = new Float64Array(8); function expose(a: Float64Array) { return a.buffer; } console.log(expose(x).byteLength);";
-    for units in [false, true] {
-        let (h, f) = run(src, units);
-        assert!(
-            owner(&h, &f, "x").is_none(),
-            "cross-unit exposure revokes the owner"
-        );
-    }
+    let (h, f) = run(src);
+    assert!(
+        owner(&h, &f, "x").is_none(),
+        "cross-unit exposure revokes the owner"
+    );
 }
 #[test]
 fn mutable_extents_are_not_published_as_constant_allocation_lengths() {
-    for units in [false, true] {
-        let (h, f) = run(
-            "let n = 8; n = 16; const x = new Float64Array(n); console.log(x[0]);",
-            units,
-        );
-        assert!(owner(&h, &f, "x").is_none_or(|p| p.min_len == 0));
-    }
+    let (h, f) = run("let n = 8; n = 16; const x = new Float64Array(n); console.log(x[0]);");
+    assert!(owner(&h, &f, "x").is_none_or(|p| p.min_len == 0));
 }
 
 #[test]
@@ -99,7 +84,7 @@ fn allocation_identity_includes_the_declaration_unit() {
         function read(data: Uint8Array) { return x[data[0] & 255] + data.length; }
         console.log(read(bytes));
     "#;
-    let (h, f) = run(src, true);
+    let (h, f) = run(src);
     let x = owner(&h, &f, "x").unwrap();
     let bytes = owner(&h, &f, "bytes").unwrap();
     assert_eq!((x.kind, x.exact_len), (4, Some(256)));
@@ -118,92 +103,56 @@ fn allocation_identity_includes_the_declaration_unit() {
 }
 #[test]
 fn prototype_writes_withhold_the_global_metadata_effect_proof() {
-    for units in [false, true] {
-        let (_, f) = run(
-            "Object.defineProperty(Uint8Array.prototype, 'length', {get() { return 7; }}); const x = new Uint8Array(4); console.log(x.length);",
-            units,
-        );
-        assert!(!f.indexed_metadata_pristine());
-    }
+    let (_, f) = run(
+        "Object.defineProperty(Uint8Array.prototype, 'length', {get() { return 7; }}); const x = new Uint8Array(4); console.log(x.length);",
+    );
+    assert!(!f.indexed_metadata_pristine());
 }
 
 #[test]
 fn numeric_constructor_arguments_keep_owner_identity_without_inventing_an_extent() {
-    for units in [false, true] {
-        let (h, f) = run(
-            "function make(n: number) { return new Float64Array(n); } const x = make(8); console.log(x.length);",
-            units,
-        );
-        let o = owner(&h, &f, "x").unwrap_or_else(|| {
-            panic!(
-                "numeric argument contract, units={units}: {}",
-                f.dump_text()
-            )
-        });
-        assert_eq!((o.kind, o.min_len, o.exact_len), (7, 0, None));
-        let (h, f) = run(
-            "function make(n: number) { return new Float64Array(n); } const x = make(new ArrayBuffer(64) as unknown as number); console.log(x.length);",
-            units,
-        );
-        assert!(
-            owner(&h, &f, "x").is_none(),
-            "a source/view overload is never a numeric fresh-owner contract"
-        );
-    }
+    let (h, f) = run(
+        "function make(n: number) { return new Float64Array(n); } const x = make(8); console.log(x.length);",
+    );
+    let o =
+        owner(&h, &f, "x").unwrap_or_else(|| panic!("numeric argument contract{}", f.dump_text()));
+    assert_eq!((o.kind, o.min_len, o.exact_len), (7, 0, None));
+    let (h, f) = run(
+        "function make(n: number) { return new Float64Array(n); } const x = make(new ArrayBuffer(64) as unknown as number); console.log(x.length);",
+    );
+    assert!(
+        owner(&h, &f, "x").is_none(),
+        "a source/view overload is never a numeric fresh-owner contract"
+    );
 }
 
 #[test]
 fn numeric_element_writes_do_not_masquerade_as_metadata_writes() {
-    for units in [false, true] {
-        let (h, f) = run(
-            "const x = new Float64Array(8); for (let i = 0; i < 8; i++) x[i] = i; console.log(x.length, x[0]);",
-            units,
-        );
-        assert!(
-            owner(&h, &f, "x").is_some(),
-            "numeric indexed writes preserve metadata, units={units}"
-        );
-        let (h, f) = run(
-            "const x = new Float64Array(8); const key = 'length'; (x as any)[key] = 1; console.log(x.length);",
-            units,
-        );
-        assert!(
-            owner(&h, &f, "x").is_none(),
-            "a named write of a chain member keeps the metadata guard, units={units}"
-        );
-    }
+    let (h, f) = run(
+        "const x = new Float64Array(8); for (let i = 0; i < 8; i++) x[i] = i; console.log(x.length, x[0]);",
+    );
+    assert!(
+        owner(&h, &f, "x").is_some(),
+        "numeric indexed writes preserve metadata"
+    );
+    let (h, f) = run(
+        "const x = new Float64Array(8); const key = 'length'; (x as any)[key] = 1; console.log(x.length);",
+    );
+    assert!(
+        owner(&h, &f, "x").is_none(),
+        "a named write of a chain member keeps the metadata guard"
+    );
 }
 
-/// Facts in a whole-program solve (`unit: false`) or a unit's (`unit: true`).
-fn run_unit(src: &str, unit: bool) -> (perry_hir::Module, ProgramFacts) {
-    let ast = perry_parser::parse_typescript(src, "owner.ts").unwrap();
-    let hir = perry_hir::lower_module(&ast, "owner", "owner.ts").unwrap();
-    let cfg = FactsConfig {
-        max_work: Some(50_000_000),
-        unit,
-        ..Default::default()
-    };
-    let facts = compute(&[("owner.ts".to_string(), &hir)], &cfg);
-    assert!(!facts.stats.aborted);
-    (hir, facts)
-}
-
-/// Rule R-SEAL-NAME: a name no object on the chain declares, written in a
-/// whole-program solve, keeps the owner, marked `named`; a unit's entry is
-/// read by units that see no stores, so there it refuses.
+/// A name absent from the prototype chain preserves the owner and marks it named.
 #[test]
 fn seal_name_keeps_an_owner_written_under_an_undeclared_name() {
     let src = "const x = new Float64Array(8); const key = 'spare'; (x as any)[key] = 1; console.log(x.length, (x as any).spare);";
-    let (h, f) = run_unit(src, false);
+    let (h, f) = run(src);
     let o = owner(&h, &f, "x").expect("an undeclared name keeps the owner");
     assert_eq!((o.kind, o.min_len, o.exact_len), (7, 8, Some(8)));
     assert!(o.named, "the entry says a name was written");
-    let (h, f) = run_unit(src, true);
-    assert!(owner(&h, &f, "x").is_none(), "a unit refuses every name");
-    let (h, f) = run_unit(
-        "const x = new Float64Array(8); x[1] = 2; console.log(x[1]);",
-        false,
-    );
+    let (h, f) = run("const x = new Float64Array(8); x[1] = 2; console.log(x[1]);");
     assert!(!owner(&h, &f, "x").expect("numeric writes").named);
 }
 
@@ -216,11 +165,9 @@ fn seal_name_keeps_an_owner_under_a_number_or_undefined_key() {
         function put(i: number) { const k = src[i]; x[k as number] = 1; }
         for (let i = 0; i < 6; i++) put(i);
         console.log(x[0], (x as any).undefined);";
-    let (h, f) = run_unit(src, false);
+    let (h, f) = run(src);
     let o = owner(&h, &f, "x").unwrap_or_else(|| panic!("{}", f.dump_text()));
     assert!(o.named);
-    let (h, f) = run_unit(src, true);
-    assert!(owner(&h, &f, "x").is_none());
 }
 
 /// Names on the chain refuse: `%TypedArray%.prototype`'s (`length`,
@@ -243,7 +190,7 @@ fn seal_name_refuses_names_the_chain_declares() {
         let src = format!(
             "const x = new Uint8Array(8); const key: any = {key}; (x as any)[key] = 1; console.log(x.length);"
         );
-        let (h, f) = run_unit(&src, false);
+        let (h, f) = run(&src);
         assert!(owner(&h, &f, "x").is_none(), "{key} keeps the guard");
     }
 }
@@ -259,21 +206,18 @@ fn seal_name_setter_reading_the_buffer_refuses() {
         let src = format!(
             "const x = new Uint8Array(8); {setter} const key = 'spare'; (x as any)[key] = 1; console.log(x.length, x[0]);"
         );
-        let (h, f) = run_unit(&src, false);
+        let (h, f) = run(&src);
         assert!(owner(&h, &f, "x").is_none(), "{setter}");
     }
 }
 
 #[test]
 fn typed_byte_read_annotations_do_not_turn_view_arguments_into_numeric_lengths() {
-    for units in [false, true] {
-        let (h, f) = run(
-            "const fake = {0: new ArrayBuffer(64)} as unknown as Uint8Array; const x = new Float64Array(fake[0] as unknown as number); console.log(x.length);",
-            units,
-        );
-        assert!(
-            owner(&h, &f, "x").is_none(),
-            "actual receiver values, not the indexed annotation, establish constructor semantics"
-        );
-    }
+    let (h, f) = run(
+        "const fake = {0: new ArrayBuffer(64)} as unknown as Uint8Array; const x = new Float64Array(fake[0] as unknown as number); console.log(x.length);",
+    );
+    assert!(
+        owner(&h, &f, "x").is_none(),
+        "actual receiver values, not the indexed annotation, establish constructor semantics"
+    );
 }

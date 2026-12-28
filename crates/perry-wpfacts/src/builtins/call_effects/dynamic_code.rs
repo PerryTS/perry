@@ -103,7 +103,6 @@ pub fn interpreted_code_runs(m: &mut Model) {
     // It throws what it holds too.
     m.add_top(thrown, |_| "thrown by interpreted code".into());
     m.add_prim(thrown, prim::ALL);
-    m.thrown_reason = Some(r);
     m.sink_node(thrown, r);
     // THROW-EXTENT: the throws of the extent nodes complete in their
     // regions now that interpreted code may be below them

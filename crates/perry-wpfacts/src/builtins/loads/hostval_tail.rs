@@ -108,7 +108,7 @@ pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
         }
         return tok_load(m, q, key, dst);
     };
-    let what = if !m.unit_mode {
+    let what = {
         match m.toks[of as usize] {
             TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind {
                 TmplKind::BObj { what, .. } => Some(what),
@@ -116,8 +116,6 @@ pub fn chain_load(m: &mut Model, of: Tok, q: Tok, key: Key, dst: NodeId) {
             },
             _ => None,
         }
-    } else {
-        None
     };
     match key {
         Key::Named(a) => family_load(m, of, fam, what, a, dst),
@@ -191,9 +189,6 @@ pub(super) fn pn151_ruleb_load(
     let Some(owner) = m.native_shape(t).map(|s| s.name) else {
         return false;
     };
-    if m.unit_mode {
-        return false;
-    }
     let unstated = members::realm_entry(owner).is_some_and(members::members_unstated);
     match key {
         Key::Named(a) => {
@@ -270,9 +265,6 @@ pub(super) fn require_function_member(
     name: Option<&str>,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode {
-        return false;
-    }
     let Some(proto) = members::realm_entry("Function.prototype") else {
         return false;
     };
@@ -292,9 +284,6 @@ pub(super) fn require_function_member(
 
 pub(super) fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: NodeId) -> bool {
     let Key::Named(a) = key else { return false };
-    if m.unit_mode {
-        return false;
-    }
     let name = m.atoms[a as usize].clone();
     if !crate::model::OBJECT_TAG_KEYS.contains(&name.as_str()) {
         return false;
@@ -330,9 +319,6 @@ pub(super) fn hostval_load(
     name: Option<&str>,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode {
-        return false;
-    }
     let Some(e) = members::realm_entry(owner) else {
         return false;
     };
@@ -594,9 +580,6 @@ pub(crate) fn realm_proto_tok(m: &mut Model, p: &str) -> Tok {
 /// global object reads its [[Prototype]]: `Object.prototype` (realm dump
 /// `$global.prototype`, realm-dumps/full.jsonl), unless written.
 pub(super) fn hostval_global(m: &mut Model, t: Tok, key: Key, n: &str, dst: NodeId) -> bool {
-    if m.unit_mode {
-        return false;
-    }
     let Key::Named(a) = key else { return false };
     if n == "__proto__" {
         if opaque_written(m, t, a, NativeMiss::Load(dst)) {

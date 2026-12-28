@@ -5,8 +5,7 @@ use super::*;
 /// whose [[Prototype]] is `%Array.prototype%`: its own keys are its indices
 /// and `length` (ECMA-262 10.4.2), any other own key one the program
 /// stores (`fields`; under an unknown key `named_any`, whose values its
-/// named keys read, apart from its elements in `field_any`; another
-/// unit's named stores, `cell_arrs`; an accessor); no `__proto__`
+/// named keys read, apart from its elements in `field_any`; an accessor); no `__proto__`
 /// relink, no other prototype from its new target (`birth_proto_kept`), no
 /// hard operation and no escape gives unknown code the array. The key is
 /// no index, not `length` and no private name; [[Get]] is OrdinaryGet
@@ -34,7 +33,6 @@ pub(in crate::derive) fn array_absent(m: &Model, t: Tok, key: &str, a: Atom) -> 
         } else {
             m.field_any.get(&t)
         })
-        && holds_nothing(m.cell_arrs.get(&t))
         && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
         && m.tmpls[tm as usize].accessor_keys.is_empty()
         && !m.super_relink.contains(&t)
@@ -92,8 +90,8 @@ pub(in crate::derive) fn family_absent_why(
     builtin_protos_unwritten(m, Some(fam), a)
 }
 
-/// Shape A: a named read whose receiver set holds only primitives (no
-/// token but closed markers), each of the String, Number and Boolean
+/// Shape A has only primitive receivers. Check each of the String, Number and
+/// Boolean
 /// families with `family_absent`, `undefined`/`null` beside them naming
 /// their TypeError arm (`nullish_arms`: the read's own dispatch on the
 /// value's kind throws for them, 6.2.5.5, 7.1.18). The receivers.
@@ -106,10 +104,10 @@ pub(in crate::derive) fn prim_absent(
 ) -> Option<Vec<String>> {
     use crate::builtins::NativeFamily as F;
     use crate::model::prim::{BIGINT, BOOL, NUM, STR};
-    if !toks.iter().all(|&t| m.closed_marker(t)) {
+    if !toks.is_empty() {
         return None;
     }
-    let (rest, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    let (rest, mut receivers) = nullish_arms(toks, prim).unwrap_or((prim, Vec::new()));
     if rest == 0 || rest & !(STR | NUM | BOOL | BIGINT) != 0 {
         return None;
     }
@@ -137,8 +135,7 @@ pub(in crate::derive) fn prim_absent(
 /// field, else its named non-index keys' values `named_any`, else, per
 /// unit, its shared cell's named keys): a named store, a store under a key
 /// that may be no index, unknown code's writes (an escape, a hard
-/// operation: ⊤ and every primitive), another unit's named store (the
-/// cell's `#named` contract, DECISIONS 94) all put a value there. A
+/// operation on TOP or a primitive) all put a value there. A
 /// collection's entries and a Buffer's bytes are internal data. Only an
 /// applied property store on this receiver can shadow the member: an
 /// own definition, or [[Set]] where the inherited descriptor allows it.
@@ -206,7 +203,7 @@ pub(in crate::derive) fn native_own_free(
         }
         NativeFamily::Array => match m.fields.get(&(t, a)) {
             Some(n) => empty(Some(n)),
-            None => empty(m.named_any.get(&t)) && empty(m.cell_arrs.get(&t)),
+            None => empty(m.named_any.get(&t)),
         },
         NativeFamily::Collection(_)
         | NativeFamily::RegExp

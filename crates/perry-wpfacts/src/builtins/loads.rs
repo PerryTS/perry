@@ -88,20 +88,12 @@ fn function_chain_start(
 /// here the key is absent. A key a store into ⊤ may have written onto the
 /// chain reads what was stored too, unless the read is final (DEC 250).
 fn function_chain_load(m: &mut Model, t: Tok, a: Atom, dst: NodeId) {
-    use perry_hir::realm_manifest::RealmOwnValue as V;
     let name = m.atoms[a as usize].clone();
     let found = function_chain_start(m, t).map(|s| (s, members::realm_chain_find(s, &name)));
     match found {
         Some((_, members::RealmFind::Absent)) => m.add_prim(dst, prim::UNDEF),
         Some((_, f)) if members::held_by_object_proto(&f) => m.add_prim(dst, prim::UNDEF),
         // A unit's facts name no native of the realm.
-        Some((_, members::RealmFind::Own(p, _)))
-            if m.unit_mode && matches!(p.value, V::Reference(_)) =>
-        {
-            anyfall("function chain member", &"Function", &name);
-            let bf = builtin_fn(m, "function chain member");
-            m.add_tok(dst, bf);
-        }
         Some((start, members::RealmFind::Own(..))) => {
             if !realm_chain_load_from(m, t, start, a, &name, dst) {
                 anyfall("function chain member", &"Function", &name);
@@ -294,7 +286,7 @@ pub(super) fn family_member(
         // An error object's template does not keep its kind (`error_tok`,
         // the runtime's errors): its `constructor` is any Error-family one.
         Some(Mem::Ctor) => {
-            if let Some(n) = (!m.unit_mode && fam != Family::Error)
+            if let Some(n) = (fam != Family::Error)
                 .then(|| member_native(m, fam, what, &name))
                 .flatten()
             {
@@ -814,7 +806,7 @@ fn realm_chain_any(
             if Model::proto_link(&n) || !m.key_may_name_str(key, &n) {
                 continue;
             }
-            if let Some(native) = summary.then(|| realm_chain_method(m, s, &n)).flatten() {
+            if let Some(native) = summary.then(|| realm_chain_method(s, &n)).flatten() {
                 let a = m.atom(&n);
                 if super::opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     opaque_member(m, dst);
@@ -858,7 +850,6 @@ fn realm_chain_any(
 /// function or method (not an accessor, not data), whose value token is
 /// that native itself (`canonical_native`).
 fn realm_chain_method(
-    m: &Model,
     start: &'static perry_hir::realm_manifest::RealmEntry,
     name: &str,
 ) -> Option<Native> {
@@ -877,7 +868,7 @@ fn realm_chain_method(
         identity: e.name,
         holder: None,
     };
-    match canonical_native(TokKind::BuiltinFn(n), !m.unit_mode) {
+    match canonical_native(TokKind::BuiltinFn(n), true) {
         TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
         _ => None,
     }
@@ -1036,7 +1027,7 @@ pub(crate) fn proto_own_native(
     crate::family_reach::prototype(m, global, a);
     let name = m.atoms[a as usize].clone();
     if !matches!(members::member(fam, &name), Some(Mem::Fn))
-        && (m.unit_mode || !matches!(members::member(fam, &name), Some(Mem::Ctor)))
+        && (!matches!(members::member(fam, &name), Some(Mem::Ctor)))
     {
         return None;
     }
@@ -1115,9 +1106,6 @@ pub(crate) fn declared_entry(
     m: &Model,
     t: Tok,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
-    if m.unit_mode {
-        return None;
-    }
     match m.toks[t as usize] {
         TokKind::Builtin(BuiltinNs::Module(name)) => members::realm_entry(name),
         TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity),
@@ -1174,9 +1162,6 @@ pub(crate) fn descriptor_prototype(
     t: Tok,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     use perry_hir::realm_manifest::RealmKind;
-    if m.unit_mode {
-        return None;
-    }
     let entry = match &m.toks[t as usize] {
         TokKind::ObjectProto => members::realm_entry("Object.prototype"),
         TokKind::NativeProto(name, ns) => members::realm_entry(&format!("{name}.prototype"))
@@ -1403,7 +1388,7 @@ fn realm_proto_computed(
 pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     use perry_hir::realm_manifest::RealmOwnValue as V;
     let global = super::global_object(m, t);
-    if global && !m.unit_mode {
+    if global {
         super::native_protocol::global_descriptor_data(m, t, key, dst);
         // The global token represents the global of every reachable realm.
         // A Worker installs additional own data properties on that object.
@@ -1516,8 +1501,7 @@ fn bobj_declared_getter(
 /// native itself (`canonical_native`). `None` for every other static (data,
 /// a constructor, an accessor), which stays exact.
 fn ns_static_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Native> {
-    if m.unit_mode
-        || ns == BuiltinNs::GlobalThis
+    if ns == BuiltinNs::GlobalThis
         || members::stdio_layouts(ns, name).is_some()
         || namespace_receiver_getter(m, t, name)
     {
@@ -1540,10 +1524,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     // (`localStorage.<get>`: one Storage object per kind, born on its first
     // read): the declared result of that getter on the global object,
     // unless the program wrote the key.
-    if ns == BuiltinNs::GlobalThis
-        && !m.unit_mode
-        && !opaque_written(m, t, a, NativeMiss::Load(dst))
-    {
+    if ns == BuiltinNs::GlobalThis && !opaque_written(m, t, a, NativeMiss::Load(dst)) {
         if let Some(e) =
             super::effects::declared_at(&name, "<get>").filter(|e| !e.effects.is_empty())
         {
@@ -1559,21 +1540,18 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     if let Some(layouts) = members::stdio_layouts(ns, &name) {
         let one = members::ns_member(ns, &name);
         if one.is_none()
-            || (matches!(one, Some(Some(Mem::Fn)))
-                && (m.unit_mode || namespace_native(m, t, ns, &name).is_none()))
+            || (matches!(one, Some(Some(Mem::Fn))) && (namespace_native(m, t, ns, &name).is_none()))
         {
             return stdio_union_load(m, t, layouts, a, &name, dst);
         }
     }
-    if !m.unit_mode {
-        if let Some(n) = namespace_native(m, t, ns, &name) {
-            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
-                return opaque_member(m, dst);
-            }
-            let f = m.tok(TokKind::BuiltinFn(n));
-            m.add_tok(dst, f);
-            return;
+    if let Some(n) = namespace_native(m, t, ns, &name) {
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            return opaque_member(m, dst);
         }
+        let f = m.tok(TokKind::BuiltinFn(n));
+        m.add_tok(dst, f);
+        return;
     }
     let Some(mem) = members::ns_member(ns, &name) else {
         // The `[util.inspect.custom]` hook's key: no realm object carries
@@ -1602,7 +1580,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         // runtime installs none): [[Get]] goes on to its [[Prototype]] chain,
         // else `undefined` (ECMA-262 10.1.8.1 OrdinaryGet), never a builtin
         // function the realm does not name.
-        Some(Mem::Fn) if !m.unit_mode && m.native_shape(t).is_some() => {
+        Some(Mem::Fn) if m.native_shape(t).is_some() => {
             family_member(m, Some(t), members::ns_chain(ns), None, a, dst);
             m.add_prim(dst, prim::UNDEF);
             if !members::realm_confirms_absent(ns, &name, false) {
@@ -1819,13 +1797,7 @@ fn declared_global_load(m: &mut Model, t: Tok, birth: Tok, n: &str, dst: NodeId)
 /// global object, the one getter call per key (`effects::getter_load`), so
 /// every read sees the one object it births; plus what the program stored
 /// under the key, as for `declared_global_load`.
-fn declared_global_getter(
-    m: &Model,
-    n: &str,
-) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
-    if m.unit_mode {
-        return None;
-    }
+fn declared_global_getter(n: &str) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
     super::effects::declared_at(n, "<get>").filter(|e| !e.effects.is_empty())
 }
 
@@ -1949,13 +1921,13 @@ pub(super) fn global_shaped_replay(m: &mut Model, a: Atom) {
 }
 
 fn declared_global_value(m: &mut Model, t: Tok, n: &str, dst: NodeId) {
-    if super::native_protocol::global_any_names(m, n) {
+    if super::native_protocol::global_any_names(n) {
         super::native_protocol::global_any_read(m, n, dst);
     }
     if n == "navigator" {
         super::native_protocol::global_def_nav_read(m, dst);
     }
-    if !m.unit_mode {
+    {
         let a = m.atom(n);
         let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
         let f = global_field(m, g, a);
@@ -1977,8 +1949,8 @@ fn declared_global_value(m: &mut Model, t: Tok, n: &str, dst: NodeId) {
 /// getter-only accessor (Node 26: `get navigator`, no setter,
 /// configurable), whose getter returns the realm's one navigator object.
 /// Whole-program only: a unit does not see the other units' writes.
-fn realm_global_object(m: &Model, n: &str) -> bool {
-    n == "navigator" && !m.unit_mode
+fn realm_global_object(n: &str) -> bool {
+    n == "navigator"
 }
 
 /// The realm's own value of global `n` when it is a builtin namespace
@@ -1987,7 +1959,7 @@ fn realm_global_object(m: &Model, n: &str) -> bool {
 /// key is program-owned or a host provider declares it.
 pub(crate) fn global_namespace_birth(m: &Model, n: &str) -> Option<BuiltinNs> {
     if global_user_key(m, n)
-        || (!m.unit_mode && !global_own_declared(n))
+        || (!global_own_declared(n))
         || crate::host::current().is_some_and(|h| h.global_key(n))
     {
         return None;

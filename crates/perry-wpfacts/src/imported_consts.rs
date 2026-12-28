@@ -46,7 +46,7 @@ const IN_WORD: u16 = prim::NUM | prim::BOOL | prim::NULL | prim::UNDEF;
 
 /// Fill `ModuleBindings::imported_consts` (module docs).
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
-    if g.m.aborted || g.view.is_some() {
+    if g.m.aborted {
         return;
     }
     let mut settled: BTreeMap<u32, bool> = BTreeMap::new();

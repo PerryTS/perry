@@ -13,10 +13,7 @@ use crate::pts::{FxHashMap, FxHashSet};
 /// `PERRY_FACTS_INSTANCE_NODES=0`: a binding's facts are read off its
 /// shared node alone (`BindingNodes`), as before the join.
 pub fn instance_nodes_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INSTANCE_NODES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INSTANCE_NODES")
 }
 
 /// The nodes a binding's values live in. The body of a summarized function
@@ -154,11 +151,6 @@ pub(crate) fn bodies_of(m: &Model, n: NodeId) -> Vec<BodyRef> {
     }
     let mut out: Vec<BodyRef> = Vec::new();
     for t in node.pts.to_sorted() {
-        // A marker beside its values, or a closed function's parameter
-        // marker (the site rule skips it: `derive::callee_set`).
-        if t != TOP && (m.beside_values(t) || m.closed_marker(t)) {
-            continue;
-        }
         let TokKind::Func(f, _) = m.toks[t as usize] else {
             return Vec::new();
         };
@@ -225,9 +217,6 @@ fn bodies_with_contracts(g: &Gen, nodes: &[NodeId]) -> Vec<BodyRef> {
     }
     let mut out = Vec::new();
     for t in tokens_of(m, nodes) {
-        if t != TOP && (m.beside_values(t) || m.closed_marker(t)) {
-            continue;
-        }
         let TokKind::Func(f, _) = m.toks[t as usize] else {
             return Vec::new();
         };
@@ -237,32 +226,16 @@ fn bodies_with_contracts(g: &Gen, nodes: &[NodeId]) -> Vec<BodyRef> {
             return Vec::new();
         }
         // Contextual values share this stand-in's immutable emitted origin.
-        let Some(c) = g.stand_in_fc.get(&fi.token) else {
-            let closure = m.closures.contains(&f);
-            if fi.func_id == u32::MAX || !(closure || m.decls.contains(&f)) {
-                return Vec::new();
-            }
-            out.push(BodyRef {
-                module: fi.module,
-                func_id: fi.func_id,
-                params: fi.params.len() as u32,
-                plain: fi.rest.is_none() && !fi.has_arguments,
-                closure,
-            });
-            continue;
-        };
-        let Some((path, func_id, closure)) = &c.compiled_body else {
+        let closure = m.closures.contains(&f);
+        if fi.func_id == u32::MAX || !(closure || m.decls.contains(&f)) {
             return Vec::new();
-        };
-        let Some(module) = g.modules.iter().position(|(p, _)| *p == path) else {
-            return Vec::new();
-        };
+        }
         out.push(BodyRef {
-            module: module as u32,
-            func_id: *func_id,
-            params: c.params.len() as u32,
-            plain: !c.rest && !c.variadic,
-            closure: *closure,
+            module: fi.module,
+            func_id: fi.func_id,
+            params: fi.params.len() as u32,
+            plain: fi.rest.is_none() && !fi.has_arguments,
+            closure,
         });
     }
     out.sort();
@@ -515,7 +488,7 @@ pub struct BindingFacts {
     /// `length`), whatever its declared type says.
     pub length_number: bool,
     /// Every value it holds is an `arguments` object (`TmplKind::Args`
-    /// tokens only: no primitive, no ⊤, no bare marker, at least one
+    /// tokens only: no primitive, no ⊤, at least one
     /// value). It picks the read arm that the object's birth word guards
     /// (rule R-ARGS-REP); the guard, not this fact, carries correctness.
     pub args_only: bool,
@@ -596,10 +569,7 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
             || m.stores[*site as usize].key_value.is_some_and(|n| {
                 let n = &m.nodes[n as usize];
                 n.prim == crate::model::prim::NUM
-                    && n.pts
-                        .to_sorted()
-                        .into_iter()
-                        .all(|v| v != TOP && m.beside_values(v))
+                    && n.pts.is_empty()
             })
     };
     if m.any_writers.get(&tm).is_some_and(|w| {
@@ -619,13 +589,7 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
 /// sealed owner here.
 fn length_birth(m: &Model, n: NodeId) -> bool {
     let src = &m.nodes[n as usize];
-    src.prim != 0
-        && crate::ta_elements::primitive_birth(src.prim)
-        && src
-            .pts
-            .to_sorted()
-            .into_iter()
-            .all(|v| v != TOP && m.beside_values(v))
+    src.prim != 0 && crate::ta_elements::primitive_birth(src.prim) && src.pts.is_empty()
 }
 
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
@@ -690,7 +654,7 @@ fn const_length(m: &Model, nodes: &[NodeId]) -> Option<i64> {
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return None;
         };
-        if !m.is_arr(t) || m.foreign.contains_key(&tm) || m.is_escaped(t) {
+        if !m.is_arr(t) || m.is_escaped(t) {
             return None;
         }
         let birth = *m.arr_birth_len.get(&tm)?;
@@ -777,9 +741,6 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
     }
     let mut out: Option<IndexedOwner> = None;
     for t in tokens_of(m, nodes) {
-        if t != TOP && m.beside_values(t) {
-            continue;
-        }
         let Some((tm, kind)) = sealed_owner(m, t) else {
             if crate::derive::why_indexed()
                 && matches!(m.toks[t as usize], TokKind::Obj(tm, _) if m.ta_elem.contains_key(&tm))
@@ -1203,22 +1164,6 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
             args_only = false;
             continue;
         }
-        // A marker beside its values (a closed function's described
-        // parameter, what it reaches, an argument marker of only such
-        // markers; DECISIONS 74, 75) stands for no value of its own: the
-        // callers' values are the contract's, beside it in this node. It
-        // adds no class and is not `other` (DECISIONS 76).
-        if m.beside_values(t) {
-            continue;
-        }
-        // Any other marker is another unit's argument whole (DECISIONS
-        // 119): any value, any primitive.
-        if m.bare_marker(t) {
-            out.other = true;
-            out.prims |= crate::model::prim::ALL;
-            args_only = false;
-            continue;
-        }
         values = true;
         args_only &= matches!(&m.toks[t as usize],
             TokKind::Obj(tm, _) if matches!(m.tmpls[*tm as usize].kind, TmplKind::Args { .. }));
@@ -1273,7 +1218,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
 
 /// `Record` when every token of the node is an instance
 /// of one admitted value-record template (`Model::records`), its primitives
-/// are within `undefined` (which sets `opt`), and it holds no ⊤ or marker.
+/// are within `undefined` (which sets `opt`), and it holds no ⊤.
 fn record_rep(m: &Model, nodes: &[NodeId]) -> Option<RecRep> {
     if m.records.is_empty() {
         return None;
@@ -1287,7 +1232,7 @@ fn record_rep(m: &Model, nodes: &[NodeId]) -> Option<RecRep> {
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return None;
         };
-        if t == TOP || m.is_marker(t) || !m.records.contains(&tm) || one.is_some_and(|o| o != tm) {
+        if t == TOP || !m.records.contains(&tm) || one.is_some_and(|o| o != tm) {
             return None;
         }
         one = Some(tm);
@@ -1304,7 +1249,7 @@ fn record_rep(m: &Model, nodes: &[NodeId]) -> Option<RecRep> {
 /// leans on `mark_hard` making the length ⊤), and whose template no named
 /// or metadata write touched (`owner_metadata_written`, as `ElementRead`
 /// requires), and, for a `slice` birth, whose species constructor is
-/// `%Array%` or none (`derive::exact_array`). No primitive, no ⊤, no marker of any kind; a node with no
+/// `%Array%` or none (`derive::exact_array`). No primitive, no ⊤,  a node with no
 /// value proves nothing. The rep is the join over the tokens of each one's
 /// own (`tok_arr_rep`). `None` with `Model::array_reps` off.
 pub(crate) fn arr_rep(m: &Model, nodes: &[NodeId]) -> Option<ArrRep> {
@@ -1325,7 +1270,7 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
             return None;
         }
         for t in node.pts.to_sorted() {
-            if t == TOP || m.is_marker(t) || m.bare_marker(t) || m.beside_values(t) {
+            if t == TOP {
                 return None;
             }
             let TokKind::Obj(tm, _) = m.toks[t as usize] else {
@@ -1343,8 +1288,7 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
             else {
                 return None;
             };
-            if m.foreign.contains_key(&tm)
-                || m.is_escaped(t)
+            if m.is_escaped(t)
                 || m.hard.contains_key(&t)
                 || !m.birth_proto_kept(t)
                 || owner_metadata_written(m, tm)
@@ -1684,16 +1628,13 @@ fn rest_probe(m: &Model) -> Vec<String> {
 }
 
 /// The class id of the one class object `nodes` hold when they hold
-/// nothing else (markers beside their values aside).
+/// nothing else.
 fn class_object_of(m: &Model, nodes: &[NodeId]) -> Option<u32> {
     if nodes.iter().any(|&n| m.nodes[n as usize].prim != 0) {
         return None;
     }
     let mut one = None;
     for t in tokens_of(m, nodes) {
-        if t != TOP && (m.beside_values(t) || m.closed_marker(t)) {
-            continue;
-        }
         let TokKind::ClassObj(tm) = m.toks[t as usize] else {
             return None;
         };
