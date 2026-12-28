@@ -1511,6 +1511,11 @@ jobs:
           done
           if [ "$RUNNER_OS" = "Windows" ]; then
             ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+            android=target/aarch64-linux-android/prod
+            if [ "$RUNNER_ARCH" = "X64" ]; then
+              ./scripts/check_stdlib_runtime_build.sh "$android"
+              ./scripts/check_stdlib_runtime_build.sh "$android" libperry_ui_android.a
+            fi
           fi
 
       - name: Verify runtime archives are fresh (#4856)

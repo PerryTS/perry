@@ -20,14 +20,17 @@ nm="${LLVM_SYS_231_PREFIX:-}/bin/llvm-nm"
 exports() {
   # nm fails for a member without symbols, after it has listed the others.
   { "$nm" -g --defined-only "$dir/$1" 2>/dev/null || true; } \
-    | awk 'NF == 3 { print $3 }' | { grep -E '^_?(js|perry)_' || true; } | sort -u
+    | tr -d '\r' | awk 'NF == 3 { print $3 }' | { grep -E '^_?(js|perry)_' || true; } | sort -u
 }
 runtime=$(exports libperry_runtime.a)
-if [ -z "$runtime" ]; then
-  echo "::error::$nm lists no function of $dir/libperry_runtime.a"
-  exit 1
-fi
-missing=$(comm -23 <(echo "$runtime") <(exports "$lib"))
+bundled=$(exports "$lib")
+for archive in "libperry_runtime.a:$runtime" "$lib:$bundled"; do
+  if [ -z "${archive#*:}" ]; then
+    echo "::error::$nm lists no runtime function of $dir/${archive%%:*}: the archive is missing, empty or unreadable"
+    exit 1
+  fi
+done
+missing=$(comm -23 <(echo "$runtime") <(echo "$bundled"))
 if [ -n "$missing" ]; then
   echo "::error::$dir/$lib bundles a perry-runtime without $(wc -l <<<"$missing" | tr -d ' ') functions of libperry_runtime.a; build both in one cargo invocation:"
   echo "$missing"
