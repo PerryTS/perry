@@ -232,7 +232,16 @@ impl<'a> Gen<'a> {
                         );
                     }
                 }
-                on
+                // Rule R-REFLECT-DEFINE-BOOL: `Object.defineProperty`
+                // returns its target (ECMA-262 20.1.2.4 step 6);
+                // `Reflect.defineProperty` returns the Boolean of
+                // [[DefineOwnProperty]] (28.1.3 step 4), never the target.
+                match e {
+                    Expr::ReflectDefineProperty { .. } if !self.m.reflect_define_sabotage => {
+                        self.prim_node(prim::BOOL)
+                    }
+                    _ => on,
+                }
             }
             Expr::ObjectDefineProperties(o, props) => {
                 let on = self.expr(fx, o);
