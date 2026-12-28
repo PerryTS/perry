@@ -750,7 +750,7 @@ fn a_collection_keeps_the_layout_a_live_source_steps_to() {
     let scope = crate::gc::RuntimeHandleScope::new();
     unsafe {
         let source = scope.root_nanbox_f64(object(&[("kept_a", 1.0), ("kept_b", 2.0)]));
-        let mut copy = || literal("kept_c\0", &[], source.get_nanbox_f64(), &[3.0]);
+        let copy = || literal("kept_c\0", &[], source.get_nanbox_f64(), &[3.0]);
         copy();
         let layout = shapes::object_shape_stamp(receiver(copy()));
         assert!(shapes::shape_record_for_word(layout).is_some());
