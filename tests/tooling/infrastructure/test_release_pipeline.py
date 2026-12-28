@@ -107,6 +107,48 @@ where.exe() { :; }
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
+    def test_shipped_stdlib_is_built_with_the_runtime(self):
+        # Cargo picks the features of perry-runtime per invocation
+        # (scripts/check_stdlib_runtime_build.sh). The host's first step builds
+        # the two apart; the one-graph step after it writes the shipped archives.
+        lines = [line.strip() for job in ('build', 'build-cross') for s in JOBS[job]['steps']
+                 if s.get('name') != 'Build runtime libraries'
+                 for line in s.get('run', '').splitlines() if '-p perry-stdlib-static' in line]
+        self.assertGreaterEqual(len(lines), 6)
+        self.assertEqual([line for line in lines if '-p perry-runtime-static' not in line], [])
+
+    def test_cross_archives_are_checked_against_the_runtime(self):
+        check = './scripts/check_stdlib_runtime_build.sh '
+        for job, name, calls in [
+                ('build', 'Build iOS cross-compile libraries', ['"target/$triple/prod"']),
+                ('build', 'Write GC effects sidecars', ['"$android"', '"$android" libperry_ui_android.a']),
+                ('build-cross', 'Build runtime + stdlib + UI',
+                 ['"target/${{ matrix.target }}/prod"',
+                  '"target/${{ matrix.target }}/prod" "${{ matrix.ui_lib }}"'])]:
+            with self.subTest(job=job, name=name):
+                self.assertEqual([line.split(check)[1].removesuffix(' ;;')
+                                  for line in step(job, name).splitlines() if check in line], calls)
+
+    def test_stdlib_runtime_check_refuses_a_runtime_without_a_function(self):
+        runtime = '0 T _js_gc_init\n0 T _js_regexp_literal\n0 T _rust_private\n'
+        for stdlib, error in [(runtime + '0 T _js_fetch_with_options\n', None),
+                              ('0 T _js_gc_init\n', '_js_regexp_literal'),
+                              ('', 'missing, empty or unreadable'),
+                              (None, 'missing, empty or unreadable')]:
+            with self.subTest(stdlib=stdlib), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'libperry_runtime.a').write_text(runtime)
+                if stdlib is not None:
+                    (root / 'libperry_stdlib.a').write_text(stdlib)
+                llvm_nm = root / 'bin/llvm-nm'
+                llvm_nm.parent.mkdir()
+                llvm_nm.write_text('#!/bin/bash\ncat "$3"\nexit 1\n')
+                llvm_nm.chmod(0o755)
+                result = shell('scripts/check_stdlib_runtime_build.sh "$1"', tmp, env={
+                    'LLVM_SYS_231_PREFIX': tmp})
+                self.assertEqual(result.returncode == 0, error is None, result.stdout + result.stderr)
+                self.assertIn(error or 'ok: ', result.stdout)
+
     def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
         # A crt-static glibc host cannot build the analyzer's proc-macros.
         with tempfile.TemporaryDirectory() as tmp:

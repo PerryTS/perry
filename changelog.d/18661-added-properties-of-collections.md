@@ -1,0 +1,1 @@
+`Object.values`, `Object.entries` and `JSON.stringify` read the properties that a program added to a Map or a Set, and `JSON.stringify` reads those of a Promise. The values were `undefined`, and the JSON was `{}`. A `toJSON` method of these objects, own or inherited, is called.

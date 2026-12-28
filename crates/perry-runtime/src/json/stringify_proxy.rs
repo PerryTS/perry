@@ -1,36 +1,66 @@
 //! Serialization through internal operations, never the object's storage:
-//! a Proxy (its traps) and an Error cell (own properties in the exotic
-//! property bag, not an ObjectHeader). SerializeJSONObject reads such an
+//! a Proxy (its traps) and an Error, a Map, a Set or a Promise (own properties in
+//! the exotic property bag, not an ObjectHeader). SerializeJSONObject reads such an
 //! object only through EnumerableOwnProperties / the PropertyList, [[Get]]
 //! and the toJSON lookup, in every mode (compact, indent, replacer function,
 //! property list).
 
 use super::*;
 
-/// Run SerializeJSONProperty's toJSON lookup on a proxy. Even a missing
-/// method is observable through `get`, so pass that verdict to the value walk,
-/// keyed by the proxy's address after the lookup (its `get` trap can move it).
+/// Run SerializeJSONProperty's toJSON lookup on a proxy, on a view or on a cell
+/// with a property bag. The holder runs it, once, before it writes the member's key.
+/// Even a missing method is observable through `get` or a getter, so pass that
+/// verdict to the value walk, keyed by the value's address after the lookup
+/// (user code can move it).
 pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     let Some(ptr) = extract_pointer(value.to_bits()) else {
         return ToJson::Absent(value);
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
-    match object_get_to_json(ptr) {
+    let is_view = super::replacer::is_buffer_family(ptr);
+    // A verdict that no walk takes would answer for a later occurrence of the
+    // value. The bytes of a view without properties of its own have their own
+    // writer, and a callable proxy has no JSON text.
+    let is_walked = if is_view {
+        view_has_own_names(ptr)
+    } else {
+        !crate::proxy_hooks::proxy_wraps_callable(value)
+    };
+    let hand_over = |live: usize| {
+        if is_walked {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(live));
+        }
+    };
+    let looked_up = if is_view {
+        super::stringify::call_to_json(value)
+    } else {
+        object_get_to_json(ptr)
+    };
+    match looked_up {
         ToJson::Called(result) => {
             // A `toJSON` that returned its own receiver: that walk must not
             // look it up again.
             let live = receiver.get_nanbox_f64();
             if result.to_bits() == live.to_bits() {
-                TO_JSON_RESOLVED_FOR.with(|c| c.set((live.to_bits() & POINTER_MASK) as usize));
+                hand_over((live.to_bits() & POINTER_MASK) as usize);
             }
             ToJson::Called(result)
         }
         ToJson::Absent(live) => {
-            TO_JSON_RESOLVED_FOR.with(|c| c.set(live as usize));
+            hand_over(live as usize);
             ToJson::Absent(f64::from_bits(make_pointer_bits(live)))
         }
     }
+}
+
+/// [`to_json`] for the cell with a property bag at `ptr`, the payload of `value`.
+pub(super) unsafe fn bagged_to_json(value: f64, ptr: *const u8) -> ToJson<f64> {
+    if to_json_provably_absent(ptr) {
+        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+        return ToJson::Absent(value);
+    }
+    to_json(value)
 }
 
 #[derive(Clone, Copy)]
@@ -45,12 +75,49 @@ pub(super) enum Replacer<'a> {
 enum Members {
     /// A Proxy: `ownKeys`/`getOwnPropertyDescriptor` and `get` traps.
     Proxy,
-    /// An Error cell (`GC_TYPE_ERROR`): own properties live in the exotic
+    /// An Error, a Map, a Set or a Promise: own properties live in the exotic
     /// property bag (`io_error::attach_fs_error_props`, user expandos);
     /// `name`/`message`/`toJSON` may be inherited.
-    Error,
+    Bag,
     /// A typed array, Buffer, ArrayBuffer or DataView.
     View,
+}
+
+/// Can the Map, the Set or the Promise at `ptr` have no `toJSON`: it has none of
+/// its own, its [[Prototype]] is the intrinsic one, and neither that prototype
+/// nor `%Object.prototype%` was written? `false` for every other cell: the
+/// lookup answers. Allocates nothing.
+///
+/// # Safety
+/// `ptr` is a live cell.
+pub(super) unsafe fn to_json_provably_absent(ptr: *const u8) -> bool {
+    use crate::object::builtin_proto::{BuiltinProto, pristine};
+    use crate::object::exotic_expando::{ExoticKind, value_lookup};
+    let (kind, family) = match gc_obj_type(ptr) {
+        crate::gc::GC_TYPE_MAP => (ExoticKind::Map, BuiltinProto::Map),
+        crate::gc::GC_TYPE_SET => (ExoticKind::Set, BuiltinProto::Set),
+        crate::gc::GC_TYPE_PROMISE => (ExoticKind::Promise, BuiltinProto::Promise),
+        _ => return false,
+    };
+    // An own key and an own [[Prototype]] both live in the cell's record.
+    let no_record = || {
+        crate::object::cell_meta::cell_meta_slot(ptr as usize).is_some_and(|slot| (*slot).is_null())
+    };
+    pristine(family)
+        && (no_record()
+            || crate::object::prototype_chain::object_static_prototype(ptr as usize).is_none()
+                && value_lookup(kind, ptr as usize, "toJSON").is_none())
+}
+
+/// Is `obj_type` a cell whose members [`stringify_bagged`] reads?
+pub(super) fn keeps_properties_in_bag(obj_type: u8) -> bool {
+    matches!(
+        obj_type,
+        crate::gc::GC_TYPE_ERROR
+            | crate::gc::GC_TYPE_MAP
+            | crate::gc::GC_TYPE_SET
+            | crate::gc::GC_TYPE_PROMISE
+    )
 }
 
 /// Whether the plain writers of `ptr`, one of [`Members::View`], miss
@@ -62,8 +129,10 @@ pub(super) unsafe fn view_has_own_names(ptr: *const u8) -> bool {
 }
 
 /// Serialize a typed array, Buffer, ArrayBuffer or DataView by its properties
-/// when it has some of its own, or when a replacer sees them. `false` leaves it
-/// to the writer of its bytes.
+/// when it has some of its own, or when a replacer sees them. So is one whose
+/// `toJSON` was looked up: the getter can have deleted the last of them, and the
+/// writer of a Buffer's bytes would apply the inherited `toJSON`. `false` leaves
+/// it to the writer of its bytes.
 pub(super) unsafe fn try_stringify_view(
     ptr: *const u8,
     buf: &mut String,
@@ -72,7 +141,10 @@ pub(super) unsafe fn try_stringify_view(
     replacer: Replacer<'_>,
     prepared: bool,
 ) -> bool {
-    if matches!(replacer, Replacer::None) && !view_has_own_names(ptr) {
+    if matches!(replacer, Replacer::None)
+        && !view_has_own_names(ptr)
+        && TO_JSON_RESOLVED_FOR.with(|c| c.get()) != ptr as usize
+    {
         return false;
     }
     stringify_members(
@@ -112,11 +184,11 @@ pub(super) unsafe fn try_stringify(
     true
 }
 
-/// Serialize an Error cell (the caller read `GC_TYPE_ERROR` from its header):
-/// an ordinary object to JSON, whose own enumerable properties (an fs error's
+/// Serialize an Error, a Map, a Set or a Promise (the caller read its type from
+/// its header): an ordinary object to JSON, whose own enumerable properties (an fs error's
 /// `errno`/`code`/`syscall`/`path`, user expandos) and inherited `toJSON`
 /// are visible only through internal operations.
-pub(super) unsafe fn stringify_error(
+pub(super) unsafe fn stringify_bagged(
     value: f64,
     buf: &mut String,
     indent: &str,
@@ -124,15 +196,19 @@ pub(super) unsafe fn stringify_error(
     replacer: Replacer<'_>,
     prepared: bool,
 ) {
-    stringify_members(
-        value,
-        Members::Error,
-        buf,
-        indent,
-        depth,
-        replacer,
-        prepared,
-    );
+    let addr = (value.to_bits() & POINTER_MASK) as usize;
+    let resolved = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == addr;
+    let suppressed = SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false));
+    let prepared = prepared || resolved || suppressed || to_json_provably_absent(addr as *const u8);
+    // No added property: only a list of keys can still read an inherited one.
+    if prepared
+        && !matches!(replacer, Replacer::Keys(_))
+        && crate::object::cell_expando_get(addr).is_none()
+    {
+        buf.push_str("{}");
+        return;
+    }
+    stringify_members(value, Members::Bag, buf, indent, depth, replacer, prepared);
 }
 
 unsafe fn stringify_members(
@@ -210,15 +286,17 @@ unsafe fn stringify_members(
                     keys.push(nanbox_string_f64(key));
                 }
             }
-            _ if members == Members::Error => {
+            _ if members == Members::Bag => {
                 // EnumerableOwnProperties: the same enumeration `Object.keys`
-                // reads on an error, snapshotted before any value Get.
-                // The Error's address, read from its root at the call.
-                let names = crate::object::exotic_expando::exotic_own_keys(
-                    crate::object::exotic_expando::ExoticKind::Error,
-                    (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as usize,
-                    true,
-                );
+                // reads on the value, snapshotted before any value Get.
+                // The value's address, read from its root at the call.
+                let names = crate::object::exotic_expando::exotic_expando_kind_of_value(
+                    receiver.get_nanbox_f64(),
+                )
+                .map(|(addr, kind)| {
+                    crate::object::exotic_expando::exotic_own_keys(kind, addr, true)
+                })
+                .unwrap_or_default();
                 for name in names {
                     let key = crate::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                     keys.push(nanbox_string_f64(key));
@@ -266,7 +344,7 @@ unsafe fn stringify_members(
             Members::Proxy => {
                 crate::proxy_hooks::proxy_get(receiver.get_nanbox_f64(), key.get_nanbox_f64())
             }
-            Members::Error | Members::View => crate::proxy::js_reflect_get(
+            Members::Bag | Members::View => crate::proxy::js_reflect_get(
                 receiver.get_nanbox_f64(),
                 key.get_nanbox_f64(),
                 receiver.get_nanbox_f64(),
@@ -367,7 +445,7 @@ unsafe fn emit_prepared(
             } else {
                 super::replacer::stringify_value_pretty(value, TYPE_UNKNOWN, buf, indent, depth);
             }
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
         }
     }
 }
@@ -384,3 +462,7 @@ fn newline(buf: &mut String, indent: &str, depth: usize) {
 #[cfg(test)]
 #[path = "stringify_error_tests.rs"]
 mod stringify_error_tests;
+
+#[cfg(test)]
+#[path = "stringify_bagged_tests.rs"]
+mod stringify_bagged_tests;
