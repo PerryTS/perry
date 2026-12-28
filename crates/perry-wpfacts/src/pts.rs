@@ -34,6 +34,9 @@ pub struct SetData {
     /// every entry, so one id names one content for ever: storage that
     /// grows in place leaves the table and enters it again.
     id: Cell<u64>,
+    /// Rule GROWN-NAME: not 0: a name of this content (`SetTable::grown`).
+    /// Two sets with one name are equal; equal sets may have two names.
+    name: Cell<u32>,
     items: Items,
 }
 
@@ -49,6 +52,7 @@ impl Clone for SetData {
         SetData {
             hash: self.hash,
             id: Cell::new(0),
+            name: Cell::new(0),
             items: self.items.clone(),
         }
     }
@@ -74,6 +78,7 @@ impl SetData {
         SetData {
             hash,
             id: Cell::new(0),
+            name: Cell::new(0),
             items,
         }
     }
@@ -105,6 +110,7 @@ impl SetData {
         };
         if new {
             self.hash = self.hash.wrapping_add(mix(t));
+            self.name.set(0);
             if let Items::Sorted(v) = &mut self.items {
                 if v.len() > SMALL_MAX {
                     self.items = Items::Hashed(std::mem::take(v).into_iter().collect());
@@ -349,6 +355,21 @@ pub struct SetTable {
     /// Statistics of that memo: [records learnt, hits, times emptied at the
     /// bound, most records held, the hits that were made at a pop].
     pub offered_stats: [u64; 5],
+    /// Rule GROWN-NAME (cost only): (name of a set, token) -> name of the set
+    /// with that token added. Nodes that receive the same tokens one at a
+    /// time pass through the same contents, and each step of each node finds
+    /// the equal interned set: the name answers in place of a scan of all
+    /// members. A memo of results, dropped at any time (`GROWN_MAX`,
+    /// `clear`).
+    grown: FxHashMap<(u32, u32), u32>,
+    /// The last name given (`SetData::name`); none is given twice.
+    last_name: u32,
+    /// The solve without rule GROWN-NAME (tests compare the two).
+    #[cfg(test)]
+    pub grown_off: bool,
+    /// Members compared to find an equal set of more than `SMALL_MAX`.
+    #[cfg(test)]
+    pub scanned: Cell<u64>,
     /// The solve without rule OFFERED (`PERRY_FACTS_OFFERED=0`; tests
     /// compare the two).
     pub offered_off: bool,
@@ -364,6 +385,10 @@ fn offered_key(a: u64, d: u32) -> [u32; 3] {
 /// delivery it would have saved.
 const SUBSETS_MAX: usize = 1 << 20;
 
+/// The memo of rule GROWN-NAME is emptied when it holds this many (13 bytes
+/// a slot: under 32 MB with the table's slack).
+const GROWN_MAX: usize = 7 << 18;
+
 impl SetTable {
     fn find(&self, hash: u64, len: usize, eq: impl Fn(&SetData) -> bool) -> Option<Rc<SetData>> {
         let hit = |s: &&Rc<SetData>| s.len() == len && eq(s);
@@ -371,6 +396,22 @@ impl SetTable {
             return Some(s.clone());
         }
         self.more.get(&hash)?.iter().find(hit).cloned()
+    }
+
+    /// `o` holds every member of `s` and `new`, whose union is named `name`
+    /// (0: no name). Rule GROWN-NAME: an equal name answers without a scan.
+    fn holds_all(&self, o: &SetData, s: &SetData, new: &[u32], name: u32) -> bool {
+        let named = name != 0 && o.name.get() == name;
+        if named && !cfg!(any(test, debug_assertions)) {
+            return true;
+        }
+        #[cfg(test)]
+        if !named && s.len() > SMALL_MAX {
+            self.scanned.set(self.scanned.get() + s.len() as u64);
+        }
+        let held = new.iter().all(|&t| o.contains(t)) && s.all_in(o);
+        assert!(held || !named, "GROWN-NAME: two contents have name {name}");
+        held
     }
 
     fn insert(&mut self, s: &Rc<SetData>) {
@@ -413,7 +454,8 @@ impl SetTable {
         if s.id.get() != 0 {
             return Pts::Set(s);
         }
-        if let Some(found) = self.find(s.hash, s.len(), |o| s.all_in(o)) {
+        let eq = |o: &SetData| self.holds_all(o, &s, &[], s.name.get());
+        if let Some(found) = self.find(s.hash, s.len(), eq) {
             return Pts::Set(found);
         }
         self.insert(&s);
@@ -427,6 +469,48 @@ impl SetTable {
             if s.id.get() != 0 && Rc::strong_count(s) == 2 {
                 self.remove(s);
             }
+        }
+    }
+
+    /// Rule GROWN-NAME: the name of interned set `s` with `new` added, and
+    /// the key it is recorded under. `None` when the rule does not apply:
+    /// a scan of a small set costs no more than the memo.
+    fn grown_name(&mut self, s: &SetData, new: &[u32]) -> Option<((u32, u32), u32)> {
+        #[cfg(test)]
+        if self.grown_off {
+            return None;
+        }
+        let &[t] = new else { return None };
+        // Two names a call at most.
+        if s.id.get() == 0 || s.len() <= SMALL_MAX || self.last_name >= u32::MAX - 2 {
+            return None;
+        }
+        if s.name.get() == 0 {
+            self.last_name += 1;
+            s.name.set(self.last_name);
+        }
+        if self.grown.len() >= GROWN_MAX {
+            self.grown = Default::default();
+        }
+        let key = (s.name.get(), t);
+        let name = *self.grown.entry(key).or_insert_with(|| {
+            self.last_name += 1;
+            self.last_name
+        });
+        Some((key, name))
+    }
+
+    /// Rule GROWN-NAME: `p` is the interned set that `grown_name` answered
+    /// `grown` for. A set found by a scan has a name of its own: from now on
+    /// the memo answers that one, so the next step is found by name.
+    fn grown_learn(&mut self, grown: Option<((u32, u32), u32)>, p: &SetData) {
+        let Some((key, name)) = grown else { return };
+        match p.name.get() {
+            0 => p.name.set(name),
+            had if had != name => {
+                self.grown.insert(key, had);
+            }
+            _ => {}
         }
     }
 
@@ -459,6 +543,7 @@ impl SetTable {
             }
             Pts::Set(mut s) => {
                 let held = s.id.get();
+                let grown_name = self.grown_name(&s, new);
                 if Rc::strong_count(&s) == 1 + (held != 0) as usize {
                     if held != 0 {
                         self.remove(&s);
@@ -466,6 +551,9 @@ impl SetTable {
                     let data = Rc::get_mut(&mut s).expect("storage held by this node alone");
                     for &t in new {
                         data.insert(t);
+                    }
+                    if let Some((_, name)) = grown_name {
+                        data.name.set(name);
                     }
                     // The grown content enters the table under a new id.
                     let grown = Rc::as_ptr(&s);
@@ -477,10 +565,14 @@ impl SetTable {
                             }
                         }
                     }
+                    if let Pts::Set(r) = &p {
+                        self.grown_learn(grown_name, r);
+                    }
                     return p;
                 }
                 let hash = s.hash.wrapping_add(hash);
-                let eq = |o: &SetData| new.iter().all(|&t| o.contains(t)) && s.all_in(o);
+                let name = grown_name.map_or(0, |(_, name)| name);
+                let eq = |o: &SetData| self.holds_all(o, &s, new, name);
                 let next = match self.find(hash, len, eq) {
                     Some(found) => found,
                     None => {
@@ -494,6 +586,7 @@ impl SetTable {
                         made
                     }
                 };
+                self.grown_learn(grown_name, &next);
                 self.release(Pts::Set(s));
                 Pts::Set(next)
             }
@@ -534,6 +627,7 @@ impl SetTable {
         self.more = Default::default();
         self.subsets = Default::default();
         self.offered = Default::default();
+        self.grown = Default::default();
     }
 
     /// Rule OFFERED: the epoch at which the set with id `a` was last offered
