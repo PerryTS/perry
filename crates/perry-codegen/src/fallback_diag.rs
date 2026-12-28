@@ -494,9 +494,9 @@ pub(crate) fn callee_cause(ctx: &crate::expr::FnCtx<'_>, callee: &Expr) -> Calle
             } else {
                 "plain"
             };
-            let proof = if ctx.guard_free_closure_bindings.contains(id) {
+            let proof = if ctx.is_guard_free_closure(*id) {
                 "single-binding guard-free"
-            } else if ctx.local_closure_func_ids.contains_key(id) {
+            } else if ctx.known_closure(*id).is_some() {
                 "closure entry known, identity-guarded"
             } else if ctx.local_func_ref_ids.contains_key(id) {
                 "function alias"

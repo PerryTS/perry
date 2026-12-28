@@ -369,12 +369,7 @@ pub fn try_lower_current_step_closure_call(
 /// rest parameter and declares exactly `argc` parameters. Any other call of
 /// the local there goes through the dispatcher.
 pub(crate) fn direct_closure_body(ctx: &FnCtx<'_>, id: u32, argc: usize) -> Option<u32> {
-    let func_id = ctx.local_closure_func_ids.get(&id).copied()?;
-    let declared = ctx
-        .local_closure_param_counts
-        .get(&id)
-        .copied()
-        .unwrap_or(argc);
+    let (func_id, declared) = ctx.known_closure(id)?;
     (!ctx.closure_rest_params.contains_key(&func_id) && declared == argc).then_some(func_id)
 }
 
@@ -409,7 +404,7 @@ pub fn try_lower_closure_typed_local_call(
             // Captured immutable closures can also lose their function type.
             // The whole-module single-binding proof still identifies their
             // body; the existing arm checks arity and preserves argument roots.
-            || ctx.guard_free_closure_bindings.contains(id)
+            || ctx.is_guard_free_closure(*id)
             || ctx
                 .resolved_plain_callback_targets
                 .contains_key(&(*id, args.len()))
@@ -584,13 +579,7 @@ pub fn try_lower_closure_typed_local_call(
             // Receiverless call of a closure-typed local: a plain call, the
             // body receives `undefined` as `this` (OrdinaryCallBindThis,
             // #3576) — no enclosing receiver can leak into it.
-            let known_func_id = ctx.local_closure_func_ids.get(id).copied();
-            if let Some(func_id) = known_func_id {
-                let declared_count = ctx
-                    .local_closure_param_counts
-                    .get(id)
-                    .copied()
-                    .unwrap_or(lowered_args.len());
+            if let Some((func_id, declared_count)) = ctx.known_closure(*id) {
                 if direct_closure_body(ctx, *id, lowered_args.len()).is_some() {
                     let closure_fn =
                         crate::symbol_names::closure(ctx.strings.module_prefix(), func_id);
@@ -635,7 +624,7 @@ pub fn try_lower_closure_typed_local_call(
                     // are both unnecessary — the value cannot be anything but
                     // this closure. Branch straight into the fast arm; the
                     // fallback stays only as the shared merge structure.
-                    let guard_free = ctx.guard_free_closure_bindings.contains(id);
+                    let guard_free = ctx.is_guard_free_closure(*id);
                     if guard_free {
                         ctx.block().br(&fast_label);
                     } else if !crate::expr::typed_feedback_emission_enabled() {

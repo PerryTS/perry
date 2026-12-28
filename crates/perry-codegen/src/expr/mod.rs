@@ -99,6 +99,7 @@ pub(crate) use collection_records::{
     record_collection_typed_value_selected,
 };
 pub(crate) use inline_ctor_return::InlineCtorReturn;
+mod known_closures;
 pub(crate) mod layout_read;
 pub(crate) mod record_witness;
 
@@ -800,7 +801,7 @@ pub(crate) struct FnCtx<'a> {
     /// of an id in this map routes through the runtime
     /// `js_closure_get/set_capture_f64(this_closure, idx)` calls
     /// instead of an alloca slot.
-    pub closure_captures: std::collections::HashMap<u32, u32>,
+    pub closure_captures: crate::scope_env::captures::CaptureMap<'a>,
     /// Inside a closure body, the LLVM SSA value name for the current
     /// closure pointer (`%this_closure`). `Expr::LocalGet` of a captured
     /// id uses this as the first arg to `js_closure_get_capture_bits`.
@@ -966,12 +967,16 @@ pub(crate) struct FnCtx<'a> {
     /// LocalId → closure FuncId mapping. Populated in `Stmt::Let`
     /// when the init expression is `Expr::Closure { func_id, .. }`.
     /// Used by the closure call site in `lower_call` to look up the
-    /// callee's rest param info from `closure_rest_params`.
+    /// callee's rest param info from `closure_rest_params`. Read it through
+    /// [`FnCtx::known_closure`], which also knows the bindings of the module.
     pub local_closure_func_ids: std::collections::HashMap<u32, u32>,
-    /// Bindings whose closure identity holds with `FuncRef` strength (#7170
-    /// R1's single-binding fact: one `Let`, never written anywhere, never
-    /// rebound). A call through one of these needs NO runtime identity guard.
-    pub guard_free_closure_bindings: std::collections::HashSet<u32>,
+    /// The module's bindings that provably hold one specific closure
+    /// (`artifacts.rs`): LocalId → (closure FuncId, declared parameter count,
+    /// single binding). Set in closure bodies, where a captured or
+    /// module-global binding in it is known without a `Let` in this body. Read
+    /// it through [`FnCtx::known_closure`] and
+    /// [`FnCtx::is_guard_free_closure`], which test the capture.
+    pub immutable_closure_bindings: Option<&'a std::collections::HashMap<u32, (u32, usize, bool)>>,
     /// LocalId → closure declared parameter count. Paired with
     /// `local_closure_func_ids` for guarded direct closure calls: direct
     /// calls only fire when the static arity exactly matches the call site.

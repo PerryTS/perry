@@ -284,7 +284,7 @@ pub(crate) fn collect_hoisted_callback_calls(method: &Function) -> Vec<HoistedCa
 pub(crate) fn collect_loop_called_callee_bindings(
     body: &[Stmt],
     param_ids: &std::collections::HashSet<u32>,
-    capture_ids: &std::collections::HashMap<u32, u32>,
+    capture_ids: &crate::scope_env::captures::CaptureMap<'_>,
     module_global_ids: &std::collections::HashMap<u32, String>,
     module_reassigned: &std::collections::HashSet<u32>,
 ) -> Vec<(u32, usize)> {

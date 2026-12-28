@@ -930,18 +930,16 @@ pub(super) fn compile_closure(
         module_globals,
         &cross_module.scope_map,
     );
-    let mut closure_captures: HashMap<u32, u32> = auto_captures
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (*id, i as u32))
-        .collect();
     // Every member of a captured scope group reads through the group's one
     // capture slot.
-    for (i, rep) in auto_captures.iter().enumerate() {
-        for member in cross_module.scope_map.members(*rep) {
-            closure_captures.insert(*member, i as u32);
-        }
-    }
+    let closure_captures =
+        crate::scope_env::captures::CaptureMap::new(&auto_captures, &cross_module.scope_map);
+    // The captured bindings that live in cells, among the ids this body knows.
+    let captured_boxes = || {
+        closure_boxed_vars
+            .iter()
+            .filter_map(|id| closure_captures.get(id).map(|index| (*id, *index)))
+    };
 
     // `this` capture. Object-literal methods get `captures_this=true`
     // AND the creation site (lower_object_literal) patches a reserved
@@ -1240,11 +1238,7 @@ pub(super) fn compile_closure(
     // checked closure-capture helper from hot callback bodies without caching
     // the mutable VALUE stored inside the box.
     let trusted_box_capture_ptrs = if trusted_box_captures {
-        let boxed_captures: Vec<_> = closure_captures
-            .iter()
-            .filter(|(id, _)| closure_boxed_vars.contains(id))
-            .map(|(id, index)| (*id, *index))
-            .collect();
+        let boxed_captures: Vec<_> = captured_boxes().collect();
         super::closure_capture_cells::cache_capture_cells(
             lf,
             &boxed_captures,
@@ -1273,16 +1267,11 @@ pub(super) fn compile_closure(
         // The cell CONTENTS are still loaded per use, so a write through any
         // other closure sharing the cell stays visible; only the pointer — and
         // the per-read allocation/type probe — is hoisted to entry.
-        let mut boxed_captures: Vec<_> = closure_captures
-            .iter()
-            .filter(|(id, _)| closure_boxed_vars.contains(id))
-            .map(|(id, index)| (*id, *index))
-            .collect();
+        let mut boxed_captures: Vec<_> = captured_boxes().collect();
         if !boxed_captures.is_empty() {
-            let uses = super::closure_collect::collect_capture_use(
-                body,
-                boxed_captures.iter().map(|(id, _)| *id),
-            );
+            let uses = super::closure_collect::collect_capture_use(body, &|id| {
+                closure_boxed_vars.contains(&id) && closure_captures.contains_key(&id)
+            });
             boxed_captures.retain(|(id, _)| {
                 uses.get(id)
                     .is_some_and(|u| u.writes == 0 && (u.reads >= 2 || u.loop_reads >= 1))
@@ -1313,26 +1302,27 @@ pub(super) fn compile_closure(
         && !cross_module.local_generator_funcs.contains(&func_id)
         && !cross_module.async_step_closures.contains(&func_id)
     {
-        let scoped: Vec<(u32, u32)> = closure_captures
-            .iter()
-            .filter(|(id, _)| {
-                !module_globals.contains_key(id) && cross_module.scope_map.slot(**id).is_some()
-            })
-            .map(|(id, index)| (*id, *index))
-            .collect();
+        let scope_map = &cross_module.scope_map;
+        let scoped = |id: u32| {
+            closure_captures.contains_key(&id)
+                && !module_globals.contains_key(&id)
+                && scope_map.slot(id).is_some()
+        };
         let mut bases: HashMap<u32, String> = HashMap::new();
         let mut uses_by_index: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
-        if !scoped.is_empty() {
-            let uses =
-                super::closure_collect::collect_capture_use(body, scoped.iter().map(|(id, _)| *id));
-            for (id, index) in &scoped {
-                // Reuse only a rooted base: an unrooted one serves reads
-                // today, and writes would go through it here.
-                if let Some(cached) = trusted_box_capture_ptrs.get(id).filter(|c| c.rooted) {
-                    bases.insert(*index, cached.bits.clone());
+        if auto_captures
+            .iter()
+            .any(|key| !scope_map.members(*key).is_empty())
+        {
+            // Reuse only a rooted base: an unrooted one serves reads
+            // today, and writes would go through it here.
+            for (id, cached) in &trusted_box_capture_ptrs {
+                if cached.rooted && scoped(*id) {
+                    bases.insert(closure_captures[id], cached.bits.clone());
                 }
-                let u = uses.get(id).copied().unwrap_or_default();
-                let e = uses_by_index.entry(*index).or_default();
+            }
+            for (id, u) in super::closure_collect::collect_capture_use(body, &scoped) {
+                let e = uses_by_index.entry(closure_captures[&id]).or_default();
                 e.0 += u.reads + u.writes;
                 e.1 += u.loop_reads;
             }
@@ -1381,7 +1371,7 @@ pub(super) fn compile_closure(
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
             closure_boxed_vars.iter().copied(),
-            closure_captures.keys().copied(),
+            closure_captures.binding_ids(),
             body,
             &cross_module.defaulted_params,
             module_globals,
@@ -1560,7 +1550,7 @@ pub(super) fn compile_closure(
         non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
-        guard_free_closure_bindings: std::collections::HashSet::new(),
+        immutable_closure_bindings: None,
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
         entry_callee_slots: HashMap::new(),
@@ -1868,33 +1858,7 @@ pub(super) fn compile_closure(
     // treatment — the guarded direct path with compile-time typed-clone
     // selection and a STATIC fast call — exactly as if its `Let` were in this
     // body. Entry resolution below skips these ids: static beats indirect.
-    for id in ctx
-        .closure_captures
-        .keys()
-        .chain(ctx.module_globals.keys())
-        .copied()
-        .collect::<Vec<u32>>()
-    {
-        if let Some((func_id, param_count, single_binding)) = immutable_closure_bindings.get(&id) {
-            ctx.local_closure_func_ids.entry(id).or_insert(*func_id);
-            ctx.local_closure_param_counts
-                .entry(id)
-                .or_insert(*param_count);
-            // The single-binding fact holds module-wide, so the identity
-            // guard is unnecessary at these call sites — for CAPTURED
-            // bindings. A capture of a single-binding closure is boxed by
-            // construction when it can be read before its `Let` runs, and the
-            // boxed read throws the TDZ error before the dispatch arm is
-            // reached. A MODULE GLOBAL has no such protection: code running
-            // during module init can call through the binding while the cell
-            // still holds the TDZ sentinel, so globals keep the inline
-            // identity probe (whose magic check fails on the sentinel and
-            // falls back to the full dispatcher's correct error path).
-            if *single_binding && ctx.closure_captures.contains_key(&id) {
-                ctx.guard_free_closure_bindings.insert(id);
-            }
-        }
-    }
+    ctx.immutable_closure_bindings = Some(immutable_closure_bindings);
     if !is_async {
         let param_ids: std::collections::HashSet<u32> = params.iter().map(|p| p.id).collect();
         super::helpers::emit_callee_binding_resolutions(
