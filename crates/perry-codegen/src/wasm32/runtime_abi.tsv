@@ -673,11 +673,14 @@ js_buffer_keys	f64	f64
 js_buffer_last_index_of	i64	f64,f64,i64
 js_buffer_last_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_length	i32s	ptr
+js_buffer_numeric_builtin	f64	f64,f64,f64,i32s
+js_buffer_numeric_plain	i32s	f64
 js_buffer_print	void	ptr
 js_buffer_read_bigint64_be	f64	f64,i32s
 js_buffer_read_bigint64_le	f64	f64,i32s
 js_buffer_read_biguint64_be	f64	f64,i32s
 js_buffer_read_biguint64_le	f64	f64,i32s
+js_buffer_read_direct	f64	f64,f64,i32s
 js_buffer_read_double_be	f64	f64,i32s
 js_buffer_read_double_le	f64	f64,i32s
 js_buffer_read_float_be	f64	f64,i32s
@@ -714,6 +717,7 @@ js_buffer_values	f64	f64
 js_buffer_write	i32s	ptr,ptr,i32s,i32s
 js_buffer_write_bigint64_be	void	f64,f64,i32s
 js_buffer_write_bigint64_le	void	f64,f64,i32s
+js_buffer_write_direct	f64	f64,f64,f64,i32s
 js_buffer_write_len	i32s	ptr,ptr,i32s,i32s,i32s
 js_buffer_write_uint16_le	void	f64,f64,i32s
 js_build_class_keys_array	ptr	i32u,i32u,ptr,i32u,i64
