@@ -578,7 +578,7 @@ pub(crate) fn realm_proto_tok(m: &mut Model, p: &str) -> Tok {
 /// gives a modelled value (`hostval_member`), and `__proto__` (the
 /// `Object.prototype.__proto__` getter, ECMA-262 B.2.2.1.1), which on the
 /// global object reads its [[Prototype]]: `Object.prototype` (realm dump
-/// `$global.prototype`, realm-dumps/full.jsonl), unless written.
+/// `$global.prototype`, tests/fixtures/realm/full.jsonl), unless written.
 pub(super) fn hostval_global(m: &mut Model, t: Tok, key: Key, n: &str, dst: NodeId) -> bool {
     let Key::Named(a) = key else { return false };
     if n == "__proto__" {

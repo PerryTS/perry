@@ -22,6 +22,11 @@ from the Perry executable. Release installs do not need a Perry source checkout
 or `PERRY_WORKSPACE_ROOT` to obtain this template. The local build still requires
 the Android SDK, Gradle, and Java toolchain.
 
+Android needs a Gradle project because an APK holds a Kotlin activity that starts the
+native library, resources and dependencies such as Google Maps, and Gradle is the tool
+that compiles, packs and signs them. An iOS app is a folder with the executable, an
+`Info.plist` and its resources, so Perry writes the `.app` itself and needs no Xcode project.
+
 ## Threading
 
 The compiled program's `main()` runs on the Activity's UI thread, and so does

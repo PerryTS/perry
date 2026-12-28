@@ -75,7 +75,7 @@ def kept_imports(names):
 
 class ImportNames(unittest.TestCase):
     """An import is kept exactly when R records its import name, checked
-    against names files the compiler wrote (realm-dumps/*.names.json)."""
+    against names files the compiler wrote (tests/fixtures/realm/*.names.json)."""
 
     def names(self, program):
         return json.loads((gate.REFS / f"{program}.names.json").read_text())["names"]
