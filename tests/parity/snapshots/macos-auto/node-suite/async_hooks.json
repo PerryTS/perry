@@ -22,13 +22,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/async_hooks/providers/net-write-callbacks": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/async_hooks/static-resource-helpers": {
       "status": "parity_fail",
       "issue": null,
