@@ -681,7 +681,8 @@ pub(crate) fn string_proof_is_declared_only(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 
 /// `list[i]` with `list` declared a `string[]` or a `string`. Nothing checks a
 /// store into the array, and either read is `undefined` past the end, so a
-/// lowering that uses this tests the tag of the value.
+/// lowering that uses this tests the tag of the value. It asks the type of the
+/// receiver, not of the read like [`is_declared_string_expr`], to cover `text[i]`.
 pub(crate) fn is_declared_string_element(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     let (Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }) = e else {
         return false;
@@ -691,6 +692,12 @@ pub(crate) fn is_declared_string_element(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Some(HirType::Array(element)) => matches!(*element, HirType::String),
         _ => false,
     }
+}
+
+/// A property key that reads as a string, but may hold any value: no string is
+/// constructed for it. An element is one whatever its array was made from.
+pub(crate) fn is_claimed_string_key(ctx: &FnCtx<'_>, key: &Expr) -> bool {
+    is_declared_string_element(ctx, key) || !string_value_is_runtime_guaranteed(ctx, key)
 }
 
 /// Resolve the declared type of `<object>.<field>` when `object` is a

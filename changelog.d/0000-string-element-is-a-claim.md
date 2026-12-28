@@ -1,1 +1,1 @@
-Fixed: `table[names[i]]` and `delete table[names[i]]` no longer crash when the element of the `string[]` holds an object. Every use of such an element, and of a character `text[i]`, looks at the value instead of the declared type.
+Fixed: `table[key]` and `delete table[key]` no longer crash when the key is declared a string but holds an object: an element of a `string[]`, a class field, or the `message` or `name` of an object. Comparisons and string method arguments look at the value of such an element, not at its declared type.

@@ -28,7 +28,8 @@ use crate::native_value::{
 };
 use crate::rooting;
 use crate::type_analysis::{
-    is_array_expr, is_declared_string_element, is_numeric_expr, is_string_expr, receiver_class_name,
+    is_array_expr, is_claimed_string_key, is_declared_string_element, is_numeric_expr,
+    is_string_expr, receiver_class_name,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
@@ -1881,8 +1882,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     handle_read,
                 ));
             }
-            let claimed_key = is_declared_string_element(ctx, index);
-            if claimed_key || is_string_expr(ctx, index) {
+            if is_string_expr(ctx, index) || is_declared_string_element(ctx, index) {
+                let claimed_key = is_claimed_string_key(ctx, index);
                 // Dynamic string key: pass the key VALUE. It may be an SSO
                 // value (e.g. from JSON.parse, .slice, or any
                 // short-string-producing op); the by-key entry's generic

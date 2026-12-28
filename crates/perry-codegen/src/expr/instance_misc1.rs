@@ -58,12 +58,16 @@
 //! taxonomy's case (d), and `RootedGroup::adopt_emitted` closes it, gated on
 //! `is_provably_not_bigint` so a typed-array element pays nothing.
 
+#[cfg(test)]
+#[path = "claimed_string_key_tests.rs"]
+mod claimed_string_key_tests;
+
 use anyhow::Result;
 use perry_hir::{Expr, WithSetFallback};
 
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::rooting;
-use crate::type_analysis::{is_declared_string_element, is_string_expr};
+use crate::type_analysis::{is_claimed_string_key, is_declared_string_element, is_string_expr};
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
@@ -1029,7 +1033,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
                     if is_string_expr(ctx, index) || is_declared_string_element(ctx, index) =>
                 {
-                    let claimed_key = !is_string_expr(ctx, index);
+                    let claimed_key = is_claimed_string_key(ctx, index);
                     // #7615 slice 2: the receiver is live across the key's
                     // lowering, and the key is unboxed to a raw `StringHeader*`
                     // below it — slice 1b's `BufferSlice` shape.
