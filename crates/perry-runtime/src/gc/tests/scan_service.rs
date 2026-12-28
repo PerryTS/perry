@@ -269,8 +269,11 @@ fn owed_release_stays_owed_inside_a_no_collect_region_on_scan_targets() {
     static DROPS: AtomicUsize = AtomicUsize::new(0);
     let _guard = GcTestIsolationGuard::new();
     crate::pheap::scan::test_force_scan();
-    owe_one_leaf_release(&LEAF_DROPS);
+    // The foreign one first: the birth of the second cell is an allocation
+    // point, which would serve a leaf release queued before it.
     owe_one_release(&DROPS);
+    owe_one_leaf_release(&LEAF_DROPS);
+    assert_eq!(crate::native_handle::deferred_release_count(), 2);
     {
         let _region = GcSuppressScope::new();
         test_compiled_allocation_slow_path();
