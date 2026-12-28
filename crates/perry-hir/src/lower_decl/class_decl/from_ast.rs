@@ -54,6 +54,16 @@ fn lower_class_from_ast_strict(
     // class's inferred display name must not shadow its enclosing variable.
     let explicit_inner_name = ctx.pending_class_inner_name.take();
     ctx.current_class_inner_name = explicit_inner_name.clone();
+    // A class registered under another key keeps its own name inside its body,
+    // where an outer class may have that name too. A class evaluated per call
+    // resolves it through its self binding instead.
+    let own_name_rename = explicit_inner_name
+        .as_ref()
+        .filter(|own| own.as_str() != name && ctx.resolve_class_self_binding(own).is_none())
+        .map(|own| {
+            let entry = (name.to_string(), class.span.lo.0);
+            (own.clone(), ctx.class_renames.insert(own.clone(), entry))
+        });
     let old_is_derived = ctx.current_class_is_derived;
     ctx.current_class_is_derived = class.super_class.is_some();
 
@@ -612,6 +622,12 @@ fn lower_class_from_ast_strict(
     // classes route through the parent stream module's dispatch table.
     if let Some((module, class)) = native_extends.as_ref() {
         ctx.register_class_native_extends(name.to_string(), module.clone(), class.clone());
+    }
+    if let Some((own, outer)) = own_name_rename {
+        match outer {
+            Some(entry) => ctx.class_renames.insert(own, entry),
+            None => ctx.class_renames.remove(&own),
+        };
     }
     ctx.current_class = old_class;
     ctx.current_class_scope_depth = old_class_scope_depth;
