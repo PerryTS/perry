@@ -9,12 +9,21 @@ use super::ObjectHeader;
 use crate::typedarray_hook_slots::TypedArrayHeader;
 use crate::value::{POINTER_MASK, POINTER_TAG};
 
+pub(crate) mod cells;
+pub(super) mod written;
+
 /// The intrinsic prototype of typed-array element kind `kind`, if the realm
 /// has bound it.
 pub(crate) fn kind_prototype(kind: u8) -> Option<usize> {
+    let addr = crate::array::intrinsic_prototype_addr_if_bound(kind_identity(kind)?);
+    (addr != 0).then_some(addr)
+}
+
+/// The builtin constructor of typed-array element kind `kind`.
+const fn kind_identity(kind: u8) -> Option<super::BuiltinConstructorIdentity> {
     use super::BuiltinConstructorIdentity as I;
     use crate::typedarray as k;
-    let identity = match kind {
+    Some(match kind {
         k::KIND_INT8 => I::Int8Array,
         k::KIND_UINT8 => I::Uint8Array,
         k::KIND_UINT8_CLAMPED => I::Uint8ClampedArray,
@@ -28,9 +37,7 @@ pub(crate) fn kind_prototype(kind: u8) -> Option<usize> {
         k::KIND_BIGINT64 => I::BigInt64Array,
         k::KIND_BIGUINT64 => I::BigUint64Array,
         _ => return None,
-    };
-    let addr = crate::array::intrinsic_prototype_addr_if_bound(identity);
-    (addr != 0).then_some(addr)
+    })
 }
 
 /// The `[[Prototype]]` of the prototype object `obj`: its recorded link, or
@@ -318,20 +325,23 @@ unsafe fn declared_chain_method(kind: u8, name: &[u8]) -> bool {
 /// body, entered as the method tower enters it after its probes. None of the
 /// probes skipped claims such a receiver: it has no own property, accessor or
 /// `[[Prototype]]`, and it is no primitive, handle, function or class
-/// instance. `None` for every other receiver: the caller's complete path.
+/// instance. On a chain the program has written, the member the chain's shapes
+/// answer is called ([`written`]). `None` for every other receiver: the
+/// caller's complete path.
 ///
 /// # Safety
 /// `recv` is any NaN-boxed value; `args_ptr` names `args_len` values (or is
-/// null).
+/// null); `name` is `key`'s text.
 #[inline]
 pub(crate) unsafe fn try_declared_chain_call(
     recv: f64,
+    key: &super::native_call_method::class_holder::MethodKey<'_>,
     name: &str,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
     let (addr, kind) = bagless_typed_array(recv)?;
-    declared_chain_call(recv, addr, kind, name, args_ptr, args_len)
+    declared_chain_call(recv, addr, kind, key, name, args_ptr, args_len)
 }
 
 /// [`try_declared_chain_call`] for the bag-less typed array `recv` at `addr`.
@@ -362,6 +372,7 @@ unsafe fn declared_chain_call(
     recv: f64,
     addr: usize,
     kind: u8,
+    key: &super::native_call_method::class_holder::MethodKey<'_>,
     name: &str,
     args_ptr: *const f64,
     args_len: usize,
@@ -380,7 +391,9 @@ unsafe fn declared_chain_call(
         .all(|&arg| is_plain_value(arg) || bagless_typed_array(arg).is_some())
         || !declared_chain_method(kind, name.as_bytes())
     {
-        return None;
+        // Asked for every argument: a written chain decides the method
+        // whatever the arguments are.
+        return written::bagless_call(recv, addr, kind, key, name, args);
     }
     // `addr` stays valid because no byte cell moves; the body reads its
     // arguments from their roots.
@@ -394,15 +407,7 @@ unsafe fn declared_chain_call(
             "a typed-array argument can move"
         );
     }
-    if crate::buffer::is_registered_buffer(addr) {
-        crate::typedarray_hook_slots::buffer_dispatch()(addr, name, rooted)
-    } else {
-        crate::typedarray_hook_slots::dispatch_typed_array_method(
-            addr as *mut TypedArrayHeader,
-            name,
-            rooted,
-        )
-    }
+    written::builtin_body(addr, name, rooted)
 }
 
 /// Whether no collection moves the live cell at `addr`: it lies outside the
@@ -414,8 +419,12 @@ fn is_non_moving_cell(addr: usize) -> bool {
     !crate::arena::pointer_in_nursery(addr) && !crate::gc::gc_type_is_movable(obj_type)
 }
 
-/// The fault the tests of R-DECL-CALL plant (`PERRY_DECL_CALL_SABOTAGE`):
-/// `chain` answers every chain as declared and must turn `decl_call_tests` red.
+/// The faults the tests of R-DECL-CALL plant (`PERRY_DECL_CALL_SABOTAGE`), each
+/// of which must turn `decl_call_tests` red: `chain` answers every chain as
+/// declared; `unwritten` treats a written chain as unwritten; `skip-kind` and
+/// `skip-shared` leave one prototype out of the walk; `any-builtin` continues
+/// by name for any builtin; `ask-again` looks the method up after the
+/// arguments; `skip-own` takes a receiver with members of its own for a bare one.
 #[cfg(test)]
 fn decl_call_sabotaged(fault: &str) -> bool {
     std::env::var("PERRY_DECL_CALL_SABOTAGE").ok().as_deref() == Some(fault)

@@ -359,8 +359,9 @@ pub(crate) fn js_array_set_index_or_string_with_strictness(
             let scope = crate::gc::RuntimeHandleScope::new();
             let owner = scope.root_raw_mut_ptr(arr);
             let receiver = crate::value::js_nanbox_pointer(arr as i64);
-            crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1);
-            return owner.get_raw_mut_ptr();
+            let (_, current) = owner
+                .across_mut(|| crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1));
+            return current;
         }
     }
     js_array_set_index_or_string(arr, idx, value)

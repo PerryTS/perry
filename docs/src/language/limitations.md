@@ -190,6 +190,33 @@ Math.random = () => 0.5;       // works (namespace members stay patchable)
                                // compiled program (adding a new member is allowed)
 ```
 
+#### Code run from text
+
+Code that runs from text at run time (`eval`, `new Function`, `node:vm`) replaces
+no member the rules above lock, none of a namespace, of the global object or of a
+node module, and it **adds** no member to a built-in object: a built-in prototype
+(`Map.prototype`, `URL.prototype`, …), a namespace (`Math`, `JSON`, …) or a
+built-in constructor (`Array`, `Map`, …). The store throws a `TypeError`;
+`Reflect.set` and `Reflect.defineProperty` on a prototype return `false`. Node
+allows it. The compiler has not seen such text, and the compiled code reads a
+key it knows to be absent without looking for it.
+
+```typescript,no-test
+new Function(text)();          // text: "Map.prototype.foo = 1"
+                               // TypeError: Cannot add member Map.prototype.foo: interpreted
+                               // code (eval, new Function, vm) does not change built-in objects
+                               // in a compiled program
+```
+
+Such code may still add members to the global object, to a node module's
+exports, to its own classes (also ones that extend a built-in) and to any
+object it or the program made (`list = []; list.foo = 1`). `constructor` may be
+re-pointed, and members of `console` may be replaced. Deleting a member from
+text and defining it again counts as adding it. A `vm` context has
+built-ins of its own, which the code that runs in it may extend. Text the
+compiler can read (`new Function("return 1")`) is compiled like the rest of the
+program and follows the rules above: install a polyfill there or in a source file.
+
 ### Replacing built-in functions (mocks) {#replacing-built-in-functions}
 
 A built-in function replaced by its name in the source is called, as in Node.

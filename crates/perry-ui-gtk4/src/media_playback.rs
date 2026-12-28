@@ -10,8 +10,8 @@
 //! Lock-screen / system media-key integration (#366) goes through MPRIS
 //! — the canonical Linux desktop spec exposed over D-Bus as
 //! `org.mpris.MediaPlayer2.Player`. The MPRIS server runs on a dedicated
-//! thread that blocks on its update queue; zbus (on `async-io`, not
-//! tokio) owns the connection on a thread of its own. D-Bus method calls
+//! thread that blocks on its update queue; zruntime drives the connection.
+//! D-Bus method calls
 //! (Play / Pause / Seek …) post commands into a channel that the GLib
 //! poll tick drains, so all GStreamer pipeline mutation stays on the
 //! main thread (pipelines are stored in a thread_local).
@@ -306,28 +306,15 @@ mod mpris {
     //! `set_now_playing` call so apps that don't use Now Playing don't
     //! pay the zbus startup cost.
     //!
-    //! Threading: `mpris-server` is built WITHOUT its `tokio` feature
-    //! (that feature only forwards to `zbus/tokio`), so zbus runs on
-    //! `async-io` and services the connection's socket on a
-    //! `zbus::Connection executor` thread it starts itself. The
-    //! `PlayerInterface` impl runs there and forwards method calls
-    //! (Play / Pause / Seek …) into a `std::sync::mpsc` queue that
-    //! `poll_tick` drains on the main GLib thread — that's where the
-    //! GStreamer pipelines live (thread_local PLAYERS), so all pipeline
-    //! mutation stays on the main thread.
-    //!
-    //! Property pushes (Metadata / PlaybackStatus) go the other way
-    //! through an `async-channel`: the main thread enqueues, and the
-    //! dedicated `perry-mpris` thread — which blocks on that queue in
-    //! `block_on` — drains it and calls `Server::properties_changed`
-    //! from within an async context.
+    //! The GLib thread owns the pipelines. D-Bus calls enqueue commands
+    //! for poll_tick and the server thread publishes property updates.
 
     use super::{MediaState, PLAYERS};
-    use mpris_server::{
-        LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property,
-        RootInterface, Server, Time, TrackId, Volume,
-        zbus::{Result as ZResult, fdo},
-    };
+    use std::collections::HashMap;
+    use zbus::{OwnedObjectPath, Variant, fdo, object_server::SignalEmitter};
+
+    type Metadata = HashMap<&'static str, Variant<'static>>;
+    const PATH: &str = "/org/mpris/MediaPlayer2";
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock, mpsc};
 
@@ -346,7 +333,7 @@ mod mpris {
     /// Main thread → the `perry-mpris` server thread.
     enum Update {
         Metadata(Metadata),
-        Status(PlaybackStatus),
+        Status(&'static str),
     }
 
     static CMD_TX: OnceLock<Mutex<mpsc::Sender<Command>>> = OnceLock::new();
@@ -354,7 +341,7 @@ mod mpris {
     static UPDATE_TX: OnceLock<async_channel::Sender<Update>> = OnceLock::new();
     static INIT_FAILED: AtomicBool = AtomicBool::new(false);
     static TRACKID_COUNTER: AtomicU64 = AtomicU64::new(0);
-    static LAST_STATUS: Mutex<Option<PlaybackStatus>> = Mutex::new(None);
+    static LAST_STATUS: Mutex<Option<&'static str>> = Mutex::new(None);
 
     fn ensure_started() -> bool {
         if INIT_FAILED.load(Ordering::Relaxed) {
@@ -379,9 +366,6 @@ mod mpris {
         std::thread::Builder::new()
             .name("perry-mpris".into())
             .spawn(move || {
-                // No runtime to build: zbus (on `async-io`) drives the
-                // connection itself, so this thread only has to drive
-                // `run_server`'s own state machine.
                 crate::background::block_on(run_server(pid, urx));
             })
             .map(|_| true)
@@ -392,24 +376,44 @@ mod mpris {
     }
 
     async fn run_server(pid: u32, urx: async_channel::Receiver<Update>) {
-        // Bus name pattern `org.mpris.MediaPlayer2.<suffix>` — Server
-        // prepends the prefix internally, so we only supply the
-        // suffix (`perry-<pid>`).
-        let suffix = format!("perry-{}", pid);
-        let server = match Server::new(&suffix, PerryPlayer).await {
-            Ok(s) => s,
-            Err(_) => {
-                INIT_FAILED.store(true, Ordering::Relaxed);
-                return;
-            }
-        };
-        while let Ok(update) = urx.recv().await {
-            let prop = match update {
-                Update::Metadata(m) => Property::Metadata(m),
-                Update::Status(s) => Property::PlaybackStatus(s),
-            };
-            let _ = server.properties_changed([prop]).await;
+        if serve(pid, urx).await.is_err() {
+            INIT_FAILED.store(true, Ordering::Relaxed);
         }
+    }
+
+    async fn serve(pid: u32, urx: async_channel::Receiver<Update>) -> zbus::Result<()> {
+        let connection = zbus::conn::Builder::session()
+            .name(format!("org.mpris.MediaPlayer2.perry-{pid}"))
+            .serve_at(PATH, PerryRoot)
+            .serve_at(
+                PATH,
+                PerryPlayer {
+                    metadata: Metadata::new(),
+                    status: "Stopped",
+                },
+            )
+            .build()
+            .await?;
+        let iface = connection
+            .object_server()
+            .interface::<_, PerryPlayer>(PATH)
+            .await?;
+        while let Ok(update) = urx.recv().await {
+            let mut player = iface.get_mut().await;
+            match update {
+                Update::Metadata(metadata) => {
+                    player.metadata = metadata;
+                    player.metadata_changed(iface.signal_emitter()).await?;
+                }
+                Update::Status(status) => {
+                    player.status = status;
+                    player
+                        .playback_status_changed(iface.signal_emitter())
+                        .await?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn push_now_playing(title: String, artist: String, album: String, artwork: String) {
@@ -420,21 +424,20 @@ mod mpris {
             "/org/perry/track/{}",
             TRACKID_COUNTER.fetch_add(1, Ordering::Relaxed)
         );
-        let mut builder = Metadata::builder().title(title);
+        let mut metadata = Metadata::new();
+        metadata.insert("xesam:title", title.into());
         if !artist.is_empty() {
-            // Spec: xesam:artist is a string list even for a single artist.
-            builder = builder.artist([artist]);
+            metadata.insert("xesam:artist", vec![artist].into());
         }
         if !album.is_empty() {
-            builder = builder.album(album);
+            metadata.insert("xesam:album", album.into());
         }
         if !artwork.is_empty() {
-            builder = builder.art_url(artwork);
+            metadata.insert("mpris:artUrl", artwork.into());
         }
-        if let Ok(tid) = TrackId::try_from(trackid_str.as_str()) {
-            builder = builder.trackid(tid);
+        if let Ok(tid) = OwnedObjectPath::try_from(trackid_str) {
+            metadata.insert("mpris:trackid", tid.into());
         }
-        let metadata = builder.build();
         if let Some(tx) = UPDATE_TX.get() {
             // Unbounded: `try_send` can only fail if the server thread
             // is gone, which is the same "drop it" case `send` was.
@@ -444,10 +447,10 @@ mod mpris {
 
     pub fn push_playback_status(state: MediaState) {
         let status = match state {
-            MediaState::Playing => PlaybackStatus::Playing,
-            MediaState::Paused | MediaState::Ready => PlaybackStatus::Paused,
+            MediaState::Playing => "Playing",
+            MediaState::Paused | MediaState::Ready => "Paused",
             MediaState::Idle | MediaState::Loading | MediaState::Ended | MediaState::Error => {
-                PlaybackStatus::Stopped
+                "Stopped"
             }
         };
         // Don't push if MPRIS hasn't been initialised yet — we only
@@ -503,42 +506,53 @@ mod mpris {
         }
     }
 
-    struct PerryPlayer;
+    struct PerryRoot;
 
-    impl RootInterface for PerryPlayer {
+    #[zbus::interface(name = "org.mpris.MediaPlayer2")]
+    impl PerryRoot {
         async fn raise(&self) -> fdo::Result<()> {
             Ok(())
         }
         async fn quit(&self) -> fdo::Result<()> {
             Ok(())
         }
+        #[zbus(property)]
         async fn can_quit(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn fullscreen(&self) -> fdo::Result<bool> {
             Ok(false)
         }
-        async fn set_fullscreen(&self, _fullscreen: bool) -> ZResult<()> {
+        #[zbus(property)]
+        async fn set_fullscreen(&self, _fullscreen: bool) -> zbus::Result<()> {
             Ok(())
         }
+        #[zbus(property)]
         async fn can_set_fullscreen(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn can_raise(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn has_track_list(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn identity(&self) -> fdo::Result<String> {
             Ok("Perry".into())
         }
+        #[zbus(property)]
         async fn desktop_entry(&self) -> fdo::Result<String> {
             Ok(String::new())
         }
+        #[zbus(property)]
         async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
             Ok(vec!["http".into(), "https".into(), "file".into()])
         }
+        #[zbus(property)]
         async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {
             Ok(vec![
                 "audio/mpeg".into(),
@@ -551,7 +565,16 @@ mod mpris {
         }
     }
 
-    impl PlayerInterface for PerryPlayer {
+    struct PerryPlayer {
+        metadata: Metadata,
+        status: &'static str,
+    }
+
+    #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
+    impl PerryPlayer {
+        #[zbus(signal)]
+        async fn seeked(ctxt: &SignalEmitter<'_>, position: i64) -> zbus::Result<()>;
+
         async fn next(&self) -> fdo::Result<()> {
             Ok(())
         }
@@ -574,78 +597,90 @@ mod mpris {
             send_cmd(Command::Play);
             Ok(())
         }
-        async fn seek(&self, offset: Time) -> fdo::Result<()> {
-            send_cmd(Command::SeekRelative(
-                offset.as_micros() as f64 / 1_000_000.0,
-            ));
+        async fn seek(&self, offset: i64) -> fdo::Result<()> {
+            send_cmd(Command::SeekRelative(offset as f64 / 1_000_000.0));
             Ok(())
         }
-        async fn set_position(&self, _track_id: TrackId, position: Time) -> fdo::Result<()> {
-            send_cmd(Command::SeekAbsolute(
-                position.as_micros() as f64 / 1_000_000.0,
-            ));
+        async fn set_position(&self, _track_id: OwnedObjectPath, position: i64) -> fdo::Result<()> {
+            send_cmd(Command::SeekAbsolute(position as f64 / 1_000_000.0));
             Ok(())
         }
         async fn open_uri(&self, _uri: String) -> fdo::Result<()> {
             Ok(())
         }
-        async fn playback_status(&self) -> fdo::Result<PlaybackStatus> {
-            Ok(LAST_STATUS
-                .lock()
-                .unwrap()
-                .unwrap_or(PlaybackStatus::Stopped))
+        #[zbus(property)]
+        async fn playback_status(&self) -> &str {
+            self.status
         }
-        async fn loop_status(&self) -> fdo::Result<LoopStatus> {
-            Ok(LoopStatus::None)
+        #[zbus(property)]
+        async fn loop_status(&self) -> &str {
+            "None"
         }
-        async fn set_loop_status(&self, _loop_status: LoopStatus) -> ZResult<()> {
+        #[zbus(property)]
+        async fn set_loop_status(&self, _loop_status: String) -> zbus::Result<()> {
             Ok(())
         }
-        async fn rate(&self) -> fdo::Result<PlaybackRate> {
+        #[zbus(property)]
+        async fn rate(&self) -> fdo::Result<f64> {
             Ok(1.0)
         }
-        async fn set_rate(&self, _rate: PlaybackRate) -> ZResult<()> {
+        #[zbus(property)]
+        async fn set_rate(&self, _rate: f64) -> zbus::Result<()> {
             Ok(())
         }
+        #[zbus(property)]
         async fn shuffle(&self) -> fdo::Result<bool> {
             Ok(false)
         }
-        async fn set_shuffle(&self, _shuffle: bool) -> ZResult<()> {
+        #[zbus(property)]
+        async fn set_shuffle(&self, _shuffle: bool) -> zbus::Result<()> {
             Ok(())
         }
-        async fn metadata(&self) -> fdo::Result<Metadata> {
-            Ok(Metadata::new())
+        #[zbus(property)]
+        async fn metadata(&self) -> &Metadata {
+            &self.metadata
         }
-        async fn volume(&self) -> fdo::Result<Volume> {
+        #[zbus(property)]
+        async fn volume(&self) -> fdo::Result<f64> {
             Ok(1.0)
         }
-        async fn set_volume(&self, _volume: Volume) -> ZResult<()> {
+        #[zbus(property)]
+        async fn set_volume(&self, _volume: f64) -> zbus::Result<()> {
             Ok(())
         }
-        async fn position(&self) -> fdo::Result<Time> {
-            Ok(Time::ZERO)
+        #[zbus(property(emits_changed_signal = "false"))]
+        async fn position(&self) -> fdo::Result<i64> {
+            Ok(0)
         }
-        async fn minimum_rate(&self) -> fdo::Result<PlaybackRate> {
+        #[zbus(property)]
+        async fn minimum_rate(&self) -> fdo::Result<f64> {
             Ok(1.0)
         }
-        async fn maximum_rate(&self) -> fdo::Result<PlaybackRate> {
+        #[zbus(property)]
+        async fn maximum_rate(&self) -> fdo::Result<f64> {
             Ok(1.0)
         }
+        #[zbus(property)]
         async fn can_go_next(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn can_go_previous(&self) -> fdo::Result<bool> {
             Ok(false)
         }
+        #[zbus(property)]
         async fn can_play(&self) -> fdo::Result<bool> {
             Ok(true)
         }
+        #[zbus(property)]
         async fn can_pause(&self) -> fdo::Result<bool> {
             Ok(true)
         }
+        #[zbus(property)]
         async fn can_seek(&self) -> fdo::Result<bool> {
             Ok(true)
         }
+        #[zbus(property(emits_changed_signal = "false"))]
         async fn can_control(&self) -> fdo::Result<bool> {
             Ok(true)
         }

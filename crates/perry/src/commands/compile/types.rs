@@ -1345,7 +1345,7 @@ pub struct CompilationContext {
     /// none of it. NB: not via `native_module_imports`, which only tracks
     /// `requires_stdlib` modules — dgram is runtime-only.
     pub uses_dgram: bool,
-    /// Whether any TS module reaches `node:child_process` (detected like
+    /// Whether any TS module reaches `node:child_process` or `node:cluster` (detected like
     /// `uses_dgram`: child_process is runtime-only too). A child's stdio pipes
     /// are `net.Socket`s, so such a program links perry-ext-net
     /// (`optimized_libs::well_known_iteration_set`).

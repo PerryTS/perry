@@ -208,6 +208,8 @@ impl LoweringContext {
             iterator_func_for_class: std::collections::HashMap::new(),
             proxy_locals: HashSet::new(),
             proxy_local_ids: HashSet::new(),
+            new_map_locals: HashMap::new(),
+            new_map_fields: HashMap::new(),
             plain_object_locals: HashSet::new(),
             proxy_revoke_locals: HashMap::new(),
             class_expr_aliases: HashMap::new(),

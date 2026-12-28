@@ -364,10 +364,10 @@ pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let array = scope.root_raw_mut_ptr(crate::array::js_array_alloc(samples.len() as u32));
     for sample in samples {
-        let next = crate::array::js_array_push_f64(array.get_raw_mut_ptr(), sample);
+        let next = array.with_mut_ptr(|p| crate::array::js_array_push_f64(p, sample));
         array.set_raw_mut_ptr(next);
     }
-    crate::value::js_nanbox_pointer(array.get_raw_mut_ptr::<u8>() as i64)
+    array.with_const_ptr(|p: *const u8| crate::value::js_nanbox_pointer(p as i64))
 }
 
 #[unsafe(no_mangle)]

@@ -75,9 +75,14 @@ heap string. `value/string_word.rs` answers which form a word has, and
 - A cell never changes the text it shows. An append writes behind the last byte
   that any cell shows and returns a new cell, so a second append to the same
   value copies.
-- Code that needs a header asks for one, which closes the buffer: nothing
-  appends to it any more. Keys of objects, `Map` and `Set`, and every value that
-  leaves the thread or enters native code, are flat.
+- A reader can borrow a header until the next append. A caller that needs
+  a stable header closes the buffer or copies the visible range. The copy
+  uses the non-collecting arena path, falling back to a tracked allocation
+  when the arena declines. This keeps earlier native arguments valid while
+  the runtime prepares the rest of the call. The original append has already
+  checked the string length.
+- Object keys, `Map` and `Set` keys, and strings that leave the thread or
+  enter native code are flat.
 - Emitted code never reads a cell. It sends the word to the runtime call it
   already has for the other string forms.
 

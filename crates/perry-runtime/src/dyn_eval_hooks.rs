@@ -64,8 +64,8 @@ pub(crate) fn install() {
 }
 
 pub(crate) use crate::interp_proto_guard::{
-    interp_write_scope, interp_writes, resume_write_target, suspend_write_target,
-    take_interp_callee,
+    ADDS_ONLY, holder_in_mode, interp_write_is_indirect, interp_write_scope, interp_writes,
+    resume_write_target, suspend_write_target, take_interp_callee,
 };
 
 #[cfg(feature = "dyn-eval")]

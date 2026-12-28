@@ -55,8 +55,12 @@ console.log(fs.readFileSync(file));
 for (const act of ["end", "destroy"] as const) {
   const stream = fs.createWriteStream(file);
   stream.on("error", () => {});
+  // destroy() may race the asynchronous open. Wait for close before
+  // removing the directory or the pending open can recreate the file.
+  const closed = new Promise<void>((resolve) => stream.on("close", resolve));
   stream[act]();
   await new Promise<void>((resolve) => stream.write("late", (error: any) => { console.log(act, error.code); resolve(); }));
+  await closed;
 }
 attempt("option", () => fs.createWriteStream(file, { encoding: "nope" as any }));
 fs.rmSync(dir, { recursive: true });

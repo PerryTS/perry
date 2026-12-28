@@ -284,12 +284,16 @@ fn positive_literal(expr: &Expr) -> bool {
 
 /// The first thing `condition` tests is that `id` is at least 0.
 fn bounds_below(condition: &Expr, id: u32) -> bool {
+    let mut condition = condition;
+    while let Expr::Logical {
+        op: LogicalOp::And,
+        left,
+        ..
+    } = condition
+    {
+        condition = left;
+    }
     match condition {
-        Expr::Logical {
-            op: LogicalOp::And,
-            left,
-            ..
-        } => bounds_below(left, id),
         Expr::Compare {
             op, left, right, ..
         } => {

@@ -430,9 +430,14 @@ impl<'a> EndTail<'a> {
                 return false;
             }
         }
-        self.end_cbs
-            .iter()
-            .all(|cb| call_program(undefined, cb.get(), || []))
+        let compat = self.is_h2();
+        self.end_cbs.iter().all(|cb| {
+            if compat {
+                call_program(undefined, cb.get(), || [])
+            } else {
+                call_program(undefined, cb.get(), || [null])
+            }
+        })
     }
 
     /// An HTTP/2 response is the one that is still a handle.

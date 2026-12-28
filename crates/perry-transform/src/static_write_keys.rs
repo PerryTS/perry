@@ -63,7 +63,17 @@ impl Constants {
                 else_expr,
                 ..
             } => both(then_expr, else_expr),
-            Expr::Logical { left, right, .. } => both(left, right),
+            Expr::Logical { .. } => {
+                let mut out = Names::default();
+                perry_hir::walker::all_expr_children(e, |child| {
+                    let Some(names) = self.strings(child) else {
+                        return false;
+                    };
+                    out.extend(names);
+                    true
+                })
+                .then_some(out)
+            }
             Expr::Binary {
                 op: BinaryOp::Add,
                 left,
@@ -166,27 +176,30 @@ fn collect(e: &mut Expr, lets: &mut Vec<Decl>) {
 }
 
 /// The locals `stmts` declare, closures aside.
+fn constant_key_candidate(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::String(_)
+            | Expr::LocalGet(_)
+            | Expr::EnumMember { .. }
+            | Expr::Conditional { .. }
+            | Expr::Logical { .. }
+            | Expr::Binary { .. }
+            | Expr::StringCoerce(_)
+            | Expr::TemplateStringCoerce(_)
+            | Expr::Sequence(_)
+    )
+}
+
 fn collect_lets(stmts: &mut [Stmt], lets: &mut Vec<Decl>) {
     for stmt in stmts {
         match stmt {
             Stmt::Let {
                 id, init, mutable, ..
             } => {
-                let constant = init.as_ref().filter(|e| {
-                    !*mutable
-                        && matches!(
-                            e,
-                            Expr::String(_)
-                                | Expr::LocalGet(_)
-                                | Expr::EnumMember { .. }
-                                | Expr::Conditional { .. }
-                                | Expr::Logical { .. }
-                                | Expr::Binary { .. }
-                                | Expr::StringCoerce(_)
-                                | Expr::TemplateStringCoerce(_)
-                                | Expr::Sequence(_)
-                        )
-                });
+                let constant = init
+                    .as_ref()
+                    .filter(|e| !*mutable && constant_key_candidate(e));
                 lets.push((*id, constant.cloned()));
             }
             Stmt::If {

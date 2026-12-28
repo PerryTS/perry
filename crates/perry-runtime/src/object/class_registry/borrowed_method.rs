@@ -121,14 +121,16 @@ pub(crate) fn inherits_first_evaluation(this: f64, class_id: u32) -> bool {
         return true;
     }
     let first = crate::object::class_value::class_decl_prototype_link(class_id);
+    if first.is_null() {
+        return false;
+    }
     let mut value = crate::value::JSValue::from_bits(this.to_bits());
     for _ in 0..32 {
+        if !value.is_pointer() {
+            return false;
+        }
         let object = value.as_pointer::<ObjectHeader>();
-        if first.is_null()
-            || !value.is_pointer()
-            || object.is_null()
-            || unsafe { !crate::object::object_is_shaped(object) }
-        {
+        if object.is_null() || unsafe { !crate::object::object_is_shaped(object) } {
             return false;
         }
         if object == first.cast_const() {

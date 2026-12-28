@@ -82,3 +82,44 @@ fn a_receiver_with_a_property_bag_or_another_kind_is_declined() {
         assert!(!byte_view_ok(3.0));
     }
 }
+
+/// `copyWithin` is found on `%TypedArray%.prototype`, behind
+/// `Uint8Array.prototype`: a write to either ends the shortcut
+/// (sabotage: `byte_view_ok` without `chain_written`).
+#[test]
+fn a_written_chain_is_declined() {
+    use crate::object::builtin_prototype_value;
+    let _lock = crate::gc::global_side_table_test_lock();
+    for shared in [false, true] {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || unsafe {
+                crate::object::js_get_global_this();
+                let kind = builtin_prototype_value("Uint8Array");
+                let proto = if shared {
+                    f64::from_bits(
+                        crate::object::prototype_chain::object_static_prototype(
+                            (kind.to_bits() & crate::value::POINTER_MASK) as usize,
+                        )
+                        .expect("the kind prototype's link"),
+                    )
+                } else {
+                    kind
+                };
+                let view = boxed(crate::buffer::js_uint8array_alloc(3));
+                let buffer = boxed(crate::buffer::js_buffer_alloc(3, 0));
+                assert!(byte_view_ok(view) && byte_view_ok(buffer));
+                crate::object::js_object_set_field_by_name(
+                    (proto.to_bits() & crate::value::POINTER_MASK)
+                        as *mut crate::object::ObjectHeader,
+                    crate::string::js_string_from_bytes(b"copyWithin".as_ptr(), 10),
+                    1.0,
+                );
+                assert!(!byte_view_ok(view), "shared {shared}");
+                assert!(!byte_view_ok(buffer), "shared {shared}");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

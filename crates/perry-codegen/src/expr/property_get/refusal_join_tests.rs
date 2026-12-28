@@ -387,15 +387,31 @@ fn collection_meta_offsets_match_the_runtime() {
 /// which has no colour. `label` is a key that only the program has.
 #[test]
 fn every_coloured_key_has_a_record_that_only_codegen_defines() {
-    for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        #[cfg(feature = "target-wasi")]
+        "wasm32-wasip1",
+        #[cfg(feature = "target-wasi")]
+        "wasm32-wasip2",
+    ] {
         for (key, record) in [
             ("name", "@perry_colour_atom_6e616d65 ="),
             ("label", "@perry_colour_atom_6c6162656c ="),
         ] {
-            assert!(
-                emit(&[key], true, target).contains(record),
-                "{target}: {key}"
-            );
+            let ir = emit(&[key], true, target);
+            let atom = record.replace("colour_", "");
+            for (symbol, flags) in [
+                (record, "[i8 1, i8 1, i8 0]"),
+                (&atom[..], "[i8 1, i8 0, i8 0]"),
+            ] {
+                let mut rows = ir.lines().filter(|line| line.starts_with(symbol));
+                assert!(
+                    rows.next().is_some_and(|line| line.contains(flags)),
+                    "{target}: {symbol}"
+                );
+                assert!(rows.next().is_none(), "{target}: duplicate {symbol}");
+            }
             assert!(
                 !emit(&[key], false, target).contains(record),
                 "{target}: {key}"

@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // A live callback contract keeps the closure rooted for the post-loop read,
 // carries only IEEE scalar seeds in the private body, and closes on all exits.
 function make(n: number): (x: number) => number {

@@ -28,12 +28,31 @@ enum JsonSourceNode {
     },
     Array {
         elements: Vec<JsonSourceNode>,
-        original_bits: u64,
+        container: Option<u32>,
     },
     Object {
         fields: Vec<JsonSourceField>,
-        original_bits: u64,
+        container: Option<u32>,
     },
+}
+
+/// A source node with the rooted array of the parsed containers. `container`
+/// is an index into it: the reviver can collect, so an address does not tell
+/// whether a container is still the parsed one.
+#[derive(Clone, Copy)]
+struct JsonSource<'a> {
+    node: &'a JsonSourceNode,
+    containers: &'a crate::gc::RuntimeHandle<'a>,
+}
+
+impl<'a> JsonSource<'a> {
+    fn is_container(&self, index: Option<u32>, bits: u64) -> bool {
+        index.is_some_and(|index| container_at(self.containers, index).bits() == bits)
+    }
+}
+
+fn container_at(containers: &crate::gc::RuntimeHandle<'_>, index: u32) -> JSValue {
+    containers.with_const_ptr(|array| crate::array::js_array_get(array, index))
 }
 
 struct JsonSourceParser<'a> {
@@ -154,7 +173,7 @@ impl<'a> JsonSourceParser<'a> {
         if self.consume(b']') {
             return Some(JsonSourceNode::Array {
                 elements,
-                original_bits: 0,
+                container: None,
             });
         }
         loop {
@@ -170,7 +189,7 @@ impl<'a> JsonSourceParser<'a> {
         }
         Some(JsonSourceNode::Array {
             elements,
-            original_bits: 0,
+            container: None,
         })
     }
 
@@ -181,7 +200,7 @@ impl<'a> JsonSourceParser<'a> {
         if self.consume(b'}') {
             return Some(JsonSourceNode::Object {
                 fields,
-                original_bits: 0,
+                container: None,
             });
         }
         loop {
@@ -208,7 +227,7 @@ impl<'a> JsonSourceParser<'a> {
         }
         Some(JsonSourceNode::Object {
             fields,
-            original_bits: 0,
+            container: None,
         })
     }
 
@@ -393,7 +412,7 @@ fn to_length(value: f64) -> usize {
     number.floor().min(MAX_SAFE_INTEGER) as usize
 }
 
-unsafe fn json_is_array(value: f64) -> bool {
+pub(super) unsafe fn json_is_array(value: f64) -> bool {
     let mut current = value;
     for _ in 0..64 {
         if crate::proxy_hooks::proxy_is_proxy(current) != 0 {
@@ -470,8 +489,8 @@ fn primitive_matches_source(value_bits: u64, source_value: &JsonSourcePrimitive)
     }
 }
 
-fn primitive_source_for_value(source: Option<&JsonSourceNode>, value_bits: u64) -> Option<&[u8]> {
-    match source {
+fn primitive_source_for_value(source: Option<JsonSource<'_>>, value_bits: u64) -> Option<&[u8]> {
+    match source.map(|source| source.node) {
         Some(JsonSourceNode::Primitive { source, value })
             if primitive_matches_source(value_bits, value) =>
         {
@@ -483,7 +502,7 @@ fn primitive_source_for_value(source: Option<&JsonSourceNode>, value_bits: u64) 
 
 unsafe fn create_reviver_context(
     value_handle: &crate::gc::RuntimeHandle<'_>,
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
 ) -> f64 {
     let source_bytes = primitive_source_for_value(source, value_handle.get_nanbox_u64());
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -505,40 +524,60 @@ unsafe fn create_reviver_context(
     pointer_value(obj_handle.get_raw_mut_ptr::<crate::ObjectHeader>() as u64)
 }
 
-unsafe fn annotate_source_tree(node: &mut JsonSourceNode, value: JSValue) {
+unsafe fn annotate_source_tree(
+    node: &mut JsonSourceNode,
+    value: JSValue,
+    containers: &crate::gc::RuntimeHandle<'_>,
+) {
     let value = force_materialize_if_lazy(value);
     let Some(ptr) = extract_pointer(value.bits()) else {
         return;
     };
-    match (node, gc_obj_type(ptr)) {
+    let obj_type = gc_obj_type(ptr);
+    let remember = || {
+        let index = containers.with_const_ptr(|array| crate::array::js_array_length(array));
+        let grown = containers.with_mut_ptr(|array| {
+            crate::array::js_array_push_f64(array, f64::from_bits(value.bits()))
+        });
+        containers.set_raw_mut_ptr(grown);
+        index
+    };
+    match (node, obj_type) {
         (
             JsonSourceNode::Array {
                 elements,
-                original_bits,
+                container,
             },
             crate::gc_array_type_pat!(),
         ) => {
-            *original_bits = value.bits();
-            let arr = ptr as *const crate::ArrayHeader;
-            let len = (*arr).length as usize;
-            for (index, child) in elements.iter_mut().enumerate().take(len) {
-                let child_value = crate::array::js_array_get(arr, index as u32);
-                annotate_source_tree(child, child_value);
+            let index = remember();
+            *container = Some(index);
+            for (i, child) in elements.iter_mut().enumerate() {
+                let array = container_at(containers, index);
+                let Some(array) = extract_pointer(array.bits()) else {
+                    return;
+                };
+                let array = array as *const crate::ArrayHeader;
+                if i >= (*array).length as usize {
+                    return;
+                }
+                let child_value = crate::array::js_array_get(array, i as u32);
+                annotate_source_tree(child, child_value, containers);
             }
         }
-        (
-            JsonSourceNode::Object {
-                fields,
-                original_bits,
-            },
-            crate::gc::GC_TYPE_OBJECT,
-        ) => {
-            *original_bits = value.bits();
-            let obj = ptr as *const crate::ObjectHeader;
+        (JsonSourceNode::Object { fields, container }, crate::gc::GC_TYPE_OBJECT) => {
+            let index = remember();
+            *container = Some(index);
             for field in fields {
                 let key = cached_parse_key_ptr(&field.key);
-                let child_value = crate::object::js_object_get_field_by_name(obj, key);
-                annotate_source_tree(&mut field.value, child_value);
+                let Some(obj) = extract_pointer(container_at(containers, index).bits()) else {
+                    return;
+                };
+                let child_value = crate::object::js_object_get_field_by_name(
+                    obj as *const crate::ObjectHeader,
+                    key,
+                );
+                annotate_source_tree(&mut field.value, child_value, containers);
             }
         }
         _ => {}
@@ -546,34 +585,40 @@ unsafe fn annotate_source_tree(node: &mut JsonSourceNode, value: JSValue) {
 }
 
 fn array_child_source(
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
     parent_bits: u64,
     index: usize,
-) -> Option<&JsonSourceNode> {
-    match source {
-        Some(JsonSourceNode::Array {
+) -> Option<JsonSource<'_>> {
+    let source = source?;
+    match source.node {
+        JsonSourceNode::Array {
             elements,
-            original_bits,
-        }) if *original_bits == parent_bits => elements.get(index),
+            container,
+        } if source.is_container(*container, parent_bits) => elements
+            .get(index)
+            .map(|node| JsonSource { node, ..source }),
         _ => None,
     }
 }
 
 unsafe fn object_child_source(
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
     parent_bits: u64,
     key: *const StringHeader,
-) -> Option<&JsonSourceNode> {
-    match source {
-        Some(JsonSourceNode::Object {
-            fields,
-            original_bits,
-        }) if *original_bits == parent_bits => {
+) -> Option<JsonSource<'_>> {
+    let source = source?;
+    match source.node {
+        JsonSourceNode::Object { fields, container }
+            if source.is_container(*container, parent_bits) =>
+        {
             let key_bytes = string_header_bytes(key)?;
             fields
                 .iter()
                 .find(|field| field.key.as_slice() == key_bytes)
-                .map(|field| &field.value)
+                .map(|field| JsonSource {
+                    node: &field.value,
+                    ..source
+                })
         }
         _ => None,
     }
@@ -621,7 +666,7 @@ unsafe fn apply_internalized_child(
 unsafe fn internalize_array(
     value_handle: &crate::gc::RuntimeHandle<'_>,
     reviver: *const crate::closure::ClosureHeader,
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
 ) {
     let reviver_scope = crate::gc::RuntimeHandleScope::new();
     let reviver_handle = reviver_scope.root_raw_const_ptr(reviver);
@@ -650,7 +695,7 @@ unsafe fn internalize_array(
 unsafe fn internalize_object(
     value_handle: &crate::gc::RuntimeHandle<'_>,
     reviver: *const crate::closure::ClosureHeader,
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
 ) {
     let reviver_scope = crate::gc::RuntimeHandleScope::new();
     let reviver_handle = reviver_scope.root_raw_const_ptr(reviver);
@@ -693,7 +738,7 @@ unsafe fn call_reviver(
     key_handle: &crate::gc::RuntimeHandle<'_>,
     value_handle: &crate::gc::RuntimeHandle<'_>,
     reviver: *const crate::closure::ClosureHeader,
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
 ) -> JSValue {
     let scope = crate::gc::RuntimeHandleScope::new();
     let context_arg = create_reviver_context(value_handle, source);
@@ -708,26 +753,14 @@ unsafe fn call_reviver(
         value_arg,
         context_handle.get_nanbox_f64(),
     );
-    let result_bits = result.to_bits();
-    let revived_bits = if result_bits == value_arg.to_bits() {
-        value_handle.get_nanbox_u64()
-    } else if result_bits == key_arg.to_bits() {
-        key_handle.get_nanbox_u64()
-    } else if result_bits == holder_arg.to_bits() {
-        holder_handle.get_nanbox_u64()
-    } else if result_bits == context_arg.to_bits() {
-        context_handle.get_nanbox_u64()
-    } else {
-        result_bits
-    };
-    JSValue::from_bits(revived_bits)
+    JSValue::from_bits(result.to_bits())
 }
 
 unsafe fn internalize_json_property(
     holder: JSValue,
     key_f64: f64,
     reviver: *const crate::closure::ClosureHeader,
-    source: Option<&JsonSourceNode>,
+    source: Option<JsonSource<'_>>,
 ) -> JSValue {
     let scope = crate::gc::RuntimeHandleScope::new();
     let holder_handle = scope.root_nanbox_u64(holder.bits());
@@ -787,10 +820,12 @@ unsafe fn apply_reviver_with_source(
     let key_ptr_handle = scope.root_string_ptr(key_ptr);
     let value = force_materialize_if_lazy(value);
     let value_handle = scope.root_nanbox_u64(value.bits());
+    let containers = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
     if let Some(source_node) = source.as_deref_mut() {
         annotate_source_tree(
             source_node,
             JSValue::from_bits(value_handle.get_nanbox_u64()),
+            &containers,
         );
     }
     crate::object::js_object_set_field_by_name(
@@ -802,7 +837,10 @@ unsafe fn apply_reviver_with_source(
         JSValue::object_ptr(wrapper_handle.get_raw_mut_ptr::<crate::ObjectHeader>() as *mut u8),
         key_handle.get_nanbox_f64(),
         reviver_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>(),
-        source.as_deref(),
+        source.as_deref().map(|node| JsonSource {
+            node,
+            containers: &containers,
+        }),
     )
 }
 

@@ -106,11 +106,8 @@ pub(crate) unsafe fn object_alias(obj: *const super::ObjectHeader) -> Option<(f6
 /// dispatch it through the composite dispatcher. None for anything that is not a live ordinary object carrying
 /// an alias.
 pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
-    let addr = object_addr_of(receiver);
-    if addr == 0 {
-        return None;
-    }
-    let header = unsafe { crate::value::addr_class::try_read_gc_header(addr) }?;
+    let header = crate::value::addr_class::pointer_value_header(receiver.to_bits())?;
+    let addr = (receiver.to_bits() & crate::value::POINTER_MASK) as usize;
     if crate::gc_type_is_not_object!(header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
