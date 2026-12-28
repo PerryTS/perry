@@ -259,6 +259,9 @@ fn frame_bound_expr(e: &Expr, facts: &ModuleFacts) -> Option<&'static str> {
         | Expr::PrivateLexicalBrandPush(_) => "class-environment",
         Expr::LinkGeneratorPrototype { .. }
         | Expr::CurrentStepClosure
+        | Expr::IterResultSet(..)
+        | Expr::IterResultGetValue
+        | Expr::IterResultGetDone
         | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. } => "generator-frame",
         Expr::Closure {

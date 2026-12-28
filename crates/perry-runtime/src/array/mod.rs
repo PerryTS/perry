@@ -93,6 +93,10 @@ pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;
+mod private_slots;
+pub(crate) use private_slots::{
+    listed_element, private_slot, set_collected, set_private_number, undefined_array,
+};
 #[cfg(test)]
 mod named_props_tests;
 #[cfg(test)]

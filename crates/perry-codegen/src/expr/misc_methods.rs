@@ -938,6 +938,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 } => value,
                 _ => value,
             };
+            if let Some(cells) = ctx.step_cells.clone() {
+                return super::step_cells::set(ctx, &cells, value, *done);
+            }
             let done_str = if *done { "1" } else { "0" };
             if let Some(raw) = lower_iter_result_i1_payload(ctx, value)? {
                 let value_i32 = ctx.block().zext(I1, &raw.value, I32);
@@ -1013,8 +1016,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ))
             }
         }
-        Expr::IterResultGetValue => Ok(ctx.block().call(DOUBLE, "js_iter_result_get_value", &[])),
+        Expr::IterResultGetValue => Ok(match ctx.step_cells.clone() {
+            Some(cells) => super::step_cells::value(ctx, &cells),
+            None => ctx.block().call(DOUBLE, "js_iter_result_get_value", &[]),
+        }),
         Expr::IterResultGetDone => {
+            if let Some(cells) = ctx.step_cells.clone() {
+                return Ok(super::step_cells::done(ctx, &cells));
+            }
             // Returns NaN-boxed bool (TAG_TRUE / TAG_FALSE) directly,
             // so it can be used in any conditional / property context
             // without a separate bool-to-JSValue conversion.
@@ -1128,10 +1137,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // -------- #691 Phase 2: current step closure (self-ref) ----
         // Reads the live step closure pointer from INLINE_TRAP.current_step
         // TLS and NaN-boxes it. Only safe inside a step body or any
-        // code wrapped by js_async_first_call.
+        // code wrapped by js_async_first_call. A plain-async step reads it
+        // from its own closure slot: the running closure is the step.
         Expr::CurrentStepClosure => {
+            let own = match ctx.step_cells {
+                Some(_) => super::try_current_closure_ptr_value(ctx),
+                None => None,
+            };
             let blk = ctx.block();
-            let step_handle = blk.call(I64, "js_get_current_step_closure", &[]);
+            let step_handle =
+                own.unwrap_or_else(|| blk.call(I64, "js_get_current_step_closure", &[]));
             Ok(nanbox_pointer_inline(blk, &step_handle))
         }
 
