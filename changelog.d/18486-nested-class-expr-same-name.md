@@ -1,1 +1,1 @@
-Fix a named class expression nested in a class declaration of the same name (`class Scanner { static Scanner = class Scanner {...} }`): it was merged into the outer class, so its methods were missing at runtime.
+Fix a named class expression nested in a class of the same name (`class Scanner { static Scanner = class Scanner {...} }`): it was merged into the outer class, so its methods were missing at runtime. Inside the expression, its name now means the inner class also for static members, `new` and `instanceof`.
