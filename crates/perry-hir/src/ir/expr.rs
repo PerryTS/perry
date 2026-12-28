@@ -3061,6 +3061,8 @@ pub enum Expr {
         /// rather than failing the whole build. `None` is the normal case
         /// (`paths` resolved to a finite set). In strict mode such a site is a
         /// compile error instead and never produces a node with this set.
+        /// With non-empty `paths` the site loads those modules, and `msg` is
+        /// the error of a run-time address that names none of them.
         deferred_error: Option<String>,
         /// #5389 Tier 2: `true` when this node came from a **synchronous**
         /// CommonJS `require(expr)` in a compiled external/compilePackages

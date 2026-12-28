@@ -1334,7 +1334,7 @@ impl<'a> Build<'a> {
                     let v = self.expr(cx, o);
                     self.sink_vals(&v, Reason::IndirectCallArg, "import-options");
                 }
-                if deferred_error.is_none() {
+                if deferred_error.is_none() || !paths.is_empty() {
                     let targets: Vec<Option<usize>> =
                         paths.iter().map(|p| self.target(mi, p)).collect();
                     // A bare specifier the resolver did not link (`http`,
