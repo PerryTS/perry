@@ -58,7 +58,7 @@ impl MapStore {
     #[inline(always)]
     pub(super) unsafe fn index_string_key(&mut self, key_bits: u64, index: u32) {
         if let Some(h) = string_content_hash(key_bits) {
-            self.strings.insert(h, index);
+            self.strings.insert(string_bucket_hash(h), index);
         }
     }
 
@@ -155,6 +155,7 @@ mod tests {
             assert_eq!(js_map_size(map), 20);
         }
     }
+
     /// A key deleted from a map just past the small extent is gone, and the
     /// same key can come back.
     #[test]
@@ -210,7 +211,7 @@ mod tests {
             compact_map_entries(map);
             assert_eq!((*map).used, 10);
             for (new, &key) in keys[10..].iter().enumerate() {
-                let hash = string_content_hash(key.to_bits()).unwrap();
+                let hash = string_bucket_hash(string_content_hash(key.to_bits()).unwrap());
                 let at = |offset: u32| {
                     let strings = &(*(*map).store).strings;
                     strings.find(hash, |i| i == offset).is_some()
@@ -218,6 +219,80 @@ mod tests {
                 assert!(at(new as u32), "key {new} at its new position");
                 assert!(!at(new as u32 + 10), "key {new} at its old position");
             }
+        }
+    }
+
+    /// An insert into a full map squeezes its deleted entries out first, which
+    /// can make a large map small between the lookup and the append.
+    #[test]
+    fn an_insert_that_squeezes_the_map_keeps_every_key() {
+        let key = |i: usize| {
+            let text = format!("a heap string key {i}");
+            boxed_heap_string_key(js_string_from_bytes(text.as_ptr(), text.len() as u32))
+        };
+        for full in [16, 32] {
+            for gone in 0..=full {
+                let map = js_map_alloc(full as u32);
+                for i in 0..full {
+                    js_map_set(map, key(i), i as f64);
+                }
+                for i in 0..gone {
+                    assert_eq!(js_map_delete(map, key(i)), 1);
+                }
+                for new in full..full + 12 {
+                    js_map_set(map, key(new), new as f64);
+                    let what = format!("{gone} of {full} deleted, then key {new}");
+                    assert_eq!(js_map_size(map) as usize, new + 1 - gone, "{what}");
+                    for i in 0..gone {
+                        assert_eq!(js_map_has(map, key(i)), 0, "{what}, key {i}");
+                    }
+                    for i in gone..=new {
+                        assert_eq!(js_map_get(map, key(i)), i as f64, "{what}, key {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The index keeps 32 hash bits: keys of one length can share them and
+    /// still be different keys, up to 8 bytes too.
+    #[test]
+    fn keys_that_share_their_index_hash_stay_apart() {
+        let hash = |text: &str| {
+            string_bucket_hash(crate::codegen_abi::string_content_hash(text.as_bytes()))
+        };
+        for len in [8, 12] {
+            let mut seen = std::collections::HashMap::new();
+            let mut pairs = Vec::new();
+            for n in 0u32.. {
+                let text = format!("{n:0len$}");
+                if let Some(first) = seen.insert(hash(&text), text.clone()) {
+                    pairs.push((first, text));
+                    if pairs.len() == 2 {
+                        break;
+                    }
+                }
+            }
+            let value = |text: &str| {
+                boxed_heap_string_key(js_string_from_bytes(text.as_ptr(), text.len() as u32))
+            };
+            let map = js_map_alloc(16);
+            for i in 0..16 {
+                js_map_set(map, value(&format!("filler {i}")), -1.0);
+            }
+            for (i, (first, second)) in pairs.iter().enumerate() {
+                assert_eq!(hash(first), hash(second));
+                js_map_set(map, value(first), i as f64);
+                assert_eq!(js_map_has(map, value(second)), 0, "{second} is not {first}");
+                assert_eq!(js_map_get(map, value(second)).to_bits(), TAG_UNDEFINED);
+                js_map_set(map, value(second), i as f64 + 10.0);
+                assert_eq!(js_map_get(map, value(first)), i as f64);
+                assert_eq!(js_map_get(map, value(second)), i as f64 + 10.0);
+                assert_eq!(js_map_delete(map, value(first)), 1);
+                assert_eq!(js_map_has(map, value(first)), 0);
+                assert_eq!(js_map_get(map, value(second)), i as f64 + 10.0);
+            }
+            assert_eq!(js_map_size(map), 18);
         }
     }
 }
