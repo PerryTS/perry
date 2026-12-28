@@ -1,4 +1,7 @@
-"""Where a baseline is at a merge base, which can be older than `scripts/check/baselines/`."""
+"""Where a baseline is at a merge base, which can be older than `scripts/check/baselines/`.
+
+Delete this module, and use the path itself, once no open branch starts before that folder.
+"""
 import subprocess
 
 

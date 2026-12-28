@@ -65,13 +65,13 @@
   "crates/perry-runtime/src/wasm_discard.rs::STATE": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "1d09daef74263ccff5eb87639b5583d0c5aa01b6c607819a0385326fb38c707c"
+      "crates/perry-runtime/src/wasm_discard.rs": "9a06c009088057bfcd136d2f28f6f36893bc05055044770678e07e4ced668398"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::CALLS": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "1d09daef74263ccff5eb87639b5583d0c5aa01b6c607819a0385326fb38c707c"
+      "crates/perry-runtime/src/wasm_discard.rs": "9a06c009088057bfcd136d2f28f6f36893bc05055044770678e07e4ced668398"
     }
   },
   "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs::ON": {
@@ -278,7 +278,7 @@
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 884839c8a5..3d1660ffd7: new max-duration counters (DRAIN_STEP_MAX_US, START_MINOR_MAX_US, SNAPSHOT_MAX_US) and a wider note_budgeted_step_duration signature; the fn-local EPOCH OnceLock<Instant> is untouched, and the asserted EPOCH is still the thread_local Cell in gc/external.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/instruments.rs": "893c7fd6f437f054ec33b41bb347150545cec5c4b47c14702455541e3a9c4367"
+      "crates/perry-runtime/src/gc/instruments.rs": "4d09421305ef20e0a7b0305b87e791813804bf266b50e92faf86e576a7ec9125"
     }
   },
   "crates/perry-runtime/src/source_read_log.rs::LOG": {

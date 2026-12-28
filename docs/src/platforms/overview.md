@@ -23,7 +23,7 @@ perry compile app.ts -o dist --target web            # a directory with the page
 | [Android](android.md) | `android` | no | Android views | No pointer or right-click events |
 | [Wear OS](wearos.md) | `wearos` | no | Android views | As Android; ARM64 only |
 | [HarmonyOS NEXT](harmonyos.md) | `harmonyos` | no | ArkUI | A part of the widgets; you finish the app in DevEco Studio |
-| [Web page](web.md) | `web` | in the page | HTML elements | [Some widgets are missing](../ui/web-dom.md), and the program then does not link. Needs Chrome or Edge 137, Firefox 153 or Safari 27 |
+| [Web page](web.md) | `web` | in the page | HTML elements | [Some widgets are missing](../internals/web-ui.md), and the program then does not link. Needs Chrome or Edge 137, Firefox 153 or Safari 27 |
 | [WASI](wasi.md) | `wasi` | yes | nothing | No user interface |
 
 The names for simulators, processors and home-screen widgets are in

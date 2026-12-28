@@ -1,9 +1,8 @@
-# State Management
+# State and events
 
-Perry uses reactive state to automatically update the UI when data changes.
-Every snippet below is excerpted from
-[`docs/examples/ui/state/snippets.ts`](../../examples/ui/state/snippets.ts) —
-CI compiles and runs it on every PR.
+A state is a value that the window follows: when you set it, the widgets that use it change. Events are the
+other direction: the user clicks or types, and your function runs. Every app with more than fixed text needs
+both.
 
 ## Creating State
 
@@ -158,17 +157,60 @@ Text can depend on multiple state values:
 {{#include ../../examples/ui/state/todo_app.ts}}
 ```
 
+<<<<<<< HEAD
 This program is built and run by CI (`scripts/test/run_doc_tests.sh`), so the
 snippet above always matches the compiled artifact under
 [`docs/examples/ui/state/todo_app.ts`](../../examples/ui/state/todo_app.ts).
 
+=======
+>>>>>>> origin/main
 ## Under `perry dev`
 
 `perry dev` keeps number and boolean state values across its rebuild restart;
 see [`perry dev`](../cli/commands.md#dev) for the matching rules and limits.
 
-## Next Steps
+## Events {#events}
 
-- [Events](events.md) — Click, hover, keyboard events
-- [Widgets](widgets.md) — All available widgets
-- [Layout](layout.md) — Layout containers
+`onChange` functions belong to the input widgets above. For everything else there are functions that take the
+widget first.
+
+### Click, double click and hover
+
+```typescript
+{{#include ../../examples/ui/events/snippets.ts:on-click}}
+```
+
+```typescript
+{{#include ../../examples/ui/events/snippets.ts:on-double-click}}
+```
+
+```typescript
+{{#include ../../examples/ui/events/snippets.ts:on-hover}}
+```
+
+The hover function runs once when the pointer enters. There is none for leaving, and none on iOS and Android.
+
+### Keyboard shortcuts {#shortcuts}
+
+They work while the app is in front:
+
+```typescript
+{{#include ../../examples/ui/events/snippets.ts:keyboard}}
+```
+
+The number is the sum of the extra keys: `1` is Cmd (Ctrl on Windows and Linux), `2` Shift, `4` Option or Alt, `8`
+Control on macOS. So `3` is Cmd+Shift. [Menu items](menus.md) can have shortcuts as well.
+
+A global hotkey also works while another app is in front:
+
+```typescript
+{{#include ../../examples/ui/events/snippets.ts:global-hotkey}}
+```
+
+**Global hotkeys work on macOS and Windows only.** Elsewhere the call does nothing.
+
+### An app with events
+
+```typescript
+{{#include ../../examples/ui/events/complete.ts}}
+```

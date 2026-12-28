@@ -22,7 +22,7 @@ MAX_SHARE = 0.35
 MIN_LINES = 20
 
 
-FILE_NAME = re.compile(r"[\w./-]*[\w-](?:\.[a-z]\w*|/)(?!\w)")
+FILE_NAME = re.compile(r"[\w./-]*[\w-](?:\.(?:py|sh|ps1|ts|mts|mjs|cjs|js|rs|md|json|txt|toml|yml)|/)(?!\w)")
 
 
 def drop_moved_paths(lines):
@@ -128,6 +128,7 @@ def self_test():
     assert measure(renamed("/// See `scripts/a.py`.", "/// See `scripts/check/a.py`."))[0] == 0
     assert measure(renamed("/// See `scripts/a-b.py`.", "/// See `scripts/check/b.py`."))[0] == 0
     assert measure(renamed("/// See `scripts/a.py`.", "/// Read `scripts/check/a.py`."))[0] == 30
+    assert measure(renamed("/// Reads `self.foo`.", "/// Reads `self.bar`."))[0] == 30
     assert measure(renamed("/// either one", "/// one or the other"))[0] == 30
     print("check_comment_ratio: self-test ok")
     return 0
