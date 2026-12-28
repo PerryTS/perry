@@ -683,7 +683,7 @@ unsafe fn accessor_spread(source: f64, tail: u32) -> Option<f64> {
                 }
                 getter_ran = true;
                 let acc = super::accessor_pair::getter_half_of_value(bits);
-                match field_get_set::call_getter(src, acc) {
+                match field_get_set::call_getter(crate::value::js_nanbox_pointer(src as i64), acc) {
                     Some(value) => Some(value.to_bits()),
                     // A static class entry: the complete read calls it.
                     None => {

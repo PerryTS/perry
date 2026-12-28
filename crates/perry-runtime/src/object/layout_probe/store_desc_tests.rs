@@ -402,7 +402,7 @@ fn inline_and_spilled_pair_locations() {
                 assert_eq!((*e).load, NO_LOAD);
             }
             assert_eq!(
-                probe_accessor_slot(o as *const _, key, hash),
+                found_pair(o as *const _, key, hash),
                 index_pair_bits(g, pair)
             );
             assert_eq!(answer(o, name), Some(StoreAnswer::Setter(setter.to_bits())));

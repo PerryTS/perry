@@ -338,9 +338,11 @@ pub extern "C-unwind" fn js_global_accessor_get(
         AccessorGlobal::Untouched(value) => value,
         AccessorGlobal::Pair(obj, pair) => unsafe {
             match crate::object::accessor_pair::pair_of_value(pair) {
-                Some(acc) => {
-                    crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined)
-                }
+                Some(acc) => crate::object::field_get_set::call_getter(
+                    crate::value::js_nanbox_pointer(obj as i64),
+                    acc,
+                )
+                .unwrap_or(declined),
                 None => declined,
             }
         },

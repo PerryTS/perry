@@ -756,6 +756,85 @@ mod repeated_evaluation_tests {
         }
     }
 
+    /// A receiver built by a later evaluation lists the field under that
+    /// evaluation's name and lacks the template name a compiled read asks for.
+    /// The read entries must not take that for an absent property.
+    #[test]
+    fn the_read_entries_answer_a_field_stored_under_its_evaluation() {
+        unsafe {
+            const CID: u32 = 62_534;
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let class = scope.root_nanbox_f64(class_object(CID));
+            let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc_class_with_keys(
+                CID,
+                0,
+                1,
+                b"x\0".as_ptr(),
+                2,
+            ));
+            object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                stamp_private_evaluation_brand(object, class.get_nanbox_f64())
+            });
+            let field =
+                scope.root_string_ptr(crate::string::js_string_from_bytes(b"#v".as_ptr(), 2));
+            private_lexical_brand_push(class.get_nanbox_f64());
+            object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                field.with_mut_ptr::<crate::StringHeader, _>(|field| {
+                    js_private_field_add(
+                        crate::value::js_nanbox_pointer(object as i64),
+                        CID,
+                        crate::value::js_nanbox_string(field as i64),
+                        7.0,
+                    )
+                })
+            });
+            // The chain ends at the receiver, so an absent key is proven absent.
+            object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                crate::object::js_object_set_prototype_of(
+                    crate::value::js_nanbox_pointer(object as i64),
+                    f64::from_bits(crate::value::TAG_NULL),
+                )
+            });
+            let absent = crate::string::property_atom_from_bytes(b"noSuchKey");
+            let _held_absent = scope.root_string_ptr(absent);
+            let request = format!("#<perry:private-value:{CID}:#v>");
+            let atom = crate::string::property_atom_from_bytes(request.as_bytes());
+            let _held = scope.root_string_ptr(atom);
+            let read = |object: *mut ObjectHeader| {
+                crate::object::field_get_set::js_object_get_field_slow(object as i64, atom)
+            };
+            let keyed = |object: *mut ObjectHeader| {
+                crate::object::field_get_set::js_object_get_keyed_slow(
+                    crate::value::js_nanbox_pointer(object as i64),
+                    crate::value::js_nanbox_string(atom as i64),
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(object.with_mut_ptr(read), 7.0);
+            assert_eq!(object.with_mut_ptr(keyed), 7.0);
+            let found = object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                use crate::object::layout_probe::lookup::{Key, Own, find};
+                matches!(find(object, Key::of_atom(atom)), Own::Other)
+            });
+            assert!(found, "a request is no key, so the lookup declines it");
+            // A method can have this public name, and no layout lists methods.
+            let hash_name = crate::string::property_atom_from_bytes(b"#m");
+            let _held_hash_name = scope.root_string_ptr(hash_name);
+            let declined = object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                use crate::object::layout_probe::lookup::{Key, Own, find};
+                matches!(find(object, Key::of_atom(hash_name)), Own::Other)
+            });
+            assert!(declined, "the complete read decides a missing key with `#`");
+            let proven = object.with_mut_ptr::<ObjectHeader, _>(|object| {
+                use crate::object::layout_probe::lookup::{Key, Own, find};
+                matches!(find(object, Key::of_atom(absent)), Own::Absent)
+            });
+            assert!(proven, "the lookup proves another missing key absent");
+            private_lexical_brand_pop();
+        }
+    }
+
     #[test]
     fn repeated_evaluation_field_values_do_not_alias() {
         unsafe {

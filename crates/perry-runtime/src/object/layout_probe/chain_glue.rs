@@ -617,21 +617,22 @@ unsafe fn pair_bits(
     accessor_slot_bits(h, r, loc)
 }
 
-/// Re-enter after migration with a fresh lookup. Err identifies the first
-/// hop still needing the ordinary walk, including a possibly empty slot.
+/// The lookup's first prototype hop (`lookup::find`): what the desc of
+/// `next` says about the key on the whole chain from `next`. Err names the
+/// first hop still needing the ordinary walk, a possibly empty slot included.
 #[inline(always)]
-pub(super) unsafe fn inherited_pair(
+pub(super) unsafe fn inherited_own(
     dir: *const u8,
     next: *const ObjectHeader,
     key_bits: u64,
     hash: u64,
-) -> Result<Option<u64>, *const ObjectHeader> {
+) -> Result<lookup::Own, *const ObjectHeader> {
     let d = desc_of(next);
     if d.is_null() {
         return Err(next);
     }
     match ChainDesc::lookup(d, key_bits, hash) {
-        Found::Miss(b) if b.is_null() => Ok(None),
+        Found::Miss(b) if b.is_null() => Ok(lookup::Own::Absent),
         Found::Miss(b) => Err(obj_of(b)),
         Found::Text(_) => Err(next),
         Found::Hit(e) => {
@@ -641,12 +642,15 @@ pub(super) unsafe fn inherited_pair(
                 return Err(h);
             }
             if (*e).act == act::ACCESSOR {
-                return Ok(pair_bits(h, r, (*e).loc, (*e).load));
+                return pair_bits(h, r, (*e).loc, (*e).load)
+                    .map(lookup::Own::Pair)
+                    .ok_or(h);
             }
-            if hit_value(h, r, (*e).loc, (*e).load).to_bits() == TAG_HOLE {
+            let v = hit_value(h, r, (*e).loc, (*e).load).to_bits();
+            if v == TAG_HOLE {
                 return Err(h);
             }
-            Ok(None)
+            Ok(lookup::Own::Value(v))
         }
     }
 }
