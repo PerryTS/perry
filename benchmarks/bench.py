@@ -21,6 +21,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -91,7 +92,8 @@ def start(cmd, cwd, env=None):
     )
     proc = subprocess.Popen(
         [sys.executable, "-I", "-c", parent, report.name, *command], cwd=cwd, env=env,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        encoding="utf-8", errors="backslashreplace", start_new_session=True,
     )
     return proc, pattern, Path(report.name)
 
@@ -99,13 +101,16 @@ def start(cmd, cwd, env=None):
 def finish(proc, pattern, report):
     try:
         out, err = proc.communicate(timeout=TIMEOUT_S)
-        ms, rss = (float(n) for n in report.read_text().split())
+        numbers = report.read_text().split()
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, 9)
         proc.communicate()
         return {"exit": "timeout", "out": "", "err": ""}
     finally:
         report.unlink()
+    if not numbers:
+        return {"exit": "killed", "out": out, "err": err}
+    ms, rss = map(float, numbers)
     count = re.search(pattern, err) if pattern else None
     # A virtual machine without counters reports 0.
     return {"exit": proc.returncode, "out": out, "err": err, "ms": ms, "rss_kb": round(rss / 1024 if MAC else rss),
@@ -138,8 +143,16 @@ def once(cmd, size, peer, cwd):
             server.kill()
             server.communicate()
     proc, pattern, report = start([*cmd, *args, port], cwd)
+    watchdog = threading.Timer(TIMEOUT_S, os.killpg, (proc.pid, 9))
+    watchdog.start()
     first = proc.stdout.readline()
-    client = subprocess.run(node_peer, capture_output=True, text=True, timeout=TIMEOUT_S) if first else None
+    watchdog.cancel()
+    client = None
+    try:
+        if first:
+            client = subprocess.run(node_peer, capture_output=True, text=True, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, 9)
     sample = finish(proc, pattern, report)
     sample["out"] = first + sample["out"] + (client.stdout if client else "")
     return sample
@@ -291,7 +304,9 @@ def command_run(args):
     result = {
         "schema": 1, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "commit": args.commit or text_of("git", "rev-parse", "HEAD"), "machine": machine(), "runs": args.runs,
-        "engines": {n: text_of(b, "--version") for n, b in engines.items()}, "cases": {},
+        "engines": {n: text_of(b, "--version") for n, b in engines.items()},
+        # A run that stops half way leaves these, and `check` refuses them.
+        "cases": {n: {"status": "failed", "why": "not measured"} for n in cases},
     }
     print(table_head(others), flush=True)
     with tempfile.TemporaryDirectory(prefix="perry-bench-") as work:
