@@ -1395,8 +1395,6 @@ pub(crate) fn descriptor_birth_values(m: &mut Model, t: Tok, key: Key, dst: Node
         if m.worker_side.iter().any(|&side| side) {
             worker_descriptor_data(m, key, dst);
         }
-    } else if global {
-        super::native_protocol::global_any_read_key(m, key, dst);
     }
     let entry = match &m.toks[t as usize] {
         _ if global => members::realm_entry("%Global%"),
