@@ -32,7 +32,8 @@ mod c_archive;
 mod c_library;
 mod codegen_helpers;
 mod cross_module_types;
-use codegen_helpers::{configured_module_codegen_threads, namespace_local_function_wrapper_symbol};
+pub(super) use codegen_helpers::configured_module_codegen_threads;
+use codegen_helpers::namespace_local_function_wrapper_symbol;
 
 mod dylib_target;
 mod dynamic_imports;
@@ -784,7 +785,9 @@ fn compile_target(
         &target,
         verbose,
     )?;
-    let module_pool = super::module_schedule::ModulePool::new(module_jobs)
+    let module_pool = ctx
+        .module_pool
+        .of_width(module_jobs)
         .map_err(|error| anyhow!("failed to create module codegen pool: {error}"))?;
     // One set for the program; every module's options share it.
     let program_deferred_module_prefixes: std::sync::Arc<std::collections::HashSet<String>> =
