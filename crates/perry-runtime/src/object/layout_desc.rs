@@ -1695,7 +1695,8 @@ pub(crate) fn family_of_class(class_id: u32) -> Option<(u32, *const PerryLayoutD
 /// Every store of a layout word into an object header goes past this check
 /// (debug builds and `shape-fact-audit`; nothing in release). Compiled code stores an optional key
 /// by comparing the word alone (perry-codegen `expr/family_slot.rs`), so the
-/// word itself must promise, for each key whose slot may hold the hole:
+/// word itself must promise that its slot count matches the object's size and,
+/// for each key whose slot may hold the hole:
 ///
 /// * the slot is inside the object, and
 /// * the slot holds the hole unless the object had a key there before, under
@@ -1723,16 +1724,33 @@ pub(crate) unsafe fn debug_assert_word_admits(
 #[cold]
 #[inline(never)]
 unsafe fn check_word_admits(obj: *const ObjectHeader, previous: u32, target: u32) {
-    use super::{key_attrs, shapes};
+    use super::shapes;
     if previous == target || !shapes::is_layout_word(target) {
         return;
     }
     let Some(record) = shapes::shape_record_for_word(LayoutWord(target)) else {
         return;
     };
-    if !super::key_view::summary_may_have_holes(record.summary()) {
-        return;
+    if super::key_view::summary_may_have_holes(record.summary()) {
+        check_optional_slots(obj, previous, target, record);
     }
+    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if crate::gc_type_is_object!((*gc).obj_type) {
+        assert!(
+            record.live_inline_slot_count() <= super::object_inline_capacity(obj),
+            "layout {target:#x}: the slot count matches the object's size"
+        );
+    }
+}
+
+/// The optional keys of [`check_word_admits`].
+unsafe fn check_optional_slots(
+    obj: *const ObjectHeader,
+    previous: u32,
+    target: u32,
+    record: super::shapes::ShapeRecordRef,
+) {
+    use super::{key_attrs, shapes};
     let keys = record.keys() as usize as *const crate::array::ArrayHeader;
     let before = shapes::is_layout_word(previous)
         .then(|| shapes::shape_record_for_word(LayoutWord(previous)))
