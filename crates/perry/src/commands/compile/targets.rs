@@ -278,7 +278,7 @@ pub(super) fn compile_for_ios_widget(
     let mut uses_app_intents = false;
 
     for widget in &widgets {
-        let bundle = perry_codegen_swiftui::compile_widget(widget, app_bundle_id)?;
+        let bundle = perry_codegen_widget::swiftui::compile_widget(widget, app_bundle_id)?;
 
         if !widget.config_params.is_empty() {
             uses_app_intents = true;
@@ -441,7 +441,7 @@ fn write_shared_widget_runtime(
         }
     }
 
-    let runtime_source = perry_codegen_swiftui::emit_shared_runtime(app_group);
+    let runtime_source = perry_codegen_widget::swiftui::emit_shared_runtime(app_group);
     let runtime_path = output_dir.join("PerryWidgetRuntime.swift");
     fs::write(&runtime_path, &runtime_source)?;
     all_swift_files.push(("PerryWidgetRuntime.swift".to_string(), runtime_source));
@@ -591,7 +591,7 @@ pub(super) fn compile_for_watchos_widget(
     let mut uses_app_intents = false;
 
     for widget in &widgets {
-        let bundle = perry_codegen_swiftui::compile_widget(widget, app_bundle_id)?;
+        let bundle = perry_codegen_widget::swiftui::compile_widget(widget, app_bundle_id)?;
 
         if !widget.config_params.is_empty() {
             uses_app_intents = true;
@@ -1045,7 +1045,7 @@ pub(super) fn compile_for_android_widget(
     let mut all_kotlin_files: Vec<(String, String)> = Vec::new();
 
     for widget in &widgets {
-        let bundle = perry_codegen_glance::compile_widget_glance(widget, app_package)?;
+        let bundle = perry_codegen_widget::glance::compile_widget_glance(widget, app_package)?;
 
         for (filename, source) in &bundle.kotlin_files {
             let kt_path = output_dir.join(filename);
@@ -1317,7 +1317,8 @@ pub(super) fn compile_for_wearos_tile(
     let mut all_kotlin_files: Vec<(String, String)> = Vec::new();
 
     for widget in &widgets {
-        let bundle = perry_codegen_wear_tiles::compile_widget_wear_tile(widget, app_package)?;
+        let bundle =
+            perry_codegen_widget::wear_tiles::compile_widget_wear_tile(widget, app_package)?;
 
         for (filename, source) in &bundle.kotlin_files {
             let kt_path = output_dir.join(filename);

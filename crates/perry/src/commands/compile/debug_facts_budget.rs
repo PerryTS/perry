@@ -155,7 +155,7 @@ fn outcome_path(stage: Stage, cache_dir: &Path, roots: &[String], limit: &str) -
     for root in roots {
         field(&mut program, root);
     }
-    let program = perry_hex::encode(program.finalize());
+    let program = perry_codec::hex::encode(program.finalize());
     cache_dir
         .join("facts-budget")
         .join(format!("{limit}{stage}-{}.key", &program[..16]))
@@ -195,7 +195,7 @@ impl<'a> MemoryStop<'a> {
         for m in self.modules.values() {
             h.update(perry_hir::stable_hash::hash_module(m).to_le_bytes());
         }
-        perry_hex::encode(h.finalize())
+        perry_codec::hex::encode(h.finalize())
     }
 
     /// Whether an earlier build of this program was stopped. The key is made
@@ -265,7 +265,7 @@ fn shape_key(modules: &perry_hir::ModuleMap, flags: &str) -> String {
         }
         field(&mut h, &format!("g {}", m.globals.len()));
     }
-    perry_hex::encode(h.finalize())
+    perry_codec::hex::encode(h.finalize())
 }
 
 #[cfg(test)]

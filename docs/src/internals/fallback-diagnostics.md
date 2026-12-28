@@ -34,7 +34,7 @@ number of instructions it executes with a normal build.
   Where the labels cannot be read, the build fails; it does not write a partial report.
 - The object, build and link caches are not used, so the build takes as long as the first one.
 
-To check a change here:
+To check a change here, after `cargo build-perry --release`:
 
 ```sh
 PERRY_RUNTIME_DIR=target/release python3 scripts/test/fallback_diagnostics.py target/release/perry

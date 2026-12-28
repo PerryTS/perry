@@ -41,7 +41,7 @@ def main():
     try:
         dataset = validate(os.environ.get("MBX_CACHE_DIR"), os.environ.get("MBX_TARGET_ROOT"))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Build storage check failed: {error}. See docs/src/contributing/build-storage.md")
+        sys.exit(f"Build storage check failed: {error}. See docs/src/contributing/build-tools.md")
     print(f"PASS: compressed, quota-bounded ZFS build storage ({dataset})")
 
 

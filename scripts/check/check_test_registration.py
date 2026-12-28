@@ -786,7 +786,7 @@ def main() -> int:
         print("\n%s" % summary, file=sys.stderr)
         print(
             "\nA new test file must be registered in its suite's registry or it "
-            "will not run.\nSee docs/src/testing/test-registration.md.",
+            "will not run.\nSee docs/src/testing/test-structure.md.",
             file=sys.stderr,
         )
         return 1

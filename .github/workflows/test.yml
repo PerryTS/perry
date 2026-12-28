@@ -90,6 +90,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
   MACOSX_DEPLOYMENT_TARGET: "13.0"
 
 jobs:
@@ -1368,7 +1371,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check/check_lean_dependencies.py
-          cargo test --locked -p perry-base64 -p perry-hex --all-features
+          cargo test --locked -p perry-codec --all-features
           # The moved perry-uuid inline tests run through perry-stdlib's crypto
           # feature; fail if the filter matched nothing.
           uuid_test_output=$(cargo test --locked -p perry-stdlib --features crypto --lib crypto::uuid 2>&1)

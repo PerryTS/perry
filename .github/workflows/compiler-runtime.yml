@@ -100,6 +100,10 @@ permissions: {}
 concurrency:
   group: compiler-runtime-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
 jobs:
   # Compiler and Runtime suites
   route:
@@ -2105,7 +2109,7 @@ jobs:
           scripts/gc_call_effects/sidecars.sh target/release
       - name: D — redis smoke
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_redis_smoke --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_redis_smoke --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_CONTAINER_BACKEND: "docker"
@@ -2113,7 +2117,7 @@ jobs:
       - name: D — Forgejo full stack [advisory]
         continue-on-error: true
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_forgejo_stack --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_forgejo_stack --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_E2E_FORGEJO: "1"
