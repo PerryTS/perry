@@ -18,12 +18,7 @@ use crate::types::{DOUBLE, I1, I32, LlvmType};
 
 fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_NUMBER_INDEX_SPLIT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_NUMBER_INDEX_SPLIT"))
 }
 
 /// One index argument of an indexed method call: its position, and the local
@@ -89,12 +84,7 @@ pub(crate) fn with_call_site<R>(callee: &Expr, f: impl FnOnce() -> R) -> R {
 /// `PERRY_FACTS_SITE_ARGS=0`: no call-site argument intervals.
 fn site_args_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_SITE_ARGS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_SITE_ARGS"))
 }
 
 fn proven_nonneg_local(ctx: &FnCtx<'_>, arg: &Expr) -> Option<u32> {

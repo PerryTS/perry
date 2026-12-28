@@ -9,27 +9,23 @@
 
 use super::*;
 
-/// The verdicts of the reads (or, `call`, the calls) of `key` in the last
-/// module, whole program and per unit.
-fn verdicts(mods: &[(&str, &str)], key: &str, call: bool) -> (Vec<Verdict>, Vec<Verdict>) {
+fn verdicts(mods: &[(&str, &str)], key: &str, call: bool) -> Vec<Verdict> {
     let last = format!("{}.ts", mods[mods.len() - 1].0);
-    let of = |pf: &ProgramFacts| {
-        let mi = pf
-            .module_paths
-            .iter()
-            .position(|p| *p == last)
-            .unwrap_or_else(|| panic!("{last} in {:?}", pf.module_paths)) as u32;
-        let mut s: Vec<_> = pf
-            .sites
-            .iter()
-            .filter(|s| s.module == mi && s.key == key && s.is_call == call)
-            .collect();
-        s.sort_by_key(|s| s.byte_offset);
-        let v: Vec<Verdict> = s.iter().map(|s| s.verdict.clone()).collect();
-        assert!(!v.is_empty(), "no site .{key} in\n{}", pf.dump_text());
-        v
-    };
-    (of(&modules(mods, false)), of(&modules(mods, true)))
+    let pf = modules(mods);
+    let mi = pf
+        .module_paths
+        .iter()
+        .position(|p| *p == last)
+        .unwrap_or_else(|| panic!("{last} in {:?}", pf.module_paths)) as u32;
+    let mut s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.module == mi && s.key == key && s.is_call == call)
+        .collect();
+    s.sort_by_key(|s| s.byte_offset);
+    let v: Vec<Verdict> = s.iter().map(|s| s.verdict.clone()).collect();
+    assert!(!v.is_empty(), "no site .{key} in\n{}", pf.dump_text());
+    v
 }
 
 fn proven(v: &[Verdict]) -> bool {
@@ -40,18 +36,14 @@ fn unproven(v: &[Verdict]) -> bool {
     v.iter().all(|v| matches!(v, Verdict::No(_)))
 }
 
-/// Whole proves it and per unit equals whole.
 fn positive(mods: &[(&str, &str)], key: &str, call: bool) {
-    let (w, u) = verdicts(mods, key, call);
+    let w = verdicts(mods, key, call);
     assert!(proven(&w), "whole: {w:?}");
-    assert_eq!(u, w, "per unit {u:?} != whole {w:?}");
 }
 
-/// Neither proves it.
 fn negative(mods: &[(&str, &str)], key: &str, call: bool) {
-    let (w, u) = verdicts(mods, key, call);
+    let w = verdicts(mods, key, call);
     assert!(unproven(&w), "whole: {w:?}");
-    assert!(unproven(&u), "per unit: {u:?} (whole {w:?})");
 }
 
 const READ_ITEM: &str = r#"import { lib } from "./a";
@@ -77,12 +69,8 @@ for (let i = 0; i < 100; i++) n += lib.item.kind + lib.createIdentifier("a").tex
 console.log(n);
 "#;
 
-/// G1: the getter returns a field of `this`. Per unit the result is
-/// unknown, as it is for a field method returning `this.inner` (the owner
-/// runs a contract function on ⊤ beside the literal): never stronger than
-/// whole.
 #[test]
-fn g1_a_getter_returning_a_field_literal_is_never_stronger_than_whole() {
+fn g1_a_getter_returning_a_field_literal_proves_the_read() {
     let a = r#"export const lib = {
   inner: { kind: 1 },
   get cur() { return this.inner; },
@@ -93,9 +81,7 @@ let n = 0;
 for (let i = 0; i < 100; i++) n += lib.cur.kind;
 console.log(n);
 "#;
-    let (w, u) = verdicts(&[("a", a), ("b", b)], "kind", false);
-    assert!(proven(&w), "whole: {w:?}");
-    assert!(unproven(&u) || u == w, "per unit {u:?}, whole {w:?}");
+    positive(&[("a", a), ("b", b)], "kind", false);
 }
 
 #[test]
@@ -118,8 +104,6 @@ fn g9_a_getter_through_a_barrel_is_proven_as_whole() {
 }
 
 /// G4: the getter hands `this` to unknown code, which rewrites the method.
-/// Per unit this rests on the owner applying the escape of the getter's
-/// `this` (lane MTE).
 #[test]
 fn g4_a_getter_escaping_this_leaves_the_method_unproven() {
     let a = format!(
@@ -203,9 +187,6 @@ console.log(n);
     negative(&[("a", &a), ("b", b)], "createIdentifier", true);
 }
 
-/// G7: read through an object whose prototype is the literal: the
-/// contract admits no other receiver, so per unit stays unproven, weaker
-/// than whole and never stronger.
 #[test]
 fn g7_a_getter_on_a_foreign_receiver_gives_its_own_result() {
     let b = r#"import { lib } from "./a";
@@ -219,7 +200,7 @@ console.log(n);
     positive(&[("a", FRESH), ("b", b)], "kind", false);
 }
 
-fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
+fn modules(mods: &[(&str, &str)]) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -254,8 +235,5 @@ fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
             }
         }
     }
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }

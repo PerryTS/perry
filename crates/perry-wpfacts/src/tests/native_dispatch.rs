@@ -172,19 +172,6 @@ fn an_unknown_value_keeps_the_fact_open() {
     assert!(why.starts_with("O1:L1:"), "{why}");
 }
 
-#[test]
-fn a_per_unit_run_has_no_fact() {
-    let path = "main.ts".to_string();
-    let module = perry_parser::parse_typescript(CLOSED, &path).expect("parses");
-    let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
-    let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
-    let cfg = FactsConfig {
-        unit: true,
-        ..FactsConfig::default()
-    };
-    assert!(crate::compute(&list, &cfg).native_dispatch.is_none());
-}
-
 /// The Static keys are the real JS member names; a sub-object member has the
 /// sub-object as its namespace (the names runtime method names match).
 #[test]

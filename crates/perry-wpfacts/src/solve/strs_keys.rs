@@ -52,7 +52,7 @@ impl Model {
     /// The tokens of `toks` that are such objects leave the key the rule
     /// `c` of key node `n` sees; `c` runs on the key node's side node as
     /// well, which holds that String constant. The returned tokens are the
-    /// rest (⊤, markers, arrays, functions, builtin and host objects,
+    /// rest (⊤, arrays, functions, builtin and host objects,
     /// Proxies, escaped or relinked objects, objects with one of the three
     /// members): the key they were before. When an object stops being
     /// such an object (a probe sees another member, it or a link of its
@@ -142,11 +142,11 @@ impl Model {
     }
 
     /// `t` is never the side node's key object (`object_tag_chain_of` with
-    /// `key` is `None` for it from now on): ⊤, a marker, no ordinary
+    /// `key` is `None` for it from now on): ⊤, no ordinary
     /// program object, or itself escaped, hardened, relinked or opened.
     /// Each of these only ever becomes true.
     pub(super) fn objkey_never(&self, t: Tok) -> bool {
-        if t == TOP || self.is_marker(t) {
+        if t == TOP {
             return true;
         }
         let ordinary = match self.toks[t as usize] {
@@ -230,7 +230,7 @@ impl Model {
     pub(super) fn excl_parts(&mut self, n: NodeId) -> Option<(Arc<[Part]>, bool)> {
         let (p, toks, strs, rg) = {
             let x = &self.nodes[n as usize];
-            (x.prim, x.pts.to_sorted(), x.strs, x.range)
+            (x.prim, x.pts.to_sorted(), x.strs, x.range())
         };
         let mut out = Vec::new();
         // Rule NUM-TEXT, ECMA-262 6.1.6.1.20 Number::toString(x, 10): the
@@ -496,7 +496,7 @@ impl Model {
 
     /// Is `t` a native Error (a runtime ErrorHeader: `builtins::error_tok`,
     /// `Gen::error_obj`, `Model::runtime_error`)? A subclass instance, a
-    /// Proxy, a marker and ⊤ are not.
+    /// Proxy and ⊤ are not.
     pub(in super::super) fn native_error_tok(&self, t: Tok) -> bool {
         t != TOP
             && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
@@ -520,7 +520,7 @@ impl Model {
         if empty(self, repl) {
             return None;
         }
-        if self.finite_fallback || self.unseen_builtin_writer() {
+        if self.unseen_builtin_writer() {
             return Some(STRS_TOP);
         }
         let lit = match self.toks[t as usize] {
@@ -647,7 +647,7 @@ impl Model {
     /// The one integer Number `n` holds (nothing else), within ±2^53.
     pub(super) fn one_int_point(&self, n: NodeId) -> Option<i64> {
         let x = &self.nodes[n as usize];
-        let iv = x.range;
+        let iv = x.range();
         (x.prim == prim::NUM
             && x.pts.is_empty()
             && !x.frac()
@@ -760,9 +760,6 @@ impl Model {
         {
             return None;
         }
-        if self.finite_fallback {
-            return Some(STRS_ALL);
-        }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
         // Rule R-STR-FINITE (ii): each operand as its finite set of ASCII
@@ -821,9 +818,6 @@ impl Model {
     /// `PLUS_PREFIXES_K`. `None` while an operand holds no value yet (its
     /// arrival runs the rule again), `Some(None)`: any String, as before.
     pub(crate) fn split_strs(&mut self, recv: NodeId, sep: NodeId) -> Option<Option<StrSet>> {
-        if self.finite_fallback {
-            return Some(None);
-        }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
         let ss = self.ascii_consts_but(recv, prim::UNDEF | prim::NULL)?;
@@ -906,7 +900,7 @@ impl Model {
             return;
         };
         let members = match i {
-            Some(_) if !self.finite_fallback => self.ascii_str_members(recv),
+            Some(_) => self.ascii_str_members(recv),
             _ => None,
         };
         let (Some(i), Some(members)) = (i, members.filter(|m| m.len() <= PLUS_PREFIXES_K)) else {
@@ -968,7 +962,7 @@ impl Model {
         if x.prim != prim::NUM || !x.pts.is_empty() {
             return Some(None);
         }
-        let iv = x.range;
+        let iv = x.range();
         if iv.is_empty() {
             return None;
         }

@@ -213,8 +213,6 @@ fn sanctioned(p: Protocol) -> bool {
 /// What one constraint on a node holding a record token allows (§2.1).
 enum Use {
     Allowed,
-    /// Allowed when call `CallId` is a typed program call (`R5UntypedCall`).
-    TypedCall(CallId),
     Reject(RecordReject),
     /// A record-array intrinsic (`RECORD_ARRAY_INTRINSICS`).
     Op,
@@ -224,7 +222,7 @@ enum Use {
 /// holds a token of a candidate record template (B2: no `_` arm).
 fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
     use RecordReject::*;
-    use Use::{Allowed, Reject, TypedCall};
+    use Use::{Allowed, Reject};
     let key = |k: &Key| match k {
         Key::Named(a) => m.atoms[*a as usize].clone(),
         Key::Any(_) => "[computed]".to_string(),
@@ -236,8 +234,6 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // R-MAP-GET-KEY: a record as a Map key is compared by identity
         // (`Cons::Identity` decides); its fields are not read.
         Cons::MapKeyed { .. } => Allowed,
-        // FB-WALK-SITE: copies nothing; the site edges it makes are edges.
-        Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.
         Cons::InterpRuns { .. } => Allowed,
         // A call binding's positional write of a rest array (R-SPREAD-REST).
@@ -262,7 +258,6 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::IterSelf { .. } => Reject(R5Load("@@iterator".into())),
         Cons::BirthField { key: k, .. } if layout(k) => Allowed,
         Cons::BirthField { key: k, .. } => Reject(R2Write(key(k))),
-        Cons::ArgInto { call, .. } | Cons::RetInto { call, .. } => TypedCall(*call),
         Cons::CallArgs { .. } | Cons::Call { .. } | Cons::CallThis { .. } => {
             Reject(R5Load("()".into()))
         }
@@ -354,7 +349,6 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Hard { .. }
         | Cons::DeleteEnum { .. }
         | Cons::DeleteSym { .. }
-        | Cons::Miss { .. }
         | Cons::BoundCall { .. }
         | Cons::ShareBuffer { .. }
         | Cons::ConvBufferWatch { .. }
@@ -363,63 +357,14 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::RegExpPattern { .. }
         | Cons::ViewedBuffer { .. } => Reject(R5Escape(c.kind_name().into())),
         // Prototype and construction.
-        Cons::ProtoKey { .. }
-        | Cons::Chain { .. }
-        | Cons::EnumChain { .. }
-        | Cons::ForInAcc { .. }
-        | Cons::DescriptorKey { .. }
-        | Cons::ForInMeet { .. }
-        | Cons::ProtoFrom { .. }
-        | Cons::ProtoGiven { .. }
-        | Cons::ProtoObjects { .. }
-        | Cons::ProtoOf { .. }
-        | Cons::ProtoMethods { .. }
-        | Cons::ProtoValues { .. }
-        | Cons::ProtoClosure { .. }
-        | Cons::CreateProto { .. }
-        | Cons::ParentGiven { .. }
-        | Cons::ChainUnion { .. }
-        | Cons::Super { .. }
-        | Cons::SuperFrom { .. }
-        | Cons::ReflectRecv { .. }
-        | Cons::SuperCtor { .. }
-        | Cons::SuperCtorParent { .. }
-        | Cons::NativeParent { .. }
-        | Cons::PlainKey { .. }
-        | Cons::StoreTopProto { .. }
-        | Cons::ChainSet { .. }
-        | Cons::ChainRecv { .. }
-        | Cons::FwdLoad { .. }
-        | Cons::FwdStore { .. }
-        | Cons::DefineOwn { .. }
-        | Cons::HolderStep { .. }
-        | Cons::VisitHolders { .. }
-        | Cons::VisitStop { .. }
-        | Cons::HasInstance { .. }
-        | Cons::New { .. }
-        | Cons::NewNamed { .. }
-        | Cons::NewProgram { .. }
-        | Cons::NewTargetHard { .. }
-        | Cons::ReflectNew { .. }
-        | Cons::ReflectNewTarget { .. }
-        | Cons::ThisFrom { .. }
-        | Cons::ThisTo { .. }
-        | Cons::ThisInst { .. }
-        | Cons::OverrideThis { .. }
-        | Cons::BuiltinCallee
-        | Cons::ProxyCallee { .. } => Reject(R5Proto(c.kind_name().into())),
+        Cons::ProtoKey { .. } | Cons::Chain { .. } | Cons::EnumChain { .. } | Cons::ForInAcc { .. } | Cons::DescriptorKey { .. } | Cons::ForInMeet { .. } | Cons::ProtoFrom { .. } | Cons::ProtoGiven { .. } | Cons::ProtoObjects { .. } | Cons::ProtoOf { .. } | Cons::ProtoMethods { .. } | Cons::ProtoValues { .. } | Cons::ProtoClosure { .. } | Cons::CreateProto { .. } | Cons::ParentGiven { .. } | Cons::ChainUnion { .. } | Cons::Super { .. } | Cons::SuperFrom { .. } | Cons::ReflectRecv { .. } | Cons::SuperCtor { .. } | Cons::SuperCtorParent { .. } | Cons::NativeParent { .. } | Cons::PlainKey { .. } | Cons::StoreTopProto { .. } | Cons::ChainSet { .. } | Cons::ChainRecv { .. } | Cons::FwdLoad { .. } | Cons::FwdStore { .. } | Cons::DefineOwn { .. } | Cons::HolderStep { .. } | Cons::VisitHolders { .. } | Cons::VisitStop { .. } | Cons::HasInstance { .. } | Cons::New { .. } | Cons::NewNamed { .. } | Cons::NewProgram { .. } | Cons::NewTargetHard { .. } | Cons::ReflectNew { .. } | Cons::ReflectNewTarget { .. } | Cons::ThisFrom { .. } | Cons::ThisTo { .. } | Cons::ThisInst { .. } | Cons::BuiltinCallee | Cons::ProxyCallee { .. } => Reject(R5Proto(c.kind_name().into())),
         Cons::NativeThis { .. } => Reject(R5Native {
             site: "native".into(),
             slot: "this".into(),
             why: "a record as a native's receiver".into(),
         }),
         // Contracts and units.
-        Cons::HandOver { .. }
-        | Cons::CallerValue { .. }
-        | Cons::OwnOnly { .. }
-        | Cons::ContractThis { .. }
-        | Cons::StoreOut { .. }
-        | Cons::CjsPublish { .. } => Reject(R5Contract(c.kind_name().into())),
+        Cons::CjsPublish { .. } => Reject(R5Contract(c.kind_name().into())),
         // Iteration, spread, enumeration.
         Cons::Spread { .. }
         | Cons::JsonCopy { .. }
@@ -489,7 +434,6 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::TopIfTop { .. }
         | Cons::Raise { .. }
         | Cons::HandRaise { .. } => Use::Allowed,
-        Cons::ArgInto { call, .. } | Cons::RetInto { call, .. } => Use::TypedCall(*call),
         Cons::MCall { key, .. }
         | Cons::Load { key, .. }
         | Cons::ExportsLoad { key, .. }
@@ -554,9 +498,6 @@ fn static_rules(
         _ => return None,
     }
     let r = |why| Some(Err(Rejected::new(why, "")));
-    if m.foreign.contains_key(&tf.id) {
-        return r(R0Foreign);
-    }
     if tf.birth_keys.iter().any(|k| k == "__proto__") || tpl.null_proto {
         return r(R0Kind("__proto__".into()));
     }
@@ -1125,23 +1066,6 @@ impl<'a, 'g> Scan<'a, 'g> {
             .copied()
     }
 
-    /// `source_call` for a binding constraint (`ArgInto`, `RetInto`) of `n`.
-    fn source_any(&self, c: CallId, n: NodeId) -> CallId {
-        if self.rec_of.contains_key(&c) {
-            return c;
-        }
-        let by_node = self.g.copies.orig(n).and_then(|o| {
-            self.arg_of
-                .get(&o)
-                .into_iter()
-                .flatten()
-                .map(|(c0, _)| *c0)
-                .chain(self.ret_of.get(&o).into_iter().flatten().copied())
-                .find(|c0| self.rec_of.contains_key(c0))
-        });
-        by_node.or_else(|| self.source_by_ret(c)).unwrap_or(c)
-    }
-
     fn site(&self, c: CallId) -> String {
         match self.rec_of.get(&c) {
             Some(r) => format!("{}:{}", self.module_name(r.module), r.offset),
@@ -1635,22 +1559,6 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     Use::Reject(R4Identity(r))
                                         if self.ignored_route == Some(r.as_str()) => {}
                                     Use::Reject(R2Write(_)) if self.ignore_r2 => {}
-                                    Use::TypedCall(call)
-                                        if self.own_array_call(call, &recs, linked) => {}
-                                    Use::TypedCall(call) => {
-                                        let src = self.source_any(call, n);
-                                        match self.typed_target(src) {
-                                            Err(_) if self.ignore_untyped => {}
-                                            Err(e) => why = Some(e),
-                                            Ok(f) => {
-                                                let arg = match c {
-                                                    Cons::ArgInto { i, .. } => Some(*i),
-                                                    _ => None,
-                                                };
-                                                why = self.record_slot(src, f, arg, &region, &recs);
-                                            }
-                                        }
-                                    }
                                     Use::Reject(e) => why = Some(e),
                                     Use::Op => {}
                                 }
@@ -1779,11 +1687,6 @@ impl<'a, 'g> Scan<'a, 'g> {
                     for c in node.cons.iter() {
                         match array_use(c, m) {
                             Use::Allowed => {}
-                            Use::TypedCall(call) => {
-                                if let Err(e) = self.typed_target(self.source_any(call, n)) {
-                                    why = Some(e);
-                                }
-                            }
                             // An operation on a for-of's own bindings is
                             // the boxed program's iteration protocol (the
                             // program names none of them): the arm the
@@ -2019,7 +1922,6 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::TopIfTop { .. }
                 | Cons::Raise { .. }
                 | Cons::HandRaise { .. }
-                | Cons::ArgInto { .. }
                 | Cons::Arith { .. }
                 | Cons::Plus { .. }
                 | Cons::ConsoleFormat { .. }
@@ -2037,8 +1939,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::IndexHole
                 | Cons::IndexHoleIn { .. }
                 | Cons::IndexKept => "mutate",
-                Cons::RetInto { .. }
-                | Cons::TopSink { .. }
+                Cons::TopSink { .. }
                 | Cons::TopIfAny { .. }
                 | Cons::RuntimeStore { .. }
                 | Cons::Hard { .. }
