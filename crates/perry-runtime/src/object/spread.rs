@@ -319,7 +319,7 @@ unsafe fn born_with_keys_before(keys: SpreadKeys, values: *const f64) -> f64 {
         shapes::shape_record_for_word(LayoutWord(word)).map(|record| (word, record))
     });
     if let Some((word, record)) = known {
-        let result = born_on(LayoutWord(word), record);
+        let (result, _suppress) = born_on(LayoutWord(word), record);
         for at in 0..keys.before() as usize {
             copy_value(result, at, (*values.add(at)).to_bits());
         }
@@ -748,7 +748,7 @@ unsafe fn copy_by_layout(
     {
         return copy_to_target(prefix, object, word, record, keys, before);
     }
-    let result = born_on(LayoutWord(word), record);
+    let (result, _suppress) = born_on(LayoutWord(word), record);
     for slot in 0..inline as usize {
         copy_value(result, slot, *fields(object).add(slot));
     }
@@ -818,12 +818,18 @@ unsafe fn copy_to_target(
         keys,
         absent: source.absent,
     };
+    let _suppress;
     let known = record.spread_target(step);
     let (record, target, kept) = match known {
         Some((record, target)) => (record, target, true),
-        None => mint_result(before, &source, step),
+        None => {
+            // The objects have no roots, and a new layout lives only once the
+            // result carries it.
+            _suppress = crate::gc::GcSuppressScope::new();
+            mint_result(before, &source, step)
+        }
     };
-    let result = born_on(target.layout, record);
+    let (result, _suppress) = born_on(target.layout, record);
     let first = before.map_or(keys.before(), |before| before.count);
     match &before {
         Some(before) => before.copy_into(result, 0),
@@ -886,7 +892,7 @@ unsafe fn copy_to_target(
 /// keys to come: the step [`copy_to_target`] did not find on the source's
 /// shape. Room the source has past its own keys counts toward that, so
 /// `s = { ...s, [k]: v }` in a loop keeps one layout. The flag tells whether the
-/// source's shape has the step from now on.
+/// source's shape has the step from now on. The caller suppresses collection.
 #[cold]
 #[inline(never)]
 #[optimize(size)]
@@ -895,8 +901,6 @@ unsafe fn mint_result(
     source: &Copied,
     step: shapes::SpreadStep,
 ) -> (shapes::ShapeRecordRef, shapes::SpreadTarget, bool) {
-    // The callers' objects have no roots.
-    let _suppress = crate::gc::GcSuppressScope::new();
     let _census = crate::snap_census::first_use();
     let record = source.record;
     let mut inline = source.inline;
@@ -1049,22 +1053,26 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
 }
 
 /// An object on layout `word` (record `record`), its slots not yet written.
-/// No collection runs, so the caller's objects need no roots.
+/// No collection runs while the caller holds the scope, which it does until
+/// they are: its objects need no roots.
 #[inline]
-unsafe fn born_on(word: LayoutWord, record: shapes::ShapeRecordRef) -> *mut ObjectHeader {
+unsafe fn born_on(
+    word: LayoutWord,
+    record: shapes::ShapeRecordRef,
+) -> (*mut ObjectHeader, Option<crate::gc::GcSuppressScope>) {
     let size = meta_form_alloc_bytes(birth_width(record.live_inline_slot_count(), 0));
     let raw = crate::arena::arena_alloc_gc_no_collect(size, 8, crate::gc::GC_TYPE_OBJECT);
     if !raw.is_null() {
         finish_header(raw.cast(), word);
-        return raw.cast();
+        return (raw.cast(), None);
     }
-    let _suppress = crate::gc::GcSuppressScope::new();
+    let suppress = crate::gc::GcSuppressScope::new();
     let raw = crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT);
     finish_header(raw.cast(), word);
     if !crate::arena::pointer_in_nursery(raw as usize) {
         super::key_add_edge::note_old_carrier(word, record.keys());
     }
-    raw.cast()
+    (raw.cast(), Some(suppress))
 }
 
 #[inline]
