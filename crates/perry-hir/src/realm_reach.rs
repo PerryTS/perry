@@ -3,6 +3,7 @@
 //! testable; an unfamiliar operation is not a reason to select the full realm.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::patched_builtins::code::{is_erased, is_type_import, is_type_only};
 use crate::realm_manifest::RealmEntry;
 use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast as ast;
@@ -156,29 +157,18 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
             *context = SyntaxContext::empty();
         }
     }
-    // An ambient declaration that HIR lowering erases binds nothing: references
-    // to its names resolve exactly as if the line were absent (`declare
-    // function require` keeps `require` the loader; `declare var x` reads the
-    // global). The resolver must not see it as a binding. A type-only import
-    // binds no value either. HIR lowering may bind a `declare class` or another
-    // function without a body (an FFI import), but its value can still be the
-    // global of that name, so the reach keeps the global for those too.
+    // A declaration that TypeScript erases binds nothing: references to its
+    // names resolve exactly as if the line were absent (`declare function
+    // require` keeps `require` the loader; `declare var x` reads the global).
+    // The resolver would see it as a binding. HIR lowering binds some of them
+    // (a function without a body is an FFI import), but the value can still be
+    // the global of that name, so the reach keeps the global for those too.
+    // `import H = Headers` is the `var` that lowering makes of it, and
+    // `import H = require(..)`, which lowering skips, binds nothing.
     struct Ambient;
-    fn erased(decl: &ast::Decl) -> bool {
-        match decl {
-            ast::Decl::Fn(f) => f.function.body.is_none(),
-            ast::Decl::Class(class) => class.declare,
-            ast::Decl::Var(var) => var.declare && var.decls.is_empty(),
-            _ => false,
-        }
-    }
     impl VisitMut for Ambient {
         fn visit_mut_import_decl(&mut self, import: &mut ast::ImportDecl) {
-            let type_only = import.type_only;
-            import.specifiers.retain(|specifier| {
-                !type_only
-                    && !matches!(specifier, ast::ImportSpecifier::Named(named) if named.is_type_only)
-            });
+            import.specifiers.retain(|s| !is_type_import(s));
         }
         fn visit_mut_var_decl(&mut self, var: &mut ast::VarDecl) {
             let erased: Vec<bool> = var
@@ -192,17 +182,26 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
         }
         fn visit_mut_module_items(&mut self, items: &mut Vec<ast::ModuleItem>) {
             items.visit_mut_children_with(self);
-            items.retain(|item| match item {
-                ast::ModuleItem::Stmt(ast::Stmt::Decl(decl)) => !erased(decl),
-                ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) => {
-                    !erased(&export.decl)
+            for item in items.iter_mut() {
+                if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(alias)) = item
+                    && let Some(var) = crate::lower::import_alias_as_var(alias)
+                {
+                    *item = var;
                 }
+            }
+            items.retain(|item| match item {
+                ast::ModuleItem::Stmt(ast::Stmt::Decl(decl)) => !is_erased(decl),
+                ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export)) => {
+                    !is_erased(&export.decl)
+                }
+                ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(_)) => false,
+                ast::ModuleItem::ModuleDecl(decl) => !is_type_only(decl),
                 _ => true,
             });
         }
         fn visit_mut_stmts(&mut self, stmts: &mut Vec<ast::Stmt>) {
             stmts.visit_mut_children_with(self);
-            stmts.retain(|stmt| !matches!(stmt, ast::Stmt::Decl(decl) if erased(decl)));
+            stmts.retain(|stmt| !matches!(stmt, ast::Stmt::Decl(decl) if is_erased(decl)));
         }
     }
     let mut resolved = module.clone();

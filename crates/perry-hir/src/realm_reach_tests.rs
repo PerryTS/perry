@@ -648,6 +648,14 @@ fn a_declaration_without_a_value_leaves_the_global() {
         "declare class Map {}",
         "declare function Map(): void;",
         "declare const Map: any;",
+        "declare enum Map { A }",
+        "declare namespace Map { const size: number; }",
+        "declare namespace Map.Inner { const size: number; }",
+        "namespace Map { export type Key = string; }",
+        "declare global { class Map {} var Set: any; }",
+        "declare module 'm' { export class Map {} }",
+        "import type Map = require('./m.ts');",
+        "import Map = require('./m.ts');",
     ] {
         let value = reach(&format!("{declaration} export const m = new Map();"));
         assert!(value.names.contains("Map"), "{declaration}");
@@ -661,9 +669,18 @@ fn a_declaration_without_a_value_leaves_the_global() {
         "import { type Other, Map } from './m.ts';",
         "class Map {}",
         "function Map(): void; function Map() {}",
+        "enum Map { A }",
+        "namespace Map { export const size = 1; }",
+        "import Map = Own.Map;",
+        "using Map = open();",
+        "class Map {} namespace Map { export type Key = string; }",
     ] {
         let own = reach(&format!("{binding} export const m = new Map();"));
         assert!(!own.names.contains("Map"), "{binding}");
+    }
+    for alias in ["import M = Map;", "import M = globalThis.Map;"] {
+        let read = reach(&format!("{alias} export const m = new M();"));
+        assert!(read.names.contains("Map"), "{alias}");
     }
 }
 

@@ -216,6 +216,7 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "import { Response } from './m.ts'; export function f(x: unknown) { return x instanceof Response; }",
         "import { Request } from './m.ts'; export class R extends Request {}",
         "import { Response } from './m.ts'; export const r = Response.json(1);",
+        "import { Response } from './m.ts'; const r = Response.json(1); export { r };",
         "import { Blob, File, FormData } from './m.ts'; export const v = [new Blob([]), new File([], 'a'), new FormData()];",
         "import type { Response } from './m.ts'; export function f(r: Response) { return r.status; }",
         "import type { Response } from './m.ts'; export interface Net { fetch(input: string): Promise<Response>; }",
@@ -229,7 +230,6 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
     .into_iter()
     .filter(selects)
     .collect();
-    assert!(selected.is_empty(), "{selected:#?}");
     let missed: Vec<&str> = [
         "fetch('u');",
         "export const f = fetch;",
@@ -249,6 +249,11 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "declare class Response { constructor(b: string); } export const r = new Response('x');",
         "declare function fetch(u: string): Promise<unknown>; fetch('u');",
         "interface Response { extra: string } export const r = new Response('x');",
+        "declare namespace Response { const a: number; } export const r = new Response('x');",
+        "declare namespace Response { const a: number; } export function f(x: unknown) { return x instanceof Response; }",
+        "namespace Response { export type A = string; } export const r = new Response('x');",
+        "declare global { interface Response { extra: string } } export const r = new Response('x');",
+        "import H = Headers; export const h = new H();",
         "import { type Response, helper } from './m.ts'; helper(); export const r = new Response('x');",
         "export function make() { class Headers { n = 1 } return new Headers(); } export const h = new Headers();",
         "export function g() { function fetch() {} fetch(); } fetch('u');",
@@ -271,7 +276,10 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
     .into_iter()
     .filter(|source| !selects(source))
     .collect();
-    assert!(missed.is_empty(), "{missed:#?}");
+    assert!(
+        selected.is_empty() && missed.is_empty(),
+        "selected: {selected:#?}\nmissed: {missed:#?}"
+    );
 }
 
 /// A native-browser program reads every global from the host realm:
