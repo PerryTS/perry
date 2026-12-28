@@ -25,7 +25,7 @@ perry app.ts -o app.wasm --target web-legacy
 
 A program that only prints constant strings links no runtime with `--target web` or `--target wasi --wasi-preview 1`: its module is a few hundred bytes. See [Automatic tiny programs](../runtime/tiny-programs.md#webassembly) for what qualifies. Every other program carries the runtime parts it reaches.
 
-A program that holds only primitives (numbers, strings, booleans, `null` and `undefined`) also links without the part of the runtime that works on objects. The linker step reads which runtime functions the compiled code calls; an object, an array, a class, a closure used as a value or a `try` statement calls one that needs that part, and the program then links it. `-v` prints the decision and the functions that caused it.
+A program that holds only primitives (numbers, strings, booleans, `null` and `undefined`) also links without the part of the runtime that works on objects. The collector it links knows only strings and the argument list of `console.log`, and the property names of the built-in objects are left out too. The linker step reads which runtime functions the compiled code calls; an object, an array, a class, a closure used as a value or a `try` statement calls one that needs that part, and the program then links it. `-v` prints the decision and the functions that caused it.
 
 `--target web-legacy` writes a single `.html` file containing a base64-embedded WASM binary, the `wasm_runtime.js` bridge, and a `bootPerryWasm()` call that instantiates the module.
 
