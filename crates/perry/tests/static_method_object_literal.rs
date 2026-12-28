@@ -44,14 +44,18 @@ fn workspace_root() -> PathBuf {
 
 fn runtime_dir() -> PathBuf {
     static BUILD_RUNTIME: Once = Once::new();
+    let binary = perry_bin();
+    let dir = binary.parent().expect("Perry binary directory");
+    let profile = dir.file_name().and_then(|name| name.to_str()).unwrap();
     BUILD_RUNTIME.call_once(|| {
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut command = Command::new(cargo);
         command.current_dir(workspace_root()).arg("build");
         remove_gc_env_overrides(&mut command);
-        if !cfg!(debug_assertions) {
-            command.arg("--release");
-        }
+        command.args([
+            "--profile",
+            if profile == "debug" { "dev" } else { profile },
+        ]);
         let build = command
             .args(["-p", "perry-runtime-static"])
             .output()
@@ -70,24 +74,14 @@ fn runtime_dir() -> PathBuf {
                     env!("CARGO_MANIFEST_DIR"),
                     "/../../scripts/gc_call_effects/sidecars.sh"
                 ))
-                .args([
-                    "--cargo-profile",
-                    if cfg!(debug_assertions) {
-                        "debug"
-                    } else {
-                        "release"
-                    },
-                ])
+                .args(["--cargo-profile", profile])
                 .status()
                 .is_ok_and(|status| status.success()),
             "scripts/gc_call_effects/sidecars.sh failed"
         );
     });
 
-    perry_bin()
-        .parent()
-        .expect("Perry binary directory")
-        .to_path_buf()
+    dir.to_path_buf()
 }
 
 fn run_fixture(binary: &Path, force_evacuation: bool) -> Output {

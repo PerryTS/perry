@@ -1127,6 +1127,14 @@ fn push_executable_relative_host_candidates(
     }
 }
 
+/// Goes after the executable's own directory: a compiler built with one profile
+/// must not link what an earlier build with the other one left in the checkout.
+fn push_development_candidates(candidates: &mut Vec<PathBuf>, name: &str) {
+    for profile in ["perry-dev", "debug"] {
+        candidates.push(PathBuf::from(format!("target/{profile}/{name}")));
+    }
+}
+
 /// The resolved binary, then the invoked path when that is a symlink to it:
 /// `current_exe()` on macOS returns the link, and the archives ship beside
 /// the real binary. Resolved first so a link's directory holding another
@@ -1310,6 +1318,7 @@ pub(super) fn collect_library_candidates_from(
     // to avoid linking host-platform libraries into the wrong target
     if let Some(triple) = rust_target_triple(target) {
         candidates.push(PathBuf::from(format!("target/{}/release/{}", triple, name)));
+        candidates.push(PathBuf::from(format!("target/{triple}/perry-dev/{name}")));
         candidates.push(PathBuf::from(format!("target/{}/debug/{}", triple, name)));
         // When targeting the host platform (e.g. --target windows on Windows),
         // also check the default target/release/ directory since native builds
@@ -1317,13 +1326,11 @@ pub(super) fn collect_library_candidates_from(
         #[cfg(target_os = "windows")]
         if is_native_windows_target(target) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
             candidates.extend(winget_lib_candidates(name));
         }
         #[cfg(target_os = "linux")]
         if is_native_linux_target(target) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         }
         // #6716: `--target macos` on a macOS host is host-native, not a
         // cross-compile — `cargo build --release -p perry-ui-macos` (the
@@ -1335,7 +1342,6 @@ pub(super) fn collect_library_candidates_from(
         #[cfg(target_os = "macos")]
         if matches!(target, Some("macos")) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         }
         // Also check directories relative to the perry executable.
         for exe in &executable_paths(exe) {
@@ -1360,6 +1366,7 @@ pub(super) fn collect_library_candidates_from(
                 // `target/aarch64-apple-ios-sim/release/`.
                 if let Some(target_dir) = dir.parent() {
                     candidates.push(target_dir.join(triple).join("release").join(name));
+                    candidates.push(target_dir.join(triple).join("perry-dev").join(name));
                     candidates.push(target_dir.join(triple).join("debug").join(name));
                 }
                 // When cargo install'd, check the original source tree's target dir
@@ -1422,14 +1429,17 @@ pub(super) fn collect_library_candidates_from(
                 }
             }
         }
+        if candidates.contains(&PathBuf::from(format!("target/release/{name}"))) {
+            push_development_candidates(&mut candidates, name);
+        }
         push_package_candidates(&mut candidates, name, triple, exe, home);
     } else {
         // Host build: search host directories
         candidates.push(PathBuf::from(format!("target/release/{}", name)));
-        candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         for exe in &executable_paths(exe) {
             push_executable_relative_host_candidates(&mut candidates, exe, name);
         }
+        push_development_candidates(&mut candidates, name);
         // When cargo install'd, check the original source tree's target dir
         let source_target = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/release")

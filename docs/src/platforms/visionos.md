@@ -1,65 +1,45 @@
-# visionOS
+# Apple Vision Pro
 
-Perry can compile TypeScript apps for Apple Vision Pro devices and the visionOS Simulator.
+Perry builds apps with flat windows for visionOS. Volumes, immersive spaces and RealityKit are not supported.
+[iOS](ios.md) explains most of what you need; this page has the differences.
 
-This first pass targets **2D windowed apps only**. Perry uses the same UIKit-style `perry/ui` model as iOS, packaged for visionOS app bundles and scene lifecycle.
+You need a Mac with Xcode, not only its command line tools.
 
-## Prerequisites
+## Libraries
 
-- macOS with Xcode installed
-- Rust visionOS targets:
+Perry does not publish its libraries for this system. Build them once in a copy of Perry's source, of the same version,
+and tell Perry where they are:
 
 ```bash
-rustup target add aarch64-apple-visionos aarch64-apple-visionos-sim
+rustup target add aarch64-apple-visionos-sim
+cargo build --release -p perry-runtime-static -p perry-stdlib-static -p perry-ui-visionos --target aarch64-apple-visionos-sim
+export PERRY_RUNTIME_DIR="$PWD/target/aarch64-apple-visionos-sim/release"
 ```
 
-## Compile
+For a real device the target is `aarch64-apple-visionos`.
+
+## Build and run
 
 ```bash
-perry compile app.ts -o app --target visionos-simulator
-perry compile app.ts -o app --target visionos
-```
-
-This produces a `.app` bundle with visionOS-specific `Info.plist` metadata and a `UIWindowScene` configuration.
-
-## Run
-
-```bash
-perry run visionos
-perry run visionos --simulator <UDID>
+perry run visionos                                         # the open simulator
 perry run visionos --device <UDID>
+perry compile app.ts -o app --target visionos-simulator    # only build
 ```
 
-Perry auto-detects booted Apple Vision Pro simulators via `simctl`. Physical device installs use `devicectl`, like other modern Apple platforms.
-
-## Configuration
-
-Configure visionOS-specific settings in `perry.toml`:
+`perry setup visionos` saves the signing keys and `perry publish visionos` uploads the app. The settings are in
+[`[visionos]`](../cli/perry-toml.md#apple) of `perry.toml`:
 
 ```toml
 [visionos]
 bundle_id = "com.example.myvisionapp"
 deployment_target = "1.0"
-entry = "src/main_visionos.ts"
-encryption_exempt = true
 ```
 
-Custom `Info.plist` keys can be merged through `[visionos.info_plist]`.
+## What is different from iOS
 
-## Platform Detection
-
-Use `__platform__ === 8` to detect visionOS at compile time:
+- A `Toggle` shows only its text and cannot be switched.
+- The [test server](../testing/geisterhand.md) does not work.
 
 ```typescript
 {{#include ../../examples/platforms/platform_detect.ts:visionos-detect}}
 ```
-
-## Current Scope
-
-- Supported: 2D windowed apps, simulator/device app bundles, `perry run`, `perry setup`, `perry publish`
-- Not supported yet: immersive spaces, volumes, RealityKit scene generation, Geisterhand
-
-## Related
-
-- [iOS](ios.md) — shared UIKit foundation
-- [Platform Overview](overview.md)

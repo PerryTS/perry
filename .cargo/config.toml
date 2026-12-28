@@ -25,7 +25,12 @@ global-min-publish-age = "7 days"
 # ~500 KB of `__eh_frame` in every macOS binary. Synchronous tables encode
 # compactly and `eh_walker` decodes compact FRAME/FRAMELESS entries directly.
 # Nightly-only, like the rest of this toolchain (rust-toolchain.toml).
+#
+# `profile` is what a bare `cargo build`, `test`, `check` or `clippy` uses, so
+# that they share target/perry-dev with scripts/dev_build.sh. `--profile dev`
+# or CARGO_BUILD_PROFILE=dev gives the plain debug build in target/debug.
 [build]
+profile = "perry-dev"
 rustflags = ["-C", "force-unwind-tables=yes", "-Z", "use-sync-unwind=yes"]
 
 # No `force-frame-pointers`. #9486 once set it for x86_64 because
@@ -150,8 +155,10 @@ rustflags = []
 [profile.release.package.perry-wpfacts]
 rustflags = []
 
-# These development profiles inherit release, unlike dev and test.
+# These development profiles inherit release, unlike dev and test. A standalone
+# workspace below this directory has no perry-dev of its own: it needs `inherits`.
 [profile.perry-dev]
+inherits = "release"
 rustflags = []
 
 [profile.gcaudit]
