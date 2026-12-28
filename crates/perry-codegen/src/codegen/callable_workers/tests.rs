@@ -430,7 +430,7 @@ fn callable_preinline_budget_uses_serial_symbol_lengths() {
         assert_eq!(f.estimated_ir_bytes(), 16 * 1024);
         f.defer_self_preinline(usize::MAX);
         f.name = "edge$generic".into();
-        let mut reloc = Relocations::new("m", 0, 0, 0);
+        let mut reloc = Relocations::new("m", 0, 0);
         reloc
             .symbols
             .insert("m_.str.1.handle".into(), format!("m_.str.{suffix}.handle"));

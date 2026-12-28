@@ -28,6 +28,8 @@ pub struct StringPool {
     thread_literal_callback_prefix: String,
     /// Byte spelling and encoding → interned index. Identical literals
     /// with the same encoding share an entry.
+    /// The `N` of every entry's `.str.N.*` symbols.
+    names: ContentNames,
     interned: HashMap<Vec<u8>, StringIds>,
     /// Ordered list of unique entries; the index in this Vec is the
     /// interned index referenced by `interned`.
@@ -100,6 +102,56 @@ pub struct StringEntry {
     pub is_wtf8: bool,
 }
 
+/// The `N` in a module's `.str.N` names: seven base-62 digits of the content's
+/// hash. A literal keeps its name when others come and go, so a unit that
+/// names it keeps its text. The hash decides no identity: the owner asks once
+/// per distinct content, and a content whose digits another content holds
+/// takes the next free ones, in the module's own order. The length is fixed,
+/// so a name's share of the IR size estimates does not depend on the literal.
+#[derive(Default)]
+pub(crate) struct ContentNames {
+    taken: std::collections::HashSet<u64>,
+}
+
+impl ContentNames {
+    const DIGITS: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const LEN: u32 = 7;
+
+    pub(crate) fn name(&mut self, content_hash: u64) -> String {
+        let space = 62u64.pow(Self::LEN);
+        let mut number = content_hash % space;
+        while !self.taken.insert(number) {
+            number = (number + 1) % space;
+        }
+        (0..Self::LEN)
+            .rev()
+            .map(|at| Self::DIGITS[(number / 62u64.pow(at) % 62) as usize] as char)
+            .collect()
+    }
+}
+
+/// Is `name` (no `@`) the handle global of a pool entry: `<mod>_.str.<N>.handle`,
+/// or `.str.<N>.handle` for a pool built without a module prefix?
+///
+/// Kept in step with `REWRITTEN_LOAD_RE`'s `strhandle` alternative in
+/// `scripts/gc_root_dominance_check.py`. Narrow on purpose: `@perry_global_*`
+/// is a module-level variable the PROGRAM assigns, so re-reading it could
+/// observe a later assignment instead of the value a call was given. That
+/// population needs rooting, not reloading, and does not match.
+pub(crate) fn is_string_handle_global(name: &str) -> bool {
+    let Some(rest) = name.strip_suffix(".handle") else {
+        return false;
+    };
+    let content = match rest.strip_prefix(".str.") {
+        Some(content) => content,
+        None => match rest.rsplit_once("_.str.") {
+            Some((module, content)) if !module.is_empty() => content,
+            _ => return false,
+        },
+    };
+    !content.is_empty() && content.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 impl StringPool {
     pub fn new() -> Self {
         Self::with_prefix(String::new())
@@ -115,6 +167,7 @@ impl StringPool {
             thread_literal_callback_prefix: module_prefix.clone(),
             module_prefix,
             interned: HashMap::new(),
+            names: ContentNames::default(),
             entries: Vec::new(),
             tdz_binding_names: HashMap::new(),
             tdz_seeded: std::collections::HashSet::new(),
@@ -236,27 +289,28 @@ impl StringPool {
     /// Intern a string literal. Returns the interned index, stable for the
     /// life of the pool. Identical strings collapse to the same index.
     pub fn intern(&mut self, value: &str) -> u32 {
+        self.intern_hashed(value, fnv1a(value.as_bytes()))
+    }
+
+    /// The `.bytes`, `.handle` and `.dispatch` symbols of a new entry.
+    fn symbols(&mut self, content_hash: u64) -> [String; 3] {
+        let content = self.names.name(content_hash);
+        let stem = if self.module_prefix.is_empty() {
+            format!(".str.{content}")
+        } else {
+            format!("{}_.str.{content}", self.module_prefix)
+        };
+        ["bytes", "handle", "dispatch"].map(|role| format!("{stem}.{role}"))
+    }
+
+    fn intern_hashed(&mut self, value: &str, hash: u64) -> u32 {
         if let Some(idx) = self.interned.get(value.as_bytes()).and_then(|ids| ids.utf8) {
             return idx;
         }
         let idx = self.entries.len() as u32;
         let byte_len = value.len(); // UTF-8 byte length, what js_string_from_bytes expects
         let escaped_ir = escape_for_llvm_ir(value.as_bytes());
-        let bytes_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.bytes", idx)
-        } else {
-            format!("{}_.str.{}.bytes", self.module_prefix, idx)
-        };
-        let handle_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.handle", idx)
-        } else {
-            format!("{}_.str.{}.handle", self.module_prefix, idx)
-        };
-        let dispatch_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.dispatch", idx)
-        } else {
-            format!("{}_.str.{}.dispatch", self.module_prefix, idx)
-        };
+        let [bytes_global, handle_global, dispatch_global] = self.symbols(hash);
         let entry = StringEntry {
             idx,
             value: value.to_string(),
@@ -266,7 +320,7 @@ impl StringPool {
             bytes_global,
             handle_global,
             dispatch_global,
-            dispatch_hash: fnv1a(value.as_bytes()),
+            dispatch_hash: hash,
             dispatch_used: false,
             is_wtf8: false,
         };
@@ -286,24 +340,11 @@ impl StringPool {
             return idx;
         }
         let key = format!("wtf8:{}", bytes.escape_ascii());
+        let hash = fnv1a(bytes);
         let idx = self.entries.len() as u32;
         let byte_len = bytes.len();
         let escaped_ir = escape_for_llvm_ir(bytes);
-        let bytes_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.bytes", idx)
-        } else {
-            format!("{}_.str.{}.bytes", self.module_prefix, idx)
-        };
-        let handle_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.handle", idx)
-        } else {
-            format!("{}_.str.{}.handle", self.module_prefix, idx)
-        };
-        let dispatch_global = if self.module_prefix.is_empty() {
-            format!(".str.{}.dispatch", idx)
-        } else {
-            format!("{}_.str.{}.dispatch", self.module_prefix, idx)
-        };
+        let [bytes_global, handle_global, dispatch_global] = self.symbols(hash);
         let entry = StringEntry {
             idx,
             value: key.clone(),
@@ -313,7 +354,7 @@ impl StringPool {
             bytes_global,
             handle_global,
             dispatch_global,
-            dispatch_hash: fnv1a(bytes),
+            dispatch_hash: hash,
             dispatch_used: false,
             is_wtf8: true,
         };
@@ -438,9 +479,11 @@ mod tests {
         let idx = pool.intern("hello world");
         let e = pool.entry(idx);
         assert_eq!(e.byte_len, 11);
-        assert_eq!(e.bytes_global, ".str.0.bytes");
-        assert_eq!(e.handle_global, ".str.0.handle");
-        assert_eq!(e.dispatch_global, ".str.0.dispatch");
+        let name = ContentNames::default().name(fnv1a(b"hello world"));
+        assert_eq!(e.bytes_global, format!(".str.{name}.bytes"));
+        assert_eq!(e.handle_global, format!(".str.{name}.handle"));
+        assert_eq!(e.dispatch_global, format!(".str.{name}.dispatch"));
+        assert!(is_string_handle_global(&e.handle_global));
         assert!(!e.dispatch_used);
     }
 
@@ -449,9 +492,11 @@ mod tests {
         let mut pool = StringPool::with_prefix("worker".to_string());
         let idx = pool.intern("publish");
         let e = pool.entry(idx);
-        assert_eq!(e.bytes_global, "worker_.str.0.bytes");
-        assert_eq!(e.handle_global, "worker_.str.0.handle");
-        assert_eq!(e.dispatch_global, "worker_.str.0.dispatch");
+        let name = ContentNames::default().name(fnv1a(b"publish"));
+        assert_eq!(e.bytes_global, format!("worker_.str.{name}.bytes"));
+        assert_eq!(e.handle_global, format!("worker_.str.{name}.handle"));
+        assert_eq!(e.dispatch_global, format!("worker_.str.{name}.dispatch"));
+        assert!(is_string_handle_global(&e.handle_global));
     }
 
     #[test]
@@ -460,7 +505,7 @@ mod tests {
         let idx = pool.intern("publish");
         let global = pool.static_dispatch_global(idx);
         let e = pool.entry(idx);
-        assert_eq!(global, ".str.0.dispatch");
+        assert_eq!(global, e.dispatch_global);
         assert!(e.dispatch_used);
         assert_eq!(e.dispatch_hash, 0xe2bf_e841_1c47_2768);
     }
@@ -714,6 +759,50 @@ impl StringPool {
         } else {
             id.to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod content_name_tests {
+    use super::*;
+
+    fn names(pool: &StringPool) -> Vec<(String, String)> {
+        pool.iter()
+            .map(|entry| (entry.value.clone(), entry.bytes_global.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn a_new_literal_leaves_the_names_of_the_others() {
+        let build = |values: &[&str]| {
+            let mut pool = StringPool::with_prefix("m".to_string());
+            for value in values {
+                pool.intern(value);
+            }
+            names(&pool)
+        };
+        let before = build(&["a", "b", "c", "b"]);
+        assert_eq!(before.len(), 3, "equal contents are one entry");
+        let after = build(&["new", "a", "b", "c"]);
+        for entry in &before {
+            assert!(after.contains(entry), "{entry:?} not in {after:?}");
+        }
+    }
+
+    #[test]
+    fn an_equal_hash_is_not_an_equal_content() {
+        let mut pool = StringPool::new();
+        let a = pool.intern_hashed("a", 7);
+        let b = pool.intern_hashed("b", 7);
+        assert_ne!(a, b);
+        assert_eq!(pool.entry(a).bytes_global, ".str.0000007.bytes");
+        assert_eq!(pool.entry(b).bytes_global, ".str.0000008.bytes");
+        assert_eq!(pool.entry(b).bytes, b"b");
+        assert_eq!(pool.intern("a"), a);
+        assert_eq!(pool.intern("b"), b);
+        // The two encodings of the same bytes are two contents as well.
+        let lone = pool.intern_wtf8(b"a");
+        assert_ne!(pool.entry(lone).bytes_global, pool.entry(a).bytes_global);
     }
 }
 

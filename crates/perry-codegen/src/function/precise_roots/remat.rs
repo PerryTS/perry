@@ -126,27 +126,6 @@ impl Plans {
     }
 }
 
-/// Is `name` (no `@`) a string-literal handle global — `<mod>_.str.<N>.handle`,
-/// or `.str.<N>.handle` for a pool built without a module prefix?
-///
-/// Same family `root_reload.rs::is_string_handle_global` reloads (#7664); the
-/// prefix-less form is accepted here too because it is the same pool with an
-/// empty `module_prefix` (`strings.rs`).
-fn is_string_handle_global(name: &str) -> bool {
-    let Some(rest) = name.strip_suffix(".handle") else {
-        return false;
-    };
-    let digits = if let Some(d) = rest.strip_prefix(".str.") {
-        d
-    } else {
-        match rest.rsplit_once("_.str.") {
-            Some((head, d)) if !head.is_empty() => d,
-            _ => return false,
-        }
-    };
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// Is `name` (no `@`) a per-class canonical keys-array global? Excludes the
 /// packed rodata the array is built from (`perry_class_keys_packed_*`), which
 /// is a constant byte string and never a heap reference.
@@ -157,7 +136,7 @@ fn is_class_keys_global(name: &str) -> bool {
 /// Conditions 1–2's name half: registered, rewritten on evacuation, written
 /// only by module init. See the module docs for why nothing else qualifies.
 pub(crate) fn is_rematerializable_global(name: &str) -> bool {
-    is_string_handle_global(name) || is_class_keys_global(name)
+    crate::strings::is_string_handle_global(name) || is_class_keys_global(name)
 }
 
 /// The bit pattern of a constant store operand, or `None` if `v` is not a
