@@ -388,6 +388,8 @@ export function hash(u: Uint8Array, n: number, z: any, key: any): any {
 /// the shadow takes ToInt32 of it.
 #[test]
 fn an_element_shadow_is_not_an_unguarded_conversion_of_undefined() {
+    // The copy exists where the ordinary loop polls: a shadow-stack target.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(r#"
 export function mix(u: Uint8Array, n: number, z: any): any {
   let h: any = z;
@@ -500,6 +502,8 @@ export function flip(b: Uint8Array, n: number): number {
 /// ordinary loop's region then admits. It starts from the counter's slot.
 #[test]
 fn an_indexed_region_of_the_ordinary_loop_starts_at_the_counter() {
+    // The copy exists where the ordinary loop polls: a shadow-stack target.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(r#"
 export function late(v: Float64Array, n: number, k: number): number {
   let h = 0.5;

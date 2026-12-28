@@ -165,6 +165,12 @@ fn while_enabled() -> bool {
     })
 }
 
+/// A target whose stacks are scanned has no GC poll, so nothing there asks
+/// for a call-free copy: every loop is lowered once.
+fn single() -> bool {
+    crate::codegen::helpers::scan_roots()
+}
+
 /// Lower the loop after its init: once, or as a generic copy plus a
 /// call-free fast copy.
 pub(super) fn lower(
@@ -175,7 +181,7 @@ pub(super) fn lower(
     body: &[Stmt],
     rest: LowerRest,
 ) -> Result<()> {
-    if !enabled() || !admit(init, condition, update, body) {
+    if !enabled() || single() || !admit(init, condition, update, body) {
         return rest(ctx, init, condition, update, body);
     }
     split(ctx, init, condition, update, body, rest, Bound::None)
@@ -191,7 +197,7 @@ pub(super) fn lower_while(
     body: &[Stmt],
     rest: LowerRest,
 ) -> Result<()> {
-    if !while_enabled() || !admit_while(condition, body) {
+    if !while_enabled() || single() || !admit_while(condition, body) {
         return rest(ctx, None, Some(condition), None, body);
     }
     let bound = if bisect_enabled() {
