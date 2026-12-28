@@ -52,7 +52,6 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
     )
 }
 pub mod builtin_write_flag;
-pub mod collection_walk;
 pub mod fact_flags;
 pub mod namespace_pairs;
 pub mod patched_builtins;

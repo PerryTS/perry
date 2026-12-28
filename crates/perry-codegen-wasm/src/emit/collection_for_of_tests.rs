@@ -61,7 +61,7 @@ const slot = __memDispatch.collection_cursor_next(frozen, 0, 0);
 console.log(__memDispatch.set_value_at(frozen, slot));
 "#
         ),
-        "123 aaabac bbbc cc | 12 13\n13ac\n0\n7"
+        "123 aaabac bbbc cc | 12 13\n13ac\nnone\n7"
     );
 }
 

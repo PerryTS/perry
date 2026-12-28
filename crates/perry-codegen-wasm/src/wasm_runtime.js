@@ -2301,18 +2301,6 @@ const __missingWellKnownSymbols = Object.create(null);
 // typed array, whose own method then runs with the typed array's semantics.
 const __arrayOrTyped = (v) => Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView));
 
-// What a `for...of` over a collection iterates (perry-abi `WALK_VIEW_*`).
-const WALK_VIEW_DEFAULT = 0;
-const WALK_VIEW_ENTRIES = 1;
-const WALK_VIEW_KEYS = 2;
-const WALK_VIEW_VALUES = 3;
-const WALK_VIEW_ARRAY_ENTRIES = 4;
-const __walkViewMethods = {
-  [WALK_VIEW_ENTRIES]: "entries",
-  [WALK_VIEW_KEYS]: "keys",
-  [WALK_VIEW_VALUES]: "values",
-  [WALK_VIEW_ARRAY_ENTRIES]: "entries",
-};
 
 const __memDispatch = {
   __proto__: null,
@@ -2327,29 +2315,6 @@ const __memDispatch = {
   // A numeric typed array may be walked by index (HIR `typedArrayForOfAdmits`).
   rt_typedArrayForOfAdmits: (v) => ArrayBuffer.isView(v) && !(v instanceof DataView)
     && !(v instanceof BigInt64Array) && !(v instanceof BigUint64Array),
-  // A `for...of` over a value annotated Map or Set (HIR `collection_walk`): `undefined`
-  // walks the collection with its cursor, which steps the collection's own iterator; any
-  // other value is iterated by the protocol.
-  rt_collectionWalkIterator: (v, isSet, view) => {
-    const kind = view === WALK_VIEW_ARRAY_ENTRIES ? Array : isSet ? Set : Map;
-    if (view === WALK_VIEW_DEFAULT) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
-    const name = __walkViewMethods[view];
-    const own = v[name];
-    if (v instanceof kind && own === kind.prototype[name]) return undefined;
-    return __memDispatch.rt_getIterator(__isPerryClosure(own) ? __callClosureMethod(own, v, []) : v[name]());
-  },
-  rt_collectionWalkEntry: (item, count) => {
-    const iter = __memDispatch.rt_getIterator(item), next = iter.next, out = [];
-    let done = false;
-    for (let i = 0; i < count; i++) {
-      const step = done ? undefined : __reflectApply(next, iter, []);
-      if (!done && Object(step) !== step) throw new TypeError('Iterator result is not an object');
-      done = done || !!step.done;
-      out.push(done ? undefined : step.value);
-    }
-    if (!done) __memDispatch.rt_iteratorCloseIfNotDone(iter, false);
-    return out;
-  },
   rt_arrayRecordLiteral: (...values) => values,
   rt_arrayRecordCloseAbsent: () => !("return" in __ArrayIteratorPrototype),
   // ponytail: closes a fresh intrinsic iterator over `src`; JS cannot place its cursor at `index`.

@@ -1,0 +1,1 @@
+- refactor: remove the typed CollectionWalk for-of fast path and view rewrite now that the common IteratorRecord steps Map and Set inline

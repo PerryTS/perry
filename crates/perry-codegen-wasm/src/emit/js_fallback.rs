@@ -900,21 +900,6 @@ impl WasmModuleEmitter {
                     }
                 }
             }
-            Expr::SetValueAt { set: coll, idx }
-            | Expr::MapEntryKeyAt { map: coll, idx }
-            | Expr::MapEntryValueAt { map: coll, idx } => {
-                let bridge = match expr {
-                    Expr::SetValueAt { .. } => "set_value_at",
-                    Expr::MapEntryKeyAt { .. } => "map_entry_key_at",
-                    _ => "map_entry_value_at",
-                };
-                format!(
-                    "fromJsValue(__memDispatch.{}(toJsValue({}), toJsValue({})))",
-                    bridge,
-                    self.emit_js_expr(coll, locals),
-                    self.emit_js_expr(idx, locals)
-                )
-            }
             Expr::ArrayJoin { array, separator } => {
                 let a = self.emit_js_expr(array, locals);
                 let sep = separator

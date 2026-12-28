@@ -128,8 +128,6 @@ pub(crate) fn literal_descriptor_worker_ir() -> String {
     literal_descriptor::tests::worker_program_ir()
 }
 #[cfg(test)]
-mod map_entry_at_tests;
-#[cfg(test)]
 mod member_update_class_field_tests;
 #[cfg(test)]
 mod rest_fields_tests;

@@ -2120,19 +2120,6 @@ pub enum Expr {
     MapEntries(Box<Expr>),      // map.entries() -> Array<[key, value]>
     MapKeys(Box<Expr>),         // map.keys() -> Array<key>
     MapValues(Box<Expr>),       // map.values() -> Array<value>
-    /// `js_map_entry_key_at(map, idx)` — read the key at flat entry
-    /// index `idx`. Used by the `for (const [k, v] of mapExpr)` fast
-    /// path so the loop reads entries directly without allocating a
-    /// pair Array per iteration. Caller bounds the loop with `MapSize`.
-    MapEntryKeyAt {
-        map: Box<Expr>,
-        idx: Box<Expr>,
-    },
-    /// Companion to `MapEntryKeyAt` — read the value at `idx`.
-    MapEntryValueAt {
-        map: Box<Expr>,
-        idx: Box<Expr>,
-    },
 
     // Set operations
     SetNew,                     // new Set() -> empty set
@@ -2152,14 +2139,6 @@ pub enum Expr {
     SetSize(Box<Expr>),         // set.size -> number
     SetClear(Box<Expr>),        // set.clear() -> void
     SetValues(Box<Expr>),       // set.values() -> Array (via js_set_to_array)
-    /// `js_set_value_at(set, idx)` — read the i-th element in insertion
-    /// order. Used by the `for (const x of setExpr)` fast path so the loop
-    /// reads elements directly without materializing the buffer into an
-    /// Array via `js_set_to_array`. Caller bounds the loop with `SetSize`.
-    SetValueAt {
-        set: Box<Expr>,
-        idx: Box<Expr>,
-    },
 
     // Sequence expression (comma operator)
     Sequence(Vec<Expr>),

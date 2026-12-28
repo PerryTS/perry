@@ -1574,9 +1574,6 @@ impl<'a> Gen<'a> {
             | Expr::SetNew { .. }
             | Expr::MapNewFromArray { .. }
             | Expr::SetNewFromArray { .. }
-            | Expr::MapEntryKeyAt { .. }
-            | Expr::MapEntryValueAt { .. }
-            | Expr::SetValueAt { .. }
             | Expr::MapEntries { .. }
             | Expr::MapKeys { .. }
             | Expr::MapValues { .. }
