@@ -113,13 +113,6 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/worker_threads/worker-lifecycle/env-options": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/worker_threads/worker-lifecycle/eval-stack-getter-error": {
       "added": "2026-11-03",
       "category": "untriaged",
