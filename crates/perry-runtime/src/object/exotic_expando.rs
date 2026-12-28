@@ -178,10 +178,6 @@ pub(crate) fn value_remove(_kind: ExoticKind, addr: usize, key: &str) -> bool {
     expando_remove(addr, key)
 }
 
-fn value_keys(_kind: ExoticKind, addr: usize) -> Vec<String> {
-    unsafe { super::descriptor_state::holder_key_names(property_bag(addr), false) }
-}
-
 #[cfg(test)]
 pub(crate) fn test_define_exotic_property(addr: usize, key: &str, value_bits: u64) {
     expando_store(addr, key, value_bits);
@@ -351,10 +347,48 @@ pub(crate) fn exotic_default_enumerable(kind: ExoticKind, name: &str) -> bool {
     !(kind == ExoticKind::Error && matches!(name, "message" | "stack"))
 }
 
-/// Own expando string keys: data props in insertion order, then
-/// accessor-only keys. Optionally filtered to enumerable ones.
+/// Is every enumerable key of `bag`, the property bag of the cell at `addr`, an
+/// enumerable own key of the cell? A value that a program stored on a builtin
+/// slot of an Error (`message`, `stack`, or the `cause` of its constructor) is
+/// not, and neither is the runtime's own storage.
+///
+/// # Safety
+/// `addr` is a live cell of `kind`, and `bag` its live property bag.
+pub(crate) unsafe fn bag_lists_own_enumerable_keys(
+    kind: ExoticKind,
+    addr: usize,
+    bag: *const super::ObjectHeader,
+) -> bool {
+    let hidden = |name: &str| {
+        super::is_internal_runtime_key(name)
+            || !exotic_default_enumerable(kind, name)
+            || (kind == ExoticKind::Error
+                && crate::error::js_error_has_builtin_own_property(
+                    addr as *mut crate::error::ErrorHeader,
+                    name,
+                ))
+    };
+    let keys = super::object_keys(bag);
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    (0..keys.count()).all(|i| {
+        crate::string::js_string_key_bytes(keys.get(i), &mut short)
+            .is_none_or(|name| std::str::from_utf8(name).is_ok_and(|name| !hidden(name)))
+    })
+}
+
+/// Own expando string keys: array indices in ascending order, then data
+/// props in insertion order, then accessor-only keys. Optionally filtered to
+/// enumerable ones.
 pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bool) -> Vec<String> {
-    let mut keys = value_keys(kind, addr);
+    // The bag holds every own key but the builtin slots of an Error on a host.
+    let bag = unsafe { property_bag(addr) };
+    let empty = bag.is_null();
+    #[cfg(feature = "native-host-objects")]
+    let empty = empty && !(kind == ExoticKind::Error && crate::gc::host_active());
+    if empty {
+        return Vec::new();
+    }
+    let mut keys = unsafe { super::descriptor_state::holder_key_names(bag, false) };
     // Compiler-owned storage (a class's captured locals on an Error subclass
     // instance) is not an own property, as on ordinary objects.
     keys.retain(|k| !super::is_internal_runtime_key(k));
@@ -369,6 +403,7 @@ pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bo
     if kind == ExoticKind::Error && crate::gc::host_active() {
         return host_error_keys::collect(addr, keys, enumerable_only);
     }
+    super::descriptors::sort_property_names_ecma(&mut keys);
     if enumerable_only {
         keys.retain(|k| {
             super::get_property_attrs(addr, k)
