@@ -2320,8 +2320,10 @@ const __memDispatch = {
   rt_collectionWalkIterator: (v, isSet, view) => {
     const name = ["", "entries", "keys", "values", "entries"][view];
     const kind = view === 4 ? Array : isSet ? Set : Map;
-    if (v instanceof kind && (!name || v[name] === kind.prototype[name])) return undefined;
-    return __memDispatch.rt_getIterator(name ? v[name]() : v);
+    if (!name) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
+    const own = v[name];
+    if (v instanceof kind && own === kind.prototype[name]) return undefined;
+    return __memDispatch.rt_getIterator(__isPerryClosure(own) ? __callClosureMethod(own, v, []) : v[name]());
   },
   rt_collectionWalkEntry: (item, count) => {
     const iter = __memDispatch.rt_getIterator(item), next = iter.next, out = [];
