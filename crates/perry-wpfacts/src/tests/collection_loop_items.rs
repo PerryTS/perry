@@ -114,6 +114,7 @@ fn an_item_of_a_subclass_reaches_the_loop_variable() {
 /// A function stored on the prototype under a key that nobody knows is no item.
 #[test]
 fn a_loop_over_a_collection_reads_no_member_of_its_prototype() {
+    let mut wrong = Vec::new();
     for (ty, init, holder, head) in [
         ("Set<any>", "new Set<any>([1])", "Set", "x"),
         ("Map<any, any>", "new Map<any, any>([[1, 2]])", "Map", "[x]"),
@@ -129,8 +130,11 @@ fn a_loop_over_a_collection_reads_no_member_of_its_prototype() {
             for before in ["", store.as_str()] {
                 let s = format!("{before}\n{}", src(ty, init, "", head, ""));
                 let k = kinds(&s, "v");
-                assert_eq!(k & (K::STRING | K::OBJECTS), 0, "{k:#x}\n{s}");
+                if k & (K::STRING | K::OBJECTS) != 0 {
+                    wrong.push(format!("{k:#x}\n{s}"));
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
