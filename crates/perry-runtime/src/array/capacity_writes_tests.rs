@@ -110,7 +110,7 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     ("map.rs", "(*map).capacity = new_capacity;", 1, "MapHeader"),
     ("map.rs", "(*previous).capacity = 0;", 1, "MapHeader"),
     ("map/copy.rs", "(*map).capacity = used;", 1, "MapHeader"),
-    ("map/copy.rs", "(*previous).capacity = 0;", 1, "MapHeader"),
+    ("map/copy.rs", "(*previous).capacity = 0;", 1, "Map store"),
     ("map/store.rs", "store.capacity = 0;", 1, "Map store"),
     ("map/store.rs", "(*map).capacity = 0;", 1, "MapHeader"),
     ("set.rs", "(*set).capacity = 0;", 1, "SetHeader"),
@@ -118,7 +118,7 @@ const CLASSIFIED: &[(&str, &str, usize, &str)] = &[
     ("set.rs", "(*previous).capacity = 0;", 1, "SetHeader"),
     ("set.rs", "(*ptr).capacity = cap;", 1, "SetHeader"),
     ("set/copy.rs", "(*set).capacity = used;", 1, "SetHeader"),
-    ("set/copy.rs", "(*previous).capacity = 0;", 1, "SetHeader"),
+    ("set/copy.rs", "(*previous).capacity = 0;", 1, "Set store"),
     ("set/store.rs", "store.capacity = 0;", 1, "Set store"),
     (
         "string/mod.rs",

@@ -596,20 +596,10 @@ fn slice_bounds(len: i64, start: i32, end: i32) -> (u32, u32) {
     (start as u32, (bound(end) - start).max(0) as u32)
 }
 
-/// ArrayBuffer/SharedArrayBuffer and Uint8Array `.slice()` copy their bytes.
-/// Buffer `.slice()` alone has the shared semantics of `.subarray()`.
-pub(crate) fn buffer_slice_copy(
-    buf: *const BufferHeader,
-    start: i32,
-    end: i32,
-) -> *mut BufferHeader {
-    let len = unsafe { super::store::validated_length(buf as usize) };
-    slice_copy_after_conversions(buf, len, start, end)
-}
-
-/// [`buffer_slice_copy`] whose index conversions ran program code after `len`
-/// was read: the copy has the size `len` gives, and the bytes that a shrunk
-/// buffer lost are zero.
+/// ArrayBuffer/SharedArrayBuffer and Uint8Array `.slice()` copy their bytes;
+/// Buffer `.slice()` alone has the shared semantics of `.subarray()`. The index
+/// conversions can run program code after `len` was read: the copy has the size
+/// `len` gives, and the bytes that a shrunk buffer lost are zero.
 pub(crate) fn slice_copy_after_conversions(
     buf: *const BufferHeader,
     len: usize,

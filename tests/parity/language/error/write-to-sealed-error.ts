@@ -23,3 +23,12 @@ for (const lock of [Object.seal, Object.freeze, Object.preventExtensions, (x: an
       try { e[key] = "b"; } catch {}
       return D(e, key) + e[key];
     });
+// The first write to the slot is the one of Reflect.set.
+for (const lock of [Object.seal, Object.preventExtensions, Object.freeze, (x: any) => x])
+  for (const key of ["message", "cause", "errors"])
+    t("Reflect.set writes first " + key, () => {
+      const e: any = new AggregateError([1], "first", { cause: 1 });
+      lock(e);
+      const heir: any = Object.create(e);
+      return [Reflect.set(heir, key, "heir"), Reflect.set(e, key, "second"), Reflect.set(e, "added", 1)].join() + JSON.stringify([e[key], heir[key]]);
+    });
