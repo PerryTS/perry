@@ -615,6 +615,28 @@ pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
     .flatten()
 }
 
+/// Whether a closed stream that nobody read holds a chunk that no body takes.
+pub(crate) fn buffers_a_bad_chunk(stream: RsRef) -> bool {
+    let is_bad = |chunk: f64| {
+        let is = |answer: f64| answer.to_bits() == TAG_TRUE;
+        perry_runtime::validators::is_key(chunk)
+            || !(JSValue::from_bits(chunk.to_bits()).is_any_string()
+                || is(perry_runtime::object::js_util_types_is_array_buffer_view(
+                    chunk,
+                ))
+                || is(perry_runtime::object::js_util_types_is_any_array_buffer(
+                    chunk,
+                )))
+    };
+    with_rs(stream, |s| {
+        s.state == ReadableState::Closed
+            && !s.disturbed
+            && s.reader_handle().is_none()
+            && (0..s.chunk_count()).any(|k| is_bad(s.chunk_at(k)))
+    })
+    .unwrap_or(false)
+}
+
 /// Whether a reader can still get something `stream` does not hold yet: more
 /// chunks, or the error it ends with.
 pub(crate) fn readable_is_live(stream: RsRef) -> bool {

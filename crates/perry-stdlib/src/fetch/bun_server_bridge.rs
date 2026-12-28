@@ -84,7 +84,9 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(
 
 /// The error a Bun.serve response's body raises when it is sent, or
 /// `undefined`. A `Bun.file` body whose file cannot be read rejects with the
-/// read's ENOENT-style error, which Bun.serve hands to its `error` handler.
+/// read's ENOENT-style error, which Bun.serve hands to its `error` handler. So
+/// does a buffered body with a chunk that has no bytes: the rest of it would
+/// look complete.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_http_response_body_error(response_handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[response_handle]);
@@ -93,9 +95,16 @@ pub extern "C" fn js_bun_http_response_body_error(response_handle: f64) -> f64 {
         .or_else(|| {
             // `response.body` moves the failure into the stream.
             let stream = FETCH_RESPONSES.lock().unwrap().get(&id)?.body_stream?;
-            crate::streams::errored_readable_reason(crate::streams::RsRef::from_bits(stream))
+            let stream = crate::streams::RsRef::from_bits(stream);
+            crate::streams::errored_readable_reason(stream)
+                .or_else(|| crate::streams::buffers_a_bad_chunk(stream).then(bad_chunk_error))
         })
         .unwrap_or(f64::from_bits(TAG_UNDEFINED))
+}
+
+fn bad_chunk_error() -> f64 {
+    let message = "A Response stream chunk must be a string, ArrayBufferView or ArrayBuffer";
+    f64::from_bits(unsafe { fetch_type_error_bits(message) })
 }
 
 /// Consume a Fetch `Response` and return its observable wire snapshot as JSON.
@@ -213,10 +222,7 @@ pub unsafe extern "C" fn js_bun_http_body_take(
             CHUNK
         }
         None => {
-            let error = fetch_type_error_bits(
-                "A Response stream chunk must be a string, ArrayBufferView or ArrayBuffer",
-            );
-            perry_runtime::builtins::js_console_error_dynamic(f64::from_bits(error));
+            perry_runtime::builtins::js_console_error_dynamic(bad_chunk_error());
             FAILED
         }
     }
