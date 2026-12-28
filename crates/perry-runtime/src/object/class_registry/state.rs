@@ -1081,9 +1081,9 @@ pub(crate) fn builtin_parent_ctor_in_chain(class_id: u32) -> Option<f64> {
 /// Callers ask about arbitrary objects (#9180: on a bundled application most
 /// asks are misses, run thousands of times during module init), so the answer
 /// is two reads, never a walk: a declared prototype is allocated with its
-/// class's identity id in its header (`class_decl_prototype_value`), a word
-/// that is never rewritten after birth, and it is exactly the object that
-/// class's link names. Any other object either carries another class id or
+/// class's holder id in its header ([`holder_id`]), a word that is never
+/// rewritten after birth, and it is exactly the object that class's link
+/// names. Any other object either carries no holder id, another class's, or
 /// is not the linked one.
 pub(crate) fn class_id_for_decl_prototype_object(ptr: usize) -> Option<u32> {
     decl_prototype_class_id(ptr)
@@ -1115,8 +1115,8 @@ fn decl_prototype_class_id(ptr: usize) -> Option<u32> {
     }
     // SAFETY: the header names an ordinary object at `ptr`; its first word
     // is the class id.
-    let class_id = unsafe { (*(ptr as *const ObjectHeader)).class_id };
-    (class_id != 0 && decl_prototype_link_observed(class_id, ptr) == ptr).then_some(class_id)
+    let class_id = holder_class(unsafe { (*(ptr as *const ObjectHeader)).class_id })?;
+    (decl_prototype_link_observed(class_id, ptr) == ptr).then_some(class_id)
 }
 
 /// `class_id`'s declared-prototype link, as `decl_prototype_class_id`
@@ -1159,6 +1159,78 @@ fn decl_prototype_link_observed(class_id: u32, _ptr: usize) -> usize {
 /// uses the prototype holder named by the specialization's shape.
 pub(crate) fn decl_prototype_identity_id(class_id: u32) -> u32 {
     crate::object::class_generic_origin(class_id).unwrap_or(class_id)
+}
+
+/// The first class id past the ones that have a holder id: a compiled class
+/// id is below it (the driver's numbering counts up from 1, and a native
+/// class image's interval ends at or below it).
+pub(crate) const HOLDER_CLASS_END: u32 = 1 << 30;
+const _: () = assert!(
+    crate::object::shapes::SHAPE_ID_END - crate::object::shapes::SHAPE_ID_BASE == HOLDER_CLASS_END
+);
+
+/// Header word 0 of the prototype object of compiled class `class_id`.
+///
+/// A class's prototype object is not an instance of the class, so it does
+/// not carry the class's id: a test of word 0 against a class id decides
+/// "an instance of that class", which is what generated code and the runtime
+/// mean by it. The holder id names the class all the same, by arithmetic:
+/// `SHAPE_ID_BASE + class_id`. Word 0 of an object is a class id (0, the
+/// compiled band from 1, the runtime band `0x7FFF_FF00..`, the synthetic
+/// range `0xC000_0000..`, the native band `0xFFFF_0000..`) and never a
+/// ShapeId, so `SHAPE_ID_BASE + 1 .. SHAPE_ID_END` is the one range no
+/// instance, literal object or built-in carries there; it holds exactly the
+/// class ids below [`HOLDER_CLASS_END`], which is every id the compiler
+/// gives (`perry-hir` `CLASS_ID_END`). A ShapeId is read from word 1 (the
+/// layout word) alone, never from word 0, so the value cannot pass for one;
+/// and "synthetic" is `>= SYNTHETIC_CLASS_ID_BASE`, which lies above the
+/// range, not the high bit. No table of class ids has a slot
+/// for it ([`crate::object::class_value::class_value_band`]), so a reader
+/// that looks the word up finds no class and treats the prototype as what
+/// it is: an object with its own keys and its own [[Prototype]].
+///
+/// A class of the runtime, synthetic or native band keeps its id: generated
+/// code tests word 0 only against ids of the compiler's own numbering (the
+/// compiled band, a native class image's interval included). It never gives
+/// an id of the runtime band, a synthetic id is a run-time counter's, and a
+/// native id is named only as a parent or for `instanceof`. An id of the
+/// compiled band at or past [`HOLDER_CLASS_END`] is one no compile gives: it
+/// has no holder id and its prototype carries no class (0).
+#[inline]
+pub(crate) fn holder_id(class_id: u32) -> u32 {
+    match class_id {
+        0 => 0,
+        1..HOLDER_CLASS_END => crate::object::shapes::SHAPE_ID_BASE + class_id,
+        HOLDER_CLASS_END..crate::object::class_value::FIRST_RUNTIME_CLASS_ID => 0,
+        _ => class_id,
+    }
+}
+
+/// The class whose prototype object carries `word` in header word 0
+/// ([`holder_id`]'s inverse), if it is one a prototype object can carry.
+#[inline]
+pub(crate) fn holder_class(word: u32) -> Option<u32> {
+    match word {
+        0 => None,
+        1..crate::object::class_value::FIRST_RUNTIME_CLASS_ID => None,
+        crate::object::class_value::FIRST_RUNTIME_CLASS_ID
+            ..=crate::object::shapes::SHAPE_ID_BASE => {
+            (word != crate::object::shapes::SHAPE_ID_BASE).then_some(word)
+        }
+        w if w < crate::object::shapes::SHAPE_ID_END => {
+            Some(w - crate::object::shapes::SHAPE_ID_BASE)
+        }
+        _ => Some(word),
+    }
+}
+
+/// The class whose members a registry lookup for an object with header word
+/// `word` starts at: the word itself, and the class a holder id names. For
+/// lookups by class (methods, accessors, parent, name) only: a test for an
+/// instance of a class compares the word.
+#[inline]
+pub(crate) fn member_class_id(word: u32) -> u32 {
+    holder_class(word).unwrap_or(word)
 }
 
 /// `C.prototype` of declared class `class_id` (a specialization answers with
@@ -1717,7 +1789,7 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     let members = class_prototype_member_names(class_id).len() as u32;
     // Born old and never-move (O3, `gc::never_move`), like the born-final path.
     let proto = scope.root_raw_mut_ptr(crate::object::object_alloc_prototype_old(
-        class_id,
+        holder_id(class_id),
         members + 1,
     ));
     if proto.with_mut_ptr::<ObjectHeader, _>(|p| p.is_null()) {
@@ -1946,3 +2018,46 @@ mod class_parent_prototype_tests;
 #[cfg(test)]
 #[path = "member_order_tests.rs"]
 mod borrowed_member_order_tests;
+
+#[cfg(test)]
+mod holder_id_tests {
+    use super::{HOLDER_CLASS_END, holder_class, holder_id};
+    use crate::object::class_registry::SYNTHETIC_CLASS_ID_BASE;
+    use crate::object::class_value::{FIRST_RUNTIME_CLASS_ID, class_value_band};
+    use crate::object::shapes::{SHAPE_ID_BASE, SHAPE_ID_END};
+
+    #[test]
+    fn a_compiled_class_has_a_holder_id_no_class_table_holds() {
+        for class_id in [1, 2, 0xFFFF, 0x1_0000, HOLDER_CLASS_END - 1] {
+            let word = holder_id(class_id);
+            assert!(word > SHAPE_ID_BASE && word < SHAPE_ID_END);
+            assert_ne!(word, class_id);
+            assert_eq!(holder_class(word), Some(class_id));
+            assert_eq!(class_value_band(word), None);
+            assert!(word < SYNTHETIC_CLASS_ID_BASE);
+        }
+    }
+
+    #[test]
+    fn an_instance_word_names_no_holder() {
+        for word in [0, 1, HOLDER_CLASS_END - 1, HOLDER_CLASS_END, SHAPE_ID_BASE] {
+            assert_eq!(holder_class(word), None);
+        }
+        assert_eq!(holder_id(0), 0);
+        assert_eq!(holder_id(HOLDER_CLASS_END), 0);
+        assert_eq!(holder_id(FIRST_RUNTIME_CLASS_ID - 1), 0);
+    }
+
+    #[test]
+    fn a_class_without_a_compiled_layout_keeps_its_id() {
+        for class_id in [
+            FIRST_RUNTIME_CLASS_ID,
+            0x7FFF_FFFF,
+            SYNTHETIC_CLASS_ID_BASE,
+            0xFFFF_0090,
+        ] {
+            assert_eq!(holder_id(class_id), class_id);
+            assert_eq!(holder_class(class_id), Some(class_id));
+        }
+    }
+}

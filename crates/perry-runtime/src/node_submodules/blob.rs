@@ -477,7 +477,7 @@ fn file_blob_stream_self_method_value(info: *const crate::closure::JsFunctionInf
 
 /// A blob of this module, which has no `Blob.prototype` behind it.
 pub(crate) fn is_blob_object(obj: *const ObjectHeader) -> bool {
-    crate::object::js_object_get_class_id(obj) == CLASS_ID_BLOB
+    crate::object::object_member_class_id(obj) == CLASS_ID_BLOB
 }
 
 /// The own key a blob's contents are under. Enumeration, reflection and

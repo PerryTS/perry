@@ -101,7 +101,10 @@ fn s7b_selection_lazy_chain_preserves_inner_materializer_projection() {
             }
             _ => unreachable!(),
         }
-        assert_eq!(unsafe { (*ptr(raw(c))).class_id }, c);
+        assert_eq!(
+            unsafe { (*ptr(raw(c))).class_id },
+            crate::object::class_registry::holder_id(c)
+        );
         assert!(
             !crate::JSValue::from_bits(raw(b)).is_pointer(),
             "447's one-hop lazy debt is preserved"
@@ -132,7 +135,10 @@ fn readpath_selection_unbuilt_shape_word_has_no_hot_alias_fallback() {
         // through the later B -> C registration input.
         let built = class_instance_prototype_built(before);
         assert_eq!(built, ptr(raw(a)));
-        assert_eq!((*built).class_id, a);
+        assert_eq!(
+            (*built).class_id,
+            crate::object::class_registry::holder_id(a)
+        );
     }
 }
 

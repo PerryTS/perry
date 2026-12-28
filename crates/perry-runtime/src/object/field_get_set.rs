@@ -374,6 +374,7 @@ pub use enumeration::{
     js_object_entries_value, js_object_keys, js_object_keys_value, js_object_values,
     js_object_values_value,
 };
+pub(crate) use field_ops::object_member_class_id;
 pub use field_ops::{
     js_object_free, js_object_get_class_id, js_object_get_field_f64, js_object_set_field,
     js_object_set_field_f64, js_object_set_keys, js_object_to_value, js_value_to_object,

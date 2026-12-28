@@ -862,7 +862,7 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
             let obj = raw as *const crate::ObjectHeader;
             if crate::value::addr_class::is_plausible_heap_addr(raw) {
                 unsafe {
-                    let class_id = (*obj).class_id;
+                    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
                     if class_id != 0 {
                         let proto = crate::object::class_prototype_object(class_id);
                         if !proto.is_null() && proto as usize != raw {
@@ -1302,7 +1302,9 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                         && header._reserved & SLOW_FLAGS == 0
                         && crate::object::own_descriptors_skip_key(addr, key)
                     {
-                        let class_id = (*(addr as *const crate::ObjectHeader)).class_id;
+                        let class_id = crate::object::class_registry::member_class_id(
+                            (*(addr as *const crate::ObjectHeader)).class_id,
+                        );
                         if class_id == crate::object::NATIVE_MODULE_CLASS_ID
                             && crate::object::nm_namespace_hooks::nm_readonly_constant(
                                 addr as *const crate::ObjectHeader,
@@ -1590,7 +1592,7 @@ pub(crate) fn class_link_accessor_set(
 ) -> Option<bool> {
     let link = extract_pointer(current.to_bits()) as *const crate::ObjectHeader;
     let recv = extract_pointer(receiver.to_bits()) as *const crate::ObjectHeader;
-    if link.is_null() || crate::object::js_object_get_class_id(recv) != 0 {
+    if link.is_null() || crate::object::object_member_class_id(recv) != 0 {
         return None;
     }
     // A class function object is a closure (no ObjectHeader class id): its
@@ -1598,7 +1600,7 @@ pub(crate) fn class_link_accessor_set(
     if crate::object::class_value::class_closure_id(link as usize).is_some() {
         return None;
     }
-    let class_id = crate::object::js_object_get_class_id(link);
+    let class_id = crate::object::object_member_class_id(link);
     if class_id == 0
         || class_id == crate::object::NATIVE_MODULE_CLASS_ID
         || crate::object::is_class_object_ptr(link.cast())
@@ -1625,7 +1627,7 @@ pub(crate) fn receiver_super_parent_class_id(receiver: f64) -> Option<u32> {
     if obj.is_null() {
         return None;
     }
-    let class_id = unsafe { (*obj).class_id };
+    let class_id = unsafe { crate::object::class_registry::member_class_id((*obj).class_id) };
     if class_id == 0 {
         return None;
     }
@@ -1671,7 +1673,7 @@ pub extern "C" fn js_super_put_value_set(
         let child_id = if obj.is_null() {
             0
         } else {
-            crate::object::js_object_get_class_id(obj)
+            crate::object::object_member_class_id(obj)
         };
         let dynamic_parent = crate::object::js_get_dynamic_parent_value(child_id);
         if crate::value::JSValue::from_bits(dynamic_parent.to_bits()).is_undefined() {
