@@ -530,9 +530,17 @@ pub extern "C" fn js_buffer_slice(
     if buf_ptr.is_null() {
         return buffer_alloc(0);
     }
-    let len = unsafe { super::store::subarray_length(buf_ptr as usize) };
+    let addr = buf_ptr as usize;
+    let is_buffer = !is_uint8array_buffer(addr);
+    // node's `Buffer.prototype.slice` asks the Buffer for its offset and its
+    // length, which are 0 now; `%TypedArray%.prototype.subarray` keeps its own.
+    if is_buffer && unsafe { super::store::misses_its_buffer(addr) } {
+        let owner = unsafe { super::store::owner(addr) };
+        return super::store::new_view(crate::gc::GC_TYPE_BUFFER, owner, 0, 0, false);
+    }
+    let len = unsafe { super::store::subarray_length(addr) };
     let (start, length) = slice_bounds(len as i64, start, end);
-    let brand = if is_uint8array_buffer(buf_ptr as usize) {
+    let brand = if !is_buffer {
         crate::gc::GC_TYPE_BUFFER_UINT8ARRAY
     } else {
         crate::gc::GC_TYPE_BUFFER

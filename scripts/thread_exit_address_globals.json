@@ -2262,6 +2262,14 @@
   {
    "file": "crates/perry-runtime/src/node_stream_constructors/web_adapter.rs",
    "names": [
+    "WEB_READER_CANCEL_PTR"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Holds a stdlib Web Streams callback fn pointer, stored only by js_register_node_stream_web_adapter_callbacks and loaded via load_web_callback!; code address."
+  },
+  {
+   "file": "crates/perry-runtime/src/node_stream_constructors/web_adapter.rs",
+   "names": [
     "WEB_READABLE_ERROR_PTR"
    ],
    "verdict": "no_heap_address",

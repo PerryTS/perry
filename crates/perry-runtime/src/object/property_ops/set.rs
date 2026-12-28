@@ -320,12 +320,9 @@ pub(crate) fn set_integer_indexed_exotic(target: f64, key: f64, value: f64) -> b
     // #8149: `ArrayBuffer` / `SharedArrayBuffer` / `DataView` are registered
     // buffers, but they are NOT integer-indexed exotic objects — `dv[0] = 7`
     // creates an ORDINARY own property in node and leaves the byte at 0.
-    // Answering `false` here hands the write back to `js_put_value_set`'s
-    // ordinary `[[Set]]` walk, which would bit-cast the `BufferHeader`, so
-    // store the expando directly and claim the write.
+    // `set_nonindexed_buffer_named_self` does that.
     if crate::buffer::is_non_indexed_buffer_view(raw) {
-        crate::buffer::buffer_set_own_prop(raw, &index.to_string(), value);
-        return true;
+        return false;
     }
     if crate::buffer::is_registered_buffer(raw) {
         crate::buffer::js_buffer_set_value(raw as *mut crate::buffer::BufferHeader, index, value);
@@ -957,8 +954,27 @@ pub(crate) fn set_nonindexed_buffer_named_self(target: f64, key: f64, value: f64
         current = prototype_of_for_set(proto);
     }
 
+    if crate::typedarray_props::typed_array_owner_no_extend(raw) {
+        return Some(false);
+    }
     crate::buffer::buffer_set_own_prop(raw, &name, value);
     Some(true)
+}
+
+/// An index store on an ArrayBuffer, SharedArrayBuffer or DataView: an ordinary
+/// property named `key`. A strict store that the object refuses throws.
+pub(crate) fn set_buffer_index_property(raw: usize, key: &str, value: f64, strict: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        crate::string::js_string_from_str(key) as i64,
+    ));
+    let owner = crate::value::js_nanbox_pointer(raw as i64);
+    let stored =
+        set_nonindexed_buffer_named_self(owner, key.get_nanbox_f64(), value.get_nanbox_f64());
+    if strict && stored == Some(false) {
+        crate::error::throw_refused_write(owner, key.get_nanbox_f64());
+    }
 }
 
 /// #5129: build a fresh data property descriptor

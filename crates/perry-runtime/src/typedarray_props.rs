@@ -1371,6 +1371,17 @@ fn typed_array_non_index_keys(owner: usize, enumerable_only: bool) -> Vec<String
         .collect()
 }
 
+/// The enumerable property names of `owner` that name no element.
+pub(crate) unsafe fn named_keys(owner: usize) -> *mut ArrayHeader {
+    let names = typed_array_non_index_keys(owner, true);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(names.len() as u32));
+    for name in names {
+        crate::object::push_name(result, name.as_bytes());
+    }
+    crate::value::js_nanbox_get_pointer(crate::object::names_value(result)) as *mut ArrayHeader
+}
+
 pub(crate) unsafe fn typed_array_own_property_names(
     ta: *const TypedArrayHeader,
     enumerable_only: bool,

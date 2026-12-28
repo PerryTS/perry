@@ -188,6 +188,7 @@ pub(super) fn checked_push_chunk(stream: &crate::gc::RuntimeHandle<'_>, chunk: f
     match byte_chunk(chunk) {
         Ok(chunk) => Some(chunk),
         Err(error) => {
+            read_more::mark_read_gave_up(stream.get_nanbox_f64());
             error_or_destroy(stream.get_nanbox_f64(), error, false);
             None
         }
@@ -423,7 +424,7 @@ pub(crate) fn queue_refused_callback(callback: f64, err: f64) {
 }
 
 /// `process.nextTick(cb, err)` for a write that never started.
-pub(super) fn queue_write_error_callback(callback: f64, err: f64) {
+pub(crate) fn queue_write_error_callback(callback: f64, err: f64) {
     let info = crate::fn_info!(ns_write_error_tick, 0);
     crate::builtins::js_queue_next_tick(write_error_closure(info, callback, err));
 }

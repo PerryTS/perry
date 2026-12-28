@@ -239,6 +239,49 @@ extern "C" fn run_write_callbacks(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// Queue what node's `emitErrorNt` does for a `write()` after `end()`.
+pub(crate) fn queue_write_after_end(handle: i64, callback: i64, compat: bool) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(handle_to_pointer_f64(handle));
+    let callback = match callback {
+        0 => f64::from_bits(TAG_UNDEFINED),
+        callback => f64::from_bits(JsValue::from_object_ptr(callback as *mut u8).bits()),
+    };
+    let callback = scope.root_nanbox(callback);
+    let tick = perry_ffi::alloc_closure(perry_ffi::js_function_info!(write_after_end_tick, 0), 3);
+    // SAFETY: the fresh closure has three capture slots; nothing allocates here.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(tick, 0, owner.get());
+        perry_ffi::set_closure_capture_f64(tick, 1, callback.get());
+        perry_ffi::set_closure_capture_f64(tick, 2, f64::from(u8::from(compat)));
+        js_queue_next_tick(tick as i64);
+    }
+}
+
+extern "C" fn write_after_end_tick(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    // SAFETY: the closure was allocated with three capture slots.
+    let [owner, callback, compat] =
+        [0, 1, 2].map(|i| unsafe { perry_ffi::closure_capture_f64(closure, i) });
+    let [owner, callback] = [owner, callback].map(|value| scope.root_nanbox(value));
+    let error = perry_ffi::error_value_with_code(
+        "write after end",
+        "ERR_STREAM_WRITE_AFTER_END",
+        perry_ffi::ErrorKind::Error,
+    );
+    let error = scope.root_nanbox(f64::from_bits(error.bits()));
+    perry_ffi::call_destroy_callback(callback.get(), false, error.get());
+    let handle = (owner.get().to_bits() & PTR_MASK) as i64;
+    if compat == 0.0 && !super::response_destroyed(handle) {
+        let event = f64::from_bits(
+            JsValue::from_string_ptr(perry_ffi::alloc_string("error").as_raw()).bits(),
+        );
+        // SAFETY: the response is rooted, and nothing allocates before the call.
+        unsafe { perry_ffi::runtime_call(owner.get(), b"emit", &[event, error.get()]) };
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 fn write_after_destroy() -> f64 {
     let error = perry_ffi::error_value_with_code(
         "Cannot call write after a stream was destroyed",

@@ -1132,7 +1132,7 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
-        return 1;
+        return i32::from(!refuse_ended_write(response_root.get(), 0));
     }
     if let Some(below_hwm) = stream_write(response_root.get(), &bytes) {
         return below_hwm as i32;
@@ -1298,7 +1298,8 @@ pub extern "C" fn js_node_http_res_write_full(
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
-        return f64::from_bits(TAG_TRUE);
+        let refused = refuse_ended_write(response_root.get(), callback_root.get());
+        return f64::from_bits(if refused { TAG_FALSE } else { TAG_TRUE });
     }
     let encoding = encoding.get().to_bits() as i64;
     throw_unknown_chunked_encoding(response_root.get(), chunk.get(), encoding);
@@ -1693,8 +1694,8 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     }
 }
 
-/// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
-/// surface; actual transport timeout scheduling is handled at the server.
+/// `res.setTimeout(msecs[, callback])`: the timeout of the connection's socket,
+/// which the response hears as `'timeout'`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
@@ -1702,6 +1703,22 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback
     // An HTTP/2 response shares the timer of its request.
     if is_legacy_response_handle(handle) {
         crate::server::request::js_node_http_im_set_timeout(req_handle_of(handle), msecs, callback);
+        return response_root.get();
+    }
+    let object = |address: i64| f64::from_bits(JsValue::from_object_ptr(address as *mut u8).bits());
+    let root = |value: f64| response_scope.root_nanbox(value);
+    if callback != 0 {
+        let callback = root(object(callback));
+        let event = root(f64::from_bits(
+            JsValue::from_string_ptr(perry_ffi::alloc_string("timeout").as_raw()).bits(),
+        ));
+        let args = [event.get(), callback.get()];
+        unsafe { perry_ffi::runtime_call(object(response_root.get()), b"on", &args) };
+    }
+    let socket = root(response_socket(response_root.get()));
+    if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        crate::server::turnloop_serve::inactivity::watch(socket.get(), object(response_root.get()));
+        unsafe { perry_ffi::runtime_call(socket.get(), b"setTimeout", &[msecs]) };
     }
     response_root.get()
 }
@@ -2059,6 +2076,9 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     if refuse_destroyed_write(response_root.get(), callback_root.get()) {
         return 0;
     }
+    if refuse_ended_write(response_root.get(), callback_root.get()) {
+        return 0;
+    }
     implicit_header(response_root.get());
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
@@ -2265,6 +2285,17 @@ fn refuse_destroyed_write(handle: i64, callback: i64) -> bool {
         push_write_callback(response.get(), callback.get());
         response_cork::queue_write_callbacks(response.get(), true);
     }
+    true
+}
+/// Node's `write()` after `end()` sends nothing: a tick gives the error to its
+/// callback and then to the listeners of `'error'`.
+#[cold]
+fn refuse_ended_write(handle: i64, callback: i64) -> bool {
+    let compat = match response_state(handle) {
+        Some(sr) if sr.writable_ended => sr.http2_compat,
+        _ => return false,
+    };
+    response_cork::queue_write_after_end(handle, callback, compat);
     true
 }
 /// The callback of a `write()` of an HTTP/2 compat response, which has no

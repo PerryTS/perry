@@ -37,14 +37,27 @@ pub(super) fn note_push(stream: f64) -> bool {
 /// where `autoDestroy: false` keeps the stream. The program's own
 /// `emit("error")` does not set it.
 const READ_FAILED: f64 = 2.0;
+/// The `_read` destroyed the stream without a throw.
+const READ_GAVE_UP: f64 = 3.0;
 
 pub(super) fn mark_read_failed(stream: f64) {
     set_hidden_value(stream, hidden_read_invoked_key(), READ_FAILED);
 }
 
+/// The running `_read`, if one runs, destroys the stream itself.
+pub(super) fn mark_read_gave_up(stream: f64) {
+    if read_is_sync(stream) {
+        set_hidden_value(stream, hidden_read_invoked_key(), READ_GAVE_UP);
+    }
+}
+
 pub(super) fn read_failed(stream: f64) -> bool {
     get_hidden_value(stream, hidden_read_invoked_key())
-        .is_some_and(|v| v.to_bits() == READ_FAILED.to_bits())
+        .is_some_and(|v| v == READ_FAILED || v == READ_GAVE_UP)
+}
+
+pub(super) fn read_threw(stream: f64) -> bool {
+    get_hidden_value(stream, hidden_read_invoked_key()).is_some_and(|v| v == READ_FAILED)
 }
 
 /// A failed `_read` destroys the stream, but node's `flow()` still hands out

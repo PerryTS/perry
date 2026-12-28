@@ -307,6 +307,14 @@ pub(super) unsafe fn subarray_length(addr: usize) -> usize {
     }
 }
 
+/// Whether `addr` is a view whose buffer shrank below it.
+pub(super) unsafe fn misses_its_buffer(addr: usize) -> bool {
+    matches!(
+        checked_length(addr),
+        Err(InvalidExtent::Offset | InvalidExtent::Length)
+    )
+}
+
 enum InvalidExtent {
     Detached,
     Offset,

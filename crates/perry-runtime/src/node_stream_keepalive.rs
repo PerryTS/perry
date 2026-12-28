@@ -113,7 +113,7 @@ static KEEP_NS_METHOD_SET_ENCODING: extern "C" fn(i64, f64) -> f64 =
     super::js_node_stream_method_set_encoding;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_NS_METHOD_DESTROY: extern "C" fn(i64, f64) -> f64 =
+static KEEP_NS_METHOD_DESTROY: extern "C" fn(i64, f64, f64) -> f64 =
     super::js_node_stream_method_destroy;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
