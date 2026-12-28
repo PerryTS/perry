@@ -7,11 +7,9 @@
 //! its own signing domain, and each struct denies the other's fields, so a
 //! CLI update manifest can never pass as a target manifest or the reverse.
 
-#![forbid(unsafe_code)]
-
 use anyhow::{Context, Result, bail};
-use ed25519_dalek::{Signature, Signer, Verifier, VerifyingKey};
-use perry_base64::Engine as _;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use perry_codec::base64::Engine as _;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -80,11 +78,13 @@ pub fn cli_manifest_signing_payload(manifest: &CliUpdateManifest) -> Result<Vec<
     Ok(out)
 }
 
+#[cfg(any(test, feature = "updater-cli"))]
 pub fn sign_cli_manifest(
     manifest: &mut CliUpdateManifest,
     signing_key: &ed25519_dalek::SigningKey,
 ) -> Result<()> {
-    manifest.signature = perry_base64::engine::general_purpose::STANDARD.encode(
+    use ed25519_dalek::Signer as _;
+    manifest.signature = perry_codec::base64::engine::general_purpose::STANDARD.encode(
         signing_key
             .sign(&cli_manifest_signing_payload(manifest)?)
             .to_bytes(),
@@ -180,11 +180,13 @@ pub fn target_manifest_signing_payload(manifest: &TargetPackageManifest) -> Resu
     Ok(out)
 }
 
+#[cfg(any(test, feature = "updater-cli"))]
 pub fn sign_target_manifest(
     manifest: &mut TargetPackageManifest,
     signing_key: &ed25519_dalek::SigningKey,
 ) -> Result<()> {
-    manifest.signature = perry_base64::engine::general_purpose::STANDARD.encode(
+    use ed25519_dalek::Signer as _;
+    manifest.signature = perry_codec::base64::engine::general_purpose::STANDARD.encode(
         signing_key
             .sign(&target_manifest_signing_payload(manifest)?)
             .to_bytes(),
@@ -262,12 +264,12 @@ pub fn decode_sha256(value: &str) -> Result<[u8; 32]> {
     if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("sha256 must be exactly 64 hexadecimal characters");
     }
-    let bytes = perry_hex::decode(value)?;
+    let bytes = perry_codec::hex::decode(value)?;
     Ok(bytes.try_into().expect("hex length checked"))
 }
 
 fn decode_public_key(value: &str) -> Result<VerifyingKey> {
-    let bytes = perry_base64::engine::general_purpose::STANDARD
+    let bytes = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(value.trim())
         .context("trusted public key is not base64")?;
     let raw: [u8; 32] = bytes.try_into().map_err(|v: Vec<u8>| {
@@ -276,7 +278,7 @@ fn decode_public_key(value: &str) -> Result<VerifyingKey> {
     VerifyingKey::from_bytes(&raw).context("trusted public key is invalid")
 }
 fn decode_signature(value: &str) -> Result<Signature> {
-    let bytes = perry_base64::engine::general_purpose::STANDARD
+    let bytes = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(value.trim())
         .context("manifest signature is not base64")?;
     let raw: [u8; 64] = bytes.try_into().map_err(|v: Vec<u8>| {
@@ -292,7 +294,7 @@ mod tests {
 
     fn signed() -> (CliUpdateManifest, String) {
         let signing = SigningKey::from_bytes(&[7; 32]);
-        let public = perry_base64::engine::general_purpose::STANDARD
+        let public = perry_codec::base64::engine::general_purpose::STANDARD
             .encode(signing.verifying_key().to_bytes());
         let mut m = CliUpdateManifest {
             schema_version: 1,
@@ -302,12 +304,12 @@ mod tests {
             artifact: CliUpdateArtifact {
                 name: "perry-linux-x86_64.tar.gz".into(),
                 url: "https://example.invalid/perry-linux-x86_64.tar.gz".into(),
-                sha256: perry_hex::encode(Sha256::digest(b"artifact")),
+                sha256: perry_codec::hex::encode(Sha256::digest(b"artifact")),
                 size: 8,
             },
             signature: String::new(),
         };
-        m.signature = perry_base64::engine::general_purpose::STANDARD.encode(
+        m.signature = perry_codec::base64::engine::general_purpose::STANDARD.encode(
             signing
                 .sign(&cli_manifest_signing_payload(&m).unwrap())
                 .to_bytes(),
@@ -369,7 +371,7 @@ mod tests {
 
     fn signed_target() -> (TargetPackageManifest, String) {
         let signing = SigningKey::from_bytes(&[7; 32]);
-        let public = perry_base64::engine::general_purpose::STANDARD
+        let public = perry_codec::base64::engine::general_purpose::STANDARD
             .encode(signing.verifying_key().to_bytes());
         let mut m = TargetPackageManifest {
             schema_version: 1,
@@ -379,7 +381,7 @@ mod tests {
             artifact: CliUpdateArtifact {
                 name: "perry-target-wasm32-wasip1-0.5.1700.tgz".into(),
                 url: "https://example.invalid/perry-target-wasm32-wasip1-0.5.1700.tgz".into(),
-                sha256: perry_hex::encode(Sha256::digest(b"artifact")),
+                sha256: perry_codec::hex::encode(Sha256::digest(b"artifact")),
                 size: 8,
             },
             signature: String::new(),

@@ -798,10 +798,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     let provisioning_profile_b64 = if let Some(ref path_str) = provisioning_profile_path {
         let path = Path::new(path_str);
         if path.exists() {
-            use perry_base64::Engine;
+            use perry_codec::base64::Engine;
             let data = fs::read(path)
                 .with_context(|| format!("Failed to read provisioning profile: {path_str}"))?;
-            Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+            Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
         } else {
             None
         }
@@ -812,10 +812,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     let android_keystore_b64 = if let Some(ref path_str) = android_keystore_path {
         let path = Path::new(path_str);
         if path.exists() {
-            use perry_base64::Engine;
+            use perry_codec::base64::Engine;
             let data = fs::read(path)
                 .with_context(|| format!("Failed to read Android keystore: {path_str}"))?;
-            Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+            Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
         } else {
             None
         }
@@ -830,11 +830,11 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         } else if let Some(ref path_str) = apple_certificate_path {
             let path = Path::new(path_str);
             if path.exists() {
-                use perry_base64::Engine;
+                use perry_codec::base64::Engine;
                 let data = fs::read(path)
                     .with_context(|| format!("Failed to read .p12 certificate: {path_str}"))?;
                 (
-                    Some(perry_base64::engine::general_purpose::STANDARD.encode(&data)),
+                    Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)),
                     apple_certificate_password,
                 )
             } else {
@@ -858,10 +858,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             let cert_b64 = if let Some(ref path_str) = notarize_cert_path {
                 let path = Path::new(path_str);
                 if path.exists() {
-                    use perry_base64::Engine;
+                    use perry_codec::base64::Engine;
                     let data = fs::read(path)
                         .with_context(|| format!("Failed to read notarize .p12: {path_str}"))?;
-                    Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
                 } else {
                     None
                 }
@@ -899,10 +899,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let cert_b64 = if let Some(ref path_str) = installer_cert_path {
             let path = Path::new(path_str);
             if path.exists() {
-                use perry_base64::Engine;
+                use perry_codec::base64::Engine;
                 let data = fs::read(path)
                     .with_context(|| format!("Failed to read installer .p12: {path_str}"))?;
-                Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
             } else {
                 None
             }
@@ -1268,10 +1268,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     std::path::PathBuf::from(path_str)
                 };
                 if path.exists() {
-                    use perry_base64::Engine;
-                    fs::read(&path)
-                        .ok()
-                        .map(|data| perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    use perry_codec::base64::Engine;
+                    fs::read(&path).ok().map(|data| {
+                        perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)
+                    })
                 } else {
                     None
                 }
@@ -1285,10 +1285,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     std::path::PathBuf::from(path_str)
                 };
                 if path.exists() {
-                    use perry_base64::Engine;
-                    fs::read(&path)
-                        .ok()
-                        .map(|data| perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    use perry_codec::base64::Engine;
+                    fs::read(&path).ok().map(|data| {
+                        perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)
+                    })
                 } else {
                     None
                 }
@@ -1377,8 +1377,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
 
     // Base64-encode tarball for safe transmission (perry hub uses text-based multipart parsing,
     // which corrupts raw binary. Base64 is pure ASCII and round-trips safely.)
-    use perry_base64::Engine;
-    let tarball_b64 = perry_base64::engine::general_purpose::STANDARD.encode(&tarball);
+    use perry_codec::base64::Engine;
+    let tarball_b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&tarball);
 
     // `reqwest::Client::new()` had no timeout here and a publish upload is a
     // whole project tarball, so the budget is generous rather than default.
@@ -1780,8 +1780,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                                 || b == b'\n'
                                 || b == b'\r'
                         }) {
-                        use perry_base64::Engine;
-                        perry_base64::engine::general_purpose::STANDARD
+                        use perry_codec::base64::Engine;
+                        perry_codec::base64::engine::general_purpose::STANDARD
                             .decode(&bytes)
                             .unwrap_or(bytes)
                     } else {

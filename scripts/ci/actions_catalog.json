@@ -868,7 +868,6 @@
               ],
               "paths": [
                 "crates/perry-container-compose/**",
-                "crates/perry-container-e2e/**",
                 "crates/perry-stdlib/src/container/**",
                 "crates/perry-stdlib/tests/container_*",
                 "crates/perry-hir/src/lower.rs",

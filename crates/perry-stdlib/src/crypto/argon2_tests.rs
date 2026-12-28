@@ -42,7 +42,7 @@ unsafe fn derive(secret: Option<&[u8]>, data: Option<&[u8]>) -> String {
     }
     let algorithm = js_string_from_bytes(b"argon2id".as_ptr(), 8);
     let key = js_crypto_argon2_sync(algorithm as i64, root.get_nanbox_f64());
-    perry_hex::encode(bytes_from_ptr(key as i64))
+    perry_codec::hex::encode(bytes_from_ptr(key as i64))
 }
 
 #[test]

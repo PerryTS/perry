@@ -2109,7 +2109,7 @@ jobs:
           scripts/gc_call_effects/sidecars.sh target/release
       - name: D — redis smoke
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_redis_smoke --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_redis_smoke --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_CONTAINER_BACKEND: "docker"
@@ -2117,7 +2117,7 @@ jobs:
       - name: D — Forgejo full stack [advisory]
         continue-on-error: true
         run: |
-          cargo test -p perry-container-e2e --test e2e_container -- e2e_forgejo_stack --test-threads=1
+          cargo test -p perry-container-compose --test e2e_container -- e2e_forgejo_stack --test-threads=1
         env:
           PERRY_E2E_TESTS: "1"
           PERRY_E2E_FORGEJO: "1"
