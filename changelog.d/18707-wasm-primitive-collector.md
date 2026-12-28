@@ -1,0 +1,1 @@
+A `--target web` or `--target wasi --wasi-preview 1` program that holds only numbers, strings, booleans, `null` and `undefined` also links without the collector's work on objects and the names of the built-in properties: its page goes from 0.4–0.46 MB to 0.3–0.37 MB gzipped. Every wasm program starts without the constructors that registered those names.

@@ -262,6 +262,11 @@ pub(super) fn reconstruct_image_remembered_set() -> usize {
 pub(super) fn agent_uses_image() -> bool {
     #[cfg(test)]
     return TEST_IMAGE_HOLDER.with(std::cell::Cell::get);
+    // A program without objects stores nothing in an image cell.
+    #[cfg(target_family = "wasm")]
+    if !object_support::linked() {
+        return false;
+    }
     #[cfg(not(test))]
     return crate::agent::current_agent() == crate::agent::PRIMARY_AGENT;
 }

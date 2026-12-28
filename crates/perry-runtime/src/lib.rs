@@ -139,9 +139,6 @@ pub mod declaration_guard;
 #[cfg(test)]
 pub(crate) mod test_isolation;
 
-#[macro_use]
-mod wasm_image;
-
 pub mod abi_trampoline;
 pub mod agent;
 #[cfg(test)]

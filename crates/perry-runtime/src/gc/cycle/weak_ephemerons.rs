@@ -68,7 +68,11 @@ impl GcCycleState {
             let weak = state
                 .weak_processing
                 .get_or_insert_with(crate::weakref::FullWeakProcessingState::new);
-            if weak.step(valid, minor, true, budget) {
+            #[cfg(target_family = "wasm")]
+            let done = super::super::object_support::step_weak(weak, valid, minor, budget);
+            #[cfg(not(target_family = "wasm"))]
+            let done = weak.step(valid, minor, true, budget);
+            if done {
                 state.weak_processing = None;
                 state.subphase = AtomicFinalizeSubphase::EphemeronClear;
             }

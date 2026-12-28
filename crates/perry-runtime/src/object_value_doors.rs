@@ -32,6 +32,7 @@ mod slots {
     use crate::error::ErrorHeader;
     use crate::feature_hooks::Hook;
     use crate::gc::RuntimeHandle;
+    use crate::object::runtime_layouts::atom_list::AtomRef;
     use crate::string::StringHeader;
     use crate::weakref::{RegistryIdentity, RegistryScan};
 
@@ -42,6 +43,7 @@ mod slots {
     type Redirect = unsafe fn(bool, &mut f64, &'static [u8], &mut [f64]) -> Option<f64>;
 
     pub(crate) static CONSOLE_PRINT: Hook<fn(&str, *const ArrayHeader, bool)> = Hook::empty();
+    pub(crate) static RUNTIME_ATOMS: Hook<fn() -> &'static [AtomRef]> = Hook::empty();
     pub(crate) static SHAPE_SEED: Hook<fn()> = Hook::empty();
     pub(crate) static EXIT_SEQUENCE: Hook<fn()> = Hook::empty();
     pub(crate) static FINALIZATION_EXIT: Hook<fn()> = Hook::empty();
@@ -80,7 +82,9 @@ pub(crate) use slots::*;
 pub(crate) fn install() {
     #[cfg(target_family = "wasm")]
     {
+        crate::gc::object_support::install();
         CONSOLE_PRINT.set(crate::builtins::console::print_with_object_support);
+        RUNTIME_ATOMS.set(crate::object::runtime_layouts::atom_list::runtime_atoms);
         SHAPE_SEED.set(crate::object::static_shapes::run_static_seed);
         EXIT_SEQUENCE.set(crate::process::run_exit_sequence_with_listeners);
         FINALIZATION_EXIT.set(crate::process::finalization::run_finalization_exit);

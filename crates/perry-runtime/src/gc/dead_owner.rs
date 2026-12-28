@@ -430,6 +430,7 @@ pub(super) enum DeadKeyOwner {
 }
 
 /// One address-keyed side table whose dead keys this pass drops.
+#[derive(Clone, Copy)]
 pub(super) struct DeadKeyPrune {
     /// The declaration this prunes, as `scripts/gc_rekeyed_key_tables.py`
     /// names it. Several prunes cover more than one table; the label lists
@@ -570,6 +571,23 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
     },
 ];
 
+/// The tables a program without objects fills, for `object_support`. A copy of
+/// each entry: a reference would keep the whole registry linked.
+#[cfg(target_family = "wasm")]
+pub(super) static CORE_DEAD_KEY_PRUNES: [DeadKeyPrune; 2] = [
+    core_prune(b"ELEMENT_SHAPES"),
+    core_prune(b"UTF16_INDEX_CACHE"),
+];
+
+#[cfg(target_family = "wasm")]
+const fn core_prune(table: &[u8]) -> DeadKeyPrune {
+    let mut index = 0;
+    while !super::runtime_root_table::same_name(DEAD_KEY_PRUNES[index].table.as_bytes(), table) {
+        index += 1;
+    }
+    DEAD_KEY_PRUNES[index]
+}
+
 fn fan_out(
     is_dead_owner: &dyn Fn(usize) -> bool,
     young_only: bool,
@@ -585,7 +603,11 @@ fn fan_out(
     // Weak collection indexes contain untraced owner/key addresses. Discard
     // them before a copied-minor flip or full/fallback sweep can reuse memory.
     // This is cache cleanup only: no heap walk and no weak-holder latch.
-    for entry in DEAD_KEY_PRUNES {
+    #[cfg(target_family = "wasm")]
+    let prunes = super::object_support::dead_key_prunes();
+    #[cfg(not(target_family = "wasm"))]
+    let prunes = DEAD_KEY_PRUNES;
+    for entry in prunes {
         if young_only && entry.full_only {
             continue;
         }

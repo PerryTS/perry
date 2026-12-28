@@ -204,6 +204,8 @@ mod copying_parent_facts;
 mod copying_phase;
 mod copying_pointer_set;
 mod diag_sites;
+#[cfg(target_family = "wasm")]
+pub(crate) mod object_support;
 mod static_scan;
 pub(crate) use diagnostic_hooks::site_primitive_dispatch as diag_primitive_dispatch;
 /// #8174: shared validation for the TARGET of a forwarding pointer.
