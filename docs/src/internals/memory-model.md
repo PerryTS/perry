@@ -116,7 +116,7 @@ the streams provider installs `ReadableStream.from` during startup. Error's
 installed together through `ConstructorStatics`, so that early bootstrap keeps
 the same statics and inherited identities as later bootstrap. Debug builds assert
 that registration cannot encounter another program atom for the same text.
-`scripts/check_error_statics.py` compares the Error-family statics with Node across
+`scripts/check/check_error_statics.py` compares the Error-family statics with Node across
 stream and fetch global references.
 
 ## Heap layout: per-thread arena, nursery + old-gen
@@ -174,7 +174,7 @@ rewritten safely, this arm makes the copying minor ineligible.
 Some roots live in the runtime itself, not in user code: pending Promises,
 timer callbacks, exception state, async-context stacks, shape caches, overflow
 fields, parse scratch tables, and intern tables. The collector invokes the
-registered scanners during marking; `scripts/gc_runtime_root_holders.py`
+registered scanners during marking; `scripts/check/gc_runtime_root_holders.py`
 enumerates the holders and refuses unclassified or stale inventory entries.
 
 ## Generational behaviour
@@ -293,7 +293,7 @@ investigation:
   Report which case you measured.
 - **A clean sweep means nothing without a safepoint count.** The mode prints
   `[gc-schedule] done: seed=… safepoints=… scheduled_collections=…` at exit, and
-  `scripts/gc_schedule_fuzz.sh` refuses to call a sweep clean when every run
+  `scripts/gc/gc_schedule_fuzz.sh` refuses to call a sweep clean when every run
   reported zero safepoints — the usual cause being a binary compiled without
   `PERRY_GC_MOVING_LOOP_POLLS=1`, which has no in-loop safepoints for a schedule
   to select.
@@ -399,5 +399,5 @@ row of this table once pointed into a `gc.rs` that no longer exists.
 <!-- gc-symbol: gc_check_trigger in crates/perry-runtime/src/gc/policy.rs -->
 
 Those rows are not decorative: each is bound to a `gc-symbol` marker above and
-re-derived by `scripts/check_gc_doc_claims.py`, so a rename that leaves this
+re-derived by `scripts/check/check_gc_doc_claims.py`, so a rename that leaves this
 table behind fails `lint` instead of quietly pointing readers at nothing.

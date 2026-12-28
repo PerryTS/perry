@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-WRAPPER="$ROOT/scripts/cargo_cached.sh"
+WRAPPER="$ROOT/scripts/build/cargo_cached.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 

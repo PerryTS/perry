@@ -1274,7 +1274,7 @@ def _validate_probe_overrides(
     """Cross-check the override set against the probes it claims to describe.
 
     Two rules, both aimed at the same rot. An override that matches nothing is a
-    failure, not a no-op — the same rule ``scripts/gc_root_dominance_allowlist.json``
+    failure, not a no-op — the same rule ``scripts/gc/gc_root_dominance_allowlist.json``
     carries, so deleting a probe (or fixing the non-determinism and renaming it)
     forces the exclusion to be revisited instead of outliving its reason. And an
     override set that covers every probe for a metric has achieved, one cell at a

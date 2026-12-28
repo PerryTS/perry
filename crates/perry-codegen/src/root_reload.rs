@@ -33,7 +33,7 @@
 //! # Why this is a pass and not another fix
 //!
 //! Because the shape is not in one lowering. Measured over the two IR corpora
-//! (`scripts/gc_root_dominance_corpus.sh`, `scripts/gc_root_dominance_dep_corpus.sh`),
+//! (`scripts/gc/gc_root_dominance_corpus.sh`, `scripts/gc/gc_root_dominance_dep_corpus.sh`),
 //! `--stale-registers --moving-only` reports 116 and 370 stale uses; 102 and 271
 //! of them are this one shape, spread across the object-literal spread, the
 //! inline class-field store, the numeric element store, `new`, property
@@ -65,7 +65,7 @@
 //! > register is left alone.
 //!
 //! Both halves are path questions over the real CFG, not line order, and both
-//! are answered here the same way `scripts/gc_root_dominance_check.py` answers
+//! are answered here the same way `scripts/gc/gc_root_dominance_check.py` answers
 //! them — a back-edge round trip is not an intra-iteration path, because
 //! re-entering the load's block re-executes the load and produces a different
 //! dynamic value.
@@ -152,7 +152,7 @@ use crate::types::LlvmType;
 /// points would put a reload between every pair of instructions.
 ///
 /// **This list is deliberately a SUBSET of `NONCOLLECTING` in
-/// `scripts/gc_root_dominance_check.py`**, which is the authority and names the
+/// `scripts/gc/gc_root_dominance_check.py`**, which is the authority and names the
 /// runtime line proving each entry. A subset is the safe direction: a helper
 /// missing from here is treated as collecting, which inserts a reload the
 /// checker would not have demanded — a load, not a bug. A helper that is here

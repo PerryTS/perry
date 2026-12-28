@@ -21,7 +21,7 @@
 //! ArrayBuffer payloads.
 //!
 //! This module exists only in a `wasm32-wasip1` runtime built with the
-//! `wasm-discard` feature (`scripts/wasi_build_runtime.py`); the WASIp2
+//! `wasm-discard` feature (`scripts/wasi/wasi_build_runtime.py`); the WASIp2
 //! runtime has neither the allocator wrapper nor the call sites. A link that
 //! does not ask for the import still has the code, but its hook answers 0 and
 //! the module imports nothing new.

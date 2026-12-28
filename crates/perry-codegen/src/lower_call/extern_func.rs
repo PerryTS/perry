@@ -827,7 +827,7 @@ pub fn try_lower_extern_func_call(
     // Timers (`setTimeout`/`setInterval`/`setImmediate` and their `clear*`
     // siblings) live in `extern_timers.rs`. Split out under #7210, when the GC
     // rooting fix for their trailing-argument staging buffers pushed this file
-    // over the 2000-line cap (`scripts/check_file_size.sh`). Dispatched HERE,
+    // over the 2000-line cap (`scripts/check/check_file_size.sh`). Dispatched HERE,
     // immediately above the match, because they were its first arms: arm order
     // is observable (`"setTimeout" if args.len() == 1` must still beat the
     // generic consumer-prefix path at the bottom), and every guard they carry

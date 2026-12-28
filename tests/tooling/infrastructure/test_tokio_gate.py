@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = ROOT / "scripts/tokio_inventory.py"
+SCRIPT = ROOT / "scripts/check/tokio_inventory.py"
 WORKFLOW = ROOT / ".github/workflows/test.yml"
 CLEAN_LOCK = 'version = 4\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
 DIRTY_LOCK = CLEAN_LOCK + '''
@@ -40,8 +40,8 @@ class TokioGateTests(unittest.TestCase):
             root = Path(directory)
             subprocess.run(["git", "init", "--quiet", str(root)], check=True)
             (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n")
-            scripts = root / "scripts"
-            scripts.mkdir()
+            scripts = root / "scripts/check/baselines"
+            scripts.mkdir(parents=True)
             baseline = scripts / "tokio_inventory.json"
             baseline.write_text(json.dumps({"edges": [], "lockfile": {}, "not_tokio": []}))
             binary = root / "bin"
@@ -92,7 +92,7 @@ alias = { package = "tokio", version = "1", optional = true }
         self.assertNotIn("needs: plan", preflight)
         self.assertIn("github.event_name == 'pull_request'", preflight)
         self.assertIn("needs.route.outputs.run_core == 'true'", preflight)
-        self.assertIn("scripts/tokio_inventory.py --offline", preflight)
+        self.assertIn("scripts/check/tokio_inventory.py --offline", preflight)
         self.assertIn("tests/tooling/infrastructure/test_tokio_gate.py", preflight)
         self.assertNotIn("continue-on-error", preflight)
         self.assertNotIn("|| true", preflight)

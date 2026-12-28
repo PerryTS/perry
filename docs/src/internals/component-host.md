@@ -77,8 +77,8 @@ functions and resources; its rules are in the comments of
 
 ## Tests
 
-`scripts/component_unit_tests.sh` runs the unit tests. `scripts/component_check.sh`
+`scripts/wasi/component_unit_tests.sh` runs the unit tests. `scripts/wasi/component_check.sh`
 builds matching archives and runs every acceptance script
-(`scripts/component_*_acceptance.py`) with a normal and a moving collector. It needs
+(`tests/integration/wasi/component_acceptance/`) with a normal and a moving collector. It needs
 Linux and the WASI SDK. In CI these are the `wasi-components` and
 `wasi-component-units` jobs.

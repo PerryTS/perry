@@ -215,7 +215,7 @@ NaN, the infinities, `-0`, fractions and out-of-range integers fail the I32 chec
 - An address derived from a pointer, such as the data of a typed array, lives only
   between two safepoints and is computed again after each one.
 
-`scripts/gc_repsel_matrix.sh` runs the cases in the `representation/` and `gc/` folders
+`scripts/gc/gc_repsel_matrix.sh` runs the cases in the `representation/` and `gc/` folders
 of `tests/parity/` under every collector mode. A new representation puts its case in a
 `representation/` folder and extends
 `tests/parity/language/object/representation/gc-stress.ts`, which allocates enough to

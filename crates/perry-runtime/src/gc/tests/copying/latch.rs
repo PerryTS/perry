@@ -208,7 +208,7 @@ fn a_malloc_pin_does_not_arm_the_latch() {
     }
 }
 
-/// SABOTAGE. Plant the exact bug `scripts/gc_pin_sites.py` exists to prevent —
+/// SABOTAGE. Plant the exact bug `scripts/check/gc_pin_sites.py` exists to prevent —
 /// a young pin created by a raw flag write that never tells the latch — and
 /// require the collector to abort rather than relocate it.
 ///
@@ -262,7 +262,7 @@ fn pin_latch_sabotage_child() {
     js_shadow_slot_set(0, ptr_bits(child));
     unsafe {
         // The bug, planted verbatim: a young pin that never arms the latch.
-        // Allowlisted in scripts/gc_pin_sites.py by this binding's name — it
+        // Allowlisted in scripts/check/gc_pin_sites.py by this binding's name — it
         // must stay a raw write or the sabotage tests nothing.
         let sabotage_plant_7645 = header_from_user_ptr(child as *const u8);
         (*sabotage_plant_7645).gc_flags |= GC_FLAG_PINNED;

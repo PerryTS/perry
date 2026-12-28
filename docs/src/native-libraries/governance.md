@@ -93,7 +93,7 @@ passing the governance check.
 binding-specific migration target. The CI check requires it to cover every
 `perry-ext-*` directory and workspace member, and joins it with package mappings
 from `well_known_bindings.toml`. Regenerate this table with
-`python3 scripts/binding_governance.py --table`.
+`python3 scripts/check/binding_governance.py --table`.
 
 <!-- BEGIN GENERATED BINDING GOVERNANCE -->
 | Crate | Package mapping(s) | Category | Migration target | Current status |

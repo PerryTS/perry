@@ -105,7 +105,7 @@ const lines: string[] = (function () {
   // 3. GC movement. The churn must ESCAPE or scalar replacement deletes it and
   //    the arena never grows — a non-escaping loop drives ZERO collections and
   //    makes every GC arm inert against this file (#6942/#6946, the failure
-  //    mode scripts/gc_repsel_matrix.sh exists to report). Keep the budget in
+  //    mode scripts/gc/gc_repsel_matrix.sh exists to report). Keep the budget in
   //    sync with the matrix's liveness column.
   let churnSink: unknown[] = [];
 

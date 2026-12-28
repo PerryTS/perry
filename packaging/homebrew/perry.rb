@@ -30,7 +30,7 @@ class Perry < Formula
       system "cargo", "build", "--release", "-p", "perry-runtime-static", "-p", "perry-stdlib-static"
       system "cargo", "run", "--release", "-p", "perry-gc-effects", "--", "sidecars", "target/release"
       bin.install "target/release/perry"
-      system "node", "scripts/publish/archive-kind.mts", "--stage-host", "target/release", "host-staging"
+      system "node", "scripts/release/publish/archive-kind.mts", "--stage-host", "target/release", "host-staging"
       lib.install Dir["host-staging/libperry_*.a"] + Dir["host-staging/libperry_*.a.gc-effects"]
     end
   end

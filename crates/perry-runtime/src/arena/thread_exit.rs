@@ -23,7 +23,7 @@
 //!   but take them with `lock()`/`try_lock()` and tolerate poisoning;
 //! * it must not call back into JS.
 //!
-//! `scripts/thread_exit_address_globals.py` requires every process-global
+//! `scripts/check/thread_exit_address_globals.py` requires every process-global
 //! static that can hold an arena address to carry a verdict; a
 //! `thread_exit_invalidated` verdict names its hook, and the gate checks the
 //! hook is registered here or called by `Arena::drop`.

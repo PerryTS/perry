@@ -1,6 +1,6 @@
 // Smoke-test fixture for the perry/updater happy path.
 //
-// Compiled twice by scripts/smoke_updater.sh — once with __VERSION__
+// Compiled twice by scripts/test/smoke_updater.sh — once with __VERSION__
 // substituted as "1.0.0" and once as "1.0.1", same Ed25519 pubkey baked
 // into both. The 1.0.0 build drives the update; the 1.0.1 build only
 // proves it ran by appending its version to a marker file.

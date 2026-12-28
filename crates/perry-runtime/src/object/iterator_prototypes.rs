@@ -89,7 +89,7 @@ pub(crate) static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI6
 /// index loop, #10086's destructuring arm). These three are read only from
 /// Rust — `array_from_spread_value`'s Map / Set / string element-copy arms —
 /// so a plain `AtomicBool` is enough. `AtomicBool` holds no heap pointer, so
-/// none of them is a GC root (`scripts/gc_runtime_root_holders.py`).
+/// none of them is a GC root (`scripts/check/gc_runtime_root_holders.py`).
 static MAP_ITERATION_NOT_PRISTINE: AtomicBool = AtomicBool::new(false);
 static SET_ITERATION_NOT_PRISTINE: AtomicBool = AtomicBool::new(false);
 static STRING_ITERATION_NOT_PRISTINE: AtomicBool = AtomicBool::new(false);

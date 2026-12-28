@@ -3,7 +3,7 @@
 //! JSON, Math, RegExp and Date code runs), and the excluded `Intl` surface is
 //! absent inside the interpreted code, while the same program without the
 //! option still sees it. Needs wasi-sdk, wasmtime and a wasm32-wasip1 runtime
-//! archive (`scripts/wasi_build_runtime.py wasm32-wasip1`); a host without
+//! archive (`scripts/wasi/wasi_build_runtime.py wasm32-wasip1`); a host without
 //! them skips, as the toolchain is not part of a plain `cargo test`.
 #![cfg(all(unix, feature = "target-wasi"))]
 

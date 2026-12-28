@@ -140,7 +140,7 @@ All live scope slots are visited by `scan_node_api_roots_mut`, registered in
 so a copied minor or old-generation evacuation rewrites each slot in place.
 The pending exception, strong references, callbacks, deferred resolutions, and
 queued main-thread completions are visited by the same scanner. The new tables
-must be classified in `scripts/gc_runtime_root_holders.json` in the commit that
+must be classified in `scripts/check/baselines/gc_runtime_root_holders.json` in the commit that
 introduces them.
 
 The following invariant applies at every host call site:
@@ -196,7 +196,7 @@ The table has both halves required by a moving collector:
   remove entries whose owners are proven dead.
 
 The rekey site and death prune receive matching entries in
-`scripts/gc_rekeyed_key_tables.json`. Merely registering a strong root scanner
+`scripts/check/baselines/gc_rekeyed_key_tables.json`. Merely registering a strong root scanner
 would be incorrect here because it would make every wrapped object immortal.
 
 Death pruning moves finalizer records into a native pending queue. It does not

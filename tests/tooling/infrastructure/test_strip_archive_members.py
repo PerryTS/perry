@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    "strip_archive_members", Path(__file__).parents[3] / 'scripts/strip-archive-members.py')
+    "strip_archive_members", Path(__file__).parents[3] / 'scripts/release/strip_archive_members.py')
 strip = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(strip)
 

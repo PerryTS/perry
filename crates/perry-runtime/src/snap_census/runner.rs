@@ -1017,7 +1017,7 @@ pub(super) fn start_if_requested() -> bool {
     true
 }
 
-// Not `start`: scripts/gc_runtime_root_holders.py walks function names, and a
+// Not `start`: scripts/check/gc_runtime_root_holders.py walks function names, and a
 // census fn named like a scanner callee would read GLOBAL_ROOTS as covered.
 unsafe fn start_census(out: String) {
     let seeded: Vec<usize> = std::env::var("PERRY_SNAP_D")

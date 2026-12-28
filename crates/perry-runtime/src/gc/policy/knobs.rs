@@ -111,7 +111,7 @@ pub(crate) fn gc_moving_loop_polls_enabled() -> bool {
 ///  * **Its correctness reason is closed.** #7161's own title is "pending
 ///    #7154"; #7154 closed on 2026-08-01. The class it belongs to now has a
 ///    static gate (`gc-root-dominance.yml` over
-///    `scripts/gc_root_dominance_corpus.sh`) whose allowlist is EMPTY, so a new
+///    `scripts/gc/gc_root_dominance_corpus.sh`) whose allowlist is EMPTY, so a new
 ///    instance is a red build rather than a field report.
 ///  * **Its codegen-quality reason is discharged.** The other half of the
 ///    stopgap was that a poll at every back-edge defeats auto-vectorization;
