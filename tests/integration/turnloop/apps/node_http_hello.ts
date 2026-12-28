@@ -1,4 +1,4 @@
-// turnloop server A/B subject (scripts/turnloop/server_ab.py): a minimal
+// turnloop server A/B subject (scripts/bench/http_server_ab.py): a minimal
 // node:http server. `import 'fastify'` is refused under PERRY_NO_AUTO_OPTIMIZE,
 // and the A/B arms are only valid with prebuilt archives, so the harness uses
 // this node:http app (served by perry-ext-http).

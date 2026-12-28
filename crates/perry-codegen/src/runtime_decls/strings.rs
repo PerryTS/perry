@@ -1777,7 +1777,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_borrowed_method_reads", I32, &[I32, DOUBLE]);
     module.declare_function("js_borrowed_method_capture", DOUBLE, &[I32, I32]);
     // `super(...spread)` — dynamic-arity ancestor ctor invocation on `this`.
-    module.declare_function("js_super_construct_apply", VOID, &[I32, DOUBLE, DOUBLE]);
+    module.declare_function("js_super_construct_apply", DOUBLE, &[I32, DOUBLE, DOUBLE]);
     // `super.method(...)` on a class with a runtime-registered (dynamic) parent
     // — resolve the method from the registered parent chain and call on `this`.
     module.declare_function(

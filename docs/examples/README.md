@@ -60,8 +60,8 @@ the specialized build without starting a server or connecting to a database.
 
 ```bash
 # All examples
-./scripts/run_doc_tests.sh            # macOS / Linux
-pwsh ./scripts/run_doc_tests.ps1      # Windows
+./scripts/test/run_doc_tests.sh            # macOS / Linux
+pwsh ./scripts/test/run_doc_tests.ps1      # Windows
 
 # Just one
 cargo run -p perry-doc-tests --release -- --filter ui/counter.ts --verbose

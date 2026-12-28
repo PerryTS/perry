@@ -15,9 +15,9 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-FOLD = ROOT / "scripts" / "cut_release_notes.sh"
-GATE = ROOT / "scripts" / "check_changelog_archive.py"
-SOURCE = ROOT / "scripts" / "release_notes_source.sh"
+FOLD = ROOT / "scripts/release" / "cut_release_notes.sh"
+GATE = ROOT / "scripts/check" / "check_changelog_archive.py"
+SOURCE = ROOT / "scripts/release" / "release_notes_source.sh"
 
 ENTRIES = ("100-alpha.md", "9-beta.md", "unkeyed-slug.md")
 

@@ -241,4 +241,4 @@ The portable contract that works on every target:
 
 - [Widgets](widgets.md) — All available widgets
 - [State Management](state.md) — React to `onLoaded` / `onError` from the rest of the UI
-- [Multi-Window](multi-window.md) — Pop a fresh window with a WebView for isolated sessions
+- [Multi-Window](dialogs.md#windows) — Pop a fresh window with a WebView for isolated sessions

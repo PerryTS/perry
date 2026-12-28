@@ -8,7 +8,7 @@
 //! `wasi_snapshot_preview1`, carries no component-model adapter and so has no
 //! `cabi_realloc`, and is not wrapped into a component. It runs `wasm-ld`
 //! itself instead of the clang driver: the runtime archive bundles wasi-libc
-//! (`scripts/wasi_build_runtime.py`), so the link needs no wasi-sdk.
+//! (`scripts/wasi/wasi_build_runtime.py`), so the link needs no wasi-sdk.
 //!
 //! Both runtime archives also carry perry-stdlib and the Node module crates
 //! (`perry-runtime-static`'s `wasi-node-modules`); the linker keeps only what
@@ -531,7 +531,7 @@ pub(crate) fn link_wasi(
         let stderr = String::from_utf8_lossy(&out.stderr);
         let hint = if sdk.is_none() && stderr.contains("entry symbol not defined") {
             "\n\nThis wasm32-wasip1 runtime archive does not bundle wasi-libc: rebuild it with \
-             scripts/wasi_build_runtime.py, or set WASI_SDK_PATH to link wasi-sdk's."
+             scripts/wasi/wasi_build_runtime.py, or set WASI_SDK_PATH to link wasi-sdk's."
         } else if stderr.contains("undefined symbol") {
             "\n\nA symbol the WASI runtime does not provide: it bundles perry-stdlib's \
              http, fetch, zlib, crypto, events, streams and TLS modules, not the optional \

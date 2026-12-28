@@ -10,7 +10,7 @@
 //! collection swept or evacuated the string and the cell named abandoned bytes
 //! for the rest of the process. That is a *deterministic* use-after-free
 //! rather than the intermittent kind: it goes bad at collection #0, not when a
-//! collection happens to land in a window. `scripts/gc_root_dominance_check.py`
+//! collection happens to land in a window. `scripts/gc/gc_root_dominance_check.py`
 //! cannot see either one — it reads emitted LLVM IR, and these are runtime-side
 //! tables.
 //!

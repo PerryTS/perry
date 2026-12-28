@@ -37,6 +37,9 @@ pub struct DeferredRefusal {
     /// The original refusal message (re-raised verbatim if the module
     /// survives pruning).
     pub message: String,
+    /// The remedy that all refusals of one kind share, printed once after
+    /// them. The message then names the place itself.
+    pub hint: Option<&'static str>,
 }
 
 thread_local! {
@@ -73,6 +76,7 @@ pub fn try_defer_refusal(message: String, byte_offset: u32) -> bool {
                 module: String::new(),
                 line,
                 message,
+                hint: None,
             });
             true
         } else {

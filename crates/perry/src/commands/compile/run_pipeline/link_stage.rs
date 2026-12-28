@@ -873,7 +873,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // ahead-of-time-unsupported site that was compiled to a deferred runtime
     // error instead of blocking the build — runtime-unknown `eval(...)` /
     // `new Function(<dynamic body>)` and non-resolvable dynamic `import(...)`.
-    // Strict mode (`--strict-eval` / `--strict-dynamic-import` / `perry.eval =
+    // Strict mode (`--strict-dynamic-import` / `perry.eval =
     // "error"` / `perry.dynamicImport = "error"` / `perry.strict`) never reaches
     // here for a covered site — it fails the build earlier. Text format only
     // (JSON consumers get a clean machine-readable result on stdout).

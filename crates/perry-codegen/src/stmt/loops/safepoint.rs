@@ -267,7 +267,7 @@ pub(crate) fn emit_stride_test(ctx: &mut FnCtx<'_>, cond: &str, body: &str, exit
 /// way; nothing is bought by leaving it to alias analysis.
 ///
 /// The CALL survives in the IR, which is what `gc_call_effects` classifies,
-/// what `scripts/gc_root_dominance_check.py` keys its MOVING classification on,
+/// what `scripts/gc/gc_root_dominance_check.py` keys its MOVING classification on,
 /// and what `tests/loop_safepoint_purity.rs` counts. It has moved into its own
 /// block, and that is a real CFG change, not a cosmetic one — the checker's
 /// windows are path-based, so a collection point on one arm of a diamond is

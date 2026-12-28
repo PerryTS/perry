@@ -1,5 +1,5 @@
-//! Representation-selection Phase 3b (RFC `docs/representation-selection-rfc.md`
-//! §4 Object row, §5.5-§5.7): shape-proven object locals (`Ptr<Shape>`).
+//! Representation-selection Phase 3b (`internals/representation.md`
+//! §12-§14): shape-proven object locals (`Ptr<Shape>`).
 //!
 //! ## What this proves
 //!
@@ -85,7 +85,7 @@
 //!    the module is disabled (`ModuleDispatchFacts::shape_barrier_sites`).
 //!    Rules 1-4 already bound every path to the object, so this module-wide
 //!    kill is belt-and-braces against analysis blind spots; it is the
-//!    conservative first-increment rule from the RFC §5.2 discussion and
+//!    conservative first-increment rule for the §5.2 barriers and
 //!    still covers the common barrier-free module. (`eval` needs no kill:
 //!    Perry never executes a runtime code string — see
 //!    `perry-hir/src/eval_classifier.rs`.) Phase 5a consults this same
@@ -127,7 +127,7 @@
 //! **through the bound alloca**, `gc/roots/shadow_stack.rs`). The raw pointer
 //! is region-local SSA only: every access re-derives it from the slot, and
 //! because the slot address escapes to the shadow-stack registry, LLVM cannot
-//! CSE the reload across a safepoint — rebase-after-safepoint (RFC §5.6) falls
+//! CSE the reload across a safepoint — rebase-after-safepoint (`internals/representation.md` §13) falls
 //! out of alias analysis. Raw pointers are never stored at rest.
 //!
 //! Gated by `PERRY_PTR_SHAPE_LOCALS` (default on; `0`/`off`/`false` disables —

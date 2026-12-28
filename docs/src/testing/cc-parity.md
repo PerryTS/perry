@@ -65,10 +65,10 @@ export LLVM_SYS_231_PREFIX="$(brew --prefix llvm)"
 export CARGO_BUILD_JOBS=4
 cc_work="$(mktemp -d)"
 python3 -m unittest discover -s tests/tooling/compat -p test_cc_parity_gate.py -v
-python3 scripts/cc_parity_gate.py prepare --work-dir "$cc_work"
-python3 scripts/cc_parity_gate.py build --work-dir "$cc_work"
-python3 scripts/cc_parity_gate.py compile --timeout 4500 --work-dir "$cc_work" --perry "$PWD/target/perry-dev/perry"
-python3 scripts/cc_parity_gate.py check --work-dir "$cc_work"
+python3 scripts/test/cc_parity_gate.py prepare --work-dir "$cc_work"
+python3 scripts/test/cc_parity_gate.py build --work-dir "$cc_work"
+python3 scripts/test/cc_parity_gate.py compile --timeout 4500 --work-dir "$cc_work" --perry "$PWD/target/perry-dev/perry"
+python3 scripts/test/cc_parity_gate.py check --work-dir "$cc_work"
 ```
 
 If using `CARGO_TARGET_DIR`, pass the compiler in that directory instead. A local
@@ -88,7 +88,7 @@ The recorded reference used Node **v26.5.1** on macOS arm64. To verify that orac
 with the same scratch environment and network sandbox:
 
 ```bash
-python3 scripts/cc_parity_gate.py check --work-dir "$cc_work" --node "$(command -v node)"
+python3 scripts/test/cc_parity_gate.py check --work-dir "$cc_work" --node "$(command -v node)"
 ```
 
 This writes `logs/node-help.stdout`, `logs/node-version.stdout`, and

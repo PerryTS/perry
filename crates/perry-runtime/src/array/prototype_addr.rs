@@ -9,7 +9,7 @@
 //! *every cell an accessor reads is a cell the collector rewrites* — and that
 //! invariant is easiest to keep true when the cells, the accessors and the
 //! scanner are the only things in the file (and it kept `indexing.rs` under
-//! `scripts/check_file_size.sh`'s 2000-line cap).
+//! `scripts/check/check_file_size.sh`'s 2000-line cap).
 //!
 //! # Why the cells are PER-THREAD (#7988)
 //!

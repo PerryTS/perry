@@ -488,16 +488,17 @@ pub(super) fn marshal_imported_ctor_args(
 /// Run imported constructor `ctor` on the instance in `this_slot`, as the
 /// parent of the class under construction: Construct(func, args, NewTarget)
 /// (ECMA-262 13.3.7.1 step 6). The arguments are packed as the constructor's
-/// module compiled it, and an object it returns becomes `this` (10.2.2
-/// step 13). The `arg_count` arguments are the first operands of `group`, each
-/// rooted across the packing.
+/// module compiled it. The result is what `this` becomes, an object it returns
+/// or the instance (10.2.2 step 13); the caller binds and stores it. The
+/// `arg_count` arguments are the first operands of `group`, each rooted across
+/// the packing.
 pub(crate) fn call_imported_parent_ctor(
     ctx: &mut FnCtx<'_>,
     ctor: &crate::codegen::ImportedCtor,
     arg_count: usize,
     group: &mut RootedGroup<'_>,
     this_slot: &str,
-) -> Result<()> {
+) -> Result<String> {
     let marshalled = marshal_imported_ctor_args(ctx, ctor, arg_count, group)?;
     let values = marshalled
         .iter()
@@ -511,9 +512,9 @@ pub(crate) fn call_imported_parent_ctor(
         .push((ctor.symbol.clone(), DOUBLE, types));
     let returned = ctx.block().call(DOUBLE, &ctor.symbol, &operands);
     let this = ctx.block().load(DOUBLE, this_slot);
-    let bound = super::emit_ctor_return_override(ctx, &this, &returned, false);
-    ctx.block().store(DOUBLE, &bound, this_slot);
-    Ok(())
+    Ok(super::emit_ctor_return_override(
+        ctx, &this, &returned, false,
+    ))
 }
 
 /// The effective constructor arity for `new <class>(...)`: the class's own

@@ -95,7 +95,7 @@ If you're coming from web, the conceptual mapping is:
 | `width: 100%` | `widgetMatchParentWidth(widget)` |
 | `padding: 10px 20px` | `padding: { top: 10, right: 20, bottom: 10, left: 20 }` |
 | `gap: 16px` | `VStack(16, [...])` — first argument is the gap |
-| CSS variables / design tokens | [`perry-styling`](theming.md) package |
+| CSS variables / design tokens | [Themes](#themes) |
 | `opacity: 0.5` | `opacity: 0.5` |
 | `border-radius: 8px` | `borderRadius: 8` |
 | `background: #3B82F6` | `backgroundColor: "#3B82F6"` |
@@ -114,11 +114,6 @@ need to mutate styles after creation. Colors here are RGBA floats in
 `[0.0, 1.0]` (divide each hex byte by 255 — `0xFF3B30` →
 `(1.0, 0.231, 0.188, 1.0)`). A component outside of that range takes its nearest
 end.
-
-Every snippet below is excerpted from
-[`docs/examples/ui/styling/snippets.ts`](../../examples/ui/styling/snippets.ts),
-which CI compiles and runs on every PR — so the API drawn here is always the
-API the compiler accepts.
 
 ```typescript
 {{#include ../../examples/ui/styling/snippets.ts:imports}}
@@ -247,30 +242,12 @@ Reduce repetition by creating helper functions:
 {{#include ../../examples/ui/styling/snippets.ts:card-helper}}
 ```
 
-For larger apps, use the `perry-styling` package to define design tokens in JSON and generate a typed theme file. See [Theming](theming.md) for the full workflow.
+For a larger app, see [Themes](#themes).
 
 ## Platform support
 
-Per-prop, per-platform support is tracked in the
-[styling matrix](styling-matrix.md) — auto-generated from
-`crates/perry-ui/src/styling_matrix.rs` and CI-checked against each
-backend's `lib.rs` exports on every PR.
-
-The generated summary is the source of truth. It currently reports all 47
-tracked properties wired, with zero stubs or missing exports, on macOS, iOS,
-tvOS, visionOS, watchOS, Android, GTK4, Windows, and Web. The GTK4 and Windows
-closure work is recorded in closed issues
-[#202](https://github.com/PerryTS/perry/issues/202) and
-[#210](https://github.com/PerryTS/perry/issues/210). Do not copy the counts
-into another hand-maintained table; consult the matrix so the documentation
-cannot drift from the backend inventory.
-
-## Next Steps
-
-- [Widgets](widgets.md) — All available widgets
-- [Layout](layout.md) — Layout containers
-- [Animation](animation.md) — Animate style changes
-- [Theming](theming.md) — Design tokens via the `perry-styling` package
+Every property works on every platform unless this page says otherwise. The
+[styling matrix](styling-matrix.md) has the details.
 
 ## Appearance-adaptive colors (macOS)
 
@@ -292,3 +269,40 @@ appearance overrides, and update on existing widgets when appearance changes.
 High-contrast appearances use their matching light or dark variant. Calling the
 corresponding static color setter replaces the dynamic color. These APIs are
 currently macOS-only.
+
+## Themes {#themes}
+
+`perry-styling` keeps the colours and sizes of an app in one JSON file, with a light and a dark version. **It is not on
+npm**: copy [`packages/perry-styling`](https://github.com/PerryTS/perry/tree/main/packages/perry-styling) from Perry's
+repository into your project.
+
+```json
+{
+  "colors": { "primary": "#007AFF", "primary-dark": "#0A84FF", "text": "#000000", "text-dark": "#FFFFFF" },
+  "spacing": { "sm": 4, "md": 8 },
+  "radius": { "md": 8 },
+  "fontSize": { "body": 14, "heading": 20 },
+  "borderWidth": { "thin": 1 }
+}
+```
+
+A name with `-dark` is the version for dark mode. Make the TypeScript file from it:
+
+```bash
+perry-styling generate --tokens tokens.json --out src/theme.ts
+```
+
+```typescript,no-test
+import { getTheme, applyTextColor, applyFontSize } from "perry-styling";
+import { theme } from "./theme";
+
+const t = getTheme(theme);   // light or dark, as the system is now
+const c = t.colors.text;
+
+applyTextColor(label, c.r, c.g, c.b, c.a);
+applyFontSize(label, t.fontSize.heading);
+```
+
+There is an `apply…` function for the background, radius, border, padding, opacity, gradient, font, width and
+tooltip of a widget, and for the colours of a button. They take the parts of a colour one by one, not the colour
+object. `isMac`, `isIOS`, `isAndroid`, `isWindows`, `isLinux`, `isDesktop` and `isMobile` say where the program runs.

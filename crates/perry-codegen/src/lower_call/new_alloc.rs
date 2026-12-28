@@ -9,7 +9,7 @@
 //! boundary a boundary rather than a cut.
 //!
 //! The split exists because `new.rs` reached 1,988 lines against
-//! `scripts/check_file_size.sh`'s 2,000-line cap, and the Layer 1 rooting
+//! `scripts/check/check_file_size.sh`'s 2,000-line cap, and the Layer 1 rooting
 //! migration (#7615) has to ADD lines to it — `refresh_rooted_args` and the
 //! `temp_root_scope_*` marker become a `RootedGroup`. Doing the move as its
 //! own commit keeps that diff readable: this file has no rooting decision in

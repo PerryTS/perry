@@ -463,7 +463,7 @@ crate::cteval!(pure);
 /// A slot may hold a heap reference either **NaN-boxed** (`POINTER_TAG` /
 /// `STRING_TAG` / `BIGINT_TAG`, what all shipped codegen emits — "tagged at
 /// rest") or **bare** (the untagged user address, what the
-/// representation-selection RFC §5.6 unboxed pointer reps are designed to
+/// `internals/representation.md` §13 unboxed pointer reps are designed to
 /// store). Both are marked and both are rewritten, because both mark
 /// (`mark_mutable_root_bits`) and rewrite (`try_rewrite_value`) decode
 /// through `gc::root_words::decode_root_word`. If you ever add a third

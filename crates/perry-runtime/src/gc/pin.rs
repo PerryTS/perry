@@ -39,7 +39,7 @@
 //! no scanner to rewrite. So the latch's completeness is load-bearing and is
 //! enforced three ways, not asserted in prose:
 //!
-//! * **Statically, at every write site.** `scripts/gc_pin_sites.py` (run in
+//! * **Statically, at every write site.** `scripts/check/gc_pin_sites.py` (run in
 //!   `lint`) fails on any source line that sets the pinned bit outside
 //!   [`pin_object`], and equally on an allowlist entry that no longer matches
 //!   anything. It deliberately matches both the named-constant form

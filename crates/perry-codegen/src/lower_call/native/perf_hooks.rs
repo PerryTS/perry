@@ -1,7 +1,7 @@
 //! node:perf_hooks codegen lowering — `performance.*` User Timing + ELU and
 //! PerformanceObserver instance methods, dispatched to the `js_perf_*` runtime
 //! helpers. Extracted from `native/mod.rs` to keep that file under the
-//! 2k-LOC gate (`scripts/check_file_size.sh`).
+//! 2k-LOC gate (`scripts/check/check_file_size.sh`).
 
 use anyhow::Result;
 use perry_hir::Expr;

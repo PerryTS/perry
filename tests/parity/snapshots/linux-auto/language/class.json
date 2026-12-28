@@ -78,13 +78,6 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "language/class/second-super-call-through-arrow": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-24",
-      "category": "known-gap",
-      "reason": "A second super() call made through an arrow function does not throw a ReferenceError, so the caught flag prints false; Node prints true."
-    },
     "language/class/sp-live-super-defaults": {
       "added": "2026-11-03",
       "category": "untriaged",

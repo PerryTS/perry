@@ -4,8 +4,8 @@
 //! The default (non-strict) behavior:
 //!   1. compilation SUCCEEDS even with such a site in a cold (never-taken)
 //!      branch,
-//!   2. a visible end-of-compile NOTICE lists the degraded site(s)
-//!      (count + kind + `file:line`),
+//!   2. the end-of-compile notice does not list it, because the text runs in
+//!      the interpreter,
 //!   3. the binary runs fine when the eval path is never reached, and
 //!   4. if the eval path IS reached at runtime it is handled by the #6559
 //!      dyn-eval interpreter: INVALID source (this fixture's `return (not
@@ -13,8 +13,8 @@
 //!      than crashing or silently no-opping; valid subset-supported source
 //!      actually runs.
 //!
-//! Strict-eval mode (CLI `--strict-eval` or `perry.eval = "error"` /
-//! `perry.strict = true` config) restores the hard compile-time refusal.
+//! `perry.eval = "error"` and `perry.strict = true` refuse such a site at
+//! compile time.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -109,7 +109,7 @@ fn compile(root: &std::path::Path, extra_args: &[&str]) -> std::process::Output 
 }
 
 #[test]
-fn default_defer_compiles_prints_notice_and_runs() {
+fn runtime_text_compiles_without_notice_and_runs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::write(root.join("main.ts"), COLD_FIXTURE).expect("write entry");
@@ -121,20 +121,9 @@ fn default_defer_compiles_prints_notice_and_runs() {
         "default compile must succeed; stderr:\n{stderr}"
     );
 
-    // The visible end-of-compile notice: count + kind + file:line. #5230
-    // generalized the headline ("ahead-of-time-unsupported site(s)") so eval and
-    // dynamic-import deferrals share one notice.
     assert!(
-        stderr.contains("ahead-of-time-unsupported site"),
-        "expected the deferred-eval notice; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("new Function(...)"),
-        "notice must name the site kind; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("main.ts:3"),
-        "notice must name the site location; stderr:\n{stderr}"
+        !stderr.contains("ahead-of-time-unsupported site"),
+        "interpreted text is supported, so no notice; stderr:\n{stderr}"
     );
 
     // The JSON path runs fine (the deferred site is never invoked).
@@ -168,24 +157,6 @@ fn default_defer_compiles_prints_notice_and_runs() {
 }
 
 #[test]
-fn strict_eval_flag_refuses_at_compile_time() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    std::fs::write(root.join("main.ts"), COLD_FIXTURE).expect("write entry");
-
-    let out = compile(root, &["--strict-eval"]);
-    assert!(
-        !out.status.success(),
-        "strict-eval mode must fail the build for a runtime-unknown site"
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("is refused at compile time"),
-        "strict-eval must print the refusal message; stderr:\n{stderr}"
-    );
-}
-
-#[test]
 fn perry_eval_error_config_refuses_at_compile_time() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
@@ -207,6 +178,43 @@ fn perry_eval_error_config_refuses_at_compile_time() {
         stderr.contains("is refused at compile time"),
         "config strict mode must print the refusal message; stderr:\n{stderr}"
     );
+}
+
+/// Every place of the program and its packages is named by file and line, and a
+/// CommonJS package by the line of its own file.
+#[test]
+fn perry_strict_config_names_every_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/pkg");
+    std::fs::create_dir_all(&package).expect("create package");
+    std::fs::write(
+        package.join("package.json"),
+        r#"{ "name": "pkg", "main": "index.js" }"#,
+    )
+    .expect("write package");
+    std::fs::write(
+        package.join("index.js"),
+        "'use strict';\nvar make = Function;\nexports.run = function (t) { return make(t)(); };\n",
+    )
+    .expect("write package source");
+    std::fs::write(
+        root.join("main.ts"),
+        "import { run } from \"pkg\";\nconst text = process.argv[2] ?? \"1\";\n\
+         console.log(new Function(\"return 1\")(), run(text));\nconsole.log((0, eval)(text));\n",
+    )
+    .expect("write entry");
+    std::fs::write(root.join("perry.toml"), "[perry]\nstrict = true\n").expect("write toml");
+
+    let out = compile(root, &[]);
+    assert!(!out.status.success(), "perry.strict must fail the build");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let places: Vec<&str> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(": `")?.0.rsplit('/').next())
+        .collect();
+    assert_eq!(places, ["main.ts:4", "index.js:3"], "stderr:\n{stderr}");
+    assert!(stderr.contains("PERRY_ALLOW_EVAL=1"), "stderr:\n{stderr}");
 }
 
 #[test]
@@ -239,9 +247,5 @@ fn allow_eval_env_overrides_strict_config() {
     assert!(
         out.status.success(),
         "PERRY_ALLOW_EVAL=1 must override a strict config and build; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("ahead-of-time-unsupported site"),
-        "back-compat override must still print the deferred notice; stderr:\n{stderr}"
     );
 }

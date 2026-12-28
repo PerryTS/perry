@@ -5,7 +5,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-spec = importlib.util.spec_from_file_location("realm_dump", Path(__file__).parents[4] / 'scripts/realm_dump.py')
+spec = importlib.util.spec_from_file_location("realm_dump", Path(__file__).parents[4] / 'scripts/test/realm_dump.py')
 realm_dump = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(realm_dump)
 

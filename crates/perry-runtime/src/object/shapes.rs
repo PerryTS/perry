@@ -6713,7 +6713,7 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
             continue;
         };
         let mut addr = indexed as usize;
-        // The census gate (`scripts/shape_descriptor_census.py`) pins this
+        // The census gate (`scripts/check/shape_descriptor_census.py`) pins this
         // exact two-armed expression so that a sabotage which widens the gate
         // or swaps the arms is red, and its own self-test sabotages this very
         // literal.

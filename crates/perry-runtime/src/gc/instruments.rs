@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A liveness counter. Only the instrumented runtime build (the
-/// `perry_gc_instruments` cfg, set by `scripts/build_instr_runtime.sh` and by
+/// `perry_gc_instruments` cfg, set by `scripts/build/instr_runtime.sh` and by
 /// debug-profile builds) and lib-test builds of any profile (the unit tests
 /// assert on these counters, so a release-profile test run must not read 0)
 /// store and count. In the default release
@@ -635,7 +635,6 @@ pub(crate) const INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_ALLOC_SITE_SAMPLE",
     "PERRY_GC_VERIFY_MARK",
-    "PERRY_GC_VERIFY_CLASSIFIER",
     "PERRY_STACK_SYMBOLS",
     "PERRY_FIELD_REPR_VERIFY",
     "PERRY_GROWING_STRINGS",

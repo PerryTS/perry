@@ -115,7 +115,7 @@ macro_rules! cteval {
 /// iteration callback), where the runner link's `--wrap` gate does not
 /// reach; the funnel is where such a callee would run. Only the runner's
 /// runtime (`PERRY_RUNTIME_CTEVAL_RUNNER=1`, `cfg(perry_cteval_runner)`,
-/// `scripts/build_cteval_runtime.sh`) checks: in every other build this
+/// `scripts/build/cteval_runtime.sh`) checks: in every other build this
 /// expands to nothing, so a program's runtime has no trace of it.
 macro_rules! cteval_callee {
     ($funnel:literal, $info:expr_2021) => {

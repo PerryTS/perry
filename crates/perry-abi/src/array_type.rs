@@ -4,7 +4,7 @@
 //! migrated site compiles to the code it had before.
 //!
 //! This file is the only place allowed to name `GC_TYPE_ARRAY` in a
-//! comparison (`scripts/check_object_header_access.sh`, column (e)). Births
+//! comparison (`scripts/check/check_object_header_access.sh`, column (e)). Births
 //! (allocation arguments, header writes) still name the constant.
 
 /// "Is an ordinary array head" (`ArrayHeader`) on an `obj_type` byte.

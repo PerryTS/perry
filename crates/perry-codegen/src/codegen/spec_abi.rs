@@ -1,5 +1,5 @@
-//! Representation-selection Phase 2 (RFC `docs/representation-selection-rfc.md`
-//! §5.4): the specialized calling convention — bounded monomorphization.
+//! Representation-selection Phase 2 (`internals/representation.md`
+//! §4): the specialized calling convention — bounded monomorphization.
 //!
 //! Generalizes the existing three-symbol typed_abi scheme in three directions:
 //!

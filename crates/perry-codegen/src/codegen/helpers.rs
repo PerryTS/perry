@@ -604,7 +604,15 @@ pub(crate) fn decide_full_outline_ic(callable_count: usize) -> bool {
 ///
 /// `PERRY_CODEGEN_UNIT_SIZE` overrides callables/unit;
 /// `PERRY_CODEGEN_UNIT_BYTES` overrides generated IR bytes/unit.
-pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: usize) -> usize {
+///
+/// In a debug build (`-O0`) the unit is also what an edit recompiles, so its
+/// size is the goal for every module and there is no size below which a
+/// module stays whole.
+pub(crate) fn decide_codegen_units(
+    callable_count: usize,
+    estimated_ir_bytes: usize,
+    debug: bool,
+) -> usize {
     if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS") {
         if let Ok(n) = v.parse::<usize>() {
             return n.max(1);
@@ -633,6 +641,12 @@ pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: us
     // on every machine.
     const MIN_IR_BYTES_TO_SPLIT: usize = 8 * 1024 * 1024;
     const DEFAULT_IR_BYTES_PER_UNIT: usize = 20 * 1024 * 1024;
+    // After an edit a debug build compiles the units whose text changed again,
+    // so small units keep that short. Each unit has a cost of its own, its
+    // declarations and one more object to write and to link: 15 to 25% of what
+    // 1 MiB of IR costs to compile at -O0 (TypeScript compiler sources), so the
+    // size is 2 MiB: as short after an edit there, half that cost up front.
+    const DEBUG_IR_BYTES_PER_UNIT: usize = 2 * 1024 * 1024;
     const MAX_UNITS: usize = 128;
     let target_callables = std::env::var("PERRY_CODEGEN_UNIT_SIZE")
         .ok()
@@ -643,13 +657,19 @@ pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: us
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|&n| n > 0)
-        .unwrap_or(DEFAULT_IR_BYTES_PER_UNIT);
+        .unwrap_or(if debug {
+            DEBUG_IR_BYTES_PER_UNIT
+        } else {
+            DEFAULT_IR_BYTES_PER_UNIT
+        });
     let by_callables = if callable_count >= MIN_CALLABLES_TO_SPLIT {
         callable_count.div_ceil(target_callables)
     } else {
         1
     };
-    let by_ir = if estimated_ir_bytes >= MIN_IR_BYTES_TO_SPLIT {
+    let by_ir = if debug {
+        estimated_ir_bytes.div_ceil(target_ir_bytes)
+    } else if estimated_ir_bytes >= MIN_IR_BYTES_TO_SPLIT {
         estimated_ir_bytes.div_ceil(target_ir_bytes).max(2)
     } else {
         1
@@ -663,8 +683,8 @@ mod codegen_unit_tests {
 
     #[test]
     fn splits_medium_generated_modules_before_the_llvm_memory_cliff() {
-        assert_eq!(decide_codegen_units(800, 16 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(800, 45 * 1024 * 1024), 3);
+        assert_eq!(decide_codegen_units(800, 16 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(800, 45 * 1024 * 1024, false), 3);
     }
 
     /// A one-module program below the memory gate still gets two LLVM
@@ -672,10 +692,20 @@ mod codegen_unit_tests {
     /// in one serial unit once its proven facts shrank the IR.
     #[test]
     fn splits_a_single_large_module_for_parallel_llvm() {
-        assert_eq!(decide_codegen_units(414, 7 * 1024 * 1024), 1);
-        assert_eq!(decide_codegen_units(414, 8 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(414, 14 * 1024 * 1024), 2);
-        assert_eq!(decide_codegen_units(414, 22 * 1024 * 1024), 2);
+        assert_eq!(decide_codegen_units(414, 7 * 1024 * 1024, false), 1);
+        assert_eq!(decide_codegen_units(414, 8 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(414, 14 * 1024 * 1024, false), 2);
+        assert_eq!(decide_codegen_units(414, 22 * 1024 * 1024, false), 2);
+    }
+
+    #[test]
+    fn a_debug_build_splits_every_module_by_size() {
+        const MIB: usize = 1024 * 1024;
+        assert_eq!(decide_codegen_units(10, 0, true), 1);
+        assert_eq!(decide_codegen_units(10, 2 * MIB, true), 1);
+        assert_eq!(decide_codegen_units(10, 2 * MIB + 1, true), 2);
+        assert_eq!(decide_codegen_units(414, 14 * MIB, true), 7);
+        assert_eq!(decide_codegen_units(414, 500 * MIB, true), 128);
     }
 }
 

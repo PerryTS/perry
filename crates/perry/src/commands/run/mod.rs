@@ -6,6 +6,7 @@ use console::style;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::compile::target_packages::{PackageKind, is_packaged};
 use super::compile::web_target;
 use super::compile::{CompileArgs, CompileResult};
 use crate::{OutputFormat, Platform};
@@ -175,12 +176,23 @@ pub fn run(
         true
     } else if args.local {
         if !can_local {
+            let name = target.as_deref().unwrap_or("native");
+            let triple = rust_target_triple(target.as_deref()).unwrap_or("unknown");
+            if verbose > 0 {
+                eprintln!(
+                    "To build the libraries from Perry's source: \
+                     cargo build --release -p perry-runtime -p perry-stdlib --target {triple}"
+                );
+            }
+            // Perry publishes no libraries for some platforms.
+            let install = if is_packaged(PackageKind::Target, triple) {
+                format!("run `perry target add {name}`, or ")
+            } else {
+                String::new()
+            };
             bail!(
-                "Local compilation for {:?} requires cross-compiled runtime libraries.\n\
-                 Build with: cargo build --release -p perry-runtime -p perry-stdlib --target {}\n\
-                 Or use --remote to compile via Perry Hub.",
-                target.as_deref().unwrap_or("native"),
-                rust_target_triple(target.as_deref()).unwrap_or("unknown")
+                "the libraries to build for {name} are not installed; \
+                 {install}use --remote to build on Perry Hub"
             );
         }
         false
@@ -310,7 +322,6 @@ pub fn run(
         emit_attest: false,
         emit_sandbox: false,
         lockdown: false,
-        strict_eval: false,
         strict_dynamic_import: false,
         strict_unimplemented: false,
         min_windows_version: "10".to_string(),

@@ -1,5 +1,5 @@
 //! `perry_host.discard_pages` for `PERRY_WASM_DISCARD=1` modules
-//! (docs/WASI_P1_OUTPUT.md).
+//! (docs/src/platforms/wasi-preview1-host.md).
 //!
 //! `discard_pages(ptr, len)` asks the host to drop the physical pages behind
 //! `len` bytes of linear memory at `ptr`. The guest passes 4096-multiples. A

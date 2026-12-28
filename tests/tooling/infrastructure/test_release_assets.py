@@ -15,7 +15,7 @@ from unittest.mock import patch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location("select_assets", ROOT / "scripts/publish/select-target-assets.py")
+SPEC = importlib.util.spec_from_file_location("select_assets", ROOT / "scripts/release/publish/select-target-assets.py")
 assets = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(assets)
 VERSION = "0.5.1665"
@@ -141,7 +141,7 @@ else:
                 archive = self.root / f"host-{layout}.tar.gz"
                 subprocess.run(["tar", "czf", str(archive), *members], check=True)
                 out = self.root / f"out-{layout}"
-                result = subprocess.run(["bash", "scripts/publish/sign-target-assets.sh", str(archive),
+                result = subprocess.run(["bash", "scripts/release/publish/sign-target-assets.sh", str(archive),
                                          str(self.packages), str(out)], cwd=ROOT, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 manifest = out / f"perry-target-wasm32-wasip2-{VERSION}.tgz.update.json"

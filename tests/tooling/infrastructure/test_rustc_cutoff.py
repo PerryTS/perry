@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""scripts/rustc_cutoff.py skips rustc only when every input has the same content."""
+"""scripts/build/rustc_cutoff.py skips rustc only when every input has the same content."""
 from contextlib import chdir, redirect_stderr
 import io
 import os
@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-WRAPPER = Path(__file__).resolve().parents[3] / "scripts" / "rustc_cutoff.py"
+WRAPPER = Path(__file__).resolve().parents[3] / "scripts/build" / "rustc_cutoff.py"
 sys.path.insert(0, str(WRAPPER.parent))
 import rustc_cutoff as cutoff
 

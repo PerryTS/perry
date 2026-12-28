@@ -268,7 +268,7 @@ fn gc_rebaseline_arena_trigger_after_collection(
         // carries `pct=`/`step=` for both arms so the claim is read off a
         // capture instead of estimated from a neighbour.
         GC_STEP_BYTES.with(|c| c.set(step));
-        // `[gc-step]` stays an ArenaBytes-only line: `scripts/gc_repsel_matrix.sh`
+        // `[gc-step]` stays an ArenaBytes-only line: `scripts/gc/gc_repsel_matrix.sh`
         // sums every `sweep_freed=` it can grep, so printing it for the malloc
         // arm too would double-count that arm's reclaim (already reported on its
         // `[gc-copy-minor]` line) in the ratchet. The malloc arm is attributed
@@ -314,7 +314,7 @@ fn gc_rebaseline_arena_trigger_after_collection(
     GC_TRIGGER_ARMED.with(|a| a.set(true));
     if crate::gc::diagnostic_hooks::enabled() {
         // Field names deliberately disjoint from the `[gc-step]` line above and
-        // from the `[gc-copy-minor]` line: `scripts/gc_repsel_matrix.sh` sums
+        // from the `[gc-copy-minor]` line: `scripts/gc/gc_repsel_matrix.sh` sums
         // every `sweep_freed=`/`freed_bytes=` it can grep, so a second line
         // carrying those keys would double-count reclaim in the ratchet.
         eprintln!(

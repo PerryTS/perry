@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/check'))
 
 from check_no_realm_companions import ALLOWED, companions, violations
 

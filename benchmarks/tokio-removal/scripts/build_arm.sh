@@ -14,7 +14,7 @@ s=$(date +%s.%N)
 rc=$?; e=$(date +%s.%N)
 log "core rc=$rc wall=$(echo "$e - $s" | bc) load=$(cut -d' ' -f1-3 /proc/loadavg)"
 mkdir -p $OUT/core; cp -p target/release/libperry_runtime.a target/release/libperry_stdlib.a target/release/perry $OUT/core/ 
-EXT=$(./scripts/release_ext_packages.sh | sed 's/^/-p /' | tr '\n' ' ')
+EXT=$(./scripts/release/release_ext_packages.sh | sed 's/^/-p /' | tr '\n' ' ')
 s=$(date +%s.%N)
 /usr/bin/time -v -o $OUT/time_ext.txt nice -n 10 cargo build --release -j4 -p perry -p perry-runtime-static -p perry-stdlib-static $EXT > $OUT/build_ext.log 2>&1
 rc=$?; e=$(date +%s.%N)

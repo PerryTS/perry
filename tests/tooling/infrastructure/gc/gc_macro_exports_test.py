@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/gc'))
 
 from gc_root_dominance_check import runtime_symbols, macro_generated_symbols
 

@@ -2,7 +2,7 @@
 //! `Intl.Segmenter` segment record shares.
 //!
 //! Exactly the shape `iter_result_keys.rs` guards, for the same reason and
-//! with the same failure mode: `scripts/gc_root_dominance_check.py` reads
+//! with the same failure mode: `scripts/gc/gc_root_dominance_check.py` reads
 //! emitted LLVM IR, so a thread-local holding a `*mut ArrayHeader` into the
 //! heap is structurally invisible to it, and the runtime scanner is the only
 //! thing between this cache and a use-after-free. Being a cache rather than a

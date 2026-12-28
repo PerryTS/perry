@@ -1,6 +1,6 @@
 //! Native payloads for binding crates: an ordinary JS object that owns a
 //! `Box<T>` of the binding's Rust state (#11919; the pattern and its rules are
-//! `docs/native-payload-pattern.md` in the perry repo).
+//! `docs/src/internals/native-payload.md` in the perry repo).
 //!
 //! The runtime's `native_payload` module is generic over `T`, which a
 //! separately linked binding cannot instantiate. A binding declares its

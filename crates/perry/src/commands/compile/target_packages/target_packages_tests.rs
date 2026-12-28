@@ -504,7 +504,7 @@ fn source_build_commands_name_the_crate_and_directory_of_an_archive() {
         (
             "libperry_runtime.a",
             Some("wasm32-wasip1"),
-            "scripts/wasi_build_runtime.sh wasm32-wasip1 ",
+            "python3 scripts/wasi/wasi_build_runtime.py wasm32-wasip1 ",
             "target/wasm32-wasip1/release",
         ),
     ] {

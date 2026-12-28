@@ -131,7 +131,7 @@ pub(crate) unsafe fn ensure_reserved_floor_keys(obj: *mut ObjectHeader) -> bool 
     }
     // NaN-boxed handles rather than `root_raw_*_ptr`, so every reload is a
     // `get_nanbox_f64` at the point of use and this module stays out of
-    // `scripts/raw_handle_debt.py`'s ledger (same idiom as
+    // `scripts/check/raw_handle_debt.py`'s ledger (same idiom as
     // `array/iterator.rs::js_iterator_to_array`).
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
