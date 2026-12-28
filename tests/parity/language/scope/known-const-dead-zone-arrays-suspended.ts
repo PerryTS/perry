@@ -229,6 +229,15 @@ function* generatorClosure(): Generator<unknown> {
     return SIZES[1];
   }
 }
+function* generatorClosureWithoutWait(): Generator<unknown> {
+  const first = () => SIZES[0];
+  const early = `${read(first)} ${read(hoisted)}`;
+  const SIZES = [1, 20];
+  yield `${early} ${read(first)} ${read(hoisted)}`;
+  function hoisted(): number {
+    return SIZES[1];
+  }
+}
 async function asyncClosure(): Promise<unknown> {
   const first = () => SIZES[0];
   const early = read(first);
@@ -238,6 +247,15 @@ async function asyncClosure(): Promise<unknown> {
   const declared = `${read(first)} ${read(hoisted)}`;
   await null;
   return `${early} ${waited} ${declared} ${read(first)} ${read(hoisted)}`;
+  function hoisted(): number {
+    return SIZES[1];
+  }
+}
+async function asyncClosureWithoutWait(): Promise<unknown> {
+  const first = () => SIZES[0];
+  const early = `${read(first)} ${read(hoisted)}`;
+  const SIZES = [1, 20];
+  return `${early} ${read(first)} ${read(hoisted)}`;
   function hoisted(): number {
     return SIZES[1];
   }
@@ -253,6 +271,15 @@ async function* asyncGeneratorClosure(): AsyncGenerator<unknown> {
   yield "wait";
   await null;
   yield `${early} ${waited} ${declared} ${read(first)} ${read(hoisted)}`;
+  function hoisted(): number {
+    return SIZES[1];
+  }
+}
+async function* asyncGeneratorClosureWithoutWait(): AsyncGenerator<unknown> {
+  const first = () => SIZES[0];
+  const early = `${read(first)} ${read(hoisted)}`;
+  const SIZES = [1, 20];
+  yield `${early} ${read(first)} ${read(hoisted)}`;
   function hoisted(): number {
     return SIZES[1];
   }
@@ -274,8 +301,11 @@ async function main(): Promise<void> {
   await attempt("asyncGeneratorIndex 1", () => asyncGeneratorIndex(1));
   await attempt("asyncGeneratorLoop 1", () => asyncGeneratorLoop(1));
   await attempt("generatorClosure", generatorClosure);
+  await attempt("generatorClosureWithoutWait", generatorClosureWithoutWait);
   await attempt("asyncClosure", asyncClosure);
+  await attempt("asyncClosureWithoutWait", asyncClosureWithoutWait);
   await attempt("asyncGeneratorClosure", asyncGeneratorClosure);
+  await attempt("asyncGeneratorClosureWithoutWait", asyncGeneratorClosureWithoutWait);
 }
 main();
 export {};
