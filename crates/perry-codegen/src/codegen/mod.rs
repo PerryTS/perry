@@ -1569,6 +1569,37 @@ fn lower_module(
         );
         cross_module.scope_map.admit_int_cells(cells);
     }
+    crate::layout_desc::function_families::collect(
+        hir,
+        &cross_module.wpfacts.constructed,
+        FamilySources {
+            func_names: &func_names,
+            prefix_name: &module_prefix,
+            globals: &module_globals,
+            closures: &closures,
+            boxed: &module_boxed_vars,
+            scopes: &cross_module.scope_map,
+        },
+        permanent_image && crate::target_layout::inline_births_admitted(&triple),
+    );
+    // The births pre-pass ends here: the analyses below serve the bodies, and
+    // the layouts read none of them.
+    if collect_births {
+        crate::layout_desc::emit_module_layouts(
+            &mut llmod,
+            &mut strings,
+            hir,
+            &module_prefix,
+            ModuleLayoutInputs {
+                permanent_image,
+                layouts: &opts.program_layouts,
+                is_entry_module: opts.is_entry_module,
+                namespace: &opts.namespace_entries,
+                adopts_cjs_exports: cross_module.namespace_adopts_cjs_exports,
+            },
+        );
+        return Ok(None);
+    }
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
     cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);
@@ -1655,35 +1686,6 @@ fn lower_module(
     // inside an arrow callback. Lazy emission tracks declares at the
     // actual emission point so any path the lowering reaches is covered.
 
-    crate::layout_desc::function_families::collect(
-        hir,
-        &cross_module.wpfacts.constructed,
-        FamilySources {
-            func_names: &func_names,
-            prefix_name: &module_prefix,
-            globals: &module_globals,
-            closures: &closures,
-            boxed: &module_boxed_vars,
-            scopes: &cross_module.scope_map,
-        },
-        permanent_image && crate::target_layout::inline_births_admitted(&triple),
-    );
-    if collect_births {
-        crate::layout_desc::emit_module_layouts(
-            &mut llmod,
-            &mut strings,
-            hir,
-            &module_prefix,
-            ModuleLayoutInputs {
-                permanent_image,
-                layouts: &opts.program_layouts,
-                is_entry_module: opts.is_entry_module,
-                namespace: &opts.namespace_entries,
-                adopts_cjs_exports: cross_module.namespace_adopts_cjs_exports,
-            },
-        );
-        return Ok(None);
-    }
     // Step 5C: a method site whose static lane names one of these bodies
     // calls it directly, so it needs each body's exact parameter count.
     static_constfn::set_module_body_arities(&module_prefix, &collected.closure_arities);
