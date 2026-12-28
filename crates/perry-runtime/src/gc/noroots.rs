@@ -162,10 +162,9 @@ fn returns_into_code(word: u64) -> bool {
 /// The malloc object a word names: a tracked start (boxed or raw), or, raw
 /// only, a tracked header address.
 fn malloc_named(word: u64) -> Option<*mut GcHeader> {
-    let tag = word & TAG_MASK;
-    let boxed = tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG;
+    let boxed = crate::value::is_heap_ref_bits(word);
     let a = if boxed {
-        (word & POINTER_MASK) as usize
+        crate::value::heap_ref_addr(word)
     } else if (0x1000..1u64 << 48).contains(&word) {
         word as usize
     } else {

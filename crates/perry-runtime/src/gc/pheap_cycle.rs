@@ -120,11 +120,22 @@ fn sabotage(what: u8) -> bool {
         != 0
 }
 
+/// The address a word would name as a reference: its low 48 bits, or for a
+/// growing string its cell (`value::heap_ref_addr`: that form stores the
+/// address shifted).
+#[inline(always)]
+fn word_addr(word: u64) -> usize {
+    if crate::value::is_growing_string_bits(word) {
+        return crate::value::heap_ref_addr(word);
+    }
+    (word & 0x0000_FFFF_FFFF_FFFF) as usize
+}
+
 /// Is the word a reference to a page-heap cell that is still young after
 /// this collection? Tag bits are dropped without a decode: a number that
 /// happens to name such a cell only keeps its parent listed.
 pub(super) fn young_after(word: u64) -> bool {
-    let user = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+    let user = word_addr(word);
     user > GC_HEADER_SIZE
         && crate::pheap::contains(user)
         && crate::pheap::stays_young((user - GC_HEADER_SIZE) as *mut u8)
@@ -192,7 +203,7 @@ pub(super) fn reconstruct_remembered() {
     });
     super::MALLOC_STATE.with(|m| parents.extend(m.borrow().objects.iter().copied()));
     let young_now = |word: u64| {
-        let user = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+        let user = word_addr(word);
         user > GC_HEADER_SIZE && crate::pheap::is_young_cell(user - GC_HEADER_SIZE)
     };
     for header in parents {

@@ -624,12 +624,9 @@ fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
 /// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap
 /// that `word` names (none, or up to four for a raw word).
 pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
-    let tag = word & 0xFFFF_0000_0000_0000;
-    if tag == crate::value::POINTER_TAG
-        || tag == crate::value::STRING_TAG
-        || tag == crate::value::BIGINT_TAG
-    {
-        let a = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+    // A growing string does not store the address of its cell as it is.
+    if crate::value::is_heap_ref_bits(word) {
+        let a = crate::value::heap_ref_addr(word);
         if let Some(cell) = super::cell_of(a) {
             if cell.header as usize + 8 == a {
                 f(cell, Form::Boxed);
