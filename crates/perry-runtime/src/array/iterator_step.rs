@@ -285,20 +285,66 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
 crate::cteval!(pure);
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
+/// `flags` holds the `perry_abi::RECORD_ENTER_*` bits. Bit 0 of the verdict is
+/// the iterator protocol, bit 1 the packed-f64 admission, and the bits above
+/// [`perry_abi::RECORD_ITERATOR_KIND_SHIFT`] the kind of a built-in iterator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_enter(
     record: *mut super::iterator_stack_record::ArrayStackRecord,
     iterator_writable: u32,
-    counted: u32,
+    flags: u32,
 ) -> i32 {
     let value = std::ptr::read_volatile(std::ptr::addr_of!((*record).payload));
-    array_record_enter(
+    let verdict = array_record_enter(
         value,
         std::ptr::addr_of_mut!((*record).payload),
         iterator_writable,
-        counted != 0,
+        flags & perry_abi::RECORD_ENTER_COUNTED != 0,
         record,
+    );
+    if verdict != 1 || flags & perry_abi::RECORD_ENTER_ITERATOR_KIND == 0 {
+        return verdict;
+    }
+    let kind = builtin_iterator_kind(
+        std::ptr::read_volatile(std::ptr::addr_of!((*record).payload)),
+        std::ptr::read_volatile(std::ptr::addr_of!((*record).next)),
+    );
+    verdict
+        | kind.map_or(0, |kind| {
+            (kind + 1) << perry_abi::RECORD_ITERATOR_KIND_SHIFT
+        })
+}
+
+/// The `perry_abi::ITERATOR_KIND_*` of `iter`, when a step of it through the
+/// captured `next` is the built-in advance over an Array, a `Map` or a `Set`
+/// and touches only the slots of the object.
+unsafe fn builtin_iterator_kind(iter: f64, next: f64) -> Option<i32> {
+    let header = crate::value::addr_class::pointer_value_header(iter.to_bits())?;
+    if crate::gc_type_is_not_object!(header.obj_type) {
+        return None;
+    }
+    let obj = js_nanbox_get_pointer(iter) as *mut ObjectHeader;
+    let slot_count = match (*obj).class_id {
+        crate::array::ARRAY_ITERATOR_CLASS_ID => perry_abi::ITERATOR_KIND_SLOT + 1,
+        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID
+        | crate::collection_iter_object::SET_ITERATOR_CLASS_ID => {
+            perry_abi::ITERATOR_EPOCH_SLOT + 1
+        }
+        _ => return None,
+    };
+    if !crate::object::iterator_step_method_is_builtin(obj, next) {
+        return None;
+    }
+    let slots = crate::collection_iter_object::inline_iterator_slots(obj, slot_count as u32)?;
+    crate::value::addr_class::pointer_value_header(*slots.add(perry_abi::ITERATOR_BACKING_SLOT))?;
+    let kind = f64::from_bits(*slots.add(perry_abi::ITERATOR_KIND_SLOT)) as i32;
+    matches!(
+        kind,
+        perry_abi::ITERATOR_KIND_VALUES
+            | perry_abi::ITERATOR_KIND_KEYS
+            | perry_abi::ITERATOR_KIND_ENTRIES
     )
+    .then_some(kind)
 }
 
 #[cold]

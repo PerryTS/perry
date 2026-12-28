@@ -25,22 +25,21 @@ use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_poin
 /// Class id reserved for Map iterators. Sits just past the array iterator
 /// id (0xFFFF0006) in the 0xFFFF prefix reserved for runtime-defined
 /// classes.
-pub const MAP_ITERATOR_CLASS_ID: u32 = 0xFFFF_0007;
+pub use perry_abi::MAP_ITERATOR_CLASS_ID;
 /// Class id reserved for Set iterators.
-pub const SET_ITERATOR_CLASS_ID: u32 = 0xFFFF_0008;
+pub use perry_abi::SET_ITERATOR_CLASS_ID;
 
 /// Iterator kind tags — matches the i32 stored in field 2.
-const KIND_KEYS: i32 = 1;
-const KIND_VALUES: i32 = 0;
-const KIND_ENTRIES: i32 = 2;
+const KIND_KEYS: i32 = perry_abi::ITERATOR_KIND_KEYS;
+const KIND_VALUES: i32 = perry_abi::ITERATOR_KIND_VALUES;
+const KIND_ENTRIES: i32 = perry_abi::ITERATOR_KIND_ENTRIES;
 
-/// The fields of a built-in iterator object: what it iterates, the next index,
-/// one of the `KIND_*` and, for a `Map` or a `Set`, the compaction epoch that
-/// the index counts from.
-pub(crate) const BACKING_FIELD: u32 = 0;
-pub(crate) const CURSOR_FIELD: u32 = 1;
-pub(crate) const KIND_FIELD: u32 = 2;
-pub(crate) const EPOCH_FIELD: u32 = 3;
+/// The fields of a built-in iterator object, which compiled loops read and
+/// write too.
+pub(crate) const BACKING_FIELD: u32 = perry_abi::ITERATOR_BACKING_SLOT as u32;
+pub(crate) const CURSOR_FIELD: u32 = perry_abi::ITERATOR_CURSOR_SLOT as u32;
+pub(crate) const KIND_FIELD: u32 = perry_abi::ITERATOR_KIND_SLOT as u32;
+pub(crate) const EPOCH_FIELD: u32 = perry_abi::ITERATOR_EPOCH_SLOT as u32;
 
 /// Methods implemented intrinsically by the Map/Set iterator class-id
 /// dispatcher. `return` and `throw` deliberately are not here: ordinary

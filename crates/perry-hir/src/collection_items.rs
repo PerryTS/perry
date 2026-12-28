@@ -8,11 +8,13 @@
 //! the bindings and off each local that got its type from one (`const y = x`,
 //! `x ?? [1]`, `x[0]`), and turns the Date nodes on such a local back into the
 //! calls they are.
+use crate::analysis::collect_local_refs_stmt;
 use crate::folded_call::{Receiver, folded_call};
 use crate::ir::{Expr, Module, Stmt};
+use crate::iterator_record::{runtime, walk_stmt};
 use crate::statement_lists::each_list;
 use crate::types::{LocalId, Type};
-use crate::walker::walk_expr_children_mut;
+use crate::walker::{stmt_any_expr, walk_expr_children, walk_expr_children_mut};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The name of the local that holds the item of a loop with such bindings
@@ -250,4 +252,137 @@ fn unfold_dates(e: &mut Expr, dates: &BTreeMap<LocalId, String>) {
         };
     }
     walk_expr_children_mut(e, &mut |c| unfold_dates(c, dates));
+}
+
+/// The runtime method that [`mark_reads`] wraps a read in.
+pub const READ: &str = "collectionItemRead";
+
+/// What a read takes from the item of a loop over entries.
+#[derive(Clone, Copy)]
+pub enum ItemPart {
+    Key,
+    Value,
+    Length,
+}
+
+/// The local and the part that `e` reads, when it is `x[0]`, `x[1]` or
+/// `x.length`.
+pub fn read_of(e: &Expr) -> Option<(LocalId, ItemPart)> {
+    let (object, part) = match e {
+        Expr::IndexGet { object, index, .. } => match index.as_ref() {
+            Expr::Integer(0) => (object, ItemPart::Key),
+            Expr::Integer(1) => (object, ItemPart::Value),
+            _ => return None,
+        },
+        Expr::PropertyGet {
+            object, property, ..
+        } if property == "length" => (object, ItemPart::Length),
+        _ => return None,
+    };
+    match object.as_ref() {
+        Expr::LocalGet(id) => Some((*id, part)),
+        _ => None,
+    }
+}
+
+/// Mark each read of the item of a loop over a typed collection that is only
+/// read by [`read_of`]: codegen answers such a read from the entry and makes no
+/// pair. The mark keeps the read apart from every lowering that knows an
+/// element read by its form.
+pub fn mark_reads(module: &mut Module) {
+    let mut items = BTreeSet::new();
+    each_list(module, &mut |list| {
+        each_let(list, &mut |id, name, _, init| {
+            let copies = matches!(init, Some(Expr::LocalGet(of)) if items.contains(of));
+            if name.starts_with(VALUE) || copies {
+                items.insert(id);
+            }
+        });
+        for at in 1..list.len() {
+            let (head, rest) = list.split_at_mut(at);
+            let Stmt::Let {
+                id,
+                mutable: false,
+                init: Some(Expr::LocalGet(_)),
+                ..
+            } = &head[at - 1]
+            else {
+                continue;
+            };
+            if !items.contains(id) {
+                continue;
+            }
+            let mut reads = 0;
+            for s in rest.iter_mut() {
+                walk_stmt(s, &mut |e| each_read(e, *id, &mut |_| reads += 1));
+            }
+            if reads == 0 || reads != uses(rest, *id) {
+                continue;
+            }
+            for s in rest {
+                walk_stmt(s, &mut |e| {
+                    each_read(e, *id, &mut |read| {
+                        let of = std::mem::replace(read, Expr::Undefined);
+                        *read = runtime(READ, vec![of], 0);
+                    })
+                });
+            }
+        }
+    });
+}
+
+/// Whether `stmts` reads `item`, and by marked reads alone.
+pub fn only_read(stmts: &[Stmt], item: LocalId) -> bool {
+    fn marked(e: &Expr, item: LocalId) -> usize {
+        let mut reads = 0;
+        if let Expr::NativeMethodCall { method, args, .. } = e
+            && method == READ
+            && matches!(read_of(&args[0]), Some((id, _)) if id == item)
+        {
+            reads += 1;
+        }
+        walk_expr_children(e, &mut |c| reads += marked(c, item));
+        reads
+    }
+    let mut reads = 0;
+    for s in stmts {
+        stmt_any_expr(s, &mut |e| {
+            reads += marked(e, item);
+            false
+        });
+    }
+    reads > 0 && reads == uses(stmts, item)
+}
+
+fn uses(stmts: &[Stmt], item: LocalId) -> usize {
+    let mut refs = Vec::new();
+    let mut visited = Default::default();
+    for s in stmts {
+        collect_local_refs_stmt(s, &mut refs, &mut visited);
+    }
+    refs.iter().filter(|id| **id == item).count()
+}
+
+/// Hand `f` each read of `item` in `e`, a closure's body aside. A read that is
+/// more than a value is left out: a callee (its receiver is `item`) and the
+/// operand of `delete`.
+fn each_read(e: &mut Expr, item: LocalId, f: &mut impl FnMut(&mut Expr)) {
+    let reads = |e: &Expr| matches!(read_of(e), Some((id, _)) if id == item);
+    match &*e {
+        Expr::Closure { .. } => return,
+        Expr::Call { callee, .. }
+        | Expr::CallSpread { callee, .. }
+        | Expr::RegionCall { callee, .. }
+        | Expr::JsCallValue { callee, .. }
+        | Expr::Delete(callee)
+            if reads(callee) =>
+        {
+            return;
+        }
+        _ => {}
+    }
+    if reads(e) {
+        return f(e);
+    }
+    walk_expr_children_mut(e, &mut |c| each_read(c, item, f));
 }

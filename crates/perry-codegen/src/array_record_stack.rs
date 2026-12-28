@@ -536,16 +536,17 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
+            let mut flags = u32::from(counted) * perry_abi::RECORD_ENTER_COUNTED;
+            if r.collection.as_ref().is_some_and(|slots| slots.of_view()) {
+                flags |= perry_abi::RECORD_ENTER_ITERATOR_KIND;
+            }
+            let flags = flags.to_string();
             let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
             let enter = |ctx: &mut FnCtx<'_>| {
                 ctx.block().call(
                     I32,
                     "js_array_record_stack_enter",
-                    &[
-                        (PTR, &r.base),
-                        (I32, &writable),
-                        (I32, if counted { "1" } else { "0" }),
-                    ],
+                    &[(PTR, &r.base), (I32, &writable), (I32, &flags)],
                 )
             };
             let (verdict, kind) = match &r.collection {
@@ -570,6 +571,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 kind
             };
             return Ok(Some(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs)));
+        }
+        perry_hir::collection_items::READ => {
+            return crate::collection_record::lower_read(ctx, &args[0]).map(Some);
         }
         "arrayRecordForUpdate" => {
             if args

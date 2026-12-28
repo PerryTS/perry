@@ -249,6 +249,7 @@ pub(super) fn run(
         let locals = super::super::program_facts::trunc_locals(&program_facts, path);
         perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
         perry_hir::collection_items::untrust_items(module);
+        perry_hir::collection_items::mark_reads(module);
     }
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module

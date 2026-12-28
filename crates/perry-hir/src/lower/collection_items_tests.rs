@@ -144,3 +144,33 @@ fn a_binding_has_no_trusted_type() {
     let (ty, _) = declared(own, "y");
     assert!(matches!(ty, Type::Array(_)), "{own}: {ty:?}");
 }
+
+/// How many reads `mark_reads` marks in a loop over a typed `Map`.
+fn marked(body: &str) -> usize {
+    let source = format!("{DECL}for (const e of shelves) {{ {body} }}");
+    let mut cache = SourceCache::new();
+    let parsed = perry_parser::parse_typescript_with_cache(&source, "items.ts", &mut cache)
+        .expect("parse should succeed");
+    let mut module =
+        crate::lower_module(&parsed.module, "test", "items.ts").expect("lower should succeed");
+    crate::collection_items::mark_reads(&mut module);
+    format!("{module:?}")
+        .matches(crate::collection_items::READ)
+        .count()
+}
+
+#[test]
+fn an_item_is_marked_when_every_use_is_a_plain_read() {
+    for (body, reads) in [
+        ("console.log(e[0]);", 1),
+        ("while (e.length > 2) { console.log(e[0], e[1].size); }", 3),
+        ("console.log(e[0]); console.log(e);", 0),
+        ("console.log(e[2]);", 0),
+        ("(e as any)[0]();", 0),
+        ("delete (e as any)[0];", 0),
+        ("(e as any)[0] = 1; console.log(e[0]);", 0),
+        ("console.log(() => e[0]);", 0),
+    ] {
+        assert_eq!(marked(body), reads, "{body}");
+    }
+}

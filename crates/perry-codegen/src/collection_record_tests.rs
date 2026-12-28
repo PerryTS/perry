@@ -290,6 +290,71 @@ fn a_loop_that_needs_the_pair_makes_it_inline() {
     }
 }
 
+/// A body that only reads the item's elements gets them from the entry: a loop
+/// that is typed as one over entries makes no pair, a nested loop's body
+/// included.
+#[test]
+fn a_body_that_only_reads_the_item_makes_no_pair() {
+    let marked = |source: &str, body: &str| {
+        ir_after(
+            &format!(
+                "declare function g(x: any): any;\nexport function f(m: Map<string, number>): any {{ let t: any = 0; for (const e of {source}) {{ {body} }} return t; }}\n"
+            ),
+            perry_hir::collection_items::mark_reads,
+        )
+    };
+    for source in ["m", "m.entries()"] {
+        for body in [
+            "t += e[1];",
+            "t += e[0].length + e[1] + e.length;",
+            "for (let i = 0; i < 2; i++) g(e[0]);",
+            "for (const [k, v] of m) g(e[0] + v);",
+        ] {
+            let f = marked(source, body);
+            assert!(has_block(&f, "collection.read.entry"), "{body}: {f}");
+            assert!(!has_block(&f, "collection.make_pair"), "{body}: {f}");
+            assert!(!dispatches(&f, 8), "{body}: {f}");
+        }
+        for body in [
+            "g(e);",
+            "g(e[0]); g(e);",
+            "(e[1] as any)(1);",
+            "g(() => e[1]);",
+            "(e as any)[1] = 2; t += e[1];",
+        ] {
+            let f = marked(source, body);
+            assert!(!has_block(&f, "collection.read.entry"), "{body}: {f}");
+            assert!(has_block(&f, "collection.make_pair"), "{body}: {f}");
+        }
+    }
+}
+
+/// A method may return a built-in iterator that the program holds too: a step
+/// reads its next entry and advances the index in the object, with no call.
+#[test]
+fn a_returned_iterator_steps_in_place() {
+    for (head, method) in [("k", "keys"), ("v", "values"), ("[k, v]", "entries")] {
+        let f = view_loop(head, method);
+        for name in ["view.iterator", "view.backing", "view.of", "view.past"] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                assert!(
+                    !block.iter().any(|i| may_collect(i)),
+                    "{method} {name}: {block:#?}"
+                );
+            }
+        }
+        // The value of a loop over an iterator is never taken for an entry.
+        for block in blocks(&f, "collection.iterator") {
+            assert!(
+                block.iter().any(|i| i.starts_with("store i32 0,")),
+                "{block:#?}"
+            );
+        }
+    }
+}
+
 /// A program's own `values()` may return an array, which keeps its indexed head.
 #[test]
 fn a_loop_over_a_call_keeps_the_indexed_head() {
@@ -303,10 +368,13 @@ fn a_loop_over_a_call_keeps_the_indexed_head() {
 /// as the function: every way out of the loop has to clear them.
 #[test]
 fn every_way_out_of_the_loop_drops_the_last_entry() {
-    for exit in ["g(1)", "break", "break outer", "continue outer", "return 2"] {
-        let f = ir(&format!(
-            "declare function g(x: any): any;\nexport function f(m: any): any {{ outer: for (;;) {{ for (const [k, v] of m) {{ if (g(k)) {exit}; g(v); }} g(0); }} return 1; }}\n"
-        ));
+    let exits = ["g(1)", "break", "break outer", "continue outer", "return 2"];
+    let heads = [("[k, v]", "k", "v"), ("e", "e[0]", "e[1]")];
+    for (exit, (head, k, v)) in exits.iter().flat_map(|e| heads.map(|head| (e, head))) {
+        let src = format!(
+            "declare function g(x: any): any;\nexport function f(m: Map<any, any>): any {{ outer: for (;;) {{ for (const {head} of m) {{ if (g({k})) {exit}; g({v}); }} g(0); }} return 1; }}\n"
+        );
+        let f = ir_after(&src, perry_hir::collection_items::mark_reads);
         let clears = format!("store volatile double {},", super::undefined());
         // The one place that every completion of the loop passes.
         let releases = blocks(&f, "if.then")
@@ -314,7 +382,7 @@ fn every_way_out_of_the_loop_drops_the_last_entry() {
             .map(|block| block.iter().filter(|i| i.starts_with(&clears)).count())
             .filter(|count| *count > 0);
         // The source, the key and the value.
-        assert_eq!(releases.collect::<Vec<_>>(), [3], "{exit}: {f}");
+        assert_eq!(releases.collect::<Vec<_>>(), [3], "{head} {exit}: {f}");
     }
 }
 

@@ -32,12 +32,12 @@ use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_poin
 /// Class id reserved for array iterators. Sits adjacent to the Buffer
 /// iterator id (0xFFFF0005) in the 0xFFFF prefix reserved for
 /// runtime-defined classes.
-pub const ARRAY_ITERATOR_CLASS_ID: u32 = 0xFFFF_0006;
+pub use perry_abi::ARRAY_ITERATOR_CLASS_ID;
 
 /// Iterator kind tags — matches the i32 stored in field 2.
-const KIND_VALUES: i32 = 0;
-const KIND_KEYS: i32 = 1;
-const KIND_ENTRIES: i32 = 2;
+const KIND_VALUES: i32 = perry_abi::ITERATOR_KIND_VALUES;
+const KIND_KEYS: i32 = perry_abi::ITERATOR_KIND_KEYS;
+const KIND_ENTRIES: i32 = perry_abi::ITERATOR_KIND_ENTRIES;
 /// Values iterator over a live Arguments exotic object. Unlike an Array
 /// iterator this reads `length` and each indexed property from the Arguments
 /// object on every step, so mutations made before exhaustion are observable.
