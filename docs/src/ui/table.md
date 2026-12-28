@@ -115,4 +115,4 @@ link safe-default stubs.
 
 - [Widgets](widgets.md) — All available widgets
 - [Layout](layout.md) — Layout containers
-- [Events](events.md) — Event handling
+- [Events](state.md#events) — Event handling

@@ -1,5 +1,5 @@
 // demonstrates: per-API thread snippets shown in docs/src/threading/*.md
-// docs: docs/src/threading/spawn.md, parallel-map.md, parallel-filter.md, overview.md
+// docs: docs/src/threading/overview.md
 // platforms: macos, linux
 
 // Each ANCHOR block below is the exact code that the threading docs render

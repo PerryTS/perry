@@ -74,7 +74,7 @@ Many libraries can write their code before you compile instead, see
 
 The compiler follows the function through other names (`const F = Function`), `(0, eval)`, `globalThis.eval`, `call`, `apply` and `bind`, `Reflect.apply` and `Reflect.construct`, a class that extends `Function`, and the `constructor` of a function that the module declares.
 
-This check helps you to notice such code. It does not see every call and it is no barrier; use the operating system for that.
+This check helps you to notice such code. It does not see every call and it is no barrier; use the operating system for that. `node:vm`, and `eval` or `Function` passed on as a value, are not refused.
 
 `setTimeout(text)` throws a `TypeError` as in Node. A `data:` import or an eval `Worker` whose text is built at run time fails when it is reached; `--strict-dynamic-import` refuses that `import()` at compile time.
 

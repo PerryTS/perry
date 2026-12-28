@@ -262,7 +262,7 @@ Perry also supports watchOS WidgetKit complications (separate from full apps):
 perry compile widget.ts --target watchos-widget --app-bundle-id com.example.app
 ```
 
-See [watchOS Complications](../widgets/watchos.md) for widget-specific documentation.
+See [watchOS Complications](../widgets/overview.md) for widget-specific documentation.
 
 ## Limitations
 
@@ -288,7 +288,7 @@ watchOS apps have inherent platform constraints compared to other Perry targets:
 ## Next Steps
 
 - [Publishing watchOS apps to the App Store](watchos-app-store.md) — fat binaries, the iOS-stub wrapper, and signing for a watch-only app
-- [watchOS Complications](../widgets/watchos.md) — WidgetKit complications
+- [watchOS Complications](../widgets/overview.md) — WidgetKit complications
 - [iOS](ios.md) — iOS platform reference
 - [Platform Overview](overview.md) — All platforms
 - [UI Overview](../ui/overview.md) — UI system
