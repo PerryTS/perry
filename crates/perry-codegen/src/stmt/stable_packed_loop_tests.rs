@@ -104,3 +104,53 @@ fn usable_clone_keeps_admission_and_descriptor() {
         "admission failure must retain fallback: {ir}"
     );
 }
+
+/// The number of reads of `row[j]` that may take the value an earlier read of
+/// the same iteration kept, in a loop over the rows of a captured array.
+fn kept_reads(body: &str) -> usize {
+    let ir = compile(&format!(
+        r#"
+        export function make(rows: any, other: any, x: any, y: any, bytes: Uint32Array) {{
+            return () => {{
+                let s: any = 0;
+                for (let i = 0, n = rows.length; i < n; i++) {{
+                    const row = rows[i];
+                    const [cx, cy] = [x, y];
+                    for (let j = 0, k = row.length; j < k; j++) {{ {body} }}
+                }}
+                return s;
+            }};
+        }}
+        "#
+    ));
+    assert!(
+        ir.contains("\nstable_packed.indexed_read.proof_clean")
+            || ir.contains("call i64 @js_packed_ecs_u32_loop_guard("),
+        "{body}: the rows have no guarded loop"
+    );
+    ir.matches("\nstable_packed.indexed_read.cache_hit").count()
+}
+
+#[test]
+fn a_repeated_read_keeps_its_value_only_where_no_store_can_reach_the_row() {
+    for body in [
+        "s ^= row[j]; s ^= row[j];",
+        "s += row[j]; if (j > 2) s += 1; s += row[j];",
+        "s ^= row[j]; bytes[j] = 1; s ^= row[j];",
+        "cx[row[j]] = cy[row[j]]; cy[row[j]] = cx[row[j]];",
+    ] {
+        assert!(kept_reads(body) > 0, "{body}");
+    }
+    for body in [
+        "s ^= row[j]; row[j] = 2.5; s ^= row[j];",
+        "s ^= row[j]; other[j] = 2.5; s ^= row[j];",
+        "s ^= row[j]; if (j > 2) row[j] = 2.5; s ^= row[j];",
+        "s ^= row[j]; if (j > 2) (row as number[])[j] = 2.5; s ^= row[j];",
+        "s ^= row[j]; for (let q = j; q <= j; q++) row[q] = 2.5; s ^= row[j];",
+        "s ^= row[j]; switch (j) { case 3: row[j] = 2.5; } s ^= row[j];",
+        "s ^= row[j]; j > 2 && (row[j] = 2.5); s ^= row[j];",
+        "s ^= row[j]; if (j > 2) row[j]++; s ^= row[j];",
+    ] {
+        assert_eq!(kept_reads(body), 0, "{body}");
+    }
+}
