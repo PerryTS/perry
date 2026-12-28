@@ -242,7 +242,7 @@ fn lower_stmts_from(
     // The list's frame of cell roots its direct statements initialize
     // (`binding_cell::ReadyCellRoots`).
     ctx.ready_cell_roots.push_list();
-    ctx.initialized_lets.push_list();
+    ctx.initialized_lets.ready.push_list();
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
     let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
@@ -268,7 +268,7 @@ fn lower_stmts_from(
     end_var_proofs(ctx, stmts);
     let_buffer_views::end_views_of_only_stores(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
-    ctx.initialized_lets.pop_list();
+    ctx.initialized_lets.ready.pop_list();
     lowered
 }
 
@@ -449,9 +449,9 @@ fn lower_stmts_list(
             id, init: Some(_), ..
         } = &stmts[i]
         {
-            ctx.initialized_lets.note_stored(*id);
-            ctx.initialized_lets.settle([*id]);
-            if let Some(flag) = ctx.declared_flags.get(id).cloned()
+            ctx.initialized_lets.ready.note_stored(*id);
+            ctx.initialized_lets.ready.settle([*id]);
+            if let Some(flag) = ctx.initialized_lets.flags.get(id).cloned()
                 && !ctx.block().is_terminated()
             {
                 ctx.block().store(crate::types::I1, "true", &flag);

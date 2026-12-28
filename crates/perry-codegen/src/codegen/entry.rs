@@ -1166,7 +1166,6 @@ pub(super) fn compile_module_entry(
             numeric_order_functions: cross_module.numeric_order_functions,
             numeric_order_closures: cross_module.numeric_order_closures,
             initialized_lets: Default::default(),
-            declared_flags: Default::default(),
             program_has_worker: cross_module.program_has_worker,
             program_has_tla: cross_module.program_has_tla,
             program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,

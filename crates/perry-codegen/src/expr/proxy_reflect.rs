@@ -31,6 +31,9 @@
 //! * `Reflect.construct`'s capture write-back reads the call's own result, so
 //!   it needs no operand root — it is below every lowering.
 
+#[cfg(test)]
+mod constant_key_store_tests;
+
 use anyhow::Result;
 use perry_hir::Expr;
 

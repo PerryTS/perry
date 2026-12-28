@@ -109,7 +109,7 @@ pub(crate) fn lower_switch(
     for id in &flagged {
         let flag = ctx.func.alloca_entry(crate::types::I1);
         ctx.block().store(crate::types::I1, "false", &flag);
-        ctx.declared_flags.insert(*id, flag);
+        ctx.initialized_lets.flags.insert(*id, flag);
     }
 
     if let Some(plan) = &integer_plan {
@@ -267,7 +267,7 @@ pub(crate) fn lower_switch(
     }
 
     for id in &flagged {
-        ctx.declared_flags.remove(id);
+        ctx.initialized_lets.flags.remove(id);
     }
     ctx.loop_targets.pop();
     crate::expr::resume_locals::end_dispatch(ctx);

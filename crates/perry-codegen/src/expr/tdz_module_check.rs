@@ -14,9 +14,12 @@
 //! turn it into the value the declarator installs later, which is exactly the
 //! dead-zone read the check exists to catch.
 
+use std::collections::{BTreeSet, HashSet};
+
 use anyhow::{Result, anyhow};
-use perry_hir::Expr;
+use perry_hir::analysis::{collect_local_refs_expr, collect_local_refs_stmt};
 use perry_hir::tdz_check::{TDZ_CHECK, TDZ_CHECK_THEN};
+use perry_hir::{Expr, Stmt};
 
 use super::FnCtx;
 use crate::types::{DOUBLE, I1, I64};
@@ -26,25 +29,54 @@ use crate::types::{DOUBLE, I1, I64};
 /// function has replaced it. A closure and another `case` of a `switch` are
 /// not behind the declaration.
 pub(crate) fn read_can_throw(ctx: &FnCtx<'_>, id: u32) -> bool {
-    ctx.strings.tdz_seeded.contains(&id) && !ctx.initialized_lets.is_ready(id)
+    ctx.strings.tdz_seeded.contains(&id) && !ctx.initialized_lets.ready.is_ready(id)
 }
 
 /// Whether [`emit_is_declared`] can answer for `id` here.
 pub(crate) fn declared_is_testable(ctx: &FnCtx<'_>, id: u32) -> bool {
     ctx.strings.tdz_binding_names.contains_key(&id)
         && !ctx.module_globals.contains_key(&id)
-        && (ctx.declared_flags.contains_key(&id) || ctx.trusted_box_capture_ptrs.contains_key(&id))
+        && (ctx.initialized_lets.flags.contains_key(&id)
+            || ctx.trusted_box_capture_ptrs.contains_key(&id))
 }
 
 /// An `i1`: the declaration of `id` has run. The test never throws, so a loop
 /// can make it once in front of its rounds: a declaration that has run stays so.
 pub(crate) fn emit_is_declared(ctx: &mut FnCtx<'_>, id: u32) -> String {
-    if let Some(flag) = ctx.declared_flags.get(&id).cloned() {
+    if let Some(flag) = ctx.initialized_lets.flags.get(&id).cloned() {
         return ctx.block().load(I1, &flag);
     }
     let cell = ctx.trusted_box_capture_ptrs[&id].ptr.clone();
     let bits = ctx.block().load(I64, &cell);
     ctx.block().icmp_ne(I64, &bits, crate::nanbox::TAG_TDZ_I64)
+}
+
+/// A fast copy of a loop can use the known value of `id` without a read of it:
+/// the read cannot throw, or the entry of the copy can test the declaration
+/// ([`undeclared_in_loop`]).
+pub(crate) fn loop_can_skip_read(ctx: &FnCtx<'_>, id: u32) -> bool {
+    !read_can_throw(ctx, id) || declared_is_testable(ctx, id)
+}
+
+/// The bindings that `body` and `head` name and whose read can throw. A fast
+/// copy runs only where the declaration of each has run; the original loop
+/// reads them. `None`: one of them has no test here.
+pub(crate) fn undeclared_in_loop(
+    ctx: &FnCtx<'_>,
+    body: &[Stmt],
+    head: [&Expr; 2],
+) -> Option<BTreeSet<u32>> {
+    let (mut refs, mut visited) = (Vec::new(), HashSet::new());
+    for stmt in body {
+        collect_local_refs_stmt(stmt, &mut refs, &mut visited);
+    }
+    for e in head {
+        collect_local_refs_expr(e, &mut refs, &mut visited);
+    }
+    refs.retain(|id| read_can_throw(ctx, *id));
+    refs.iter()
+        .all(|id| declared_is_testable(ctx, *id))
+        .then(|| refs.into_iter().collect())
 }
 
 /// The read of local `id` where a use takes the value that the declaration

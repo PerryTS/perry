@@ -9,7 +9,7 @@
 //! byte spans before the region may attach its own isolated alias scopes.
 use crate::expr::FnCtx;
 use crate::expr::byte_cell::{LaneMem, Owners, lane_align, shared_views};
-use crate::expr::tdz_module_check::{declared_is_testable, emit_is_declared, read_can_throw};
+use crate::expr::tdz_module_check::{emit_is_declared, loop_can_skip_read, undeclared_in_loop};
 use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
@@ -716,26 +716,6 @@ pub(super) fn indexes_declared_typed(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
     found
 }
 
-/// The region uses the known value of `id` without a read of it. A read that
-/// can throw needs the entry test of [`undeclared_reads`].
-fn admits_unread(ctx: &FnCtx<'_>, id: u32) -> bool {
-    !read_can_throw(ctx, id) || declared_is_testable(ctx, id)
-}
-
-/// The bindings the loop names whose read can throw. The region runs only
-/// where the declaration of each has run; the original loop reads them.
-fn undeclared_reads(ctx: &FnCtx<'_>, body: &[Stmt], head: [&Expr; 2]) -> BTreeSet<u32> {
-    let (mut refs, mut visited) = (Vec::new(), std::collections::HashSet::new());
-    for stmt in body {
-        perry_hir::analysis::collect_local_refs_stmt(stmt, &mut refs, &mut visited);
-    }
-    for e in head {
-        perry_hir::analysis::collect_local_refs_expr(e, &mut refs, &mut visited);
-    }
-    refs.retain(|id| read_can_throw(ctx, *id));
-    refs.into_iter().collect()
-}
-
 fn numeric_function<'a>(
     ctx: &'a FnCtx<'_>,
     callee: &Expr,
@@ -745,7 +725,7 @@ fn numeric_function<'a>(
     }
     let id = match callee {
         Expr::FuncRef(id) => *id,
-        Expr::LocalGet(id) if admits_unread(ctx, *id) => {
+        Expr::LocalGet(id) if loop_can_skip_read(ctx, *id) => {
             let bodies = ctx.wpfacts.local_bodies.get(id)?;
             if bodies.len() != 1 || bodies[0].closure {
                 return None;
@@ -815,7 +795,7 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
         return Some(w);
     }
     if let Expr::LocalGet(id) = e {
-        if !admits_unread(ctx, *id) {
+        if !loop_can_skip_read(ctx, *id) {
             return None;
         }
         if *id == p.counter {
@@ -1992,23 +1972,23 @@ pub(super) fn lower(
             }
         }
     }
-    let undeclared = undeclared_reads(ctx, body, [bound_expr, start_expr]);
-    if !undeclared.iter().all(|id| declared_is_testable(ctx, *id)) {
-        return Ok(false);
-    }
     // Owner rule (proof only, no guarded copies): an assign-init loop is
     // admitted only when its region needs no entry check at all.
+    let Some(undeclared) = undeclared_in_loop(ctx, body, [bound_expr, start_expr])
+        .filter(|ids| !assigned || ids.is_empty())
+    else {
+        return Ok(false);
+    };
     if assigned
-        && (!undeclared.is_empty()
-            || !proof_only(
-                ctx,
-                &p,
-                length_receiver,
-                bound_expr,
-                inclusive,
-                start_expr,
-                &indices,
-            ))
+        && !proof_only(
+            ctx,
+            &p,
+            length_receiver,
+            bound_expr,
+            inclusive,
+            start_expr,
+            &indices,
+        )
     {
         return Ok(false);
     }
