@@ -1,0 +1,1 @@
+Program facts: the solve finds a function's rest-parameter template without sorting its value set at every call binding, and looks realm declarations up by hash (a large program solves in about a quarter less time; the facts and the solver's work count are unchanged).
