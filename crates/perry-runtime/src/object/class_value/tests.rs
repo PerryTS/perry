@@ -205,25 +205,26 @@ fn write_once_then_minors(cid: u32) -> bool {
     let mut moved_from = proto as usize;
     for minor in 1..=3 {
         let _ = crate::gc::gc_collect_minor();
-        // No write since the first store. The referent must still be young
-        // (age < 4), so the entry must still be present.
-        if !(unsafe {
-            (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
-                .gc_flags
-                & crate::pheap::REMEMBERED
-                != 0
-        }) {
-            return false;
-        }
+        // No write since the first store. While the referent is young (a new
+        // cell is a survivor after its first collection and old after its
+        // second) the entry must still be present; an old referent owes none.
         let linked = class_decl_prototype_link(cid);
         assert!(!linked.is_null());
+        let young = crate::pheap::is_young_cell(linked as usize);
         assert!(
-            matches!(
-                crate::arena::classify_heap_generation(linked as usize),
-                crate::arena::HeapGeneration::Nursery
-            ),
-            "minor {minor}: the referent must still be young"
+            young || minor > 1,
+            "minor {minor}: the referent must still be young after its first collection"
         );
+        if young
+            && !(unsafe {
+                (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                    .gc_flags
+                    & crate::pheap::REMEMBERED
+                    != 0
+            })
+        {
+            return false;
+        }
         assert!(
             crate::gc::kept_in_place(linked as usize, moved_from),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"

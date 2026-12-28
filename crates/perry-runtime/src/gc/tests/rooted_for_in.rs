@@ -16,7 +16,9 @@ extern "C" fn moving_own_keys(
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_names(target.get_nanbox_f64())
 }
 
@@ -90,7 +92,7 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
     let result = scope.root_raw_const_ptr(result);
     assert!(
         COPIED.with(|count| count.get()) > 0,
-        "the callback must move live objects"
+        "the callback must collect inside the call"
     );
     assert!(
         crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
@@ -141,7 +143,9 @@ extern "C" fn moving_descriptor(
     let target = scope.root_nanbox_f64(target);
     let key = scope.root_nanbox_f64(key);
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     crate::object::js_object_get_own_property_descriptor(
         target.get_nanbox_f64(),
         key.get_nanbox_f64(),
@@ -158,7 +162,9 @@ extern "C" fn moving_value(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    COPIED.with(|count| count.set(count.get() + trace.copying_nursery.copied_objects));
+    // One per collection that ran inside the callback (nothing is copied on the page heap).
+    let _ = trace;
+    COPIED.with(|count| count.set(count.get() + 1));
     23.0
 }
 

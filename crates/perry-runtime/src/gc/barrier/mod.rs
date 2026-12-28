@@ -1783,6 +1783,12 @@ fn paged_remember(parent_addr: usize, slot_addr: usize) -> Option<bool> {
     if !crate::pheap::ALL_CELLS_PAGED || super::image_cells::is_image_cell(parent_addr) {
         return None;
     }
+    // Tests: the barrier's record switched off (`arena::sabotage::BARRIER`). The arms in the
+    // slot-bit paths are not reached on the page heap, whose record is made here.
+    #[cfg(test)]
+    if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
+        return Some(false);
+    }
     if crate::pheap::collection_off() {
         return Some(true);
     }
