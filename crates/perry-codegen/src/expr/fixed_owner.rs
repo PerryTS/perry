@@ -42,13 +42,6 @@ pub(crate) struct FixedOwner {
     pub(crate) native: Option<bool>,
 }
 
-fn on(name: &str) -> bool {
-    !matches!(
-        std::env::var(name).as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-
 /// Negative controls: `PERRY_FACTS_SABOTAGE=lenconst` (one element too many)
 /// and `placeconst` (the other place). Check mode must stop on both, and on
 /// `imageplace` (an image's arrays count as fresh ones) in a program with an
@@ -61,7 +54,7 @@ fn sabotaged(rule: &str) -> bool {
 pub(crate) fn of(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<FixedOwner> {
     static LEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static PLACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*LEN.get_or_init(|| on("PERRY_TA_LEN_CONST")) {
+    if !*LEN.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_LEN_CONST")) {
         return None;
     }
     let owner = ctx.wpfacts.indexed_owners.get(&id)?;
@@ -71,7 +64,7 @@ pub(crate) fn of(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<FixedOwner> {
     }
     let len = len + u32::from(sabotaged("lenconst"));
     let place = *PLACE.get_or_init(|| {
-        on("PERRY_TA_PLACE_CONST")
+        perry_hir::fact_flags::switch_on("PERRY_TA_PLACE_CONST")
             && !cfg!(feature = "native-frontend-host")
             && std::env::var_os("PERRY_SNAP_IMAGE_RUN").is_none()
     });

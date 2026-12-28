@@ -99,10 +99,7 @@ use crate::expr::ta_element_read::element_offset_of;
 /// disables the analysis (returns an empty set), reverting the affected locals
 /// to the f64 representation. Mirrors the sibling codegen fast-path env gates.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_INT_VALUED_LOCALS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_INT_VALUED_LOCALS")
 }
 
 /// Integer typed-array element kinds whose value round-trips through a signed

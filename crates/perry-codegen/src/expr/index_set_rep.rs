@@ -114,12 +114,7 @@ const SPECIAL_TAG16_I64: &str = "32764"; // 0x7FFC
 /// `PERRY_FACTS_ARRAY_STORE=0` (`off`, `false`) turns the tier off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_ARRAY_STORE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_ARRAY_STORE"))
 }
 
 /// The receiver's rep for the element store `e` (`object[k] = v`), when the

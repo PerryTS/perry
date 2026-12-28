@@ -58,12 +58,7 @@ pub(super) const PUSH_SPEC_OR_METHOD: &str = "js_array_push_f64_spec_or_method";
 ///   no test of the receiver;
 /// * a slow arm's receiver that is no Array takes the builtin's array-like
 ///   append.
-pub(crate) fn method_tiers_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_PUSH_METHOD_TIERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::push_method_tiers as method_tiers_enabled;
 
 /// The slow arms' runtime entry under the switch.
 pub(super) fn push_entry() -> &'static str {

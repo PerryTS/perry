@@ -75,12 +75,7 @@ pub(crate) const BUDGET: u64 = 65_536;
 /// `PERRY_FACTS_BOUNDED_LOOPS=0` keeps every poll.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_BOUNDED_LOOPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_BOUNDED_LOOPS"))
 }
 
 fn diag_enabled() -> bool {

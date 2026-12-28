@@ -82,10 +82,7 @@ const MAX_LOOP_NODES: usize = 4000;
 
 /// `PERRY_NUMBER_LOCAL_LOOP=0` keeps every loop on the ordinary lowering.
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_NUMBER_LOCAL_LOOP").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_NUMBER_LOCAL_LOOP")
 }
 
 fn trace(what: &str) {
