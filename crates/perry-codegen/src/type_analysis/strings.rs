@@ -700,8 +700,14 @@ pub(crate) fn is_string_claim(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
+/// A string by proof or by claim: for a lowering that tests the tag of the
+/// value, and so needs no proof.
+pub(crate) fn reads_as_string(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    is_string_expr(ctx, e) || is_string_claim(ctx, e)
+}
+
 /// `r` of a call `r.trim()`, of a string method that returns a string.
-fn string_method_receiver(e: &Expr) -> Option<&Expr> {
+pub(super) fn string_method_receiver(e: &Expr) -> Option<&Expr> {
     let (Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = e else {
         return None;
     };

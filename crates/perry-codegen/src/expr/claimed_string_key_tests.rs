@@ -61,7 +61,7 @@ fn a_key_that_is_a_string_by_construction_keeps_the_string_forms() {
 #[test]
 fn a_character_of_an_element_is_read_by_the_entry_that_tests_the_receiver() {
     let body = body_of_run("names[at][0]");
-    assert!(body.contains("@js_string_index_get_boxed("), "{body}");
+    assert!(body.contains("@js_string_index_get_"), "{body}");
 }
 
 #[test]

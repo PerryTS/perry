@@ -67,7 +67,7 @@ use perry_hir::{Expr, WithSetFallback};
 
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::rooting;
-use crate::type_analysis::{is_claimed_string_key, is_string_claim, is_string_expr};
+use crate::type_analysis::{is_claimed_string_key, reads_as_string};
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
@@ -1031,7 +1031,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     Ok(blk.call(DOUBLE, "js_delete_result", &[(I32, &i32_v), (I32, strict)]))
                 }
                 Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
-                    if is_string_expr(ctx, index) || is_string_claim(ctx, index) =>
+                    if reads_as_string(ctx, index) =>
                 {
                     let claimed_key = is_claimed_string_key(ctx, index);
                     // #7615 slice 2: the receiver is live across the key's

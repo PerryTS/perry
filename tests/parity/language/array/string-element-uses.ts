@@ -54,3 +54,6 @@ function results(value: any, i: number, j: number): string {
 }
 for (const value of ["b,c", " b text on the heap ", own, undefined, null, 7, ["b", "c"], Symbol("s")]) console.log(results(value, 1, 0));
 console.log(results("b", 5, 0));
+// The error of a character of a missing element names the element's value and the key.
+function character(names: string[], i: number): string { return names[i][0]; }
+for (const names of [["a"], [null] as any]) { try { character(names, names[0] === null ? 0 : 1); } catch (error) { console.log(String(error)); } }
