@@ -187,6 +187,8 @@ fn no_variable_of_the_analysis_goes_unseen() {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-wpfacts/src");
     read(&source, &mut names);
     assert!(names.len() > 100, "{}", names.len());
+    // A word of a report, not a variable.
+    names.retain(|name| name != "PERRY_FALSE_PROOF");
     names.retain(|name| {
         name.bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')

@@ -108,7 +108,7 @@ impl Activation {
         let work = Stored::take(from)?;
         let modules = Stored::take(from)?;
         let live = Stored::take(from)?;
-        let mut set = || Some(BTreeSet::take(from)?.into_iter().collect());
+        let mut set = || Some(<BTreeSet<_> as Stored>::take(from)?.into_iter().collect());
         let (on, walked, seen) = (set()?, set()?, set()?);
         let act = model::Act {
             on,
@@ -195,7 +195,8 @@ impl Stored for bool {
 }
 
 fn take_str<'a>(from: &mut &'a [u8]) -> Option<&'a str> {
-    let (text, rest) = from.split_at_checked(usize::take(from)?)?;
+    let length = usize::take(from)?;
+    let (text, rest) = from.split_at_checked(length)?;
     *from = rest;
     std::str::from_utf8(text).ok()
 }
@@ -291,7 +292,9 @@ impl<K: Stored + Ord, V: Stored> Stored for BTreeMap<K, V> {
         }
     }
     fn take(from: &mut &[u8]) -> Option<Self> {
-        (0..usize::take(from)?).map(|_| Stored::take(from)).collect()
+        (0..usize::take(from)?)
+            .map(|_| Stored::take(from))
+            .collect()
     }
 }
 
@@ -326,9 +329,9 @@ impl Stored for [u64; 4] {
     }
 }
 
-/// `without` names the fields that are not stored and read as their default.
+/// `- { .. }` names the fields that are not stored and read as their default.
 macro_rules! structs {
-    ($($ty:ty { $($field:ident),* $(,)? } $(without { $($skipped:ident),* })?)*) => {$(
+    ($($ty:ty { $($field:ident),* $(,)? } $(- { $($skipped:ident),* })?)*) => {$(
         impl Stored for $ty {
             fn put(&self, out: &mut Vec<u8>) {
                 let Self { $($field,)* $($($skipped: _,)*)? } = self;
@@ -373,9 +376,9 @@ macro_rules! enums {
 }
 
 structs! {
-    crate::ProgramFacts { diagnostics, activation, escaped_inactive, activation_missed, activation_rounds, bound_error, verification_bodies, body_reach, family_reach, native_dispatch, member_ops, module_paths, templates, record_arrays, sites, elements, stats, interp, fnproto_bind_written, native_extern_sites, array_iteration_written, typed_metadata_written, array_methods_written, array_iterator_close_written, super_unrelinked, fnproto_borrow_written, dynamic_code_reach, sabotage, relations, rep_probe, zero_sign_tolerated, zero_sign_tolerated_elems, tok_names, bindings, indexed_metadata_unwritten, shadow_writes, shadow_lists, frame_closures, unread_methods } without { diagnostic_sites }
+    crate::ProgramFacts { diagnostics, activation, escaped_inactive, activation_missed, activation_rounds, bound_error, verification_bodies, body_reach, family_reach, native_dispatch, member_ops, module_paths, templates, record_arrays, sites, elements, stats, interp, fnproto_bind_written, native_extern_sites, array_iteration_written, typed_metadata_written, array_methods_written, array_iterator_close_written, super_unrelinked, fnproto_borrow_written, dynamic_code_reach, sabotage, relations, rep_probe, zero_sign_tolerated, zero_sign_tolerated_elems, tok_names, bindings, indexed_metadata_unwritten, shadow_writes, shadow_lists, frame_closures, unread_methods } - { diagnostic_sites }
     crate::BodyReach { bodies, seen, complete }
-    crate::Stats { modules, templates, fact_units, nodes, constraints, tokens, functions, pops, instances, shared_instances, composed, solver_calls, store_relays, store_relay_uses, load_relays, load_relay_uses, load_relay_part_uses, key_replays, contexts, num_runs, work, phase_work, aborted, widened, widened_stop, top_calls, field_truthy, field_truthy_rows, solve_counters, pts_entries, big_nodes, builtin_fields } without { gen_ms, solve_ms, derive_ms, derive_steps, profile }
+    crate::Stats { modules, templates, fact_units, nodes, constraints, tokens, functions, pops, instances, shared_instances, composed, solver_calls, store_relays, store_relay_uses, load_relays, load_relay_uses, load_relay_part_uses, key_replays, contexts, num_runs, work, phase_work, aborted, widened, widened_stop, top_calls, field_truthy, field_truthy_rows, solve_counters, pts_entries, big_nodes, builtin_fields } - { gen_ms, solve_ms, derive_ms, derive_steps, profile }
     crate::FamilyReach { families, closed, every, top_holds }
     crate::NativeDispatch { open }
     crate::FamilyVerdict { family, live, reason }
@@ -391,7 +394,7 @@ structs! {
     crate::ReceiverValue { token, kind, shape, template_kind, display }
     crate::MethodCallCertificate { module, class, function, nullable, dispatch }
     crate::ClassTarget { class, module, holder, function }
-    crate::ModuleBindings { imported_consts, locals, this_of, trunc_locals, toint_locals, call_arg_ranges, new_classes, constructed, element_reads, number_calls, call_kinds, list_capacities, field_read_calls, signatures, typed_calls, record_demoted, number_element_reads, int32_element_reads, element_floors, zero_absorbs, const_numbers, switch_totals, element_keys, key_signs, wide_keys, value_kinds, quiet_reads, method_sites, quiet_elements, quiet_ta_store_keys, numeric_ta_store_keys, ta_key_miss, ta_elements, site_arr_reps, ta_view_elements, primitive_reads, primitive_elements, inbounds_stores, inbounds_reads, rest_reads, rest_writes, rest_births, rest_reserves, rest_pushes, fill_push_recvs, fill_births, rest_lane_reads, record_array_locals, record_array_reads, record_array_birth_locals, record_array_birth_stores, record_array_birth_fields } without { numeric_functions }
+    crate::ModuleBindings { imported_consts, locals, this_of, trunc_locals, toint_locals, call_arg_ranges, new_classes, constructed, element_reads, number_calls, call_kinds, list_capacities, field_read_calls, signatures, typed_calls, record_demoted, number_element_reads, int32_element_reads, element_floors, zero_absorbs, const_numbers, switch_totals, element_keys, key_signs, wide_keys, value_kinds, quiet_reads, method_sites, quiet_elements, quiet_ta_store_keys, numeric_ta_store_keys, ta_key_miss, ta_elements, site_arr_reps, ta_view_elements, primitive_reads, primitive_elements, inbounds_stores, inbounds_reads, rest_reads, rest_writes, rest_births, rest_reserves, rest_pushes, fill_push_recvs, fill_births, rest_lane_reads, record_array_locals, record_array_reads, record_array_birth_locals, record_array_birth_stores, record_array_birth_fields } - { numeric_functions }
     crate::BodyRef { module, func_id, params, plain, closure }
     crate::BindingFacts { rep, zero_tol, int_demand, await_site, top, top_cause, class_ids, prims, other, bodies, class_object, indexed_owner, int_range, price_range, length_number, args_only, const_length, immutable_array, const_elems, booleans, nullish_booleans, stable_length, stable_front, named_length, generator_source, typeof_kinds }
     crate::ElementRead { len, key_in_bounds }
@@ -401,7 +404,7 @@ structs! {
     crate::ImportedConst { local, id, module, origin }
     crate::FieldReadCall { field, index_arg, default, element_offset, field_offset, array, in_floor, rest }
     crate::Signature { params, ranges, ret, this_class, zero_tol, ret_zero_tol }
-    crate::frame_closures::FrameClosures { sites } without { ms }
+    crate::frame_closures::FrameClosures { sites } - { ms }
     crate::frame_closures::FrameClosure { module, func_id, verdict, targets }
     crate::ShadowWrites { inst_names, inst_top, inst_num, inst_any, proto_names, proto_top, proto_num, proto_any, proto_relinked }
     crate::ShadowLists { top, num }
@@ -668,15 +671,24 @@ mod tests {
         assert_eq!(back.to_bytes().unwrap(), bytes);
         assert!(!facts.bindings[0].numeric_functions.is_empty());
         for (a, b) in [
-            (format!("{:?}", facts.bindings), format!("{:?}", back.bindings)),
+            (
+                format!("{:?}", facts.bindings),
+                format!("{:?}", back.bindings),
+            ),
             (format!("{:?}", facts.sites), format!("{:?}", back.sites)),
-            (format!("{:?}", facts.templates), format!("{:?}", back.templates)),
+            (
+                format!("{:?}", facts.templates),
+                format!("{:?}", back.templates),
+            ),
         ] {
             assert_eq!(a, b);
         }
         assert_eq!(facts.digest_for("t.ts"), back.digest_for("t.ts"));
         for end in 0..bytes.len() {
-            assert!(ProgramFacts::from_bytes(&bytes[..end], &list).is_none(), "{end}");
+            assert!(
+                ProgramFacts::from_bytes(&bytes[..end], &list).is_none(),
+                "{end}"
+            );
         }
         assert!(ProgramFacts::from_bytes(&bytes, &[]).is_none());
     }
