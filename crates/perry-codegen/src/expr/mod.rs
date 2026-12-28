@@ -1551,8 +1551,8 @@ pub(crate) struct FnCtx<'a> {
     pub deferred_integer_update_accumulators: std::collections::HashSet<u32>,
 
     /// Representation-selection Phase 1 (`internals/representation.md`):
-    /// LocalId → selected slot representation. Absent = `Boxed` (double slot in `ctx.locals`, exactly the pre-phase behavior). An
-    /// `I32`/`U32` entry means the i32 alloca registered in
+    /// LocalId → selected slot representation. Absent = `Boxed` (double slot in
+    /// `ctx.locals`). An `I32`/`U32` entry means the i32 alloca registered in
     /// `ctx.i32_counter_slots` is the CANONICAL AND ONLY storage for the
     /// local: there is no double slot, no dual writes, and no shadow-stack GC
     /// binding — a boxed double is materialized (`sitofp`/`uitofp`) only at
