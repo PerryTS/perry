@@ -12,7 +12,7 @@ then packages it with a **watch form-factor overlay** — the
 
 > This page is about **full Wear OS apps**. For glanceable Wear OS **Tiles**
 > (the swipe-left surfaces, built from `Widget({...})` declarations), see
-> [Wear OS Tiles](../widgets/wearos.md).
+> [Wear OS Tiles](../widgets/platforms.md#wear-os).
 
 ## Requirements
 
@@ -164,6 +164,6 @@ constraints:
 ## Next Steps
 
 - [Android](android.md) — the shared backend, UI mapping, and APK details
-- [Wear OS Tiles](../widgets/wearos.md) — glanceable Tile surfaces
+- [Wear OS Tiles](../widgets/platforms.md#wear-os) — glanceable Tile surfaces
 - [Platform Overview](overview.md) — all platforms
 - [UI Overview](../ui/overview.md) — the `perry/ui` system

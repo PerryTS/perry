@@ -10,7 +10,7 @@
 //
 // The validator is committed (vendored); a real project regenerates it via the
 // package.json `perry.codegen` convention. See
-// docs/src/getting-started/project-config.md.
+// docs/src/cli/package-json.md.
 import validate from "../../../fixtures/programs/ajv_user_typed.generated.cjs";
 
 const cases: any[] = [

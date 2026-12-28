@@ -58,8 +58,8 @@
   "crates/perry-runtime/src/tls/roots/macos.rs::API": {
     "claim": "Immutable OnceLock framework dispatch table: successful initialization retains both framework images permanently, and all stored CFString keys are immutable. Queries allocate separate inventory/trust objects; tests copy the table to override callbacks without mutating the cached API.",
     "source_sha256": {
-      "crates/perry-runtime/src/tls/roots/macos.rs": "758e4123fdedbcf4e2dd269a94b188b5ede39568feede82a680ae903e01c6599",
-      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
+      "crates/perry-runtime/src/tls/roots/macos.rs": "3cdcbfb575d5b45f95ea5b88c7a61bb2de6d818edb25fef23f2382fea9cd07e1",
+      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::STATE": {
@@ -335,7 +335,7 @@
     "claim": "Function-local to detach_releases_one_lease_and_only_its_private_owner_edge, incremented only by the release callback that test hands its own handle, and asserted equal to 1 by the same test; a fn-local static cannot be named outside its function. The other asserted RELEASES is a separate function-local in tls/roots/macos_tests.rs. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
       "crates/perry-runtime/src/buffer/wasm_memory.rs": "29164fa963f6cfb1e1cda27df890f6d9df27c94cb0b9b72315de89448ffa2f32",
-      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "b6ba6b5914f2955aa87fd57ae09b2c543ade4a19c0516eebdeeacf9faa577be2"
+      "crates/perry-runtime/src/tls/roots/macos_tests.rs": "94d29bab96709cba014161a9951cebcdbb19d19699a5fcd8a32c451f9f5fcd40"
     }
   },
   "crates/perry-runtime/src/disposable.rs::RAN": {

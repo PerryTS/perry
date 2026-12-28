@@ -266,6 +266,26 @@ Same recipe works for `tvos-simulator` + `"Apple TV"` device. On watchOS the
 Rust Tier-3 toolchain requires `+nightly -Zbuild-std` — see the
 `watchos-simulator` row in the matrix above.
 
+## 2b. The signature of `perry update`
+
+`perry update` installs a release only if `<archive>.update.json` is there and its Ed25519
+signature fits a public key that is compiled into the CLI. The signature covers the key id,
+version, platform, file name, HTTPS address, SHA-256 and size. A release that has only `*.sha256`
+files must be installed by hand.
+
+GitHub needs these settings before a release:
+
+| Name | Kind | Value |
+|---|---|---|
+| `PERRY_CLI_UPDATE_PUBLIC_KEYS` | repository variable | `[{"key_id":"...","public_key":"<base64, 32 bytes>"}]` |
+| `PERRY_CLI_UPDATE_KEY_ID` | repository variable | The key that signs |
+| `PERRY_CLI_UPDATE_SIGNING_KEY` | protected secret | Its base64 seed of 32 bytes |
+
+Without the secret or the key id the workflow fails instead of publishing an unsigned manifest. To
+change the key, keep the old public key in the list, sign with the new `key_id`, and remove the old
+one once the oldest supported CLI knows the new one. The workflow signs with
+`perry updater sign-cli-manifest`.
+
 ## 3. What CI does on the release
 
 The `Publish to npm / GitHub Release` workflow (`.github/workflows/release-packages.yml`)

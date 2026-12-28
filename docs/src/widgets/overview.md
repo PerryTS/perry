@@ -1,61 +1,76 @@
-# Widgets (WidgetKit) Overview
+# Home-screen widgets
 
-Perry can compile TypeScript widget declarations to native widget extensions across 4 platforms: iOS (WidgetKit), Android (App Widgets), watchOS (Complications), and Wear OS (Tiles).
-
-> **Status:** the `perry/widget` API is wired in the HIR
-> (`crates/perry-hir/src/lower.rs:try_lower_widget_decl`) and emits via
-> the `perry-codegen-widget` crate (modules `swiftui`, `glance` and
-> `wear_tiles`). The snippets on the widget docs pages compile-link
-> cleanly on the host LLVM target — `Widget({...})` lowers to a no-op there —
-> and CI verifies that via [`docs/examples/widgets/snippets.ts`](https://github.com/PerryTS/perry/blob/main/docs/examples/widgets/snippets.ts).
-> The doc-tests harness accepts a `// widget-bundle-id:` banner and passes it
-> through as `--app-bundle-id`; that plumbing closed
-> [#194](https://github.com/PerryTS/perry/issues/194). The shared snippets on
-> these pages currently exercise the host compile/link path, while
-> `_smoketest_bundleid.ts` exercises the banner. A target is compiled
-> end-to-end only on a CI host where its Xcode or Android SDK is available.
-> For a working end-to-end reference see [`examples/widget_demo.ts`](https://github.com/PerryTS/perry/blob/main/examples/widget_demo.ts).
-
-## What Are Widgets?
-
-Home screen widgets display glanceable information outside your app. Perry's `perry/widget` module lets you define widgets in TypeScript that compile to each platform's native widget system.
+A widget shows a little information of your app outside of it: on the home screen of an iPhone or Android phone, or
+on a watch. You describe it in TypeScript, and Perry writes the Swift or Kotlin source for it. You then build that
+source with Xcode or Gradle, see [Platforms](platforms.md).
 
 ```typescript
-{{#include ../../examples/widgets/snippets.ts:minimal}}
+{{#include ../../examples/widgets/snippets.ts:weather-widget}}
 ```
-
-## How It Works
-
-```
-TypeScript widget declaration
-    ↓ Parse & Lower to WidgetDecl HIR
-    ↓ Platform-specific codegen
-    ↓
-iOS/watchOS: SwiftUI WidgetKit extension (Entry, View, TimelineProvider, WidgetBundle, Info.plist)
-Android:    AppWidgetProvider + layout XML + AppWidgetProviderInfo
-Wear OS:    TileService + layout
-```
-
-The compiler generates a complete native widget extension for each platform — no platform-specific language knowledge required.
-
-## Building
 
 ```bash
-perry widget.ts --target ios-widget              # iOS WidgetKit extension
-perry widget.ts --target android-widget           # Android App Widget
-perry widget.ts --target watchos-widget            # watchOS Complication
-perry widget.ts --target watchos-widget-simulator   # watchOS Simulator
-perry widget.ts --target wearos-tile               # Wear OS Tile
+perry compile widget.ts --target ios-widget --app-bundle-id com.example.app -o widget_out
 ```
 
-Each target produces the appropriate native widget extension for that platform.
+A widget is not a small app. `render` becomes native source text, so it can only use the
+[components](components.md), the fields of its data, `? :` and template texts. On a computer target such as
+`macos` or `linux`, `Widget({...})` compiles but does nothing. A longer example is
+[`examples/widget_demo.ts`](https://github.com/PerryTS/perry/blob/main/examples/widget_demo.ts).
 
-## Next Steps
+## The fields of `Widget` {#options}
 
-- [Creating Widgets](creating-widgets.md) — Widget() API in detail
-- [Components & Modifiers](components.md) — Available widget components
-- [Configuration](configuration.md) — Widget configuration options
-- [Data Fetching](data-fetching.md) — Timeline providers and data loading
-- [Cross-Platform Reference](platforms.md) — Platform-specific details
-- [watchOS Complications](watchos.md) — watchOS-specific guide
-- [Wear OS Tiles](wearos.md) — Wear OS-specific guide
+| Field | Meaning |
+|---|---|
+| `kind` | A name that no other widget of the app has. |
+| `displayName`, `description` | What the user sees when choosing a widget. |
+| `supportedFamilies` | The [sizes](#sizes). |
+| `entryFields` | The data that it shows, with types. |
+| `render(entry, family)` | Builds the content. |
+| `provider(config)` | Loads the data, see [Loading data](data-fetching.md). |
+| `placeholder` | Data to show until the first load is done. |
+| `config` | What the user can set, see below. |
+| `appGroup` | For data from the app, see [Data from your app](data-fetching.md#shared). |
+
+A file may have several `Widget({...})`.
+
+### Types of the data
+
+```text
+entryFields: {
+  title: "string",
+  count: "number",
+  isActive: "boolean",
+  subtitle: "string?",                              // may be missing
+  items: [{ name: "string", value: "number" }],     // a list
+  stats: { wins: "number", losses: "number" },
+}
+```
+
+## Sizes {#sizes}
+
+| `family` | Where |
+|---|---|
+| `systemSmall`, `systemMedium`, `systemLarge` | iPhone, iPad and Android |
+| `accessoryCircular`, `accessoryRectangular`, `accessoryInline` | Apple Watch: a circle, two or three lines, one line |
+
+`render` gets the size as its second argument:
+
+```typescript
+{{#include ../../examples/widgets/snippets.ts:watchos-complication}}
+```
+
+## Settings for the user {#config}
+
+```typescript
+{{#include ../../examples/widgets/snippets.ts:top-sites-widget}}
+```
+
+| `type` | What the user sees |
+|---|---|
+| `"enum"` with `values` | A list to choose from |
+| `"bool"` | A switch |
+| `"string"` | A text field |
+
+Each has a `default` and a `title`. The chosen values are the argument of `provider`, which runs again when they
+change. On Apple systems this is "Edit Widget" (iOS 17 and watchOS 10 or later); on Android a page opens when
+the user adds the widget.

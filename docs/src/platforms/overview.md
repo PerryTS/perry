@@ -1,74 +1,57 @@
-# Platform Overview
+# Platforms
 
-Perry compiles TypeScript to native executables for 10 platform families from the same source code.
-
-## Supported Platforms
-
-| Platform | Target Flag | UI Toolkit | Status |
-|----------|-------------|------------|--------|
-| macOS | *(default)* | AppKit | Full support (127/127 FFI functions) |
-| iOS | `--target ios` / `--target ios-simulator` | UIKit | Full support (127/127) |
-| visionOS | `--target visionos` / `--target visionos-simulator` | UIKit (2D windows) | Core support (2D only) |
-| tvOS | `--target tvos` / `--target tvos-simulator` | UIKit | Full support (focus engine + game controllers) |
-| watchOS | `--target watchos` / `--target watchos-simulator` | SwiftUI (data-driven) | Core support (15 widgets) |
-| Android | `--target android` | JNI/Android SDK | Full support (112/112) |
-| Wear OS | `--target wearos` | JNI/Android SDK (shared) | Android backend on a watch |
-| Windows | `--target windows` | Win32 | Full support (112/112) |
-| Linux | `--target linux` | GTK4 | Full support (112/112) |
-| Web / WebAssembly | `--target web` *(older names `web-runtime`, `wasm`)* | DOM/CSS in a page directory; Chrome and Edge 137, Firefox 153, Safari 27 or later | Most widgets; [the exceptions](../ui/web-dom.md) fail to link |
-| WASI | `--target wasi` | None | Command-line and server programs; see [WASI](wasi.md) |
-
-## Cross-Compilation
+Perry builds the same source for the platforms below. This page says what each one can do and what
+it needs; the page of each platform has the details.
 
 ```bash
-# Default: compile for current platform
-perry app.ts -o app
-
-# Compile for a specific target
-perry app.ts -o app --target ios-simulator
-perry app.ts -o app --target visionos-simulator
-perry app.ts -o app --target tvos-simulator
-perry app.ts -o app --target watchos-simulator
-perry app.ts -o dist --target web   # a page directory
-perry app.ts -o app --target windows
-perry app.ts -o app --target linux
-perry app.ts -o app --target android
-perry app.ts -o app --target wearos   # Wear OS — Android on a watch
+perry compile app.ts -o app                          # this computer
+perry compile app.ts -o app --target ios-simulator
+perry compile app.ts -o dist --target web            # a directory with the page
 ```
 
-## Platform Detection
+## Which platform can do what
 
-Use the `__platform__` compile-time constant to branch by platform:
+| Platform | `--target` | Programs without a window | `perry/ui` uses | Limits |
+|---|---|---|---|---|
+| [macOS](macos.md) | *(none)*, `macos` | yes | AppKit | |
+| [Windows](windows.md) | `windows` | yes | Win32 | |
+| [Linux](linux.md) | `linux` | yes | GTK4 | Windows need glibc; the [musl build](../cli/flags.md#targets) has none |
+| [iPhone, iPad](ios.md) | `ios` | no | UIKit | No pointer events (`onHover`) |
+| [Apple TV](tvos.md) | `tvos` | no | UIKit | One window, no clipboard, no camera |
+| [Apple Vision Pro](visionos.md) | `visionos` | no | UIKit | Flat windows only: no volumes or immersive spaces |
+| [Apple Watch](watchos.md) | `watchos` | no | SwiftUI | A part of the widgets; the page lists them |
+| [Android](android.md) | `android` | no | Android views | No pointer or right-click events |
+| [Wear OS](wearos.md) | `wearos` | no | Android views | As Android; ARM64 only |
+| [HarmonyOS NEXT](harmonyos.md) | `harmonyos` | no | ArkUI | A part of the widgets; you finish the app in DevEco Studio |
+| [Web page](web.md) | `web` | in the page | HTML elements | [Some widgets are missing](../internals/web-ui.md), and the program then does not link. Needs Chrome or Edge 137, Firefox 153 or Safari 27 |
+| [WASI](wasi.md) | `wasi` | yes | nothing | No user interface |
+
+The names for simulators, processors and home-screen widgets are in
+[Targets](../cli/flags.md#targets).
+
+Almost all style functions work everywhere. The
+[styling support matrix](../ui/styling-matrix.md) is made from Perry's source and shows each one for
+each platform. A style that a platform lacks does nothing.
+
+## What you need to build
+
+| For | You need |
+|---|---|
+| Your own system | The linker from [Installation](../getting-started/installation.md) |
+| iOS, tvOS, visionOS, watchOS | A Mac with Xcode |
+| Android, Wear OS | The Android NDK |
+| HarmonyOS | DevEco Studio |
+| WASI 0.2 | The WASI SDK |
+
+Perry downloads its own library for each platform the first time, see
+[Installation](../getting-started/installation.md#parts-that-perry-downloads-later). Without these
+tools, `perry run ios --remote` and `perry publish` build on Perry's server.
+
+## Code for one platform {#platform-detection}
+
+`__platform__` is a constant that the compiler knows. Branches for other platforms are left out of
+the program:
 
 ```typescript
 {{#include ../../examples/platforms/platform_detect.ts:overview-detect}}
 ```
-
-`__platform__` is resolved at compile time. The compiler constant-folds comparisons and eliminates dead branches, so platform-specific code has zero runtime cost.
-
-## Platform Feature Matrix
-
-| Feature | macOS | iOS | visionOS | tvOS | watchOS | Android | Windows | Linux | Web (WASM) |
-|---------|-------|-----|----------|------|---------|---------|---------|-------|------------|
-| CLI programs | Yes | — | — | — | — | — | Yes | Yes | — |
-| Native UI (DOM on web) | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Game engines | Yes | Yes | — | Yes | — | Yes | Yes | Yes | Via FFI |
-| File system | Yes | Sandboxed | Sandboxed | Sandboxed | — | Sandboxed | Yes | Yes | File System Access API |
-| Networking | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | `fetch` / `WebSocket` |
-| System APIs | Yes | Partial | Partial | Partial | Minimal | Partial | Yes | Yes | Partial |
-| Widgets (WidgetKit) | — | Yes | — | — | Yes | — | — | — | — |
-| Threading | Native | Native | Native | Native | Native | Native | Native | Native | Web Workers |
-
-## Next Steps
-
-- [macOS](macos.md)
-- [iOS](ios.md)
-- [visionOS](visionos.md)
-- [tvOS](tvos.md)
-- [watchOS](watchos.md)
-- [Android](android.md)
-- [Wear OS](wearos.md)
-- [Windows](windows.md)
-- [Linux (GTK4)](linux.md)
-- [Web](web.md)
-- [WebAssembly](wasm.md)

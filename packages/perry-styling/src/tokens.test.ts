@@ -46,7 +46,7 @@ assertEqual(tokens.borderWidth["lg"], 4, "borderWidth.lg");
 
 // 2. generateTheme() must emit borderWidth in both the PerryTheme interface
 //    and the emitted `theme` object literal — matching the documented
-//    PerryTheme/ResolvedTheme shape in docs/src/ui/theming.md.
+//    PerryTheme/ResolvedTheme shape in packages/perry-styling/src.
 const output = generateTheme(tokens, {}, {});
 
 assertContains(output, "borderWidth: { none: number; thin: number; md: number; lg: number; };", "PerryTheme.borderWidth field type");

@@ -708,7 +708,9 @@ row: the test that reads one says what it does.
 
 ## Runtime: tools
 
-Many of these work only in a program compiled with `PERRY_GC_INSTRUMENTS=1`; [Debugging](../cli/debugging.md) lists them.
+These work only with the instrumented runtime: `cargo test`, or a program compiled with
+`PERRY_GC_INSTRUMENTS=1` after `scripts/build_instr_runtime.sh`. A released program does not read
+them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BIGINT_MIX_DIAG`, `PERRY_DEBUG`, `PERRY_DISPATCH_DIAG`, `PERRY_EH_TRACE`, `PERRY_ERROR_STACK_DIAG`, `PERRY_GC_VERIFY_ARRAY_HOLES`, `PERRY_GC_STACKMAP_TRACE`, `PERRY_PLAN_DIAG`, `PERRY_PROBE_DIAG`, `PERRY_THENABLE_VERIFY`, `PERRY_TRACE_ASYNC`, `PERRY_UNCAUGHT_BACKTRACE`, `PERRY_SOURCE_READ_LOG`, `PERRY_GROWING_STRINGS` and `PERRY_ITER_BT`.
 
 | Variable | Values | What it does |
 |---|---|---|

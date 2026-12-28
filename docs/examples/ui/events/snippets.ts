@@ -1,5 +1,5 @@
-// demonstrates: per-API event snippets shown in docs/src/ui/events.md
-// docs: docs/src/ui/events.md
+// demonstrates: per-API event snippets shown in docs/src/ui/state.md
+// docs: docs/src/ui/state.md
 // platforms: macos, linux, windows
 
 import {

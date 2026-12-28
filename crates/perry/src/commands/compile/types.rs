@@ -32,7 +32,7 @@ pub enum JavaScriptPlatform {
 }
 
 /// How the whole-program analysis (the facts) is used (`--facts`, owner
-/// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
+/// 2026-12-17). See docs/src/cli/performance.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FactsMode {
     // Past the `--facts-budget` the build finishes without whole-program optimization.
@@ -1269,7 +1269,7 @@ pub struct CompilationContext {
     /// last wins: `perry.emitSandbox: true` in package.json → env
     /// `PERRY_EMIT_SANDBOX=1` → CLI `--emit-sandbox`. The host
     /// invokes the binary via `sandbox-exec -f <binary>.sandbox
-    /// <binary>` (documented in docs/src/cli/emit-sandbox.md).
+    /// <binary>` (documented in docs/src/cli/security.md).
     pub emit_sandbox: bool,
     /// #496 — `--lockdown` mode. When true, the build refuses to
     /// link `perry-jsruntime`, refuses any `perry.nativeLibrary`
