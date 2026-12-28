@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PROGRAM = "#!/bin/sh\necho ms:1\necho ok\n"
+PROGRAM = "#!/bin/sh\necho ms:50\necho ok\n"
 COMPILER = """#!/bin/sh
 if [ "$1" = "--version" ]; then echo "perry 0"; exit 0; fi
 while [ $# -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done
-printf '#!/bin/sh\\necho ms:1\\necho ok\\n' > "$out"; chmod +x "$out"
+printf '#!/bin/sh\\necho ms:50\\necho ok\\n' > "$out"; chmod +x "$out"
 """
 
 
@@ -33,7 +33,7 @@ def executable(path, text):
 
 
 class BenchmarkJob(unittest.TestCase):
-    def run_job(self, folder, rss_kb):
+    def run_job(self, folder, baseline_ms):
         work = folder / "checkout"
         shutil.copytree(ROOT / "benchmarks", work / "benchmarks", ignore=shutil.ignore_patterns("node_modules", "gates", "__pycache__"))
         # One small program per subject, and a baseline with one of them.
@@ -43,7 +43,7 @@ class BenchmarkJob(unittest.TestCase):
         name = "language/" + next((work / "benchmarks/language").glob("*.ts")).stem
         path = work / "benchmarks/baseline.json"
         baseline = json.loads(path.read_text(encoding="utf-8"))
-        baseline["cases"] = {name: {"status": "ok", "perry": {"ms": 100, "rss_kb": rss_kb}}}
+        baseline["cases"] = {name: {"status": "ok", "perry": {"ms": baseline_ms, "rss_kb": 10**6}}}
         path.write_text(json.dumps(baseline), encoding="utf-8")
         # Without the counters of the machine: a sandbox refuses them.
         for tool in (work / "benchmarks").glob("*.py"):
@@ -63,14 +63,14 @@ class BenchmarkJob(unittest.TestCase):
 
     def test_a_run_without_a_regression_passes(self):
         with tempfile.TemporaryDirectory() as folder:
-            done, output = self.run_job(Path(folder), 10**6)
+            done, output = self.run_job(Path(folder), 100)
             self.assertEqual([d.returncode for d in done], [0, 0], done[-1].stderr)
             self.assertIn("status=improved", output)
             self.assertIn("| language/", (Path(folder) / "summary.md").read_text(encoding="utf-8"))
 
     def test_a_regression_stops_a_release(self):
         with tempfile.TemporaryDirectory() as folder:
-            done, output = self.run_job(Path(folder), 1)
+            done, output = self.run_job(Path(folder), 10)
             self.assertIn("status=regression", output)
             self.assertEqual(done[-1].returncode, 1)
             self.assertIn("| language/", (Path(folder) / "summary.md").read_text(encoding="utf-8"))
