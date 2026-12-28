@@ -315,6 +315,7 @@ pub(crate) fn test_map_side_deallocation_snapshot() -> (u64, u64) {
     )
 }
 
+mod copy;
 mod entry;
 pub(crate) use entry::{js_map_get_proven, js_map_has_proven, js_map_set_proven};
 mod store;
@@ -411,6 +412,7 @@ const DENSE_NUMERIC_MAX_SLOTS: usize = 1 << 20;
 /// The buffer then holds at most 4/3 of the live entries before it doubles.
 pub(crate) const MAP_COMPACT_TOMBSTONE_FRACTION: u32 = 4;
 
+#[derive(Clone)]
 struct DenseNumericIndex {
     base: u32,
     slots: Vec<u32>,
@@ -434,6 +436,7 @@ struct DenseNumericIndex {
 /// admit a wrong one, because `rebuild_dense` copies the real keys), and exact
 /// again after `clear()` and every compaction rebuild. An empty hull is
 /// `int_lo > int_hi`.
+#[derive(Clone)]
 struct NumericIndex {
     hashed: crate::fast_hash::PtrHashMap<NumericKey, u32>,
     dense: Option<DenseNumericIndex>,
@@ -781,10 +784,7 @@ impl Hash for MapPtrKey {
         if !big.is_null() {
             // Distinct domain tag so bigint content hashes never collide
             // with raw pointer-bit patterns of other key kinds.
-            0xB16_1247u32.hash(state);
-            unsafe {
-                crate::bigint::BigIntHeader::all_limbs(big).hash(state);
-            }
+            state.write_u64(0xB16_1247 ^ unsafe { crate::bigint::BigIntHeader::value_hash(big) });
             return;
         }
         bits.hash(state);
@@ -3033,29 +3033,9 @@ fn copy_map_into_new(src: *const MapHeader) -> *mut MapHeader {
     if src.is_null() {
         return js_map_alloc(4);
     }
-    unsafe { compact_if_holey(src as *const MapHeader as *mut MapHeader) };
     let src_handle = scope.root_raw_const_ptr(src);
-    let size = unsafe {
-        let s = src_handle.get_raw_const_ptr::<MapHeader>();
-        (*s).size as usize
-    };
-    let map = js_map_alloc(size.max(4) as u32);
-    let map_handle = scope.root_raw_mut_ptr(map);
-    for i in 0..size {
-        let (key, value) = unsafe {
-            let s = src_handle.get_raw_const_ptr::<MapHeader>();
-            if i >= (*s).size as usize {
-                break;
-            }
-            let entries = entries_ptr(s);
-            (
-                ptr::read(entries.add(i * 2)),
-                ptr::read(entries.add(i * 2 + 1)),
-            )
-        };
-        let map = map_handle.get_raw_mut_ptr::<MapHeader>();
-        js_map_set(map, key, value);
-    }
+    let map_handle = scope.root_raw_mut_ptr(js_map_alloc(4));
+    copy::copy_entries(map_handle, src_handle);
     map_handle.get_raw_mut_ptr::<MapHeader>()
 }
 
@@ -3149,8 +3129,8 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
 /// components. A non-object yielded value throws
 /// `TypeError: Iterator value <v> is not an entry object`.
 ///
-/// The `new Map(existingMap)` fast path is preserved via `js_for_of_to_array`
-/// (Maps materialize to their `[k, v]` pair arrays) inside `classify_init`.
+/// `new Map(map)` copies the entries directly while nothing user code can
+/// replace is replaced (`copy::plain_source`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_map_from_iterable(value: f64) -> *mut MapHeader {
     map_init_iterable(js_map_alloc(4), value)
@@ -3193,6 +3173,13 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
     };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
+
+    if declared || crate::object::is_builtin_map_set_value(adder) {
+        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
+            copy::copy_entries(map_handle, scope.root_raw_const_ptr(source));
+            return map_handle.get_raw_mut_ptr::<MapHeader>();
+        }
+    }
 
     fn add_entry(
         map_handle: crate::gc::RuntimeHandle<'_>,

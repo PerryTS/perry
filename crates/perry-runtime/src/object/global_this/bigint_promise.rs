@@ -255,13 +255,13 @@ pub(crate) unsafe extern "C" fn object_assign_thunk(
     let validated =
         scope.root_nanbox_f64(unsafe { super::super::js_object_assign_validate_target(target) });
     for source in roots.iter().skip(1) {
-        let holder = if interp {
-            unsafe {
+        let holder = interp.map_or(0, |mode| {
+            // SAFETY: a rooted operand of the live call.
+            let holder = unsafe {
                 crate::object::builtin_proto::interp_protected_holder(validated.get_nanbox_f64())
-            }
-        } else {
-            0
-        };
+            };
+            crate::dyn_eval_hooks::holder_in_mode(holder, mode)
+        });
         crate::dyn_eval_hooks::interp_write_scope(holder, || unsafe {
             super::super::js_object_assign_one(validated.get_nanbox_f64(), source.get_nanbox_f64())
         });
@@ -584,15 +584,20 @@ pub(crate) extern "C" fn reflect_set_thunk(
     rest: f64,
 ) -> f64 {
     let receiver = rest_first(rest).unwrap_or(target);
-    // R-INTERP-NS: called by interpreted code, it writes for that code.
-    crate::dyn_eval_hooks::interp_write_scope(
-        crate::object::builtin_proto::interp_target(closure, target),
-        || {
-            let [target, key, value, receiver] =
-                crate::builtin_write_guard::checked_reflect_set([target, key, value, receiver]);
-            crate::proxy::js_reflect_set(target, key, value, receiver)
-        },
-    )
+    // R-INTERP-NS: called by interpreted code, it writes for that code; a
+    // receiver beside the target is written indirectly.
+    let mode = if receiver.to_bits() == target.to_bits() {
+        0
+    } else {
+        crate::dyn_eval_hooks::ADDS_ONLY
+    };
+    let holder = crate::object::builtin_proto::interp_target(closure, receiver);
+    let holder = crate::dyn_eval_hooks::holder_in_mode(holder, mode);
+    crate::dyn_eval_hooks::interp_write_scope(holder, || {
+        let [target, key, value, receiver] =
+            crate::builtin_write_guard::checked_reflect_set([target, key, value, receiver]);
+        crate::proxy::js_reflect_set(target, key, value, receiver)
+    })
 }
 
 pub(crate) extern "C" fn reflect_has_thunk(

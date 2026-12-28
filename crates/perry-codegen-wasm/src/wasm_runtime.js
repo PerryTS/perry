@@ -2317,8 +2317,14 @@ const __memDispatch = {
   // A `for...of` over a value annotated Map or Set (HIR `collection_walk`): `undefined`
   // walks the collection with its cursor, which steps the collection's own iterator; any
   // other value is iterated by the protocol.
-  rt_collectionWalkIterator: (v, isSet, view) => v instanceof (isSet ? Set : Map) ? undefined
-    : __memDispatch.rt_getIterator(view ? v[["", "entries", "keys", "values"][view]]() : v),
+  rt_collectionWalkIterator: (v, isSet, view) => {
+    const name = ["", "entries", "keys", "values", "entries"][view];
+    const kind = view === 4 ? Array : isSet ? Set : Map;
+    if (!name) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
+    const own = v[name];
+    if (v instanceof kind && own === kind.prototype[name]) return undefined;
+    return __memDispatch.rt_getIterator(__isPerryClosure(own) ? __callClosureMethod(own, v, []) : v[name]());
+  },
   rt_collectionWalkEntry: (item, count) => {
     const iter = __memDispatch.rt_getIterator(item), next = iter.next, out = [];
     let done = false;

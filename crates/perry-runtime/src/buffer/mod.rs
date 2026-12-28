@@ -40,6 +40,7 @@ mod header_brand_tests;
 mod iter;
 mod mutate;
 mod numeric;
+mod numeric_direct;
 mod numeric_offset;
 mod numeric_read;
 mod numeric_write;

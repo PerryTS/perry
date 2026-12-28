@@ -2,7 +2,9 @@
 //! `vm`) replaces, deletes, redefines and relinks no built-in member of a
 //! namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
 //! constructor's statics), of the realm global, or of a built-in node module
-//! namespace; it may add new members. The whole-program facts assume it.
+//! namespace. It adds none to a built-in prototype,
+//! namespace or constructor either (owner 2026-12-28); the realm global and a
+//! node module's exports take new members. The whole-program facts assume it.
 //!
 //! Two thread-local words say who writes, and neither spans a call into code
 //! that is not the write itself, so compiled code is never taken for
@@ -21,6 +23,11 @@
 //!   refuse a protected member of exactly that holder. An accessor the write
 //!   runs ([`suspend_write_target`]) writes as itself.
 //!
+//! Bit 0 of either word is [`ADDS_ONLY`]: interpreted code reaches the write
+//! indirectly (`f.call(..)`, `f.bind(..)()`, `Reflect.apply`, a Proxy, the
+//! receiver of `Reflect.set`). Such a write adds nothing either, but the lock
+//! on replacing, deleting, redefining and relinking covers direct writes only.
+//!
 //! Interpreted code entered from compiled code starts with both words clear
 //! (`dyn_eval::interp_entry`), and a throw the interpreter catches clears
 //! them (`dyn_eval::interp_restore`): at an interpreted statement no write or
@@ -33,23 +40,36 @@ crate::perry_thread_local! {
     static INTERP_WRITE_TARGET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Did the interpreter call the function object `closure` directly? Clears
-/// the word either way: what this function calls is not that call.
+/// The bit of both words that marks an indirect write (object and closure
+/// addresses are aligned, so it is free).
+pub(crate) const ADDS_ONLY: usize = 1;
+
+/// `holder` (0: nothing protected) written in `mode` (0 or [`ADDS_ONLY`]).
 #[inline]
-pub(crate) fn take_interp_callee(closure: *const crate::closure::ClosureHeader) -> bool {
-    let word = INTERP_CALLEE.with(|c| c.replace(0));
-    word != 0 && (word & crate::value::POINTER_MASK) as usize == closure as usize
+pub(crate) fn holder_in_mode(holder: usize, mode: usize) -> usize {
+    if holder == 0 { 0 } else { holder | mode }
 }
 
-/// The interpreter calls `callee`: set the callee word for the call and put
-/// the previous one back after it. A throw skips the restore; the
+/// Did the interpreter call the function object `closure`? `Some(0)` for a
+/// direct call, `Some(ADDS_ONLY)` for an indirect one. Clears the word either
+/// way: what this function calls is not that call.
+#[inline]
+pub(crate) fn take_interp_callee(closure: *const crate::closure::ClosureHeader) -> Option<usize> {
+    let word = INTERP_CALLEE.with(|c| c.replace(0));
+    let addr = (word & crate::value::POINTER_MASK) as usize;
+    (word != 0 && addr & !ADDS_ONLY == closure as usize).then_some(addr & ADDS_ONLY)
+}
+
+/// The interpreter calls `callee` (`mode`: 0, or [`ADDS_ONLY`] when another
+/// function calls it for the interpreter): set the callee word for the call and
+/// put the previous one back after it. A throw skips the restore; the
 /// interpreter's catch clears both words ([`interp_words_clear`]).
 #[cfg(feature = "dyn-eval")]
 #[inline]
-pub(crate) fn with_interp_callee<R>(callee: f64, f: impl FnOnce() -> R) -> R {
+pub(crate) fn with_interp_callee<R>(callee: f64, mode: usize, f: impl FnOnce() -> R) -> R {
     let bits = callee.to_bits();
     let word = if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
-        bits
+        bits | mode as u64
     } else {
         0
     };
@@ -59,8 +79,9 @@ pub(crate) fn with_interp_callee<R>(callee: f64, f: impl FnOnce() -> R) -> R {
     r
 }
 
-/// Run the interpreted write `f` of holder `holder` (an object address; 0
-/// writes nothing protected and leaves the word alone).
+/// Run the interpreted write `f` of holder `holder` (an object address, with
+/// [`ADDS_ONLY`] for an indirect write; 0 writes nothing protected and leaves
+/// the word alone).
 #[inline]
 pub(crate) fn interp_write_scope<R>(holder: usize, f: impl FnOnce() -> R) -> R {
     if holder == 0 {
@@ -75,7 +96,13 @@ pub(crate) fn interp_write_scope<R>(holder: usize, f: impl FnOnce() -> R) -> R {
 /// Is `holder` the object an interpreted write is writing now?
 #[inline]
 pub(crate) fn interp_writes(holder: usize) -> bool {
-    holder != 0 && INTERP_WRITE_TARGET.with(|c| c.get()) == holder
+    holder != 0 && INTERP_WRITE_TARGET.with(|c| c.get()) & !ADDS_ONLY == holder
+}
+
+/// Is the interpreted write in progress an indirect one ([`ADDS_ONLY`])?
+#[inline]
+pub(crate) fn interp_write_is_indirect() -> bool {
+    INTERP_WRITE_TARGET.with(|c| c.get()) & ADDS_ONLY != 0
 }
 
 /// The accessor `closure` (a getter or setter body) is about to run inside

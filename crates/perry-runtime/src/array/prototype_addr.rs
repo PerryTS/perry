@@ -267,6 +267,15 @@ pub(crate) fn note_realm_namespace(name: &str, addr: usize) {
     }
 }
 
+/// Is the object at `addr` one of this realm's original namespace objects?
+pub(crate) fn is_realm_namespace(addr: usize) -> bool {
+    let cells = &crate::state::state().realm_intrinsics.namespaces;
+    cells.iter().any(|cell| match cell.get() {
+        0 => false,
+        noted => heal_prototype_addr(cell, noted) == addr,
+    })
+}
+
 /// This realm's original namespace object `name` as a value (`%Temporal%`),
 /// `undefined` before the realm binds it or for a name that is no global
 /// namespace. Never reads the (writable) global binding.

@@ -350,6 +350,65 @@ pub(crate) fn resolve_for_of_iterable_type(
     ctx: &LoweringContext,
     subject: &ast::Expr,
 ) -> Option<Type> {
+    match declared_iterable_type(ctx, subject) {
+        None | Some(Type::Any) => new_map_source(ctx, subject).cloned(),
+        known => known,
+    }
+}
+
+/// The `Map` type `new Map(..)` names. `new Map` reads the live global and may
+/// construct anything (#11869), so this types no binding: it tells a loop which
+/// walk to try, and the loop asks the value at entry (`collection_walk`).
+pub(crate) fn new_map_type(ctx: &LoweringContext, init: &ast::Expr) -> Option<Type> {
+    let ast::Expr::New(new_expr) = init else {
+        return None;
+    };
+    let ast::Expr::Ident(callee) = new_expr.callee.as_ref() else {
+        return None;
+    };
+    if callee.sym.as_ref() != "Map"
+        || ctx.classes_index.contains_key("Map")
+        || ctx.shadows_unqualified_global("Map")
+        || crate::lower::constructs_written_global(ctx, new_expr)
+    {
+        return None;
+    }
+    let of = new_expr.type_args.iter().flat_map(|args| &args.params);
+    Some(Type::Generic {
+        base: "Map".to_string(),
+        type_args: of
+            .map(|t| crate::lower_types::extract_ts_type_with_ctx(t, Some(ctx)))
+            .collect(),
+    })
+}
+
+/// The type of the `new Map(..)` that `subject`, a local or an instance field
+/// of no known type, was initialized with.
+fn new_map_source<'a>(ctx: &'a LoweringContext, subject: &ast::Expr) -> Option<&'a Type> {
+    match subject {
+        ast::Expr::Ident(ident) => ctx
+            .new_map_locals
+            .get(&ctx.lookup_local(ident.sym.as_ref())?),
+        ast::Expr::Member(member) => {
+            let field = match &member.prop {
+                ast::MemberProp::Ident(field) => field.sym.to_string(),
+                ast::MemberProp::PrivateName(field) => format!("#{}", field.name),
+                ast::MemberProp::Computed(_) => return None,
+            };
+            let class = match member.obj.as_ref() {
+                ast::Expr::This(_) => ctx.current_class.clone()?,
+                object => match crate::lower_types::infer_type_from_expr(object, ctx) {
+                    Type::Named(class) => class,
+                    _ => return None,
+                },
+            };
+            ctx.new_map_fields.get(&(class, field))
+        }
+        _ => None,
+    }
+}
+
+fn declared_iterable_type(ctx: &LoweringContext, subject: &ast::Expr) -> Option<Type> {
     match subject {
         ast::Expr::Ident(ident) => ctx.lookup_local_type(ident.sym.as_ref()).cloned(),
         ast::Expr::Member(m) => {
@@ -427,28 +486,6 @@ pub(crate) fn map_index_fast_path_head(left: &ast::ForHead) -> bool {
     }
 }
 
-/// The `[key, value]` pair a single-ident Map for-of head binds each step.
-///
-/// One fresh 2-element Array per iteration, read out of the entries buffer at
-/// the (delete-corrected) loop index — the same allocation node's Map iterator
-/// makes, and live where the `MapEntries` materialisation it replaces was a
-/// snapshot.
-pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
-    Expr::Array(
-        vec![
-            Expr::MapEntryKeyAt {
-                map: Box::new(Expr::LocalGet(arr_id)),
-                idx: Box::new(Expr::LocalGet(idx_id)),
-            },
-            Expr::MapEntryValueAt {
-                map: Box::new(Expr::LocalGet(arr_id)),
-                idx: Box::new(Expr::LocalGet(idx_id)),
-            },
-        ],
-        None,
-    )
-}
-
 /// Rewrite `for (… of m.values() / m.keys() / m.entries())` into the
 /// equivalent direct-collection `for-of` so it reaches the delete-safe index
 /// fast path below instead of the generic iterator protocol.
@@ -476,6 +513,7 @@ pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
 /// | `m.keys()` | plain ident `k` | `for (const [k] of m)` |
 /// | `m.values()` | plain ident `v` | `for (const [, v] of m)` |
 /// | `s.values()` / `s.keys()` | plain ident | `for (<head> of s)` |
+/// | `a.entries()`, `a` an array | as `m.entries()` | `for (<head> of a)` |
 ///
 /// `m.keys()` / `m.values()` with a destructuring head are left alone — `for
 /// (const [a, b] of m.values())` destructures the *value*, which the rewritten
@@ -486,14 +524,9 @@ pub(crate) fn map_entry_pair(arr_id: LocalId, idx_id: LocalId) -> Expr {
 /// object is live — so rewriting onto it would change what a body that mutates
 /// the collection observes.
 ///
-/// # Divergences this does NOT introduce
-///
-/// A patched `Map.prototype.values`, a patched
-/// `Map.prototype[Symbol.iterator]`, and an own-instance `values` shadow are
-/// **already** ignored by Perry before this rewrite (verified against the node
-/// oracle at the parent commit); the direct `for (… of m)` fast path has the
-/// same property. A `class MyMap extends Map` receiver types as `Type::Named`,
-/// not `Type::Generic`, so an overriding subclass method is never rewritten.
+/// The rewritten loop asks the value at its entry
+/// (`js_collection_walk_iterator`): a collection with a view of its own, or of
+/// a subclass, is iterated by what its method returns.
 pub(crate) fn rewrite_collection_view_for_of(
     ctx: &LoweringContext,
     stmt: &ast::ForOfStmt,
@@ -523,6 +556,9 @@ pub(crate) fn rewrite_collection_view_for_of(
     let receiver_ty = resolve_for_of_iterable_type(ctx, &member.obj);
     let is_map = type_proves_collection(receiver_ty.as_ref(), "Map");
     let is_set = type_proves_collection(receiver_ty.as_ref(), "Set");
+    let is_array = receiver_ty
+        .as_ref()
+        .is_some_and(|ty| super::collection_walk::array_element(ty).is_some());
 
     let ast::ForHead::VarDecl(var_decl) = &stmt.left else {
         return None;
@@ -579,6 +615,8 @@ pub(crate) fn rewrite_collection_view_for_of(
             }
             _ => return None,
         }
+    } else if is_array && view == "entries" && map_index_fast_path_head(&stmt.left) {
+        stmt.left.clone()
     } else {
         return None;
     };

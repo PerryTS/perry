@@ -1224,6 +1224,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     property: &str,
     recv_box: &str,
     method_id: &str,
+    lanes: &[crate::codegen::static_constfn::StaticMethodLane],
     skip: &str,
 ) -> SiteLookup {
     let lookup_idx = ctx.new_block("msite.lookup");
@@ -1233,7 +1234,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     let skip_end = ctx.block().label.clone();
     ctx.block().cond_br(skip, &join_l, &lookup_l);
     ctx.current_block = lookup_idx;
-    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, &[]);
+    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, lanes);
     debug_assert!(looked.on_map.is_none(), "a guarded lookup has no Map arm");
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
