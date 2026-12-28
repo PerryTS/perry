@@ -955,31 +955,6 @@ fn with_confined_read<'a, T>(
     result
 }
 
-/// `value[index]` of a value that is only declared a string: the character read
-/// for a string, the read of any receiver otherwise.
-fn index_claimed_string(ctx: &mut FnCtx<'_>, value: &str, index: &str) -> String {
-    let is_string = crate::lower_call::property_get::emit_is_string_tag(ctx, value);
-    let string_idx = ctx.new_block("claimed_index.string");
-    let other_idx = ctx.new_cold_block("claimed_index.other");
-    let merge_idx = ctx.new_block("claimed_index.merge");
-    let string_l = ctx.block_label(string_idx);
-    let other_l = ctx.block_label(other_idx);
-    let merge_l = ctx.block_label(merge_idx);
-    ctx.block().cond_br(&is_string, &string_l, &other_l);
-    let operands = [(DOUBLE, value), (DOUBLE, index)];
-    ctx.current_block = string_idx;
-    let character = ctx
-        .block()
-        .call(DOUBLE, "js_string_index_get_boxed", &operands);
-    ctx.block().br(&merge_l);
-    ctx.current_block = other_idx;
-    let other = ctx.block().call(DOUBLE, "js_dyn_index_get", &operands);
-    ctx.block().br(&merge_l);
-    ctx.current_block = merge_idx;
-    ctx.block()
-        .phi(DOUBLE, &[(&character, &string_l), (&other, &other_l)])
-}
-
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
@@ -1456,16 +1431,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return Ok(v);
             }
 
-            if is_string_claim(ctx, object) {
-                return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
-                    Ok(index_claimed_string(ctx, &vals[0], &vals[1]))
-                });
-            }
             // String indexing fast path: `s[i]` returns the char at
             // position i as a single-char string. Handled before the
             // array path so `str[0]` doesn't fall through to a raw
-            // double load.
-            if is_string_expr(ctx, object) {
+            // double load. The entry tests the tag of the receiver, so a claim
+            // is enough.
+            if is_string_expr(ctx, object) || is_string_claim(ctx, object) {
                 // #7640 section B: the receiver is a HEAP STRING and the index
                 // is unconstrained here — `s[f()]` lowers arbitrary user code
                 // between the two. The group states the decision; when the
