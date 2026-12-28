@@ -131,11 +131,6 @@ pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32, *const Stri
 /// coloured keys. Runs once per agent from `js_shape_run_static_seed`, after
 /// the hash-band literal seeds.
 pub(crate) fn seed_static_atoms() {
-    #[cfg(target_family = "wasm")]
-    assert!(
-        image_atoms().next().is_some(),
-        "Wasm image constructors did not run"
-    );
     // The table is born holding every name (`string::intern` birth), whatever
     // touches it first; touching it here gives this agent its table before
     // any program code probes the directory.
@@ -148,10 +143,12 @@ pub(crate) fn seed_static_atoms() {
 pub(crate) fn image_atoms() -> impl Iterator<Item = *mut StaticAtom> {
     #[cfg(target_family = "wasm")]
     {
+        let runtime = crate::object_value_doors::RUNTIME_ATOMS.get();
         records::<StaticAtom>(atom_bounds()).chain(
-            inventory::iter::<crate::wasm_image::Atom>
-                .into_iter()
-                .map(|item| item.0.cast_mut()),
+            runtime
+                .map_or(&[][..], |atoms| atoms())
+                .iter()
+                .map(|atom| atom.0.cast_mut()),
         )
     }
     #[cfg(not(target_family = "wasm"))]

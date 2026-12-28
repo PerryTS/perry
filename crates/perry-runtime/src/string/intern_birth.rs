@@ -18,7 +18,7 @@ impl AtomTable {
     /// re-entry into `ATOMS`, which is being initialised by this call).
     pub(super) fn born() -> Self {
         let mut table = Self::new();
-        // On wasm the image constructors that list the runtime's atoms run
+        // On wasm start-up lists the runtime's atoms (`object_value_doors`)
         // late: the static seed fills the table there ([`agent_atoms_born`]).
         #[cfg(not(target_family = "wasm"))]
         // SAFETY: every string seeded is an immutable, immortal image string.
@@ -443,8 +443,8 @@ fn key_bounds() -> (usize, usize) {
 }
 
 /// Give this agent its atom table now, holding the program's names: born
-/// with them, or on wasm filled here (the static seed runs after the image
-/// constructors and before any program code).
+/// with them, or on wasm filled here (the static seed runs after start-up
+/// lists the runtime's atoms and before any program code).
 pub(crate) fn agent_atoms_born() {
     let _ = ATOMS.try_with(|_table| {
         #[cfg(target_family = "wasm")]

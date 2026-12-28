@@ -197,6 +197,14 @@ impl MutableRootScannerList {
         self.runtime_len = len;
     }
 
+    /// Read the present entries from `table`, which has the positions of the
+    /// table they came from.
+    #[cfg(target_family = "wasm")]
+    pub(super) fn replace_runtime_table(&mut self, table: &'static [MutableRootScannerEntry]) {
+        debug_assert_eq!(self.table.len(), table.len());
+        self.table = table;
+    }
+
     pub(super) fn push(&mut self, entry: MutableRootScannerEntry) {
         self.dynamic.push((self.runtime_len, entry));
     }

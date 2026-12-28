@@ -55,3 +55,46 @@ fn linked_atom_sections_include_readonly_and_writable_records() {
     assert_eq!(atoms.iter().filter(|&&p| p == readonly).count(), 1);
     assert_eq!(atoms.iter().filter(|&&p| p == writable).count(), 1);
 }
+
+/// The atoms that only the test build declares.
+const TEST_ATOMS: &[&str] = &[
+    ":coldStore>",
+    "first_birth_",
+    "holes_",
+    "prefixtest_",
+    "slotorder_",
+];
+
+/// Wasm reads the runtime's atoms from a list, not from the section. An atom
+/// missing there would be a property name the agent does not know as an atom.
+#[test]
+fn runtime_atom_list_is_the_section() {
+    use crate::object::runtime_layouts::atom_list::runtime_atoms;
+    let listed: std::collections::BTreeSet<_> = runtime_atoms().iter().map(|a| a.0).collect();
+    assert_eq!(
+        listed.len(),
+        runtime_atoms().len(),
+        "an atom is listed twice"
+    );
+    let section: std::collections::BTreeSet<_> = image_atoms().map(|a| a.cast_const()).collect();
+    assert!(
+        listed.is_subset(&section),
+        "a listed atom is not in the section"
+    );
+    let missing: Vec<_> = section
+        .difference(&listed)
+        .filter(|&&atom| atom != std::ptr::addr_of!(WRITABLE_ATOM))
+        // COFF closes the section with an all-zero marker record.
+        .filter(|&&atom| unsafe { (*atom).hash } != 0)
+        .map(|&atom| unsafe {
+            crate::object::layout_desc::atom_bytes(atom)
+                .map(|text| String::from_utf8_lossy(text).into_owned())
+                .unwrap_or_else(|| format!("kind {} index {}", (*atom).kind, (*atom).index))
+        })
+        .filter(|name| !TEST_ATOMS.iter().any(|test| name.contains(test)))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add to runtime_layouts/atom_list.rs: {missing:?}"
+    );
+}

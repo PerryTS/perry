@@ -34,7 +34,7 @@ macro_rules! runtime_atom {
         pub(crate) mod $name {
             use super::*;
             pub(crate) const HASH: u64 = atom_hash($bytes.as_bytes());
-            #[used(linker)]
+            #[cfg_attr(not(target_family = "wasm"), used(linker))]
             #[linkage = "weak_odr"]
             #[unsafe(export_name = concat!("perry_image_literal_0_", $symbol))]
             #[cfg_attr(
@@ -48,9 +48,8 @@ macro_rules! runtime_atom {
             )]
             pub(super) static IMAGE: ImageString<{ $bytes.len() + 1 }> =
                 image_bytes(concat!($bytes, "\0").as_bytes());
-            wasm_string_image!(IMAGE);
         }
-        #[used(linker)]
+        #[cfg_attr(not(target_family = "wasm"), used(linker))]
         #[linkage = "weak_odr"]
         #[unsafe(export_name = concat!("perry_atom_", $symbol))]
         #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
@@ -66,7 +65,6 @@ macro_rules! runtime_atom {
             _pad: [0; 3],
             index: 0,
         };
-        wasm_atom!($name);
     };
 }
 
@@ -568,7 +566,7 @@ macro_rules! runtime_layout {
 /// The realm link-graph gate (`scripts/realm_wgraph_gate.py`) asserts that a
 /// release program never carries it.
 #[cfg(any(test, feature = "test-layout-descriptors"))]
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(no_mangle)]
 pub static perry_test_layout_descriptors: u8 = 1;
 
@@ -1150,6 +1148,8 @@ runtime_layout!(
 
 pub(crate) const URL_CLASS_ID: u32 = 0xFFFF0063;
 
+#[cfg(any(test, target_family = "wasm"))]
+pub(crate) mod atom_list;
 mod global_atoms;
 #[cfg(test)]
 pub(crate) use global_atoms::builtin_global_layout_position;
@@ -1162,7 +1162,7 @@ mod http_instances;
 pub(crate) use http_instances::*;
 
 /// `Symbol.iterator` as a layout key (§6a, a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1179,7 +1179,6 @@ static ATOM_SYMBOL_ITERATOR: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: crate::codegen_abi::WELL_KNOWN_SYMBOL_ITERATOR,
 };
-wasm_atom!(ATOM_SYMBOL_ITERATOR);
 // A `RegExp.prototype.exec` result array's named layout (`ArrayHeader.named`):
 // `index`, `input`, `groups`.
 runtime_layout!(
@@ -1249,7 +1248,7 @@ runtime_layout!(
 );
 
 // Fixed legacy SQLite column metadata; the five data properties are all present.
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_636f6c756d6e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1261,8 +1260,7 @@ runtime_layout!(
     unsafe(link_section = "perry_strings")
 )]
 static SQLITE_IMAGE_0: ImageString<7> = image(*b"column\0");
-wasm_string_image!(SQLITE_IMAGE_0);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1277,8 +1275,7 @@ static SQLITE_ATOM_0: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-wasm_atom!(SQLITE_ATOM_0);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6461746162617365")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1290,8 +1287,7 @@ wasm_atom!(SQLITE_ATOM_0);
     unsafe(link_section = "perry_strings")
 )]
 static SQLITE_IMAGE_1: ImageString<9> = image(*b"database\0");
-wasm_string_image!(SQLITE_IMAGE_1);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1306,8 +1302,7 @@ static SQLITE_ATOM_1: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-wasm_atom!(SQLITE_ATOM_1);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6e616d65")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1319,8 +1314,7 @@ wasm_atom!(SQLITE_ATOM_1);
     unsafe(link_section = "perry_strings")
 )]
 static SQLITE_IMAGE_2: ImageString<5> = image(*b"name\0");
-wasm_string_image!(SQLITE_IMAGE_2);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1335,8 +1329,7 @@ static SQLITE_ATOM_2: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-wasm_atom!(SQLITE_ATOM_2);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_7461626c65")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1348,8 +1341,7 @@ wasm_atom!(SQLITE_ATOM_2);
     unsafe(link_section = "perry_strings")
 )]
 static SQLITE_IMAGE_3: ImageString<6> = image(*b"table\0");
-wasm_string_image!(SQLITE_IMAGE_3);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1364,8 +1356,7 @@ static SQLITE_ATOM_3: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-wasm_atom!(SQLITE_ATOM_3);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_74797065")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1377,8 +1368,7 @@ wasm_atom!(SQLITE_ATOM_3);
     unsafe(link_section = "perry_strings")
 )]
 static SQLITE_IMAGE_4: ImageString<5> = image(*b"type\0");
-wasm_string_image!(SQLITE_IMAGE_4);
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -1393,7 +1383,6 @@ static SQLITE_ATOM_4: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-wasm_atom!(SQLITE_ATOM_4);
 runtime_layout!(
     SQLITE_COLUMN_METADATA,
     untyped,
