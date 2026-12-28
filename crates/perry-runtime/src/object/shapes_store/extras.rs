@@ -22,7 +22,36 @@ pub(in crate::object) struct ShapeSteps {
     /// The key-add edges S --key--> T (`key_add_edge`): structure, no heap
     /// pointer, released with the record.
     pub(in crate::object) key_adds: super::key_add_edge::KeyAddEdges,
+    /// Weak spread edges, at most [`SPREAD_EDGES`]: the layouts that copies
+    /// of this shape's keys in an object literal are born on. Same rules as
+    /// `delete`.
+    pub(in crate::object) spreads: Vec<SpreadEdge>,
 }
+
+/// What the layout of `{ prefix, ...source, tail keys }` depends on besides
+/// the source's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpreadStep {
+    /// The layout of the keys before the spread, 0 when there are none.
+    pub(crate) prefix: u32,
+    /// The number of keys after it.
+    pub(crate) tail: u32,
+    /// Bit `i`: the source lacks key `i` of its shape.
+    pub(crate) absent: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::object) struct SpreadEdge {
+    /// The layout word of the shape the step leaves from. An extension that
+    /// moves to another record (a rekey keeps the box) does not carry it.
+    pub(in crate::object) owner: u32,
+    pub(in crate::object) step: SpreadStep,
+    pub(in crate::object) target: u32,
+}
+
+/// The most spread edges of one shape. A further combination builds its key
+/// list at every copy.
+pub(in crate::object) const SPREAD_EDGES: usize = 8;
 
 impl ShapeRecord {
     /// Native allocations owned by this record, observed only by the heap
@@ -47,6 +76,7 @@ impl ShapeRecord {
                 + std::mem::size_of_val(t.delete.as_ref())
                 + std::mem::size_of_val(t.fill_last.as_ref())
                 + t.key_adds.bytes()
+                + t.spreads.capacity() * std::mem::size_of::<SpreadEdge>()
         });
         (usize::from(!image), bytes, 0, 0)
     }

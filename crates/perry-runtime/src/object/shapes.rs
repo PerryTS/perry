@@ -38,6 +38,7 @@ pub(crate) use layout_registration::{
 
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
+pub(crate) use shapes_spread::shapes_minted;
 
 #[path = "shapes_keys.rs"]
 mod shapes_keys;
@@ -47,7 +48,7 @@ pub(crate) use shapes_keys::ShapeKeys;
 mod shapes_test_hooks;
 #[cfg(test)]
 pub(crate) use shapes_test_hooks::{
-    shape_is_retired, test_descriptor_for_retained_word, test_record_count,
+    retire_layout, shape_is_retired, test_descriptor_for_retained_word, test_record_count,
     test_region_rows_per_page, test_row_committed, test_worker_seed_len,
 };
 
@@ -160,7 +161,7 @@ use shapes_store::{
     RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED, RECORD_FLAG_OLD_CARRIER,
     RECORD_FLAG_OLD_CARRIER_SEEN, ShapeRecord, ShapeSlab,
 };
-pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
+pub(crate) use shapes_store::{SpreadStep, agent_commit_hot_addr, agent_shape_dir_hot_addr};
 pub(crate) use shapes_worker_seed::{install_worker_shape_seed, worker_shape_seed};
 
 /// What one canonical key list owns in the shape table (CKI S2), held on the

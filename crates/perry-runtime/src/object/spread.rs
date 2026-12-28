@@ -1,6 +1,8 @@
-//! Fresh literal spreads, copied by the source's structure (DESIGN_E E4):
-//! no learned edge, no descriptor objects, no by-name define on the
-//! structural paths. Prefixed spreads use the canonical key-list authority.
+//! Object spread in a literal, copied by the source's layout. The layout the
+//! copy is born on is a step of the source's own shape (`ShapeSteps::spreads`):
+//! it depends on the layout of the keys before the spread and on the room for
+//! the keys after it, on nothing of the site. A source the layout does not
+//! answer for takes the generic CopyDataProperties.
 use super::header::meta_form_alloc_bytes;
 use super::*;
 use crate::codegen_abi::LayoutWord;
@@ -121,109 +123,86 @@ unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
     }
 }
 
-#[inline(never)]
-#[optimize(size)]
-unsafe fn copy_slots(
-    destination: *mut ObjectHeader,
-    prefix: Option<(*const ObjectHeader, shapes::ShapeRecordRef)>,
-    source: *const ObjectHeader,
+/// The position among the first `count` keys of `keys` that names `key`.
+unsafe fn key_position(keys: *const u64, count: u32, key: u64) -> Option<u32> {
+    let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+    let bytes = crate::string::js_string_key_bytes(JSValue::from_bits(key), &mut scratch)?;
+    (0..count).find(|&at| {
+        let other = *keys.add(at as usize);
+        other == key || crate::string::js_string_key_matches_bytes(JSValue::from_bits(other), bytes)
+    })
+}
+
+/// An object whose own keys are all enumerable string-keyed data, with the
+/// key list and the inline bound its layout gives.
+#[derive(Clone, Copy)]
+struct Copied {
+    object: *const ObjectHeader,
     record: shapes::ShapeRecordRef,
-    result: Option<shapes::ShapeRecordRef>,
-    source_keys: *const ArrayHeader,
-    targets: &[u32],
-) {
-    let prefix_count = prefix.map_or(0, |(_, r)| r.logical_key_count());
-    if let Some((object, r)) = prefix {
-        key_attrs::debug_assert_positional(r.keys() as usize as *const ArrayHeader, prefix_count);
-        if let Some(result) = result {
-            key_attrs::debug_assert_positional(
-                result.keys() as usize as *const ArrayHeader,
-                result.logical_key_count(),
-            );
-        }
-        for slot in 0..prefix_count as usize {
-            let bits = if slot < r.live_inline_slot_count() as usize {
-                *fields(object).add(slot)
-            } else {
-                js_object_get_field(object, slot as u32).bits()
-            };
-            copy_value(destination, slot, bits);
-        }
-    }
-    if prefix_count == 0 {
-        copy_source_slots(
-            destination,
-            source,
-            record.logical_key_count(),
-            record.live_inline_slot_count(),
-            source_keys,
-        );
-        return;
-    }
-    // Each source key's position in the result list, recorded while the
-    // list was built (`birth_slow`).
-    debug_assert_eq!(targets.len(), record.logical_key_count() as usize);
-    for slot in 0..record.logical_key_count() as usize {
-        let target = targets[slot] as usize;
-        let slot = source_slot(source_keys, slot);
-        let bits = if slot < record.live_inline_slot_count() as usize {
-            *fields(source).add(slot)
-        } else {
-            js_object_get_field(source, slot as u32).bits()
-        };
-        copy_value(destination, target, bits);
-    }
-}
-
-#[inline(never)]
-#[optimize(size)]
-/// The storage slot of source key `position`. `source_keys` is null when the
-/// destination's slots are the source's (a shared list, or no own slots).
-unsafe fn source_slot(source_keys: *const ArrayHeader, position: usize) -> usize {
-    if source_keys.is_null() {
-        position
-    } else {
-        key_attrs::key_storage_slot(source_keys, position as u32) as usize
-    }
-}
-
-/// Non-null when `source`'s keys keep their own storage slots but the result
-/// list `result_keys` is a positional copy. Such a source learns no edge, so
-/// the cached copies below never see one.
-#[inline]
-unsafe fn positional_source(
-    record: shapes::ShapeRecordRef,
-    result_keys: *const ArrayHeader,
-) -> *const ArrayHeader {
-    let keys = record.keys() as usize as *const ArrayHeader;
-    if keys != result_keys && key_attrs::keys_have_slots(keys, record.logical_key_count()) {
-        keys
-    } else {
-        ptr::null()
-    }
-}
-
-unsafe fn copy_source_slots(
-    destination: *mut ObjectHeader,
-    source: *const ObjectHeader,
+    word: u32,
     count: u32,
     inline: u32,
-    source_keys: *const ArrayHeader,
-) {
-    if inline >= count && source_keys.is_null() {
-        for slot in 0..count as usize {
-            copy_value(destination, slot, *fields(source).add(slot));
+    /// Some key is stored at a slot other than its position.
+    slots_keyed: bool,
+    /// Bit `at`: the object lacks the key at that position.
+    absent: u64,
+}
+
+impl Copied {
+    unsafe fn new(object: *const ObjectHeader, word: u32, record: shapes::ShapeRecordRef) -> Self {
+        let count = record.logical_key_count();
+        Copied {
+            object,
+            record,
+            word,
+            count,
+            inline: record.live_inline_slot_count(),
+            slots_keyed: key_attrs::keys_have_slots(record.keys() as usize as *const _, count),
+            absent: 0,
         }
-        return;
     }
-    for position in 0..count as usize {
-        let slot = source_slot(source_keys, position);
-        let bits = if slot < inline as usize {
-            *fields(source).add(slot)
+
+    #[inline]
+    fn is_absent(&self, position: u32) -> bool {
+        self.absent.checked_shr(position).unwrap_or(0) & 1 != 0
+    }
+
+    /// Every value, in key order, to the slots of `result` from `first` on.
+    #[inline(always)]
+    unsafe fn copy_into(&self, result: *mut ObjectHeader, first: u32) {
+        if self.slots_keyed || self.count > self.inline {
+            for position in 0..self.count {
+                copy_value(result, (first + position) as usize, self.value(position));
+            }
+            return;
+        }
+        for position in 0..self.count as usize {
+            copy_value(
+                result,
+                first as usize + position,
+                *fields(self.object).add(position),
+            );
+        }
+    }
+
+    /// The key words. Null for an object without keys.
+    #[inline]
+    unsafe fn keys(&self) -> *const u64 {
+        if self.count == 0 {
+            return ptr::null();
+        }
+        crate::array::array_elements_ptr(self.record.keys() as usize as *const ArrayHeader)
+            .cast_const()
+    }
+
+    #[inline(always)]
+    unsafe fn value(&self, position: u32) -> u64 {
+        let slot = if self.slots_keyed {
+            key_attrs::key_storage_slot(self.record.keys() as usize as *const _, position)
         } else {
-            js_object_get_field(source, slot as u32).bits()
+            position
         };
-        copy_value(destination, position, bits);
+        field_get_set::object_field_at_with_live(self.object, slot, self.inline).bits()
     }
 }
 
@@ -238,34 +217,36 @@ fn birth_width(count: u32, tail: u32) -> usize {
         .max(INLINE_SLOT_FLOOR)
 }
 
-/// The shared prefixed entry retains the complete source-ordered path.
-/// `tail` is the number of literal keys after this spread part.
+/// The object literal `{ prefix, ...source, tail keys }` up to and with the
+/// spread. `prefix` is the object of the keys before it, or undefined; `tail`
+/// is the number of literal keys after it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64 {
-    spread_general(prefix, source, tail)
+    spread(prefix, source, tail)
+}
+
+#[inline(always)]
+unsafe fn spread(prefix: f64, source: f64, tail: u32) -> f64 {
+    if let Some(result) = copy_by_layout(prefix, source, tail) {
+        return result;
+    }
+    if prefix.to_bits() == crate::value::TAG_UNDEFINED {
+        if let Some(result) = accessor_spread(source, tail) {
+            return result;
+        }
+    }
+    generic(prefix, source, tail)
 }
 
 crate::cteval!(pure);
-/// One shared leading-spread entry. Its ignored prefix is the compiler
-/// accumulator (undefined). `tail` is the number of literal keys after the spread.
+/// [`js_object_spread_fresh`] for a spread that comes first in its literal.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh_leading(
     _prefix: f64,
     source: f64,
     tail: u32,
 ) -> f64 {
-    spread_leading(source, tail)
-}
-
-#[inline]
-unsafe fn spread_leading(source: f64, tail: u32) -> f64 {
-    match structural(source, tail) {
-        Some(result) => result,
-        None => match accessor_spread(source, tail) {
-            Some(result) => result,
-            None => generic(f64::from_bits(crate::value::TAG_UNDEFINED), source, tail),
-        },
-    }
+    spread(f64::from_bits(crate::value::TAG_UNDEFINED), source, tail)
 }
 
 /// The most keys [`accessor_spread`] collects before its result is born.
@@ -464,213 +445,221 @@ unsafe fn spread_source(value: f64) -> Option<(*const ObjectHeader, u32)> {
     Some((object, id))
 }
 
-/// One leading source copied by its structure (DESIGN_E 3.3):
-/// (a) a default-prototype ordinary source whose layout proves only plain
-///     enumerable string data keys and no holes is born on the SAME layout
-///     word (immutable layout data, no mint), its inline slots copied in one
-///     run; an overflow table whose present entries are all plain
-///     enumerable string data is cloned verbatim (keys, values, attributes
-///     and the hash index: no re-hash; index keys keep the table's order,
-///     which every enumeration orders numerically first);
-/// (b) a source of another prototype (class instance) or with holes, and no
-///     table: a plain result born with a table sized once, present keys
-///     appended in layout order with their atoms' stored hashes.
-/// None for everything else (accessors, symbols, non-enumerable, private or
-/// internal keys, index keys of a (b) source, exotic kinds, per-object
-/// descriptor or stable-tombstone flags): the generic CopyDataProperties.
+/// `source` copied after `prefix` when their layouts prove that every own key
+/// is enumerable string-keyed data. `None` (nothing was written) for
+/// accessors, symbols, hidden keys, exotic kinds and per-object descriptors.
 #[inline]
-unsafe fn structural(source: f64, tail: u32) -> Option<f64> {
-    let (src, id) = spread_source(source)?;
-    let record = shapes::shape_record_for_word(LayoutWord(id))?;
-    if (*crate::gc::header_from_trusted_user_ptr(src.cast()))._reserved
+unsafe fn copy_by_layout(prefix: f64, source: f64, tail: u32) -> Option<f64> {
+    let (object, word) = spread_source(source)?;
+    let record = shapes::shape_record_for_word(LayoutWord(word))?;
+    if (*crate::gc::header_from_trusted_user_ptr(object.cast()))._reserved
         & (crate::gc::OBJ_FLAG_STABLE_TOMBSTONES | crate::gc::OBJ_FLAG_HAS_DESCRIPTORS)
         != 0
     {
         return None;
     }
-    let count = record.logical_key_count();
     let inline = record.live_inline_slot_count();
-    let table = overflow::table(src);
-    if record.spread_same_layout() {
-        // Layout keys past the inline slots live in the receiver's spill:
-        // the result, born on the same layout word, reads them from its own
-        // spill, so it gets a copy of the source's spill words (r2b_order: 9
-        // layout keys, 2 inline slots). A table's slot-referencing entries
-        // may name spill positions too: that source takes the generic copy.
-        if count > inline {
-            if !table.is_null()
-                || !super::spill::spill_positions_present(src, inline as usize, count as usize)
-            {
-                return None;
-            }
-            return Some(same_layout_spilled(src, id, inline, count, tail));
-        }
-        let copied = if table.is_null() {
-            inline
-        } else {
-            // Slot-referencing table entries may hold values in inline
-            // slots past the layout's own bound: copy every slot they reach.
-            inline.max(overflow::plain_enumerable_strings(table)?)
-        };
-        return Some(same_layout(src, id, copied, count, table, tail));
+    if prefix.to_bits() != crate::value::TAG_UNDEFINED
+        || !record.spread_same_layout()
+        || record.logical_key_count().saturating_add(tail) > inline
+        || !overflow::table(object).is_null()
+    {
+        return copy_to_target(prefix, object, word, record, tail);
     }
-    if record.spread_plain_slots() && table.is_null() && count <= inline {
-        return Some(table_born(src, record, count, tail));
+    let result = born_on(LayoutWord(word), record);
+    if result.is_null() {
+        return copy_suppressed(prefix, source, tail);
     }
-    None
-}
-
-/// The result is born on the source's layout word. Every object of a word
-/// has the physical width `max(bound, INLINE_SLOT_FLOOR)` of its inline
-/// bound: a key-add edge learned on one object of the word is taken by every
-/// other, and its successor names the new key's slot inline exactly when the
-/// learning object had room for it. So the `tail` room reserved for the
-/// literal's later keys is part of the result's inline bound, and the result
-/// carries the word with that bound, as a keyless birth of that width does.
-/// Room the source already reserves past its `count` keys counts toward that
-/// tail: the bound is `max(inline, count + tail)`, so a self-spread loop
-/// (`st = {...st, k: v}`) mints its word once and then reuses it instead of
-/// growing the bound by `tail` on every step.
-#[inline]
-unsafe fn same_layout(
-    src: *const ObjectHeader,
-    id: u32,
-    inline: u32,
-    count: u32,
-    table: *const overflow::Table,
-    tail: u32,
-) -> f64 {
-    let bound = if table.is_null() {
-        inline.max(count.saturating_add(tail))
-    } else {
-        inline.saturating_add(tail)
-    };
-    let width = birth_width(bound, 0);
-    let size = meta_form_alloc_bytes(width);
-    let _suppress;
-    let mut raw = if table.is_null() {
-        crate::arena::arena_alloc_gc_no_collect(size, 8, crate::gc::GC_TYPE_OBJECT)
-    } else {
-        ptr::null_mut()
-    };
-    if raw.is_null() {
-        // No collection may move `src` (or its table) mid-copy.
-        _suppress = crate::gc::GcSuppressScope::new();
-        raw = crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT);
-    }
-    let object = finish_header(raw.cast(), LayoutWord(id));
     for slot in 0..inline as usize {
-        copy_value(object, slot, *fields(src).add(slot));
+        copy_value(result, slot, *fields(object).add(slot));
     }
-    initialize_slack(object, inline as usize, width);
-    if !table.is_null() {
-        overflow::clone_plain_into(object, table);
-    } else if bound != inline {
-        // The unpublished result has no root: the bound's mint must not collect.
-        let _suppress = crate::gc::GcSuppressScope::new();
-        shapes::publish_object_live_slot_count(object, bound);
-    }
-    crate::value::js_nanbox_pointer(object as i64)
+    initialize_slack(result, inline as usize, birth_width(inline, 0));
+    Some(crate::value::js_nanbox_pointer(result as i64))
 }
 
-/// [`same_layout`] for a source whose layout keys `inline..count` live in
-/// its spill: the result's inline run is copied the same way and its own
-/// spill holds a copy of the source's spill words, each stored with the
-/// spill's layout note and write barrier. No collection runs mid-copy.
-/// The result keeps the source's inline width (see [`same_layout`]): a later
-/// literal key lands past the spilled keys, in the spill room `tail`
-/// reserves, so inline slack would only make the shared word's object wider
-/// than its bound.
-#[inline(never)]
-unsafe fn same_layout_spilled(
-    src: *const ObjectHeader,
-    id: u32,
-    inline: u32,
-    count: u32,
-    tail: u32,
-) -> f64 {
-    let _suppress = crate::gc::GcSuppressScope::new();
-    let width = birth_width(inline, 0);
-    let raw =
-        crate::arena::arena_alloc_gc(meta_form_alloc_bytes(width), 8, crate::gc::GC_TYPE_OBJECT);
-    let object = finish_header(raw.cast(), LayoutWord(id));
-    for slot in 0..inline as usize {
-        copy_value(object, slot, *fields(src).add(slot));
-    }
-    initialize_slack(object, inline as usize, width);
-    super::spill::spill_copy_into_fresh(
-        object,
-        src,
-        inline as usize,
-        count as usize,
-        tail as usize,
-    );
-    crate::value::js_nanbox_pointer(object as i64)
-}
-
-#[inline(never)]
-unsafe fn table_born(
-    src: *const ObjectHeader,
-    record: shapes::ShapeRecordRef,
-    count: u32,
-    tail: u32,
-) -> f64 {
-    let _suppress = crate::gc::GcSuppressScope::new();
-    let object = js_object_alloc_plain(0);
-    let t = overflow::start_sized(object, 0, count.saturating_add(tail));
-    overflow::install(object, t);
-    if count == 0 {
-        return crate::value::js_nanbox_pointer(object as i64);
-    }
-    let keys = record.keys() as usize as *const ArrayHeader;
-    let source_keys = if key_attrs::keys_have_slots(keys, count) {
-        keys
-    } else {
-        ptr::null()
-    };
-    let words = crate::array::array_elements_ptr(keys);
-    // The source record's names are copied undecoded: the table's copy
-    // decodes them (`key_attrs::TABLE_KEY_HIDDEN`).
-    (*t).summary |= key_attrs::TABLE_KEY_HIDDEN;
-    for position in 0..count as usize {
-        let key = *words.add(position);
-        let bits = *fields(src).add(source_slot(source_keys, position));
-        if key == crate::value::TAG_HOLE || bits == crate::value::TAG_HOLE {
-            continue;
-        }
-        let atom = crate::string::property_atom_from_value(key);
-        overflow::append_atom(
-            t,
-            atom,
-            super::layout_probe::store_bits(f64::from_bits(bits)),
-        );
-    }
-    crate::value::js_nanbox_pointer(object as i64)
-}
-
+/// [`copy_by_layout`] where it has to make a layout or to leave the open
+/// block. A collection owed there waits until the result is written: before
+/// that the objects have no roots, the slots hold what was in the memory, and
+/// nothing carries a new layout, which a full trace then retires.
 #[cold]
 #[inline(never)]
 #[optimize(size)]
-unsafe fn spread_general(prefix: f64, source: f64, tail: u32) -> f64 {
-    if prefix.to_bits() == crate::value::TAG_UNDEFINED {
-        return spread_leading(source, tail);
+unsafe fn copy_suppressed(prefix: f64, source: f64, tail: u32) -> Option<f64> {
+    let _suppress = crate::gc::GcSuppressScope::new();
+    copy_by_layout(prefix, source, tail)
+}
+
+/// [`copy_by_layout`] of a source whose own layout is not the result's: the
+/// result is born on the layout the source's shape steps to.
+#[inline(never)]
+unsafe fn copy_to_target(
+    prefix: f64,
+    object: *const ObjectHeader,
+    word: u32,
+    record: shapes::ShapeRecordRef,
+    tail: u32,
+) -> Option<f64> {
+    if !record.spread_by_layout() {
+        return None;
     }
-    if let Some((src, _, record)) = source_record(source) {
-        let previous = source_record(prefix).and_then(|(object, _, r)| {
-            // A prefix is copied slot for slot into a positional list.
-            (r.summary() == 0
-                && r.proto_id() == shapes::PROTO_ID_DEFAULT
-                && !key_attrs::keys_have_slots(
-                    r.keys() as usize as *const ArrayHeader,
-                    r.logical_key_count(),
-                ))
-            .then_some((object, r))
-        });
-        if let Some(previous) = previous {
-            return birth_slow(Some(previous), src, record, tail);
+    let leading = prefix.to_bits() == crate::value::TAG_UNDEFINED;
+    let mut source = Copied::new(object, word, record);
+    let table = overflow::table(object);
+    if !table.is_null() {
+        return if leading && record.spread_same_layout() {
+            clone_table(&source, table, tail)
+        } else {
+            None
+        };
+    }
+    if record.summary() & key_attrs::SUMMARY_HOLES != 0 {
+        if source.count > source.inline {
+            return None;
+        }
+        for at in 0..source.count {
+            if source.value(at) == crate::value::TAG_HOLE {
+                source.absent |= 1u64.checked_shl(at)?;
+            }
         }
     }
-    generic(prefix, source, tail)
+    let before = if leading {
+        None
+    } else {
+        let (object, word) = ordinary_shape(prefix)?;
+        let record = shapes::shape_record_for_word(LayoutWord(word))?;
+        let before = Copied::new(object, word, record);
+        if !record.spread_same_layout() || before.slots_keyed {
+            return None;
+        }
+        Some(before)
+    };
+    let step = shapes::SpreadStep {
+        prefix: before.map_or(0, |before| before.word),
+        tail,
+        absent: source.absent,
+    };
+    let again = || copy_suppressed(prefix, crate::value::js_nanbox_pointer(object as i64), tail);
+    let target = match record.spread_target(step) {
+        Some(target) => target,
+        None if crate::gc::gc_is_suppressed() => mint_result(before, &source, step),
+        None => return again(),
+    };
+    let result = born_on(target.layout_word(), target);
+    if result.is_null() {
+        return again();
+    }
+    let mut next = 0;
+    if let Some(before) = &before {
+        before.copy_into(result, 0);
+        next = before.count;
+    }
+    let present = source.count - source.absent.count_ones();
+    let repeating = before.filter(|_| target.logical_key_count() < next + present);
+    if repeating.is_none() && source.absent == 0 {
+        source.copy_into(result, next);
+        next += present;
+    } else {
+        for position in (0..source.count).filter(|&at| !source.is_absent(at)) {
+            let repeated = repeating.and_then(|before| {
+                let key = *source.keys().add(position as usize);
+                key_position(before.keys(), before.count, key)
+            });
+            let slot = repeated.unwrap_or_else(|| {
+                next += 1;
+                next - 1
+            });
+            copy_value(result, slot as usize, source.value(position));
+        }
+    }
+    let width = birth_width(target.live_inline_slot_count(), 0);
+    initialize_slack(result, next as usize, width);
+    Some(crate::value::js_nanbox_pointer(result as i64))
+}
+
+/// The layout of `before`'s keys, then `source`'s that are not among them,
+/// with room for the tail: the step [`copy_to_target`] did not find on the
+/// source's shape. Room the source has past its own keys counts toward the
+/// tail, so `s = { ...s, k: v }` in a loop keeps one layout. The caller holds
+/// collection off until an object carries the layout.
+#[cold]
+#[inline(never)]
+#[optimize(size)]
+unsafe fn mint_result(
+    before: Option<Copied>,
+    source: &Copied,
+    step: shapes::SpreadStep,
+) -> shapes::ShapeRecordRef {
+    debug_assert!(crate::gc::gc_is_suppressed());
+    let _census = crate::snap_census::first_use();
+    let record = source.record;
+    let mut inline = source.inline;
+    let (keys, rep) = if before.is_none() && record.summary() == 0 && !source.slots_keyed {
+        let rep = field_rep::normalized_without_special(record.rep());
+        (
+            record.keys_view_of(source.count),
+            rep & field_rep::lanes_below(source.count),
+        )
+    } else {
+        let mut words = Vec::new();
+        if let Some(before) = before {
+            inline = 0;
+            words.extend((0..before.count as usize).map(|at| *before.keys().add(at)));
+        }
+        // The source's keys are distinct: one can repeat only a prefix key,
+        // whose place it keeps.
+        let first = words.len() as u32;
+        for at in (0..source.count).filter(|&at| !source.is_absent(at)) {
+            let key = *source.keys().add(at as usize);
+            if key_position(words.as_ptr(), first, key).is_none() {
+                words.push(key);
+            }
+        }
+        let proof = canonical_keys::SharedLayout::of_receiver(source.object.cast_mut()).unwrap();
+        let list = key_attrs::alloc_key_list(words.len() as u32, true, false);
+        // GC_STORE_AUDIT(INIT): unpublished canonical key list under suppression.
+        ptr::copy_nonoverlapping(
+            words.as_ptr(),
+            crate::array::array_elements_ptr(list),
+            words.len(),
+        );
+        (*list).length = words.len() as u32;
+        super::rebuild_array_layout_from_slots(list);
+        let keys = canonical_keys::canonicalize(&proof, list, words.len() as u32).view();
+        (keys, field_rep::REP_ANY)
+    };
+    let room = inline.saturating_sub(keys.count()).max(step.tail);
+    let minted = shapes::shapes_minted();
+    let target = LayoutWord(intern_result(keys, rep, room));
+    // A layout made just now may be this copy's alone (`{ ...acc, [k]: v }`
+    // in a loop): only one that was there already is worth a step.
+    if shapes::shapes_minted() == minted {
+        record.note_spread_target(step, target);
+    }
+    shapes::shape_record_for_word(target).unwrap()
+}
+
+/// A copy of a default-prototype source whose keys are in an overflow table,
+/// all plain: born on the source's layout word with a verbatim copy of the
+/// table (index keys keep the table's order, which every enumeration orders
+/// numerically first).
+#[inline(never)]
+unsafe fn clone_table(source: &Copied, table: *const overflow::Table, tail: u32) -> Option<f64> {
+    if source.count > source.inline {
+        return None;
+    }
+    // Slot-referencing table entries may hold values in inline slots past the
+    // layout's own bound: copy every slot they reach.
+    let slots = source
+        .inline
+        .max(overflow::plain_enumerable_strings(table)?);
+    let _suppress = crate::gc::GcSuppressScope::new();
+    let result = allocate_fields(slots, tail);
+    finish_header(result, LayoutWord(source.word));
+    for slot in 0..slots as usize {
+        copy_value(result, slot, *fields(source.object).add(slot));
+    }
+    overflow::clone_plain_into(result, table);
+    Some(crate::value::js_nanbox_pointer(result as i64))
 }
 
 #[cold]
@@ -707,19 +696,55 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
     super::alloc_basic::object_alloc_unpublished(0, width)
 }
 
+/// An object on layout `word` (record `record`), its slots not yet written.
+/// Null when that takes more than the open block and nothing holds collection
+/// off: see [`copy_suppressed`].
 #[inline]
-unsafe fn finish_header(object: *mut ObjectHeader, shape: LayoutWord) -> *mut ObjectHeader {
+pub(super) unsafe fn born_on(
+    word: LayoutWord,
+    record: shapes::ShapeRecordRef,
+) -> *mut ObjectHeader {
+    let size = meta_form_alloc_bytes(birth_width(record.live_inline_slot_count(), 0));
+    let raw = crate::arena::arena_alloc_gc_no_collect(size, 8, crate::gc::GC_TYPE_OBJECT);
+    if raw.is_null() {
+        return born_on_slow(word, record, size);
+    }
+    finish_header(raw.cast(), word);
+    raw.cast()
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn born_on_slow(
+    word: LayoutWord,
+    record: shapes::ShapeRecordRef,
+    size: usize,
+) -> *mut ObjectHeader {
+    if !crate::gc::gc_is_suppressed() {
+        return ptr::null_mut();
+    }
+    let raw = crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT);
+    finish_header(raw.cast(), word);
+    if !crate::arena::pointer_in_nursery(raw as usize) {
+        super::key_add_edge::note_old_carrier(word, record.keys());
+    }
+    raw.cast()
+}
+
+#[inline]
+unsafe fn finish_header(object: *mut ObjectHeader, word: LayoutWord) {
     (*object).class_id = 0;
-    super::layout_desc::debug_assert_word_admits(object, 0, shape);
-    (*object).parent_class_id = shape.0;
-    shapes::log_stamped_shape_keys(shape.0);
+    super::layout_desc::debug_assert_word_admits(object, 0, word);
+    (*object).parent_class_id = word.0;
+    shapes::log_stamped_shape_keys(word.0);
     // GC_STORE_AUDIT(INIT): unpublished fresh object has no metadata.
     *crate::meta_slot_of!(crate::meta_obj_runtime_born!(object)) = ptr::null_mut();
     shapes::store_kind::premark_plain_ordinary(object);
-    object
 }
 
-unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize, width: usize) {
+/// The slots of `object`, which has `width`, from `count` on.
+#[inline]
+pub(super) unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize, width: usize) {
     for slot in count..width {
         // GC_STORE_AUDIT(INIT): untraced birth-width slack is undefined.
         fields(object)
@@ -727,114 +752,6 @@ unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize, width: usize
             .add(slot)
             .write(crate::value::TAG_UNDEFINED);
     }
-}
-
-#[cold]
-#[inline(never)]
-#[optimize(size)]
-unsafe fn birth_slow(
-    prefix: Option<(*const ObjectHeader, shapes::ShapeRecordRef)>,
-    source: *const ObjectHeader,
-    record: shapes::ShapeRecordRef,
-    tail: u32,
-) -> f64 {
-    // No callbacks in this construction. Suppress collection only while its
-    // borrowed inputs and unfinished storage lack independent roots.
-    let _suppress = crate::gc::GcSuppressScope::new();
-    let prefix_count = prefix.map_or(0, |(_, r)| r.logical_key_count());
-    let count = record.logical_key_count();
-    // Preserve an existing all-Number representation on a leading copy.
-    // Generalization changes the source ShapeId, so an old edge cannot copy
-    // a pointer without a barrier. No observed-value or per-site fact exists.
-    let numbers = false
-        && count <= field_rep::REP_SLOTS
-        && record.live_inline_slot_count() >= count
-        && (0..count).all(|i| field_rep::slot_rep(record.rep(), i) == field_rep::REP_F64);
-    let rep = if numbers {
-        let mask = if count == field_rep::REP_SLOTS {
-            u64::MAX
-        } else {
-            (1u64 << (count * 2)) - 1
-        };
-        record.rep() & mask
-    } else {
-        field_rep::REP_ANY
-    };
-    // The pair's first use, the same whichever init takes it first: the
-    // scratch key list, its canonical list, the shape and (below) the learned
-    // edge. The SNAP census counts them as the runtime's; the result object
-    // stays the caller's.
-    let census = crate::snap_census::first_use();
-    let proof = canonical_keys::SharedLayout::of_receiver(source.cast_mut()).unwrap();
-    let mut targets: Vec<u32> = Vec::new();
-    let keys = if prefix_count == 0 && record.summary() == 0 {
-        record.keys_view_of(count)
-    } else {
-        let mut words = Vec::with_capacity((prefix_count + count) as usize);
-        if let Some((_, r)) = prefix {
-            let slots = crate::array::array_elements_ptr(r.keys() as usize as *const ArrayHeader);
-            for i in 0..prefix_count as usize {
-                words.push(*slots.add(i));
-            }
-        }
-        // A keyless source (`{ ...undefined }`'s result) has a null key list.
-        let slots = if count == 0 {
-            ptr::null()
-        } else {
-            crate::array::array_elements_ptr(record.keys() as usize as *const ArrayHeader)
-        };
-        // The source's keys are distinct, so a source key can repeat only a
-        // prefix key: it keeps that key's position (its value overwrites it).
-        // Every other source key is appended.
-        targets.reserve(count as usize);
-        for slot in 0..count as usize {
-            let word = *slots.add(slot);
-            let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-            let bytes =
-                crate::string::js_string_key_bytes(JSValue::from_bits(word), &mut scratch).unwrap();
-            let target = words[..prefix_count as usize]
-                .iter()
-                .position(|&old| {
-                    old == word
-                        || crate::string::js_string_key_matches_bytes(
-                            JSValue::from_bits(old),
-                            bytes,
-                        )
-                })
-                .unwrap_or_else(|| {
-                    words.push(word);
-                    words.len() - 1
-                });
-            targets.push(target as u32);
-        }
-        let list = super::key_attrs::alloc_key_list(words.len() as u32, true, false);
-        // GC_STORE_AUDIT(INIT): unpublished canonical key list under suppression.
-        ptr::copy_nonoverlapping(
-            words.as_ptr(),
-            crate::array::array_elements_ptr(list),
-            words.len(),
-        );
-        (*list).length = words.len() as u32;
-        super::rebuild_array_layout_from_slots(list);
-        canonical_keys::canonicalize(&proof, list, words.len() as u32).view()
-    };
-    let shape = intern_result(keys, rep, tail);
-    drop(census);
-    let object = allocate_fields(keys.count(), tail);
-    shapes::store_kind::premark_plain_ordinary(object);
-    shapes::stamp_object_shape_id_with_carrier_note(object, LayoutWord(shape));
-    let result = shapes::shape_record_for_word(LayoutWord(shape)).unwrap();
-    let source_keys = positional_source(record, keys.arr());
-    copy_slots(
-        object,
-        prefix,
-        source,
-        record,
-        Some(result),
-        source_keys,
-        &targets,
-    );
-    crate::value::js_nanbox_pointer(object as i64)
 }
 
 #[cold]

@@ -37,7 +37,7 @@ crates/perry/src/commands/compile/lowering_report.rs	2329
 # CallInliner argument and return remapping share one walker; split the traversal in a follow-up.
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	5045
+crates/perry-runtime/src/object/shapes.rs	5046
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
 # Generated upstream WinUI bindings; preserve the vendor snapshot.

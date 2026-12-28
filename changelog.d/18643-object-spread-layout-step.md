@@ -1,0 +1,1 @@
+`{ ...o, z: 1 }`, `{ a, ...o }` and the copy of a class instance are faster. The layout of the copy is remembered on the layout of the source, the same way for a spread at any place in the literal. A copy of a class instance, and of a literal that got keys later, has the ordinary form instead of a table of its own, so adding a key to it is faster too.

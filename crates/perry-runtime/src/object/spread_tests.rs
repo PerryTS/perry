@@ -387,6 +387,10 @@ fn table_non_enumerable_entry_refuses_the_table_copy() {
     }
 }
 
+unsafe fn hash_of(atom: *const crate::StringHeader) -> u64 {
+    crate::string::property_atom_hash(atom)
+}
+
 /// The summary answer of `plain_enumerable_strings` (DYNKEYS R1) holds for a
 /// table written only by the plain append, and each other writer takes it
 /// away: the general insert ORs `TABLE_KEY_HIDDEN` (a runtime-internal name
@@ -402,7 +406,7 @@ fn table_summary_answers_only_for_plain_appends() {
         for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
             let atom = crate::string::property_atom(key_of(name));
             let key = crate::JSValue::string_ptr(atom as *mut _).bits();
-            overflow::append_atom(t, key, (i as f64).to_bits());
+            overflow::append_plain(t, key, hash_of(atom), (i as f64).to_bits());
         }
         assert_eq!((*t).summary & key_attrs::TABLE_KEY_HIDDEN, 0);
         assert_eq!(
@@ -422,7 +426,7 @@ fn table_summary_answers_only_for_plain_appends() {
         let t = overflow::home::reserve_in::<false>(obj as usize);
         let atom = crate::string::property_atom(key_of("a"));
         let key = crate::JSValue::string_ptr(atom as *mut _).bits();
-        overflow::append_atom(t, key, 1.0f64.to_bits());
+        overflow::append_plain(t, key, hash_of(atom), 1.0f64.to_bits());
         assert!(overflow::plain_enumerable_strings(t).is_some());
         overflow::insert(obj, key_of("__perry_ctor_caps"), 2.0f64.to_bits(), 0);
         let t = overflow::table(obj);
@@ -470,13 +474,11 @@ fn spread_of_a_non_extensible_source_is_extensible() {
     }
 }
 
-/// A same-layout source whose keys run past its inline slots (2 inline, 10
-/// keys) is copied structurally: the result is born on the source's layout
-/// word with its own spill holding copies of the spilled values, a heap
-/// value among them, and a store into the result's spill leaves the
-/// source's untouched.
+/// A source whose keys run past its inline slots (2 inline, 10 keys): every
+/// value of the copy is inline, a heap value among them, and a store into the
+/// copy leaves the source's spill untouched.
 #[test]
-fn spread_of_a_spilled_source_copies_its_spill() {
+fn spread_of_a_spilled_source_is_born_wide() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _suppress = crate::gc::GcSuppressScope::new();
     unsafe {
@@ -494,11 +496,7 @@ fn spread_of_a_spilled_source_copies_its_spill() {
         let record = shapes::shape_record_for_word(shapes::object_shape_stamp(src)).unwrap();
         assert!(record.logical_key_count() > record.live_inline_slot_count());
         let result = js_object_spread_fresh_leading(empty_prefix(), source, 0);
-        assert_eq!(
-            shapes::object_shape_stamp(receiver(result)),
-            shapes::object_shape_stamp(src),
-            "born on the source's layout word"
-        );
+        assert!(!has_meta(result), "the copy spilled");
         for (i, name) in names.iter().enumerate().take(9) {
             assert_eq!(get(result, name), i as f64);
         }
@@ -620,4 +618,80 @@ fn accessor_spread_skips_a_key_its_getter_deleted() {
 
 unsafe fn key_ptr(name: &str) -> *mut crate::StringHeader {
     crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)
+}
+
+/// The step to a copy's layout is written on the source's shape once the
+/// layout is there already, answers for its own prefix, tail and absent keys
+/// only, and is written again when its target is gone, whatever layout came
+/// after it.
+#[test]
+fn a_spread_step_names_a_live_layout() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let source = object(&[("step_a", 1.0), ("step_b", 2.0)]);
+        let record = shapes::shape_record_for_word(shapes::object_shape_stamp(receiver(source)));
+        let record = record.unwrap();
+        let word = |value| shapes::object_shape_stamp(receiver(value));
+        let target = |prefix, tail, absent| {
+            record.spread_target(shapes::SpreadStep {
+                prefix,
+                tail,
+                absent,
+            })
+        };
+        let copy = |tail| js_object_spread_fresh_leading(empty_prefix(), source, tail);
+
+        let first = word(copy(7));
+        assert!(target(0, 7, 0).is_none(), "a layout made just now");
+        assert_eq!(word(copy(7)), first);
+        assert_eq!(target(0, 7, 0).unwrap().layout_word(), first);
+        assert!(target(0, 6, 0).is_none());
+        assert!(target(first.0, 7, 0).is_none());
+        assert!(target(0, 7, 1).is_none());
+        assert_eq!(word(copy(7)), first);
+
+        shapes::retire_layout(first);
+        // Takes the retired row where rows are reused.
+        object(&[("step_other", 1.0)]);
+        assert!(target(0, 7, 0).is_none(), "the target is gone");
+        let again = copy(7);
+        let second = word(again);
+        assert_ne!(second, first, "a retired word is never stamped");
+        assert_eq!(get(again, "step_a"), 1.0);
+        assert_eq!(get(again, "step_b"), 2.0);
+        assert_eq!(word(copy(7)), second);
+        assert_eq!(target(0, 7, 0).unwrap().layout_word(), second);
+
+        for tail in 20..40 {
+            copy(tail);
+            let copied = copy(tail);
+            assert_eq!(get(copied, "step_a"), 1.0);
+        }
+        assert!(target(0, 39, 0).is_none(), "the steps are bounded");
+        assert_eq!(target(0, 7, 0).unwrap().layout_word(), second);
+    }
+}
+
+/// A birth that may owe a collection is refused unless the caller holds
+/// collection off, which it does until the slots are written.
+#[test]
+fn a_result_leaves_the_open_block_only_while_collection_is_held_off() {
+    use super::spread::{born_on, initialize_slack};
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        let source = object(&[("wide_a", 1.0), ("wide_b", 2.0)]);
+        // Too large for the open block, whatever is left of it.
+        let wide = js_object_spread_fresh_leading(empty_prefix(), source, 20_000);
+        let wide = scope.root_nanbox_f64(wide);
+        let word = shapes::object_shape_stamp(receiver(wide.get_nanbox_f64()));
+        let record = shapes::shape_record_for_word(word).unwrap();
+        assert!(born_on(word, record).is_null());
+        let _suppress = crate::gc::GcSuppressScope::new();
+        let born = born_on(word, record);
+        assert!(!born.is_null());
+        initialize_slack(born, 0, record.live_inline_slot_count() as usize);
+    }
 }
