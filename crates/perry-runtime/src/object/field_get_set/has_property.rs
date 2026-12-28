@@ -880,11 +880,30 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                 if let Some(name) = unsafe { crate::string::js_string_key_bytes(key_val, &mut sso) }
                     .and_then(|b| std::str::from_utf8(b).ok())
                 {
-                    // Own view slots, always present.
+                    // The builtin members answer by name while the receiver
+                    // has its original prototype; the walk below answers
+                    // for a replaced one.
+                    let original_prototype = || {
+                        use crate::buffer::store::{PROTOTYPE_KEY, bag_get};
+                        unsafe { bag_get(obj_addr as usize, PROTOTYPE_KEY) }.is_none()
+                    };
                     if matches!(
                         name,
                         "length" | "byteLength" | "byteOffset" | "BYTES_PER_ELEMENT" | "buffer"
-                    ) {
+                    ) && original_prototype()
+                    {
+                        return nanbox_true;
+                    }
+                    // The name list also holds the accessors of DataView
+                    // (`getInt8`, `setInt8`), which no Buffer inherits.
+                    if crate::object::buffer_dispatch::is_buffer_method_name(name)
+                        && !name.starts_with("get")
+                        && !name.starts_with("set")
+                        && crate::object::builtin_proto::prototype_unwritten(
+                            crate::object::builtin_proto::BuiltinProto::Buffer,
+                        )
+                        && original_prototype()
+                    {
                         return nanbox_true;
                     }
                     // A CanonicalNumericIndexString (`"0"`, `"100"`, `"-1"`,
@@ -915,12 +934,7 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     } {
                         return nanbox_true;
                     }
-                    // A user own property (`buf.foo = v`) and the
-                    // `Buffer.prototype` methods live in the buffer side
-                    // tables, not on a prototype the walk below reaches.
-                    if crate::buffer::buffer_get_own_prop(obj_addr as usize, name).is_some()
-                        || crate::object::buffer_dispatch::is_buffer_method_name(name)
-                    {
+                    if crate::buffer::buffer_get_own_prop(obj_addr as usize, name).is_some() {
                         return nanbox_true;
                     }
                 }
@@ -1347,11 +1361,15 @@ unsafe fn ordinary_has_property(
                 crate::value::js_nanbox_string(key as i64),
             );
         }
-        // An exotic cell on the chain (`Object.create(error)`) is no
-        // `ObjectHeader`: its own arm answers for it and its prototypes.
-        if cur_type
-            .is_some_and(|t| super::super::exotic_expando::exotic_kind_of_gc_type(t).is_some())
-            && crate::value::addr_class::try_read_tracked_gc_header(cur as usize).is_some()
+        // An exotic cell on the chain (`Object.create(error)`, or of a Buffer)
+        // is no `ObjectHeader`: its own arm answers for it and its prototypes.
+        let is_byte_view = cur_type.is_some_and(|t| !crate::gc_type_is_object!(t))
+            && (crate::typedarray_hook_slots::lookup_typed_array_kind(cur as usize).is_some()
+                || crate::buffer::header::is_owned_byte_cell(cur as usize));
+        if is_byte_view
+            || cur_type
+                .is_some_and(|t| super::super::exotic_expando::exotic_kind_of_gc_type(t).is_some())
+                && crate::value::addr_class::try_read_tracked_gc_header(cur as usize).is_some()
         {
             return crate::value::js_is_truthy(js_object_has_property(
                 crate::value::js_nanbox_pointer(cur as i64),

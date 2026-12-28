@@ -69,3 +69,40 @@ for (const level of ["freeze", "seal", "preventExtensions"] as const) {
 }
 const refusing = new Proxy({}, { set: () => false });
 console.log(store(refusing, fresh), store(refusing, "n"), store(refusing, 3), store(new Proxy({}, {}), fresh));
+// A Symbol that the receiver inherits read-only, or as an accessor without a setter, refuses the store.
+const readOnly = Symbol("readOnly"), getter = Symbol("getter"), setter = Symbol("setter"), inherited = Symbol("inherited");
+const exotic: Record<string, () => any> = {
+  ...make, set: () => new Set(), weakMap: () => new WeakMap(), subclass: () => new (class extends Map {})(), arrayBuffer: () => new ArrayBuffer(1),
+  dataView: () => new DataView(new ArrayBuffer(1)), generator: () => (function* () {})(), iterator: () => new Map().entries(), boxed: () => Object(1),
+};
+delete exotic.bare;
+const sloppy = new Function("o", "k", "o[k] = 1; return Object.getOwnPropertySymbols(o).includes(k)");
+const outcome = (o: () => any, key: symbol) => [store(o(), key), sloppy(o(), key), Reflect.set(o(), key, 1)].join();
+let seen: any;
+for (const kind in exotic) {
+  const plain = exotic[kind];
+  console.log(kind, outcome(plain, Symbol.toStringTag), outcome(plain, Symbol.toPrimitive), outcome(plain, Symbol.iterator));
+  const parent = Object.create(Object.getPrototypeOf(plain()), {
+    [readOnly]: { value: 1 },
+    [getter]: { get: () => 1 },
+    [setter]: { set(value) { seen = [this, value]; } },
+    [inherited]: { value: 1, writable: true },
+  });
+  const o = () => Object.setPrototypeOf(plain(), parent);
+  const target = o();
+  console.log(" chain", outcome(o, readOnly), outcome(o, getter), outcome(o, inherited), store(target, setter), seen[0] === target, seen[1], sloppy(o(), setter));
+  const own = Object.defineProperty(o(), readOnly, { value: 5, writable: true, configurable: true });
+  const ownGetter = () => Object.defineProperty(plain(), getter, { get: () => 3 });
+  console.log(" own", store(own, readOnly), own[readOnly], outcome(ownGetter, getter));
+  const trapped = Object.setPrototypeOf(plain(), new Proxy({}, { set: (_t, key, value, receiver) => { seen = [key, value, receiver]; return false; } }));
+  console.log(" proxy", store(trapped, inherited), seen[0] === inherited, seen[1], seen[2] === trapped);
+}
+const frozenParent = Object.freeze({ [inherited]: 1 });
+console.log(outcome(() => Object.create(frozenParent), inherited), outcome(() => Object.setPrototypeOf(new Map(), frozenParent), inherited));
+class Base { static get [getter]() { return 1; } }
+class Sub extends Base {}
+console.log(store(Base, getter), store(Sub, getter), store(Sub, Symbol.hasInstance), store(function () {}, Symbol.hasInstance), store(Sub, inherited));
+const early = Symbol("early");
+console.log(store(new Map(), early), store([], early));
+for (const C of [Map, Array, Date] as any[]) Object.defineProperty(C.prototype, early, { value: 0 });
+console.log(store(new Map(), early), store([], early), store(new Date(0), early));

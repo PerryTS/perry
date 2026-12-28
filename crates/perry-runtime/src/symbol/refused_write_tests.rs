@@ -55,3 +55,23 @@ fn a_symbol_reads_a_numeric_key_from_its_prototype() {
         41.0
     );
 }
+
+/// A program's store asks the prototype chain; the runtime installing a member
+/// does not, because a builtin prototype may inherit the same read-only key.
+#[test]
+fn an_inherited_read_only_symbol_refuses_only_a_program() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let map = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::map::js_map_alloc(4) as i64
+    ));
+    let tag = f64::from_bits(
+        crate::value::JSValue::pointer(well_known_symbol("toStringTag") as *const u8).bits(),
+    );
+    assert!(refused(map.get_nanbox_f64(), tag, 1));
+    assert!(!refused(map.get_nanbox_f64(), tag, 0));
+    let own = || unsafe { js_object_has_own_symbol_property(map.get_nanbox_f64(), tag) };
+    assert!(!own());
+    unsafe { js_object_set_symbol_property(map.get_nanbox_f64(), tag, 1.0) };
+    assert!(own());
+}
