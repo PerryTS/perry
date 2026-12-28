@@ -638,6 +638,10 @@ fn require_used_as_a_value_is_top() {
 
 #[test]
 fn a_declaration_without_a_value_leaves_the_global() {
+    let reach = |source: String| {
+        let module = perry_parser::parse_typescript(&source, "realm.ts").expect(&source);
+        scan(&module, CATALOG)
+    };
     for declaration in [
         "import type { Map } from './m.ts';",
         "import type Map from './m.ts';",
@@ -657,9 +661,9 @@ fn a_declaration_without_a_value_leaves_the_global() {
         "import type Map = require('./m.ts');",
         "import Map = require('./m.ts');",
     ] {
-        let value = reach(&format!("{declaration} export const m = new Map();"));
+        let value = reach(format!("{declaration} export const m = new Map();"));
         assert!(value.names.contains("Map"), "{declaration}");
-        let types = reach(&format!(
+        let types = reach(format!(
             "{declaration} export class M implements Map {{ m?: Map }}"
         ));
         assert!(!types.names.contains("Map"), "{declaration}");
@@ -675,11 +679,11 @@ fn a_declaration_without_a_value_leaves_the_global() {
         "using Map = open();",
         "class Map {} namespace Map { export type Key = string; }",
     ] {
-        let own = reach(&format!("{binding} export const m = new Map();"));
+        let own = reach(format!("{binding} export const m = new Map();"));
         assert!(!own.names.contains("Map"), "{binding}");
     }
     for alias in ["import M = Map;", "import M = globalThis.Map;"] {
-        let read = reach(&format!("{alias} export const m = new M();"));
+        let read = reach(format!("{alias} export const m = new M();"));
         assert!(read.names.contains("Map"), "{alias}");
     }
 }

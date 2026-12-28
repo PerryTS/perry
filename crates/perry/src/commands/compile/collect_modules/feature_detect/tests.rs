@@ -205,10 +205,9 @@ fn native_browser_fetch_family_selects_no_stdlib() {
 /// a member `fetch` of its own objects select no perry-stdlib; the globals do.
 #[test]
 fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
-    let selects = |source: &&str| {
-        let ctx = detect_for_source(source);
-        ctx.uses_fetch || ctx.needs_stdlib
-    };
+    let selects_stdlib =
+        |ctx: crate::commands::compile::CompilationContext| ctx.uses_fetch || ctx.needs_stdlib;
+    let selects = |source: &&str| selects_stdlib(detect_for_source(source));
     let selected: Vec<&str> = [
         "class Headers { n = 1 } export const h = new Headers();",
         "import { Headers } from './headers.ts'; export const h = new Headers();",
@@ -230,7 +229,7 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
     .into_iter()
     .filter(selects)
     .collect();
-    let missed: Vec<&str> = [
+    let mut missed: Vec<&str> = [
         "fetch('u');",
         "export const f = fetch;",
         "globalThis.fetch('u');",
@@ -245,7 +244,6 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "import fetch, { Request as R } from 'node-fetch'; export const r = new R('u');",
         "import { Response } from 'undici'; export const r = new Response('x');",
         "import * as nf from 'node-fetch'; export const h = new nf.Headers();",
-        "const { Headers } = require('undici'); module.exports = new Headers();",
         "declare class Response { constructor(b: string); } export const r = new Response('x');",
         "declare function fetch(u: string): Promise<unknown>; fetch('u');",
         "interface Response { extra: string } export const r = new Response('x');",
@@ -276,6 +274,10 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
     .into_iter()
     .filter(|source| !selects(source))
     .collect();
+    let commonjs = "const { Headers } = require('undici'); module.exports = new Headers();";
+    if !selects_stdlib(detect_for_commonjs(commonjs)) {
+        missed.push(commonjs);
+    }
     assert!(
         selected.is_empty() && missed.is_empty(),
         "selected: {selected:#?}\nmissed: {missed:#?}"
@@ -309,9 +311,20 @@ fn native_browser_globals_select_no_stdlib() {
 }
 
 pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::CompilationContext {
-    let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
-    let hir =
-        perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts").expect("lower");
+    detect_for_file(source, "entry.ts")
+}
+
+/// A CommonJS module, wrapped as a compile wraps it.
+fn detect_for_commonjs(source: &str) -> crate::commands::compile::CompilationContext {
+    let path = std::path::Path::new("/tmp/feature-detect/entry.cjs");
+    let wrapped = crate::commands::compile::cjs_wrap::wrap_commonjs(source, path);
+    detect_for_file(&wrapped, "entry.cjs")
+}
+
+fn detect_for_file(source: &str, file: &str) -> crate::commands::compile::CompilationContext {
+    let ast = perry_parser::parse_typescript(source, file).expect("parse");
+    let hir = perry_hir::lower_module(&ast, "entry", &format!("/tmp/feature-detect/{file}"))
+        .expect("lower");
     let mut ctx =
         crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
     ctx.realm_reach = perry_hir::realm_reach::scan(&ast, perry_codegen::realm_manifest::REALM);
