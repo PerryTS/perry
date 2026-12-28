@@ -349,6 +349,9 @@ impl<'a> Gen<'a> {
             // loop reads by index; for any other value the iterator of it,
             // or of the result of the view the loop calls (`view`).
             "collectionWalkIterator" => {
+                use perry_abi::{
+                    WALK_VIEW_ARRAY_ENTRIES, WALK_VIEW_DEFAULT, WALK_VIEW_ENTRIES, WALK_VIEW_KEYS,
+                };
                 let (Some(v), Some(Expr::Bool(set)), Some(Expr::Integer(view))) =
                     (arg(0), source_args.get(1), source_args.get(2))
                 else {
@@ -356,21 +359,22 @@ impl<'a> Gen<'a> {
                         .m
                         .top_val("collectionWalkIterator without its constants");
                 };
+                let view = *view as i32;
                 let of = if *set { RecordOf::Set } else { RecordOf::Map };
                 let mut v = v;
                 // A member of the value itself may replace the view a loop
                 // calls, which `record_entry` does not look at: such a loop
                 // keeps its question and every value its call.
-                if *view == 0 {
+                if view == WALK_VIEW_DEFAULT {
                     self.m
                         .collection_walks
                         .push((fx.module, byte_offset, v, of));
                     v = self.record_entry(v, of);
                 }
                 let called = match view {
-                    0 => None,
-                    1 | 4 => Some("entries"),
-                    2 => Some("keys"),
+                    WALK_VIEW_DEFAULT => None,
+                    WALK_VIEW_ENTRIES | WALK_VIEW_ARRAY_ENTRIES => Some("entries"),
+                    WALK_VIEW_KEYS => Some("keys"),
                     _ => Some("values"),
                 };
                 if let Some(name) = called {
