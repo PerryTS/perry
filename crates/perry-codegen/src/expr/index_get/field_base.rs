@@ -59,12 +59,7 @@ const FORWARDED_I32: &str = "32768";
 /// `PERRY_FACTS_ARRAY_BASE=0` turns the installer off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_ARRAY_BASE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_ARRAY_BASE"))
 }
 
 /// The negative control `PERRY_FACTS_SABOTAGE=<arm>`.

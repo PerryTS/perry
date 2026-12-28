@@ -229,12 +229,7 @@ fn total_value_truthy(ctx: &mut FnCtx<'_>, value: &str) -> String {
 fn method_inline_probe_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_METHOD_INLINE_PROBE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_METHOD_INLINE_PROBE"))
 }
 
 /// Resolve the live receiver identity and admission predicate for packed

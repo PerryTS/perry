@@ -192,12 +192,7 @@ pub(super) fn emit_array_store_kind_value(
 /// number-over-number arm (module docs).
 pub(crate) fn number_arm_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_NUMBER_STORE_ARM").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_NUMBER_STORE_ARM"))
 }
 
 /// `PERRY_STORE_ARM_DIAG=1`: one stderr line per guarded store that gets the

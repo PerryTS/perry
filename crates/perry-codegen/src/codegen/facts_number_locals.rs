@@ -57,12 +57,7 @@ use crate::types::{DOUBLE, I1, I64};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_NUMBER_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_NUMBER_LOCALS"))
 }
 
 /// The plain parameters of `params` whose binding holds only Numbers: not a
@@ -184,13 +179,7 @@ pub(crate) fn facts_number_lets(
 /// `PERRY_FACTS_NUMBER_LOCALS=0`).
 pub(crate) fn globals_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    enabled()
-        && *ON.get_or_init(|| {
-            !matches!(
-                std::env::var("PERRY_FACTS_NUMBER_GLOBALS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
-        })
+    enabled() && *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_NUMBER_GLOBALS"))
 }
 
 /// R-NUM-GLOBAL (module docs): `id` is a binding this module declares, kept
@@ -218,12 +207,7 @@ pub(crate) fn global_is_number(ctx: &crate::expr::FnCtx<'_>, id: u32) -> bool {
 pub(crate) fn undef_locals_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     enabled()
-        && *ON.get_or_init(|| {
-            !matches!(
-                std::env::var("PERRY_FACTS_NUM_UNDEF_LOCALS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
-        })
+        && *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_NUM_UNDEF_LOCALS"))
 }
 
 /// R-NUM-UNDEF-LOCAL: the `let` bindings declared in `body` whose facts node
@@ -334,13 +318,7 @@ pub(crate) fn accept_let_value(
 /// comparison (it is also off with `PERRY_FACTS_NUMBER_LOCALS=0`).
 pub(crate) fn cells_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    enabled()
-        && *ON.get_or_init(|| {
-            !matches!(
-                std::env::var("PERRY_FACTS_NUMBER_CELLS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
-        })
+    enabled() && *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_NUMBER_CELLS"))
 }
 
 /// R-NUM-CELL: the boxed or captured bindings of a body whose facts node

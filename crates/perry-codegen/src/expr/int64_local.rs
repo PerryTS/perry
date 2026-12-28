@@ -63,12 +63,7 @@ use crate::types::{DOUBLE, I1, I32, I64};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_INT64_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_INT64_LOCALS"))
 }
 
 /// The storage of a local held as an integer (`FnCtx::i64_local_slots`).

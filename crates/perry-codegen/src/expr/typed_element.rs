@@ -505,12 +505,7 @@ fn inbounds_mode() -> LaneMode {
 /// the length) names nothing at all: `undefined`, or no store.
 fn quiet_miss(kind: u8, proven: Proof, key: &Lane, integer_index: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let on = *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TA_OOB_QUIET").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    });
+    let on = *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_OOB_QUIET"));
     on && proven == Proof::Owner
         && (integer_index || key.exact())
         && !is_bigint(kind)
@@ -625,12 +620,7 @@ impl Lane {
 /// `PERRY_TA_INT_LANE=0` keeps keys and store values as doubles (A/B knob).
 fn int_lane_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TA_INT_LANE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_INT_LANE"))
 }
 
 /// R-TA-INT-LANE, key: `index` is an exact int32 at every evaluation
@@ -730,12 +720,8 @@ fn wide_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// compare an i64 pair, which costs more than the int32 round trip.
 fn integral_lane_enabled(triple: &str) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TA_KEY_INTEGRAL").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    }) && has_i64_registers(triple)
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_KEY_INTEGRAL"))
+        && has_i64_registers(triple)
 }
 
 fn has_i64_registers(triple: &str) -> bool {
@@ -748,12 +734,7 @@ fn has_i64_registers(triple: &str) -> bool {
 /// is the runtime's to answer (A/B).
 fn exact_keys() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TA_KEY_EXACT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_KEY_EXACT"))
 }
 
 /// R-TA-KEY-EXACT: `index` is a Number wherever it is evaluated. It names an
@@ -2227,12 +2208,7 @@ fn is_float_kind(kind: u8) -> bool {
 /// (A/B arm of R-LANE-UPDATE).
 fn lane_update_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TA_LANE_UPDATE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_LANE_UPDATE"))
 }
 
 /// R-LANE-UPDATE: how the key of an element update `x[k]++` is an integer.

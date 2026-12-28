@@ -49,10 +49,7 @@ const MAX_LOOP_NODES: usize = 256;
 
 /// `PERRY_BYTE_VIEW_LOOP=0` keeps every loop on the ordinary lowering.
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_BYTE_VIEW_LOOP").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_BYTE_VIEW_LOOP")
 }
 
 struct Plan {

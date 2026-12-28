@@ -58,12 +58,7 @@ const NOT_INLINE_ASCII: u64 = 0xFFFF_0080_8080_8080;
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SMALL_STRINGS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SMALL_STRINGS"))
 }
 
 thread_local! {

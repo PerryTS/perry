@@ -39,10 +39,7 @@ thread_local! {
 /// switch the feature off in ONE compiler instead of comparing two builds
 /// (§L7.6.2: two builds of the same program differ by ~1.2% on tsc).
 pub(crate) fn disabled() -> bool {
-    matches!(
-        std::env::var("PERRY_REGION_READS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    !perry_hir::fact_flags::switch_on("PERRY_REGION_READS")
 }
 
 /// One region's state: the learned word and its bounded attempt counter.

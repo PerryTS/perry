@@ -39,10 +39,7 @@ use perry_hir::folded_call::{SITE_MAP, SITE_SET, Site};
 /// Map / Set node's arm without a receiver test. Read per call; a
 /// compile-cache input.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_COLLECTION_RECEIVER_TESTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_COLLECTION_RECEIVER_TESTS")
 }
 
 /// `PERRY_COLLECTION_UNFOLDED_TESTS=0` (`off`, `false`) keeps the Map / Set
@@ -51,10 +48,7 @@ pub(crate) fn enabled() -> bool {
 /// Map / Set receiver without a receiver test. Read per call; a compile-cache
 /// input.
 pub(crate) fn unfolded_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_COLLECTION_UNFOLDED_TESTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_COLLECTION_UNFOLDED_TESTS")
 }
 
 /// [`needed`] for an unfolded method call (`site` is its callee's site) or a

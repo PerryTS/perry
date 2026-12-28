@@ -240,12 +240,7 @@ fn lower_value_i32(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<String> {
 /// `valueOf` / `toString` / `Symbol.toPrimitive` call and no TypeError.
 pub(crate) fn byte_store_tonumber_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_BYTE_STORE_TONUMBER").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_BYTE_STORE_TONUMBER"))
 }
 
 /// Does a byte store (`Uint8ArraySet`, `BufferIndexSet`) of `value` need the

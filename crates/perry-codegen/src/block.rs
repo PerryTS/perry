@@ -1525,12 +1525,7 @@ impl LlBlock {
     /// `0..32`: `1 << -1`, `x << 33` in a variable).
     pub fn js_shift_count(&mut self, count: &str) -> String {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let on = *ON.get_or_init(|| {
-            !matches!(
-                std::env::var("PERRY_SHIFT_COUNT_MASK").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
-        });
+        let on = *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SHIFT_COUNT_MASK"));
         if !on || count.parse::<u32>().is_ok_and(|k| k < 32) {
             return count.to_string();
         }

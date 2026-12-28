@@ -428,12 +428,7 @@ pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Resu
 /// `PERRY_NAN_BRANCH=0` selects the NaN instead of branching to it.
 fn nan_branch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_NAN_BRANCH").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_NAN_BRANCH"))
 }
 
 /// `is_num ? v : nan`, as a branch weighed towards the Number. An

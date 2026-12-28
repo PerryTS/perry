@@ -39,12 +39,7 @@ use crate::types::{DOUBLE, I1, I32, I64};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT32_OPERANDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT32_OPERANDS"))
 }
 
 fn int32_literal(e: &Expr) -> bool {

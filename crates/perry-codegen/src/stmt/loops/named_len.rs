@@ -42,12 +42,7 @@ use perry_hir::Expr;
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the question off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_NAMED_LENGTHS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(perry_hir::fact_flags::named_lengths)
 }
 
 /// What a store through a name the text does not make an alias of the

@@ -539,12 +539,7 @@ pub(crate) fn resolve(
 /// header was read inline).
 fn spec_entry_inline_data() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SPEC_ENTRY_DATA").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SPEC_ENTRY_DATA"))
 }
 
 /// The length and data pointer of a specialized entry's typed-array
@@ -641,12 +636,7 @@ pub(crate) fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str, owners: Own
 /// R-SAB-VIEW is on unless `PERRY_SAB_VIEWS` is `0`, `off` or `false`.
 pub(crate) fn shared_views() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SAB_VIEWS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SAB_VIEWS"))
 }
 
 /// Stores additionally reject a frozen receiver before deriving a writable access.

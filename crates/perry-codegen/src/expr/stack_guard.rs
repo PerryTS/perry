@@ -301,10 +301,7 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
 /// leads to. `PERRY_STACK_GUARD_REGIONS=0`: none, so a body with a region
 /// keeps its entry check.
 fn region_misses(ctx: &FnCtx<'_>) -> Vec<(usize, std::ops::Range<usize>)> {
-    if matches!(
-        std::env::var("PERRY_STACK_GUARD_REGIONS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) {
+    if !perry_hir::fact_flags::switch_on("PERRY_STACK_GUARD_REGIONS") {
         return Vec::new();
     }
     let all = &ctx.func.region_miss_paths;

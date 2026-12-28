@@ -1844,10 +1844,7 @@ pub(crate) fn hoist_compound_member_assign(
     // `PERRY_UNBOXED_CLASS_FIELDS=0` restores the spill.
     let this_in_place = matches!(base, Expr::This)
         && matches!(member.prop, ast::MemberProp::Ident(_))
-        && !matches!(
-            std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        );
+        && crate::fact_flags::unboxed_class_fields();
     let base_ref: Expr = if this_in_place {
         Expr::This
     } else {

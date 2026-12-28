@@ -35,12 +35,7 @@ use crate::types::{DOUBLE, I32};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WP_REP_P1").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WP_REP_P1"))
 }
 
 /// The facts' representation of local `id`, when they cover it.
@@ -54,12 +49,7 @@ pub(crate) fn local(ctx: &crate::expr::FnCtx<'_>, id: u32) -> Option<FactsRep> {
 /// Phase P2 (module docs).
 pub(crate) fn typed_params() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WP_REP_P2").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WP_REP_P2"))
 }
 
 /// `PERRY_FACTS_DIRECT_NUMBER_CALLS=0` (`off`, `false`): only a method
@@ -67,12 +57,7 @@ pub(crate) fn typed_params() -> bool {
 /// function (`f(a)`), or of any other callee value, stays unproven.
 pub(crate) fn direct_number_calls() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_DIRECT_NUMBER_CALLS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_DIRECT_NUMBER_CALLS"))
 }
 
 /// The call through `callee`, whose own source offset is `call_offset`, is

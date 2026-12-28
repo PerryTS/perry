@@ -86,12 +86,7 @@ use super::slot_rep::{
 pub(crate) fn static_string_lowering_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_STATIC_STRING_LOWERING").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_STATIC_STRING_LOWERING"))
 }
 
 /// The env knobs that gate a *context* decision, read once and passed by value.

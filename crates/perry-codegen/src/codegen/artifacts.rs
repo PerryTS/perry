@@ -134,10 +134,7 @@ pub(super) fn emit_module_artifacts(
         .collect();
     // `PERRY_CALL_DEVIRT=0`/`off`/`false` empties the map, restoring the
     // entry-resolved indirect path for every binding (A/B bisection).
-    let call_devirt_enabled = !matches!(
-        std::env::var("PERRY_CALL_DEVIRT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
+    let call_devirt_enabled = perry_hir::fact_flags::switch_on("PERRY_CALL_DEVIRT");
     let immutable_closure_bindings: std::collections::HashMap<u32, (u32, usize, bool)> =
         crate::collectors::spec_abi_sites::single_binding_closure_locals(hir)
             .into_iter()

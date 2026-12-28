@@ -54,10 +54,7 @@ pub(crate) fn spec_abi_enabled() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
         crate::linker::builds_for_speed()
-            && !matches!(
-                std::env::var("PERRY_SPECIALIZED_ABI").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::switch_on("PERRY_SPECIALIZED_ABI")
     })
 }
 

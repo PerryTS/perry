@@ -229,12 +229,7 @@ impl State {
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_OR_MISS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_OR_MISS"))
 }
 
 fn sabotaged(rule: &str) -> bool {
@@ -720,12 +715,7 @@ pub(crate) fn pair_key_bounds_sabotaged() -> bool {
 /// `PERRY_IOM_FACTS=0`: no node rests on a whole-program fact of a binding.
 fn fact_leaves() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_FACTS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_FACTS"))
 }
 
 fn interval_bits(range: Option<&(i64, i64)>) -> Option<u32> {
@@ -969,12 +959,7 @@ fn contains_pair_key(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// node position takes a pair (A/B arm).
 fn value_reads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_VALUE_READS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_VALUE_READS"))
 }
 
 /// `e` is a node that is no miss here and has a leaf of this module: an
@@ -992,12 +977,7 @@ pub(crate) fn clear_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// a binding proven a Number has no pair (A/B arm).
 fn pair_keys() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IOM_KEYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IOM_KEYS"))
 }
 
 /// R-IOM-KEY: `index` is `+ - *` over at least one read or local of this
@@ -1328,12 +1308,7 @@ pub(crate) fn lower_toint32_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Str
 /// `PERRY_INT_ADD=0` keeps the double form of such a tree (A/B arm).
 fn int_add() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_ADD").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_ADD"))
 }
 
 /// A free id for a private binding that carries one value into the
@@ -1534,12 +1509,7 @@ fn value_shape(ctx: &FnCtx<'_>, e: &Expr) -> Option<Shape> {
 /// of a `+` over a pair (A/B arm).
 fn add_number() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_ADD_NUMBER").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_ADD_NUMBER"))
 }
 
 /// R-ADD-NUMBER: `e` is a read of a local with a pair, or an element read

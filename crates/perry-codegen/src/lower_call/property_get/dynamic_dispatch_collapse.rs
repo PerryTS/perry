@@ -8,8 +8,5 @@
 /// `PERRY_OUTLINE_METHOD_DISPATCH=0` / `off` / `false` keeps the inline
 /// class-id switch towers (escape hatch / differential-test isolation).
 pub(super) fn method_dispatch_collapse_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_OUTLINE_METHOD_DISPATCH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_OUTLINE_METHOD_DISPATCH")
 }

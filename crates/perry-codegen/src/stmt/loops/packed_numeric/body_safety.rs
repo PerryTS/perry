@@ -5,10 +5,7 @@ use super::*;
 /// With `PERRY_PACKED_LOOP_ABRUPT=0`, any abrupt statement keeps the loop on the generic
 /// path.
 fn packed_loop_abrupt_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_PACKED_LOOP_ABRUPT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_PACKED_LOOP_ABRUPT")
 }
 
 pub(super) fn stmt_is_packed_f64_loop_safe(

@@ -39,10 +39,7 @@ use crate::types::{DOUBLE, I1, I8, I32, I64};
 /// `PERRY_RECEIVER_COLD_ARM_REFRESH=0` restores the loops' admission
 /// without b2.
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_RECEIVER_COLD_ARM_REFRESH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_RECEIVER_COLD_ARM_REFRESH")
 }
 
 /// Negative controls (`PERRY_RECEIVER_COLD_ARM_SABOTAGE`): drop one step of

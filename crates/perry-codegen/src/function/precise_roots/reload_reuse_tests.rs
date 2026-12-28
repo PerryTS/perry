@@ -1,4 +1,4 @@
-use super::{reuse as reuse_root_reloads, switch_allows};
+use super::{Body, reuse as reuse_root_reloads, reuse_with};
 
 fn reload(x: &str, root: &str) -> String {
     format!(
@@ -124,11 +124,27 @@ fn a_polled_back_edge_relaunders_every_iteration() {
 }
 
 #[test]
-fn the_switch_turns_the_pass_off() {
-    assert!(switch_allows(None));
-    assert!(switch_allows(Some("1")));
-    for off in ["0", "off", "false"] {
-        assert!(!switch_allows(Some(off)));
+fn only_sabotage_can_reuse_a_reload_across_a_safepoint() {
+    let ir = func(&format!(
+        "entry:\n{}{}  call void @js_gc_loop_safepoint()\n{}  ret double %v3\n",
+        reload("%v1", "%r1"),
+        reload("%v2", "%r1"),
+        reload("%v3", "%r1"),
+    ));
+    for (setting, within_block, across_poll) in [
+        (None, true, false),
+        (Some("1"), true, false),
+        (Some("0"), false, false),
+        (Some("off"), false, false),
+        (Some("false"), false, false),
+        (Some("OFF"), true, false),
+        (Some("sabotage"), true, true),
+    ] {
+        let mut body = Body::parse(ir.clone());
+        reuse_with(&mut body, setting);
+        let out = body.into_text();
+        assert_eq!(reused(&out, "%v2"), within_block, "{setting:?}\n{out}");
+        assert_eq!(reused(&out, "%v3"), across_poll, "{setting:?}\n{out}");
     }
 }
 

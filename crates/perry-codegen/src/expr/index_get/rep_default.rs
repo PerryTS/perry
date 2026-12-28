@@ -35,12 +35,7 @@ const FORWARDED_I32: &str = "32768";
 /// `PERRY_REP_DEFAULT=0` (`off`, `false`) keeps the generic lowering.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_REP_DEFAULT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_REP_DEFAULT"))
 }
 
 /// How the key of a taken read is lowered.
