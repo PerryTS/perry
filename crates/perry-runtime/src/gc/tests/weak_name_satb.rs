@@ -105,11 +105,12 @@ impl Window {
             satb_marking() && is_marked(receiver as usize) && !is_marked(tail),
             "premise: the cycle still marks and the receiver is behind it"
         );
-        for &name in &names {
+        // An old cell carries its mark between collections and a full's mark
+        // starts by clearing it: old is read before the cycle, white inside it.
+        for (&name, &(generation, _)) in names.iter().zip(&before) {
             assert!(
-                matches!(cell_generation(name), Some(crate::pheap::Gen::Old)) && !is_marked(name),
-                "premise: the name is old and white (generation, marked) before the cycle {before:?}, marked now {}",
-                is_marked(name)
+                generation == Some(crate::pheap::Gen::Old) && !is_marked(name),
+                "premise: the name is old and white (generation {generation:?} before the cycle)"
             );
         }
         let window = Self {
