@@ -327,6 +327,11 @@ pub(super) fn class_declaration_globals(
             } else {
                 0
             }
+            | if constructs_only_super(class) {
+                perry_abi::layouts::CLASS_DECL_ONLY_SUPER
+            } else {
+                0
+            }
             | u32::from(members.iter().any(|m| m.kind != KIND_METHOD))
             | if members
                 .iter()
@@ -381,4 +386,56 @@ pub(super) fn class_declaration_globals(
         });
     }
     out
+}
+
+/// See [`perry_abi::layouts::CLASS_DECL_ONLY_SUPER`].
+fn constructs_only_super(class: &perry_hir::Class) -> bool {
+    let accessors = class.getters.iter().chain(&class.setters);
+    class.is_default_derived()
+        && class.fields.is_empty()
+        && class.decorators.is_empty()
+        && !class.methods.iter().any(|m| m.name.starts_with('#'))
+        && !accessors.map(|(name, _)| name).any(|n| n.starts_with('#'))
+        && !super::string_pool::method_entries::has_instance_captures(class)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::constructs_only_super;
+    use crate::codegen::class_hierarchy::tests::class;
+
+    #[test]
+    fn only_a_derived_class_with_nothing_of_its_own_constructs_only_super() {
+        assert!(constructs_only_super(&class("C", Some("P"))));
+        assert!(!constructs_only_super(&class("C", None)));
+        let method = |name: &str| perry_hir::Function {
+            id: 0,
+            byte_offset: 0,
+            name: name.to_string(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+            body: Vec::new(),
+            is_async: false,
+            is_generator: false,
+            is_strict: true,
+            construct_only: false,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+        };
+        let with = |change: &dyn Fn(&mut perry_hir::Class)| {
+            let mut class = class("C", Some("P"));
+            change(&mut class);
+            constructs_only_super(&class)
+        };
+        assert!(with(&|c| c.methods.push(method("open"))));
+        assert!(!with(&|c| c.methods.push(method("#hidden"))));
+        assert!(!with(&|c| c
+            .getters
+            .push(("#hidden".to_string(), method("get")))));
+        assert!(!with(&|c| c.constructor = Some(method("constructor"))));
+    }
 }
