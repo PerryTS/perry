@@ -1387,3 +1387,42 @@ pub(crate) fn kept_in_place(after: impl CellWords, before: impl CellWords) -> bo
 pub(crate) fn collections_run() -> u64 {
     GC_STATS.with(|s| s.borrow().collection_count)
 }
+
+/// A minor request on the page heap, judged by the precise roots alone (a
+/// stale stack word must not decide whether a weak target is dead): one young
+/// collection. Fails when the request was answered by a full (young
+/// collections off, a malloc sweep due, barriers off).
+#[track_caller]
+pub(crate) fn young_collection_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Minor),
+        "the minor request must be answered by a young collection, not by a full"
+    );
+    trace
+}
+
+/// A minor request the page heap answers with a full collection (barriers
+/// off, or a malloc sweep due: a young collection sweeps no malloc object),
+/// judged by the precise roots alone.
+#[track_caller]
+pub(crate) fn minor_request_answered_by_full_trace() -> GcCycleTrace {
+    let trace = {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        collect_minor_trace(GcTriggerKind::Direct)
+    };
+    assert!(
+        matches!(trace.collection_kind, GcCollectionKind::Full),
+        "this minor request must be answered by a full collection"
+    );
+    trace
+}
+
+/// A full collection judged by the precise roots alone.
+pub(crate) fn full_collection_precise() {
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+}
