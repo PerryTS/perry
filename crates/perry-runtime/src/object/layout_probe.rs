@@ -1843,7 +1843,7 @@ unsafe fn bag_record_own(
 
 #[path = "layout_probe/builtin_receiver.rs"]
 mod builtin_receiver;
-pub(crate) use builtin_receiver::{family_of, family_prototype};
+pub(crate) use builtin_receiver::{family_of, family_prototype, nodes_hot_addr};
 #[path = "layout_probe/own_store.rs"]
 mod own_store;
 pub(crate) use own_store::OwnStore;
