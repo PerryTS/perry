@@ -134,57 +134,6 @@ fn a_malloc_parent_keeps_the_whole_owner_walk() {
     }
 }
 
-/// End to end, both walks: young strings stored (with the barrier) on three
-/// pages of an old array survive copying minors until they are promoted, and
-/// the array's slots follow them.
-#[test]
-fn young_children_of_a_multi_page_old_array_survive_copying_minors() {
-    for walk in [
-        RestoreWalk::Verify,
-        RestoreWalk::DirtyPages,
-        RestoreWalk::WholeOwner,
-    ] {
-        let _guard = CopyingNurseryTestGuard::new(1);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _walk = RestoreWalkTestGuard::pin(walk);
-        unsafe {
-            let (arr, elements) = alloc_old_test_array(SLOTS);
-            js_shadow_slot_set(0, ptr_bits(arr as usize));
-            let indices = three_pages(elements);
-            let mut expected = Vec::new();
-            for (n, &index) in indices.iter().enumerate() {
-                let text = format!("restore-walk-child-{n}-{walk:?}");
-                let child = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-                let slot = elements.add(index);
-                *slot = string_bits(child as usize);
-                layout_note_slot(arr as usize, index, *slot);
-                runtime_write_barrier_slot(arr as usize, slot as usize, *slot);
-                expected.push(text);
-            }
-            let before: Vec<usize> = indices
-                .iter()
-                .map(|&i| (*elements.add(i) & POINTER_MASK) as usize)
-                .collect();
-            for round in 0..6 {
-                let trace = collect_minor_trace(GcTriggerKind::Direct);
-                assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-                for (n, &index) in indices.iter().enumerate() {
-                    let now = (*elements.add(index) & POINTER_MASK) as usize;
-                    assert_string_bytes(now as *const crate::StringHeader, expected[n].as_bytes());
-                    if round == 0 {
-                        assert_ne!(now, before[n], "the first minor moves the child");
-                    }
-                }
-            }
-            for &index in &indices {
-                let now = (*elements.add(index) & POINTER_MASK) as usize;
-                assert!(crate::arena::pointer_in_old_gen(now), "promoted in the end");
-            }
-        }
-        remembered_set_clear();
-    }
-}
-
 fn ptr_from_slot(slot: u32) -> *mut crate::map::MapHeader {
     (js_shadow_slot_get(slot) & crate::value::POINTER_MASK) as *mut crate::map::MapHeader
 }

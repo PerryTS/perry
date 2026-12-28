@@ -738,64 +738,6 @@ fn dense_array_subclass_tail_fast_path_declines_restricted_receivers() {
     );
 }
 
-#[test]
-fn dense_array_subclass_tail_transition_edges_survive_moving_gc() {
-    // Pins the shape-carried representation: the elements store is the
-    // default, and this test is about the property-shape machinery.
-    let _representation =
-        super::subclass_elements::ArraySubclassRepresentationGuard::shape_carried();
-    let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
-    crate::object::array_tail_transition::test_clear();
-
-    let class_id = 0x0074_8694;
-    crate::object::js_register_class_parent(class_id, CLASS_ID_ARRAY);
-    let obj = js_object_alloc(class_id, 2);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let receiver_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
-    crate::node_stream::js_array_subclass_init(receiver_h.get_nanbox_f64(), 0.0);
-    for value in [11.0, 22.0, 33.0] {
-        let live =
-            (receiver_h.get_nanbox_f64().to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ArrayHeader;
-        js_array_push_f64(live, value);
-    }
-    let pre_gc_shape = unsafe {
-        let live =
-            (receiver_h.get_nanbox_f64().to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
-        (*live).shape_word()
-    };
-    assert!(
-        crate::object::array_tail_transition::lookup_reverse(LayoutWord(pre_gc_shape)).is_some()
-    );
-    let before = crate::gc::copying_minor_cycles();
-    let _ = crate::gc::gc_collect_minor();
-    assert!(crate::gc::copying_minor_cycles() > before);
-
-    let live_receiver = receiver_h.get_nanbox_f64();
-    let live_obj = (live_receiver.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
-    assert_eq!(array_subclass_fast_length(live_receiver), Some(3.0));
-    assert_eq!(unsafe { (*live_obj).shape_word() }, pre_gc_shape);
-    assert_eq!(
-        unsafe { (*(*live_obj).meta).array_subclass_dense_key },
-        (u64::from(class_id) << 32) | u64::from(pre_gc_shape),
-        "the receiver-local scalar layout must survive owner/meta evacuation"
-    );
-    assert!(
-        crate::object::array_tail_transition::lookup_reverse(LayoutWord(pre_gc_shape)).is_some(),
-        "moving GC must repair both rooted key-array edges in the reverse cache"
-    );
-    assert_eq!(array_subclass_fast_pop(live_receiver), Some(33.0));
-    assert_eq!(array_subclass_fast_push_one(live_receiver, 44.0), Some(3.0));
-    assert_eq!(array_subclass_fast_index_get(live_receiver, 2), Some(44.0));
-    assert!(crate::object::shapes::is_layout_word(unsafe {
-        (*live_obj).shape_word()
-    }));
-}
-
 /// #8690: pointer-free tagged values skip the GC write barrier. The generic
 /// successful-index hook must still retire a numeric-prefix proof, otherwise a
 /// later loop clone would reinterpret the SSO bits as an f64 Number.

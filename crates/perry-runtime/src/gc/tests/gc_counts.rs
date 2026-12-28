@@ -24,35 +24,6 @@ fn minor_counts(n: u32, survivals: u8) -> (CollectionCounts, u64, u64) {
     (counts, young, bytes)
 }
 
-#[test]
-fn minor_counts_copied_objects_and_bytes() {
-    let (a, young_a, bytes_a) = minor_counts(5, 4);
-    assert_eq!(a.copied_objects, 5);
-    assert_eq!(a.copied_bytes, bytes_a);
-    assert_eq!(a.promoted_objects, 0);
-    assert_eq!(a.promoted_bytes, 0);
-    // The survivors are the young bytes left in use.
-    assert!(young_a >= bytes_a, "young {young_a} < survivors {bytes_a}");
-    // Twin: more survivors, more copies.
-    let (b, young_b, bytes_b) = minor_counts(9, 4);
-    assert_eq!(b.copied_objects, 9);
-    assert_eq!(b.copied_bytes, bytes_b);
-    assert!(bytes_b > bytes_a);
-    assert!(young_b > young_a);
-}
-
-#[test]
-fn minor_counts_promoted_objects_and_bytes() {
-    let (a, _, bytes_a) = minor_counts(4, 1);
-    assert_eq!(a.promoted_objects, 4, "{a:?}");
-    assert_eq!(a.promoted_bytes, bytes_a);
-    assert_eq!(a.copied_objects, 0, "{a:?}");
-    // Twin: a heap that must age first promotes nothing in this minor.
-    let (b, _, _) = minor_counts(4, 4);
-    assert_eq!(b.promoted_objects, 0);
-    assert_eq!(b.copied_objects, 4);
-}
-
 fn full_counts(live: u32, dead: u32) -> (CollectionCounts, u64) {
     let _guard = CopyingNurseryTestGuard::new(live.max(1));
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

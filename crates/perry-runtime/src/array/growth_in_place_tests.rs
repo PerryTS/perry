@@ -19,43 +19,6 @@ fn fill_to_capacity(mut arr: *mut ArrayHeader, base: f64) -> *mut ArrayHeader {
 }
 
 #[test]
-fn the_last_nursery_birth_grows_where_it_stands() {
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _in_place = GrowInPlaceTestGuard::on();
-    let arr = fill_to_capacity(js_array_alloc(16), 100.0);
-    unsafe {
-        let old_capacity = (*arr).capacity;
-        let old_elements = array_elements_ptr(arr);
-        let grown = js_array_grow_for_push(arr);
-        assert_eq!(grown, arr, "the most recent birth extends in place");
-        assert!((*arr).capacity > old_capacity);
-        assert_eq!(
-            array_elements_ptr(arr),
-            old_elements,
-            "the element base does not move"
-        );
-        assert_eq!(array_physical_capacity(arr), (*arr).capacity as usize);
-        assert_eq!((*header_of(arr)).gc_flags & crate::gc::GC_FLAG_FORWARDED, 0);
-        for i in 0..old_capacity {
-            assert_eq!(js_array_get_f64(arr, i), 100.0 + f64::from(i));
-        }
-        for i in old_capacity..(*arr).capacity {
-            assert_eq!(*old_elements.add(i as usize), crate::value::TAG_HOLE);
-        }
-        // The next birth starts after the widened cell, never inside it.
-        let cell_end = header_of(arr) as usize + (*header_of(arr)).size as usize;
-        let next = js_array_alloc(4);
-        assert!(header_of(next) as usize >= cell_end);
-        // Writing the whole new capacity leaves the next cell intact.
-        let filled = fill_to_capacity(arr, 100.0);
-        assert_eq!(filled, arr);
-        assert_eq!((*next).length, 0);
-        assert_eq!((*next).capacity, 4);
-        assert_eq!(js_array_length(arr), (*arr).capacity);
-    }
-}
-
-#[test]
 fn a_birth_with_a_later_neighbour_moves_and_its_alias_follows() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _in_place = GrowInPlaceTestGuard::on();

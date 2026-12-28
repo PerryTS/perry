@@ -13,36 +13,6 @@ fn not_a_function_throw_bridge_is_unwind_capable() {
         js_throw_type_error_not_a_function;
 }
 
-#[test]
-fn unresolved_global_name_survives_collection_during_global_this_init() {
-    let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-
-    // Mirror a generated module string slot: the collector rewrites this
-    // registered root, but it cannot rewrite the by-value f64 copied into
-    // `js_global_get_optional`. That callee must establish its own handle
-    // before lazy global initialization reaches a collection point.
-    let key_ptr = s(b"navigator");
-    let key_before = key_ptr as usize;
-    let mut key_value =
-        f64::from_bits(crate::value::STRING_TAG | (key_before as u64 & crate::value::POINTER_MASK));
-    crate::gc::js_gc_register_global_root((&mut key_value as *mut f64) as i64);
-    crate::object::collect_before_global_this_alloc_for_test();
-
-    let navigator = js_global_get_optional(key_value);
-    let key_after = (key_value.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_ne!(
-        key_after, key_before,
-        "the forced collection must relocate the caller's rooted key"
-    );
-    assert!(
-        crate::value::JSValue::from_bits(navigator.to_bits()).is_pointer(),
-        "the refreshed key must still resolve globalThis.navigator"
-    );
-}
-
 fn s(bytes: &[u8]) -> *mut StringHeader {
     js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
 }

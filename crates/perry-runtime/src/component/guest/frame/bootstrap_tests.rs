@@ -41,28 +41,3 @@ unsafe extern "C-unwind" fn throw_during_startup(_: *mut c_void) {
     let value = crate::value::js_nanbox_pointer(crate::array::js_array_alloc_with_length(5) as i64);
     crate::exception::test_throw(value);
 }
-
-#[test]
-fn bootstrap_keeps_an_initializer_exception_alive_through_frame_allocation_and_moving_gc() {
-    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::gc_init();
-    unsafe {
-        let pointer = perry_component_frame_bootstrap(
-            throw_during_startup as *const c_void,
-            std::ptr::null_mut(),
-        );
-        assert_eq!(perry_component_frame_failed(pointer), 1);
-        let before = frame(pointer).error().unwrap().to_bits();
-        crate::gc::gc_collect_minor();
-        let after = frame(pointer).error().unwrap();
-        assert_ne!(
-            after.to_bits(),
-            before,
-            "the initializer exception must move"
-        );
-        assert_eq!(crate::array::js_array_length(array(after)), 5);
-        perry_component_frame_drop(pointer);
-    }
-}

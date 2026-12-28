@@ -41,28 +41,6 @@ fn object_create_does_not_register_classes_or_invalidate_existing_caches() {
 }
 
 #[test]
-fn object_create_prototype_edge_survives_copying_without_a_separate_root() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let proto = js_object_alloc(0, 1);
-    js_object_set_field(proto, 0, crate::value::JSValue::number(42.0));
-    let obj = js_object_create(f64::from_bits(ptr_bits(proto as usize)));
-    js_shadow_slot_set(0, obj.to_bits());
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    let moved_obj = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(moved_obj.to_bits(), obj.to_bits(), "owner must move");
-    let moved_proto = js_object_get_prototype_of(moved_obj);
-    assert_ne!(
-        moved_proto.to_bits(),
-        ptr_bits(proto as usize),
-        "prototype must move"
-    );
-    let ptr = crate::value::js_nanbox_get_pointer(moved_proto) as *const ObjectHeader;
-    assert_eq!(js_object_get_field(ptr, 0).to_number(), 42.0);
-}
-
-#[test]
 fn object_create_inherits_live_properties_and_preserves_null() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

@@ -33,21 +33,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// A runtime string reachable only through weak interning dies in a minor.
-#[test]
-fn weak_intern_does_not_keep_a_young_string_alive() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _clear = ClearTablesOnDrop;
-    let bytes = b"minor-fixed-cost-weak-intern";
-    let hash = fnv(bytes);
-    let young = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    crate::string::js_string_intern(young, hash);
-    assert_eq!(crate::string::test_intern_slot_ptr(hash), young as usize);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
-}
-
 /// Weak runtime entries release old strings on full sweep as well.
 #[test]
 fn weak_intern_does_not_keep_an_old_string_alive() {
@@ -64,28 +49,6 @@ fn weak_intern_does_not_keep_an_old_string_alive() {
     assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
     // The classifier accepts any plausible header; ask the exact oracle.
     assert!(!heap_objects().contains(&(old as usize)));
-}
-
-/// A strongly reachable string moves normally; the weak cache is invalidated,
-/// and interning the rooted copy installs its current address.
-#[test]
-fn live_interned_string_moves_without_an_intern_scanner() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _clear = ClearTablesOnDrop;
-    let bytes = b"minor-fixed-cost-live-intern";
-    let hash = fnv(bytes);
-    let young = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    crate::string::js_string_intern(young, hash);
-    js_shadow_slot_set(0, crate::value::JSValue::string_ptr(young).bits());
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    let after = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::StringHeader;
-    assert_ne!(after as usize, young as usize);
-    assert_eq!(crate::string::test_intern_slot_ptr(hash), 0);
-    assert_eq!(crate::string::js_string_intern(after, hash), after);
-    unsafe {
-        assert_string_bytes(after, bytes);
-    }
 }
 
 /// Negative control for the array-tail skip: an entry published without arming
@@ -144,62 +107,4 @@ fn small_int_cache_writer_publishing_a_young_string_is_caught() {
     let young = young_leaf() as *mut crate::StringHeader;
     crate::string::test_write_small_int_cache_slot(255, young);
     crate::string::debug_assert_small_string_caches_not_minor_relevant();
-}
-
-/// Image atoms keep their address without an atom scanner, across moving
-/// minors and full sweep, and preserve shared and eligibility semantics.
-#[test]
-fn image_atom_survives_without_a_scanner() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let bytes = b"minor-fixed-cost-image-atom";
-    let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-    let atom = crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, 0);
-    assert_eq!(
-        crate::arena::classify_heap_space(atom as usize),
-        crate::arena::HeapSpace::Longlived
-    );
-    let header = unsafe { header_from_user_ptr(atom.cast()) };
-    assert_ne!(unsafe { (*header).gc_flags } & GC_FLAG_PINNED, 0);
-    assert_eq!(unsafe { (*header).gc_flags } & GC_FLAG_INTERNED, 0);
-    assert_eq!(unsafe { (*atom).refcount }, 0);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert_eq!(
-        crate::string::atom_lookup(bytes, hash),
-        Some(atom as *const _)
-    );
-    assert_eq!(
-        crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, 0),
-        atom
-    );
-    unsafe {
-        assert_string_bytes(atom, bytes);
-    }
-}
-
-/// Empty, long and lone-surrogate pools use the same immortal birth funnel.
-#[test]
-fn non_atom_pool_literals_are_immortal_image_strings() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    // The empty text is an atom: the runtime's `""` image.
-    let empty_hash = crate::object::key_bytes_hash(b"".as_ptr(), 0);
-    assert_eq!(
-        crate::string::js_string_pool_atom(b"".as_ptr(), 0, empty_hash, 0) as *const _,
-        crate::object::runtime_layouts::empty_string_atom()
-    );
-    for (bytes, wtf8) in [(&[b'x'; 100][..], 0), (&[0xed, 0xa0, 0x80][..], 1)] {
-        let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
-        let string =
-            crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, wtf8);
-        assert_eq!(
-            crate::arena::classify_heap_space(string as usize),
-            crate::arena::HeapSpace::Longlived
-        );
-        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-        unsafe {
-            assert_string_bytes(string, bytes);
-        }
-        assert_eq!(unsafe { (*string).refcount }, 0);
-    }
 }

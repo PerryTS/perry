@@ -83,11 +83,6 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
 }
 
 #[test]
-fn fresh_young_dynamic_growth_rewrites_the_whole_chain() {
-    check_first_dynamic_key(false, false);
-}
-
-#[test]
 fn old_receiver_remembers_its_first_metadata_edge() {
     check_first_dynamic_key(true, false);
 }

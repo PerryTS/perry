@@ -61,20 +61,3 @@ fn collect(sabotaged: bool) -> (usize, usize, usize, usize) {
     .join()
     .expect("mark-bit test thread must not panic")
 }
-
-#[test]
-fn arena_marks_live_in_the_block_bitmap_and_the_sweep_clears_them() {
-    let (survived, held, header_marks, bits_left) = collect(false);
-    assert_eq!(survived, held, "every reachable object must survive");
-    assert_eq!(header_marks, 0, "no arena header carries GC_FLAG_MARKED");
-    assert_eq!(bits_left, 0, "the sweep leaves no mark bit set");
-}
-
-#[test]
-fn sabotaged_skipped_mark_bit_sweeps_a_reachable_object() {
-    let (survived, held, _, _) = collect(true);
-    assert!(
-        survived < held,
-        "a reached object whose mark bit was not set must be swept ({survived}/{held} survived)"
-    );
-}

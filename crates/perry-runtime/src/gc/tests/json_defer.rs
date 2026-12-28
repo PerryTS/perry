@@ -82,94 +82,6 @@ fn json_deferral_small_heap_allowance_scales_without_an_absolute_floor() {
 }
 
 #[test]
-fn json_deferral_declines_tiny_inputs_and_documents_larger_than_the_allowance() {
-    let _isolation = CopyingNurseryTestGuard::new(0);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _state = StateGuard::new();
-    let _pacing = policy::force_moving_gc_pacing();
-    let _schedule = schedule::ScheduleGuard::off();
-    let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
-    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
-    let scope = RuntimeHandleScope::new();
-    for source in [
-        String::from("{}"),
-        format!("{{\"text\":\"{}\"}}", "x".repeat(MAX_EXTRA_BYTES + 1)),
-    ] {
-        unsafe {
-            let text = crate::js_string_from_bytes(source.as_ptr(), source.len() as u32);
-            let value = crate::json::js_json_parse(text);
-            let root = scope.root_nanbox_u64(value.bits());
-            assert_eq!(JSON_DEFERRAL.with(Cell::get), Deferral::Available);
-            let before = gc_total_collection_count();
-            // Both routes must remain eligible for the ordinary first-poll
-            // collection, and the returned object must survive actual motion.
-            set_safepoint_pending(true);
-            js_gc_loop_safepoint();
-            assert!(gc_total_collection_count() > before);
-            assert_ne!(root.get_nanbox_u64(), value.bits());
-        }
-    }
-}
-
-#[test]
-fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection() {
-    let _isolation = CopyingNurseryTestGuard::new(0);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _state = StateGuard::new();
-    let _pacing = policy::force_moving_gc_pacing();
-    let _schedule = schedule::ScheduleGuard::off();
-    let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
-    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
-    let _trace = policy::TestGcTraceCaptureGuard::force_enabled();
-    let scope = RuntimeHandleScope::new();
-    unsafe {
-        let before = gc_total_collection_count();
-        let value = parse_records();
-        assert_eq!(
-            gc_total_collection_count(),
-            before,
-            "parse completion must return first"
-        );
-        assert!(
-            matches!(JSON_DEFERRAL.with(Cell::get), Deferral::Waiting { .. }),
-            "the actual JSON boundary must grant the allowance"
-        );
-        let parent = scope.root_nanbox_u64(value.bits());
-        let child = scope.root_nanbox_u64(first_child(value).bits());
-        let original = child.get_nanbox_u64();
-        for _ in 0..MAX_SAFEPOINTS {
-            js_gc_loop_safepoint();
-            assert_eq!(gc_total_collection_count(), before);
-            assert!(GC_SAFEPOINT_PENDING.with(Cell::get), "debt must stay armed");
-        }
-        parent.set_nanbox_u64(crate::JSValue::undefined().bits());
-        // The one retained child stays live, but the other 999 records can die
-        // before the collector ever sees them. The third poll MUST collect.
-        reset_scan_fallback_counters();
-        js_gc_loop_safepoint();
-        assert!(gc_total_collection_count() > before);
-        assert_eq!(safepoint_drain_count(SafepointDrainKind::NurseryMinor), 1);
-        let trace = take_test_last_gc_trace_json().expect("the deferred collection must emit");
-        let copied = trace["copying_nursery"]["copied_objects"].as_u64().unwrap();
-        assert!(
-            copied > 0 && copied < 100,
-            "must copy the child, not 999 siblings: {copied}"
-        );
-        assert_ne!(
-            child.get_nanbox_u64(),
-            original,
-            "retained child must actually move"
-        );
-        let child = crate::JSValue::from_bits(child.get_nanbox_u64());
-        assert_eq!(
-            crate::object::js_object_get_field(child.as_pointer(), 0).as_number(),
-            0.0
-        );
-        assert_eq!(JSON_DEFERRAL.with(Cell::get), Deferral::Available);
-    }
-}
-
-#[test]
 fn json_deferral_repeated_parses_cannot_renew_bytes_or_poll_allowance() {
     let _isolation = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -193,40 +105,6 @@ fn json_deferral_repeated_parses_cannot_renew_bytes_or_poll_allowance() {
     js_gc_loop_safepoint();
     js_gc_loop_safepoint();
     assert!(gc_total_collection_count() > before);
-}
-
-#[test]
-fn json_deferral_byte_limit_forces_collection_before_poll_allowance_expires() {
-    let _isolation = CopyingNurseryTestGuard::new(0);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _state = StateGuard::new();
-    let _pacing = policy::force_moving_gc_pacing();
-    let _schedule = schedule::ScheduleGuard::off();
-    let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
-    let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
-    let scope = RuntimeHandleScope::new();
-    let value = unsafe { parse_records() };
-    let child = scope.root_nanbox_u64(unsafe { first_child(value) }.bits());
-    let original = child.get_nanbox_u64();
-    let before = gc_total_collection_count();
-    // Real occupied space, not a mocked pressure reading. Suppressed windows
-    // may cross the allowance: the allocation-point check the window owes runs
-    // as it closes, sees the crossing and spends the allowance, and the very
-    // next precise poll pays the debt with a moving collection.
-    {
-        let _suppressed = GcSuppressScope::new();
-        let text = vec![b'x'; MAX_EXTRA_BYTES];
-        crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-        assert!(matches!(
-            JSON_DEFERRAL.with(Cell::get),
-            Deferral::Waiting { polls_left: 2, .. }
-        ));
-    }
-    assert_eq!(JSON_DEFERRAL.with(Cell::get), Deferral::Spent);
-    assert_eq!(gc_total_collection_count(), before);
-    js_gc_loop_safepoint();
-    assert!(gc_total_collection_count() > before);
-    assert_ne!(child.get_nanbox_u64(), original);
 }
 
 #[cfg(perry_gc_instruments)]

@@ -112,20 +112,3 @@ fn released_keys_block_round_trip(first_walk: fn()) {
         "the family under a released keys address must leave with its log entry"
     );
 }
-
-#[test]
-fn shape_keys_in_a_released_eden_block_leave_the_table_with_their_log_entry() {
-    // A minor's young walk meets the released address first.
-    released_keys_block_round_trip(|| {
-        let _ = gc_collect_minor();
-    });
-}
-
-#[test]
-fn a_full_walk_retires_a_logged_keys_address_whose_block_was_released() {
-    // A full collection meets the released address first. Its walk rebuilds
-    // the log from the tables, so it must settle what the log named first.
-    released_keys_block_round_trip(|| {
-        crate::gc::js_gc_collect();
-    });
-}

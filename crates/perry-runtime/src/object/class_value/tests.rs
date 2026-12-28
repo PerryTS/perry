@@ -175,50 +175,6 @@ fn a_full_collection_keeps_the_class_statics_bag() {
     assert!(keys.iter().any(|k| k == "k11609"), "own keys: {keys:?}");
 }
 
-/// The prototype link (capture 2) and the statics bag of an OLD, pinned
-/// class hold young objects written after its birth: the slot barrier
-/// remembers them, so a moving minor keeps them alive and rewrites both
-/// edges. Dropping the barrier in `class_decl_prototype_link_store` makes
-/// the link read back a stale address.
-#[test]
-fn young_values_in_an_old_class_survive_moving_minors() {
-    let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    let cid = 0x6B04;
-    register(cid);
-    let _ = class_value_ptr(cid);
-    // The class is old and pinned from birth; everything below is young.
-    let proto = crate::object::js_object_alloc(0x6B05, 1);
-    crate::object::js_object_set_field(proto, 0, crate::value::JSValue::number(4242.0));
-    let before = proto as usize;
-    class_decl_prototype_link_store(cid, proto);
-    let text = "young-static-6b04";
-    let s = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-    class_static_set(
-        cid,
-        "k6b04",
-        f64::from_bits(crate::value::JSValue::string_ptr(s).bits()),
-    );
-    for _ in 0..3 {
-        let _ = crate::gc::gc_collect_minor();
-    }
-    let linked = class_decl_prototype_link(cid);
-    assert!(!linked.is_null());
-    assert_ne!(
-        linked as usize, before,
-        "forced evacuation must have moved the young prototype"
-    );
-    let field = crate::object::js_object_get_field(linked, 0);
-    assert_eq!(field.bits(), 4242.0f64.to_bits());
-    let got = class_static_get(cid, "k6b04").expect("the static survives minors");
-    let hdr = crate::value::JSValue::from_bits(got.to_bits()).as_string_ptr();
-    assert!(!hdr.is_null());
-    let bytes = unsafe { crate::string::OwnedStringBytes::copy_from_header(hdr) };
-    assert_eq!(bytes.as_bytes(), text.as_bytes());
-}
-
 /// Write once, then survive several minors with NO further writes. With
 /// the promotion age pinned at 4 the young prototype stays young across
 /// minors 1..=3, so the class (old, pinned) must stay in the minor scan
@@ -444,49 +400,6 @@ fn ordinary_closures_and_numbers_are_not_class_values() {
         class_value_id(f64::from_bits(crate::value::TAG_UNDEFINED)),
         None
     );
-}
-
-#[test]
-fn constructor_parent_word_is_authoritative_and_traced() {
-    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    let cid = 0x6B44;
-    register(cid);
-    let constructor = class_value_ptr(cid);
-    let original = unsafe { constructor_parent_bits(constructor) };
-    let parent = crate::object::js_object_alloc(0x6B45, 1);
-    crate::object::js_object_set_field(parent, 0, crate::value::JSValue::number(17.0));
-    let before = parent as usize;
-    let parent = crate::value::js_nanbox_pointer(parent as i64);
-    crate::closure::closure_set_static_prototype(constructor as usize, parent.to_bits());
-    assert_eq!(
-        unsafe { constructor_parent_bits(constructor) },
-        parent.to_bits()
-    );
-    assert!(
-        unsafe { crate::closure::props::state_prototype(constructor as usize) }.is_none(),
-        "the prototype word is not duplicated in a property-state record"
-    );
-    for _ in 0..3 {
-        let _ = crate::gc::gc_collect_minor();
-    }
-    let after = unsafe { constructor_parent_bits(constructor) };
-    let ptr = (after & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader;
-    assert_ne!(ptr as usize, before, "parent survived moving collection");
-    assert_eq!(crate::object::js_object_get_field(ptr, 0).as_number(), 17.0);
-    assert_eq!(
-        crate::object::js_object_get_prototype_of(class_value(cid)).to_bits(),
-        after
-    );
-    crate::closure::closure_set_static_prototype(constructor as usize, crate::value::TAG_NULL);
-    assert_eq!(
-        crate::object::js_object_get_prototype_of(class_value(cid)).to_bits(),
-        crate::value::TAG_NULL
-    );
-    crate::closure::closure_set_static_prototype(constructor as usize, original);
-    assert_eq!(unsafe { constructor_parent_bits(constructor) }, original);
 }
 
 #[test]

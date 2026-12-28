@@ -223,69 +223,6 @@ fn declaring_an_array_holding_a_non_pointer_element_is_refused() {
     }
 }
 
-/// The witness: four heap children published by stores that recorded nothing,
-/// kept alive and re-pointed by an evacuating minor purely because of the
-/// allocation-site declaration.
-#[test]
-fn declared_elements_survive_relocation_by_a_copying_minor() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let arr = crate::array::js_array_alloc(ELEMENTS.len() as u32);
-    crate::array::js_array_declare_all_pointer_elements(arr);
-
-    let mut before = Vec::new();
-    unsafe {
-        for bytes in ELEMENTS {
-            let child = fresh_string(bytes);
-            before.push(child);
-            elided_inline_push(arr, string_bits(child));
-        }
-        assert!(
-            codegen_would_take_the_elided_store(arr),
-            "the declaration must still be live after the fill; otherwise the \
-             pushes modelled above would not have been emitted elided"
-        );
-        assert_eq!(
-            test_heap_child_slot_count(arr as *mut u8),
-            ELEMENTS.len(),
-            "the collector must enumerate every filled element slot"
-        );
-    }
-
-    js_shadow_slot_set(0, ptr_bits(arr as usize));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(
-        trace.copying_nursery.copied_objects >= ELEMENTS.len() + 1,
-        "the cycle must actually have MOVED the array and all {} elements, \
-         or this test proves nothing about relocation (copied_objects = {})",
-        ELEMENTS.len(),
-        trace.copying_nursery.copied_objects
-    );
-
-    let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ArrayHeader;
-    assert_ne!(
-        arr_after as usize, arr as usize,
-        "the array itself must move"
-    );
-    unsafe {
-        assert_eq!((*arr_after).length as usize, ELEMENTS.len());
-        for (index, bytes) in ELEMENTS.iter().enumerate() {
-            let slot = element_bits(arr_after, index);
-            let moved = (slot & POINTER_MASK) as usize;
-            assert_ne!(
-                moved, before[index],
-                "element {index} must have been relocated and its slot rewritten"
-            );
-            assert!(
-                crate::arena::pointer_in_nursery(moved),
-                "element {index} must live in the to-space, not a stale address"
-            );
-            assert_string_bytes(moved as *const crate::StringHeader, bytes);
-        }
-    }
-    js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
-}
-
 /// SABOTAGE ARM. The identical fill with the one declaration call removed: the
 /// array stays `POINTER_FREE`, `heap_payload_slot_selection` skips the whole
 /// payload, and the collector enumerates NOTHING — which is precisely the

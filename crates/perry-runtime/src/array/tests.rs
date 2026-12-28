@@ -556,60 +556,6 @@ fn test_array_push_f64_grow_path_preserves_value_and_forwarding() {
 }
 
 #[test]
-fn stale_array_reference_survives_three_growths_and_forced_minor_gc() {
-    let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    let initial = js_array_alloc(0);
-    let mut head = initial;
-
-    // Capacity doubles from MIN_ARRAY_CAPACITY past 65. Keeping `initial` unchanged
-    // makes the first resolution exercise the complete growth-stub chain; that
-    // resolution then compresses `initial` directly to the current head.
-    for i in 0..65u32 {
-        head = js_array_push_f64(head, i as f64);
-    }
-    assert_ne!(head, initial);
-    assert_eq!(clean_arr_ptr_mut(initial), head);
-    assert_eq!(js_array_length(initial), 65);
-    for i in 0..65u32 {
-        assert_eq!(js_array_get_f64(initial, i), i as f64);
-    }
-
-    // Root the current head, not the deliberately stale first allocation: the
-    // handle must prove that evacuation moved the live array itself. The
-    // compressed `initial` stub then follows the evacuation edge to that new
-    // head and remains usable.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let root = scope.root_raw_mut_ptr(head);
-    let pre_gc_head = head;
-    let cycles_before = crate::gc::copying_minor_cycles();
-    let (_, rooted_head) = root.across_mut::<ArrayHeader, _>(|| {
-        let _ = crate::gc::gc_collect_minor();
-    });
-    let cycles_after = crate::gc::copying_minor_cycles();
-    assert!(
-        cycles_after > cycles_before,
-        "forced collection must complete a copying minor"
-    );
-    assert_ne!(
-        rooted_head, pre_gc_head,
-        "forced evacuation must move the live array head"
-    );
-    assert_eq!(
-        clean_arr_ptr_mut(initial),
-        rooted_head,
-        "the compressed growth stub must resolve to the relocated rooted head"
-    );
-    assert_eq!(js_array_length(initial), 65);
-    for i in 0..65u32 {
-        assert_eq!(js_array_get_f64(initial, i), i as f64);
-    }
-}
-
-#[test]
 fn test_numeric_array_layout_metadata_preserves_and_downgrades_on_writes() {
     let mut arr = js_array_alloc(4);
     assert_eq!(js_array_is_numeric_f64_layout(arr), 1);

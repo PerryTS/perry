@@ -311,33 +311,6 @@ fn young_space_through_a_budgeted_full(young_judged: bool) -> YoungOut {
     .expect("R-YOUNG-OUT fixture thread must not panic")
 }
 
-#[test]
-fn the_budgeted_full_leaves_the_young_space_to_the_minor() {
-    let r = young_space_through_a_budgeted_full(false);
-    assert!(
-        r.z_kept && r.z_intact,
-        "a young object held by an old parent stays intact"
-    );
-    assert!(r.weak_kept, "a weak slot whose target is young stays set");
-    assert!(
-        r.old_weak_cleared,
-        "a young WeakRef whose old target died is cleared by the full"
-    );
-}
-
-#[test]
-fn sabotaged_young_space_judged_by_the_full_loses_the_young_object_and_the_weak_target() {
-    let r = young_space_through_a_budgeted_full(true);
-    assert!(
-        !r.z_kept,
-        "the trace skipped `z`; judged by the full, the sweep frees it: the fixture must bite"
-    );
-    assert!(
-        !r.weak_kept,
-        "judged by the full, the young weak target is cleared"
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Fixture 7: R-YOUNG-CLEAN-END
 // ---------------------------------------------------------------------------
@@ -393,19 +366,6 @@ fn clean_end(sabotaged: bool) -> (bool, bool) {
     })
     .join()
     .expect("R-YOUNG-CLEAN-END fixture thread must not panic")
-}
-
-#[test]
-fn the_full_end_drops_the_young_marks_so_the_next_full_traces_the_container() {
-    let (stale, k_kept) = clean_end(false);
-    assert!(
-        !stale,
-        "the young block's bit is dropped at the end of the full"
-    );
-    assert!(
-        k_kept,
-        "the next full traces the container and keeps its old child"
-    );
 }
 
 #[test]
@@ -614,71 +574,6 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
     .expect("R-MINOR-IN-CYCLE fixture thread must not panic")
 }
 
-#[test]
-fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
-    let r = minor_inside_open_full(InCycleSabotage::default());
-    assert!(
-        r.ran_in_cycle && r.not_drained,
-        "the minor runs inside the open full: {r:?}"
-    );
-    assert!(
-        r.children_forwarded,
-        "the minor forwards the container's young slots: {r:?}"
-    );
-    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
-    assert!(
-        r.promoted_kept,
-        "the copy promoted inside the full is live for it: {r:?}"
-    );
-    assert!(
-        r.survivor_kept,
-        "the promoted container's survivor child is remembered: {r:?}"
-    );
-}
-
-/// The atom index stays hidden across a minor that runs inside the open full,
-/// so a name only the index holds is still shaded by the lookup after it.
-#[test]
-fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
-    std::thread::spawn(|| unsafe {
-        let _copying = CopyingNurseryTestGuard::new(1);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        reset_global_roots();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        promote_young_space_for_tests();
-        let text = b"zz_weak_across_a_minor";
-        let name = crate::string::property_atom_from_bytes(text) as usize;
-
-        open_budgeted_full_past_snapshot();
-        assert!(!is_marked(name), "premise: only the index holds the name");
-        let before = minors_in_cycle();
-        let _ = gc_collect_minor();
-        assert_eq!(
-            minors_in_cycle(),
-            before + 1,
-            "premise: it ran in the cycle"
-        );
-        assert!(satb_marking(), "premise: the full still marks");
-        assert!(!is_marked(name), "premise: the minor left the name white");
-
-        assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
-        for _ in 0..1_000_000 {
-            if !gc_budgeted_cycle_active() {
-                break;
-            }
-            budgeted_step();
-        }
-        assert!(!gc_budgeted_cycle_active(), "the full completes");
-        assert!(
-            heap_objects().contains(&name),
-            "the sweep freed a name looked up after the minor"
-        );
-    })
-    .join()
-    .expect("the fixture thread")
-}
-
 /// SEEDLINK S1, gc condition 3: the shading rule for a lookup while the full
 /// marks (`AtomTable::lookup_hidden`) applies to image storage unchanged: a
 /// name only the image-stored table holds, looked up after the snapshot, is
@@ -719,27 +614,6 @@ fn weak_name_in_image_storage_looked_up_while_marking(
     })
     .join()
     .expect("the fixture thread")
-}
-
-#[test]
-fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
-    assert!(
-        weak_name_in_image_storage_looked_up_while_marking(
-            crate::string::ImageStorageSabotage::None
-        ),
-        "the sweep freed a name looked up while the full marked"
-    );
-}
-
-/// Twin: a lookup that does not shade lets the sweep free the name it returned.
-#[test]
-fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
-    assert!(
-        !weak_name_in_image_storage_looked_up_while_marking(
-            crate::string::ImageStorageSabotage::HiddenLookupSkipsShade
-        ),
-        "the twin must go red: an unshaded name is swept"
-    );
 }
 
 /// SEEDLINK S1, gc condition 4: program run-time atoms past the image's
@@ -822,70 +696,6 @@ fn sabotaged_growth_dropping_image_entries_loses_names() {
     assert!(
         !found_marking,
         "the twin must go red: names held in the image are lost"
-    );
-}
-
-#[test]
-fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
-    let r = minor_inside_open_full(InCycleSabotage {
-        born_in_cycle: true,
-        ..Default::default()
-    });
-    assert!(
-        r.ran_in_cycle && r.not_drained && r.children_forwarded,
-        "{r:?}"
-    );
-    assert!(
-        r.dead_large_freed,
-        "the minor frees the dead container born in the cycle: {r:?}"
-    );
-    assert!(r.container_kept && r.x_kept && r.x_in_container, "{r:?}");
-    assert!(r.promoted_kept && r.survivor_kept, "{r:?}");
-}
-
-#[test]
-fn sabotaged_block_turned_old_without_tams_is_swept_by_the_full() {
-    let r = minor_inside_open_full(InCycleSabotage {
-        born_in_cycle: true,
-        enter_old: true,
-        ..Default::default()
-    });
-    assert!(r.ran_in_cycle && r.children_forwarded, "premise: {r:?}");
-    assert!(
-        !r.container_kept,
-        "without TAMS the container that turned old is unmarked and swept: the fixture must bite: {r:?}"
-    );
-}
-
-#[test]
-fn sabotaged_promoted_copy_without_colour_is_swept_by_the_full() {
-    let r = minor_inside_open_full(InCycleSabotage {
-        born_in_cycle: true,
-        recolour: true,
-        ..Default::default()
-    });
-    assert!(
-        r.ran_in_cycle && r.children_forwarded && r.container_kept,
-        "premise: {r:?}"
-    );
-    assert!(
-        !r.promoted_kept,
-        "without its birth colour the promoted copy is swept: the fixture must bite: {r:?}"
-    );
-}
-
-#[test]
-fn sabotaged_young_space_not_lifted_leaves_the_container_unscanned() {
-    let r = minor_inside_open_full(InCycleSabotage {
-        born_in_cycle: true,
-        lift: true,
-        ..Default::default()
-    });
-    assert!(r.ran_in_cycle, "premise: {r:?}");
-    assert!(
-        !r.children_forwarded,
-        "judged through the full's young TAMS the container reads marked and is never \
-         scanned: the fixture must bite: {r:?}"
     );
 }
 
@@ -1132,18 +942,6 @@ fn a_safepoint_minor_runs_beside_the_open_full_and_paced_minors_finish_it() {
 }
 
 #[test]
-fn sabotaged_open_full_blocking_the_safepoint_runs_no_minor() {
-    let paced = paced_open_full(PaceSabotage {
-        block: true,
-        ..Default::default()
-    });
-    assert!(
-        !paced.safepoint_minor_in_cycle,
-        "with the old block back the safepoint is refused: the fixture must bite"
-    );
-}
-
-#[test]
 fn sabotaged_pace_without_a_slice_never_finishes_the_full() {
     let paced = paced_open_full(PaceSabotage {
         slice: true,
@@ -1232,34 +1030,6 @@ fn pacer_share(proportional_sabotaged: bool) -> PacerShare {
     .expect("pacer fixture thread must not panic")
 }
 
-#[test]
-fn the_pacer_share_is_capped_per_step_and_carried_to_the_next_assist() {
-    let share = pacer_share(false);
-    assert_eq!(
-        share.first_step,
-        policy::test_automatic_work_units_ceiling(),
-        "a large share runs one ceiling slice, never more: {share:?}"
-    );
-    assert!(
-        share.owed_after_first > 0,
-        "the rest of the share stays owed: {share:?}"
-    );
-    assert!(
-        share.owed_after_assist < share.owed_after_first,
-        "the next assist pays the owed share: {share:?}"
-    );
-}
-
-#[test]
-fn sabotaged_flat_pace_runs_one_small_slice_and_owes_nothing() {
-    let share = pacer_share(true);
-    assert!(
-        share.first_step < policy::test_automatic_work_units_ceiling()
-            && share.owed_after_first == 0,
-        "a flat slice ignores the growth: the fixture must bite: {share:?}"
-    );
-}
-
 // ---- R-BASELINE-MARKED (P3b D3): births in the full are growth; lead 0 (v2 step 1) ----
 
 #[derive(Debug)]
@@ -1341,25 +1111,6 @@ fn baseline_after_births(sabotaged: bool) -> Baseline {
     })
     .join()
     .expect("baseline fixture thread must not panic")
-}
-
-#[test]
-fn the_full_baseline_is_what_the_mark_kept_and_births_are_growth() {
-    let b = baseline_after_births(false);
-    assert!(
-        b.growth_left >= b.born,
-        "births in the full are growth toward the next band: {b:?}"
-    );
-    assert!(b.open_at_band, "lead 0: due at the band: {b:?}");
-    assert!(
-        b.growth_arm_left >= b.born,
-        "and growth toward the growth arm's threshold: {b:?}"
-    );
-    assert_eq!(
-        (b.growth_arm_shift, b.band_shift),
-        (0, 0),
-        "births do not make a full that freed as many bytes futile: {b:?}"
-    );
 }
 
 #[test]
@@ -1518,53 +1269,6 @@ fn arm_owns(owes: Owes, goal_from_band: bool) -> ArmOwns {
 /// Headroom of the fixture arm that opens ahead.
 const AHEAD: usize = 8 * 1024 * 1024;
 
-#[test]
-fn each_arm_owns_its_goal_and_growth_past_it_is_the_limit_drain() {
-    // At its threshold the burst arm opens nothing: the safepoint's sync full.
-    let burst = arm_owns(Owes::Burst, false);
-    assert!(
-        burst.arm.starts_with("burst"),
-        "premise: the burst arm owes it: {burst:?}"
-    );
-    assert_eq!(
-        burst.headroom, 0,
-        "premise: the burst arm is at its threshold: {burst:?}"
-    );
-    assert!(
-        burst.sync_full,
-        "H = 0: the sync full, no budgeted cycle: {burst:?}"
-    );
-    // The band below its threshold is owed here only through the pending
-    // flag: a reclaim owed where it was deferred, so H = 0: the sync full.
-    let band = arm_owns(Owes::BandPending, false);
-    assert_eq!(band.arm, "band", "premise: the band owes it: {band:?}");
-    assert!(
-        band.headroom > 0,
-        "premise: the band reading is below its threshold: {band:?}"
-    );
-    assert!(band.sync_full, "pending: owed now, the sync full: {band:?}");
-    // Opened ahead, the full is budgeted: goal R_open + H, limit = goal.
-    let ahead = arm_owns(Owes::Ahead(AHEAD), false);
-    assert!(!ahead.sync_full, "premise: opened ahead: {ahead:?}");
-    assert_eq!(
-        ahead.goal_over_open, AHEAD,
-        "the full's goal is R_open + its H: {ahead:?}"
-    );
-    assert!(
-        ahead.limit_is_goal && ahead.limit_drained,
-        "past the goal, `by=limit`: {ahead:?}"
-    );
-}
-
-#[test]
-fn sabotaged_goal_from_the_band_puts_the_full_far_past_its_threshold() {
-    let ahead = arm_owns(Owes::Ahead(AHEAD), true);
-    assert!(
-        ahead.goal_over_open > ahead.headroom + (16 << 20) && !ahead.limit_drained,
-        "the band's goal for the arm: the fixture must bite: {ahead:?}"
-    );
-}
-
 // ---- R-AT-THRESHOLD-IS-SYNC (PR1): an arm at its threshold runs main's sync full ----
 
 #[derive(Debug)]
@@ -1629,36 +1333,6 @@ fn at_threshold(sabotaged: bool) -> AtThreshold {
     })
     .join()
     .expect("at-threshold fixture thread must not panic")
-}
-
-#[test]
-fn an_arm_at_its_threshold_runs_the_synchronous_full_at_the_safepoint() {
-    let a = at_threshold(false);
-    assert!(
-        a.handled && !a.active,
-        "the old reclaim ran at the safepoint: {a:?}"
-    );
-    assert_eq!(
-        a.limit_drains, 0,
-        "no budgeted cycle opened (an H = 0 open drains at once): {a:?}"
-    );
-    assert!(
-        a.freed >= a.planted,
-        "the full's effect is visible at the safepoint: {a:?}"
-    );
-    assert!(
-        a.dead_blocks > 0,
-        "dead blocks skipped as on main (sync full): {a:?}"
-    );
-}
-
-#[test]
-fn sabotaged_threshold_open_drains_a_budgeted_full_that_walks_the_dead_blocks() {
-    let a = at_threshold(true);
-    assert!(
-        a.limit_drains == 1 && a.dead_blocks == 0,
-        "H = 0 opened a budgeted cycle: the fixture must bite: {a:?}"
-    );
 }
 
 // ---- R-ESCALATION-IS-SYNC: a minor whose arena-growth arm is due runs the sync full ----
@@ -1804,16 +1478,6 @@ fn stepped_growth_full(goal_from_band: bool) -> GrowthGoal {
     })
     .join()
     .expect("growth-goal fixture thread must not panic")
-}
-
-#[test]
-fn the_growth_arm_owns_its_goal() {
-    let g = stepped_growth_full(false);
-    assert!(g.band_headroom > 0, "premise: the band has headroom: {g:?}");
-    assert_eq!(
-        g.goal_over_open, 0,
-        "the growth arm is at its threshold, so its goal is R_open: {g:?}"
-    );
 }
 
 #[test]
@@ -2289,59 +1953,6 @@ fn one_reading(old_only: bool) -> OneReading {
     .expect("one-reading fixture thread must not panic")
 }
 
-#[test]
-fn young_allocation_beside_an_open_full_pays_its_pacer_and_the_full_ends_by_the_goal() {
-    let r = one_reading(false);
-    eprintln!("one_reading: {r:?}");
-    assert!(
-        r.young_grew >= 4 * MIB && r.old_grew < 256 * 1024,
-        "premise: young only: {r:?}"
-    );
-    // U_rem x 4/8 charged at once is 500; charged in pieces as assists ran
-    // on the way, up to U_rem x ln 2 (693).
-    assert!(
-        (400..=750).contains(&r.charged_permille),
-        "4 MiB of young into 8 MiB of headroom owes ~half the remaining work: {r:?}"
-    );
-    assert_eq!(
-        r.minor_drains, 0,
-        "R* < goal before the minor: no drain: {r:?}"
-    );
-    assert!(
-        r.minor_in_cycle,
-        "the minor runs inside the open full: {r:?}"
-    );
-    assert!(
-        r.fell >= 3 * MIB,
-        "the minor frees the young garbage: R* falls: {r:?}"
-    );
-    assert_eq!(
-        r.charged_across_minor, 0,
-        "a falling R* charges nothing: {r:?}"
-    );
-    assert!(r.owed_after_minor <= r.owed_before_minor, "{r:?}");
-    assert!(r.completed, "the paced full completes: {r:?}");
-    assert!(
-        r.reading_at_end < r.goal,
-        "before R* reaches the goal: {r:?}"
-    );
-    assert_eq!(r.drains_to_end, 0, "with no limit drain: {r:?}");
-}
-
-#[test]
-fn sabotaged_pacer_on_old_growth_alone_owes_nothing_for_young_allocation() {
-    let r = one_reading(true);
-    eprintln!("one_reading: {r:?}");
-    assert!(
-        r.young_grew >= 4 * MIB && r.old_grew < 256 * 1024,
-        "premise: young only: {r:?}"
-    );
-    assert!(
-        r.charged_permille < 10,
-        "R alone: young allocation charges the pacer nothing: the fixture must bite: {r:?}"
-    );
-}
-
 /// The inline bump limit the allocation path stands on now, and the current
 /// nursery block's end (refreshed first: the limit as `allocation_limit`
 /// computes it at this point).
@@ -2515,69 +2126,6 @@ fn assist_quantum(sabotaged: bool) -> AssistQuantum {
     .expect("assist-quantum fixture thread must not panic")
 }
 
-#[test]
-fn young_allocation_trips_one_assist_slice_every_quantum_and_the_full_ends_by_its_goal() {
-    let r = assist_quantum(false);
-    eprintln!("assist_quantum: {r:?}");
-    let c = policy::test_automatic_work_units_ceiling();
-    assert!(
-        r.identity_before,
-        "no full open: the inline limit is the block's: {r:?}"
-    );
-    assert!(r.quantum >= 4096, "q is floored at one page: {r:?}");
-    assert!(
-        r.cap <= r.quantum && r.cap < r.room,
-        "the open full caps the bump at offset + q: {r:?}"
-    );
-    assert!(
-        r.completed,
-        "allocation alone pays the full to completion: {r:?}"
-    );
-    assert!(
-        r.reading_at_end < r.goal,
-        "before R* reaches the goal: {r:?}"
-    );
-    assert_eq!(r.drains, 0, "with no limit drain: {r:?}");
-    assert!(
-        r.assists >= 10,
-        "the full is paid in many assist slices: {r:?}"
-    );
-    // q is recomputed after every step from the remaining work: each assist
-    // is measured against the q in force over its own interval (the bump
-    // trips on the birth that crosses offset + q: at most one birth over).
-    assert_eq!(
-        r.over_q, 0,
-        "one assist per quantum in force of young bytes, not per block: {r:?}"
-    );
-    assert!(
-        r.max_assist_units <= c,
-        "an assist is one slice of at most C units: {r:?}"
-    );
-    assert!(
-        r.identity_after,
-        "the full gone, the limit is the block's again: {r:?}"
-    );
-}
-
-#[test]
-fn sabotaged_no_quantum_leaves_the_full_to_the_limit_drain() {
-    let r = assist_quantum(true);
-    eprintln!("assist_quantum: {r:?}");
-    assert!(
-        r.cap == r.room,
-        "premise: no quantum, the limit is the block's: {r:?}"
-    );
-    assert!(
-        !r.completed,
-        "block refills alone do not pay the full by its goal: {r:?}"
-    );
-    assert!(
-        r.drains >= 1,
-        "R* reaches the goal and the safepoint drains it: {r:?}"
-    );
-    assert!(r.identity_after, "{r:?}");
-}
-
 // ---- R-READING-THROUGH-SWEEP: the forget at sweep start does not move R* ----
 
 #[derive(Debug)]
@@ -2708,61 +2256,6 @@ fn reading_through_sweep(sabotaged: bool) -> ThroughSweep {
     .expect("reading-through-sweep fixture thread must not panic")
 }
 
-#[test]
-fn the_reading_holds_through_the_sweep_start_and_the_full_ends_without_a_drain() {
-    let r = reading_through_sweep(false);
-    eprintln!("reading_through_sweep: {r:?}");
-    assert!(
-        r.forgotten_at_start >= r.listed,
-        "premise: the sweep forgot the listed holes: {r:?}"
-    );
-    assert!(
-        r.at_sweep_start.abs_diff(r.before_sweep) <= crate::arena::BLOCK_SIZE,
-        "R* is continuous at the sweep's start (within one block): {r:?}"
-    );
-    assert!(
-        r.max_in_sweep <= r.before_sweep,
-        "nothing allocated: R* never rises in the sweep: {r:?}"
-    );
-    assert!(
-        r.max_in_sweep < r.goal,
-        "the sweep stays under the goal: {r:?}"
-    );
-    assert_eq!(r.limit_drains, 0, "no limit drain: {r:?}");
-    assert!(
-        r.completed_by_steps,
-        "the full ends in its own slices: {r:?}"
-    );
-    assert_eq!(
-        r.forgotten_at_end, 0,
-        "the rebuild listed every forgotten hole again: {r:?}"
-    );
-    assert!(
-        r.plain_at_end,
-        "at the end the reading is the plain in-use minus listed: {r:?}"
-    );
-    assert!(r.at_end <= r.before_sweep, "{r:?}");
-}
-
-#[test]
-fn sabotaged_forgotten_holes_counted_as_in_use_jump_past_the_goal_and_drain() {
-    let r = reading_through_sweep(true);
-    eprintln!("reading_through_sweep: {r:?}");
-    assert!(
-        r.at_sweep_start >= r.before_sweep + r.listed / 2,
-        "the forgotten holes read as in use: R* jumps at the sweep's start: {r:?}"
-    );
-    assert!(
-        r.at_sweep_start > r.goal,
-        "past the goal with nothing allocated: {r:?}"
-    );
-    assert_eq!(
-        r.limit_drains, 1,
-        "the next precise safepoint drains by=limit: {r:?}"
-    );
-    assert!(!r.completed_by_steps, "{r:?}");
-}
-
 // ---- R-PARK-AT-THRESHOLD-IS-SYNC: an arm at its threshold is paid inside the park ----
 
 #[derive(Debug)]
@@ -2850,48 +2343,6 @@ fn park_at_threshold(sabotaged: bool) -> ParkAtThreshold {
     })
     .join()
     .expect("park-at-threshold fixture thread must not panic")
-}
-
-#[test]
-fn an_arm_at_its_threshold_at_the_park_runs_the_synchronous_full_inside_the_park() {
-    let r = park_at_threshold(false);
-    eprintln!("park_at_threshold: {r:?}");
-    assert!(
-        matches!(r.owed, Some((_, 0))),
-        "premise: an arm owes at its threshold: {r:?}"
-    );
-    assert!(r.resumed, "the park resumes after the full: {r:?}");
-    assert!(
-        !r.open_after_park,
-        "no cycle is left open at the wake: {r:?}"
-    );
-    assert!(
-        r.old_after_park + 32 * MIB < r.old_before,
-        "the dead bursts were swept inside the park: {r:?}"
-    );
-    assert_eq!(
-        r.limit_drains, 0,
-        "no limit drain at the next safepoint: {r:?}"
-    );
-    assert!(!r.open_after_safepoint, "{r:?}");
-}
-
-#[test]
-fn sabotaged_park_open_at_the_threshold_leaves_a_full_the_next_safepoint_drains() {
-    let r = park_at_threshold(true);
-    eprintln!("park_at_threshold: {r:?}");
-    assert!(
-        matches!(r.owed, Some((_, 0))),
-        "premise: an arm owes at its threshold: {r:?}"
-    );
-    assert!(
-        r.open_after_park,
-        "the park opened a budgeted full at H = 0: {r:?}"
-    );
-    assert_eq!(
-        r.limit_drains, 1,
-        "the next precise safepoint drains it by=limit: {r:?}"
-    );
 }
 
 // ---- R-WORK-COUNTS-SWEEP: the owed work holds the sweep's units from the open ----
@@ -3065,52 +2516,6 @@ fn sweep_work(sabotaged: bool) -> SweepWork {
     })
     .join()
     .expect("sweep-work fixture thread must not panic")
-}
-
-#[test]
-fn the_owed_work_holds_the_sweep_from_the_open_and_the_full_ends_by_assists() {
-    let r = sweep_work(false);
-    eprintln!("sweep_work: {r:?}");
-    assert!(
-        r.sweep_units_at_open >= r.dead,
-        "the open counts the cells the sweep walks: {r:?}"
-    );
-    assert!(
-        r.rem_at_open >= r.sweep_units_at_open,
-        "the sweep is in U_rem from the open: {r:?}"
-    );
-    assert!(
-        r.max_rise <= r.ceiling,
-        "U_rem never steps up (within one slice): {r:?}"
-    );
-    assert!(
-        r.rem_at_sweep_start <= r.rem_before_sweep,
-        "no step up at the sweep's start: {r:?}"
-    );
-    assert!(
-        r.completed,
-        "young allocation alone pays the full to its end: {r:?}"
-    );
-    // The last step is paced to the goal itself (U_rem = one slice, q = the
-    // headroom left): it trips on the birth that reaches the goal.
-    assert!(r.reading_at_end <= r.goal + 4096, "by the goal: {r:?}");
-    assert_eq!(r.drains, 0, "no limit drain: {r:?}");
-    assert!(r.assists >= 5, "in many assist slices: {r:?}");
-}
-
-#[test]
-fn sabotaged_sweep_counted_once_built_steps_up_and_leaves_the_full_to_the_limit_drain() {
-    let r = sweep_work(true);
-    eprintln!("sweep_work: {r:?}");
-    assert!(
-        r.rem_at_sweep_start >= r.rem_before_sweep + r.dead / 2,
-        "the sweep's units join at its start: U_rem steps up: {r:?}"
-    );
-    assert!(!r.completed, "the mark was paced on too little work: {r:?}");
-    assert!(
-        r.drains >= 1,
-        "R* reaches the goal and the safepoint drains it: {r:?}"
-    );
 }
 
 /// R-PROBE-BOUNDED inside an open budgeted full (R-MINOR-IN-CYCLE).

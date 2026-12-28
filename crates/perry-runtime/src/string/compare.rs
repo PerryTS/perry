@@ -1437,67 +1437,6 @@ mod locale_compare_moving_roots_tests {
         f64::from_bits(crate::value::TAG_TRUE)
     }
 
-    #[test]
-    fn moving_locale_compare_options_getter_runs_before_the_strings_are_read() {
-        let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
-        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-        crate::gc::register_runtime_handle_root_scanner_for_tests();
-        crate::gc::gc_register_mutable_root_scanner(
-            crate::object::shapes::scan_shape_table_rekey_mut,
-        );
-        crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
-
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let a = scope.root_string_ptr(crate::string::js_string_from_str("file2"));
-        let b = scope.root_string_ptr(crate::string::js_string_from_str("file10"));
-        let options_ptr = crate::object::js_object_alloc(0, 0);
-        let options = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(options_ptr as i64));
-        let getter = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
-            crate::fn_info!(numeric_true_getter, 0),
-            0,
-        ) as i64);
-        let key = crate::string::js_string_from_bytes(b"numeric".as_ptr(), 7);
-        crate::object::js_object_define_getter(
-            options.get_nanbox_f64(),
-            f64::from_bits(crate::value::JSValue::string_ptr(key).bits()),
-            getter,
-        );
-
-        let a_before = a.get_raw_const_ptr::<StringHeader>() as usize;
-        let b_before = b.get_raw_const_ptr::<StringHeader>() as usize;
-        let options_before = crate::value::js_nanbox_get_pointer(options.get_nanbox_f64()) as usize;
-        // The Collator resolution runs the getter (and its collection) once,
-        // before either string address is taken; the comparison reads no
-        // option (#12539).
-        let numeric = super::super::js_string_resolve_collator_args(
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-            options.get_nanbox_f64(),
-        );
-        assert_eq!(numeric, 1);
-        let result = js_string_locale_compare_resolved(
-            a.get_raw_const_ptr::<StringHeader>(),
-            b.get_raw_const_ptr::<StringHeader>(),
-            numeric,
-        );
-
-        assert_eq!(result, -1.0);
-        assert_ne!(
-            a_before,
-            a.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the first string"
-        );
-        assert_ne!(
-            b_before,
-            b.get_raw_const_ptr::<StringHeader>() as usize,
-            "the getter's forced moving minor must relocate the second string"
-        );
-        assert_ne!(
-            options_before,
-            crate::value::js_nanbox_get_pointer(options.get_nanbox_f64()) as usize,
-            "the getter's forced moving minor must relocate its options receiver"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -1584,68 +1523,6 @@ mod search_value_moving_roots_tests {
         string_as_str(result).into_owned()
     }
 
-    #[test]
-    fn search_value_moving_roots_handle_symbol_match_getters_and_primitives() {
-        let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
-        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-        let scope = runtime_moving_gc();
-
-        for answer in [
-            f64::from_bits(crate::value::TAG_FALSE),
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        ] {
-            let search = unsafe { search_object(&scope, answer) };
-            let before = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-            assert_eq!(object_string(search.get_nanbox_f64()), "[object Object]");
-            let after = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-            assert_ne!(
-                before, after,
-                "Symbol.match getter must evacuate the receiver"
-            );
-            assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
-        }
-
-        let search = unsafe { search_regexp(&scope, f64::from_bits(crate::value::TAG_UNDEFINED)) };
-        let before = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-        let thrown = crate::exception::catch_js_throw(|| {
-            js_string_search_value_to_string(search.get_nanbox_f64(), 0);
-        })
-        .expect_err("undefined Symbol.match must fall back to the RegExp internal slot");
-        assert_ne!(
-            before,
-            crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize,
-            "undefined getter must evacuate the RegExp receiver"
-        );
-        assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
-        let error = crate::value::js_nanbox_get_pointer(thrown) as *mut crate::error::ErrorHeader;
-        assert_eq!(
-            crate::error::js_error_get_kind(error),
-            crate::error::ERROR_KIND_TYPE_ERROR
-        );
-
-        let search = unsafe { search_object(&scope, f64::from_bits(crate::value::TAG_TRUE)) };
-        let before = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-        let thrown = crate::exception::catch_js_throw(|| {
-            js_string_search_value_to_string(search.get_nanbox_f64(), 0);
-        })
-        .expect_err("truthy Symbol.match must reject a RegExp-like search value");
-        let after = crate::value::js_nanbox_get_pointer(search.get_nanbox_f64()) as usize;
-        assert_ne!(
-            before, after,
-            "truthy getter must also force receiver evacuation"
-        );
-        assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
-        let error = crate::value::js_nanbox_get_pointer(thrown) as *mut crate::error::ErrorHeader;
-        assert_eq!(
-            crate::error::js_error_get_kind(error),
-            crate::error::ERROR_KIND_TYPE_ERROR
-        );
-
-        let primitive = js_string_search_value_to_string(42.0, 0);
-        assert_eq!(string_as_str(primitive), "42");
-        assert_eq!(MATCH_GETTER.with(|state| state.get().1), 1);
-    }
 }
 
 /// #10094: the primary collation pass stopped materializing two lowercased

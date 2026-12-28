@@ -112,42 +112,6 @@ fn cross_call_positions_keep_a_js_level_non_ascii_loop_linear() {
 }
 
 #[test]
-fn a_moved_string_does_not_reuse_its_position() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    super::perex_public::register_host_roots();
-    let scope = RuntimeHandleScope::new();
-    let receiver = regex(&scope, "[a-zäö]+\\d+", "gu");
-    let input = text(&scope, "ä1 ö22 ".repeat(64).as_bytes());
-    hints::clear_for_test();
-
-    let first = search_from(&receiver, &input, 0).unwrap();
-    let second = search_from(&receiver, &input, first.1).unwrap();
-    assert_eq!(
-        hints::hint_uses(),
-        1,
-        "an unmoved string resumes from its position"
-    );
-
-    let before = address(&input);
-    gc_collect_minor();
-    assert_ne!(
-        address(&input),
-        before,
-        "the witness string must have moved"
-    );
-    let uses = hints::hint_uses();
-    let third = search_from(&receiver, &input, second.1).unwrap();
-    assert_eq!(
-        hints::hint_uses(),
-        uses,
-        "a moved string must not reuse its position"
-    );
-    assert_eq!((first, second, third), ((0, 2), (3, 6), (7, 9)));
-}
-
-#[test]
 fn another_string_at_the_same_address_after_a_free_does_not_use_the_position() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();

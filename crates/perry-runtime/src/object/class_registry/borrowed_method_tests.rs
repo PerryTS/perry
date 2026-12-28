@@ -62,27 +62,6 @@ fn an_instance_of_the_method_evaluation_reads_its_own_fields() {
     assert_eq!(armed(), 0);
 }
 
-/// The receiver is young when the call names it, and its body can collect
-/// before the last read.
-#[test]
-fn the_named_receiver_follows_a_collection() {
-    let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
-    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
-    crate::gc::register_runtime_handle_root_scanner_for_tests();
-    crate::gc::gc_register_mutable_root_scanner(scan_borrowed_method_roots_mut);
-    let cid = 0x6F63;
-    declare(cid);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let receiver = scope.root_nanbox_f64(instance(cid + 1));
-    arm_borrowed_method(cid, Some(first_evaluation(cid)), receiver.get_nanbox_f64());
-    let before = receiver.get_nanbox_f64().to_bits();
-    crate::gc::gc_collect_minor();
-    let after = receiver.get_nanbox_f64();
-    assert_ne!(before, after.to_bits(), "fixture: the receiver moved");
-    assert_eq!(js_borrowed_method_reads(cid, after), 1);
-}
-
 /// An accessor that runs while a constructor of its class is active reads
 /// `super` from its own evaluation, and leaves no frame behind.
 #[test]

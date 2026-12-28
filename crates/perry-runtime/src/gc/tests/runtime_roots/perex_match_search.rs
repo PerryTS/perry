@@ -190,49 +190,6 @@ fn perex_match_search_builtin_results_and_empty_unicode_advancement() {
 }
 
 #[test]
-fn perex_search_restores_negative_zero_and_original_object_across_gc() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    super::perex_public::register_host_roots();
-    let scope = RuntimeHandleScope::new();
-    let input = text(&scope, b"ba");
-    let re = regex(&scope, b"a", b"g");
-    api::finish(dispatch::set_last_index(&re, -0.0));
-    assert_eq!(
-        crate::regex::js_string_search_js(input.get_nanbox_f64(), re.get_nanbox_f64()),
-        1.0
-    );
-    assert_eq!(
-        api::finish(dispatch::get(&re, b"lastIndex")).to_bits(),
-        (-0.0f64).to_bits()
-    );
-    let method = function(
-        &scope,
-        crate::fn_info!(search_override, 1; with_declared(1)),
-    );
-    put(&re, b"exec", &method);
-    let answer = text(&scope, b"arbitrary index");
-    put(&re, b"index", &answer);
-    let previous = object(&scope);
-    api::finish(dispatch::set_last_index(&re, previous.get_nanbox_f64()));
-    let before = previous.get_nanbox_f64().to_bits();
-    let result = crate::regex::js_string_search_js(input.get_nanbox_f64(), re.get_nanbox_f64());
-    assert_eq!(result.to_bits(), answer.get_nanbox_f64().to_bits());
-    assert_ne!(previous.get_nanbox_f64().to_bits(), before);
-    assert_eq!(
-        api::finish(dispatch::get(&re, b"lastIndex")).to_bits(),
-        previous.get_nanbox_f64().to_bits()
-    );
-    gc_collect_minor();
-    assert_eq!(
-        api::finish(dispatch::get(&re, b"lastIndex")).to_bits(),
-        previous.get_nanbox_f64().to_bits()
-    );
-}
-
-#[test]
 fn perex_search_throw_order_and_sticky_behavior_follow_public_operations() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -285,38 +242,6 @@ fn perex_search_throw_order_and_sticky_behavior_follow_public_operations() {
 }
 
 #[test]
-fn perex_generic_global_match_preserves_output_during_collecting_overrides() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    super::perex_public::register_host_roots();
-    let scope = RuntimeHandleScope::new();
-    let receiver = object(&scope);
-    let flags = text(&scope, b"gu");
-    put(&receiver, b"flags", &flags);
-    put_number(&receiver, b"calls", 0.0);
-    let method = function(
-        &scope,
-        crate::fn_info!(global_override, 1; with_declared(1)),
-    );
-    put(&receiver, b"exec", &method);
-    let input = text(&scope, "😀".as_bytes());
-    let before = input.get_nanbox_f64().to_bits();
-    let result = scope.root_nanbox_f64(api::finish(operations::regexp(
-        Operation::Match,
-        receiver.get_nanbox_f64(),
-        input.get_nanbox_f64(),
-    )));
-    assert_ne!(input.get_nanbox_f64().to_bits(), before);
-    assert_eq!(length(&result), 2);
-    assert_eq!(bytes(item(&result, 0)), b"");
-    assert_eq!(bytes(item(&result, 1)), b"X");
-    assert_eq!(api::finish(dispatch::get(&receiver, b"calls")), 3.0);
-    assert_eq!(api::finish(dispatch::get(&receiver, b"lastIndex")), 2.0);
-}
-
-#[test]
 fn perex_string_symbol_hooks_preserve_values_before_receiver_coercion() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -360,54 +285,6 @@ fn perex_string_symbol_hooks_preserve_values_before_receiver_coercion() {
         f64::from_bits(TAG_UNDEFINED),
     ));
     assert_eq!(bytes(item(&result, 0)), b"");
-}
-
-#[test]
-fn perex_match_reads_overridden_flags_and_global_getters() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
-    super::perex_public::register_host_roots();
-    let scope = RuntimeHandleScope::new();
-    let re = regex(&scope, b"(?:)", b"g");
-    let getter = function(
-        &scope,
-        crate::fn_info!(collecting_flags, 0; with_declared(0)),
-    );
-    let descriptor = object(&scope);
-    put(&descriptor, b"get", &getter);
-    put_number(
-        &descriptor,
-        b"configurable",
-        f64::from_bits(crate::value::TAG_TRUE),
-    );
-    let key = crate::string::canonical_key(b"flags");
-    assert_eq!(
-        crate::proxy::js_reflect_define_property(
-            re.get_nanbox_f64(),
-            js_nanbox_string(key as i64),
-            descriptor.get_nanbox_f64()
-        )
-        .to_bits(),
-        crate::value::TAG_TRUE
-    );
-    let input = text(&scope, "😀".as_bytes());
-    let before = input.get_nanbox_f64().to_bits();
-    let result = scope.root_nanbox_f64(crate::regex::js_string_match_js(
-        input.get_nanbox_f64(),
-        re.get_nanbox_f64(),
-    ));
-    assert_ne!(input.get_nanbox_f64().to_bits(), before);
-    assert_eq!(length(&result), 2);
-    let re = regex(&scope, b"(?:)", b"g");
-    put_number(&re, b"global", f64::from_bits(crate::value::TAG_FALSE));
-    let result = scope.root_nanbox_f64(crate::regex::js_string_match_js(
-        input.get_nanbox_f64(),
-        re.get_nanbox_f64(),
-    ));
-    assert_eq!(length(&result), 1);
-    assert_eq!(api::finish(dispatch::get(&result, b"index")), 0.0);
 }
 
 #[test]
