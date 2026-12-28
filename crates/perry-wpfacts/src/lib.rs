@@ -1004,6 +1004,7 @@ fn generate<'a>(
     g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
     g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
     g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
+    g.m.species_realm_sabotage = sabotage_names(cfg, "speciesrealm");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");

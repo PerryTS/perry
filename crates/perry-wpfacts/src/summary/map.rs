@@ -160,7 +160,7 @@ pub fn map_cons(
             call: k(call),
             view,
         },
-        NewProgram { call } => NewProgram { call: k(call) },
+        NewProgram { call, own } => NewProgram { call: k(call), own },
         FromArrayLike { dst } => FromArrayLike { dst: n(dst) },
         ReflectNew { call, new_target } => ReflectNew {
             call: k(call),

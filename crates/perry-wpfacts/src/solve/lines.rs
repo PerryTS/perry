@@ -42,7 +42,11 @@ impl Model {
             Cons::CallThis { call, this } => format!("callthis {n} {call} {this}"),
             Cons::New { call } => format!("new {n} {call}"),
             Cons::NewViewSpecies { call, view } => format!("newviewspecies {n} {call} {view}"),
-            Cons::NewProgram { call } => format!("newprogram {n} {call}"),
+            Cons::NewProgram { call, own: None } => format!("newprogram {n} {call}"),
+            Cons::NewProgram {
+                call,
+                own: Some(own),
+            } => format!("newprogram {n} {call} {own:?}"),
             Cons::FromArrayLike { dst } => format!("fromarraylike {n} {dst}"),
             Cons::ReflectNew { call, new_target } => format!("reflectnew {n} {call} {new_target}"),
             Cons::ReflectNewTarget { call, target } => {

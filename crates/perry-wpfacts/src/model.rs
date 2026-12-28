@@ -3514,8 +3514,13 @@ pub struct Model {
     pub ns_pairs: bool,
     /// Calls `Model::solver_call` made (`Stats::solver_calls`).
     pub solver_made: u64,
-    /// (bound value, `new`) → its merged call.
-    pub bound_merged: FxHashMap<(u32, u8), CallId>,
+    /// (bound value, use, the own intrinsic of a `Cons::NewProgram` use) →
+    /// its merged call.
+    pub bound_merged: FxHashMap<(u32, u8, Option<BuiltinNs>), CallId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=speciesrealm`): a built-in
+    /// that makes its array with a constructor constructs program
+    /// constructors only (rule R-SPECIES-REALM off).
+    pub species_realm_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nstag`): a module namespace
     /// is born without its `@@toStringTag` key (rule R-NS-TAG off).
     pub ns_tag_sabotage: bool,

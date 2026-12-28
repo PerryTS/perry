@@ -2079,6 +2079,7 @@ mod skinroot39;
 mod skinroot6;
 mod skinroot9;
 mod sound1;
+mod species_realm_ctor;
 mod split_const;
 mod spread_from_census;
 mod spread_key;

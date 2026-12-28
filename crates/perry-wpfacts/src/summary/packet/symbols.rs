@@ -75,7 +75,13 @@ impl Model {
                 call,
                 self.packet_token(view, packet)
             ),
-            Cons::NewProgram { call } => format!("NewProgram call={:?}", call),
+            Cons::NewProgram { call, own: None } => format!("NewProgram call={:?}", call),
+            Cons::NewProgram {
+                call,
+                own: Some(own),
+            } => {
+                format!("NewProgram call={:?} own={:?}", call, own)
+            }
             Cons::FromArrayLike { dst } => format!("FromArrayLike dst={:?}", dst),
             Cons::ReflectNew { call, new_target } => {
                 format!("ReflectNew call={:?} new_target={:?}", call, new_target)

@@ -969,7 +969,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                     Cons::New { call }
                     | Cons::NewViewSpecies { call, .. }
                     | Cons::NewNamed { call, .. }
-                    | Cons::NewProgram { call }
+                    | Cons::NewProgram { call, .. }
                     | Cons::ReflectNew { call, .. } => {
                         new_calls.insert(*call);
                         let shapes = !node.pts.is_empty()

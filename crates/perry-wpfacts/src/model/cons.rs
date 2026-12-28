@@ -627,9 +627,17 @@ pub enum Cons {
     /// The node holds the constructor a built-in makes its result with
     /// (the `this` of `Array.from`/`Array.of`, an array's species): a
     /// program constructor (a class or function of the program's code) is
-    /// constructed by `call`. The realm's own constructors, `%Array%` among
-    /// them, make the built-in's own array, which the built-in's rule makes.
-    NewProgram { call: CallId },
+    /// constructed by `call`. `own`: the intrinsic the built-in's own result
+    /// stands for (`%Array%` for ArraySpeciesCreate, `Array.from`,
+    /// `Array.of`): that token constructs nothing, the own result is it,
+    /// and every other value is constructed as `new` constructs it
+    /// (ECMA-262 10.4.2.3 step 8, 23.1.2.1 steps 5.a and 11.a, 23.1.2.3
+    /// step 4.a: Construct(C, « length »)). `None`: the realm's own
+    /// constructors all make the built-in's own result.
+    NewProgram {
+        call: CallId,
+        own: Option<BuiltinNs>,
+    },
     /// The target of Reflect.construct; allocation is selected by new_target.
     ReflectNew { call: CallId, new_target: NodeId },
     /// New-target values paired with one target, rebuilt from ReflectNew.

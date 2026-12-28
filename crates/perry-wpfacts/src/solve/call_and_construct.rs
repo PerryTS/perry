@@ -695,7 +695,7 @@ impl Model {
             return;
         };
         if self.bound_synth.contains(&call) {
-            self.join_merged(call, b, 0);
+            self.join_merged(call, b, 0, None);
             return;
         }
         let c = self.calls[call as usize].clone();
@@ -742,12 +742,13 @@ impl Model {
     }
 
     /// Bound value `b`'s merged call, per use `k` (0: a call, 1: `new`
-    /// (`Cons::New`), 2: `new` of a program constructor (`Cons::NewProgram`)):
+    /// (`Cons::New`), 2: the construct of a built-in that makes its result
+    /// with a constructor (`Cons::NewProgram`, `own` its own intrinsic)):
     /// bound args first, then every argument of every call routed here as a
     /// spread (the target may itself hold bound values, so these calls must
     /// not nest).
-    fn bound_merged(&mut self, b: u32, k: u8) -> CallId {
-        if let Some(&c) = self.bound_merged.get(&(b, k)) {
+    fn bound_merged(&mut self, b: u32, k: u8, own: Option<BuiltinNs>) -> CallId {
+        if let Some(&c) = self.bound_merged.get(&(b, k, own)) {
             return c;
         }
         let (target, bthis, bargs, _) = self.bound[b as usize].clone();
@@ -778,15 +779,18 @@ impl Model {
             fwd_of: None,
             own_to: None,
         });
-        self.bound_merged.insert((b, k), call);
+        self.bound_merged.insert((b, k, own), call);
         self.bound_synth.insert(call);
-        self.rel(|| format!("boundmerged {call} {b} {k}"));
+        self.rel(|| match own {
+            None => format!("boundmerged {call} {b} {k}"),
+            Some(own) => format!("boundmerged {call} {b} {k} {own:?}"),
+        });
         self.cons(
             target,
             match k {
                 0 => Cons::Call { call },
                 1 => Cons::New { call },
-                _ => Cons::NewProgram { call },
+                _ => Cons::NewProgram { call, own },
             },
         );
         call
@@ -794,8 +798,8 @@ impl Model {
 
     /// A solver-made call `call` through bound value `b`: its arguments
     /// join the merged call's, its result is the merged call's.
-    fn join_merged(&mut self, call: CallId, b: u32, k: u8) {
-        let m = self.bound_merged(b, k);
+    fn join_merged(&mut self, call: CallId, b: u32, k: u8, own: Option<BuiltinNs>) {
+        let m = self.bound_merged(b, k, own);
         if m == call {
             return;
         }
@@ -1542,7 +1546,7 @@ impl Model {
             TokKind::Bound(b) => {
                 self.zs_call_args(call);
                 if self.bound_synth.contains(&call) {
-                    self.join_merged(call, b, 1);
+                    self.join_merged(call, b, 1, None);
                     return;
                 }
                 let (target, _bthis, bargs, _) = self.bound[b as usize].clone();
@@ -1640,9 +1644,16 @@ impl Model {
 
     /// `Cons::NewProgram`: `call` constructs `t` when `t` is a program
     /// constructor, a class or function of the program's code (a bound one
-    /// through its target). A realm constructor (`%Array%`, a builtin
-    /// function value, ⊤'s) is the built-in's own result, already made.
-    pub fn construct_program(&mut self, call: CallId, t: Tok) {
+    /// through its target). Rule R-SPECIES-REALM: with `own` (the intrinsic
+    /// the built-in's own result stands for, `%Array%` for
+    /// ArraySpeciesCreate, `Array.from` and `Array.of`) that one token is
+    /// the own result, already made, and every other value (another realm
+    /// constructor, a builtin function value, ⊤) is constructed as `new`
+    /// constructs it (ECMA-262 10.4.2.3 step 8, 23.1.2.1 steps 5.a and
+    /// 11.a, 23.1.2.3 step 4.a); its result is the call's, which the
+    /// built-in returns. Without `own` every realm constructor is the
+    /// built-in's own result.
+    pub fn construct_program(&mut self, call: CallId, t: Tok, own: Option<BuiltinNs>) {
         match self.toks[t as usize] {
             TokKind::ClassObj(tm)
                 if self.promise_cap_calls.contains(&call)
@@ -1679,7 +1690,7 @@ impl Model {
                 // target may hold bound values again, so it joins `b`'s one
                 // merged construct instead of nesting (as `Cons::New` does).
                 if self.bound_synth.contains(&call) {
-                    self.join_merged(call, b, 2);
+                    self.join_merged(call, b, 2, own);
                     return;
                 }
                 let (target, _bthis, bargs, _) = self.bound[b as usize].clone();
@@ -1714,8 +1725,10 @@ impl Model {
                     return;
                 };
                 self.bound_synth.insert(call2);
-                self.cons(target, Cons::NewProgram { call: call2 });
+                self.cons(target, Cons::NewProgram { call: call2, own });
             }
+            TokKind::Builtin(ns) if own == Some(ns) => {}
+            _ if own.is_some() && !self.species_realm_sabotage => self.construct(call, t),
             _ => {}
         }
     }
