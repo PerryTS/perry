@@ -75,15 +75,6 @@ impl Http2SessionHandle {
     }
 }
 
-/// The code of a client stream that ended with the connection of `session`.
-pub(super) fn lost_code(session: i64) -> u32 {
-    let session = get_handle::<Http2SessionHandle>(session);
-    match session.and_then(|session| session.goaway_code()) {
-        Some(0.0) => 0,
-        _ => super::server_stream::CANCEL,
-    }
-}
-
 /// The GOAWAY of the peer had `code`. The program can have destroyed the
 /// session since, but a socket that failed since does not change its error.
 pub(super) fn destroy_by_peer(handle: i64, code: f64) {

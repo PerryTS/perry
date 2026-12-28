@@ -1,0 +1,1 @@
+- `Map` and `Set` operations with bigint keys are faster: the hash reads only the words of the value that say something.

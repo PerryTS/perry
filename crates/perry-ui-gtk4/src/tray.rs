@@ -4,10 +4,7 @@
 //! extension, XFCE, Cinnamon, MATE, Budgie) speak the freedesktop
 //! `org.kde.StatusNotifierItem` DBus protocol. The pure-Rust `ksni`
 //! crate handles the DBus protocol surface; we model each tray icon as
-//! a long-lived `ksni::Service`. `ksni` is built on its `async-io`
-//! feature rather than its `tokio` default, so the service loop runs on
-//! the executor thread `ksni` starts for itself and Perry supplies no
-//! runtime at all (see `background.rs` for why that works).
+//! a long-lived service. The tray and MPRIS share zbus's zruntime backend.
 //!
 //! Architecture
 //! ============
@@ -49,7 +46,7 @@
 
 use crate::background;
 use gtk4::glib;
-use ksni::menu::{StandardItem, SubMenu};
+use ksni::menu::{StandardItem, Submenu};
 use ksni::{Handle, MenuItem, ToolTip, TrayMethods};
 use perry_ui::callback::Callback;
 use perry_ui::menu::{self, Action, Item, Shortcut};
@@ -154,7 +151,7 @@ impl ksni::Tray for PerryTray {
         build_ksni_menu(menu_handle)
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         if let Ok(state) = self.state.lock() {
             let handle = state.handle;
             glib::idle_add_once(move || clicked(handle));
@@ -246,14 +243,14 @@ fn build_ksni_menu(menu_handle: i64) -> Vec<MenuItem<PerryTray>> {
         }) => StandardItem {
             label: title,
             shortcut: shortcut.iter().map(chord).collect(),
-            activate: Box::new(move |_| {
+            activate: Box::new(move |_, _token| {
                 glib::idle_add_once(move || menu::run(id));
             }),
             ..Default::default()
         }
         .into(),
         Item::Separator => MenuItem::Separator,
-        Item::Submenu { title, menu } => SubMenu {
+        Item::Submenu { title, menu } => Submenu {
             label: title,
             submenu: build_ksni_menu(menu),
             ..Default::default()
@@ -319,7 +316,7 @@ pub fn create(icon_path_ptr: *const u8) -> i64 {
     // What it starts, `ksni` then drives on its own executor thread: the
     // service loop, its zbus connection, and every later `activate`.
     let handle = match background::block_on(async move {
-        // assume_sni_available routes "no SNI host" to watcher_offline
+        // assume_sni_available routes "no SNI host" to tray_unavailable
         // instead of an immediate Err, matching the macOS no-tray-bar
         // graceful fallback.
         tray.assume_sni_available(true).spawn().await

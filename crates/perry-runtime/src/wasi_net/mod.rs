@@ -580,6 +580,10 @@ pub fn wake_at_phase(id: i64, subsystem: u8, phase: u64) {
     initialize();
     STATE.with(|s| s.borrow_mut().wakes.push((phase, subsystem, id)));
 }
+/// Whether the peer sent something unread: this transport cannot ask.
+pub fn has_unread(_id: i64) -> bool {
+    false
+}
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
         h.referenced = referenced;
@@ -761,7 +765,18 @@ fn advance_attempt(h: &mut Handle) -> bool {
 extern "C" fn pump() -> i32 {
     #[cfg(all(target_os = "wasi", target_env = "p1"))]
     drain_signals();
-    poll_stdin();
+    // A phase wake keeps the loop from parking. Preview 2's asynchronous
+    // input stream needs a poll with a live deadline to observe peer EOF
+    // before the wake releases a request onto the idle connection.
+    let due = STATE.with(|s| {
+        let s = s.borrow();
+        s.wakes.iter().any(|&(at, _, _)| at <= s.phase)
+    });
+    if cfg!(target_env = "p2") && due {
+        park(Duration::from_millis(1));
+    } else {
+        poll_stdin();
+    }
     let mut events = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let State {

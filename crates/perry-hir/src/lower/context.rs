@@ -182,6 +182,17 @@ impl LoweringContext {
         self.strict_mode_stack.pop();
     }
 
+    /// Run `lower` as class code: all parts of a class are strict (11.2.2),
+    /// its field initializers and computed names too.
+    pub(crate) fn in_class_code<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let outer_strict = std::mem::replace(&mut self.current_strict, true);
+        self.enter_strict_mode(true);
+        let lowered = lower(self);
+        self.exit_strict_mode();
+        self.current_strict = outer_strict;
+        lowered
+    }
+
     /// If `ast_arg` is a bare `Boolean`, `Number`, or `String` identifier, wrap the
     /// already-lowered callback `cb` in a synthetic closure that calls the corresponding
     /// coerce expression.  Otherwise return `cb` unchanged.  This is needed because
@@ -908,6 +919,13 @@ impl LoweringContext {
     /// `Expr::ProxyNew` (#7775).
     pub(crate) fn register_proxy_local(&mut self, id: LocalId) {
         self.proxy_local_ids.insert(id);
+    }
+
+    /// Record that `id` is initialized with `new Map(..)`, if `init` is one.
+    pub(crate) fn note_new_map_local(&mut self, id: LocalId, init: Option<&swc_ecma_ast::Expr>) {
+        if let Some(ty) = init.and_then(|e| super::for_head::new_map_type(self, e)) {
+            self.new_map_locals.insert(id, ty);
+        }
     }
 
     /// Is a bare `name` at THIS point in the lowering a proxy receiver?

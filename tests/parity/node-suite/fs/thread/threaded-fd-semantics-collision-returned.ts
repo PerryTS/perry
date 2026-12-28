@@ -11,7 +11,10 @@ fs.writeFileSync(mainPath, "MAIN");
 fs.writeFileSync(workerPath, "WORK");
 
 const mainFd = fs.openSync(mainPath, "r");
-const workerFd = await spawn(() => fs.openSync(workerPath, "r"));
+function openOnWorker(filename: string) {
+  return spawn(() => fs.openSync(filename, "r"));
+}
+const workerFd = await openOnWorker(workerPath);
 
 let returnedRead = "ok";
 try {

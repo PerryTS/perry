@@ -1,0 +1,1 @@
+`EventEmitter.emit` reads the listeners and their count from fixed slots: 24 % fewer instructions with one listener, 42 % with two, and a third less memory for emitters with two listeners. Creating and awaiting an instance of a Promise subclass takes 59 % fewer instructions: the promise that nobody receives is not made when its constructor runs only `super`.

@@ -169,7 +169,15 @@ bool          _mi_preloading(void);           // true while the C runtime is not
 void          _mi_thread_done(mi_theap_t* theap);
 
 mi_subproc_t* _mi_subproc(void);
+// Perry: the Rust arena probe calls both accessors through the C ABI on MSVC.
+#ifdef __cplusplus
+extern "C" {
+mi_arena_t*   mi_arena_from_index(mi_subproc_t* subproc, size_t idx);
+#endif
 mi_subproc_t* _mi_subproc_main(void);
+#ifdef __cplusplus
+}
+#endif
 mi_heap_t*    _mi_subproc_heap_main(mi_subproc_t* subproc);
 mi_subproc_t* _mi_subproc_from_id(mi_subproc_id_t subproc_id);
 

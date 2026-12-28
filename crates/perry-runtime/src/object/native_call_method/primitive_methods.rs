@@ -138,7 +138,8 @@ unsafe fn class_receiver_arm(
             method_name_ptr as *const u8,
             method_name_len as u32,
         );
-        let prop = js_object_get_field_by_name(object.to_bits() as *const ObjectHeader, key_ptr);
+        let object = object_handle.get_nanbox_u64();
+        let prop = js_object_get_field_by_name(object as *const ObjectHeader, key_ptr);
         let prop_bits = prop.bits();
         let raw = (prop_bits & crate::value::POINTER_MASK) as usize;
         if (prop_bits & crate::value::TAG_MASK) == crate::value::POINTER_TAG

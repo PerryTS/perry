@@ -333,16 +333,13 @@ impl Body {
             Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) => true,
             // An array parameter is only an element's receiver.
             Expr::LocalGet(id) => self.own.contains(id) && !self.arrays.contains(id),
-            Expr::Binary { left, right, .. }
-            | Expr::Compare { left, right, .. }
-            | Expr::Logical { left, right, .. } => self.expr(left) && self.expr(right),
-            Expr::Unary { operand, .. } => self.expr(operand),
-            Expr::Conditional {
-                condition,
-                then_expr,
-                else_expr,
-                ..
-            } => self.expr(condition) && self.expr(then_expr) && self.expr(else_expr),
+            Expr::Binary { .. }
+            | Expr::Compare { .. }
+            | Expr::Logical { .. }
+            | Expr::Unary { .. }
+            | Expr::Conditional { .. } => {
+                perry_hir::walker::all_expr_children(e, |child| self.expr(child))
+            }
             Expr::LocalSet(id, value) => {
                 self.own.contains(id) && !self.arrays.contains(id) && self.expr(value)
             }

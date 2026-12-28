@@ -77,7 +77,7 @@ fn a_named_delete_moves_later_slots_and_a_sibling_reuses_the_edge() {
             crate::value::TAG_UNDEFINED
         );
         let record = shape_record_for_word(after).unwrap();
-        assert_eq!(record.live_inline_slot_count(), 3);
+        assert_eq!(record.live_inline_slot_count(), 4, "the object's slots");
         assert_eq!((*record.0.as_ptr()).position_bound_raw(), 3, "positional");
         let from = ShapeSlab::agent_record_for_word_present(before).unwrap();
         assert_eq!((*from).delete_target(1), after, "the edge is on S");
@@ -111,6 +111,164 @@ fn a_named_delete_moves_later_slots_and_a_sibling_reuses_the_edge() {
             js_object_get_field_by_name(first, key("dstep_b")).as_number(),
             9.0
         );
+    }
+}
+
+/// Does the layout of `obj` fit the object?
+unsafe fn slots_fit(obj: *const ObjectHeader) -> bool {
+    shape_record_for_word(object_shape_stamp(obj))
+        .unwrap()
+        .live_inline_slot_count()
+        <= crate::object::object_physical_capacity(obj)
+}
+
+/// A key added after a delete is an edge of the wide object only: objects
+/// that reach the same keys with fewer slots place the key for themselves.
+#[test]
+fn a_key_added_after_a_delete_is_not_shared_with_narrower_objects() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let set = crate::object::js_object_set_field_by_name;
+    for text in [false, true] {
+        unsafe {
+            let value = |i: usize| {
+                if text {
+                    str_value(["one", "two", "three"][i])
+                } else {
+                    i as f64 + 0.5
+                }
+            };
+            let wide = object_with(&["dwide_a", "dwide_b", "dwide_c"], value);
+            let stamp = object_shape_stamp(wide);
+            assert!(step(wide, "dwide_a"));
+            let record = shape_record_for_word(object_shape_stamp(wide)).unwrap();
+            assert_eq!(record.logical_key_count(), 2);
+            assert_eq!(record.live_inline_slot_count(), 3, "the object's slots");
+            set(wide, key("dwide_a"), value(0));
+            assert!(slots_fit(wide));
+            // Deleting and adding again walks the same few layouts.
+            let turn = object_shape_stamp(wide);
+            assert_ne!(turn, stamp, "another key order");
+            for name in ["dwide_b", "dwide_c", "dwide_a"] {
+                assert!(step(wide, name));
+                set(wide, key(name), value(1));
+            }
+            assert_eq!(object_shape_stamp(wide), turn);
+
+            let narrow: Vec<_> = (0..3)
+                .map(|_| {
+                    let obj = js_object_alloc_null_proto(0, 2);
+                    set(obj, key("dwide_b"), value(1));
+                    set(obj, key("dwide_c"), value(2));
+                    set(obj, key("dwide_a"), value(0));
+                    obj
+                })
+                .collect();
+            for &obj in &narrow {
+                assert!(slots_fit(obj));
+                assert_eq!(own_keys(obj), ["dwide_b", "dwide_c", "dwide_a"]);
+                for (name, i) in [("dwide_b", 1), ("dwide_c", 2), ("dwide_a", 0)] {
+                    let found = js_object_get_field_by_name(obj, key(name)).bits();
+                    let found = f64::from_bits(found);
+                    if text {
+                        assert_eq!(crate::value::js_is_truthy(found), 1);
+                        assert_eq!(
+                            crate::value::js_jsvalue_equals(found, value(i)),
+                            1,
+                            "{name}"
+                        );
+                    } else {
+                        assert_eq!(found, value(i), "{name}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Objects with and without room for the added key take turns on one layout:
+/// each keeps its values, and the layouts made do not grow with the objects.
+#[test]
+fn objects_of_two_sizes_take_turns_on_one_layout() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let set = crate::object::js_object_set_field_by_name;
+    unsafe {
+        let build = |slots: u32, i: usize| {
+            let obj = js_object_alloc_null_proto(0, slots);
+            set(obj, key("dturn_a"), i as f64 + 0.25);
+            set(obj, key("dturn_b"), i as f64 + 0.5);
+            // The layout of an object with two slots.
+            publish_object_live_slot_count(obj, 2);
+            let before = object_shape_stamp(obj);
+            set(obj, key("dturn_c"), i as f64 + 0.75);
+            (obj, before)
+        };
+        let (wide, start) = build(3, 0);
+        let mut objects = vec![wide];
+        for i in 1..2000 {
+            // Runs of narrow objects, then one with room.
+            let (obj, before) = build(if i % 10 == 9 { 3 } else { 2 }, i);
+            assert_eq!(before, start, "premise: one layout before the add");
+            objects.push(obj);
+        }
+        let mut after: Vec<u32> = Vec::new();
+        for (i, &obj) in objects.iter().enumerate() {
+            assert!(slots_fit(obj), "object {i}");
+            for (name, part) in [("dturn_a", 0.25), ("dturn_b", 0.5), ("dturn_c", 0.75)] {
+                assert_eq!(
+                    js_object_get_field_by_name(obj, key(name)).as_number(),
+                    i as f64 + part,
+                    "object {i} {name}"
+                );
+            }
+            after.push(object_shape_stamp(obj).0);
+        }
+        after.sort_unstable();
+        after.dedup();
+        assert!(after.len() <= 2, "one layout for each size: {after:x?}");
+    }
+}
+
+/// A cached layout that does not fit the object is not installed.
+#[test]
+fn a_cached_layout_that_does_not_fit_is_declined() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let obj = object_with(&["dfits_a", "dfits_b"], |i| i as f64);
+        let from = object_shape_stamp(obj);
+        let d = shape_descriptor_for_word(from).unwrap();
+        let room = crate::object::object_physical_capacity(obj);
+        let layout = |live| {
+            publish_shape_result(shape_descriptor_ensure_with_rep(
+                d.keys_view(),
+                d.logical_key_count,
+                live,
+                d.semantic_generation,
+                d.object_kind,
+                0,
+                d.proto_id,
+                receiver_facts_of_current(obj, &d),
+                field_rep::REP_ANY,
+                None,
+            ))
+        };
+        let (wide, fits) = (layout(room + 1), layout(room));
+        assert!(!install_cached_object_shape_transition(
+            obj,
+            from,
+            wide,
+            d.keys_view()
+        ));
+        assert_eq!(object_shape_stamp(obj), from, "unchanged");
+        assert!(install_cached_object_shape_transition(
+            obj,
+            from,
+            fits,
+            d.keys_view()
+        ));
+        assert_eq!(object_shape_stamp(obj), fits);
     }
 }
 

@@ -6,8 +6,6 @@
 //! with collection held off: a guard sits between two instructions of its
 //! emitter, which did not make its values visible to a collector there.
 
-use super::{POINTER_MASK, POINTER_TAG};
-
 unsafe fn refuse(verb: &str, name: *const u8, len: u32) -> ! {
     let name = String::from_utf8_lossy(std::slice::from_raw_parts(name, len as usize));
     let message = format!(
@@ -39,10 +37,8 @@ pub unsafe extern "C" fn js_thread_global_write_refused(name: *const u8, len: u3
 #[unsafe(no_mangle)]
 #[cold]
 pub unsafe extern "C" fn js_thread_global_read_refused(value: f64, name: *const u8, len: u32) {
-    let bits = value.to_bits();
-    if bits & !POINTER_MASK == POINTER_TAG
-        && crate::shared_sab::is_shared_sab((bits & POINTER_MASK) as usize)
-    {
+    let addr = crate::value::addr_class::object_ref_addr(value);
+    if addr != 0 && crate::shared_sab::is_shared_sab(addr) {
         return;
     }
     refuse("read the object or string held by", name, len)

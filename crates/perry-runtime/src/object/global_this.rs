@@ -116,6 +116,12 @@ pub(crate) fn function_prototype_intrinsic_of(func: *const u8) -> Option<&'stati
     }
 }
 
+/// Is `func` the body of `Reflect.apply`?
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn is_reflect_apply_code(func: *const u8) -> bool {
+    func == bigint_promise::reflect_apply_thunk as *const u8
+}
+
 #[cfg(test)]
 pub(crate) fn function_prototype_call_thunk_for_test() -> *const crate::closure::JsFunctionInfo {
     crate::fn_info!(native_args array_error::js_function_prototype_call_body, 1; with_flags(crate::closure::FN_BUILTIN))
@@ -168,7 +174,7 @@ pub(crate) use fetch_globals::{
     global_this_blob_thunk, global_this_builtin_noop_thunk, global_this_file_thunk,
     global_this_headers_thunk, global_this_is_materialized, global_this_request_thunk,
     global_this_response_thunk, is_thread_realm_global, realm_core, realm_family_phase,
-    realm_is_complete,
+    realm_is_complete, thread_realm_global,
 };
 pub use fetch_globals::{
     js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,

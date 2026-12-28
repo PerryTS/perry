@@ -119,7 +119,7 @@ pub(crate) unsafe fn set_existing_number_key(
 ///
 /// # Safety
 /// `obj` is a live, unforwarded `GC_TYPE_OBJECT` user pointer.
-unsafe fn admits_store(obj: *mut ObjectHeader, index: u32) -> bool {
+pub(crate) unsafe fn admits_store(obj: *mut ObjectHeader, index: u32) -> bool {
     if index >= PLAIN_ELEMENTS_MAX_GAP {
         return false;
     }
@@ -245,8 +245,8 @@ unsafe fn set_index(obj: *mut ObjectHeader, index: u32, value: f64, admit: bool)
     false
 }
 
-/// Give a fresh plain object the store of its first `length` index keys, none
-/// of them present yet: [`fill`] adds them without growing the store, and
+/// Give a plain object the store of its first `length` index keys, none of
+/// them present yet: [`fill`] adds them without growing the store, and
 /// [`filled`] ends the fill.
 ///
 /// # Safety
@@ -261,8 +261,8 @@ pub(crate) unsafe fn reserve(obj: *mut ObjectHeader, length: u32) {
 /// [`reserve`] made longer than `index`. Does not allocate.
 ///
 /// # Safety
-/// `obj` is a live, unforwarded object with such a store that no other code
-/// has seen yet.
+/// `obj` is a live, unforwarded object with such a store. No other code runs
+/// between [`reserve`] and [`filled`].
 pub(crate) unsafe fn fill(obj: *mut ObjectHeader, index: u32, value: f64) {
     let store = store_of(obj);
     debug_assert!(!store.is_null() && index < (*store).length);

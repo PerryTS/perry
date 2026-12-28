@@ -143,6 +143,7 @@ pub(crate) fn track_decl_aliases(
     if matches!(init, Some(Expr::ProxyNew { .. })) {
         ctx.register_proxy_local(id);
     }
+    ctx.note_new_map_local(id, decl.init.as_deref());
     if let Some(Expr::NativeMethodCall { module, method, .. }) =
         init.as_ref().map(crate::tdz_check::without_checks)
     {

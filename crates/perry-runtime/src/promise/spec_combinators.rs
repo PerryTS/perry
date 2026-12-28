@@ -124,10 +124,14 @@ fn is_callable(value: f64) -> bool {
     } else {
         return false;
     };
-    if crate::value::addr_class::is_handle_band(raw) || (raw as u64) >= HEAP_ADDR_CEILING {
+    if (raw as u64) >= HEAP_ADDR_CEILING {
         return false;
     }
-    crate::closure::is_closure_ptr(raw) || crate::proxy_hooks::proxy_is_proxy(value) == 1
+    let is_function =
+        !crate::value::addr_class::is_handle_band(raw) && crate::closure::is_closure_ptr(raw);
+    is_function
+        || (crate::proxy_hooks::proxy_is_proxy(value) == 1
+            && crate::proxy_hooks::proxy_wraps_callable(value))
 }
 
 // ---------------------------------------------------------------------------
