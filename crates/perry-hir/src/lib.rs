@@ -22,6 +22,7 @@ pub use emitted_closures::{emitted_closures, shared_capture_bindings};
 pub(crate) mod enums;
 pub mod error;
 pub mod eval_classifier;
+pub mod eval_refusal;
 pub mod fn_proto;
 pub mod folded_call;
 pub mod fx;
@@ -41,6 +42,9 @@ pub mod monomorph;
 pub mod native_mode;
 pub mod native_profile;
 mod number;
+pub use lower_decl::super_arrow_this::{
+    arrow_super_cell, arrow_super_cell_read, arrow_super_cell_store, calls_super,
+};
 pub use number::js_number_to_string;
 
 /// Whether `path` is TypeScript source, whose import specifiers that name only

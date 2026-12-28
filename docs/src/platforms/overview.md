@@ -16,6 +16,7 @@ Perry compiles TypeScript to native executables for 10 platform families from th
 | Windows | `--target windows` | Win32 | Full support (112/112) |
 | Linux | `--target linux` | GTK4 | Full support (112/112) |
 | Web / WebAssembly | `--target web` *(older names `web-runtime`, `wasm`)* | DOM/CSS in a page directory; Chrome and Edge 137, Firefox 153, Safari 27 or later | Most widgets; [the exceptions](../ui/web-dom.md) fail to link |
+| WASI | `--target wasi` | None | Command-line and server programs; see [WASI](wasi.md) |
 
 ## Cross-Compilation
 

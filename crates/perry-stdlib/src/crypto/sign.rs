@@ -464,7 +464,9 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64
     let pem = asym_type
         .filter(|&asym_type| asym_type == 1 || is_ec_asym_type(asym_type))
         .and_then(|asym_type| key_pem(&pem, KeyKind::Private, asym_type, "pkcs8"))
-        .map_or(pem, Zeroizing::new);
+        .map(Zeroizing::new)
+        .or_else(|| pq_private_pem(&pem))
+        .unwrap_or(pem);
     // Node validates key material: `createPrivateKey("not a pem")` THROWS, it
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
     // relies on this — it `try { createPrivateKey(secret) } catch { createSecretKey(...) }`,

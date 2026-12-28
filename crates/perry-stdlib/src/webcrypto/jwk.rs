@@ -308,7 +308,7 @@ unsafe fn import_key(
         return super::encapsulation::reject_type_error_with_code(message, "ERR_INVALID_ARG_TYPE");
     }
 
-    let key_bytes = if format_lower == "jwk" {
+    let mut key_bytes = if format_lower == "jwk" {
         match jwk_import_key_bytes(key_bits.get_nanbox_u64(), key_algo, kind) {
             Some(bytes) => bytes,
             None if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) => {
@@ -435,8 +435,12 @@ unsafe fn import_key(
     if is_akp_key_algo(key_algo) {
         let ok = if kind == KeyKind::Public {
             akp_public_bytes_from_der(key_algo, &key_bytes).is_some()
+        } else if let Some(mut seed_only) = akp_seed_only_der(key_algo, &key_bytes) {
+            // The longer form goes, and is cleared, in place of this one.
+            std::mem::swap(&mut key_bytes, &mut *seed_only);
+            true
         } else {
-            akp_private_seed_and_public_from_der(key_algo, &key_bytes).is_some()
+            false
         };
         if !ok {
             // A well-formed key of another ML-KEM / ML-DSA parameter set.

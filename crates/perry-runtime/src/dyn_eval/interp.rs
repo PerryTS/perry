@@ -619,6 +619,12 @@ pub(crate) fn exec_direct_eval_stmts(
 ) -> Flow {
     let mut vars = Vec::new();
     collect_var_names(stmts, &mut vars);
+    // A function is declared beside the `var`s, not in the scope of an outer
+    // binding of its name.
+    vars.extend(stmts.iter().filter_map(|stmt| match stmt {
+        ast::Stmt::Decl(ast::Decl::Fn(f)) => Some(f.ident.sym.to_string()),
+        _ => None,
+    }));
     crate::cold_sort::sort_by(&mut vars, |a, b| a.cmp(b));
     vars.dedup();
     for name in vars {

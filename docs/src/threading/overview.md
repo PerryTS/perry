@@ -258,6 +258,12 @@ helpers with `function name(...)` (static code — always fine to call from a
 worker). `SharedArrayBuffer` module globals are exempt: cross-thread sharing
 is their purpose.
 
+The compiler checks only what the worker closure itself reads. It does not look into a
+named function that the closure calls, nor into imported code. **Do not read a
+module-scope object or array in a function that runs on a worker**: it would read the
+heap of another thread, which can move the object at any time, and the program can get a
+wrong value or crash. Pass the data as an argument instead.
+
 ### Independent Thread Arenas
 
 Perry workers run native code on OS threads, each with its own arena and collector. Ordinary captures and results are serialized between heaps; this has a cost proportional to the transferred data. SharedArrayBuffer and supported ownership transfers are explicit exceptions, not permission to share arbitrary heap pointers.

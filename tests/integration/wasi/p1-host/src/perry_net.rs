@@ -1,5 +1,5 @@
 //! The `perry_net` imports: outbound TCP and name lookup for `PERRY_WASM_NET=1`
-//! modules (docs/WASI_P1_OUTPUT.md).
+//! modules (docs/src/platforms/wasi-preview1-host.md).
 //!
 //! `tcp_connect` never blocks. A name is resolved on a worker thread that
 //! writes its answer to a pipe, so the guest's descriptor can sit in

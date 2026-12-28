@@ -1179,11 +1179,9 @@ pub struct CompilationContext {
     /// `allow_dynamic_stdlib_packages` and is meaningful only while refusal is
     /// active (i.e. under lockdown / explicit re-enable).
     pub refuse_dynamic_stdlib_dispatch: bool,
-    /// #5206: strict-eval mode. When true, a runtime-unknown `eval(...)` /
-    /// `new Function(<dynamic body>)` site is a hard compile-time refusal
-    /// (the historical behavior). When false (the default), such a site is
-    /// compiled to a value that throws a descriptive `Error` only if reached,
-    /// and a visible end-of-compile notice lists every degraded site. Sources,
+    /// Strict-eval mode: the build refuses every `eval(...)` / `Function(...)`
+    /// call that would run a text at run time (`perry_hir::eval_refusal`).
+    /// When false (the default) the linked interpreter runs it. Sources,
     /// last wins: `perry.eval = "defer" | "error"` / `perry.strict = true` in
     /// package.json, then in perry.toml. `PERRY_ALLOW_EVAL=1`
     /// always forces this off (back-compat escape hatch).

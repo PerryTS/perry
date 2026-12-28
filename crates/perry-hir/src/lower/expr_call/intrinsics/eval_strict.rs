@@ -8,7 +8,7 @@ use super::super::super::{LoweringContext, lower_expr};
 
 /// Constant source folds before this point. Remaining eval/Function calls
 /// reach the linked interpreter; the program write summary disables proofs
-/// over their reach instead of refusing source through a strict flag.
+/// over their reach.
 pub(crate) fn check_eval_function_call(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
@@ -107,8 +107,7 @@ pub(crate) fn check_eval_function_call(
         // reaches (#6559), whichever bucket the body landed in. The call form
         // used to compile a runtime-unknown body to a stub that always threw,
         // and let every other unfolded call (an array parameter list, a
-        // known-library body) fall through to `undefined`. Strict-eval mode
-        // has already refused inside `check_site`.
+        // known-library body) fall through to `undefined`.
         crate::eval_classifier::note_dynamic_function_reachable();
         // `Function(p, body)` is spec-identical to `new Function(p, body)`:
         // take the direct from-strings entry. A spread argument list and the

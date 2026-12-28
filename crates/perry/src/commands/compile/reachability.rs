@@ -41,14 +41,13 @@ use super::resolve::cached_resolve_import;
 use super::{CompilationContext, SideEffects};
 
 /// Entry point: prune unreachable `node_modules` modules and re-raise any
-/// deferred refusal that survives. No-op unless `ctx.tree_shake` is set.
+/// deferred refusal that survives. Without `ctx.tree_shake` every module does.
 pub(super) fn tree_shake(ctx: &mut CompilationContext, entry_canonical: &Path) -> Result<()> {
-    if !ctx.tree_shake {
-        return Ok(());
-    }
-
     let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
     let key_set: HashSet<PathBuf> = paths.iter().cloned().collect();
+    if !ctx.tree_shake {
+        return reraise_surviving_refusals(ctx, &key_set);
+    }
 
     // --- snapshot per-module metadata (imports/exports + barrel-ness) ---
     let mut barrel: HashMap<PathBuf, bool> = HashMap::new();
@@ -193,23 +192,35 @@ fn compute_reachable(
     reachable
 }
 
-/// Re-raise the first deferred refusal whose module survived the prune. Dead
-/// modules' refusals are dropped silently — the offending code never ships.
+/// Re-raise the deferred refusals whose module survived the prune: the first
+/// one, or every one that shares the hint of the first. Dead modules' refusals
+/// are dropped silently, as the offending code never ships.
 fn reraise_surviving_refusals(
     ctx: &CompilationContext,
     surviving: &HashSet<PathBuf>,
 ) -> Result<()> {
-    for d in &ctx.deferred_refusals {
-        let module_path = PathBuf::from(&d.module);
-        if surviving.contains(&module_path) {
-            let loc = d
-                .line
-                .map(|l| format!("{}:{}", d.module, l))
-                .unwrap_or_else(|| d.module.clone());
-            return Err(anyhow::anyhow!("{}\n  in {}", d.message, loc));
+    let mut refusals = ctx
+        .deferred_refusals
+        .iter()
+        .filter(|d| surviving.contains(Path::new(&d.module)));
+    let Some(first) = refusals.next() else {
+        return Ok(());
+    };
+    let Some(hint) = first.hint else {
+        let loc = first
+            .line
+            .map(|l| format!("{}:{}", first.module, l))
+            .unwrap_or_else(|| first.module.clone());
+        return Err(anyhow::anyhow!("{}\n  in {}", first.message, loc));
+    };
+    // The graph can be collected more than once.
+    let mut messages = vec![first.message.as_str()];
+    for refusal in refusals.filter(|d| d.hint == Some(hint)) {
+        if !messages.contains(&refusal.message.as_str()) {
+            messages.push(&refusal.message);
         }
     }
-    Ok(())
+    Err(anyhow::anyhow!("{}\n{hint}", messages.join("\n")))
 }
 
 // ---------------------------------------------------------------------------
