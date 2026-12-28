@@ -542,6 +542,7 @@ extern "C" fn buffer_prototype_method_thunk(
     // own members, so the body runs without consulting them again.
     unsafe {
         crate::object::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+            .unwrap_or_else(|| crate::object::buffer_dispatch::throw_missing(method))
     }
 }
 

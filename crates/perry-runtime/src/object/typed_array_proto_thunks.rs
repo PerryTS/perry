@@ -990,9 +990,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
         "set" => {
             // The body itself: a lookup of `set` on the receiver would find
             // this very function when the receiver owns a copy of it.
-            return Some(super::buffer_dispatch::dispatch_builtin_buffer_body(
-                addr, method, args, false,
-            ));
+            return super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false);
         }
         "entries" | "keys" | "values" => return Some(uint8_iterator(addr, method)),
         _ => {}
@@ -1594,6 +1592,7 @@ unsafe fn uint8_codec_body(
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
     super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+        .unwrap_or_else(|| super::buffer_dispatch::throw_missing(method))
 }
 
 pub(super) extern "C" fn u8_to_base64_thunk(

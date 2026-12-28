@@ -3,6 +3,7 @@
 //! Split out of `object/mod.rs` (issue #1103). Pure relocation — no
 //! logic changes.
 
+use super::native_call_method::{class_holder::MethodKey, throw_member_not_a_function};
 use super::*;
 
 fn throw_buffer_type_error_with_code(message: &'static str, code: &'static str) -> ! {
@@ -636,7 +637,7 @@ pub(crate) unsafe fn dispatch_written_buffer_lookup(
     addr: usize,
     method_name: &str,
     args: crate::gc::RootedArgs<'_>,
-) -> f64 {
+) -> Option<f64> {
     if !crate::buffer::buffer_has_own_prop(addr, method_name) {
         if let Some(member) = buffer_written_member_lookup(addr, method_name) {
             if let Some(builtin) =
@@ -682,22 +683,20 @@ pub(crate) fn buffer_written_member_lookup(addr: usize, name: &str) -> Option<JS
 }
 
 /// Call the member [`buffer_written_member`] found, with the Buffer as `this`.
-fn call_buffer_member(member: JSValue, buf_f64: f64, args: &[f64]) -> f64 {
+/// `None` when it is no function.
+fn call_buffer_member(member: JSValue, buf_f64: f64, args: &[f64]) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(buf_f64);
     let member = scope.root_nanbox_f64(f64::from_bits(member.bits()));
-    if matches!(
-        member.get_nanbox_f64().to_bits(),
-        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
-    ) {
-        crate::closure::throw_not_callable();
+    if !unsafe { super::method_call::member_value_is_callable(member.get_nanbox_f64()) } {
+        return None;
     }
     match crate::collection_iter::call_with_this_capturing_throw(
         member.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
         args,
     ) {
-        Ok(value) => value,
+        Ok(value) => Some(value),
         Err(error) => crate::exception::rethrow_caught(error),
     }
 }
@@ -718,12 +717,34 @@ pub unsafe fn dispatch_buffer_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    let key = MethodKey::bytes(method_name.as_bytes());
+    call_buffer_method(addr, &key, method_name, args_ptr, args_len)
+}
+
+/// The TypeError of a builtin method `name` that has no body.
+pub(crate) fn throw_missing(name: &str) -> ! {
+    throw_member_not_a_function(&MethodKey::bytes(name.as_bytes()), "", name)
+}
+
+/// [`dispatch_buffer_method`] of the call `key` names: a member that is no
+/// function throws with the callee's text.
+///
+/// # Safety
+/// As [`dispatch_buffer_method`].
+pub(crate) unsafe fn call_buffer_method(
+    addr: usize,
+    key: &MethodKey<'_>,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
     // The entry's roots: a conversion in a body can collect, the caller's buffer
     // is not rewritten, and a temporary receiver has no other root.
     let scope = crate::gc::RuntimeHandleScope::new();
     scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(addr as *mut u8).bits()));
     let args = unsafe { scope.root_args_raw(args_ptr, args_len) };
     crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args)
+        .unwrap_or_else(|| throw_member_not_a_function(key, "", method_name))
 }
 
 /// The body of [`dispatch_buffer_method`], reached through its install.
@@ -735,7 +756,7 @@ pub(crate) unsafe fn dispatch_installed_buffer_method(
     addr: usize,
     method_name: &str,
     args: crate::gc::RootedArgs<'_>,
-) -> f64 {
+) -> Option<f64> {
     // One test selects the body; both run with this call's own arguments.
     let dispatch: BufferDispatch = if crate::object::builtin_proto::prototype_unwritten(
         crate::object::builtin_proto::BuiltinProto::Buffer,
@@ -763,6 +784,7 @@ pub(crate) unsafe fn dispatch_installed_buffer_method(
 #[inline]
 pub(crate) unsafe fn try_plain_buffer_method(
     object: f64,
+    key: &MethodKey<'_>,
     name: &str,
     args_ptr: *const f64,
     args_len: usize,
@@ -788,11 +810,11 @@ pub(crate) unsafe fn try_plain_buffer_method(
     {
         return None;
     }
-    Some(dispatch_buffer_method(addr, name, args_ptr, args_len))
+    Some(call_buffer_method(addr, key, name, args_ptr, args_len))
 }
 
 /// The signature of [`dispatch_buffer_method`] and of the bodies it selects.
-pub(crate) type BufferDispatch = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>) -> f64;
+pub(crate) type BufferDispatch = unsafe fn(usize, &str, crate::gc::RootedArgs<'_>) -> Option<f64>;
 
 /// `%TypedArray%.prototype.copyWithin(target, start, end)` over a Buffer or
 /// `Uint8Array` byte cell, whose elements are single bytes: a memmove of the
@@ -851,12 +873,13 @@ unsafe fn byte_view_copy_within_rooted(view: f64, args: crate::gc::RootedArgs<'_
 }
 
 /// The builtin name dispatch: the receiver's own property, the `#BUFNS` view
-/// members, then the Buffer and typed-array method bodies by name.
+/// members, then the Buffer and typed-array method bodies by name. `None` when
+/// the member is no function.
 pub(crate) unsafe fn dispatch_builtin_buffer_method(
     addr: usize,
     method_name: &str,
     args: crate::gc::RootedArgs<'_>,
-) -> f64 {
+) -> Option<f64> {
     dispatch_builtin_buffer_body(addr, method_name, args, true)
 }
 
@@ -869,7 +892,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
     method_name: &str,
     args: crate::gc::RootedArgs<'_>,
     own_lookup: bool,
-) -> f64 {
+) -> Option<f64> {
     let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
     let buf_ptr = addr as *mut crate::buffer::BufferHeader;
     // An OWN property shadows the prototype method of the same name (Node's
@@ -895,16 +918,15 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
         let own = own_scope.root_nanbox_f64(own);
         let own_value = own.get_nanbox_f64();
-        let own_js = JSValue::from_bits(own_value.to_bits());
-        if own_js.is_undefined() || own_js.is_null() {
-            crate::closure::throw_not_callable();
+        if !super::method_call::member_value_is_callable(own_value) {
+            return None;
         }
         return match crate::collection_iter::call_with_this_capturing_throw(
             own_value,
             own_receiver.get_nanbox_f64(),
             &args.to_vec(),
         ) {
-            Ok(value) => value,
+            Ok(value) => Some(value),
             Err(error) => crate::exception::rethrow_caught(error),
         };
     }
@@ -916,7 +938,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
     // method (`dv.subarray`) is not a member: "is not a function".
     if crate::buffer::is_non_indexed_buffer_view(addr) {
         if method_name.starts_with("__perry_") {
-            return f64::from_bits(crate::value::TAG_UNDEFINED);
+            return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
         }
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(buf_f64);
@@ -925,23 +947,15 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         let raw = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64()) as usize;
         let value = crate::object::view_get(raw as *const ObjectHeader, key);
         let value = scope.root_nanbox_f64(f64::from_bits(value.bits()));
-        if value.get_nanbox_f64().to_bits() == crate::value::TAG_UNDEFINED
-            || value.get_nanbox_f64().to_bits() == crate::value::TAG_NULL
-        {
-            let kind = crate::object::view_kind_name(raw);
-            crate::error::js_throw_type_error_not_a_function(
-                kind.as_ptr(),
-                kind.len(),
-                method_name.as_ptr(),
-                method_name.len(),
-            )
+        if !super::method_call::member_value_is_callable(value.get_nanbox_f64()) {
+            return None;
         }
         return match crate::collection_iter::call_with_this_capturing_throw(
             value.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
             &args.to_vec(),
         ) {
-            Ok(value) => value,
+            Ok(value) => Some(value),
             Err(error) => crate::exception::rethrow_caught(error),
         };
     }
@@ -962,25 +976,20 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
     let operands = [args.at(0), args.at(1), args.at(2)];
     let operands = &operands[..args.len().min(3)];
     if let Some(value) = crate::buffer::dispatch_numeric_read(buf_f64, method_name, operands) {
-        return value;
+        return Some(value);
     }
     if let Some(next_offset) = crate::buffer::dispatch_numeric_write(buf_f64, method_name, operands)
     {
-        return next_offset;
+        return Some(next_offset);
     }
 
-    match method_name {
+    let value = match method_name {
         // `length` is the inherited `%TypedArray%.prototype` accessor of a
         // Buffer or Uint8Array, never a method: `buf.length()` calls the
         // Number it returns, a TypeError (ECMA-262 7.3.14 Call). A member
         // READ that reaches the by-name dispatcher answers in
         // `js_native_call_method_nullsafe`.
-        "length" => crate::error::js_throw_type_error_not_a_function(
-            std::ptr::null(),
-            0,
-            method_name.as_ptr(),
-            method_name.len(),
-        ),
+        "length" => return None,
         // A plain `Uint8Array` inherits `%TypedArray%.prototype.toString`
         // (the element join, arguments ignored); only `Buffer.prototype`
         // overrides it with the encoding-aware decode below.
@@ -1169,7 +1178,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     arg(2).unwrap_or(f64::NAN),
                 );
                 if !result.is_null() {
-                    return f64::from_bits(JSValue::pointer(result as *mut u8).bits());
+                    return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
                 }
             }
             // `fill(string, [offset[, end]], encoding)`: the encoding takes the
@@ -1202,7 +1211,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     validate_integer(args.at(2), "end", 0.0, len)
                 };
                 if start >= end {
-                    return buf_f64;
+                    return Some(buf_f64);
                 }
                 (start, end)
             };
@@ -1413,13 +1422,13 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     method_name,
                     args,
                 ) {
-                    return r;
+                    return Some(r);
                 }
             }
             // Internal perry hooks (`using` disposal probes and friends) may
             // reach any receiver; they are duck-typed and must stay non-throwing.
             if method_name.starts_with("__perry_") {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
+                return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
             }
             // A method the program added to a prototype of the view.
             let scope = crate::gc::RuntimeHandleScope::new();
@@ -1431,12 +1440,12 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let member = f64::from_bits(member.bits());
             if super::method_call::member_value_is_callable(member) {
                 let args = args.to_vec();
-                return crate::closure::native_call_value_this(
+                return Some(crate::closure::native_call_value_this(
                     member,
                     crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
                     args.as_ptr(),
                     args.len(),
-                );
+                ));
             }
             // A method neither the Buffer API nor %TypedArray%.prototype
             // implements must throw like Node (`buf.charCodeAt is not a
@@ -1447,14 +1456,10 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // scan misclassified every text file while the program kept
             // running as if the calls had worked. Same shape as the string /
             // number primitive catch-alls, which already route here.
-            crate::error::js_throw_type_error_not_a_function(
-                b"Buffer".as_ptr(),
-                6,
-                method_name.as_ptr(),
-                method_name.len(),
-            )
+            return None;
         }
-    }
+    };
+    Some(value)
 }
 
 #[cfg(test)]
