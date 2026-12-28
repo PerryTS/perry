@@ -8,6 +8,7 @@ use crate::string::StringHeader;
 use std::alloc::Layout;
 use std::ptr;
 
+mod copy;
 mod index;
 pub(crate) use index::key_identity;
 #[cfg(test)]
@@ -1852,6 +1853,13 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
+
+    if declared || crate::object::is_builtin_set_add_value(adder) {
+        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
+            copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
+            return set_handle.get_raw_mut_ptr::<SetHeader>();
+        }
+    }
 
     let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
         let args = [element];

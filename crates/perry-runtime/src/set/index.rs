@@ -374,6 +374,14 @@ pub(super) unsafe fn rebuild_index(set: *mut SetHeader) {
     install_owned_index(set, index);
 }
 
+/// Gives `set`, whose elements are those of `from` at the same raw indices, a
+/// copy of its index.
+pub(super) unsafe fn copy_index(set: *mut SetHeader, from: *const SetHeader) {
+    if let Some(source) = index_ptr(from).as_ref() {
+        install_owned_index(set, Box::new(source.clone_owned()));
+    }
+}
+
 unsafe fn install_owned_index(set: *mut SetHeader, mut index: Box<SetIndex>) {
     // This bounded metadata allocation must not collect while `set` is a raw
     // pointer. No user code runs here; normal allocation pacing resumes below.
