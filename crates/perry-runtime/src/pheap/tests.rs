@@ -1785,7 +1785,6 @@ mod scan_tests {
 
     /// The bias form names a cell by its exact start only (`word + floor == header + header size`): a word
     /// whose biased value is the header address, an interior address or the end address names nothing.
-    /// `PHEAP_SABOTAGE=loosebias` (the earlier reading: `word + floor` anywhere in `[header, end]`) fails this test.
     #[test]
     fn scan_bias_form_names_a_cell_by_its_exact_start_only() {
         for kind in [Kind::Young, Kind::Full] {

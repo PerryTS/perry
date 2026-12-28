@@ -1250,49 +1250,51 @@ pub(super) fn visit_shadow_stack_root_slots(
         }
     };
     #[cfg(any(test, not(perry_native_stack_maps)))]
-    SHADOW.with(|cell| unsafe {
-        let _phase = super::pin::CopyingWalkPhaseGuard::enter(
-            MutableRootSlotKind::ShadowStack.walk_phase_name(),
-        );
-        let s = &mut *cell.get();
-        if s.len == 0 || s.ptr.is_null() {
-            return;
-        }
-        let mut top = s.frame_top;
-        while top != usize::MAX && top >= SHADOW_STACK_HEADER_SLOTS {
-            let header_base = top - SHADOW_STACK_HEADER_SLOTS;
-            if header_base >= s.len {
-                break;
+    if crate::pheap::scan::sabotage() & crate::pheap::scan::NOSHADOW == 0 {
+        SHADOW.with(|cell| unsafe {
+            let _phase = super::pin::CopyingWalkPhaseGuard::enter(
+                MutableRootSlotKind::ShadowStack.walk_phase_name(),
+            );
+            let s = &mut *cell.get();
+            if s.len == 0 || s.ptr.is_null() {
+                return;
             }
-            let header = *s.ptr.add(header_base);
-            let slot_count = header.bound;
-            let slots_end = top + slot_count;
-            if slots_end > s.len {
-                break;
-            }
-            let base = s.ptr.add(top);
-            for i in 0..slot_count {
-                let entry = base.add(i);
-                if !(*entry).is_active() {
-                    continue;
+            let mut top = s.frame_top;
+            while top != usize::MAX && top >= SHADOW_STACK_HEADER_SLOTS {
+                let header_base = top - SHADOW_STACK_HEADER_SLOTS;
+                if header_base >= s.len {
+                    break;
                 }
-                let bound_ptr = (*entry).bound_ptr();
-                // Unbound entries expose the mirror word itself. `ShadowEntry`
-                // is `#[repr(C)]` with `value` at offset 0, so this is a
-                // correctly-aligned `*mut u64` into the buffer.
-                let ptr = if bound_ptr.is_null() {
-                    std::ptr::addr_of_mut!((*entry).value)
-                } else {
-                    bound_ptr
-                };
-                visit(MutableRootSlot {
-                    kind: MutableRootSlotKind::ShadowStack,
-                    ptr,
-                });
+                let header = *s.ptr.add(header_base);
+                let slot_count = header.bound;
+                let slots_end = top + slot_count;
+                if slots_end > s.len {
+                    break;
+                }
+                let base = s.ptr.add(top);
+                for i in 0..slot_count {
+                    let entry = base.add(i);
+                    if !(*entry).is_active() {
+                        continue;
+                    }
+                    let bound_ptr = (*entry).bound_ptr();
+                    // Unbound entries expose the mirror word itself. `ShadowEntry`
+                    // is `#[repr(C)]` with `value` at offset 0, so this is a
+                    // correctly-aligned `*mut u64` into the buffer.
+                    let ptr = if bound_ptr.is_null() {
+                        std::ptr::addr_of_mut!((*entry).value)
+                    } else {
+                        bound_ptr
+                    };
+                    visit(MutableRootSlot {
+                        kind: MutableRootSlotKind::ShadowStack,
+                        ptr,
+                    });
+                }
+                top = header.value as usize;
             }
-            top = header.value as usize;
-        }
-    });
+        });
+    }
     native_stack_walk
 }
 

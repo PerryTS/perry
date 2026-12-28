@@ -410,10 +410,9 @@ impl Heap {
             self.env_read = true;
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
-            self.sabotage_births |=
-                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
-            self.sabotage_edge |=
-                std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
+            let sabotage = scan::sabotage_words();
+            self.sabotage_births |= sabotage.contains(&"births");
+            self.sabotage_edge |= sabotage.contains(&"edge");
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
