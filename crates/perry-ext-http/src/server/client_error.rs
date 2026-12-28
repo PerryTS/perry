@@ -6,7 +6,7 @@
 
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::{take_server_event_listeners, with_base_server_mut};
-use crate::server::types::js_promise_run_microtasks;
+use crate::server::types::js_promise_run_microtasks_await_loop;
 use perry_ext_net::native_transport as net;
 use perry_ffi::{JsValue, TransientRootScope};
 
@@ -271,7 +271,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
                     perry_ffi::JsThis::from_f64(owner.get()),
                     &[value.get(), socket.value()],
                 );
-                unsafe { js_promise_run_microtasks() };
+                unsafe { js_promise_run_microtasks_await_loop() };
             }
             true
         };

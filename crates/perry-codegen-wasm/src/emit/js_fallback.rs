@@ -153,23 +153,6 @@ impl WasmModuleEmitter {
                     .as_ref()
                     .map(|u| self.emit_js_expr(u, locals))
                     .unwrap_or_default();
-                let release = |threw| {
-                    condition
-                        .as_ref()
-                        .and_then(|c| super::stmt::collection_cursor_release(c, threw))
-                };
-                let release =
-                    release(true)
-                        .zip(release(false))
-                        .map(|((_, on_throw), (_, on_exit))| {
-                            (
-                                self.emit_js_expr(&on_throw, locals),
-                                self.emit_js_expr(&on_exit, locals),
-                            )
-                        });
-                if release.is_some() {
-                    out.push_str(&format!("{pad}      try {{\n"));
-                }
                 out.push_str(&format!(
                     "{pad}      {label}for (; toJsValue({cond}); {upd}) {{\n"
                 ));
@@ -177,11 +160,6 @@ impl WasmModuleEmitter {
                     self.emit_js_stmt(out, s, locals, indent + 2);
                 }
                 out.push_str(&format!("{pad}      }}\n"));
-                if let Some((on_throw, on_exit)) = release {
-                    out.push_str(&format!(
-                        "{pad}      }} catch (__e) {{ {on_throw}; throw __e; }} finally {{ {on_exit}; }}\n"
-                    ));
-                }
                 out.push_str(&format!("{pad}    }}\n"));
             }
             Stmt::Try {
@@ -553,30 +531,6 @@ impl WasmModuleEmitter {
                                 .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
                         )
                     }
-                    // The Set/Map `for...of` cursor calls the bridges the WASM arm calls.
-                    Expr::ExternFuncRef { name, .. }
-                        if matches!(
-                            name.as_str(),
-                            "js_set_cursor_next"
-                                | "js_map_cursor_next"
-                                | "js_set_compaction_epoch"
-                                | "js_map_compaction_epoch"
-                                | "js_collection_cursor_release"
-                        ) =>
-                    {
-                        let bridge = if name.ends_with("cursor_next") {
-                            "collection_cursor_next"
-                        } else if name.ends_with("cursor_release") {
-                            "collection_cursor_release"
-                        } else {
-                            "collection_cursor_epoch"
-                        };
-                        format!(
-                            "fromJsValue(__memDispatch.{}({}))",
-                            bridge,
-                            host_args(&args_js)
-                        )
-                    }
                     Expr::ExternFuncRef { name, .. } => {
                         if let Some(&func_idx) = self.func_name_map.get(name) {
                             call_direct(func_idx)
@@ -899,21 +853,6 @@ impl WasmModuleEmitter {
                         }
                     }
                 }
-            }
-            Expr::SetValueAt { set: coll, idx }
-            | Expr::MapEntryKeyAt { map: coll, idx }
-            | Expr::MapEntryValueAt { map: coll, idx } => {
-                let bridge = match expr {
-                    Expr::SetValueAt { .. } => "set_value_at",
-                    Expr::MapEntryKeyAt { .. } => "map_entry_key_at",
-                    _ => "map_entry_value_at",
-                };
-                format!(
-                    "fromJsValue(__memDispatch.{}(toJsValue({}), toJsValue({})))",
-                    bridge,
-                    self.emit_js_expr(coll, locals),
-                    self.emit_js_expr(idx, locals)
-                )
             }
             Expr::ArrayJoin { array, separator } => {
                 let a = self.emit_js_expr(array, locals);

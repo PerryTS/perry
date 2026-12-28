@@ -641,7 +641,9 @@ pub(crate) fn store_admitted(holder: LockHolder, name: &str, image: bool) -> boo
         (LockKey::Constructor, LockMutation::Replace)
     } else if image {
         (LockKey::Image, LockMutation::Replace)
-    } else if name == crate::model::NUM_KEY {
+    } else if name == crate::model::NUM_KEY
+        || perry_abi::canonical_array_index_bytes(name.as_bytes()).is_some()
+    {
         (LockKey::Index, LockMutation::Add)
     } else if read_by_close(name) {
         (LockKey::Close, LockMutation::Add)

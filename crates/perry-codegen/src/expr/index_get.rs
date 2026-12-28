@@ -2148,7 +2148,7 @@ pub(crate) fn lower_record_next(
     guarded_array::lower_record_next(ctx, array, index, protocol, record)
 }
 
-pub(crate) use guarded_array::lower_live_element;
+pub(crate) use guarded_array::{lower_live_element, lower_live_index};
 
 /// The receiver box a packed fast read consumes: only its foreign-index
 /// bounds check and a clone with no hoisted handle read it

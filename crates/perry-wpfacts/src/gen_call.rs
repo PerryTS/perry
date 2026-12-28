@@ -1455,9 +1455,7 @@ impl<'a> Gen<'a> {
             | "js_weakmap_has"
             | "js_weakset_delete"
             | "js_weakmap_delete"
-            | "js_weakset_add"
-            | "js_map_compaction_epoch"
-            | "js_set_compaction_epoch" => {
+            | "js_weakset_add" => {
                 let r = self.m.reason("ToPrimitive in runtime helper");
                 for a in &args {
                     let ext = self.sync_region();
@@ -1518,14 +1516,6 @@ impl<'a> Gen<'a> {
                 };
                 let out = self.load(mp, Key::any());
                 self.m.add_prim(out, prim::UNDEF);
-                out
-            }
-            "js_map_cursor_next" | "js_set_cursor_next" => {
-                let Some(mp) = arg(0) else {
-                    return self.extern_fail(name, &args, &spread);
-                };
-                let out = self.load(mp, Key::any());
-                self.m.add_prim(out, prim::ALL);
                 out
             }
             n if n.starts_with("js_throw_") => {

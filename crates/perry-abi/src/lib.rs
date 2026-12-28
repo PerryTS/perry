@@ -429,6 +429,9 @@ pub const fn fill_birth_layout(rest: bool) -> u16 {
 /// `gc::GC_ARRAY_CUSTOM_PROTO`: a `GC_TYPE_ARRAY`'s `_reserved` bit saying its
 /// `[[Prototype]]` was retargeted.
 pub const GC_ARRAY_CUSTOM_PROTO: u16 = 0x40;
+/// `gc::GC_ARRAY_ARGUMENTS_OBJECT`: a `GC_TYPE_ARRAY`'s `_reserved` bit saying
+/// that it is a function's `arguments`.
+pub const GC_ARRAY_ARGUMENTS_OBJECT: u16 = 0x200;
 /// The largest capacity the packed-f64 counted loop admits
 /// (`typed_feedback::packed_f64_loop_admits_live_array`).
 pub const PACKED_F64_LOOP_MAX_CAPACITY: u32 = 16_000_000;
@@ -1359,16 +1362,6 @@ pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
 pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
 pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
 
-/// What a `for-of` over a collection iterates, the `view` operand of
-/// `collectionWalkIterator`: the collection itself, the result of its
-/// `entries()` / `keys()` / `values()`, or that of an array's `entries()`.
-/// `wasm_runtime.js` (perry-codegen-wasm) repeats these.
-pub const WALK_VIEW_DEFAULT: i32 = 0;
-pub const WALK_VIEW_ENTRIES: i32 = 1;
-pub const WALK_VIEW_KEYS: i32 = 2;
-pub const WALK_VIEW_VALUES: i32 = 3;
-pub const WALK_VIEW_ARRAY_ENTRIES: i32 = 4;
-
 /// The class ids of the built-in iterator objects that compiled loops step in
 /// place.
 pub const ARRAY_ITERATOR_CLASS_ID: u32 = 0xFFFF_0006;
@@ -1412,6 +1405,10 @@ pub const RECORD_OP_NEXT: u32 = 6;
 pub const RECORD_OP_NEXT_UNPAIRED: u32 = 7;
 /// Make the pair of the entry that the last step left in the record.
 pub const RECORD_OP_PAIR: u32 = 8;
+/// [`RECORD_OP_NEXT`] of a loop that steps an array by index in protocol mode.
+pub const RECORD_OP_NEXT_VIEWED: u32 = 9;
+/// The same for a loop over `keys()`: the element is not read.
+pub const RECORD_OP_NEXT_VIEWED_KEY: u32 = 10;
 
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen

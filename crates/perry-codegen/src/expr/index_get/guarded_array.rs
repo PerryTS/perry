@@ -1381,6 +1381,32 @@ pub(crate) fn lower_live_element(
     ctx.current_block = load;
     lower_trusted_plain_array_index_get(ctx, handle, &i)
 }
+
+/// Go on in a new block when `index` is below the live length of the array at
+/// `handle`, without a read of the element. Leaves for `exhausted` at or past
+/// that length, and for `cold` when only the runtime can read the length.
+pub(crate) fn lower_live_index(
+    ctx: &mut FnCtx<'_>,
+    handle: &str,
+    index: &str,
+    exhausted: &str,
+    cold: &str,
+) {
+    let bounds = ctx.new_block("record.next.bounds");
+    let live = ctx.new_block("record.next.live");
+    let (bounds_label, live_label) = (ctx.block_label(bounds), ctx.block_label(live));
+    let word = emit_array_guard_word(ctx.block(), handle);
+    let safe = emit_array_guard_word_ok(ctx.block(), &word, handle);
+    ctx.block().cond_br(&safe, &bounds_label, cold);
+    ctx.current_block = bounds;
+    let blk = ctx.block();
+    let i = blk.fptoui(DOUBLE, index, I32);
+    let ptr = blk.inttoptr(I64, handle);
+    let len = blk.load(I32, &ptr);
+    let ready = blk.icmp_ult(I32, &i, &len);
+    blk.cond_br(&ready, &live_label, exhausted);
+    ctx.current_block = live;
+}
 #[cfg(test)]
 mod compact_read_tests {
     use crate::{CompileOptions, compile_module};

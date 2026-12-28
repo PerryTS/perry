@@ -1284,42 +1284,6 @@ pub extern "C" fn js_map_find_key_index(map_boxed: f64, key: f64) -> f64 {
 #[used(compiler)]
 static KEEP_MAP_FIND_KEY_INDEX: extern "C" fn(f64, f64) -> f64 = js_map_find_key_index;
 
-/// C-ABI, for the `for…of` fast path (`perry-hir`'s
-/// `map_set_delete_safe_for_of`): the next live raw index at or after
-/// `cursor`, after rebasing it through every squeeze since `epoch`, or
-/// `-1.0` when the extent is exhausted. Takes the NaN-boxed collection; the
-/// cursor and epoch are the loop's Number state temps.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_map_cursor_next(map_boxed: f64, cursor: f64, epoch: f64) -> f64 {
-    let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
-    if map.is_null() {
-        return -1.0;
-    }
-    let cursor = if cursor > 0.0 { cursor as u32 } else { 0 };
-    let epoch = if epoch > 0.0 { epoch as u32 } else { 0 };
-    match unsafe { map_cursor_next_raw(map, cursor, epoch) } {
-        Some(idx) => idx as f64,
-        None => -1.0,
-    }
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_MAP_CURSOR_NEXT: extern "C" fn(f64, f64, f64) -> f64 = js_map_cursor_next;
-
-/// C-ABI companion: the header's compaction epoch, which the loop stores
-/// after each step so the next `js_map_cursor_next` knows what it has seen.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_map_compaction_epoch(map_boxed: f64) -> f64 {
-    let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
-    if map.is_null() {
-        return 0.0;
-    }
-    map_compaction_epoch(map) as f64
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_MAP_COMPACTION_EPOCH: extern "C" fn(f64) -> f64 = js_map_compaction_epoch;
-
 /// Live-extent accessor for iteration (`0..used` are the raw entry indices).
 #[inline(always)]
 pub(crate) fn map_used_entries(map: *const MapHeader) -> u32 {
@@ -2773,9 +2737,8 @@ unsafe fn live_index_to_raw(map: *const MapHeader, idx: u32) -> Option<u32> {
     None
 }
 
-/// RAW twin of `js_map_entry_key_at` for the raw-index walkers (the `for…of`
-/// fast path's `MapEntryKeyAt` lowering): bounded by the raw extent `used`,
-/// never compacts. The index comes from `js_map_cursor_next`, which only
+/// RAW twin of `js_map_entry_key_at` for the raw-index walkers: bounded by the
+/// raw extent `used`, never compacts. The index comes from `map_cursor_next_raw`, which only
 /// ever yields a LIVE raw index, so no hole reaches user code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_key_raw_at(map: *const MapHeader, idx: u32) -> f64 {

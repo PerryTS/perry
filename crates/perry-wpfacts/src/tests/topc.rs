@@ -1,8 +1,6 @@
-//! TOPC (2026-11-17): the for-of index walk over a typed Set or Map
-//! (`SetValueAt`, `MapEntryKeyAt` / `MapEntryValueAt`, HIR
-//! `lower_decl/body_stmt.rs`) reads the collection's own entry list
-//! (`js_set_value_raw_at`, `js_map_entry_*_at`): its contents or
-//! `undefined`, never a member of the collection's prototype chain.
+//! TOPC (2026-11-17): a for-of over a Set or a Map steps the collection's
+//! own entry list: it reads the contents or `undefined`, never a member of
+//! the collection's prototype chain.
 use super::*;
 
 fn facts_of(src: &str) -> ProgramFacts {
@@ -42,7 +40,7 @@ fn topc_r1_set_for_of_value_is_an_element() {
 }
 
 // KEEP: a for-of over a `Map<string, Obs>` with a `[k, v]` head binds the
-// entry's value (the same walk, `MapEntryValueAt`).
+// entry's value.
 #[test]
 fn topc_k1_map_for_of_entry_value() {
     let src = "class Obs { n = 0; offer(k: number): void { this.n += k; } }\n\

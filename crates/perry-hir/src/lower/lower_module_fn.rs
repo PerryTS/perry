@@ -1860,6 +1860,7 @@ pub fn lower_module_full_with_class_ids(
     );
     super::class_tdz::apply_local(&mut module, &ctx.class_bodies);
 
+    super::collection_items::type_items(&mut module, &ctx.collection_items);
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
     super::module_decl::static_import_bindings::init_replaced_default_cells(&mut module);
     if let Some(id) = module.native_script_completion_local {

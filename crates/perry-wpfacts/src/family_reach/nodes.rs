@@ -131,11 +131,11 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::MapNew { .. } | Expr::MapNewFromArray { .. } | Expr::MapSet { .. }
         | Expr::MapGet { .. } | Expr::MapHas { .. } | Expr::MapDelete { .. }
         | Expr::MapSize { .. } | Expr::MapClear { .. } | Expr::MapEntries { .. }
-        | Expr::MapKeys { .. } | Expr::MapValues { .. } | Expr::MapEntryKeyAt { .. }
-        | Expr::MapEntryValueAt { .. } | Expr::SetNew { .. } | Expr::SetNewFromArray { .. }
+        | Expr::MapKeys { .. } | Expr::MapValues { .. } | Expr::SetNew { .. }
+        | Expr::SetNewFromArray { .. }
         | Expr::SetAdd { .. } | Expr::SetHas { .. } | Expr::SetDelete { .. }
         | Expr::SetSize { .. } | Expr::SetClear { .. } | Expr::SetValues { .. }
-        | Expr::SetValueAt { .. } | Expr::Sequence { .. } | Expr::BoxedPrimitiveNew { .. }
+        | Expr::Sequence { .. } | Expr::BoxedPrimitiveNew { .. }
         | Expr::ErrorNew { .. } | Expr::ErrorMessage { .. } | Expr::ErrorNewWithCause { .. }
         | Expr::ErrorNewWithOptions { .. } | Expr::TypeErrorNew { .. }
         | Expr::RangeErrorNew { .. } | Expr::ReferenceErrorNew { .. }

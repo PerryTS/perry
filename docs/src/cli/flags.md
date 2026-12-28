@@ -26,7 +26,7 @@ Every command takes these.
 
 | Flag | What it does |
 |---|---|
-| `-v, --verbose` | Increase verbosity (`-v`, `-vv`, `-vvv`). |
+| `-v, --verbose` | Show the time and memory of each compile phase (`-vv`: every step). See [compile](commands.md#compile). |
 | `-q, --quiet` | Show only errors. |
 | `--format text\|json` | Format of the output (default: `text`). |
 | `--no-color` | Do not use colors. |

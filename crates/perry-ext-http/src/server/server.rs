@@ -16,8 +16,8 @@ use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{FirstChunk, ResponseShape};
 use crate::server::types::{
-    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables, js_promise_run_microtasks,
-    jsvalue_to_owned_string, read_string_header,
+    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables,
+    js_promise_run_microtasks_await_loop, jsvalue_to_owned_string, read_string_header,
 };
 
 // #4728 — in-flight (async-handler) request tracking + the reaper that
@@ -1627,7 +1627,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     if typed {
         let answered = dispatch_exchange(&owner, &req_root, &res_root, &mut pending)
             .map(|response| exchange_roots.root_nanbox(response));
-        unsafe { js_promise_run_microtasks() };
+        unsafe { js_promise_run_microtasks_await_loop() };
         if let Some(response) = answered {
             pending.server_handle = object_handle(owner.get());
             pending.request = req_root.get();
@@ -1704,7 +1704,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
                         res_root.get(),
                     );
                 }
-                js_promise_run_microtasks();
+                js_promise_run_microtasks_await_loop();
             }
         }
         deliver_heap_body(req_root.get(), connection.as_ref());
@@ -1740,7 +1740,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
             if request_rooted.is_empty() {
                 deliver_heap_body(req_root.get(), connection.as_ref());
             }
-            js_promise_run_microtasks();
+            js_promise_run_microtasks_await_loop();
         }
     }
     let last_listener = request_rooted.len();
@@ -1762,7 +1762,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
             if index + 1 == last_listener {
                 deliver_heap_body(req_root.get(), connection.as_ref());
             }
-            js_promise_run_microtasks();
+            js_promise_run_microtasks_await_loop();
         }
     }
     deliver_heap_body(req_root.get(), connection.as_ref());

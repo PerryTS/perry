@@ -810,6 +810,14 @@
       "reason": "LocalId renaming map of a copied frame (commit 678511e58): maps old ids to fresh ids; holds no type fact."
     },
     {
+      "path": "crates/perry-hir/src/lower/collection_items.rs",
+      "function": "type_collection_bindings",
+      "access": "raw:self.locals",
+      "count": 1,
+      "classification": "metadata-only",
+      "reason": "Writes the annotation's element type to the head bindings of a for-of over a typed Map or Set; untrust_items takes the types that codegen does not check off the declarations."
+    },
+    {
       "path": "crates/perry-hir/src/lower/context.rs",
       "function": "define_sloppy_implicit_global",
       "access": "raw:self.locals",

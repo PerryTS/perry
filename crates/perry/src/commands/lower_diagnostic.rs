@@ -15,7 +15,6 @@
 use perry_diagnostics::{
     Diagnostic, DiagnosticCode, DiagnosticEmitter, FileId, SourceCache, Span, TerminalEmitter,
 };
-use std::io::IsTerminal;
 
 /// Build an error `Diagnostic` from a lowering failure.
 ///
@@ -81,7 +80,8 @@ pub fn render_compile_lower_error(
     // The rendered string is returned as the error message, which the top-
     // level `main` Termination prints to stderr — colorize to match `check`
     // when stderr is a terminal and `NO_COLOR` isn't set.
-    let use_color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    let use_color =
+        crate::compile_line::stderr_is_terminal() && std::env::var_os("NO_COLOR").is_none();
     let mut buf: Vec<u8> = Vec::new();
     let mut emitter = TerminalEmitter::new(&mut buf, use_color);
     emitter.emit(&diag, &cache).ok()?;

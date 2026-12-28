@@ -1025,6 +1025,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
             if done == hir.classes.len() || done % class_progress_step == 0 {
                 progress.items(
                     "classes (methods, constructors, and statics)",
+                    0.72..0.74,
                     done,
                     hir.classes.len(),
                     classes_started,

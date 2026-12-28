@@ -1221,8 +1221,6 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::MapEntries { .. }
         | Expr::MapKeys { .. }
         | Expr::MapValues { .. }
-        | Expr::MapEntryKeyAt { .. }
-        | Expr::MapEntryValueAt { .. }
         | Expr::SetNew { .. }
         | Expr::SetNewFromArray { .. }
         | Expr::SetAdd { .. }
@@ -1231,7 +1229,6 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
         | Expr::SetSize { .. }
         | Expr::SetClear { .. }
         | Expr::SetValues { .. }
-        | Expr::SetValueAt { .. }
         | Expr::Sequence { .. }
         | Expr::BoxedPrimitiveNew { .. }
         | Expr::DateNow { .. }

@@ -666,8 +666,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::LocalGet { .. }
         | Expr::LocalSet { .. }
         | Expr::Logical { .. }
-        | Expr::MapEntryKeyAt { .. }
-        | Expr::MapEntryValueAt { .. }
         | Expr::MapNew { .. }
         | Expr::MapNewFromArray { .. }
         | Expr::ModuleTopThis { .. }
@@ -731,7 +729,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::SetFunctionPrototype { .. }
         | Expr::SetNew { .. }
         | Expr::SetNewFromArray { .. }
-        | Expr::SetValueAt { .. }
         | Expr::StaticFieldGet { .. }
         | Expr::StaticFieldSet { .. }
         | Expr::StaticMethodCall { .. }

@@ -756,7 +756,9 @@ pub(crate) fn lower_ident_assignment(
             // rationale.
             return Ok(strict_global_assign_existing_or_throw(name, value));
         }
-        perry_parser::say!(
+        perry_parser::warn!(
+            same: format!("undeclared variable {name}"),
+            at: format!("{}:{}", ctx.source_file_path, byte_offset),
             "  Warning: Assignment to undeclared variable '{}', creating sloppy global",
             name
         );

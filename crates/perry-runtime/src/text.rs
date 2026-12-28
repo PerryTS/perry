@@ -889,14 +889,19 @@ fn decode_bytes(
 ) -> Result<i64, DecodeFailure> {
     let decoded = match encoding {
         DecoderEncoding::Utf8 => {
-            if fatal {
-                let s = std::str::from_utf8(bytes).map_err(|_| DecodeFailure::Malformed)?;
-                decoded_string(s)?
+            if fatal && !bytes.is_ascii() {
+                match crate::string::js_string_from_utf8_if_valid(
+                    bytes,
+                    crate::string::MAX_STRING_LENGTH,
+                ) {
+                    Some(Ok(s)) => s as i64,
+                    Some(Err(())) => return Err(DecodeFailure::TooLong),
+                    None => return Err(DecodeFailure::Malformed),
+                }
             } else {
                 // Lossy decode: invalid sequences become U+FFFD, exactly
                 // like Node's non-fatal TextDecoder.
-                let s = String::from_utf8_lossy(bytes);
-                decoded_string(&s)?
+                crate::buffer::try_utf8_string(bytes).map_err(|_| DecodeFailure::TooLong)? as i64
             }
         }
         DecoderEncoding::SingleByte(table) => {

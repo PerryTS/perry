@@ -91,6 +91,74 @@ pub struct Line {
     /// One build tells it once, however many modules have it: what to tell it
     /// apart from others by.
     pub once: Option<String>,
+    pub warning: Option<Warning>,
+}
+
+/// What makes two warnings the same one, and where this one is.
+#[derive(Debug)]
+pub struct Warning {
+    pub same: String,
+    pub place: String,
+}
+
+/// One warning of the build so far.
+struct Counted {
+    same: String,
+    text: String,
+    to_output: bool,
+    places: BTreeSet<String>,
+}
+
+impl Counted {
+    fn text(&self) -> String {
+        match self.places.len() - 1 {
+            0 => self.text.clone(),
+            1 => format!("{} (and 1 more place)", self.text),
+            more => format!("{} (and {more} more places)", self.text),
+        }
+    }
+}
+
+/// The warnings a [`WarningCount`] holds back, in the order they came.
+static COUNTED: Mutex<Option<Vec<Counted>>> = Mutex::new(None);
+
+/// Prints every warning told while it lives once, at its end, with the number
+/// of further places it has.
+/// One inside another leaves its warnings to the outer one.
+pub struct WarningCount {
+    outer: bool,
+}
+
+pub fn count_warnings() -> WarningCount {
+    let mut counted = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+    let outer = counted.is_none();
+    counted.get_or_insert_default();
+    WarningCount { outer }
+}
+
+impl WarningCount {
+    fn take(&self) -> Vec<Counted> {
+        let mut counted = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+        self.outer
+            .then(|| counted.take())
+            .flatten()
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for WarningCount {
+    fn drop(&mut self) {
+        for warning in self.take() {
+            show(&warning.text(), warning.to_output);
+        }
+    }
+}
+
+fn show(text: &str, to_output: bool) {
+    match to_output {
+        true => println!("{text}"),
+        false => eprintln!("{text}"),
+    }
 }
 
 /// What a build told, by what tells its lines apart.
@@ -158,10 +226,32 @@ impl Line {
             return;
         }
         PRINTED.with(|printed| printed.borrow_mut().push(self.text.clone()));
-        match self.to_output {
-            true => println!("{}", self.text),
-            false => eprintln!("{}", self.text),
+        if !self.count() {
+            show(&self.text, self.to_output);
         }
+    }
+
+    /// False when this is no warning, or nothing counts them now.
+    fn count(&self) -> bool {
+        let Some(Warning { same, place }) = &self.warning else {
+            return false;
+        };
+        let mut counted = COUNTED.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(counted) = counted.as_mut() else {
+            return false;
+        };
+        match counted.iter_mut().find(|known| known.same == *same) {
+            Some(known) => {
+                known.places.insert(place.clone());
+            }
+            None => counted.push(Counted {
+                same: same.clone(),
+                text: self.text.clone(),
+                to_output: self.to_output,
+                places: BTreeSet::from([place.clone()]),
+            }),
+        }
+        true
     }
 }
 
@@ -174,6 +264,7 @@ macro_rules! say {
             text: format!($($line)*),
             to_output: false,
             once: None,
+            warning: None,
         })
     };
 }
@@ -186,8 +277,45 @@ macro_rules! say_output {
             text: format!($($line)*),
             to_output: true,
             once: None,
+            warning: None,
         })
     };
+}
+
+/// [`say!`](crate::say) for a warning: a build prints those that are the same
+/// once, with the number of further places. Without `same` and `at`, the same
+/// text is the same warning at the same place.
+#[macro_export]
+macro_rules! warn {
+    (same: $same:expr, at: $place:expr, $($line:tt)*) => {
+        $crate::reads::tell($crate::reads::Line {
+            text: format!($($line)*),
+            to_output: false,
+            once: None,
+            warning: Some($crate::reads::Warning { same: $same, place: $place }),
+        })
+    };
+    ($($line:tt)*) => {{
+        let text = format!($($line)*);
+        $crate::warn!(same: text.clone(), at: String::new(), "{text}")
+    }};
+}
+
+/// [`warn!`](crate::warn) on the standard output.
+#[macro_export]
+macro_rules! warn_output {
+    ($($line:tt)*) => {{
+        let text = format!($($line)*);
+        $crate::reads::tell($crate::reads::Line {
+            warning: Some($crate::reads::Warning {
+                same: text.clone(),
+                place: String::new(),
+            }),
+            text,
+            to_output: true,
+            once: None,
+        })
+    }};
 }
 
 /// [`say!`](crate::say) for a line a build tells once, whichever module comes
@@ -200,6 +328,7 @@ macro_rules! say_once {
             once: Some(text.clone()),
             text,
             to_output: false,
+            warning: None,
         })
     }};
 }
@@ -912,6 +1041,37 @@ mod tests {
         // Taken over beside other work that told the same.
         tell_again(&log);
         assert_eq!(take_told(), ["twice", "twice"]);
+    }
+
+    #[test]
+    fn a_repeated_warning_is_told_once_with_its_number_of_places() {
+        let _build = ONE_BUILD.lock();
+        begin_build();
+        let warn = |name: &str, at: u32| {
+            crate::warn!(same: name.to_owned(), at: at.to_string(), "unknown '{name}' at {at}");
+        };
+        let count = count_warnings();
+        let ((), log) = capture(|| {
+            warn("window", 1);
+            warn("define", 2);
+            warn("window", 3);
+            warn("window", 4);
+        });
+        // Another walk over the same source, and work that is taken over.
+        warn("window", 3);
+        tell_again(&log);
+        crate::warn!("no loader");
+        crate::warn!("no loader");
+        let texts: Vec<_> = count.take().iter().map(Counted::text).collect();
+        assert_eq!(
+            texts,
+            [
+                "unknown 'window' at 1 (and 2 more places)",
+                "unknown 'define' at 2",
+                "no loader",
+            ]
+        );
+        assert_eq!(take_told().len(), 11, "a record has every line");
     }
 
     #[test]

@@ -75,6 +75,26 @@ perry compile main.ts -o app --target linux
 
 All flags are in [Compiler Flags](flags.md).
 
+In a terminal, a compile that takes more than a second shows one line with the step, the
+percentage done and the time so far. `perry run` and `perry dev` show it too:
+
+```text
+Compiling  [#############-----------]  58%  optimizing 9/15  1:12
+```
+
+The percentage stands still while Perry analyzes the whole program; the step count next
+to it keeps rising. Warnings and errors appear above the line, a repeated warning once.
+
+- `-v` shows the time and memory of each phase instead, to see why a compile is slow,
+  and the messages of the linker and other tools. `-vv` shows every step. If a tool
+  fails, Perry always shows its messages.
+- `-q` shows only errors.
+- On Windows, with `TERM=dumb`, or when the output goes to a file or a pipe, Perry prints
+  its steps as plain lines. `PERRY_CODEGEN_PROGRESS=1` prints those of code generation in
+  a terminal too.
+
+After a compile of more than 30 seconds, Perry suggests [`--debug`](flags.md#debug-builds).
+
 ## run
 
 Compiles a program and runs it, on this computer or on a device.
