@@ -270,7 +270,7 @@ fn the_fix_function_exists_only_with_cells() {
 /// the list of word fields with them.
 #[test]
 fn a_workers_word_field_keeps_its_global_through_the_merge() {
-    let mut names = crate::codegen::callable_reloc::Relocations::new("m", 5, 0);
+    let mut names = crate::codegen::callable_reloc::Relocations::new(5, 0);
     let mut symbols = Default::default();
     names.add_birth_table("candidate__1", &mut symbols);
     names.symbols = symbols;

@@ -534,7 +534,7 @@ fn lower_guarded_array_index_get_with_index(
         GuardedArrayIndex::Signed(value) => (value, None),
         GuardedArrayIndex::Unsigned { i32_value, number } => (i32_value, Some(number)),
     };
-    let site_id = ctx.typed_feedback_site_id(ctx.ic_site_counter);
+    let site_id = ctx.typed_feedback_site_id(ctx.func.site_count);
     crate::typed_feedback_profile::register_site(
         site_id,
         &ctx.func.name,

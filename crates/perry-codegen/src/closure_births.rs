@@ -33,7 +33,7 @@ use crate::expr::FnCtx;
 use crate::types::{I32, I64, PTR};
 
 /// The family of the closure birth tables. Their names still carry a number of
-/// the module (`FnCtx::ic_site_counter`): the merge of a callable worker's
+/// the module (`FnCtx::birth_table_counter`): the merge of a callable worker's
 /// output moves them behind the module's own.
 pub(crate) const BIRTH_TABLES: &str = "perry_births_";
 
@@ -187,8 +187,8 @@ impl Births {
                 crate::native_value::MaterializationReason::ClosureCapture,
             );
         }
-        let site = ctx.ic_site_counter;
-        ctx.ic_site_counter += 1;
+        let site = ctx.birth_table_counter;
+        ctx.birth_table_counter += 1;
         let function: String = ctx
             .func
             .name

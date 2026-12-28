@@ -115,7 +115,86 @@ fn callable_workers_preserve_serial_ir() {
             >= 72,
         "the accessor-global sites must be live"
     );
-    assert!(!text.contains("__perry_callable_site_"));
+}
+
+/// The bodies of a module's text, by symbol.
+fn bodies(ir: &[u8]) -> std::collections::BTreeMap<String, String> {
+    let text = std::str::from_utf8(ir).unwrap();
+    let mut bodies = std::collections::BTreeMap::new();
+    let mut open: Option<(String, String)> = None;
+    for line in text.lines() {
+        if line.starts_with("define ") {
+            let name = line.split_once('@').unwrap().1;
+            open = Some((name.split('(').next().unwrap().into(), String::new()));
+        }
+        if let Some((_, body)) = &mut open {
+            body.push_str(line);
+            body.push('\n');
+        }
+        if line == "}" {
+            let (name, body) = open.take().expect("a body is open");
+            assert!(bodies.insert(name, body).is_none());
+        }
+    }
+    bodies
+}
+
+/// One more local or one more property read in ONE function leaves the text of
+/// every other function alone, whoever lowers it.
+#[test]
+fn an_edit_changes_the_text_of_its_own_function_only() {
+    let source = |edit: &str| {
+        let mut source = String::new();
+        for i in 0..72 {
+            let edit = if i == 30 { edit } else { "" };
+            source.push_str(&format!(
+                "function fn{i}(x: any, y: any) {{ {edit} const o = {{ name: y }}; \
+                 const cb = (z: any, w: any) => [z.name, w, x, /ok/.test(w), z[w]]; \
+                 x.name = y; return [x.name, x[y], cb(o, x), performance]; }}\n"
+            ));
+        }
+        source.push_str("console.log(");
+        for i in 0..72 {
+            source.push_str(&format!("fn{i}({{ name: 1 }}, 'name'), "));
+        }
+        source.push_str("0);\n");
+        source
+    };
+    let compile = |edit: &str, jobs| {
+        let ast = perry_parser::parse_typescript(&source(edit), "one-edit.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "one-edit", "one-edit.ts").unwrap();
+        let ir = with_jobs(jobs, || {
+            crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        });
+        bodies(&ir)
+    };
+    for jobs in [1, 4] {
+        let before = compile("", jobs);
+        for edit in ["const added = y; if (added === 1) return added;", "x.name;"] {
+            let after = compile(edit, jobs);
+            assert!(
+                before.keys().eq(after.keys()),
+                "{edit}: no function is added or renamed"
+            );
+            let changed: Vec<_> = before
+                .iter()
+                .filter(|(name, body)| after[*name] != **body)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            assert!(!changed.is_empty(), "{edit}: the edited function changes");
+            assert!(
+                changed.iter().all(|name| name.contains("__fn30")),
+                "{edit}, {jobs} jobs: {changed:?}"
+            );
+        }
+    }
 }
 
 /// Dead-body removal reads the module's body classifications while each
@@ -429,7 +508,7 @@ fn callable_preinline_budget_uses_serial_symbol_lengths() {
         assert_eq!(f.estimated_ir_bytes(), 16 * 1024);
         f.defer_self_preinline(usize::MAX);
         f.name = "edge$generic".into();
-        let mut reloc = Relocations::new("m", 0, 0);
+        let mut reloc = Relocations::new(0, 0);
         reloc
             .symbols
             .insert("m_.str.1.handle".into(), format!("m_.str.{suffix}.handle"));

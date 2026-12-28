@@ -116,9 +116,9 @@ pub struct LlModule {
     metadata_lines: Vec<String>,
     /// Module-level assembler lines (`module_asm`), printed once per module.
     module_asm: Vec<String>,
-    /// Module-wide number of the next closure birth table and feedback site
-    /// (`FnCtx::ic_site_counter`).
-    pub ic_counter: u32,
+    /// Module-wide number of the next closure birth table
+    /// (`FnCtx::birth_table_counter`).
+    pub birth_table_counter: u32,
     /// Names of the closure birth tables a callable worker defined. Their
     /// numbers count from the worker's zero; the merge moves them behind the
     /// owning module's.
@@ -237,7 +237,7 @@ impl LlModule {
             symbol_prefix: String::new(),
             metadata_lines: Vec::new(),
             module_asm: Vec::new(),
-            ic_counter: 0,
+            birth_table_counter: 0,
             birth_tables: Vec::new(),
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
@@ -1135,17 +1135,29 @@ impl LlModule {
         self.globals.push(line);
     }
 
-    /// Fail the build when two globals of this module share a name. The names
-    /// of site globals are computed ([`crate::expr::FnCtx::site_global`]), so
-    /// a wrong one would silently make two sites share their state once codegen
-    /// units part them. Run once, when the module's functions are lowered.
-    pub(crate) fn check_site_globals(&self) -> anyhow::Result<()> {
+    /// Fail the build when two globals of this module share a name, or two
+    /// sites an operand. Both are computed ([`crate::expr::FnCtx::site_global`],
+    /// [`crate::expr::site_operands`]), so an equal pair would silently make two
+    /// sites share their state. Run once, when the module's functions are
+    /// lowered.
+    pub(crate) fn check_sites(&self) -> anyhow::Result<()> {
         let mut defined = HashSet::with_capacity(self.globals.len());
         for line in self.globals.iter().filter(|line| !is_external_global(line)) {
             if let Some(name) = global_symbol_name(line)
                 && !defined.insert(name)
             {
                 anyhow::bail!("codegen defined the global {name} twice");
+            }
+        }
+        let mut operands = HashSet::new();
+        for function in &self.functions {
+            for operand in crate::expr::site_operands(&self.symbol_prefix, function) {
+                if !operands.insert(operand) {
+                    anyhow::bail!(
+                        "codegen gave two sites the operand {operand}, one of them in {}",
+                        function.name
+                    );
+                }
             }
         }
         Ok(())

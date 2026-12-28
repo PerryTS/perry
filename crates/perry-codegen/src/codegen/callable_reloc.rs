@@ -4,22 +4,15 @@ use std::collections::HashMap;
 
 pub(crate) struct Relocations {
     pub(crate) symbols: HashMap<String, String>,
-    ic_base: u32,
+    birth_table_base: u32,
     alias_base: u32,
-    site_hash: u64,
 }
 impl Relocations {
-    pub(crate) fn new(prefix: &str, ic_base: u32, alias_base: u32) -> Self {
-        let mut hash = 0x811c9dc5u32;
-        for b in prefix.bytes() {
-            hash ^= u32::from(b);
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
+    pub(crate) fn new(birth_table_base: u32, alias_base: u32) -> Self {
         Self {
             symbols: HashMap::new(),
-            ic_base,
+            birth_table_base,
             alias_base,
-            site_hash: u64::from(hash & 0x7fff_ffff) << 32,
         }
     }
     /// A closure birth table of the worker, by name. The last digit run is its
@@ -38,7 +31,12 @@ impl Relocations {
         let num: u32 = name[start..end].parse().expect("site number");
         map.insert(
             name.into(),
-            format!("{}{}{}", &name[..start], self.ic_base + num, &name[end..]),
+            format!(
+                "{}{}{}",
+                &name[..start],
+                self.birth_table_base + num,
+                &name[end..]
+            ),
         );
     }
     pub(crate) fn symbol(&self, token: &mut String) {
@@ -79,20 +77,6 @@ impl Relocations {
                 i = end.max(i + 1);
                 continue;
             }
-            const SITE: &str = "__perry_callable_site_";
-            if text[i..].starts_with(SITE) {
-                let start = i + SITE.len();
-                let mut end = start;
-                while end < bytes.len() && bytes[end].is_ascii_digit() {
-                    end += 1;
-                }
-                let local: u32 = text[start..end].parse().expect("callable site operand");
-                out.push_str(&text[cursor..i]);
-                out.push_str(&(self.site_hash | u64::from(self.ic_base + local)).to_string());
-                cursor = end;
-                i = end;
-                continue;
-            }
             // Metadata numbers are relative only after these named operands;
             // an inline `!{...}` operand holds no numbered references.
             let metadata = ["!alias.scope !", "!noalias !"]
@@ -127,16 +111,16 @@ mod tests {
     use super::*;
     #[test]
     fn relocation_keeps_quoted_bytes_and_integer_literals() {
-        let mut r = Relocations::new("module", 100, 7);
+        let mut r = Relocations::new(100, 7);
         r.symbols.insert(
             "module_.str.1.handle".into(),
             "module_.str.10.handle".into(),
         );
-        let mut text = "@module_.str.1.handle @module_.str.11.handle c\"@module_.str.1.handle __perry_callable_site_3\" i64 123, !alias.scope !201, !noalias !301 ; λ".to_string();
+        let mut text = "@module_.str.1.handle @module_.str.11.handle c\"@module_.str.1.handle\" i64 123, !alias.scope !201, !noalias !301 ; λ".to_string();
         r.text(&mut text);
         assert_eq!(
             text,
-            "@module_.str.10.handle @module_.str.11.handle c\"@module_.str.1.handle __perry_callable_site_3\" i64 123, !alias.scope !208, !noalias !308 ; λ"
+            "@module_.str.10.handle @module_.str.11.handle c\"@module_.str.1.handle\" i64 123, !alias.scope !208, !noalias !308 ; λ"
         );
         let mut inline = r#", !alias.scope !{!{!"owner.1", !{!"d"}}}, !noalias !{}"#.to_string();
         r.text(&mut inline);
@@ -144,8 +128,5 @@ mod tests {
             inline,
             r#", !alias.scope !{!{!"owner.1", !{!"d"}}}, !noalias !{}"#
         );
-        let mut site = "__perry_callable_site_3".into();
-        r.text(&mut site);
-        assert_eq!(site, (r.site_hash | 103).to_string());
     }
 }
