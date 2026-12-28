@@ -2,7 +2,7 @@
 
 `--target wasi` compiles a program to a WebAssembly file that runs outside the
 browser, in a host such as Wasmtime. Use it to run Perry programs on a server or
-inside another application. For the browser, see [WebAssembly / Web](wasm.md).
+inside another application. For the browser, see [Web](web.md).
 
 ```sh
 perry compile app.ts --target wasi -o app.wasm

@@ -1,118 +1,56 @@
 # Table
 
-The `Table` widget displays tabular data with columns, headers, and row
-selection.
-
-> **Platform support:** real implementation lives on **macOS**
-> (`NSTableView` + `NSScrollView`) and **Android** (scrollable native widget rows);
-> the **Web** target uses an HTML
-> `<table>`. **iOS**, **Linux/GTK4**, **Windows**, **tvOS**,
-> **visionOS**, and **watchOS** link no-op stubs so cross-platform code
-> compiles everywhere — the table renders nothing and `tableGetSelectedRow`
-> returns `-1`. For production lists on platforms without a real impl,
-> use `LazyVStack` (see [Layout](layout.md)).
-
-## Creating a Table
-
-```ts
-{{#include ../../examples/ui/table/snippets.ts:basic-table}}
-```
-
-`Table(rowCount, colCount, renderCell)` creates a table. The render
-callback receives `(row, col)` and must return a `Widget` (typically
-`Text(...)`). The runtime resolves the returned handle as the cell
-view, which lets cells render images, stacks, or composites — not just
-plain strings.
-
-Android renders all cells when the table is created or its row count is
-updated. Headers and rows share column widths, with horizontal and vertical
-scrolling when the content exceeds the available space.
-
-## Column Headers
-
-```ts
-{{#include ../../examples/ui/table/snippets.ts:column-headers}}
-```
-
-## Column Widths
-
-```ts
-{{#include ../../examples/ui/table/snippets.ts:column-widths}}
-```
-
-## Row Selection
-
-```ts
-{{#include ../../examples/ui/table/snippets.ts:row-selection}}
-```
-
-## Dynamic Row Count
-
-Update the number of rows after creation:
-
-```ts
-{{#include ../../examples/ui/table/snippets.ts:dynamic-rows}}
-```
-
-## Complete Example
+`Table` shows rows and columns with headers, and the user can select rows. It works on **macOS, Windows,
+Android and the web**. On iOS, Linux, tvOS, visionOS and watchOS it is not supported and stays empty; use
+a [`LazyVStack`](layout.md#lazyvstack) there.
 
 ```ts
 {{#include ../../examples/ui/table/snippets.ts:complete-example}}
 ```
 
-## Sort, filter, multi-select (issue #473)
+`Table(rows, columns, render)` calls `render(row, column)` for each cell. It returns a widget, so a cell
+can hold an image or a button too.
 
-Since v0.5.636 the macOS `Table` exposes a column-sort callback,
-multi-row selection, and a passive filter-text slot the user wires to
-their own row-hiding logic.
+macOS and Windows create a cell when it comes into view. Android and the web create all of them at once,
+so keep tables short there.
+
+## Rows that change
+
+After your data changes, call `tableUpdateRowCount(table, rows)`.
+
+## Sorting and several selected rows
 
 ```typescript,no-test
 import {
-  Table,
-  tableSetOnSortChange,
-  tableSetAllowsMultipleSelection,
-  tableGetSelectedRowsCount,
-  tableGetSelectedRowAt,
-  tableSetFilterText,
-  tableGetFilterText,
+  tableSetOnSortChange, tableSetAllowsMultipleSelection, tableUpdateRowCount,
+  tableGetSelectedRowsCount, tableGetSelectedRowAt,
 } from "perry/ui";
 
-const table = Table(rows.length, cols.length, renderCell);
-
-tableSetAllowsMultipleSelection(table, 1);
-
-tableSetOnSortChange(table, (col, ascending) => {
-  // Re-sort your data array, then call tableReload(table)
-  rows.sort((a, b) =>
-    ascending ? a[col].localeCompare(b[col]) : b[col].localeCompare(a[col]),
-  );
+tableSetOnSortChange(table, (column, ascending) => {
+  sortUsers(column, ascending);
+  tableUpdateRowCount(table, users.length);
 });
 
-// Multi-select read-back
-const n = tableGetSelectedRowsCount(table);
-for (let i = 0; i < n; i++) {
-  console.log("selected:", tableGetSelectedRowAt(table, i));
+tableSetAllowsMultipleSelection(table, 1);
+for (let i = 0; i < tableGetSelectedRowsCount(table); i++) {
+  console.log(users[tableGetSelectedRowAt(table, i)].name);
 }
-
-// Passive filter slot — your TS code reads it back and adjusts
-// `tableUpdateRowCount(table, filteredRows.length)`.
-tableSetFilterText(table, "alice");
-console.log(tableGetFilterText(table));
 ```
 
-With `--target web` the table is an HTML `<table>` that renders every
-row. A click or the up and down arrow keys select a row; with multiple
-selection, Cmd (Ctrl elsewhere) toggles a row and Shift selects a range. A
-click on a column header calls the sort callback.
+A click on a header calls the function; sorting the data is up to you.
 
-These are implemented on macOS via `NSTableView.sortDescriptors` and
-`selectedRowIndexes`, and on Android. On Android, tapping a header toggles
-its sort direction and invokes the callback; multi-selection toggles rows
-on tap. The filter slot is passive on both platforms. Other platforms
-link safe-default stubs.
+`tableSetFilterText` and `tableGetFilterText` only store a text. To filter, choose the rows yourself and
+call `tableUpdateRowCount`.
 
-## Next Steps
+## All functions
 
-- [Widgets](widgets.md) — All available widgets
-- [Layout](layout.md) — Layout containers
-- [Events](state.md#events) — Event handling
+| Function | What it does |
+|---|---|
+| `tableSetColumnHeader(table, column, title)` | Title of a column |
+| `tableSetColumnWidth(table, column, width)` | Width of a column |
+| `tableUpdateRowCount(table, rows)` | New number of rows |
+| `tableSetOnRowSelect(table, cb)` | Runs when the user selects a row |
+| `tableGetSelectedRow(table)` | The selected row, or -1 |
+| `tableSetOnSortChange(table, cb)` | Runs on a click on a header |
+| `tableSetAllowsMultipleSelection(table, flag)` | `1` allows several rows |
+| `tableGetSelectedRowsCount(table)`, `tableGetSelectedRowAt(table, i)` | The selected rows |
