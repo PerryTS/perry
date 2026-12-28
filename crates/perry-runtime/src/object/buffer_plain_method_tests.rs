@@ -24,12 +24,16 @@ fn a_plain_buffer_and_its_views_dispatch_builtin_members() {
 }
 
 #[test]
-fn search_normalizes_non_finite_end_separately_from_byte_offset() {
+fn search_reads_a_non_finite_end_apart_from_the_byte_offset() {
     let buf = boxed(crate::buffer::js_buffer_alloc(4, 7));
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    for end in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        assert_eq!(call(buf, "indexOf", &[7.0, 0.0, end]), Some(-1.0));
-        assert_eq!(call(buf, "lastIndexOf", &[7.0, undefined, end]), Some(-1.0));
+    for (end, first, last) in [
+        (f64::NAN, -1.0, -1.0),
+        (f64::NEG_INFINITY, -1.0, -1.0),
+        (f64::INFINITY, 0.0, 3.0),
+    ] {
+        assert_eq!(call(buf, "indexOf", &[7.0, 0.0, end]), Some(first));
+        assert_eq!(call(buf, "lastIndexOf", &[7.0, undefined, end]), Some(last));
     }
     assert_eq!(call(buf, "lastIndexOf", &[7.0, f64::INFINITY]), Some(3.0));
     assert_eq!(call(buf, "indexOf", &[7.0, 0.0, f64::MAX]), Some(0.0));

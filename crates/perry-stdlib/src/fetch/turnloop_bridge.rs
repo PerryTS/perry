@@ -189,9 +189,11 @@ pub(crate) fn dispatch(
     }
     // Refused before the request is built, so the answer does not depend on
     // the transport. See `forbidden_header_failure`.
-    if let Some(failure) =
-        super::forbidden_header_failure(&dispatch.headers, dispatch.body.as_ref().map(Vec::len))
-    {
+    if let Some(failure) = super::forbidden_header_failure(
+        &dispatch.method,
+        &dispatch.headers,
+        dispatch.body.as_ref().map(Vec::len),
+    ) {
         queue_promise_resolution(promise_ptr, false, failure.into_js_bits());
         return;
     }

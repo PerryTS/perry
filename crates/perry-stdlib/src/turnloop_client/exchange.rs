@@ -391,6 +391,11 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
     // that negotiates compression never compresses for Perry, which is what
     // hid the missing decoding for so long.
     apply_default_accept_encoding(&mut head, req.request.url.scheme() == "https");
+    let declared_empty = head.headers.iter().any(|h| {
+        h.name.eq_ignore_ascii_case("content-length")
+            && !h.value.is_empty()
+            && h.value.iter().all(|b| *b == b'0')
+    });
     // Let the encoder synthesize framing: a caller-supplied `content-length` or
     // `transfer-encoding` either duplicates it or conflicts with the body we
     // actually hold, and `Encoder::start` rejects the conflict outright.
@@ -408,7 +413,7 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
         // the real handshake instead; that is `continue_client.rs`.
     });
     let body = std::mem::take(&mut req.request.body);
-    let length = body_length(&req.request.method, body.len());
+    let length = body_length(&req.request.method, body.len(), declared_empty);
     let result = conn
         .http
         .start(&head, length, None, None)
@@ -430,16 +435,22 @@ fn send_head(engine: &mut Engine, conn_id: i64) {
     flush(engine, conn_id);
 }
 
-fn body_length(method: &str, len: usize) -> http1::BodyLength {
-    if len > 0 {
-        return http1::BodyLength::Known(len as u64);
-    }
-    // A bodyless GET/HEAD/OPTIONS/DELETE sends no `content-length`; a bodyless
-    // POST/PUT/PATCH sends `content-length: 0`. That is what both Node's fetch
-    // and reqwest put on the wire.
-    match method {
-        "GET" | "HEAD" | "OPTIONS" | "DELETE" | "TRACE" => http1::BodyLength::Empty,
-        _ => http1::BodyLength::Known(0),
+/// The methods undici gives a payload (`expectsPayload` in its HTTP/1 writer).
+/// Names are case-sensitive: `patch` is not `PATCH`.
+pub(crate) fn expects_payload(method: &str) -> bool {
+    matches!(
+        method,
+        "PUT" | "POST" | "PATCH" | "QUERY" | "PROPFIND" | "PROPPATCH"
+    )
+}
+
+/// The framing Node's fetch puts on the wire. `declared_empty`: the caller set
+/// `content-length: 0`.
+fn body_length(method: &str, len: usize, declared_empty: bool) -> http1::BodyLength {
+    match (len, expects_payload(method)) {
+        (0, false) => http1::BodyLength::Empty,
+        (1.., false) if declared_empty => http1::BodyLength::Chunked,
+        _ => http1::BodyLength::Known(len as u64),
     }
 }
 
@@ -1667,8 +1678,12 @@ fn from_node_error(code: &'static str, syscall: &'static str) -> ClientError {
 // workload.
 
 #[cfg(test)]
-pub(super) fn body_length_for_test(method: &str, len: usize) -> http1::BodyLength {
-    body_length(method, len)
+pub(super) fn body_length_for_test(
+    method: &str,
+    len: usize,
+    declared_empty: bool,
+) -> http1::BodyLength {
+    body_length(method, len, declared_empty)
 }
 
 #[cfg(test)]
