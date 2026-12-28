@@ -17,7 +17,7 @@ release.
 
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
-| `PERRY_ALLOW_EVAL` | `1` | Compiles a program that contains `eval` or `new Function` although `--strict-eval` or `--strict-dynamic-import` would stop it; for one build. | `perry.eval` in package.json |
+| `PERRY_ALLOW_EVAL` | `1` | Compiles a program that contains `eval`, `new Function` or an `import()` whose module is known only at run time, although `perry.eval = "error"` or `perry.strict` in package.json, or `--strict-dynamic-import`, would stop it; for one build. | `perry.eval` in package.json |
 | `PERRY_ALLOW_UNIMPLEMENTED` | `1` | Compiles calls of Node APIs that Perry lacks as errors at run time, although `--strict-unimplemented` would stop the build. | `perry.unimplemented` in package.json |
 | `PERRY_ALLOW_DYNAMIC_STDLIB` | `1` allows, `0` refuses | Decides whether the program may call a standard-library function by a name computed at run time. | `perry.allowDynamicStdlibDispatch` in package.json |
 | `PERRY_ALLOW_PERRY_FEATURES` | `1` allows, `0` refuses | Puts every package on, or takes every package off, the lists of packages that may ship native code or be compiled. | `perry.allow` in package.json |
