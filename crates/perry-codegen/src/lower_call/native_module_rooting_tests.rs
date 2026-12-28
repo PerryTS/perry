@@ -99,22 +99,25 @@ fn native_module_first_argument_is_rooted_across_allocating_second_argument() {
 }
 
 #[test]
-fn x509_zero_argument_method_call_uses_invoking_dispatch() {
-    let module_ir = compile_native_instance_call(
-        "crypto",
-        Some("X509Certificate"),
-        Some(Expr::Number(1.0)),
-        "toLegacyObject",
-        Vec::new(),
-    );
-    let ir = build_function_ir(&module_ir);
-
-    assert!(
-        ir.contains("call double @js_native_call_method("),
-        "X509Certificate method calls must use the invoking dispatcher:\n{ir}"
-    );
-    assert!(
-        !ir.contains("@js_native_call_method_nullsafe("),
-        "the zero-argument property-read fallback returns a bound method closure:\n{ir}"
-    );
+fn zero_argument_native_calls_invoke_the_method_instead_of_reading_it() {
+    for (module, class, method) in [
+        ("crypto", "X509Certificate", "toLegacyObject"),
+        ("buffer", "Blob", "text"),
+        ("buffer", "Blob", "arrayBuffer"),
+        ("buffer", "File", "text"),
+    ] {
+        let module_ir = compile_native_instance_call(
+            module,
+            Some(class),
+            Some(Expr::Number(1.0)),
+            method,
+            Vec::new(),
+        );
+        let ir = build_function_ir(&module_ir);
+        assert!(
+            ir.contains("call double @js_native_call_method(")
+                && !ir.contains("@js_native_call_method_nullsafe("),
+            "{class}.{method}() must invoke the method:\n{ir}"
+        );
+    }
 }

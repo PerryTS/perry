@@ -69,6 +69,17 @@ await transporter.sendMail({
 });
 ```
 
+## node:buffer
+
+The third argument to `Buffer.indexOf`, `Buffer.lastIndexOf` and
+`Buffer.includes` can set an exclusive end position. Omitting it or passing
+`undefined` searches to the end of the buffer. A non-finite numeric end
+(`NaN`, `Infinity` or `-Infinity`) sets the end position to zero. A string
+in that position selects the encoding.
+
+For a `Blob` or `File` imported from `node:buffer`, await `value.text()` to
+read its contents as UTF-8 or `value.arrayBuffer()` to read the bytes.
+
 ## zlib (Compression)
 
 Native bindings via `perry-ext-zlib` (v0.5.541).

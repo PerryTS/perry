@@ -467,10 +467,11 @@
     let entry = ctx.strings.entry(method_idx);
     let bytes_global = format!("@{}", entry.bytes_global);
     let name_len = entry.byte_len.to_string();
-    // `undefined` and `null` threw before the arguments (`expr/member_base.rs`).
-    // The entry also answers a call without arguments as a member read, which
-    // an Agent's member never is (`is_native_dispatch_member`).
-    let entry_point = if class_name == Some("Agent") {
+    // Bare reads on these classes are PropertyGet in HIR. Asking the property
+    // dispatcher first would return the method itself for a zero-argument call.
+    let entry_point = if class_name == Some("Agent")
+        || (module == "buffer" && matches!(class_name, Some("Blob" | "File")))
+    {
         "js_native_call_method"
     } else {
         "js_native_call_method_nullsafe"
