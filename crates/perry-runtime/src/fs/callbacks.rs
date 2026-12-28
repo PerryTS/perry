@@ -356,6 +356,47 @@ pub extern "C" fn js_fs_exists_callback(path_value: f64, callback: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// `fs.exists[util.promisify.custom]`: the answer is the callback's only
+/// argument, which the general promisify wrapper would take for an error.
+pub(crate) fn exists_promise_form() -> f64 {
+    let closure = crate::closure::js_closure_alloc(
+        crate::fn_info!(#[realm("node:fs.exists.<promise form>")] export crate::fs::callbacks::fs_exists_promise, 1; with_name("exists"), with_declared(1)),
+        0,
+    );
+    crate::value::js_nanbox_pointer(closure as i64)
+}
+
+extern "C" fn fs_exists_promise(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    path_value: f64,
+) -> f64 {
+    let exists = js_fs_exists_sync(path_value) == 1;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::promise::js_promise_new() as i64,
+    ));
+    let settle =
+        crate::closure::js_closure_alloc(crate::fn_info!(fs_exists_settle, 1; with_declared(1)), 1);
+    crate::closure::js_closure_set_capture_f64(settle, 0, promise.get_nanbox_f64());
+    let answer = crate::value::JSValue::bool(exists).bits();
+    defer_fs_callback(settle, &[f64::from_bits(answer)]);
+    promise.get_nanbox_f64()
+}
+
+extern "C" fn fs_exists_settle(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    exists: f64,
+) -> f64 {
+    let promise = crate::closure::js_closure_get_capture_f64(closure, 0);
+    crate::promise::js_promise_resolve(
+        crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise,
+        exists,
+    );
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
 /// `fs.readdir(path[, options], callback)` — sync readdir + immediate callback.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readdir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {

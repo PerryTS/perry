@@ -419,9 +419,11 @@ pub(crate) unsafe fn nm_attach_domain(name: &str, value: f64, _addr: usize) -> f
     ctor.get_nanbox_f64()
 }
 #[inline(always)]
-pub(crate) unsafe fn nm_attach_fs(name: &str, value: f64, _addr: usize) -> f64 {
+pub(crate) unsafe fn nm_attach_fs(name: &str, value: f64, addr: usize) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let ctor = scope.root_nanbox_f64(attach("fs", name, value));
+    let ctor = scope.root_nanbox_f64(value);
+    callable_exports::nm_attach_fs(name, ctor.get_nanbox_f64(), addr);
+    attach("fs", name, ctor.get_nanbox_f64());
     if name.ends_with("Stream") {
         crate::fs::install_stream_methods(name, prototype(ctor.get_nanbox_f64()));
     }

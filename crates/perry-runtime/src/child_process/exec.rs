@@ -559,13 +559,14 @@ extern "C" fn cp_promisified_exec_file(
 /// / `promisify(execFile)` — `method` is `"exec"` or `"execFile"`. Node's
 /// custom-promisify hook resolves these to `{ stdout, stderr }`, which the
 /// general `util.promisify` path (resolving the single first-result value)
-/// can't reproduce; `util_promisify::js_util_promisify` detects the bound
-/// export and delegates here. #1857.
+/// can't reproduce. The export carries it as `[util.promisify.custom]`
+/// (`nm_attach_child_process`); `util_promisify::js_util_promisify` delegates
+/// here for an export minted without that. #1857.
 pub(crate) fn make_promisified_child_process(method: &str) -> f64 {
     let func = if method == "execFile" {
-        crate::fn_info!(cp_promisified_exec_file, 3; with_declared(3), with_length(2))
+        crate::fn_info!(#[realm("node:child_process.execFile.<promise form>")] export crate::child_process::exec::cp_promisified_exec_file, 3; with_name("execFile"), with_declared(3), with_length(0))
     } else {
-        crate::fn_info!(cp_promisified_exec, 2; with_declared(2))
+        crate::fn_info!(#[realm("node:child_process.exec.<promise form>")] export crate::child_process::exec::cp_promisified_exec, 2; with_name("exec"), with_declared(2), with_length(0))
     };
     let closure = js_closure_alloc(func, 0);
     crate::value::js_nanbox_pointer(closure as i64)

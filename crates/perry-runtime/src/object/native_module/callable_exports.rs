@@ -1890,18 +1890,39 @@ pub(crate) unsafe fn ensure_child_process_prototype(value: f64) -> f64 {
 }
 
 /// Attach the public `ChildProcess.prototype` so low-level constructed
-/// instances participate in ordinary `instanceof ChildProcess` checks.
+/// instances participate in ordinary `instanceof ChildProcess` checks, and the
+/// promise forms of `exec` and `execFile`.
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_child_process(
     property_name: &str,
     value: f64,
     _closure_addr: usize,
 ) -> f64 {
-    if property_name == "ChildProcess" {
-        ensure_child_process_prototype(value)
+    match property_name {
+        "ChildProcess" => ensure_child_process_prototype(value),
+        "exec" | "execFile" => with_promise_form(value, || {
+            crate::child_process::make_promisified_child_process(property_name)
+        }),
+        _ => value,
+    }
+}
+
+/// `fs.exists` calls back with the answer alone, so it carries a promise form.
+#[inline(always)]
+pub(crate) unsafe fn nm_attach_fs(property_name: &str, value: f64, _closure_addr: usize) -> f64 {
+    if property_name == "exists" {
+        with_promise_form(value, crate::fs::exists_promise_form)
     } else {
         value
     }
+}
+
+fn with_promise_form(value: f64, promise_form: impl FnOnce() -> f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(value);
+    let promise_form = promise_form();
+    crate::util_promisify::define_promisify_custom(function.get_nanbox_f64(), promise_form);
+    function.get_nanbox_f64()
 }
 
 #[inline(always)]
