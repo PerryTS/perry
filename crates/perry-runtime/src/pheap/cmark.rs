@@ -252,6 +252,17 @@ pub(super) struct Cm {
     pub late: usize,
     late_left: usize,
     pub closing_refused: u64,
+    /// Bytes of old cells with `fmark` (the old bytes when the cycle ends), and
+    /// the cells the ending collection reached itself.
+    pub live_bytes: usize,
+    pub end_cells: u64,
+    /// Weak holders the marker met: not scanned here, because a weak slot is no
+    /// edge; the ending collection's own trace scans them.
+    weak: Vec<usize>,
+    /// `PHEAP_CMARK_END=exact`: the cycle ends in the exact full collection, as under a check word.
+    exact_end: bool,
+    /// Unit tests of the exact end came first; a test of the other end asks for it.
+    pub end_in_tests: bool,
     pub row_roots: u64,
     inbox: Inbox,
     pub phase: Phase,
@@ -333,6 +344,11 @@ impl Cm {
         late: 0,
         late_left: 0,
         closing_refused: 0,
+        live_bytes: 0,
+        end_cells: 0,
+        weak: Vec::new(),
+        exact_end: false,
+        end_in_tests: false,
         row_roots: 0,
         inbox: Inbox::NEW,
         phase: Phase::Idle,
@@ -374,6 +390,12 @@ impl Cm {
         missed: 0,
     };
 
+    /// The cycle ends in the exact full collection: under a check word, whose
+    /// comparison it is, or by name.
+    fn exact(&self) -> bool {
+        self.exact_end || self.check != 0 || cfg!(test) && !self.end_in_tests
+    }
+
     pub fn read_env(&mut self) {
         let word = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
         self.young_log |= word("PHEAP_YOUNG_LOG").is_some();
@@ -386,6 +408,7 @@ impl Cm {
             };
         }
         self.log |= word("PHEAP_CMARK_LOG").is_some();
+        self.exact_end |= word("PHEAP_CMARK_END").is_some_and(|v| v == "exact");
         if let Some(n) = word("PHEAP_FULL_EVERY").and_then(|v| v.parse::<usize>().ok()) {
             self.full_every = n;
         }
@@ -520,6 +543,7 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
             if row(pg, g, 3, w).fetch_or(b, Relaxed) & b != 0 {
                 return false;
             }
+            cm.live_bytes += g.words as usize * 8;
             cm.stack
                 .push(pg.0 + g.hdr_words as usize * 8 + i * g.words as usize * 8);
         }
@@ -531,6 +555,7 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
             if lstate(run).fetch_or(L_FMARK, Relaxed) & L_FMARK != 0 {
                 return false;
             }
+            cm.live_bytes += run_pages(run) * PAGE;
             cm.stack.push(run + LARGE_HDR);
         }
     }
@@ -957,6 +982,10 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
             if cm.check >= 2 {
                 cm.scanned_cells.push(header);
             }
+            if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
+                cm.weak.push(header);
+                continue;
+            }
             cm.cur = header + HEADER;
             cm.cur_end = extent(cm, header).max(cm.cur);
             cm.scanned += HEADER;
@@ -1026,7 +1055,8 @@ pub fn run_to_end() {
 pub fn request_start() -> bool {
     let h = heap();
     h.read_env();
-    if !h.cm.on || h.cm.phase != Phase::Idle {
+    // A cycle starts on a swept heap: until then a request waits for the next one.
+    if !h.cm.on || h.cm.phase != Phase::Idle || h.sweeping() {
         return false;
     }
     h.cm.phase = Phase::Starting;
@@ -1048,6 +1078,7 @@ pub fn phase() -> Phase {
 /// `begin_young`, after the runs are closed.
 pub(super) fn at_begin_young(h: &mut Heap) {
     if h.cm.phase == Phase::Idle
+        && !h.sweeping()
         && h.cm.full_every != 0
         && (h.youngs + 1) % h.cm.full_every as u64 == 0
     {
@@ -1067,6 +1098,8 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     h.cm.spans.extend(h.regions.iter().map(|s| (s.base, s.n)));
     h.cm.stack.clear();
     h.cm.scanned_cells.clear();
+    h.cm.weak.clear();
+    (h.cm.live_bytes, h.cm.end_cells) = (0, 0);
     h.cm.reach.clear();
     h.cm.ctx = ("before-roots", "", 0);
     (h.cm.cur, h.cm.cur_end) = (0, 0);
@@ -1464,14 +1497,16 @@ pub(super) fn young_log_line(h: &Heap) {
 /// BORN MARKED: a cell that becomes old while `fmark` is in use (old birth,
 /// promotion) is exempt from the cycle.
 #[inline]
-pub(super) fn born_small(h: &Heap, pg: Page, i: usize) {
+pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
     if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
         pg.fmark(i >> 6).fetch_or(1u64 << (i & 63), Relaxed);
+        h.cm.live_bytes += pg.cell_words() * 8;
     }
 }
 #[inline]
-pub(super) fn born_large(h: &Heap, run: usize) {
+pub(super) fn born_large(h: &mut Heap, run: usize) {
     if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
+        h.cm.live_bytes += run_pages(run) * PAGE;
         lstate(run).fetch_or(L_FMARK, Relaxed);
     }
 }
@@ -1892,12 +1927,142 @@ pub fn check_after_trace() {
     h.cm.old_unmarked = unmarked;
 }
 
+/// The cycle is complete and ends by the marker's own row ([`begin_end`]), not
+/// by an exact trace.
+pub fn ends_by_row() -> bool {
+    BUILT && {
+        let h = heap();
+        h.cm.phase == Phase::Done && !h.cm.exact()
+    }
+}
+
+/// `fmark` of an old cell of this heap, also of one born after t0 (`target`
+/// knows the mappings of t0 only).
+fn in_row(header: usize) -> bool {
+    if header & (PAGE - 1) == LARGE_HDR {
+        return lstate(header - LARGE_HDR).load(Relaxed) & L_FMARK != 0;
+    }
+    let pg = Page::of(header);
+    let i = pg.slot_of(header);
+    pg.fmark(i >> 6).load(Relaxed) & (1u64 << (i & 63)) != 0
+}
+
+/// The thread's heap is gone: an open cycle is discarded, its log closed.
+pub(super) fn thread_exit(h: &mut Heap) {
+    if h.cm.starting {
+        STARTING.fetch_sub(1, Relaxed);
+    }
+    if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
+        crate::gc::cmark_log_open(false);
+    }
+    h.cm = Cm::NEW;
+}
+
+/// `PHEAP_CMARK_LOG`: user instructions of this thread since the ending
+/// collection began, by part, for the pause table.
+#[cfg(all(target_os = "linux", not(test)))]
+pub fn lap(name: &str) {
+    use std::cell::RefCell;
+    if !BUILT || !heap().cm.log {
+        return;
+    }
+    thread_local! { static L: RefCell<(i32, u64, String)> = const { RefCell::new((-2, 0, String::new())) }; }
+    L.with(|l| {
+        let mut l = l.borrow_mut();
+        if l.0 == -2 {
+            // perf_event_attr: type 0 (hardware), size, config 1 (instructions), exclude kernel and hypervisor.
+            let mut attr = [0u64; 16];
+            attr[0] = 128 << 32;
+            attr[1] = 1;
+            attr[5] = (1 << 5) | (1 << 6);
+            l.0 = unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) }
+                as i32;
+        }
+        let mut now = 0u64;
+        unsafe { libc::read(l.0, (&mut now as *mut u64).cast(), 8) };
+        if name == "begin" {
+            l.2.clear();
+        } else {
+            let part = format!(" {name}={}", now - l.1);
+            l.2 += &part;
+        }
+        if name == "rest" {
+            eprintln!("[cmark-pause]{}", l.2);
+        }
+        unsafe { libc::read(l.0, (&mut now as *mut u64).cast(), 8) };
+        l.1 = now;
+    });
+}
+#[cfg(not(all(target_os = "linux", not(test))))]
+pub fn lap(_: &str) {}
+
+/// THE END OF A CYCLE. `begin_full`'s place is taken: no mark is cleared. The
+/// collection marks in the marker's row, so its trace stops at every old cell
+/// the marker has. What it scans is what the marker could not: the roots and
+/// the stack, the young cells, the live old cells of the remembered list, the
+/// weak holders, and any old cell one of these names that the marker does not
+/// have. Returns the cells to scan besides the roots.
+pub fn begin_end() -> Vec<usize> {
+    let h = heap();
+    assert!(h.mode == Mode::Idle && ends_by_row());
+    lap("begin");
+    super::note_peak();
+    super::alloc::retire_all();
+    // The log is finished: every reference the program dropped since the
+    // marker's stack ran empty.
+    crate::gc::cmark_log_flush();
+    let before = h.cm.cells;
+    while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty()) {
+        step(&mut h.cm, usize::MAX);
+    }
+    h.cm.closing_cells = h.cm.cells - before;
+    crate::gc::cmark_log_open(false);
+    h.cm.phase = Phase::Idle;
+    h.cm.end_cells = 0;
+    let mut seeds = std::mem::take(&mut h.cm.weak);
+    h.cm.row_roots = seeds.len() as u64;
+    super::for_each_remembered(&mut |parent, _, _| {
+        if in_row(parent as usize) {
+            seeds.push(parent as usize);
+        }
+    });
+    let h = heap();
+    h.mode = Mode::Full;
+    h.judge = true;
+    lap("log_and_seeds");
+    seeds
+}
+
+/// The ending collection is over (`sweep::finish_end`).
+pub(super) fn ended(h: &mut Heap, swept: usize) {
+    h.cm.live = false;
+    h.cm.cycles += 1;
+    if h.cm.log {
+        eprintln!(
+            "[cmark-end] cycle={} live_bytes={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={}",
+            h.cm.cycles,
+            h.cm.live_bytes,
+            h.cm.cells,
+            h.cm.closing_cells,
+            h.cm.row_roots,
+            h.cm.end_cells,
+            swept,
+            h.regions.len()
+        );
+    }
+}
+
+#[cfg(test)]
+pub fn end_by_row_in_tests() {
+    heap().cm.end_in_tests = true;
+}
 /// Unit tests: the words, set directly.
 #[cfg(test)]
 pub fn configure(on: bool, check: u8, sab: u16) {
     let h = heap();
     h.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);
+    h.cm.end_in_tests = false;
 }
 #[cfg(test)]
 pub fn step_words(k: usize) -> bool {

@@ -37,14 +37,15 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
     if h.mode != super::Mode::Idle && !h.sabotage_births {
-        s |= L_MARK;
+        s |= h.lmark();
+        h.cm.live_bytes += if h.judge && !old { n * PAGE } else { 0 };
         h.births_in_gc += 1;
     }
     if finalize {
         s |= L_FINALIZE;
     }
     if old {
-        s |= L_MARK | L_AGE;
+        s = (s & !L_FMARK) | L_MARK | L_AGE;
         h.old_bytes += n * PAGE;
     } else {
         h.young_large.push(run);

@@ -732,6 +732,9 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
     }
     cmark::run_to_end();
+    if cmark::ends_by_row() {
+        return;
+    }
     // THE CLOSING STEP: one more young collection reports the roots and the
     // young cells' slots as they are now; the marker scans what that adds.
     if cmark::phase() == cmark::Phase::Done && !cmark::closing() {
@@ -761,6 +764,10 @@ fn cmark_takes_full() -> bool {
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    // Between collections only: the sweep of the last cycle is finished first.
+    if !crate::pheap::collecting() && !crate::pheap::collection_off() {
+        pheap_cycle::finish_pending_sweep();
+    }
     cmark_before_full(trigger);
     // Every request is answered before it gets here.
     // The scan origin of this collection.
@@ -788,7 +795,20 @@ fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcColl
     gc_drain_active_budgeted_cycle("full");
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     diagnostic_hooks::site_full_started(diagnostic_hooks::site_take_full_site(), trigger.kind);
+    let by_row = crate::pheap::cmark::ends_by_row();
     let outcome = GcCycleState::new_full(trigger).run_to_completion();
+    if by_row {
+        crate::pheap::cmark::lap("rest");
+    }
+    // Whoever asked for the memory gets it now; a cycle's own end leaves the sweep to the program's refills.
+    if matches!(
+        trigger.kind.progress_kind(GcCollectionKind::Full),
+        GcProgressKind::ExplicitSynchronous
+            | GcProgressKind::ExplicitFull
+            | GcProgressKind::EmergencyFull
+    ) {
+        pheap_cycle::finish_pending_sweep();
+    }
     // An embedded agent's soft heap limit (`agent_state`), checked on the
     // heap a full collection left.
     if crate::agent_state::active() {

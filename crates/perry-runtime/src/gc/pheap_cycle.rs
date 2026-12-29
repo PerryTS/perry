@@ -65,7 +65,17 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         dead_objects += 1;
     });
     let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
-    crate::pheap::finish_full();
+    if crate::pheap::sweep::judging() {
+        crate::pheap::cmark::lap("tables_and_hooks");
+        crate::pheap::sweep::finish_end();
+        crate::pheap::cmark::lap("young_pages");
+        // The verifier reads the rows of every page.
+        if crate::pheap::verify_enabled() {
+            finish_pending_sweep();
+        }
+    } else {
+        crate::pheap::finish_full();
+    }
     super::noroots::live_line("full");
     crate::pheap::verify_after_collection();
     let live = crate::pheap::old_bytes();
@@ -366,6 +376,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
     let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
     crate::pheap::finish_young();
+    crate::pheap::sweep::after_young(&mut finalize_swept);
     super::noroots::live_line("young");
     crate::pheap::verify_after_collection();
     feed_nursery_policy(entry_cap);
@@ -433,4 +444,23 @@ pub(crate) fn cmark_log_open(on: bool) {
 /// cmark: hand the local log chunk to the marker (the termination test).
 pub(crate) fn cmark_log_flush() {
     super::barrier::satb::satb_drain();
+}
+
+/// The hook of an old cell the sweep after a marking cycle found dead. The
+/// collection that ended the cycle pruned every table keyed by its address.
+fn finalize_swept(cell: *mut u8) {
+    unsafe {
+        super::oldgen::finalize_dead_arena_payload(
+            cell as *mut GcHeader,
+            cell.add(GC_HEADER_SIZE),
+            true,
+        )
+    };
+}
+
+/// Sweep what the last marking cycle left unswept.
+pub(crate) fn finish_pending_sweep() {
+    if crate::pheap::sweep::pending() {
+        crate::pheap::sweep::finish(&mut finalize_swept);
+    }
 }

@@ -2522,6 +2522,69 @@ mod cmark_tests {
         assert!(cmark::stats().2 >= 1 + 2 * W as u64);
     }
 
+    /// The cycle ends by the marker's row: nothing old is freed in the pause,
+    /// a dead old cell goes with the sweep of its page, a live one stays, and
+    /// young cells are judged at once.
+    #[test]
+    fn the_end_by_row_leaves_the_sweep_to_refills() {
+        set_verify(false);
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        let mut h = CmHost::default();
+        let ((p, kids), (dead, dead_kids)) = (family(), family());
+        h.roots.push(p);
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        assert!(cmark::phase() == cmark::Phase::Marking);
+        // Born during the cycle: one young cell held by an old one, one by nobody, one old birth.
+        let (y, garbage) = (super::young(TOTAL, false), super::young(TOTAL, false));
+        let o = born_old(TOTAL, false);
+        put(o, 0, y);
+        h.roots.push(o);
+        cmark::run_to_end();
+        collect_end(&mut h);
+        assert!(sweep::pending());
+        assert!(!cmark::request_start(), "no cycle starts on unswept pages");
+        let mut live = 0;
+        for_each_cell(&mut |c| {
+            let c = c.header as usize;
+            assert!(c != dead && !dead_kids.contains(&c) && c != garbage);
+            live += [p, y, o].contains(&c) as usize + kids.contains(&c) as usize;
+        });
+        assert_eq!(live, 3 + W);
+        let old = old_bytes();
+        // A young collection over unswept pages, then the program's own refills.
+        collect_young(&mut h);
+        let mut n = 0;
+        while sweep::pending() && n < 1 << 20 {
+            super::young(TOTAL, false);
+            n += 1;
+            if n % 4096 == 0 {
+                collect_young(&mut h);
+                sweep::after_young(&mut |_| {});
+            }
+        }
+        sweep::finish(&mut |_| {});
+        collect_young(&mut h);
+        assert_eq!(old_bytes(), old, "the marker's count is the swept heap's");
+        for &k in &kids {
+            assert!(is_cell_start(k) && get(p, kids.iter().position(|&x| x == k).unwrap()) == k);
+        }
+        // The next cycle starts from a clean row.
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        cmark::run_to_end();
+        collect_end(&mut h);
+        sweep::finish(&mut |_| {});
+        assert_eq!(old_bytes(), old);
+        // A thread that ends with a cycle open closes the log.
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        assert!(cmark::owns_log());
+        collect_full(&mut h);
+        assert!(!cmark::owns_log() && cmark::phase() == cmark::Phase::Idle);
+    }
+
     /// Plain object: a slot is overwritten; the old value lives on in a "register".
     #[test]
     fn store_into_an_old_object() {
