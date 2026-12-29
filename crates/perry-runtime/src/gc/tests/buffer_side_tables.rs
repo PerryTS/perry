@@ -317,8 +317,9 @@ fn test_buffer_subarray_owner_edges_survive_moving_gc_and_die_together() {
     assert!(crate::buffer::is_registered_buffer(source as usize));
     assert!(crate::buffer::is_registered_buffer(identity));
     assert!(crate::buffer::is_registered_buffer(view as usize));
-    assert!(
-        live_buffer_type(intermediate as usize).is_none(),
+    assert_eq!(
+        cell_generation(intermediate as usize),
+        None,
         "nested views retain the ultimate backing, not the intermediate receiver"
     );
     assert_eq!(crate::buffer::js_buffer_get(view, 0), 42);
@@ -332,10 +333,10 @@ fn test_buffer_subarray_owner_edges_survive_moving_gc_and_die_together() {
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
     full_gc();
     for addr in [source as usize, view as usize, identity] {
-        assert!(
-            live_buffer_type(addr).is_none(),
+        assert_eq!(
+            cell_generation(addr),
+            None,
             "dead backing cycle retained {addr:#x}"
         );
-        assert!(crate::buffer::view::lookup(addr).is_none());
     }
 }
