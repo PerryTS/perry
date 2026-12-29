@@ -9,7 +9,6 @@
     "perry-ext-argon2",
     "perry-ext-better-sqlite3",
     "perry-ext-parcel-watcher",
-    "perry-ext-pdf",
     "perry-ext-sharp",
     "perry-ext-bun"
   ],
@@ -51,7 +50,6 @@
       "perry-ext-http",
       "perry-ext-net",
       "perry-ext-parcel-watcher",
-      "perry-ext-pdf",
       "perry-ext-sharp",
       "perry-ext-ws",
       "perry-ext-zlib",
@@ -237,13 +235,6 @@
       "migration": "external-package",
       "what": "npm @parcel/watcher over notify. An archive of its own, linked only by programs that import it.",
       "platforms": "The package names cover macOS, Linux and Windows."
-    },
-    "perry-ext-pdf": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "@perryts/pdf: text, lines and pages. An archive of its own, linked only by programs that import it.",
-      "platforms": "Pure Rust with no platform code."
     },
     "perry-ext-sharp": {
       "category": "binding",

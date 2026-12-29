@@ -146,11 +146,6 @@ fn each_kind_of_function_has_its_permission() {
             "net:fetch",
         ),
         ("fetch.call(null, 'http://x.example/');", "net:fetch"),
-        (
-            "import fetch from 'node-fetch'; fetch('http://x.example/');",
-            "net:fetch",
-        ),
-        ("require('node-fetch')('http://x.example/');", "net:fetch"),
         ("const { env } = process; env.HOME;", "proc:env"),
         ("import { env } from 'process'; env.HOME;", "proc:env"),
         (
@@ -248,7 +243,6 @@ fn a_connection_needs_an_allowed_host() {
         "use(Reflect.get(fetch, 'call'));",
         "import http from 'http'; http.get.call(null, 'http://bad.example/');",
         "import net from 'net'; new net.Socket.prototype.constructor();",
-        "import fetch from 'node-fetch'; fetch('https://bad.example/');",
         "export const get = fetch;",
     ] {
         assert_eq!(refused_hosts(source), 1, "{source}");
@@ -262,7 +256,6 @@ fn a_connection_needs_an_allowed_host() {
         "import net from 'net'; net.connect(80, 'good.example');",
         "import net from 'net'; net.connect({ port: 80 });",
         "new WebSocket('wss://good.example/');",
-        "import fetch from 'node-fetch'; fetch('https://good.example/');",
         "typeof fetch;",
     ] {
         assert_eq!(refused_hosts(source), 0, "{source}");

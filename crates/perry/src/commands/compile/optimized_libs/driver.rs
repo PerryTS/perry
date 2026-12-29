@@ -218,8 +218,8 @@ pub(crate) fn build_optimized_libs(
             // pump and keepalive callback.
             //
             // Gate strictly on the MODULE name (not on `http-client`
-            // feature, which axios / node-fetch also map to), because those
-            // packages do not need the server dispatch adapters.
+            // feature): a client alone does not need the server dispatch
+            // adapters.
             if matches!(module_normalized, "http" | "https" | "http2") {
                 features.insert("external-http-server-pump");
                 // perry-ext-http depends on perry-ext-net, whose TLS client
