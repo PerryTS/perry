@@ -44,9 +44,41 @@ fn an_old_reclaim_starts_a_cycle_and_the_next_young_request_ends_it() {
     assert_eq!(old_reclaim(), (0, 0), "the open cycle is the reclaim");
     assert!(cmark::phase() == cmark::Phase::Marking);
     cmark::run_to_end(0);
+    assert!(!cmark::is_the_old_reclaim(), "it is due now: the end");
     assert_eq!(young(), (0, 1), "a cycle that is done ends at the request");
     assert!(cmark::phase() == cmark::Phase::Idle);
     assert!(!cmark::is_the_old_reclaim());
+}
+
+/// External bytes advance the marker, although the page heap hands out nothing:
+/// when they reach the limit of the open cycle, all of it is marked.
+#[test]
+fn external_births_mark_the_open_cycle() {
+    let _guards = fixture();
+    let keep = (js_shadow_slot_get(KEEP) & POINTER_MASK) as *mut crate::ObjectHeader;
+    // A chain of old objects behind the rooted one.
+    let mut next = 0;
+    for _ in 0..2000 {
+        let old = unsafe { alloc_old_test_object(1).0 };
+        crate::object::js_object_set_field(old, 0, crate::JSValue::from_bits(next));
+        next = ptr_bits(old as usize);
+    }
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(next));
+    marker_on();
+    assert_eq!(old_reclaim(), (1, 0));
+    assert!(!cmark::step_words(8), "the chain is not marked yet");
+    let (mut born, step) = (0, 1 << 10);
+    while cmark::phase() == cmark::Phase::Marking {
+        assert!(
+            !cmark::outgrown(),
+            "the limit came before the marking ended"
+        );
+        gc_note_external_side_alloc(step);
+        born += step;
+    }
+    assert!(cmark::phase() == cmark::Phase::Done && !cmark::is_the_old_reclaim());
+    assert_eq!(old_reclaim(), (0, 1), "the request that ends it");
+    gc_note_external_side_free(born);
 }
 
 /// The old bytes grew by a band during the marking: the reclaim runs now.

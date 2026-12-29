@@ -419,25 +419,25 @@
   "crates/perry-runtime/src/arena/layarea.rs::FIRST": {
     "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; no assertion reads it. Re-audited for the page heap: padding of LayState for 32-bit targets; FIRST is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "106ffb1557936aa14e73a9f27f36022133df41db62d686642c1db493426a5aef"
+      "crates/perry-runtime/src/arena/layarea.rs": "876fb70abbcd3508de38c80b374ad7573f69bd8cbea9d7ee3d924a24f536d6fc"
     }
   },
   "crates/perry-runtime/src/arena/layarea.rs::MAX": {
     "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; the assertions name the constants of integer types (usize::MAX). Re-audited for the page heap: padding of LayState for 32-bit targets; MAX is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/layarea.rs": "106ffb1557936aa14e73a9f27f36022133df41db62d686642c1db493426a5aef"
+      "crates/perry-runtime/src/arena/layarea.rs": "876fb70abbcd3508de38c80b374ad7573f69bd8cbea9d7ee3d924a24f536d6fc"
     }
   },
   "crates/perry-runtime/src/gc/pheap_cycle.rs::ON": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_YOUNG_TRACE switch; the hits are the word ON in assertion messages. Re-audited for the page heap: ON is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/pheap_cycle.rs": "d2a33a5c94535de5a7107196c4294408ebe2a4d531933344d683980eaea7caff"
+      "crates/perry-runtime/src/gc/pheap_cycle.rs": "870d237138ad03fc9205082a2309a84c36e820d114236a3f67156f1b9dfeddbe"
     }
   },
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "e2000a3161ef747b712e5c3313ef44d88c01b9283591de4b2b82da56ffd3be74"
+      "crates/perry-runtime/src/pheap/mod.rs": "e30454742ea92dbf5e90b56322b0caeceb82d9b957671c5f13e2d30ad8546969"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {

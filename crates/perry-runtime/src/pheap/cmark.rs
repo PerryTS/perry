@@ -71,37 +71,10 @@ pub enum Phase {
     Done,
 }
 
-pub const SAB_NOSTART: u16 = 1;
-pub const SAB_NOYOUNGSNAP: u16 = 2;
-pub const SAB_NOBORNMARK: u16 = 4;
-pub const SAB_EARLYEND: u16 = 8;
-pub const SAB_NOVALIDATE: u16 = 16;
-/// The starting collection keeps the young-only scope of the logged root tables.
-pub const SAB_YOUNGSCOPE: u16 = 32;
-/// No closing step.
-pub const SAB_NOCLOSE: u16 = 64;
-/// A young collection inside a cycle closes the log (as before the fix).
-pub const SAB_MINORDISARM: u16 = 128;
-/// The hand-over drops every logged word.
-pub const SAB_NOLOG: u16 = 256;
-/// The marker does not follow the shape row a live cell names.
-pub const SAB_NOROWS: u16 = 512;
-/// `noweakread`: no weak read hands the marker its value ([`weak_read`]).
-pub const SAB_NOWEAKLOG: u16 = 1024;
-/// The starting collection does not report the slots of a cell it promotes.
-/// The marker never scans such a cell (it is born marked), so the old cells
-/// only it names stay white.
-pub const SAB_NOPROMOSLOTS: u16 = 2048;
-
-/// Malloc cells are ignored: not marked when named, at birth or by the
-/// starting collection.
-pub const SAB_NOMALLOC: u16 = 4096;
-
-/// `noids`: the marker drops the handle ids it meets.
-pub const SAB_NOIDS: u16 = 8192;
-
-/// `nonotes`: the marker follows a row's words but leaves no carrier note.
-pub const SAB_NONOTES: u16 = 16384;
+mod lap;
+mod words;
+pub use lap::lap;
+pub use words::*;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
@@ -170,8 +143,9 @@ impl Inbox {
 }
 
 /// The program thread hands its log chunk to the marker and gets an empty one
-/// of the same capacity back. Returns the number of words handed.
-pub fn hand_over(chunk: &mut Vec<u64>) -> usize {
+/// of the same capacity back. Returns the number of words handed. `read_now`: a
+/// store filled the chunk (a drain asks from inside the marker's own calls).
+pub fn hand_over(chunk: &mut Vec<u64>, read_now: bool) -> usize {
     let n = chunk.len();
     if n == 0 {
         return 0;
@@ -185,6 +159,15 @@ pub fn hand_over(chunk: &mut Vec<u64>) -> usize {
         chunk.clear();
         return n;
     }
+    // Between collections the marker is on this thread: it reads the chunk at
+    // once, so the store that fills a chunk pays for its words. Queued, the
+    // words of every store since the last slice wait for one slice, and those
+    // of every store since marking terminated for the end's pause.
+    if read_now && h.mode == Mode::Idle && h.cm.late == 0 {
+        read_log(&mut h.cm, chunk);
+        chunk.clear();
+        return n;
+    }
     let cap = chunk.capacity();
     h.cm.inbox
         .put(std::mem::replace(chunk, Vec::with_capacity(cap)));
@@ -194,13 +177,17 @@ pub fn hand_over(chunk: &mut Vec<u64>) -> usize {
 /// The marker's side of the hand-over: every chunk in the queue.
 fn take_log(cm: &mut Cm) {
     for chunk in cm.inbox.take() {
-        cm.logged += chunk.len() as u64;
-        for w in chunk {
-            if cm.check == 3 {
-                cm.t0_logged += t0_cell(cm, w).is_some() as u64;
-            }
-            visit_word(cm, w);
+        read_log(cm, &chunk);
+    }
+}
+/// The old cells a chunk names are marked and pushed.
+fn read_log(cm: &mut Cm, chunk: &[u64]) {
+    cm.logged += chunk.len() as u64;
+    for &w in chunk {
+        if cm.check == 3 {
+            cm.t0_logged += t0_cell(cm, w).is_some() as u64;
         }
+        visit_word(cm, w);
     }
 }
 
@@ -338,6 +325,9 @@ pub(super) struct Cm {
     pub handed: usize,
     /// The old bytes at t0 and one band of the full's trigger more.
     grow_limit: usize,
+    /// At t0: that reading, and the old bytes of the page heap.
+    grow_from: usize,
+    t0_old_bytes: usize,
     /// `PHEAP_CMARK_LOG`: the longest slice of the cycle.
     slice_max_us: u64,
     /// `PHEAP_CMARK_CHECK`, between `close` and the comparison: the old cells
@@ -426,6 +416,8 @@ impl Cm {
         scanned: 0,
         handed: 0,
         grow_limit: 0,
+        grow_from: 0,
+        t0_old_bytes: 0,
         slice_max_us: 0,
         old_unmarked: Vec::new(),
         checking: false,
@@ -477,24 +469,8 @@ impl Cm {
         }
         if let Ok(v) = std::env::var("PHEAP_SABOTAGE") {
             for n in v.split(',') {
-                self.sab |= match n {
-                    "nostart" => SAB_NOSTART,
-                    "noyoungsnap" => SAB_NOYOUNGSNAP,
-                    "nobornmark" => SAB_NOBORNMARK,
-                    "earlyend" => SAB_EARLYEND,
-                    "novalidate" => SAB_NOVALIDATE,
-                    "youngscope" => SAB_YOUNGSCOPE,
-                    "noclose" => SAB_NOCLOSE,
-                    "minordisarm" => SAB_MINORDISARM,
-                    "nolog" => SAB_NOLOG,
-                    "norows" => SAB_NOROWS,
-                    "noweakread" | "noweaklog" => SAB_NOWEAKLOG,
-                    "nopromoslots" => SAB_NOPROMOSLOTS,
-                    "nomalloc" => SAB_NOMALLOC,
-                    "noids" => SAB_NOIDS,
-                    "nonotes" => SAB_NONOTES,
-                    _ => 0,
-                };
+                let word = WORDS.iter().find(|(word, _)| *word == n);
+                self.sab |= word.map_or(0, |(_, bit)| *bit);
             }
         }
         if let Some(n) = word("PHEAP_CMARK_LATE").and_then(|v| v.parse::<usize>().ok()) {
@@ -1233,13 +1209,16 @@ fn try_finish(h: &mut Heap) -> bool {
     take_log(&mut h.cm);
     if h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty() {
         h.cm.phase = Phase::Done;
+        // An answer "nothing is due" was given for an open cycle.
+        crate::gc::trigger_watermark::retire_trigger_watermark();
         return true;
     }
     false
 }
 
 /// THE PROGRAM-THREAD DRIVER: a refill handed out `bytes`. The marker must have scanned as
-/// many bytes of old cells since t0 as refills have handed out since t0.
+/// many bytes of old cells since t0 as refills have handed out since t0 ([`external_born`]:
+/// and external births).
 #[inline(never)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;
@@ -1257,6 +1236,27 @@ pub(super) fn slice(h: &mut Heap, bytes: usize) {
     if let Some(start) = start {
         h.cm.slice_max_us = h.cm.slice_max_us.max(start.elapsed().as_micros() as u64);
     }
+}
+
+/// External bytes were born (a `Buffer`'s store, a `Map`'s table). They count
+/// into the reading that asks for the old reclaim and the page heap hands out
+/// none of them, so without this a program that grows by them alone never gets
+/// a slice: the cycle stays open for a whole band of garbage and is then marked
+/// in the pause. The pace is the trigger's: when the reading arrives at the
+/// limit where the cycle is no longer waited for, all bytes that were old at t0
+/// have been owed.
+pub fn external_born(bytes: usize) {
+    if !BUILT {
+        return;
+    }
+    let h = heap();
+    if h.cm.phase != Phase::Marking || h.mode != Mode::Idle {
+        return;
+    }
+    let grown = crate::gc::cmark_old_bytes().saturating_sub(h.cm.grow_from);
+    let band = h.cm.grow_limit.saturating_sub(h.cm.grow_from).max(1);
+    let owed = (h.cm.t0_old_bytes as u128 * grown.min(band) as u128 / band as u128) as usize;
+    slice(h, bytes.max(owed.saturating_sub(h.cm.handed)));
 }
 
 /// The marker run to completion (a synchronous full: `gc()`, out of memory).
@@ -1310,12 +1310,15 @@ pub fn outgrown() -> bool {
     crate::gc::cmark_old_bytes() >= heap().cm.grow_limit
 }
 /// A cycle is open and owes the reclaim of the old bytes, unless they outgrew it.
+/// Once marking has terminated the reclaim runs when it is asked for: it is the
+/// cycle's end.
 pub fn is_the_old_reclaim() -> bool {
     BUILT
         && match heap().cm.phase {
             Phase::Idle => false,
             Phase::Starting => true,
-            Phase::Marking | Phase::Done => !outgrown(),
+            Phase::Marking => !outgrown(),
+            Phase::Done => false,
         }
 }
 
@@ -1396,7 +1399,9 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
+    h.cm.grow_from = crate::gc::cmark_old_bytes();
     h.cm.grow_limit = crate::gc::cmark_growth_limit();
+    h.cm.t0_old_bytes = h.old_bytes;
     h.cm.slice_max_us = 0;
     if h.cm.check == 3 {
         t0_copy(h);
@@ -2251,44 +2256,6 @@ pub(super) fn thread_exit(h: &mut Heap) {
     h.cm = Cm::NEW;
 }
 
-/// `PHEAP_CMARK_LOG`: user instructions of this thread since the ending
-/// collection began, by part, for the pause table.
-#[cfg(all(target_os = "linux", not(test)))]
-pub fn lap(name: &str) {
-    use std::cell::RefCell;
-    if !BUILT || !heap().cm.log {
-        return;
-    }
-    thread_local! { static L: RefCell<(i32, u64, String)> = const { RefCell::new((-2, 0, String::new())) }; }
-    L.with(|l| {
-        let mut l = l.borrow_mut();
-        if l.0 == -2 {
-            // perf_event_attr: type 0 (hardware), size, config 1 (instructions), exclude kernel and hypervisor.
-            let mut attr = [0u64; 16];
-            attr[0] = 128 << 32;
-            attr[1] = 1;
-            attr[5] = (1 << 5) | (1 << 6);
-            l.0 = unsafe { libc::syscall(libc::SYS_perf_event_open, attr.as_ptr(), 0, -1, -1, 0) }
-                as i32;
-        }
-        let mut now = 0u64;
-        unsafe { libc::read(l.0, (&mut now as *mut u64).cast(), 8) };
-        if name == "begin" {
-            l.2.clear();
-        } else {
-            let part = format!(" {name}={}", now - l.1);
-            l.2 += &part;
-        }
-        if name == "rest" {
-            eprintln!("[cmark-pause]{}", l.2);
-        }
-        unsafe { libc::read(l.0, (&mut now as *mut u64).cast(), 8) };
-        l.1 = now;
-    });
-}
-#[cfg(not(all(target_os = "linux", not(test))))]
-pub fn lap(_: &str) {}
-
 /// THE END OF A CYCLE. `begin_full`'s place is taken: no mark is cleared. The
 /// collection marks in the marker's row, so its trace stops at every old cell
 /// the marker has. What it scans is what the marker could not: the roots and
@@ -2347,11 +2314,12 @@ pub(super) fn ended(h: &mut Heap, swept: usize) {
     h.cm.cycles += 1;
     if h.cm.log {
         eprintln!(
-            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={} handed={} slice_max_us={}",
+            "[cmark-end] cycle={} live_bytes={} malloc_rows={malloc_rows} malloc_cells={} marker_cells={} logged={} log_cells={} weak_holders={} end_cells={} swept_in_pause={} regions={} handed={} slice_max_us={}",
             h.cm.cycles,
             h.cm.live_bytes,
             h.cm.malloc_cells,
             h.cm.cells,
+            h.cm.logged,
             h.cm.closing_cells,
             h.cm.row_roots,
             h.cm.end_cells,
@@ -2374,6 +2342,16 @@ pub fn configure(on: bool, check: u8, sab: u16) {
     h.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);
     h.cm.end_in_tests = false;
+}
+/// Unit tests: the logged words that wait for the marker.
+#[cfg(test)]
+pub fn queued_log_words() -> usize {
+    heap().cm.inbox.words.load(Relaxed)
+}
+/// Unit tests: the closing step may feed the marker every root word.
+#[cfg(test)]
+pub fn owe_all_in_tests() {
+    heap().cm.owed = OW_ALL;
 }
 /// Unit tests: the old bytes grew by the whole band.
 #[cfg(test)]
