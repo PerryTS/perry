@@ -784,6 +784,12 @@ pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
     rep: u64,
 ) -> *mut ObjectHeader {
     let shape_id = LayoutWord(shape_id);
+    // The layout the compiler claims for a literal class is the one every
+    // instance is born on.
+    debug_assert!(
+        !crate::object::layout_desc::class_has_literal_family(class_id),
+        "class {class_id} has a fixed literal layout; this birth leaves it"
+    );
 
     // The key count comes from the shape the module-init code minted beside
     // this keys global: the global holds only the array, and the array can

@@ -777,3 +777,38 @@ fn worker_program_descriptor_names_this_agents_slots() {
         "the keys slot is this agent's address"
     );
 }
+
+/// A record of the table is born on its class's fixed layout, as the same
+/// literal is outside a table.
+#[test]
+fn a_table_record_names_its_class_layout() {
+    use crate::layout_families::{FactsLate, compute_image_with_facts};
+    use std::collections::BTreeMap;
+    let module = fixture(80, 4);
+    let class = &module.classes[0];
+    let text = |deleted: bool| {
+        let facts = BTreeMap::from([(
+            class.id,
+            FactsLate {
+                birth: class.fields.iter().map(|f| f.name.clone()).collect(),
+                late: Vec::new(),
+                deleted,
+            },
+        )]);
+        let mut options = super::super::class_field_barrier_tests::ir_opts();
+        options.program_layouts = std::sync::Arc::new(compute_image_with_facts(
+            [("literal_descriptor_test", &module)],
+            true,
+            true,
+            &BTreeMap::new(),
+            &facts,
+            &crate::layout_families::FromHir,
+        ));
+        String::from_utf8(crate::compile_module(&module, options).expect("fixture lowers")).unwrap()
+    };
+    let named = format!("ptr @perry_layout_class_{} }}", class.id);
+    let on_layout = text(true);
+    assert!(on_layout.contains("call double @js_value_from_literal_descriptor("));
+    assert!(on_layout.contains(&named), "the record names {named}");
+    assert!(!text(false).contains(&named));
+}

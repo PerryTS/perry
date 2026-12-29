@@ -29,6 +29,7 @@
 //! which no ShapeId carries (object model §3.6; set by `object::shadow`).
 
 mod literal_birth;
+pub(crate) use literal_birth::alloc_literal_layout;
 pub use literal_birth::perry_alloc_literal_layout;
 mod optional_family;
 

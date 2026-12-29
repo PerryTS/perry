@@ -19,10 +19,59 @@ pub struct LiteralShape {
     pointer_mask: *const u64,
     pointer_mask_len: u32,
     /// Capacity only; descriptor payload still contains exactly field_count values.
-    /// This occupies existing LP64 padding, preserving the 64-byte record stride.
+    /// This occupies LP64 padding.
     allocation_width: u32,
     /// The birth rep codegen gave the shape id (charter step 5).
     rep: u64,
+    /// The layout descriptor of a class born on a fixed layout, else null.
+    /// Its first `field_count` slots are the literal's keys in source order.
+    layout: *const crate::object::layout_desc::PerryLayoutDesc,
+}
+
+impl LiteralShape {
+    /// A record of `field_count` values on `layout`.
+    #[cfg(test)]
+    pub(crate) fn on_layout(
+        layout: *const crate::object::layout_desc::PerryLayoutDesc,
+        field_count: u32,
+    ) -> Self {
+        Self {
+            class_id: 0,
+            field_count,
+            keys_slot: std::ptr::null(),
+            shape_id_slot: std::ptr::null(),
+            raw_mask: std::ptr::null(),
+            raw_mask_len: 0,
+            pointer_mask: std::ptr::null(),
+            pointer_mask_len: 0,
+            allocation_width: field_count,
+            rep: 0,
+            layout,
+        }
+    }
+
+    /// One record, before its values: on the class's fixed layout when it has
+    /// one, as every other birth of the class is.
+    fn bear(&self) -> Option<*mut crate::object::ObjectHeader> {
+        if !self.layout.is_null() {
+            // SAFETY: codegen names a literal-section descriptor of this program.
+            return Some(unsafe { crate::object::layout_desc::alloc_literal_layout(self.layout) });
+        }
+        if self.keys_slot.is_null() || self.shape_id_slot.is_null() {
+            return None;
+        }
+        Some(
+            crate::object::alloc::js_object_alloc_class_inline_keys_stamped(
+                self.class_id,
+                0,
+                self.allocation_width,
+                JSValue::from_bits(unsafe { *self.keys_slot }).as_pointer::<super::ArrayHeader>()
+                    as *mut super::ArrayHeader,
+                unsafe { *self.shape_id_slot },
+                self.rep,
+            ),
+        )
+    }
 }
 
 struct Reader<'a> {
@@ -88,19 +137,7 @@ impl Reader<'_> {
             7 => {
                 let index = self.u32()? as usize;
                 let shape = self.shapes.get(index)?;
-                if shape.keys_slot.is_null() || shape.shape_id_slot.is_null() {
-                    return None;
-                }
-                let object = crate::object::alloc::js_object_alloc_class_inline_keys_stamped(
-                    shape.class_id,
-                    0,
-                    shape.allocation_width,
-                    JSValue::from_bits(unsafe { *shape.keys_slot })
-                        .as_pointer::<super::ArrayHeader>()
-                        as *mut super::ArrayHeader,
-                    unsafe { *shape.shape_id_slot },
-                    shape.rep,
-                );
+                let object = shape.bear()?;
                 for i in 0..shape.field_count {
                     let value = self.value(depth + 1)?;
                     crate::object::js_object_set_field(object, i, value);
@@ -197,15 +234,32 @@ pub extern "C" fn js_enum_from_literal_descriptor(
             return image;
         }
     }
-    replay_enum_stores(stores, stores_len, strict)
+    let layout = if shapes.is_null() || shape_count == 0 {
+        std::ptr::null()
+    } else {
+        // SAFETY: codegen passes `shape_count` records.
+        unsafe { (*shapes).layout }
+    };
+    replay_enum_stores(layout, stores, stores_len, strict)
 }
 
 /// The enum IIFE's stores on a new `{}`, in source order. Each value and
 /// key is built before its store, which may run program code (an accessor
-/// on `%Object.prototype%`) and collect.
-fn replay_enum_stores(stores: *const u8, stores_len: u32, strict: i32) -> f64 {
+/// on `%Object.prototype%`) and collect. An enum whose class has a fixed
+/// layout starts on it, every key absent: each store fills its key's slot.
+fn replay_enum_stores(
+    layout: *const crate::object::layout_desc::PerryLayoutDesc,
+    stores: *const u8,
+    stores_len: u32,
+    strict: i32,
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc_plain(0));
+    let object = scope.root_raw_mut_ptr(if layout.is_null() {
+        crate::object::js_object_alloc_plain(0)
+    } else {
+        // SAFETY: a literal-section descriptor of this program.
+        unsafe { crate::object::layout_desc::alloc_literal_layout(layout) }
+    });
     if stores.is_null() || stores_len == 0 {
         return object.with_const_ptr::<u8, _>(|p| crate::value::js_nanbox_pointer(p as i64));
     }
@@ -265,10 +319,10 @@ mod tests {
 
     #[test]
     #[cfg(target_pointer_width = "64")]
-    fn literal_shape_reservation_fits_existing_lp64_record() {
-        // Codegen emits arrays of these C records. Keep the original stride
-        // and offsets of existing fields when adding capacity metadata.
-        assert_eq!(std::mem::size_of::<LiteralShape>(), 64);
+    fn literal_shape_record_has_codegens_lp64_layout() {
+        // Codegen emits arrays of these C records.
+        assert_eq!(std::mem::size_of::<LiteralShape>(), 72);
+        assert_eq!(std::mem::offset_of!(LiteralShape, layout), 64);
         assert_eq!(std::mem::offset_of!(LiteralShape, allocation_width), 52);
         assert_eq!(std::mem::offset_of!(LiteralShape, pointer_mask), 40);
         assert_eq!(std::mem::offset_of!(LiteralShape, rep), 56);
@@ -311,6 +365,7 @@ mod tests {
             pointer_mask_len: 1,
             allocation_width: 3,
             rep: 0,
+            layout: std::ptr::null(),
         };
         // {id:-0, name:"snowman☃"}, using the public compiler/runtime ABI.
         let mut bytes = vec![7, 0, 0, 0, 0, 0];
@@ -398,6 +453,7 @@ mod tests {
             pointer_mask_len: 0,
             allocation_width: 2,
             rep: 0,
+            layout: std::ptr::null(),
         };
         for bytes in [
             &[0_u8][..],
