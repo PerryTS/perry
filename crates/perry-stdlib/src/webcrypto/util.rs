@@ -589,6 +589,7 @@ pub(super) fn bool_from_jsvalue(bits: u64) -> bool {
     matches!(bits, TAG_TRUE)
 }
 
+/// The usages in the `key_ops` of a JWK, `None` when one is no key usage.
 pub(super) unsafe fn key_usages_from_jsvalue(bits: u64) -> Option<u32> {
     let is_array =
         JSValue::from_bits(perry_runtime::array::js_array_is_array(f64::from_bits(bits)).to_bits());
@@ -862,18 +863,14 @@ pub(super) fn ml_kem_public_der_from_bytes(algo: KeyAlgo, public_bytes: &[u8]) -
     }
 }
 
-pub(super) unsafe fn validate_key_usages(
+pub(super) fn validate_key_usages(
     algo: KeyAlgo,
     kind: KeyKind,
-    usages_bits: u64,
+    usages: u32,
     empty_allowed: bool,
     empty_message: &'static str,
     bad_message: &'static str,
 ) -> Result<u32, (&'static str, &'static str)> {
-    let usages = match key_usages_from_jsvalue(usages_bits) {
-        Some(u) => u,
-        None => return Err(("SyntaxError", bad_message)),
-    };
     let supported = supported_usages(algo, kind);
     if usages & !supported != 0 {
         return Err(("SyntaxError", bad_message));
@@ -884,16 +881,12 @@ pub(super) unsafe fn validate_key_usages(
     Ok(usages)
 }
 
-pub(super) unsafe fn validate_key_pair_usages(
+pub(super) fn validate_key_pair_usages(
     algo: KeyAlgo,
-    usages_bits: u64,
+    requested: u32,
     empty_message: &'static str,
     bad_message: &'static str,
 ) -> Result<(u32, u32), (&'static str, &'static str)> {
-    let requested = match key_usages_from_jsvalue(usages_bits) {
-        Some(u) => u,
-        None => return Err(("SyntaxError", bad_message)),
-    };
     let private_supported = supported_usages(algo, KeyKind::Private);
     let public_supported = supported_usages(algo, KeyKind::Public);
     if requested & !(private_supported | public_supported) != 0 {

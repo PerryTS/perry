@@ -894,16 +894,15 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     // only need the `runInAsyncScope` shape.
     class("async_hooks", "AsyncResource"),
     class("async_hooks", "AsyncLocalStorage"),
+    property("argon2", "argon2d"),
+    property("argon2", "argon2i"),
+    property("argon2", "argon2id"),
     method_sig(
         "argon2",
         "hash",
         false,
         None,
-        &[ParamSpec::Named {
-            name: "password",
-            ty: TypeSpec::String,
-            optional: false,
-        }],
+        &[p_any("password"), ARGON2_OPTIONS],
         TypeSpec::Any,
     ),
     method_sig(
@@ -911,19 +910,16 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "verify",
         false,
         None,
-        &[
-            ParamSpec::Named {
-                name: "hash",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-            ParamSpec::Named {
-                name: "password",
-                ty: TypeSpec::String,
-                optional: false,
-            },
-        ],
+        &[p_str("digest"), p_any("password"), ARGON2_OPTIONS],
         TypeSpec::Any,
+    ),
+    method_sig(
+        "argon2",
+        "needsRehash",
+        false,
+        None,
+        &[p_str("digest"), ARGON2_OPTIONS],
+        TypeSpec::Bool,
     ),
     method_sig(
         "bcrypt",

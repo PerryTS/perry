@@ -1046,7 +1046,7 @@ pub extern "C" fn js_tty_write_stream_new(fd: f64) -> f64 {
 }
 
 /// `write` of a constructed `tty.WriteStream`: writes to the fd captured at
-/// construction.
+/// construction. The default encoding of `process.stdout` is not its own.
 extern "C" fn js_tty_write_stream_write(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -1055,7 +1055,7 @@ extern "C" fn js_tty_write_stream_write(
     arg3: f64,
 ) -> f64 {
     let fd = crate::closure::js_closure_get_capture_f64(closure, 0) as i32;
-    crate::os::write_chunk_to_fd(fd, chunk, arg2, arg3)
+    crate::os::write_chunk_in_encoding(fd, 0, chunk, arg2, arg3)
 }
 
 pub(crate) fn is_tty_stream_instance(value: f64, class_name: &str) -> bool {

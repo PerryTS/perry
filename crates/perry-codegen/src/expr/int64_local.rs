@@ -420,6 +420,32 @@ pub(crate) fn store_int(
     true
 }
 
+/// Hold counter `id` in an i32 slot instead of its i64 slot, for a loop copy
+/// whose proof keeps the counter inside int32. [`widen`] ends it on the normal
+/// exit and before the slow copy. A `return` or a jump to an outer label leaves
+/// the i64 slot stale: the counter must be the loop's own `let`, dead there.
+/// `None` when the local has no i64 slot.
+pub(crate) fn narrow(ctx: &mut FnCtx<'_>, id: u32) -> Option<IntSlot> {
+    let low = load_low32(ctx, id)?;
+    let ptr = ctx.func.alloca_entry(I32);
+    ctx.block().store(I32, &low, &ptr);
+    ctx.i32_counter_slots.insert(id, ptr);
+    ctx.local_slot_reps.insert(id, SlotRep::I32);
+    ctx.i64_local_slots.remove(&id)
+}
+
+/// Give counter `id` its i64 slot back and store the value of its i32 slot
+/// `narrowed` there.
+pub(crate) fn widen(ctx: &mut FnCtx<'_>, id: u32, wide: &IntSlot, narrowed: &str) {
+    ctx.i32_counter_slots.remove(&id);
+    ctx.i64_local_slots.insert(id, wide.clone());
+    ctx.local_slot_reps.insert(id, SlotRep::I64);
+    if !ctx.block().is_terminated() {
+        let value = ctx.block().load(I32, narrowed);
+        store_int(ctx, id, I32, &value);
+    }
+}
+
 /// `id = value` for a local with an i64 slot: the assignment's Number, or
 /// `None` when the local has no such slot. An exact integer chain is
 /// computed and stored as an i64; check mode takes the double path, which
