@@ -77,15 +77,18 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
  "page heap: the value must name the same cell after the call, and a collection must have reached it"
 );
         assert_eq!(crate::array::js_array_get_f64(moved as *mut _, 0), 42.0);
-        if crate::arena::pointer_in_nursery(moved) {
-            let slot = crate::array::array_elements_ptr(arr) as usize;
-            assert!(
-                old_page_has_recorded_slot(crate::arena::generation_page_for_addr(slot)),
-                "a promoted container must remember its still-young child"
-            );
-        }
-        // The next minor finds the child through that entry and rewrites it.
+        // The child has survived one collection, its container two.
+        assert_eq!(cell_generation(moved), Some(crate::pheap::Gen::Survivor));
+        assert!(
+            crate::pheap::reads_slot(
+                header as *mut u8,
+                crate::array::array_elements_ptr(arr) as usize
+            ),
+            "a promoted container must remember its still-young child"
+        );
+        // The next minor reaches the child through that entry alone.
         let _ = collect_minor_trace(GcTriggerKind::Direct);
+        assert_eq!(cell_generation(moved), Some(crate::pheap::Gen::Old));
         let again = slot_value(arr, 0);
         assert_eq!(crate::array::js_array_get_f64(again as *mut _, 0), 42.0);
         assert_eq!(

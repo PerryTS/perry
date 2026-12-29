@@ -542,8 +542,8 @@ fn arming_walk_skips_block(data: usize, end: usize) -> bool {
     )
 }
 
-/// Test-only sabotage for [`arming_walk_skips_block`]: skip EVERY block, old
-/// ones included, so the witness can prove that the old→young edge it recovers
+/// Test-only sabotage for [`arming_walk_skips_block`] and the page heap's walk
+/// (`pheap_cycle::reconstruct_remembered`): skip EVERY block, old ones included, so the witness can prove that the old→young edge it recovers
 /// comes from the walk it is testing.
 #[cfg(test)]
 pub(crate) mod arming_walk_sabotage {
