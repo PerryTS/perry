@@ -46,6 +46,9 @@ fn a_second_static_seed_run_in_one_agent_changes_nothing() {
 }
 
 fn fresh_table_from(rows: &[PerryBuiltinRecordV1]) -> &'static ShapeTable {
+    // The thread's first allocation runs the static seed, which keys the
+    // family records. It must do so before the reset, not inside the test.
+    crate::test_support::bootstrap_test_thread();
     super::super::shapes_test_support::test_clear_shape_table();
     let table = &crate::state::state().shapes;
     if rows != BUILTIN_RECORDS {
