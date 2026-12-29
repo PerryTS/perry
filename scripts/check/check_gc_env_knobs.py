@@ -25,14 +25,14 @@ NEVER_SHIPPED_NURSERY = r"PERRY_" r"NURSERY_MB"
 KNOB_RE = re.compile(
     rf"\b(?:PERRY_GEN_GC(?:_[A-Z0-9_]+)?|PERRY_GC_[A-Z0-9_]+|"
     rf"{NEVER_SHIPPED_NURSERY}|PERRY_WRITE_BARRIERS|PERRY_" r"SHADOW_STACK|"
-    rf"PERRY_" r"RS4GC|PERRY_STACKMAP_WALKER|PERRY_CONSERVATIVE_STACK_SCAN)\b"
+    rf"PERRY_" r"RS4GC|PERRY_STACKMAP_WALKER|PERRY_CONSERVATIVE_STACK_SCAN|PHEAP_[A-Z0-9_]*[A-Z0-9])\b"
 )
 # A knob is "owned" either by a direct environment read or by one of the two
 # shared boolean-ish readers (#7991) — the latter ARE environment reads, one
 # indirection away, and a knob routed through them must not read as unparsed.
 PARSER_RE = re.compile(
-    r"(?:std::env::var(?:_os)?|env_var|env_flag_enabled|env_default_on_enabled)"
-    r'\(\s*"(PERRY_[A-Z0-9_]+)"\s*\)'
+    r"(?:std::env::var(?:_os)?|env_var|env_flag_enabled|env_default_on_enabled|getenv)"
+    r'\(\s*c?"((?:PERRY|PHEAP)_[A-Z0-9_]+)"(?:\.as_ptr\(\))?\s*\)'
 )
 
 # #7991: a GC knob read for mere PRESENCE is a bug, not a style choice.
@@ -49,7 +49,7 @@ PARSER_RE = re.compile(
 # testable without touching the process environment
 # (`gc/tests/env_knob_parse.rs`).
 PRESENCE_ONLY_RE = re.compile(
-    r'std::env::var_os\(\s*"(PERRY_[A-Z0-9_]+)"\s*\)\s*\.\s*is_(?:some|none)\s*\(\s*\)'
+    r'std::env::var_os\(\s*"((?:PERRY|PHEAP)_[A-Z0-9_]+)"\s*\)\s*\.\s*is_(?:some|none)\s*\(\s*\)'
 )
 
 PARSER_ROOTS = (

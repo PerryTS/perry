@@ -574,8 +574,8 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
-            self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
-            self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
+            self.gaps_first |= crate::gc::env_flag_enabled("PHEAP_GAPS_FIRST");
+            self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");
             self.sabotage_edge |= sabotage.contains(&"edge");
@@ -584,7 +584,7 @@ impl Heap {
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
             self.sabotage_committed |= sabotage.contains(&"committed");
-            self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
+            self.madvise_off |= crate::gc::env_flag_enabled("PHEAP_NO_MADVISE");
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
                     ("trace", _) => YoungRule::Trace,
@@ -595,8 +595,7 @@ impl Heap {
                     _ => self.young_rule,
                 };
             }
-            self.poison |=
-                std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
+            self.poison |= crate::gc::env_flag_enabled("PHEAP_POISON");
             self.stress_every_slow |=
                 std::env::var("PHEAP_STRESS").is_ok_and(|v| v.split(',').any(|n| n == "everyslow"));
             if let Ok(v) = std::env::var("PHEAP_RETURN") {
@@ -713,7 +712,7 @@ pub fn full_only() -> bool {
 /// persistence, park and idle reclaim are synchronous fulls.
 pub fn young_enabled() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !*crate::once_init::get_or_init(&OFF, || std::env::var_os("PHEAP_NO_YOUNG").is_some())
+    !*crate::once_init::get_or_init(&OFF, || crate::gc::env_flag_enabled("PHEAP_NO_YOUNG"))
 }
 
 /// A young collection is between `begin_young` and `finish_young`.
@@ -1192,7 +1191,7 @@ pub fn report_at_exit() {
     poison::report();
     // `PHEAP_EXIT_REPORT` alone checks at exit only (the refill-time checks
     // of `PHEAP_VERIFY` walk the whole heap at every refill).
-    if !h.verify && std::env::var_os("PHEAP_EXIT_REPORT").is_none() {
+    if !h.verify && !crate::gc::env_flag_enabled("PHEAP_EXIT_REPORT") {
         return;
     }
     verify(When::Mutator, None);

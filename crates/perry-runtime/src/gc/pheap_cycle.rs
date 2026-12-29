@@ -400,7 +400,7 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
 /// round's live bytes = the survivors reached again (promoted now).
 fn young_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || std::env::var_os("PHEAP_YOUNG_TRACE").is_some())
+    *crate::once_init::get_or_init(&ON, || crate::gc::env_flag_enabled("PHEAP_YOUNG_TRACE"))
 }
 
 fn feed_nursery_policy(entry_cap: usize) {
