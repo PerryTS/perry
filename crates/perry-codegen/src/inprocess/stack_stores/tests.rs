@@ -1,0 +1,135 @@
+use super::*;
+use crate::inprocess::parse_ir_text;
+use inkwell::context::Context;
+
+const HEAD: &str = "declare void @collects()\n\
+declare void @leaf() \"gc-leaf-function\"\n\
+declare i64 @make()\n\
+declare double @llvm.sqrt.f64(double)\n";
+
+/// `body` behind the declarations, with the pass applied.
+fn stored(body: &str) -> String {
+    let context = Context::create();
+    let module = parse_ir_text(&context, &format!("{HEAD}{body}"), "stack_stores").unwrap();
+    apply(&module);
+    module.verify().unwrap();
+    module.print_to_string().to_string()
+}
+
+fn stores(ir: &str) -> Vec<&str> {
+    ir.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("store volatile"))
+        .collect()
+}
+
+#[test]
+fn a_value_live_across_a_collecting_call_is_stored() {
+    let used_after = "define i64 @f(i64 %v) {\n call void @collects()\n ret i64 %v\n}";
+    let ir = stored(used_after);
+    let store = ir.find("store volatile i64 %v, ptr").expect("stored");
+    assert!(store < ir.find("call void @collects()").unwrap(), "{ir}");
+    assert_eq!(stores(&ir).len(), 1, "{ir}");
+    // Controls: a call that cannot collect, by its declaration or its site.
+    assert!(stores(&stored(&used_after.replace("collects", "leaf"))).is_empty());
+    let marked = used_after.replace("collects()", "collects() \"gc-leaf-function\"");
+    assert!(stores(&stored(&marked)).is_empty());
+}
+
+#[test]
+fn a_dead_value_is_not_stored() {
+    let ir = stored(
+        "define i64 @f(i64 %v) {\n %w = add i64 %v, 1\n call void @collects()\n ret i64 7\n}",
+    );
+    assert!(stores(&ir).is_empty(), "{ir}");
+    assert!(!ir.contains("alloca"), "{ir}");
+}
+
+#[test]
+fn a_proven_number_is_not_stored() {
+    let number = "define double @f(double %a) {\n %n = fmul double %a, 3.0\n\
+        %r = call double @llvm.sqrt.f64(double %n)\n %i = fptosi double %r to i32\n\
+        call void @collects()\n %d = sitofp i32 %i to double\n %s = fadd double %r, %d\n\
+        ret double %s\n}";
+    assert!(stores(&stored(number)).is_empty());
+    // Control: the parameter itself may be a boxed reference.
+    let ir = stored(&number.replace("fadd double %r", "fadd double %a"));
+    assert_eq!(stores(&ir).len(), 1, "{ir}");
+    assert!(ir.contains("store volatile double %a"), "{ir}");
+}
+
+#[test]
+fn a_loop_counter_is_not_stored_and_a_loop_reference_is() {
+    let ir = stored(
+        "define i64 @f(i64 %head, i32 %n) {\nentry:\n br label %loop\nloop:\n\
+         %i = phi i32 [ 0, %entry ], [ %next, %loop ]\n\
+         %item = phi i64 [ %head, %entry ], [ %made, %loop ]\n\
+         %next = add i32 %i, 1\n %made = call i64 @make()\n\
+         %tag = lshr i64 %item, 48\n call void @collects()\n\
+         %sum = add i64 %tag, %item\n\
+         %more = icmp ult i64 %sum, 9\n br i1 %more, label %loop, label %done\ndone:\n\
+         ret i64 %made\n}",
+    );
+    let all = stores(&ir);
+    assert!(all.iter().any(|s| s.contains("%item,")), "{ir}");
+    assert!(all.iter().any(|s| s.contains("%made,")), "{ir}");
+    for number in ["%i,", "%next,", "%tag,", "%n,"] {
+        assert!(!all.iter().any(|s| s.contains(number)), "{number} in {ir}");
+    }
+}
+
+#[test]
+fn an_address_fills_its_slot() {
+    let ir = stored(
+        "define i32 @f(ptr %cell, i32 %raw) {\n %field = getelementptr i8, ptr %cell, i32 16\n\
+         call void @collects()\n %x = load i32, ptr %field\n %y = add i32 %x, %raw\n\
+         ret i32 %y\n}",
+    );
+    // The base is not used again: the address inside the cell names it.
+    assert!(ir.contains("ptrtoint ptr %field to i64"), "{ir}");
+    assert!(!ir.contains("ptrtoint ptr %cell"), "{ir}");
+    assert!(ir.contains("zext i32 %raw to i64"), "{ir}");
+    assert_eq!(stores(&ir).len(), 2, "{ir}");
+}
+
+#[test]
+fn a_slot_is_cleared_when_its_value_is_dead() {
+    let ir = stored(
+        "define void @f(i64 %v, ptr %out) {\n call void @collects()\n\
+         store i64 %v, ptr %out\n call void @collects()\n ret void\n}",
+    );
+    let all = stores(&ir);
+    assert_eq!(
+        all.iter().filter(|s| s.contains("i64 0,")).count(),
+        2,
+        "{ir}"
+    );
+}
+
+/// The unwind edge of an invoke is a use behind the call like any other.
+#[test]
+fn a_value_only_a_handler_reads_is_stored() {
+    let ir = stored(
+        "declare i32 @__gxx_wasm_personality_v0(...)\n\
+         define i64 @f(i64 %v) personality ptr @__gxx_wasm_personality_v0 {\n\
+         invoke void @collects() to label %ok unwind label %pad\nok:\n ret i64 0\npad:\n\
+         %cs = catchswitch within none [label %in] unwind to caller\nin:\n\
+         %cp = catchpad within %cs [ptr null]\n catchret from %cp to label %out\nout:\n\
+         ret i64 %v\n}",
+    );
+    assert!(ir.contains("store volatile i64 %v"), "{ir}");
+}
+
+/// Nothing reads the area, so the optimizer drops every store that is not
+/// volatile (the control) and none that is.
+#[test]
+fn the_stores_survive_the_optimizer() {
+    let ir = stored("define i64 @f(i64 %v) {\n call void @collects()\n ret i64 %v\n}");
+    let target = crate::codegen::default_target_triple();
+    let optimized = |ir: &str| {
+        crate::inprocess::ir_after_passes(ir, &target, "stack_stores", "default<O2>").unwrap()
+    };
+    assert_eq!(stores(&optimized(&ir)).len(), 1);
+    let plain = optimized(&ir.replace("store volatile", "store"));
+    assert!(!plain.contains("store "), "{plain}");
+}
