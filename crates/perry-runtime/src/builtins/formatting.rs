@@ -151,6 +151,17 @@ pub(crate) fn jsvalue_string_content(value: f64) -> Option<String> {
         Some(crate::util_usv::printable_text(bytes).into_owned())
     }
 }
+
+/// The WTF-8 bytes of a string-shaped JSValue, lone surrogates kept, for the
+/// inspect quoting that escapes them.
+pub(crate) fn jsvalue_string_wtf8(value: f64) -> Option<Vec<u8>> {
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
+    if ptr.is_null() {
+        return Some(Vec::new());
+    }
+    Some(unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec())
+}
 /// Format a BigInt JSValue as its Node literal form (digits + `n`),
 /// e.g. `5n`, `-12345678901234567890n`. Returns `"0n"` on a null ptr
 /// rather than panicking so the formatter stays infallible.
@@ -1916,8 +1927,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
             // A string value is quoted and escaped the way node's
             // `util.inspect` prints it. SSO + heap strings handled
             // identically via the central decoder.
-            let s = jsvalue_string_content(value).unwrap_or_default();
-            array_layout::inspect_string_value(&s, depth)
+            let s = jsvalue_string_wtf8(value).unwrap_or_default();
+            array_layout::inspect_wtf8_value(&s, depth)
         } else if jsval.is_bigint() {
             let ptr = jsval.as_bigint_ptr();
             if ptr.is_null() {
