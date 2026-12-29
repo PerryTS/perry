@@ -178,7 +178,13 @@ pub(crate) fn run_feature_installer() {
             ran = true;
         }
     }
-
+    if ran {
+        #[allow(
+            clippy::needless_return,
+            reason = "a test or debug build continues below"
+        )]
+        return;
+    }
     #[cfg(test)]
     js_runtime_install_compiled();
 }

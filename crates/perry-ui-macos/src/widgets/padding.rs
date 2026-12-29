@@ -280,6 +280,11 @@ pub(crate) fn set_edge_insets(view: &NSView, top: f64, left: f64, bottom: f64, r
             // TextArea is registered as its enclosing NSScrollView, and
             // NSScrollView's four-sided contentInsets preserve asymmetry.
             let _: () = msg_send![view, setContentInsets: insets];
+            #[allow(
+                clippy::needless_return,
+                reason = "a test or debug build continues below"
+            )]
+            return;
         }
     }
     #[cfg(debug_assertions)]

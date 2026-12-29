@@ -204,8 +204,15 @@ fn observe_pointer(addr: usize) {
     }
 
     let tracked = unsafe { crate::value::addr_class::try_read_tracked_gc_header(addr) };
-    if tracked.is_none() && crate::symbol::is_registered_symbol(addr) {
-        mark_old(ReceiverReprFamily::SymbolGlobal);
+    if tracked.is_none() {
+        if crate::symbol::is_registered_symbol(addr) {
+            mark_old(ReceiverReprFamily::SymbolGlobal);
+        }
+        #[allow(
+            clippy::needless_return,
+            reason = "a test or debug build continues below"
+        )]
+        return;
     }
 
     // Debug-only trust-the-tag audit. The ownership-derived header makes the
