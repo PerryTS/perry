@@ -510,6 +510,18 @@ impl ShapeRecord {
             && rooted
     }
 
+    /// The live inline lanes whose words tell whether a receiver on this
+    /// record holds a reference: the low bit of each two-bit `rep` lane that
+    /// is not proven a non-pointer. `None` when lanes and extras do not cover
+    /// the receiver's edges: more slots than `rep` describes, a ConstFn lane,
+    /// or boxed extras (which can name an evaluation holder).
+    #[inline(always)]
+    pub(super) fn lanes_to_read(&self) -> Option<u64> {
+        let &lanes = LEAF_LANES.get(self.live_inline_slot_count as usize)?;
+        (self.special_constfn_mask == 0 && (self.extras == 0 || self.extras & 1 != 0))
+            .then_some(lanes & !(self.rep | self.rep >> 1))
+    }
+
     /// The class family descriptor index plus one (see `family_and_enum`).
     #[inline(always)]
     pub(crate) fn family_desc_index_plus_one(&self) -> u32 {

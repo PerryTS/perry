@@ -1,0 +1,197 @@
+//! The page heap's cheaper paths: an object without references is not queued
+//! by the mark, the store barrier and the growth replay read headers, and the
+//! thread-exit walk visits finalize pages only. Each rule has a control with
+//! one of its conditions dropped.
+
+use super::super::*;
+use super::support::*;
+use crate::gc::mark::leaf_object_sabotage as leaf;
+use crate::object::shapes;
+
+const OBJECTS: usize = 64;
+
+struct Fixture {
+    holder: *mut crate::array::ArrayHeader,
+    objects: Vec<*mut crate::object::ObjectHeader>,
+    keys: usize,
+}
+
+unsafe fn slot_of_object(obj: *mut crate::object::ObjectHeader, i: usize) -> *mut u64 {
+    (obj as *mut u8)
+        .add(std::mem::size_of::<crate::object::ObjectHeader>())
+        .cast::<u64>()
+        .add(i)
+}
+
+unsafe fn alive(user: usize) -> bool {
+    crate::pheap::is_cell_start(user - GC_HEADER_SIZE)
+}
+
+unsafe fn store(parent: usize, slot: *mut u64, bits: u64) {
+    *slot = bits;
+    runtime_write_barrier_gc_slot(parent, slot as usize, bits);
+}
+
+/// A rooted old array of young `{a, b}` objects on one new shape. Nothing but
+/// the shape names the keys array.
+unsafe fn fixture(root: &mut u64, old_keys: bool) -> Fixture {
+    let (holder, elements) = alloc_old_test_array(OBJECTS as u32);
+    *root = ptr_bits(holder as usize);
+    js_gc_register_global_root(root as *mut u64 as i64);
+    let payload = std::mem::size_of::<crate::array::ArrayHeader>() + 16;
+    let keys = if old_keys {
+        crate::arena::arena_alloc_gc_old_born_tenured(payload, 8, GC_TYPE_ARRAY)
+    } else {
+        crate::arena::arena_alloc_gc(payload, 8, GC_TYPE_ARRAY)
+    } as *mut crate::array::ArrayHeader;
+    (*keys).length = 2;
+    (*keys).capacity = 2;
+    (*keys).named = std::ptr::null_mut();
+    let names = crate::array::array_elements_ptr(keys) as *mut u64;
+    *names = 0;
+    *names.add(1) = 0;
+    let shape = shapes::shape_descriptor_ensure(keys as *const crate::array::ArrayHeader, 2, 2)
+        .expect("a shape id");
+    let mut objects = Vec::new();
+    for i in 0..OBJECTS {
+        let (obj, fields) = alloc_nursery_test_object(2);
+        (*obj).parent_class_id = shape.0;
+        *fields = (i as f64).to_bits();
+        *fields.add(1) = (i as f64 + 0.5).to_bits();
+        store(holder as usize, elements.add(i), ptr_bits(obj as usize));
+        objects.push(obj);
+    }
+    Fixture {
+        holder,
+        objects,
+        keys: keys as usize,
+    }
+}
+
+fn isolated<R: Send + 'static>(run: impl FnOnce() -> R + Send + 'static) -> R {
+    std::thread::spawn(move || {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let result = run();
+        leaf::set(0);
+        result
+    })
+    .join()
+    .unwrap()
+}
+
+fn full() {
+    let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+        kind: GcTriggerKind::Direct,
+        steps_before: Some(GcStepSnapshot::current()),
+    });
+}
+
+fn young() {
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_young_collection(&trace);
+}
+
+/// The keys array is named by the shape alone and no old carrier roots it.
+fn keys_survive(armed: u8, collect: fn()) -> bool {
+    isolated(move || unsafe {
+        let mut root = 0u64;
+        let f = fixture(&mut root, false);
+        leaf::set(armed);
+        collect();
+        assert!(alive(f.holder as usize));
+        assert!(f.objects.iter().all(|&o| alive(o as usize)));
+        let kept = alive(f.keys);
+        if armed == 0 {
+            assert!(
+                f.objects
+                    .iter()
+                    .all(|&o| shapes::object_shape_record(o).is_some())
+            );
+        }
+        kept
+    })
+}
+
+#[test]
+fn a_full_keeps_the_keys_of_unqueued_objects() {
+    assert!(keys_survive(0, full));
+}
+
+#[test]
+fn a_full_without_a_queued_carrier_loses_the_keys() {
+    assert!(!keys_survive(leaf::CARRIER, full));
+}
+
+#[test]
+fn a_young_keeps_young_keys_of_unqueued_objects() {
+    assert!(keys_survive(0, young));
+}
+
+#[test]
+fn a_young_that_ignores_the_age_of_the_keys_loses_them() {
+    assert!(!keys_survive(leaf::YOUNG_KEYS, young));
+}
+
+fn a_referenced_string_survives(armed: u8, collect: fn()) -> bool {
+    isolated(move || unsafe {
+        let mut root = 0u64;
+        let f = fixture(&mut root, true);
+        let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+        let last = f.objects[OBJECTS - 1];
+        store(last as usize, slot_of_object(last, 1), string_bits(text));
+        leaf::set(armed);
+        collect();
+        alive(text)
+    })
+}
+
+#[test]
+fn an_object_with_a_reference_is_queued() {
+    assert!(a_referenced_string_survives(0, full));
+    assert!(a_referenced_string_survives(0, young));
+}
+
+#[test]
+fn an_object_whose_slots_are_not_read_loses_its_reference() {
+    assert!(!a_referenced_string_survives(leaf::SLOTS, full));
+    assert!(!a_referenced_string_survives(leaf::SLOTS, young));
+}
+
+fn promoted_carriers_are_noted(armed: u8) -> bool {
+    isolated(move || unsafe {
+        let mut root = 0u64;
+        let f = fixture(&mut root, true);
+        let record = shapes::object_shape_record(f.objects[0]);
+        assert!(record.is_some());
+        leaf::set(armed);
+        young();
+        assert!(!shapes::old_generation_carrier_already_noted(record));
+        young();
+        assert!(crate::pheap::is_old(
+            header_from_user_ptr(f.objects[0] as *const u8) as *mut u8
+        ));
+        shapes::old_generation_carrier_already_noted(record)
+    })
+}
+
+#[test]
+fn promoting_an_unqueued_object_notes_its_shape() {
+    assert!(promoted_carriers_are_noted(0));
+    assert!(!promoted_carriers_are_noted(leaf::NOTE));
+}
+
+#[test]
+fn an_abandoned_full_trace_leaves_no_carried_note() {
+    isolated(|| unsafe {
+        let mut root = 0u64;
+        let f = fixture(&mut root, true);
+        let record = shapes::object_shape_record(f.objects[0]).expect("a record");
+        full_trace::begin_full_trace();
+        shapes::note_full_trace_carrier(Some(record));
+        assert!(record.carried_in_full_trace());
+        full_trace::abort_full_trace();
+        assert!(!record.carried_in_full_trace());
+    });
+}

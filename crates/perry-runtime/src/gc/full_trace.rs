@@ -287,7 +287,12 @@ pub(crate) fn abort_full_trace() {
             }
         });
     }
-    let _ = FULL_TRACE_ACTIVE.try_with(|active| active.set(false));
+    if FULL_TRACE_ACTIVE
+        .try_with(|active| active.replace(false))
+        .unwrap_or(false)
+    {
+        crate::object::shapes::clear_carried_notes_after_abort();
+    }
 }
 
 /// Query whether a mutable-root scan is the weak-owner marking phase.

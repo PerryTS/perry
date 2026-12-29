@@ -1410,6 +1410,13 @@ fn a_record_holds_no_minor_edge_only_when_every_condition_holds() {
         );
     }
     assert!(!record(33, lanes(32, REP_F64), NOTED).holds_no_minor_edge(false));
+    // The mark's form of the lanes: which words to read, or no answer.
+    assert_eq!(record(33, lanes(32, REP_F64), NOTED).lanes_to_read(), None);
+    assert_eq!(record(3, lanes(3, REP_F64), 0).lanes_to_read(), Some(0));
+    assert_eq!(
+        record(3, lanes(1, REP_F64), 0).lanes_to_read(),
+        Some(0b01_0100)
+    );
     let mut constfn = ShapeRecord::new(0x1000, 2, 2, 0, ShapeObjectKind::Ordinary, 0)
         .with_special_facts(
             lanes(2, REP_SPECIAL),
@@ -1430,5 +1437,8 @@ fn a_record_holds_no_minor_edge_only_when_every_condition_holds() {
         .with_special_facts(lanes(3, REP_F64), &[], &[17]);
     branded.set(NOTED, true);
     assert!(branded.has_boxed_extras() && !branded.holds_no_minor_edge(false));
+    assert_eq!(branded.lanes_to_read(), None);
+    assert_eq!(constfn.lanes_to_read(), None);
+    assert_eq!(tagged.lanes_to_read(), Some(0));
     unsafe { branded.release_extras() };
 }
