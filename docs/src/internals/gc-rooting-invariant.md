@@ -30,19 +30,28 @@ and found otherwise.
 |---|---|---|
 | register or stack slot of compiled code | found by the stack scan | only through a shadow slot |
 | local of a runtime function | found by the stack scan | not seen: use a handle |
-| Rust heap, thread-local, static | **not seen**: handle or registered scanner | the same |
+| Rust heap, thread-local, static | **not seen**: `HeldValues`, `RootedSlice` or a registered scanner | the same |
 | global cell of compiled code | `js_gc_register_global_root` | the same |
 | field of a GC object | traced from the object; stores need the write barrier | the same |
 
-Native targets here are arm64 and x86-64 Apple platforms, Linux and x86-64
-Windows. The other targets are wasm, Android, OpenHarmony, ARM64 Windows and
-32-bit targets.
+Native targets here are arm64 and x86-64 Apple platforms, Linux, Android,
+OpenHarmony and Windows. The other targets are wasm and 32-bit targets.
 
 ## Runtime code
 
 - **A container of values is not a root.** A `Vec<f64>` filled across calls that
-  allocate loses its elements. Use `RootedValues`, or root each value in a
-  `RuntimeHandleScope` and read it back through its handle.
+  allocate loses its elements. Use `HeldValues`, or `RootedValues` within one
+  handle scope.
+- **A container of handles is not a root either.** On native targets a
+  `RuntimeHandle` is the value itself, so a handle in a `Vec`, a `Box`, or a
+  closure or struct on the Rust heap protects nothing. Collect handles into a
+  `RootedSlice`. For tuples and structs, put a copy on one with
+  `handle.held(&mut keep)` and let `keep` live as long as the container.
+- **A copied listener list needs a root.** Once a list is taken or copied out of
+  its registry, a callback can remove a later entry. Hold the copy with
+  `PinnedValues` while the callbacks run.
+- **A handle roots its value until it is dropped**, whether or not it is read
+  again. It must stay in a local, an argument or a struct on the stack.
 - **A cache is a root.** A thread-local or static that holds a heap pointer needs
   a scanner registered with `gc_register_mutable_root_scanner`, in the same
   change that adds the cache. An unregistered cache fails every time once a
@@ -52,8 +61,8 @@ Windows. The other targets are wasm, Android, OpenHarmony, ARM64 Windows and
   stack scan.
 - **Do not encode an address** (shift, offset, packed bits) and keep only the
   encoded form across a collection point.
-- **A handle scope truncates on drop.** Do not push onto an outer `RootedValues`
-  while an inner `RuntimeHandleScope` is open.
+- **On wasm a handle scope truncates on drop.** Do not push onto an outer
+  `RootedValues` while an inner `RuntimeHandleScope` is open.
 - **A store into an object needs the barrier.** See
   [below](#write-barriers).
 

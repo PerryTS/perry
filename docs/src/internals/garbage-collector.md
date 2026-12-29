@@ -128,12 +128,15 @@ object alive.
 
 | where the reference is | what to use |
 |---|---|
-| a temporary list or value in a runtime helper | `RuntimeHandleScope` and its `RuntimeHandle`s, or `RootedValues` |
+| a list of values in a runtime helper | `HeldValues`, `RootedValues`, or a `RootedSlice` of handles |
+| a value in a local of a runtime helper | nothing on native targets; a `RuntimeHandle` where the code also runs on wasm |
 | a cache or table that outlives the call | a scanner registered with `gc_register_mutable_root_scanner` |
 | a global cell of compiled code | `js_gc_register_global_root` |
 | a field of a GC object | the object's layout, plus the [write barrier](#barriers-and-weak-references) |
 
-<!-- gc-symbol: RuntimeHandleScope in crates/perry-runtime/src/gc/roots/runtime_handles.rs -->
+<!-- gc-symbol: RuntimeHandle in crates/perry-runtime/src/gc/roots/runtime_handles/scoped_native.rs -->
+<!-- gc-symbol: RootedSlice in crates/perry-runtime/src/gc/roots/runtime_handles/scoped_native.rs -->
+<!-- gc-symbol: HeldValues in crates/perry-runtime/src/gc/roots/held_values.rs -->
 <!-- gc-symbol: RootedValues in crates/perry-runtime/src/gc/roots/rooted_values.rs -->
 <!-- gc-symbol: gc_register_mutable_root_scanner in crates/perry-runtime/src/gc/roots.rs -->
 <!-- gc-symbol: js_gc_register_global_root in crates/perry-runtime/src/gc/roots.rs -->
