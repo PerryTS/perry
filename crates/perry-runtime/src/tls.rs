@@ -1231,13 +1231,10 @@ const VERSION_MASK: &str = "versionMask";
 /// The field that numbers what stands in for Node's native contexts.
 const CONTEXT_ID: &str = "contextId";
 
-crate::perry_thread_local! {
-    /// How many contexts this thread made. A server and its contexts stay on it.
-    static CONTEXTS_MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 fn next_context_id() -> u64 {
-    CONTEXTS_MADE.with(|made| made.replace(made.get() + 1))
+    // One count for every thread: a context can be sent to another one.
+    static CONTEXTS_MADE: AtomicU64 = AtomicU64::new(0);
+    CONTEXTS_MADE.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What an answer of `SNICallback` stands for, as Node reads it: its `context`,
@@ -1810,6 +1807,17 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod context_id_tests {
+    use super::next_context_id;
+
+    #[test]
+    fn contexts_of_two_threads_have_two_numbers() {
+        let other = std::thread::spawn(next_context_id).join().unwrap();
+        assert_ne!(next_context_id(), other);
     }
 }
 
