@@ -467,6 +467,16 @@ fn load_word(addr: usize) -> u64 {
     unsafe { AtomicU64::from_ptr(addr as *mut u64).load(Relaxed) }
 }
 
+/// The address a word names as a reference: its low 48 bits, or for a growing
+/// string its cell (that form stores the address shifted).
+#[inline(always)]
+fn word_addr(word: u64) -> usize {
+    if crate::value::is_growing_string_bits(word) {
+        return crate::value::heap_ref_addr(word);
+    }
+    (word & ADDRESS_BITS) as usize
+}
+
 /// Bitmap word `w` of row `row` (0 mark, 1 age, 2 born, 3 fmark) of a page
 /// whose geometry is `g`.
 #[inline(always)]
@@ -563,7 +573,7 @@ fn shade(cm: &mut Cm, t: Target) -> bool {
 /// the start of an old cell (the reference form is `header + GC_HEADER_SIZE`).
 #[inline]
 fn visit_word(cm: &mut Cm, word: u64) {
-    let a = (word & ADDRESS_BITS) as usize;
+    let a = word_addr(word);
     if a & 7 != 0 || a < PAGE {
         return;
     }
@@ -607,7 +617,7 @@ fn has_fmark(cm: &Cm, header: usize) -> bool {
 }
 /// The cell of the t0 copy a word names (reference form, cell start).
 fn t0_cell(cm: &Cm, word: u64) -> Option<usize> {
-    let a = (word & ADDRESS_BITS) as usize;
+    let a = word_addr(word);
     if a & 7 != 0 || a < PAGE {
         return None;
     }
@@ -1237,7 +1247,7 @@ pub fn weak_read(bits: u64) -> bool {
         let h = heap();
         let marking = matches!(h.cm.phase, Phase::Marking | Phase::Done);
         if marking && h.cm.check == 3 {
-            let a = (bits & ADDRESS_BITS) as usize;
+            let a = word_addr(bits);
             if a & 7 == 0
                 && a >= PAGE
                 && h.cm
@@ -1342,7 +1352,7 @@ fn closing_holders_report(h: &mut Heap, scanned_before: usize) {
     let mut edges = [0u64; 8];
     let mut first: Vec<String> = Vec::new();
     let named = |w: u64| -> Option<usize> {
-        let a = (w & ADDRESS_BITS) as usize;
+        let a = word_addr(w);
         if a & 7 != 0 || a < PAGE {
             return None;
         }
