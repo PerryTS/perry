@@ -1409,18 +1409,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints the at-rest element lowering form per site to stderr; no emitted instructions depend on the report.",
     ),
     (
-        "PERRY_DIRECT_OBJECT_PAIRS",
-        "Read only by an ignored perry-codegen unit test: the two object directories it compares; the compiler never reads it.",
-    ),
-    (
-        "PERRY_DIRECT_OBJECT_TARGET",
-        "Read only by an ignored perry-codegen unit test: the target of the PERRY_DIRECT_OBJECT_UNITS units; the compiler never reads it.",
-    ),
-    (
-        "PERRY_DIRECT_OBJECT_UNITS",
-        "Read only by an ignored perry-codegen unit test: the directory of kept units it emits; the compiler never reads it.",
-    ),
-    (
         "PERRY_TEST_DEBUG_UNIT_CHILD",
         "Marks the re-executed child process of a perry-codegen unit test; the compiler never reads it.",
     ),
