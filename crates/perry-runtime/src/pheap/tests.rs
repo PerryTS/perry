@@ -1282,6 +1282,49 @@ fn only_regions_beyond_the_next_window_are_returned() {
     thread_exit();
 }
 
+/// A full collection unmaps only the empty regions the next window cannot
+/// reach: a window as large as the last one maps nothing again, and after a
+/// small window the regions of the large one go.
+#[test]
+fn a_full_unmaps_only_regions_beyond_the_next_window() {
+    let mut h = host(&[]);
+    let window = |cells: usize| {
+        for _ in 0..cells {
+            young(64, false);
+        }
+    };
+    window(120_000);
+    let mapped = committed_bytes();
+    assert!(mapped >= 4 * REGION);
+    let calls = |h: &Heap| (h.map_calls, h.unmap_calls);
+    let before = calls(heap());
+    // Shrinking and growing limits: the window that ended bounds the next.
+    for limit in [REGION, 3 * REGION, 0] {
+        collect_full_before(&mut h, Some(limit));
+        assert_eq!(committed_bytes(), mapped);
+        window(120_000);
+    }
+    assert_eq!(
+        calls(heap()),
+        before,
+        "no region was unmapped or mapped again"
+    );
+    // The limit alone reaches as far.
+    collect_full_before(&mut h, Some(mapped));
+    window(10_000);
+    collect_full_before(&mut h, Some(mapped));
+    assert_eq!(committed_bytes(), mapped);
+    // Demand drops: a window of less than one region under a limit of one
+    // region (512 pages; a region has 511) reaches two regions.
+    window(10_000);
+    collect_full_before(&mut h, Some(REGION));
+    assert_eq!(committed_bytes(), 2 * REGION);
+    // No window follows.
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
 #[test]
 fn freed_pages_go_back_to_the_pool() {
     let mut h = host(&[]);

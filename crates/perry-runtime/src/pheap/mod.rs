@@ -44,9 +44,9 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 /// Bytes of one region (one slot of the reservation).
 pub const REGION_BYTES: usize = region::REGION;
 pub use pass::{
-    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died,
-    finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
-    test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_full_before,
+    collect_young, died, finish_full, finish_young, for_each_dead_finalizable, place_of,
+    place_of_in, set_mark, test_mark,
 };
 pub use remset::{
     for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
@@ -455,6 +455,14 @@ pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
     h.read_env();
     h.return_surplus(limit_bytes);
+}
+
+/// After a full collection, unmap the empty regions the next window (nursery
+/// limit `next_limit`) cannot reach; None: all of them (`Heap::release_empty`).
+pub fn release_empty(next_limit: Option<usize>) {
+    let h = heap();
+    h.read_env();
+    h.release_empty(next_limit);
 }
 
 /// Regions returned to the system so far (`madvise` calls).

@@ -437,11 +437,7 @@ impl Heap {
         if self.madvise_off || !super::os::RETURNS {
             return;
         }
-        let keep = if self.return_all {
-            0
-        } else {
-            limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages)
-        };
+        let keep = self.window_reach(limit_bytes);
         let mut below = 0usize;
         for i in 0..self.regions.len() {
             let s = self.regions[i];
@@ -463,17 +459,36 @@ impl Heap {
         }
     }
 
-    /// Unmap every region whose 511 pages are free.
-    pub fn release_empty(&mut self) {
-        let mut freed = 0;
+    /// The free pages, counted from the lowest, that the next window may take:
+    /// its nursery limit in pages, or what the window that just ended took
+    /// from the pool if that was more.
+    fn window_reach(&self, limit_bytes: usize) -> usize {
+        if self.return_all {
+            return 0;
+        }
+        limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages)
+    }
+
+    /// After a full collection, unmap the wholly free regions. `next_limit`:
+    /// the nursery limit of the window that follows; the regions that window
+    /// reaches (as in [`Heap::return_surplus`]) stay mapped and resident,
+    /// because it would map and fault them in again. None: no window follows
+    /// (the program is idle), and every empty region goes.
+    pub fn release_empty(&mut self, next_limit: Option<usize>) {
+        let keep = next_limit.map_or(0, |limit| self.window_reach(limit));
+        let (mut below, mut freed) = (0usize, 0usize);
         self.regions.retain(|s| {
-            if s.n == 1 && Region(s.base).free() == PAGES - 1 {
+            if s.n != 1 {
+                return true;
+            }
+            let free = Region(s.base).free();
+            if free == PAGES - 1 && below >= keep {
                 unmap(s.base, 1);
                 freed += REGION;
-                false
-            } else {
-                true
+                return false;
             }
+            below += free;
+            true
         });
         self.committed -= freed;
     }
