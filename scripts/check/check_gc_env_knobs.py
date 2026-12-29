@@ -2,7 +2,8 @@
 """Reject GC environment knobs that no live parser owns.
 
 Current documentation, executable scripts, workflow configuration, and the
-generated gettext catalogs are claims about supported controls.  This checker
+generated gettext catalogs are claims about supported controls.  So are the
+tests: one that sets a knob nothing reads runs the plain program.  This checker
 extracts those claims and compares them with direct environment reads in the
 runtime, code generator, and compiler.  Historical experiment journals are
 named exemptions: they preserve evidence without licensing a dead knob in a
@@ -12,8 +13,10 @@ live gate or current reference page.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
@@ -52,6 +55,8 @@ PRESENCE_ONLY_RE = re.compile(
     r'std::env::var_os\(\s*"((?:PERRY|PHEAP)_[A-Z0-9_]+)"\s*\)\s*\.\s*is_(?:some|none)\s*\(\s*\)'
 )
 
+SYMBOL_RE = re.compile(r"\bstatic\s+(?:mut\s+)?(PERRY_GC_[A-Z0-9_]+)\s*:")
+
 PARSER_ROOTS = (
     "crates/perry-runtime/src",
     "crates/perry-codegen/src",
@@ -63,6 +68,13 @@ CLAIM_ROOTS = (
     "benchmarks/gates/gc_ratchet",
     ".github/workflows",
 )
+# Tests, examples included. The test files inside `crates/*/src` are those
+# `production_rust_files` leaves out; an inline `mod tests` is not told apart.
+TEST_GLOBS = ("tests", "crates/*/tests", "crates/*/examples", "crates/*/src")
+TEST_SUFFIXES = {
+    ".cjs", ".cts", ".js", ".json", ".ll", ".md", ".mjs", ".mts", ".ps1", ".py", ".rs",
+    ".sh", ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml",
+}
 CLAIM_SUFFIXES = {".json", ".md", ".po", ".pot", ".py", ".sh", ".yaml", ".yml"}
 
 # Script-owned output plumbing shares the PERRY_GC_ prefix but is intentionally
@@ -87,13 +99,15 @@ def strip_rust_comments(source: str) -> str:
     return re.sub(r"//[^\n]*", "", without_blocks)
 
 
+def is_test_file(rel: Path) -> bool:
+    return "tests" in rel.parts or rel.name == "tests.rs" or rel.name.endswith("_tests.rs")
+
+
 def production_rust_files(root: Path):
     for base in PARSER_ROOTS:
         for path in (root / base).rglob("*.rs"):
-            rel = path.relative_to(root)
-            if "tests" in rel.parts or path.name == "tests.rs" or path.name.endswith("_tests.rs"):
-                continue
-            yield path
+            if not is_test_file(path.relative_to(root)):
+                yield path
 
 
 def parsed_knobs(root: Path) -> dict[str, set[str]]:
@@ -103,6 +117,14 @@ def parsed_knobs(root: Path) -> dict[str, set[str]]:
         source = strip_rust_comments(path.read_text(encoding="utf-8"))
         for name in PARSER_RE.findall(source):
             found[name].add(rel)
+    return found
+
+
+def exported_symbols(root: Path) -> set[str]:
+    """Statics of the product with a knob-like name: tests read them in the emitted IR."""
+    found: set[str] = set()
+    for path in production_rust_files(root):
+        found.update(SYMBOL_RE.findall(strip_rust_comments(path.read_text(encoding="utf-8"))))
     return found
 
 
@@ -143,6 +165,26 @@ def claim_files(root: Path):
                 yield path
 
 
+def test_files(root: Path):
+    for pattern in TEST_GLOBS:
+        for base in root.glob(pattern):
+            for folder, folders, names in os.walk(base):
+                folders[:] = [name for name in folders if name not in ("node_modules", "__pycache__")]
+                for name in names:
+                    path = Path(folder, name)
+                    rel = path.relative_to(root)
+                    if path.suffix not in TEST_SUFFIXES or not path.is_file():
+                        continue
+                    if pattern == "crates/*/src" and not (path.suffix == ".rs" and is_test_file(rel)):
+                        continue
+                    yield path
+
+
+def test_claims(text: str) -> set[str]:
+    """The knobs a test names, without those it reads itself."""
+    return set(KNOB_RE.findall(text)) - set(PARSER_RE.findall(text))
+
+
 def claim_text(rel: str, text: str) -> str:
     # msgmerge keeps the translation of a removed text as `#~`; no page shows it.
     if not rel.endswith((".po", ".pot")):
@@ -169,6 +211,11 @@ def claimed_knobs(root: Path) -> dict[str, set[str]]:
         rel = path.relative_to(root).as_posix()
         for name in KNOB_RE.findall(claim_text(rel, path.read_text(encoding="utf-8"))):
             found[name].add(rel)
+    symbols = exported_symbols(root)
+    for path in test_files(root):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for name in test_claims(text) - symbols:
+            found[name].add(path.relative_to(root).as_posix())
     return found
 
 
@@ -224,6 +271,34 @@ def self_test() -> int:
     if deleted not in KNOB_RE.findall(claim_text("docs/current.md", catalog)):
         failures.append("the catalog exemption leaked into a non-catalog file")
 
+    # A tree of its own: a dead knob in each kind of test file, next to a live
+    # one, a symbol of the product and a knob the test reads itself.
+    symbol, own = "PERRY_GC_" + "SYMBOL", "PHEAP_" + "OWN"
+    text = f'{live} {deleted} @{symbol} std::env::var_os("{own}")'
+    with tempfile.TemporaryDirectory() as directory:
+        tree = Path(directory)
+        product = tree / PARSER_ROOTS[0] / "gc.rs"
+        product.parent.mkdir(parents=True)
+        product.write_text(f'std::env::var("{live}");\nstatic {symbol}: u8 = 0;\n', encoding="utf-8")
+        (tree / "AGENTS.md").write_text("", encoding="utf-8")
+        kinds = {
+            "tests/parity/a.ts", "tests/integration/run.sh", "crates/perry/tests/a.rs",
+            "crates/perry-host/examples/a.rs", "crates/perry-runtime/src/gc/tests/a.rs",
+            "crates/perry-runtime/src/gc/more_tests.rs",
+        }
+        for rel in kinds | {"tests/node_modules/a.ts", "crates/perry-runtime/src/gc/product.rs"}:
+            path = tree / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        claims = claimed_knobs(tree)
+        if claims.get(deleted) != kinds:
+            failures.append(f"a dead knob was found in {sorted(claims.get(deleted, ()))}, not in every kind of test")
+        if symbol in claims or own in claims:
+            failures.append("a symbol of the product, or a knob the test reads itself, was claimed")
+        found = problems_for(claims, parsed_knobs(tree), REPO)
+        if not any(deleted in problem for problem in found) or any(live in problem for problem in found):
+            failures.append("the dead knob of a test passed, or the live one failed")
+
     # #7991: the presence-only detector must be able to say no. Sabotage it
     # with the exact shape that shipped, and with the value-parsed shape that
     # replaced it, and require it to distinguish them.
@@ -269,8 +344,8 @@ def self_test() -> int:
     if failures:
         return 1
     print(
-        "GC env-knob self-test: OK (dead and commented parsers are rejected; the "
-        "presence-only detector distinguishes a sabotaged read from a fixed one)"
+        "GC env-knob self-test: OK (dead and commented parsers are rejected; a dead knob is "
+        "found in every kind of test file; the presence-only detector distinguishes a sabotaged read from a fixed one)"
     )
     return 0
 
