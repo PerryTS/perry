@@ -165,13 +165,15 @@ Not supported with `requestCert`: `crl` throws
 that Node refuses. A `pskCallback` always throws. `dhparam`, `sessionIdContext`,
 `certificateCompression` and `enableTrace` are ignored.
 
-The three kinds of server ask their `SNICallback` about every client that sends a
-name, and their `ALPNCallback` about every client that offers protocols, and hold
-the handshake until both answered. The context of `SNICallback` serves the client
-and, with `requestCert`, judges it; an error drops the client. `setKeyCert()` in
-`ALPNCallback` chooses the certificate of this one client, but in TLS 1.3 the
-context of `SNICallback`, which is asked later, takes its place. Unlike in Node,
-`SNICallback` is also asked about a client that resumes a session.
+The three kinds of server ask their `SNICallback` about every client that sends a name,
+and their `ALPNCallback` about every client that offers protocols, and hold the
+handshake until both answered. The one that is asked second, `SNICallback` in TLS 1.3
+and `ALPNCallback` in TLS 1.2, is not asked about a client that the first one refused.
+The context of `SNICallback` serves the client and, with `requestCert`, judges it; an
+error drops the client. `setKeyCert()` in `ALPNCallback` chooses the certificate of this
+one client, but in TLS 1.3 the context of `SNICallback`, which is asked later, takes its
+place. Unlike in Node, `SNICallback` is also asked about a client that resumes a
+session.
 
 ## Secrets of a TLS connection
 
