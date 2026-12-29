@@ -199,7 +199,7 @@ fn reopen_preserves_object_cell_properties_and_serial_identity() {
         "rejected payload uses its own destructor"
     );
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert_ne!(before, value.get_nanbox_f64().to_bits());
+    assert!(crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before));
     assert_eq!(
         unsafe { np::link_event_owner(link) }.map(f64::to_bits),
         Some(value.get_nanbox_f64().to_bits())
@@ -254,7 +254,10 @@ fn terminal_item_keeps_closed_owner_through_moves_and_reads_late_listener() {
     drop(scope);
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = unsafe { np::link_event_owner(link) }.unwrap();
-    assert_ne!(before, moved.to_bits(), "closed owner must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(moved.to_bits(), before),
+        "the pending item must keep its closed owner"
+    );
     full();
     let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(unsafe { np::link_event_owner(link) }.unwrap());

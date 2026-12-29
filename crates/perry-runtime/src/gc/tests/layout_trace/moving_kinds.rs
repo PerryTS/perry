@@ -26,7 +26,10 @@ fn move_root(owner: usize, minimum_copies: usize) -> usize {
 
 fn moved_text(bits: u64, before: usize) {
     let after = (bits & POINTER_MASK) as usize;
-    assert_ne!(after, before, "the sole payload edge must be rewritten");
+    assert!(
+        crate::gc::kept_in_place(after, before),
+        "the sole payload edge must keep its child"
+    );
     unsafe { assert_string_bytes(after as *const crate::StringHeader, TEXT) };
 }
 

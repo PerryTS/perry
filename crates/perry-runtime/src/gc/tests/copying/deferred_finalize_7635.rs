@@ -279,7 +279,10 @@ fn qstypeof3_callable_class_keeps_heap_fields_across_evacuation() {
     unsafe {
         for (index, bytes) in FIELD_VALUES.iter().enumerate() {
             let child = (field_bits(moved, index) & POINTER_MASK) as usize;
-            assert_ne!(child, before[index], "Class field must be rewritten");
+            assert!(
+                crate::gc::kept_in_place(child, before[index]),
+                "the class field must keep its value"
+            );
             assert!(
                 crate::arena::pointer_in_nursery(child) || crate::arena::pointer_in_old_gen(child)
             );

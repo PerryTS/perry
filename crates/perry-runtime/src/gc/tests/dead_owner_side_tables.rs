@@ -596,7 +596,10 @@ fn check_objtables_console() {
         let state =
             ((*(*moved).meta).native_state & POINTER_MASK) as *mut crate::array::ArrayHeader;
         let stdout = crate::array::js_array_get(state, 0).bits();
-        assert_ne!(stdout & POINTER_MASK, stream as u64);
+        assert!(
+            crate::gc::kept_in_place(stdout, stream),
+            "the instance state must keep its stream"
+        );
         assert_eq!(stdout, crate::array::js_array_get(state, 1).bits());
         assert!(
             crate::builtins::try_console_instance_method_dispatch(
@@ -647,9 +650,9 @@ fn check_objtables_boxed_payload() {
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     let (_, payload) = crate::builtins::boxed_primitive_payload(moved).unwrap();
-    assert_ne!(
-        payload.to_bits(),
-        crate::value::JSValue::string_ptr(text).bits()
+    assert!(
+        crate::gc::kept_in_place(payload.to_bits(), text),
+        "the private payload slot must keep its string"
     );
     assert!(
         crate::value::JSValue::from_bits(payload.to_bits()).is_string(),
@@ -817,7 +820,10 @@ fn check_reflect_metadata_record() {
         f64::from_bits(TAG_UNDEFINED),
     );
     assert_ne!(result.to_bits(), TAG_UNDEFINED);
-    assert_ne!((result.to_bits() & POINTER_MASK) as usize, value as usize);
+    assert!(
+        crate::gc::kept_in_place(result, value),
+        "the metadata record must keep its value"
+    );
     assert!(
         unsafe {
             crate::value::addr_class::try_read_tracked_gc_header(
