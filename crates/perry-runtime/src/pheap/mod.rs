@@ -816,7 +816,7 @@ pub fn collector_only(what: &str) -> ! {
 /// [`PERRY_PHEAP_STATES`] (generated code passes its state to the slow arm).
 #[inline]
 pub fn state_index(state: *const u8) -> Option<usize> {
-    let off = (state as usize).wrapping_sub(state(0) as usize);
+    let off = (state as usize).wrapping_sub(self::state(0) as usize);
     (off < STATES * 64).then_some(off / 64)
 }
 
