@@ -1766,6 +1766,7 @@ js_gc_memory_pressure	i32u	i32u
 js_gc_module_collect	f64	
 js_gc_module_idle_hint	f64	
 js_gc_module_minor	f64	
+js_gc_native_entry	void	
 js_gc_note_slot_layout	void	i64,i32u,i64
 js_gc_note_slot_layout_aware	void	i64,i32u,i64,i64
 js_gc_pause_stats	void	ptr,ptr,ptr,ptr
@@ -2026,6 +2027,7 @@ js_jsvalue_to_string_radix	ptr	f64,f64
 js_jsx	f64	f64,f64
 js_jsx_render_stream_from_value	f64	f64
 js_jsxs	f64	f64,f64
+js_layarea_refill	void	ptr,usize
 js_lazy_array_index_probe	f64	i64,i64
 js_le	i64	i64,i64
 js_link_path_module_parent	void	f64
