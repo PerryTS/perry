@@ -161,6 +161,21 @@ fn std_fd_registry() -> FdTable {
             adopt_inherited_fds(&mut map);
         }
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        let (stdin, stdout, stderr) = (std::io::stdin(), std::io::stdout(), std::io::stderr());
+        let handles = [stdin.as_handle(), stdout.as_handle(), stderr.as_handle()];
+        for (fd, handle) in (0..).zip(handles) {
+            // A program without a console has no standard handles.
+            if handle.as_raw_handle().is_null() {
+                continue;
+            }
+            if let Ok(duplicate) = handle.try_clone_to_owned() {
+                map.insert(fd, fs::File::from(duplicate));
+            }
+        }
+    }
     // WASI has no `dup`: the registry entry wraps the descriptor itself, so
     // `closeSync(1)` closes stdout, as it does in Node. The single-threaded
     // module runs no thread-local destructors, so nothing else closes it.
