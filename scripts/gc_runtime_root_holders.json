@@ -37,6 +37,12 @@
   "holders": [
     {
       "file": "crates/perry-runtime/src/os_process_streams.rs",
+      "name": "STDIO_DEFAULT_ENCODING",
+      "verdict": "not_a_gc_pointer",
+      "why": "Two `Cell<i32>` Buffer encoding tags, one for stdout and one for stderr, written by `set_stdio_default_encoding` and read by `write_chunk_to_fd`. Small integers, never an address or a NaN-boxed value."
+    },
+    {
+      "file": "crates/perry-runtime/src/os_process_streams.rs",
       "name": "STDIO_ENDING",
       "verdict": "not_a_gc_pointer",
       "why": "Two booleans: whether end() of stdout and of stderr waits for its tick."

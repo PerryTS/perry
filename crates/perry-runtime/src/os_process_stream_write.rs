@@ -61,16 +61,17 @@ fn view_backing_is_detached(addr: usize) -> bool {
 
 /// The `Buffer.from(string, encoding)` tag for a `write` encoding argument.
 /// Anything that is not a string — `undefined`, or the completion callback in
-/// `write(chunk, cb)` — is the default, `utf8` (tag 0).
-fn string_encoding_tag(encoding: f64) -> i32 {
+/// `write(chunk, cb)` — is the stream's `default`.
+pub(super) fn string_encoding_tag(encoding: f64, default: i32) -> i32 {
     if JSValue::from_bits(encoding.to_bits()).is_any_string() {
         crate::buffer::js_encoding_tag_from_value(encoding)
     } else {
-        0
+        default
     }
 }
 
-/// Run `f` over exactly the bytes `write(chunk, encoding)` must put on the fd.
+/// Run `f` over exactly the bytes `write(chunk, encoding)` must put on the fd;
+/// `encoding` is the Buffer tag that a string is read in.
 ///
 /// The common case — a string chunk with no encoding — borrows the string's
 /// own payload: no allocation and no copy (the old conversion `to_vec()`'d
@@ -80,7 +81,7 @@ fn string_encoding_tag(encoding: f64) -> i32 {
 /// A value that is neither a string nor a binary chunk keeps perry's existing
 /// leniency and is written as its display text; Node throws
 /// `ERR_INVALID_ARG_TYPE` there. That is deliberately out of scope here.
-pub(super) fn with_write_bytes<R>(chunk: f64, encoding: f64, f: impl FnOnce(&[u8]) -> R) -> R {
+pub(super) fn with_write_bytes<R>(chunk: f64, encoding: i32, f: impl FnOnce(&[u8]) -> R) -> R {
     let value = JSValue::from_bits(chunk.to_bits());
     if value.is_any_string() {
         let mut scratch = [0_u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -92,7 +93,7 @@ pub(super) fn with_write_bytes<R>(chunk: f64, encoding: f64, f: impl FnOnce(&[u8
                 // (the heap payload, or `scratch` for an inline short string).
                 unsafe { std::slice::from_raw_parts(ptr, len as usize) }
             };
-            return match string_encoding_tag(encoding) {
+            return match encoding {
                 0 => f(crate::util_usv::printable_text(text).as_bytes()),
                 tag => f(&crate::buffer::string_bytes_in_encoding(text, tag)),
             };

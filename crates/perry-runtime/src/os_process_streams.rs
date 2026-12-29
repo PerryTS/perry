@@ -1,4 +1,6 @@
-use super::process_stream_write::{with_write_bytes, write_stderr, write_stdout};
+use super::process_stream_write::{
+    string_encoding_tag, with_write_bytes, write_stderr, write_stdout,
+};
 use crate::string::StringHeader;
 use std::cell::RefCell;
 
@@ -79,6 +81,21 @@ fn write_receiver_fd(this: f64) -> i32 {
     if fd == 2.0 { 2 } else { 1 }
 }
 
+crate::perry_thread_local! {
+    /// The Buffer tag that `setDefaultEncoding()` gave `process.stdout` and
+    /// `process.stderr`.
+    static STDIO_DEFAULT_ENCODING: [std::cell::Cell<i32>; 2] =
+        const { [std::cell::Cell::new(0), std::cell::Cell::new(0)] };
+}
+
+/// Keep `encoding`, a name `Buffer` knows, when `stream` is a stdio singleton.
+pub(crate) fn set_stdio_default_encoding(stream: f64, encoding: f64) {
+    if let Some(fd) = singleton_write_fd(stream) {
+        let tag = crate::buffer::js_encoding_tag_from_value(encoding);
+        STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].set(tag));
+    }
+}
+
 /// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the
 /// optional completion callback, as every stream `write` does.
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
@@ -95,10 +112,12 @@ pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f6
         crate::node_stream::queue_write_error_callback(callback.get_nanbox_f64(), error);
         return f64::from_bits(crate::value::TAG_FALSE);
     }
+    let default = STDIO_DEFAULT_ENCODING.with(|tags| tags[usize::from(fd == 2)].get());
+    let encoding = string_encoding_tag(arg2, default);
     if fd == 2 {
-        with_write_bytes(chunk, arg2, write_stderr);
+        with_write_bytes(chunk, encoding, write_stderr);
     } else {
-        with_write_bytes(chunk, arg2, write_stdout);
+        with_write_bytes(chunk, encoding, write_stdout);
     }
     schedule_write_callback(arg2, arg3);
     f64::from_bits(crate::value::TAG_TRUE)
