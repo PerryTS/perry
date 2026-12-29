@@ -1805,7 +1805,10 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
     let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
+    let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
+        max_array_length: length_option(options_value, "maxArrayLength"),
+        break_length: length_option(options_value, "breakLength").unwrap_or(default.break_length),
         depth: max_depth,
         colors,
         show_hidden,
@@ -1813,7 +1816,8 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::formatting::is_compact_true(&[options_value]),
+        ..default
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -1823,8 +1827,13 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
         f64::from_bits(crate::value::TAG_UNDEFINED)
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    let value = value.get_nanbox_f64();
-    println!("{}", format_jsvalue(value, 0));
+    let indent = console_group_prefix();
+    let text = format_jsvalue(value.get_nanbox_f64(), 0);
+    if indent.is_empty() {
+        println!("{text}");
+    } else {
+        println!("{indent}{}", text.replace('\n', &format!("\n{indent}")));
+    }
 }
 
 #[cfg(test)]

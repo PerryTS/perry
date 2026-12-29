@@ -65,7 +65,11 @@ pub(crate) struct InspectSettings {
     pub(crate) getters: Getters,
     pub(crate) sorted: bool,
     pub(crate) compact: bool,
-    /// `None`: no `maxArrayLength` was asked for.
+    /// `compact: true`, not the default of 3: the width of a line is that of
+    /// the entries alone.
+    pub(crate) is_compact_true: bool,
+    /// `None`: no `maxArrayLength` was asked for. Read it with
+    /// [`max_array_length`].
     pub(crate) max_array_length: Option<usize>,
     pub(crate) break_length: usize,
     pub(crate) colors: bool,
@@ -75,6 +79,10 @@ impl InspectSettings {
     /// A `break_length` that keeps any container on one line, however many
     /// entries it has.
     pub(crate) const ONE_LINE: usize = usize::MAX;
+    /// A length of NaN, or an explicit undefined: no text or count exceeds it.
+    /// It also gives an Array no columns, and as `maxArrayLength` none of its
+    /// elements.
+    pub(crate) const NOT_A_NUMBER: usize = usize::MAX - 1;
 
     pub(crate) const DEFAULT: Self = Self {
         depth: 2,
@@ -84,6 +92,7 @@ impl InspectSettings {
         getters: Getters::None,
         sorted: false,
         compact: true,
+        is_compact_true: false,
         max_array_length: None,
         break_length: super::array_layout::BREAK_LENGTH,
         colors: false,
@@ -104,6 +113,42 @@ pub(crate) fn inspect_settings() -> InspectSettings {
             .copied()
             .unwrap_or(InspectSettings::DEFAULT)
     })
+}
+
+/// How many items of an Array, a typed array, a Map or a Set are shown. A
+/// program sets `inspect.defaultOptions.maxArrayLength` for `console.log`,
+/// which takes no options.
+pub(super) fn max_array_length() -> usize {
+    inspect_settings().max_array_length.unwrap_or_else(|| {
+        crate::object::util_inspect_default_options_if_made()
+            .and_then(|options| length_option(options, "maxArrayLength"))
+            .unwrap_or(100)
+    })
+}
+
+/// The `maxArrayLength` or `breakLength` of `options`: `usize::MAX` when there
+/// is no limit, which `maxArrayLength` can also say with null.
+pub(crate) fn length_option(options: f64, name: &str) -> Option<usize> {
+    // SAFETY: the reader checks the kind of `options`.
+    let value = unsafe { crate::builtins::console::decode_dir_option(options, name) }?;
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    if value.is_null() && name == "maxArrayLength" {
+        return Some(usize::MAX);
+    }
+    if value.is_undefined() || (value.is_number() && value.as_number().is_nan()) {
+        return Some(InspectSettings::NOT_A_NUMBER);
+    }
+    // The cast saturates: a negative length is 0, Infinity is `usize::MAX`.
+    value.is_number().then(|| value.as_number() as usize)
+}
+
+/// Whether the first of `options` that has a `compact` says `true`.
+pub(crate) fn is_compact_true(options: &[f64]) -> bool {
+    let compact = options.iter().find_map(|options| {
+        // SAFETY: the reader checks the kind of `options`.
+        unsafe { crate::builtins::console::decode_dir_option(*options, "compact") }
+    });
+    compact.is_some_and(|compact| compact.to_bits() == crate::value::TAG_TRUE)
 }
 
 /// The options object of the inspection in progress, or undefined.

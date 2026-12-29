@@ -425,7 +425,10 @@ pub extern "C" fn js_util_format_with_options(
         .unwrap_or(true);
     let colors = unsafe { crate::builtins::console::decode_dir_bool_option(options, "colors") }
         .unwrap_or(false);
+    let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
+        max_array_length: length_option(options, "maxArrayLength"),
+        break_length: length_option(options, "breakLength").unwrap_or(default.break_length),
         depth: max_depth,
         colors,
         show_hidden,
@@ -434,7 +437,8 @@ pub extern "C" fn js_util_format_with_options(
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::settings::is_compact_true(&[options]),
+        ..default
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
     js_util_format(arr_ptr)
@@ -461,7 +465,12 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
     let colors = inspect_bool_option(options, default_options, "colors").unwrap_or(false);
+    let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
+        max_array_length: length_option(options, "maxArrayLength"),
+        break_length: length_option(options, "breakLength")
+            .or_else(|| length_option(default_options, "breakLength"))
+            .unwrap_or(default.break_length),
         depth: max_depth,
         colors,
         show_hidden,
@@ -470,7 +479,8 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::settings::is_compact_true(&[options, default_options]),
+        ..default
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
     let out = if crate::validators::is_string(value) {

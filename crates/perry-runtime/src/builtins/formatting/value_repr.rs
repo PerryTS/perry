@@ -132,16 +132,15 @@ impl EntryRuns {
         self.parts.len() < self.limit
     }
 
-    fn finish(mut self, len: usize) -> Vec<ArrayEntry> {
+    fn finish(mut self, len: usize, next_is_numeric: bool) -> Vec<ArrayEntry> {
         if len > self.next {
             let rest = len - self.next;
-            let label = if self.parts.len() < self.limit {
-                Some(empty_items_label(rest))
-            } else {
-                more_items_label(rest)
-            };
-            self.parts
-                .extend(label.map(|text| ArrayEntry::new(text, false)));
+            if self.parts.len() < self.limit {
+                self.parts
+                    .push(ArrayEntry::new(empty_items_label(rest), false));
+            } else if let Some(more) = more_items_label(rest) {
+                self.parts.push(ArrayEntry::new(more, next_is_numeric));
+            }
         }
         self.parts
     }
@@ -173,8 +172,11 @@ where
 {
     let current = || rooted_array(arr);
     let len = (*current()).length as usize;
-    let limit = super::inspect_settings().max_array_length;
-    let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
+    let limit = super::settings::max_array_length();
+    if limit == super::InspectSettings::NOT_A_NUMBER {
+        return Vec::new();
+    }
+    let mut runs = EntryRuns::new(limit);
     // The keys Node walks from the first hole on.
     let mut past_hole = None;
     crate::array::array_for_each_own_slot_at(current, |index, elem| {
@@ -182,7 +184,7 @@ where
         let scope = crate::gc::RuntimeHandleScope::new();
         let elem = scope.root_nanbox_f64(elem);
         if past_hole.is_none() && index as usize > runs.next {
-            let enough = limit.unwrap_or(usize::MAX).saturating_add(runs.next);
+            let enough = limit.saturating_add(runs.next);
             let keys = enumerable_indices(current, enough);
             past_hole = Some(keys.into_iter().skip(runs.next).peekable());
         }
@@ -212,7 +214,14 @@ where
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
-    runs.finish(len.min((*current()).length as usize))
+    let live = current();
+    let len = len.min((*live).length as usize);
+    // As Node, which aligns the columns by the value at each entry's index:
+    // that of the "more items" entry is the first one not shown.
+    let next_is_numeric = u32::try_from(limit).is_ok_and(|limit| {
+        (limit as usize) < len && entry_is_numeric(crate::array::js_array_get_f64(live, limit))
+    });
+    runs.finish(len, next_is_numeric)
 }
 
 /// The indices of an Array's first `enough` enumerable elements, in order. Runs
@@ -258,7 +267,7 @@ where
             runs.present(index, || render(elem));
         }
     }
-    runs.finish(slots.len())
+    runs.finish(slots.len(), false)
 }
 
 /// Classify an element for the numeric column layout.

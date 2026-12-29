@@ -8,9 +8,9 @@
 //! parent for `format_jsvalue` and the circular-reference bookkeeping via
 //! `super::`.
 
-use super::colors::{special, styled, uncoloured};
+use super::colors::{special, styled};
 use super::value_repr::more_items_label;
-use super::{InspectSettings, format_jsvalue, inspect_settings};
+use super::{format_jsvalue, inspect_settings};
 use crate::string::StringHeader;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
@@ -22,30 +22,6 @@ fn format_member(value: f64, depth: usize) -> String {
         super::array_layout::inspect_string_value(&text, depth + 1)
     } else {
         format_jsvalue(value, depth + 1)
-    }
-}
-
-/// Wrap `parts` as `TypeName(count) { ... }`, breaking onto multiple lines
-/// the same way the array/object formatters do (Node uses one line until the
-/// content is long or the entry count is high).
-fn wrap(label: &str, count: usize, parts: &[String]) -> String {
-    if count == 0 {
-        return format!("{}(0) {{}}", label);
-    }
-    let inner = parts.join(", ");
-    let settings = inspect_settings();
-    let fits = settings.break_length == InspectSettings::ONE_LINE
-        || (count <= 6 && uncoloured(&inner).len() + label.len() + 8 <= settings.break_length - 4);
-    let use_multiline = !settings.compact || !fits;
-    if !use_multiline {
-        format!("{}({}) {{ {} }}", label, count, inner)
-    } else {
-        let body = parts
-            .iter()
-            .map(|p| format!("  {}", p))
-            .collect::<Vec<_>>()
-            .join(",\n");
-        format!("{}({}) {{\n{}\n}}", label, count, body)
     }
 }
 
@@ -86,7 +62,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
             })
         })
     };
-    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let shown = size.min(super::settings::max_array_length());
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -98,12 +74,13 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         }
         let entry_scope = crate::gc::RuntimeHandleScope::new();
         let value = entry_scope.root_nanbox_f64(value);
-        let key = format_member(key, depth);
-        let value = format_member(value.get_nanbox_f64(), depth);
-        parts.push(format!("{key} => {value}"));
+        let mut entry = format_member(key, depth);
+        entry.push_str(" => ");
+        entry.push_str(&format_member(value.get_nanbox_f64(), depth));
+        parts.push(entry);
     }
     parts.extend(more_items_label(size - shown));
-    wrap("Map", size, &parts)
+    super::props_body(format!("Map({size})"), parts, depth, 2)
 }
 
 /// Render a `Set` as `Set(size) { value, ... }`.
@@ -131,7 +108,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
             (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
         })
     };
-    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let shown = size.min(super::settings::max_array_length());
     let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
     while parts.len() < shown
@@ -144,7 +121,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         parts.push(format_member(value, depth));
     }
     parts.extend(more_items_label(size - shown));
-    wrap("Set", size, &parts)
+    super::props_body(format!("Set({size})"), parts, depth, 2)
 }
 
 /// `format_map` wrapped in the parent's circular-reference bookkeeping so a

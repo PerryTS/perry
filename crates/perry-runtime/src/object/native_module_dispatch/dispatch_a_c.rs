@@ -707,7 +707,7 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
             f64::from_bits(JSValue::undefined().bits())
         }
         ("console", "dir") => {
-            crate::builtins::js_console_log_dynamic(arg(0));
+            crate::builtins::js_console_dir_with_options(arg(0), arg(1));
             f64::from_bits(JSValue::undefined().bits())
         }
         ("console", "trace") => {
