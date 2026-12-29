@@ -376,6 +376,14 @@ fn read_env() -> u8 {
             "PHEAP_ROOTS={other}: not a mode (precise|compare|scan)"
         )),
     };
+    // A runtime handle is a stack word on this target: root records do not
+    // name it. (The test build visits the live handles from a list.)
+    #[cfg(not(any(test, target_arch = "wasm32")))]
+    if mode != SCAN {
+        fatal(
+            "this image has root records, but on this target only the stack scan finds the runtime's handles",
+        );
+    }
     let mut sabotage = 0u16;
     for word in sabotage_words() {
         sabotage |= match word {
@@ -487,7 +495,8 @@ pub fn test_force_scan() {
 #[cfg(test)]
 pub fn test_blind_scan() {
     mode();
-    SABOTAGE.set(NOSTACK | NOREGS);
+    // A fault planted by the environment stays planted.
+    SABOTAGE.set(SABOTAGE.get() | NOSTACK | NOREGS);
 }
 
 #[inline]
@@ -681,12 +690,29 @@ fn stack_top() -> usize {
 /// when the bound is unknown.
 #[inline(always)]
 pub(crate) fn on_this_stack(address: usize) -> bool {
-    let here = 0u8;
+    // Not the address of a local: inlined, this frame is the caller's, and its
+    // locals lie in any order.
+    let here: usize;
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: reads a register.
+    unsafe {
+        std::arch::asm!("mov {}, rsp", out(reg) here, options(nomem, nostack, preserves_flags));
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: reads a register.
+    unsafe {
+        std::arch::asm!("mov {}, sp", out(reg) here, options(nomem, nostack, preserves_flags));
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        let local = 0u8;
+        here = &raw const local as usize;
+    }
     let mut top = STACK_TOP.get();
     if top == 0 {
         top = find_stack_top();
     }
-    address >= &raw const here as usize && address < top
+    address >= here && address < top
 }
 
 /// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and

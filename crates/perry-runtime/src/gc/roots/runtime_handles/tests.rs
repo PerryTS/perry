@@ -383,15 +383,19 @@ fn a_handle_roots_its_value_until_it_is_dropped() {
     crate::pheap::scan::test_force_scan();
     let scope = RuntimeHandleScope::new();
     let mut at = 0;
-    let handle = born(&scope, &mut at);
-    // The planted fault: a handle without its drop is dead after its last use.
-    let handle = match std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
-        Some(_) => {
-            std::mem::forget(handle);
-            None
+    let mut handle = Some(born(&scope, &mut at));
+    // The planted faults. `forget`: a handle without its drop is dead after its
+    // last use (an optimized build only: without optimization the word stays in
+    // its slot). Any other: the word is gone, so nothing else may keep the value.
+    if let Some(fault) = std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
+        if fault == "forget" {
+            std::mem::forget(handle.take());
+        } else {
+            handle.as_ref().unwrap().set_nanbox_u64(0);
         }
-        None => Some(handle),
-    };
+    }
+    // What `born` left below this frame names nothing.
+    crate::gc::cycle::scrub_dead_stack_below();
     crate::gc::gc_collect_minor();
     crate::gc::js_gc_collect();
     assert!(alive(at));
