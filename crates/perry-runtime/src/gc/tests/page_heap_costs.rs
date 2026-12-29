@@ -250,3 +250,30 @@ fn a_listed_large_parent_still_records_another_page() {
         ));
     });
 }
+
+/// Which of the young slots a replay leaves recorded.
+fn replayed(slots: u32, young_at: &'static [usize], sabotaged: u16) -> Vec<bool> {
+    isolated(move || unsafe {
+        let (parent, elements) = alloc_old_test_array(slots);
+        let header = header_from_user_ptr(parent as *const u8) as *mut u8;
+        for &index in young_at {
+            let text = crate::arena::arena_alloc_gc(24, 8, GC_TYPE_STRING) as usize;
+            *elements.add(index) = string_bits(text);
+        }
+        let _off = (sabotaged != 0).then(|| sabotage::Guard::arm(sabotaged));
+        crate::gc::barrier::replay_old_parent_slot_range(parent as usize, elements, slots as usize);
+        young_at
+            .iter()
+            .map(|&index| crate::pheap::reads_slot(header, elements.add(index) as usize))
+            .collect()
+    })
+}
+
+#[test]
+fn a_replay_records_every_page_with_a_young_child() {
+    const LARGE: &[usize] = &[0, 1, 600, 1700, 1701, 4095];
+    assert_eq!(replayed(4096, LARGE, 0), vec![true; LARGE.len()]);
+    assert_eq!(replayed(8, &[7], 0), vec![true]);
+    let first_page_only = replayed(4096, LARGE, sabotage::REPLAY_PAGES);
+    assert!(first_page_only[0] && !first_page_only[3] && !first_page_only[5]);
+}

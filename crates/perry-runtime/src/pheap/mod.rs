@@ -908,6 +908,18 @@ fn large_run_of(header: *mut u8) -> Option<usize> {
 }
 
 /// Call `f` for every allocated cell. Closes the open runs first. `f` must
+/// Is the cell with this header a large run?
+#[inline]
+pub fn is_large_cell(header: *mut u8) -> bool {
+    large_run_of(header).is_some()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test sabotage: [`for_each_finalize_cell`] passes over one page.
+    pub(crate) static SKIP_FINALIZE_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// not allocate or collect.
 pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
     retire_all();
