@@ -7,7 +7,7 @@ use super::response_payload::{self as heap, Key};
 use super::turnloop_serve;
 use super::types::{PTR_MASK, TAG_UNDEFINED};
 use perry_ext_net::native_transport;
-use perry_ffi::{JsValue, StringHeader, TransientRootScope};
+use perry_ffi::{JsValue, TransientRootScope};
 
 unsafe extern "C" {
     fn js_node_http_response_lean_state(response: f64) -> f64;
@@ -102,7 +102,7 @@ fn text(v: JsValue, short: &mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option
     if !v.is_string() {
         return None;
     }
-    let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr() as *mut StringHeader) };
+    let raw = unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr()) };
     perry_ffi::read_bytes(raw)
 }
 
@@ -159,10 +159,8 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     head.extend_from_slice(message.as_bytes());
     head.extend_from_slice(b"\r\n");
     let (mut length, mut date) = (None, false);
-    for pair in pairs[..2 * count as usize].chunks_exact(2) {
-        let Some(name) = text(JsValue::from_bits(pair[0]), &mut k) else {
-            return None;
-        };
+    for pair in pairs[..2 * count as usize].as_chunks::<2>().0 {
+        let name = text(JsValue::from_bits(pair[0]), &mut k)?;
         let value = JsValue::from_bits(pair[1]);
         if value.is_number() && name.eq_ignore_ascii_case(b"content-length") {
             // Only safe integers have the same decimal spelling in both paths.
@@ -180,9 +178,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
             head.extend_from_slice(b"\r\n");
             continue;
         }
-        let Some(text) = text(value, &mut v) else {
-            return None;
-        };
+        let text = text(value, &mut v)?;
         if name.is_empty()
             || name[0].is_ascii_digit()
             || !name.iter().all(|b| is_token(*b))
@@ -192,9 +188,9 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         }
         match name.len() {
             14 if name.eq_ignore_ascii_case(b"content-length") => {
-                let Some(n) = std::str::from_utf8(text).ok().and_then(|t| t.parse().ok()) else {
-                    return None;
-                };
+                let n = std::str::from_utf8(text)
+                    .ok()
+                    .and_then(|t| t.parse().ok())?;
                 if length.replace(n).is_some() {
                     return None;
                 }
@@ -214,9 +210,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
         head.extend_from_slice(text);
         head.extend_from_slice(b"\r\n");
     }
-    let Some(length) = length else {
-        return None;
-    };
+    let length = length?;
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let seq = state_slot(state, Key::Seq).to_number() as u64;

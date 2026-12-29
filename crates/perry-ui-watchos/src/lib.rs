@@ -16,6 +16,7 @@ pub mod widgets;
 
 use perry_ui::callback::Callback;
 use perry_ui::navigation;
+use perry_ui::style::TextRun;
 use std::ffi::CString;
 use tree::{NodeData, NodeKind};
 
@@ -1087,17 +1088,14 @@ pub extern "C" fn perry_ui_attributed_text_append(
         None => return,
     };
     tree::with_node_mut(h, |node| {
-        node.attributed_runs.push((
-            text,
-            bold != 0,
-            italic != 0,
-            underline != 0,
+        let run = TextRun {
+            bold: bold != 0,
+            italic: italic != 0,
+            underline: underline != 0,
             font_size,
-            r,
-            g,
-            b,
-            a,
-        ));
+            color: [r, g, b, a],
+        };
+        node.attributed_runs.push((text, run));
     });
 }
 #[unsafe(no_mangle)]

@@ -228,7 +228,7 @@ unsafe fn paint_toast(hwnd: HWND) {
         }
     }
 
-    EndPaint(hwnd, &ps);
+    let _ = EndPaint(hwnd, &ps);
 }
 
 /// WndProc for `"PerryToastClass"` windows.

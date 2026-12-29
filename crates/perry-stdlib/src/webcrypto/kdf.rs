@@ -4,7 +4,7 @@ use super::*;
 /// → Promise<Uint8Array>. Asymmetric derive coverage implements the
 /// NIST ECDH curves supported by Node WebCrypto.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_derive_bits(
+pub(crate) unsafe extern "C" fn js_webcrypto_derive_bits(
     algo_bits: f64,
     base_key_bits: f64,
     length_bits: f64,
@@ -83,7 +83,7 @@ unsafe fn derive_bits(algo_bits: f64, base_key_bits: f64, length_bits: f64) -> *
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_derive_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_derive_key(
     algo_bits: f64,
     base_key_bits: f64,
     derived_algo_bits: f64,

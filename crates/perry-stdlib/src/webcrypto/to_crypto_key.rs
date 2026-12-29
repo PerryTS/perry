@@ -353,7 +353,8 @@ mod tests {
     /// The CryptoKey material copied out of a KeyObject clears on drop.
     #[test]
     fn key_material_is_cleared_on_drop() {
-        let _: fn(&str, KeyKind, u8) -> Option<Zeroizing<Vec<u8>>> = key_material;
+        type Secret = Zeroizing<Vec<u8>>;
+        let _: fn(&str, KeyKind, u8) -> Option<Secret> = key_material;
         assert!(key_material("no key", KeyKind::Private, 1).is_none());
     }
 }

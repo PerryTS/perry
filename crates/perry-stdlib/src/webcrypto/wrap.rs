@@ -141,7 +141,7 @@ pub(super) unsafe fn wrap_algo_name(algo_bits: u64) -> Option<String> {
 /// format, missing IV for AES-GCM, key-length mismatch) resolve to
 /// undefined so the caller's `await` rejects with a TypeError.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_wrap_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_wrap_key(
     format_bits: f64,
     key_bits: f64,
     wrapping_key_bits: f64,
@@ -387,7 +387,7 @@ unsafe fn wrap_bytes(
 /// AES-GCM) so subsequent `encrypt`/`decrypt` calls find the right
 /// `CryptoKeyMaterial`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_unwrap_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_unwrap_key(
     format_bits: f64,
     wrapped_key_bits: f64,
     unwrapping_key_bits: f64,

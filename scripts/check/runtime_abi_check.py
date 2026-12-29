@@ -598,7 +598,14 @@ NATIVE_SIG_RE = re.compile(r"NativeModSig\s*\{")
 NAME_LIT = re.compile(r'"([\w.$]+)"')
 
 # `NativeModSig` kinds, as `lower_call/native_module_dispatch.rs` lowers them.
-NATIVE_ARG = {"NA_F64": F64, "NA_STR": I64, "NA_PTR": I64, "NA_JSV": I64, "NA_VARARGS": I64}
+NATIVE_ARG = {
+    "NA_F64": F64,
+    "NA_F64_OR_HOLE": F64,
+    "NA_STR": I64,
+    "NA_PTR": I64,
+    "NA_JSV": I64,
+    "NA_VARARGS": I64,
+}
 NATIVE_RET = {
     "NR_GCPTR": I64, "NR_NULLABLE_GCPTR": I64, "NR_HANDLE_ID": I64, "NR_REFERENCE": I64,
     "NR_JS_VALUE": I64, "NR_PROMISE": I64, "NR_STR": I64,

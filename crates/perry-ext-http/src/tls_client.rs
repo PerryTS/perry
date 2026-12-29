@@ -550,8 +550,10 @@ mod tests {
         t.reject_unauthorized = Some(false);
         assert!(t.needs_custom_client());
 
-        let mut t = TlsOptions::default();
-        t.check_server_identity_callback = 1;
+        let t = TlsOptions {
+            check_server_identity_callback: 1,
+            ..Default::default()
+        };
         assert!(t.needs_custom_client());
         assert!(!t.accept_invalid_certs());
 
@@ -561,8 +563,10 @@ mod tests {
         // ca alone does NOT bypass verification — it replaces the trust roots.
         assert!(!t.accept_invalid_certs());
 
-        let mut t = TlsOptions::default();
-        t.servername = Some("agent1".to_string());
+        let t = TlsOptions {
+            servername: Some("agent1".to_string()),
+            ..Default::default()
+        };
         assert!(t.needs_custom_client());
         assert!(!t.accept_invalid_certs());
     }

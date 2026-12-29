@@ -27,13 +27,12 @@ use errors::{stream_range_error_with_code, stream_type_error, stream_type_error_
 use perry_runtime::closure::{JsFunctionInfo, JsThis};
 use perry_runtime::{ArrayHeader, ClosureHeader, JSValue, ObjectHeader, Promise, StringHeader};
 use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
 use std::sync::Mutex;
 // Calls that allocate or mutate runtime-owned values must cross the stable C ABI. A shared stdlib still contains fallback Rust runtime glue for generic
 // monomorphizations; direct Rust calls would allocate into that image's arena
 // instead of the process-wide runtime provider.
-// `Promise` crosses this boundary by pointer only: both sides are this workspace's
-// Rust and never read its fields through the declaration.
-#[allow(improper_ctypes)]
+// `Promise` reaches Rust-only types, so its pointer crosses untyped.
 unsafe extern "C" {
     #[link_name = "js_array_alloc"]
     fn provider_js_array_alloc(capacity: u32) -> *mut ArrayHeader;
@@ -87,7 +86,7 @@ unsafe extern "C" {
     #[link_name = "js_object_set_keys"]
     fn provider_js_object_set_keys(object: *mut ObjectHeader, keys: *mut ArrayHeader);
     #[link_name = "js_promise_mark_internally_handled"]
-    fn provider_js_promise_mark_internally_handled(promise: *mut Promise);
+    fn provider_js_promise_mark_internally_handled(promise: *mut c_void);
     #[link_name = "js_native_call_value"]
     fn provider_js_native_call_value(
         function: f64,
@@ -104,30 +103,30 @@ unsafe extern "C" {
     #[link_name = "js_ffi_root_scope_exit"]
     fn provider_js_ffi_root_scope_exit(base: usize);
     #[link_name = "js_promise_new"]
-    fn provider_js_promise_new() -> *mut Promise;
+    fn provider_js_promise_new() -> *mut c_void;
     #[cfg(test)]
     #[link_name = "js_promise_reason"]
-    fn provider_js_promise_reason(promise: *mut Promise) -> f64;
+    fn provider_js_promise_reason(promise: *mut c_void) -> f64;
     #[link_name = "js_promise_reject"]
-    fn provider_js_promise_reject(promise: *mut Promise, reason: f64);
+    fn provider_js_promise_reject(promise: *mut c_void, reason: f64);
     #[link_name = "js_promise_rejected"]
-    fn provider_js_promise_rejected(reason: f64) -> *mut Promise;
+    fn provider_js_promise_rejected(reason: f64) -> *mut c_void;
     #[link_name = "js_promise_resolve"]
-    fn provider_js_promise_resolve(promise: *mut Promise, value: f64);
+    fn provider_js_promise_resolve(promise: *mut c_void, value: f64);
     #[link_name = "js_promise_resolve_with_promise"]
-    fn provider_js_promise_resolve_with_promise(outer: *mut Promise, inner: *mut Promise);
+    fn provider_js_promise_resolve_with_promise(outer: *mut c_void, inner: *mut c_void);
     #[link_name = "js_promise_run_microtasks"]
     fn provider_js_promise_run_microtasks() -> i32;
     #[link_name = "js_promise_state"]
-    fn provider_js_promise_state(promise: *mut Promise) -> i32;
+    fn provider_js_promise_state(promise: *mut c_void) -> i32;
     #[link_name = "js_promise_then"]
     fn provider_js_promise_then(
-        promise: *mut Promise,
+        promise: *mut c_void,
         on_fulfilled: *const ClosureHeader,
         on_rejected: *const ClosureHeader,
-    ) -> *mut Promise;
+    ) -> *mut c_void;
     #[link_name = "js_promise_value"]
-    fn provider_js_promise_value(promise: *mut Promise) -> f64;
+    fn provider_js_promise_value(promise: *mut c_void) -> f64;
     #[link_name = "js_string_from_bytes"]
     fn provider_js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader;
     #[link_name = "js_value_is_promise"]
@@ -213,7 +212,7 @@ fn js_object_set_keys(object: *mut ObjectHeader, keys: *mut ArrayHeader) {
 }
 
 fn js_promise_mark_internally_handled(promise: *mut Promise) {
-    provider_call!(provider_js_promise_mark_internally_handled(promise))
+    provider_call!(provider_js_promise_mark_internally_handled(promise.cast()))
 }
 
 /// Call `function` with `this` bound to `receiver` (a method call of a
@@ -233,18 +232,18 @@ fn js_native_call_value(
 }
 
 fn js_promise_new() -> *mut Promise {
-    provider_call!(provider_js_promise_new())
+    provider_call!(provider_js_promise_new()).cast()
 }
 
 #[cfg(test)]
 fn js_promise_reason(promise: *mut Promise) -> f64 {
-    provider_call!(provider_js_promise_reason(promise))
+    provider_call!(provider_js_promise_reason(promise.cast()))
 }
 
 fn js_promise_reject(promise: *mut Promise, reason: f64) {
     #[cfg(test)]
     let (promise, reason) = pipe_gc::collect_at_rejection(promise, reason);
-    provider_call!(provider_js_promise_reject(promise, reason))
+    provider_call!(provider_js_promise_reject(promise.cast(), reason))
 }
 
 /// A new promise rejected with `reason`; the reason stays rooted across the
@@ -252,17 +251,20 @@ fn js_promise_reject(promise: *mut Promise, reason: f64) {
 fn js_promise_rejected(reason: f64) -> *mut Promise {
     #[cfg(test)]
     let (_, reason) = pipe_gc::collect_at_rejection(std::ptr::null_mut(), reason);
-    provider_call!(provider_js_promise_rejected(reason))
+    provider_call!(provider_js_promise_rejected(reason)).cast()
 }
 
 fn js_promise_resolve(promise: *mut Promise, value: f64) {
     #[cfg(test)]
     let (promise, value) = pipe_gc::collect_at_resolution(promise, value);
-    provider_call!(provider_js_promise_resolve(promise, value))
+    provider_call!(provider_js_promise_resolve(promise.cast(), value))
 }
 
 fn js_promise_resolve_with_promise(outer: *mut Promise, inner: *mut Promise) {
-    provider_call!(provider_js_promise_resolve_with_promise(outer, inner))
+    provider_call!(provider_js_promise_resolve_with_promise(
+        outer.cast(),
+        inner.cast()
+    ))
 }
 
 fn js_promise_run_microtasks() -> i32 {
@@ -270,7 +272,7 @@ fn js_promise_run_microtasks() -> i32 {
 }
 
 fn js_promise_state(promise: *mut Promise) -> i32 {
-    provider_call!(provider_js_promise_state(promise))
+    provider_call!(provider_js_promise_state(promise.cast()))
 }
 
 fn js_promise_then(
@@ -278,11 +280,16 @@ fn js_promise_then(
     on_fulfilled: *const ClosureHeader,
     on_rejected: *const ClosureHeader,
 ) -> *mut Promise {
-    provider_call!(provider_js_promise_then(promise, on_fulfilled, on_rejected))
+    provider_call!(provider_js_promise_then(
+        promise.cast(),
+        on_fulfilled,
+        on_rejected
+    ))
+    .cast()
 }
 
 fn js_promise_value(promise: *mut Promise) -> f64 {
-    provider_call!(provider_js_promise_value(promise))
+    provider_call!(provider_js_promise_value(promise.cast()))
 }
 
 fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader {
@@ -363,30 +370,27 @@ mod readable;
 #[cfg(test)]
 use controller::readable_controller_enqueue_error;
 use controller::{error_readable_stream, invalid_size_message};
-pub use controller::{
+pub(crate) use controller::{
     js_readable_stream_controller_close, js_readable_stream_controller_desired_size,
     js_readable_stream_controller_enqueue, js_readable_stream_controller_error,
 };
 pub(crate) use from_source::has_async_iterator;
-pub use from_source::{
-    js_jsx_render_stream_from_value, js_readable_stream_from_blob,
-    js_readable_stream_from_iterable, js_readable_stream_from_response,
-};
+pub(crate) use from_source::{js_jsx_render_stream_from_value, js_readable_stream_from_iterable};
+pub use from_source::{js_readable_stream_from_blob, js_readable_stream_from_response};
 pub(crate) use readable::{
     alloc_closed_readable, alloc_errored_readable, alloc_readable_from_bytes,
 };
-pub use readable::{
+pub(crate) use readable::{
     js_readable_stream_cancel, js_readable_stream_deferred_byte_source,
     js_readable_stream_get_reader, js_readable_stream_get_reader_with_options,
     js_readable_stream_locked, js_readable_stream_new, js_readable_stream_new_from_source_object,
-    js_readable_stream_new_with_source_type, js_readable_stream_new_with_strategy_and_source_type,
 };
 use readable::{
     js_readable_stream_cancel_inner, js_string_value_bytes, js_string_value_to_string,
     value_string_equals,
 };
 mod reader;
-pub use reader::{
+pub(crate) use reader::{
     js_readable_stream_values, js_reader_cancel, js_reader_closed, js_reader_read,
     js_reader_release_lock,
 };
@@ -399,9 +403,8 @@ pub(crate) use native::{
     take_native_promise, uint8_chunk, upload_chunk,
 };
 pub(crate) use pipe_through::proxy_readable;
-pub use pipe_through::{
-    js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
-    js_readable_stream_pipe_through_validate,
+pub(crate) use pipe_through::{
+    js_readable_stream_pipe_through_pair, js_readable_stream_pipe_through_validate,
 };
 #[cfg(test)]
 use pipe_through::{pipe_through_signal_error, pipe_through_validation_error};
@@ -414,20 +417,12 @@ pub(crate) mod tests;
 mod transform;
 mod writable;
 
-pub use tee::js_readable_stream_tee;
+pub(crate) use tee::js_readable_stream_tee;
 pub(crate) use tee::tee_readable_stream;
 use tee::{tee_branches_of, tee_source_of};
 
-pub use self::byob::{
-    js_readable_stream_controller_byob_request, js_readable_stream_get_byob_reader,
-    js_reader_read_with_view,
-};
 use self::gc::ensure_gc_registered;
 pub(crate) use self::strategy::parse_strategy_value;
-pub use self::strategy::{
-    js_byte_length_queuing_strategy_new, js_count_queuing_strategy_new,
-    js_streams_strategy_high_water_mark,
-};
 
 pub(crate) use self::expando::stream_expando_get;
 #[cfg(test)]
@@ -438,21 +433,19 @@ pub(crate) use self::prototypes::install_stream_prototypes;
 pub(crate) use self::state::transform_side_tables_hold_for_test;
 use self::subclass::{box_promise, js_stream_unwrap_handle};
 pub(crate) use self::subclass::{dispatch_stream_method, dispatch_stream_property};
-pub use self::subclass::{
-    js_readable_stream_subclass_init, js_stream_handle_is_registered, js_stream_handle_kind,
-    js_transform_stream_subclass_init, js_writable_stream_subclass_init,
-};
-pub use self::transform::{
+pub use self::subclass::{js_stream_handle_is_registered, js_stream_handle_kind};
+pub use self::transform::js_stream_web_text_encoder_stream_new;
+pub(crate) use self::transform::{
     js_stream_web_compression_stream_new, js_stream_web_decompression_stream_new,
-    js_stream_web_text_decoder_stream_new, js_stream_web_text_encoder_stream_new,
-    js_transform_stream_new, js_transform_stream_new_from_transformer_object,
-    js_transform_stream_readable, js_transform_stream_writable,
+    js_stream_web_text_decoder_stream_new, js_transform_stream_new,
+    js_transform_stream_new_from_transformer_object, js_transform_stream_readable,
+    js_transform_stream_writable,
 };
-pub use self::writable::{
+pub use self::writable::js_writable_stream_throw_invalid_sink;
+pub(crate) use self::writable::{
     js_writable_stream_abort, js_writable_stream_close, js_writable_stream_get_writer,
     js_writable_stream_locked, js_writable_stream_new, js_writable_stream_new_from_sink_object,
-    js_writable_stream_new_with_sink_type, js_writable_stream_throw_invalid_sink, js_writer_abort,
-    js_writer_close, js_writer_closed, js_writer_desired_size, js_writer_ready,
+    js_writer_abort, js_writer_close, js_writer_closed, js_writer_desired_size, js_writer_ready,
     js_writer_release_lock, js_writer_write,
 };
 use self::writable::{
@@ -925,7 +918,6 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
         return Err(AcquireError::Locked);
     }
     let (state, error, drained) = (s.state, s.error_value(), s.chunks_empty());
-    drop(rec);
     let closed_p = internal_promise();
     if state == ReadableState::Closed && drained {
         js_promise_resolve(closed_p, f64::from_bits(TAG_UNDEFINED));
@@ -999,12 +991,10 @@ mod handle_boundary_tests {
 
     #[test]
     fn blob_and_response_bridge_results_are_tagged() {
-        unsafe {
-            let blob = js_readable_stream_from_blob(0.0);
-            assert!(stream_id(blob) >= STREAM_HANDLE_ID_START);
-            #[cfg(not(feature = "web-fetch"))]
-            assert!(stream_id(js_readable_stream_from_response(0.0)) >= STREAM_HANDLE_ID_START);
-            assert_eq!(stream_id(STREAM_HANDLE_ID_START as f64), 0);
-        }
+        let blob = js_readable_stream_from_blob(0.0);
+        assert!(stream_id(blob) >= STREAM_HANDLE_ID_START);
+        #[cfg(not(feature = "web-fetch"))]
+        assert!(stream_id(js_readable_stream_from_response(0.0)) >= STREAM_HANDLE_ID_START);
+        assert_eq!(stream_id(STREAM_HANDLE_ID_START as f64), 0);
     }
 }

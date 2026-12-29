@@ -909,6 +909,7 @@ pub(super) unsafe fn listen_http_server(
             resolved,
             ipv6_only,
             rr_inject: cfg!(unix) && rr && resolved.is_some(),
+            #[cfg(unix)]
             address_type,
         };
 
@@ -975,8 +976,8 @@ struct ListenPlan {
     /// A SCHED_RR worker whose primary answered: the primary owns the socket
     /// and passes accepted descriptors instead of this worker binding.
     rr_inject: bool,
-    /// 4 or 6; keys the primary's descriptor channel (unix only).
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// 4 or 6; keys the primary's descriptor channel.
+    #[cfg(unix)]
     address_type: i32,
 }
 
@@ -1376,11 +1377,20 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         // request stream.
         count += drain_upgrades(h);
         count += crate::server::client_error::drain_client_errors(h);
-        while let Some(p) = try_recv_pending_nonblocking(h) {
-            process_pending(p);
-            count += 1;
+        // The end of a body can dispatch the request behind it, which nothing
+        // else would wake this pump for.
+        loop {
+            while let Some(p) = try_recv_pending_nonblocking(h) {
+                process_pending(p);
+                count += 1;
+            }
+            let pushed = crate::server::turnloop_serve::flush_bodies(h);
+            if pushed == 0 {
+                break;
+            }
+            count += pushed + drain_upgrades(h);
+            count += crate::server::client_error::drain_client_errors(h);
         }
-        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1388,11 +1398,18 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
     for owner in exchanges::owners(&roots) {
         count += drain_upgrades(object_handle(owner.get()));
         count += crate::server::client_error::drain_client_errors(object_handle(owner.get()));
-        while let Some(request) = take_server_pending(object_handle(owner.get())) {
-            process_pending(request);
-            count += 1;
+        loop {
+            while let Some(request) = take_server_pending(object_handle(owner.get())) {
+                process_pending(request);
+                count += 1;
+            }
+            let pushed = crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
+            if pushed == 0 {
+                break;
+            }
+            count += pushed + drain_upgrades(object_handle(owner.get()));
+            count += crate::server::client_error::drain_client_errors(object_handle(owner.get()));
         }
-        count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
         crate::server::turnloop_serve::settle_deferred_eofs(object_handle(owner.get()));
         exchanges::finish(owner.get());
     }
@@ -1418,12 +1435,19 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         count += drain_upgrades(h);
         count += crate::server::client_error::drain_client_errors(h);
         count += crate::server::http2_server::process_pending_h2_events();
-        while let Some(p) = crate::server::http2_server::try_recv_pending_h2_nonblocking(h) {
-            crate::server::http2_server::process_pending_h2(p);
-            count += 1;
-            count += crate::server::http2_server::process_pending_h2_events();
+        loop {
+            while let Some(p) = crate::server::http2_server::try_recv_pending_h2_nonblocking(h) {
+                crate::server::http2_server::process_pending_h2(p);
+                count += 1;
+                count += crate::server::http2_server::process_pending_h2_events();
+            }
+            let pushed = crate::server::turnloop_serve::flush_bodies(h);
+            if pushed == 0 {
+                break;
+            }
+            count += pushed + drain_upgrades(h);
+            count += crate::server::client_error::drain_client_errors(h);
         }
-        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
         crate::server::turnloop_h2::settle_ended_sessions(h);
     }
@@ -1864,5 +1888,5 @@ fn _force_link_helpers(v: f64) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "server/upgrade_tests.rs"]
+#[path = "http_server/upgrade_tests.rs"]
 mod upgrade_tests;

@@ -195,6 +195,7 @@ pub(crate) use global_this::{
 #[path = "runtime_layouts/builtin_chain_image.rs"]
 pub(crate) mod builtin_chain_image;
 mod builtin_method;
+pub(crate) use builtin_method::call_enters;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
 pub(crate) mod builtin_proto_entries;
@@ -297,6 +298,7 @@ pub(crate) use native_module_registry::{
 mod literal_constructor;
 mod native_module_stream;
 pub(crate) mod native_this_alias;
+mod node_http_known_headers;
 pub(crate) mod node_http_plain_fields;
 pub(crate) mod node_http_prototypes;
 mod node_http_server;

@@ -159,6 +159,7 @@ fn escape_timeout_expired() -> bool {
 /// turnloop P0: the primary agent turns this into an exact `Instant` deadline,
 /// so the exact remainder is returned — rounding up would only flush a lone ESC
 /// late.
+#[cfg(any(test, feature = "async-bridge"))]
 pub(crate) extern "C" fn js_readline_next_wake_ms() -> f64 {
     if STDIN_DESTROYED.load(Ordering::Acquire) || STDIN_PAUSED.load(Ordering::Acquire) {
         return -1.0;

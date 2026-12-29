@@ -195,9 +195,7 @@ fn a_million_mixed_common_and_ffi_cycles_never_exhaust_the_band() {
 #[test]
 fn native_property_bag_follows_a_reachable_reclaimable_payload() {
     on_mutator(|| {
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let id = register_reclaimable_handle(73_u64);
         let roots = RuntimeHandleScope::new();
         let owner = roots.root_nanbox_u64(boxed(id));
@@ -232,9 +230,7 @@ fn native_property_bag_follows_a_reachable_reclaimable_payload() {
 #[test]
 fn native_property_bag_to_handle_cycle_dies_with_its_last_js_owner() {
     on_mutator(|| {
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let id = register_reclaimable_handle(41_u64);
         perry_runtime::object::handle_expando::handle_expando_set(
             id,
@@ -252,9 +248,7 @@ fn native_property_bag_to_handle_cycle_dies_with_its_last_js_owner() {
 #[test]
 fn ffi_payload_record_owns_and_releases_its_property_bag() {
     on_mutator(|| {
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let id = perry_ffi::register_handle(29_u64);
         perry_runtime::object::handle_expando::handle_expando_set(id, "payload", 73.0);
         collect();
@@ -274,16 +268,12 @@ fn ffi_payload_record_owns_and_releases_its_property_bag() {
 #[test]
 fn another_thread_sets_its_own_property_bag_on_a_shared_handle() {
     on_mutator(|| {
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         let id = register_handle(17_u64);
         perry_runtime::object::handle_expando::handle_expando_set(id, "a", 1.0);
         std::thread::spawn(move || {
             perry_runtime::gc::gc_init();
-            unsafe {
-                crate::common::dispatch::js_stdlib_init_dispatch();
-            }
+            crate::common::dispatch::js_stdlib_init_dispatch();
             assert_eq!(
                 perry_runtime::object::handle_expando::handle_expando_get(id, "a"),
                 None,
@@ -473,7 +463,7 @@ fn a_certificate_outlives_the_allocation_of_its_raw_bytes() {
     // Keep only the certificate's own frame below the read.
     #[inline(never)]
     fn read_raw(hidden: Handle) -> f64 {
-        unsafe { crate::crypto::dispatch_x509_property(std::hint::black_box(hidden ^ HIDE), "raw") }
+        crate::crypto::dispatch_x509_property(std::hint::black_box(hidden ^ HIDE), "raw")
     }
     #[inline(never)]
     fn create(certs: f64) -> Vec<Handle> {

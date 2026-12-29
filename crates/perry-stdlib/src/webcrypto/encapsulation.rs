@@ -239,6 +239,8 @@ unsafe fn import_shared_secret_key<'scope>(
     ))
 }
 
+/// # Safety
+/// `args_ptr` points at `args_len` live values.
 pub unsafe fn js_webcrypto_encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     rejecting(|| encapsulate_bits(args_ptr, args_len))
 }
@@ -272,6 +274,8 @@ unsafe fn encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promis
     object_with_two_buffers(&shared, &ciphertext)
 }
 
+/// # Safety
+/// `args_ptr` points at `args_len` live values.
 pub unsafe fn js_webcrypto_decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     rejecting(|| decapsulate_bits(args_ptr, args_len))
 }
@@ -310,6 +314,8 @@ unsafe fn decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promis
     resolve_with_bytes(&shared)
 }
 
+/// # Safety
+/// `args_ptr` points at `args_len` live values.
 pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     rejecting(|| encapsulate_key(args_ptr, args_len))
 }
@@ -357,6 +363,8 @@ unsafe fn encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise
     resolve_with_members(&[(b"ciphertext", ciphertext), (b"sharedKey", shared_key)])
 }
 
+/// # Safety
+/// `args_ptr` points at `args_len` live values.
 pub unsafe fn js_webcrypto_decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     rejecting(|| decapsulate_key(args_ptr, args_len))
 }

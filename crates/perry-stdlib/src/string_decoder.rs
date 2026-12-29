@@ -89,6 +89,7 @@ impl StringDecoderHandle {
         }
     }
 
+    #[cfg(feature = "crypto")]
     pub(crate) fn mode(&self) -> DecodingMode {
         self.mode
     }
@@ -323,14 +324,19 @@ extern "C" fn string_decoder_last_total_getter(
 /// constructor births it, `string_decoder_constructor_born`). Reached by an
 /// instance handle's prototype read, which mints the constructor through its
 /// namespace first.
-pub unsafe fn string_decoder_prototype_value() -> f64 {
-    let constructor = string_decoder_constructor_value();
-    string_decoder_prototype_birth(constructor)
+pub fn string_decoder_prototype_value() -> f64 {
+    unsafe {
+        let constructor = string_decoder_constructor_value();
+        string_decoder_prototype_birth(constructor)
+    }
 }
 
 /// R-STDLIB-BIRTH: the runtime mints the `StringDecoder` export (whichever
 /// path reads it first: a namespace, a named import, `require`) and hands it
 /// here, so its `prototype` exists before any code can read the constructor.
+///
+/// # Safety
+/// `constructor` is a live value of the calling agent.
 pub unsafe fn string_decoder_constructor_born(constructor: f64) {
     string_decoder_prototype_birth(constructor);
 }
@@ -407,7 +413,7 @@ unsafe fn string_decoder_prototype_birth(constructor: f64) -> f64 {
     proto_value
 }
 
-pub unsafe fn string_decoder_own_property_names(handle: i64) -> f64 {
+pub fn string_decoder_own_property_names(handle: i64) -> f64 {
     if !is_string_decoder_handle(handle) {
         return f64::from_bits(JSValue::undefined().bits());
     }
@@ -502,7 +508,7 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
 /// `hex`, `latin1` / `binary`, and `ascii`. Unknown encodings throw
 /// `ERR_UNKNOWN_ENCODING`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
+pub(crate) unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
     let encoding = JSValue::from_bits(encoding_bits as u64);
     let value = f64::from_bits(encoding.bits());
     let mode = if encoding.is_undefined() || encoding.is_null() {
@@ -528,7 +534,7 @@ pub unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
 /// `NR_F64` expects (NR_STR would do its own NaN-box on a raw pointer
 /// and we'd double-box).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_string_decoder_write(handle: i64, buf: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_string_decoder_write(handle: i64, buf: f64) -> f64 {
     dispatch_string_decoder(handle, "write", &[buf])
 }
 
@@ -537,7 +543,7 @@ pub unsafe extern "C" fn js_string_decoder_write(handle: i64, buf: f64) -> f64 {
 /// when the user calls `d.end()` with no args — the dispatch impl
 /// interprets that as "no buffer, just flush partial state".
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_string_decoder_end(handle: i64, buf: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_string_decoder_end(handle: i64, buf: f64) -> f64 {
     let bits = buf.to_bits();
     if bits == JSValue::undefined().bits() {
         dispatch_string_decoder(handle, "end", &[])
@@ -560,6 +566,9 @@ pub fn is_string_decoder_handle(handle: i64) -> bool {
 ///
 /// Returns NaN-boxed string values (STRING_TAG); `end()` with no args
 /// flushes any partial-codepoint state as U+FFFD per Node semantics.
+///
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -> f64 {
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let input = args.first().copied().unwrap_or(undefined);
@@ -638,50 +647,52 @@ pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -
 /// handle, and dispatches back to `dispatch_string_decoder` via
 /// `HANDLE_METHOD_DISPATCH` — the exact path `dec.write(buf)` takes
 /// when called inline. So `const w = dec.write; w(buf)` works too.
-pub unsafe fn dispatch_string_decoder_property(handle: i64, property: &str) -> f64 {
-    let h = match get_handle_mut::<StringDecoderHandle>(handle) {
-        Some(h) => h,
-        None => return f64::from_bits(JSValue::undefined().bits()),
-    };
+pub fn dispatch_string_decoder_property(handle: i64, property: &str) -> f64 {
+    unsafe {
+        let h = match get_handle_mut::<StringDecoderHandle>(handle) {
+            Some(h) => h,
+            None => return f64::from_bits(JSValue::undefined().bits()),
+        };
 
-    match property {
-        "lastNeed" => f64::from(h.held.last_need as i32),
-        "lastTotal" => f64::from(h.held.last_total as i32),
-        "lastChar" => perry_runtime::buffer::bytes::from_slice(
-            perry_runtime::buffer::bytes::Brand::Buffer,
-            &h.held.last_char,
-        ),
-        "encoding" => {
-            let s = canonical_encoding_name(h.mode);
-            let sh = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-            f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
-        }
-        "constructor" => string_decoder_constructor_value(),
-        "write" | "end" | "text" => {
-            // Build a bound-method closure whose `this` is the
-            // POINTER_TAG-NaN-boxed handle. The closure captures the
-            // method-name byte pointer + length verbatim — we leak a
-            // small static so the pointer stays valid for the closure's
-            // lifetime. Three names total (`write`, `end`, `text`) so the
-            // leak is bounded.
-            let name_bytes: &'static [u8] = match property {
-                "write" => b"write",
-                "end" => b"end",
-                _ => b"text",
-            };
-            let this_f64 = f64::from_bits(
-                perry_runtime::value::HANDLE_TAG | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
-            );
-            unsafe extern "C" {
-                fn js_class_method_bind(
-                    instance: f64,
-                    method_name_ptr: *const u8,
-                    method_name_len: usize,
-                ) -> f64;
+        match property {
+            "lastNeed" => f64::from(h.held.last_need as i32),
+            "lastTotal" => f64::from(h.held.last_total as i32),
+            "lastChar" => perry_runtime::buffer::bytes::from_slice(
+                perry_runtime::buffer::bytes::Brand::Buffer,
+                &h.held.last_char,
+            ),
+            "encoding" => {
+                let s = canonical_encoding_name(h.mode);
+                let sh = js_string_from_bytes(s.as_ptr(), s.len() as u32);
+                f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
             }
-            js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
+            "constructor" => string_decoder_constructor_value(),
+            "write" | "end" | "text" => {
+                // Build a bound-method closure whose `this` is the
+                // POINTER_TAG-NaN-boxed handle. The closure captures the
+                // method-name byte pointer + length verbatim — we leak a
+                // small static so the pointer stays valid for the closure's
+                // lifetime. Three names total (`write`, `end`, `text`) so the
+                // leak is bounded.
+                let name_bytes: &'static [u8] = match property {
+                    "write" => b"write",
+                    "end" => b"end",
+                    _ => b"text",
+                };
+                let this_f64 = f64::from_bits(
+                    perry_runtime::value::HANDLE_TAG | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
+                );
+                unsafe extern "C" {
+                    fn js_class_method_bind(
+                        instance: f64,
+                        method_name_ptr: *const u8,
+                        method_name_len: usize,
+                    ) -> f64;
+                }
+                js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
+            }
+            _ => f64::from_bits(JSValue::undefined().bits()),
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
     }
 }
 

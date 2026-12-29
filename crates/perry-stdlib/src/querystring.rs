@@ -152,14 +152,14 @@ unsafe fn querystring_public_arg_to_string(value: f64) -> String {
 
 /// `querystring.escape(str)` → string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_escape(str_arg: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_querystring_escape(str_arg: f64) -> f64 {
     let s = querystring_public_arg_to_string(str_arg);
     nanbox_string(intern_string(&percent_encode(&s)))
 }
 
 /// `querystring.unescape(str)` → string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_unescape(str_arg: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_querystring_unescape(str_arg: f64) -> f64 {
     let s = querystring_public_arg_to_string(str_arg);
     nanbox_string(intern_string(&percent_decode(&s, false)))
 }
@@ -181,7 +181,7 @@ const LATIN1: i32 = 4;
 
 /// `querystring.unescapeBuffer(str, decodeSpaces?)` -> Buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_unescape_buffer(
+pub(crate) unsafe extern "C" fn js_querystring_unescape_buffer(
     str_arg: f64,
     decode_spaces_arg: f64,
 ) -> *mut BufferHeader {
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn js_querystring_unescape_buffer(
 /// (`nm_dispatch_querystring`): a name missing here makes every dynamic form
 /// (`const e = qs.escape; e("a b")`, `qs.escape(...args)`) return `undefined`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_native_dispatch(
+pub(crate) unsafe extern "C" fn js_querystring_native_dispatch(
     method: *const u8,
     method_len: usize,
     args: *const f64,
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn js_querystring_native_dispatch(
 /// `querystring.parse(str, sep?, eq?, options?)` → object. Repeated keys produce
 /// array values. Empty input returns an empty object.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_parse(
+pub(crate) unsafe extern "C" fn js_querystring_parse(
     str_arg: f64,
     sep_arg: f64,
     eq_arg: f64,
@@ -515,7 +515,7 @@ unsafe fn push_parsed_pair(obj: &RuntimeHandle<'_>, key: &str, value: &RuntimeHa
 
 /// `querystring.stringify(obj, sep?, eq?, options?)` → string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_querystring_stringify(
+pub(crate) unsafe extern "C" fn js_querystring_stringify(
     obj_arg: f64,
     sep_arg: f64,
     eq_arg: f64,

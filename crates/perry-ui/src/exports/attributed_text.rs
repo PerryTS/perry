@@ -24,14 +24,13 @@ macro_rules! export_attributed_text {
             $($widgets)::+::attributed_text::append(
                 handle,
                 text_ptr as *const u8,
-                bold,
-                italic,
-                underline,
-                font_size,
-                r,
-                g,
-                b,
-                a,
+                $crate::style::TextRun {
+                    bold: bold != 0,
+                    italic: italic != 0,
+                    underline: underline != 0,
+                    font_size,
+                    color: [r, g, b, a],
+                },
             );
         }
 

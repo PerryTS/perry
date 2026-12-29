@@ -142,6 +142,13 @@ pub(crate) fn satb_log_value(bits: u64) {
     {
         return;
     }
+    // The marking byte is set for a mark on any thread, but each thread marks
+    // only its own heap. A word logged here with no mark on this thread would
+    // stay until the next one, after a young collection may have freed what it
+    // names.
+    if !SATB_ARMED_HERE.with(std::cell::Cell::get) {
+        return;
+    }
     #[cfg(test)]
     if SATB_LOG_SABOTAGED.with(std::cell::Cell::get) {
         return;
@@ -159,8 +166,8 @@ pub(crate) fn satb_log_value(bits: u64) {
 /// Shade every logged word of this thread and empty the log. Returns the
 /// number of words drained. The shade is the store barrier's
 /// (`incremental_mark_barrier_value`): marked words are skipped, white ones
-/// are marked and pushed as mark seeds; with no cycle on this thread it is a
-/// no-op, so a log filled by another thread's cycle drains to nothing.
+/// are marked and pushed as mark seeds. The log is empty unless this thread's
+/// own full cycle marks.
 pub(in crate::gc) fn satb_drain() -> usize {
     SATB_LOG.with(|log| {
         let mut n = 0;

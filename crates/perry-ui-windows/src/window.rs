@@ -82,7 +82,7 @@ unsafe extern "system" fn window_default_wnd_proc(
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
-        x if x == 0x0133 /* WM_CTLCOLOREDIT */ => {
+        0x0133 /* WM_CTLCOLOREDIT */ => {
             use windows::Win32::Graphics::Gdi::HDC;
             let hdc = HDC(wparam.0 as *mut _);
             let child_hwnd = HWND(lparam.0 as *mut _);

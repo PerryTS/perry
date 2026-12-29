@@ -266,7 +266,7 @@ fn settle_port(target: &Target, default: Option<u16>) -> (String, String) {
     let port = target
         .port
         .clone()
-        .or_else(|| Some(default?.to_string()).filter(|_| default != Some(scheme_port)));
+        .or_else(|| (default != Some(scheme_port)).then_some(default?.to_string()));
     let used = port
         .as_deref()
         .map_or(Some(scheme_port), |port| port.parse().ok());

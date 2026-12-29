@@ -267,7 +267,7 @@ fn is_buffer_target(value: f64, any_view: bool) -> bool {
 /// without this guard a number/boolean argument's bit pattern is masked into a
 /// bogus pointer and dereferenced (segfault). `name` is node's parameter name
 /// (`target` / `otherBuffer`); `any_view` is set for `copy`.
-fn validate_buffer_target(value: f64, name: &str, any_view: bool) {
+pub(crate) fn validate_buffer_target(value: f64, name: &str, any_view: bool) {
     if is_buffer_target(value, any_view) {
         return;
     }

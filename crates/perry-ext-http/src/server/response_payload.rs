@@ -425,7 +425,10 @@ fn dump_response_request(owner: f64) -> f64 {
             if JsValue::from_bits(req.to_bits()).is_pointer()
                 && super::request_payload::is_request(request)
             {
+                let roots = TransientRootScope::enter();
+                let response = roots.root_nanbox(owner);
                 super::request_payload::dump_unread(request);
+                super::turnloop_serve::inactivity::finished(response.get());
             }
         }
     }

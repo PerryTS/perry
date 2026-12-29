@@ -57,22 +57,27 @@ pub fn request_authorization() {
 }
 
 /// A `UNMutableNotificationContent` with a title and a body.
-pub unsafe fn build_content(title: &str, body: &str) -> Option<Retained<AnyObject>> {
-    let content_cls = AnyClass::get(c"UNMutableNotificationContent")?;
-    let content: Retained<AnyObject> = msg_send![content_cls, new];
-    let _: () = msg_send![&*content, setTitle: &*NSString::from_str(title)];
-    let _: () = msg_send![&*content, setBody: &*NSString::from_str(body)];
-    // A watch only taps the wrist for a notification that carries a sound.
-    #[cfg(target_os = "watchos")]
-    if let Some(sound_cls) = AnyClass::get(c"UNNotificationSound") {
-        let sound: Retained<AnyObject> = msg_send![sound_cls, defaultSound];
-        let _: () = msg_send![&*content, setSound: &*sound];
+pub fn build_content(title: &str, body: &str) -> Option<Retained<AnyObject>> {
+    unsafe {
+        let content_cls = AnyClass::get(c"UNMutableNotificationContent")?;
+        let content: Retained<AnyObject> = msg_send![content_cls, new];
+        let _: () = msg_send![&*content, setTitle: &*NSString::from_str(title)];
+        let _: () = msg_send![&*content, setBody: &*NSString::from_str(body)];
+        // A watch only taps the wrist for a notification that carries a sound.
+        #[cfg(target_os = "watchos")]
+        if let Some(sound_cls) = AnyClass::get(c"UNNotificationSound") {
+            let sound: Retained<AnyObject> = msg_send![sound_cls, defaultSound];
+            let _: () = msg_send![&*content, setSound: &*sound];
+        }
+        Some(content)
     }
-    Some(content)
 }
 
 /// Add a request to the notification center. `identifier` replaces the pending
 /// request of the same name.
+///
+/// # Safety
+/// `content` is a `UNNotificationContent` and `trigger` a `UNNotificationTrigger`.
 pub unsafe fn submit_request(identifier: &str, content: &AnyObject, trigger: &AnyObject) {
     let Some(request_cls) = AnyClass::get(c"UNNotificationRequest") else {
         return;

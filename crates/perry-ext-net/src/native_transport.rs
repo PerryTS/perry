@@ -633,8 +633,8 @@ pub fn deadline_cancel(owner: f64) {
     }
 }
 
-/// Set once a socket whose timer the HTTP server runs has a timeout: until
-/// then no connection asks for its own.
+/// Set once the timeout of a socket whose timer the HTTP server runs is set or
+/// turned off: until then no connection asks for its own.
 static INACTIVITY_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn inactivity_used() -> bool {
@@ -646,11 +646,12 @@ pub fn inactivity_used() -> bool {
 /// soon, and the protocol then takes the first of the two.
 pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: OwnerLink) {
     let ms = payload.ext.timeout_ms;
+    payload.ext.timeout_set = true;
+    INACTIVITY_USED.store(true, std::sync::atomic::Ordering::Relaxed);
     if ms == 0 {
         payload.ext.active_at = None;
         return;
     }
-    INACTIVITY_USED.store(true, std::sync::atomic::Ordering::Relaxed);
     payload.ext.active_at = Some(std::time::Instant::now());
     payload.ext.stuck_bytes = 0;
     let _ = tl::link_deadline_arm(&mut payload.core, link, ms.min(1_000));
@@ -662,6 +663,20 @@ pub fn set_timeout(owner: f64, ms: u64) {
         if let Ok(window) = transport_window(owner) {
             (*window.payload).ext.timeout_ms = ms;
             note_inactivity_timeout(&mut *window.payload, window.link);
+        }
+    }
+}
+
+/// Whether the timeout was set, or turned off, since [`forget_timeout_set`].
+pub fn timeout_set(owner: f64) -> bool {
+    unsafe { transport_window(owner).is_ok_and(|window| (*window.payload).ext.timeout_set) }
+}
+
+/// Another limit takes the place of the timeout, until it is set again.
+pub fn forget_timeout_set(owner: f64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            (*window.payload).ext.timeout_set = false;
         }
     }
 }

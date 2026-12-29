@@ -15,11 +15,11 @@ use super::{Http2SecureServer, Http2SettingsState};
 
 /// Where an HTTP/2 server listens.
 #[derive(Clone)]
-pub(super) struct H2Target {
-    path: Option<String>,
-    host: Option<String>,
-    port: u16,
-    backlog: u32,
+pub(crate) struct H2Target {
+    pub(crate) path: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) port: u16,
+    pub(crate) backlog: u32,
     options: BindOptions,
 }
 
@@ -78,19 +78,17 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
     }
     let mut options = target.options;
     options.reuse_port |= crate::server::cluster_bind::is_cluster_worker();
-    // `noDelay` is read here, under the same handle borrow as the TLS config
-    // and the settings, because the turnloop listener applies it once at bind
+    // `noDelay` is read here, under the same handle borrow as the TLS config,
+    // because the turnloop listener applies it once at bind
     // time rather than per accepted socket, honouring `server.noDelay()`,
     // which Node defaults to true.
-    let (tls, plaintext, settings, allow_http1, no_delay) = {
+    let (tls, plaintext, no_delay) = {
         let Some(server) = get_handle::<Http2SecureServer>(server_handle) else {
             return H2Listen::Failed;
         };
         (
             server.tls_config.clone(),
             server.plaintext,
-            server.settings.clone(),
-            server.allow_http1,
             server.base.no_delay,
         )
     };
@@ -99,18 +97,7 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
         return H2Listen::NoTls;
     }
     let tls = if plaintext { None } else { tls };
-    match crate::server::turnloop_h2::listen(
-        server_handle,
-        target.path.as_deref(),
-        target.host.as_deref(),
-        target.port,
-        target.backlog,
-        tls,
-        allow_http1,
-        settings,
-        options,
-        no_delay,
-    ) {
+    match crate::server::turnloop_h2::listen(server_handle, target, options, tls, no_delay) {
         Ok((bound_port, bound_host)) => {
             if target.path.is_none() {
                 crate::server::cluster_bind::notify_listening(target.address(), bound_port);
@@ -128,7 +115,7 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
         Err(err) => {
             // Node emits `'error'` on the server, asynchronously, and never
             // `'listening'` — the same queue `http.Server.listen` uses.
-            crate::server::server::queue_listen_error_parts(
+            crate::server::http_server::queue_listen_error_parts(
                 server_handle,
                 target.address(),
                 target.error_port(),
@@ -153,9 +140,9 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
         && try_listen_on_turnloop(server_handle, target).is_bound();
     if let Some(server) = get_handle_mut::<Http2SecureServer>(server_handle) {
         if bound {
-            crate::server::server::queue_deferred_listening_emit(&mut server.base);
+            crate::server::http_server::queue_deferred_listening_emit(&mut server.base);
         } else {
-            crate::server::server::keep_listen_callbacks(&mut server.base);
+            crate::server::http_server::keep_listen_callbacks(&mut server.base);
         }
     }
 }
@@ -167,11 +154,13 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
 /// `settings` merges over the RFC 9113 defaults the same way
 /// `session.settings()` merges.
 pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudget) {
-    let mut settings = Http2SettingsState::default();
-    // Node's own server default for MAX_CONCURRENT_STREAMS is 100; the
-    // unlimited `u32::MAX` in `Http2SettingsState::default` is the *protocol*
-    // default, which is not what a server advertises.
-    settings.max_concurrent_streams = 100;
+    let mut settings = Http2SettingsState {
+        // Node's own server default for MAX_CONCURRENT_STREAMS is 100; the
+        // unlimited `u32::MAX` in `Http2SettingsState::default` is the *protocol*
+        // default, which is not what a server advertises.
+        max_concurrent_streams: 100,
+        ..Default::default()
+    };
     let mut allow_http1 = false;
     let mut resets = ResetBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
@@ -219,12 +208,12 @@ mod tests {
                 .listening
         };
         let posted = closes(server);
-        crate::server::server::close_server(server, 0);
+        crate::server::http_server::close_server(server, 0);
         listen_posted(server, &target, posted);
         assert!(!listening(), "closed after it was posted");
         listen_posted(server, &target, closes(server));
         assert!(listening(), "posted after the close");
-        crate::server::server::close_server(server, 0);
+        crate::server::http_server::close_server(server, 0);
     }
 
     #[test]
@@ -247,7 +236,7 @@ mod tests {
             };
             let host = |server: &Http2SecureServer| server.base.bound_host.clone();
             let bound = get_handle::<Http2SecureServer>(server).map(host);
-            crate::server::server::close_server(server, 0);
+            crate::server::http_server::close_server(server, 0);
             assert_eq!(bound.as_deref(), Some("127.0.0.1"), "{args}");
         }
     }

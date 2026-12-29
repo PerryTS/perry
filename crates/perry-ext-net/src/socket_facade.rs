@@ -7,7 +7,10 @@ fn owner(handle: i64) -> f64 {
 }
 
 /// TLS compatibility facts are ordinary Socket JS state, never an id record.
-/// Non-null byte pointers must be readable for their paired length.
+///
+/// # Safety
+/// `handle` is the address of a live object; an address that is no socket does nothing. A
+/// non-null byte pointer is readable for its paired length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     handle: i64,

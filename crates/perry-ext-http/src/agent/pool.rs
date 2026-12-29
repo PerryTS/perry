@@ -286,7 +286,7 @@ pub(super) fn remove_listed(agent: &Rooted, list: List, key: &str, value: f64) {
     };
     let entry = scope.root_nanbox(entry);
     let index = index_of(entry.get(), value.get());
-    if !(index >= 0.0) {
+    if index < 0.0 || index.is_nan() {
         return;
     }
     if index == length(entry.get()) - 1.0 {
@@ -469,7 +469,7 @@ unsafe extern "C" fn on_close(closure: *const RawClosureHeader, _: JsThis, _: f6
     let scope = TransientRootScope::enter();
     let this = scope.root_nanbox(handle_value(closure as Handle));
     if request_on(capture(closure, 1)) != 0 {
-        unsafe { crate::js_http_process_pending() };
+        crate::js_http_process_pending();
     }
     unsafe { leave(closure_of(this.get())) };
     undefined()

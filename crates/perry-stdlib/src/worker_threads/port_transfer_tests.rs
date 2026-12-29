@@ -73,9 +73,7 @@ fn isolated(test: impl FnOnce() + Send + 'static) {
         perry_runtime::timer::js_event_loop_timers_phase();
         // A program using ports installs messaging: MessagePort members live on its prototype chain.
         crate::test_runtime::install();
-        unsafe {
-            crate::common::dispatch::js_stdlib_init_dispatch();
-        }
+        crate::common::dispatch::js_stdlib_init_dispatch();
         test();
         perry_runtime::agent::retire_agent(agent);
     })

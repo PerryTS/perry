@@ -48,9 +48,11 @@ impl Status {
     }
 }
 
+type PathHandler = RcBlock<dyn Fn(*mut c_void)>;
+
 thread_local! {
     static MONITOR: RefCell<Option<*mut c_void>> = const { RefCell::new(None) };
-    static MONITOR_BLOCK: RefCell<Option<RcBlock<dyn Fn(*mut c_void)>>> = const { RefCell::new(None) };
+    static MONITOR_BLOCK: RefCell<Option<PathHandler>> = const { RefCell::new(None) };
     static CACHED: RefCell<Status> = const { RefCell::new(Status::unknown()) };
     static LISTENERS: RefCell<HashMap<i64, Callback>> = RefCell::new(HashMap::new());
 }
