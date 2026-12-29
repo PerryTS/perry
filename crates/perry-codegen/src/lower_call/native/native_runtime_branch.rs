@@ -77,7 +77,8 @@
                 // the live head the proof resolves (bit 1); its loop consumes
                 // that bit instead of classifying the receiver again.
                 let counted = matches!(args.get(1), Some(Expr::Bool(true)));
-                let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
+                crate::expr::check_walk(ctx, &values[0], Some(*source_id));
+                let writable = crate::expr::walk_facts(&ctx.wpfacts, Some(*source_id)).to_string();
                 let verdict = ctx.block().call(
                     I32,
                     if counted {
@@ -408,7 +409,7 @@
                     unreachable!("matched above");
                 };
                 let (values, roots) = super::lower_call_args_rooted(ctx, &args[..1])?;
-                let (verdict, source) = walk_entry::lower(ctx, &values[0]);
+                let (verdict, source) = walk_entry::lower(ctx, &values[0], *source_id);
                 let admission = ctx
                     .record_packed_admissions
                     .get(source_id)
@@ -441,17 +442,26 @@
                     || Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))),
                     |arg| lower_expr(ctx, arg),
                 )?;
-                let blk = ctx.block();
-                let needs = blk.call(
-                    I32,
-                    if method == "arrayRecordNeedsIterator" {
-                        "js_array_record_needs_iterator"
-                    } else {
-                        "js_array_destructure_needs_iterator"
-                    },
-                    &[(DOUBLE, &source)],
-                );
-                return Ok(crate::expr::i32_bool_to_nanbox(blk, &needs));
+                let needs = if method == "arrayRecordNeedsIterator" {
+                    let local = match args.first() {
+                        Some(Expr::LocalGet(id)) => Some(*id),
+                        _ => None,
+                    };
+                    crate::expr::check_walk(ctx, &source, local);
+                    let writable = crate::expr::walk_facts(&ctx.wpfacts, local).to_string();
+                    ctx.block().call(
+                        I32,
+                        "js_array_record_needs_iterator",
+                        &[(DOUBLE, &source), (I32, &writable)],
+                    )
+                } else {
+                    ctx.block().call(
+                        I32,
+                        "js_array_destructure_needs_iterator",
+                        &[(DOUBLE, &source)],
+                    )
+                };
+                return Ok(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs));
             }
             "iteratorCloseIfNotDone" | "iteratorCloseOnThrow" => {
                 let count = if method == "iteratorCloseOnThrow" {

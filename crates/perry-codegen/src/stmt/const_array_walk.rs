@@ -306,7 +306,9 @@ fn decide<'a>(ctx: &FnCtx<'_>, cond: &Expr, then_branch: &'a [Stmt]) -> Option<D
     if !rep.im || !ctx.wpfacts.immutable_arrays.contains(&w.source) {
         return None;
     }
-    if crate::expr::array_program_facts(&ctx.wpfacts) != 0 {
+    if crate::expr::array_program_facts(&ctx.wpfacts) != 0
+        || crate::expr::walk_asks(&ctx.wpfacts, Some(w.source))
+    {
         return None;
     }
     let consts = ctx
@@ -454,6 +456,7 @@ fn witness(
         return Ok(());
     }
     let recv = lower_expr(ctx, &Expr::LocalGet(w.source))?;
+    crate::expr::check_walk(ctx, &recv, Some(w.source));
     let miss = ctx.new_cold_block("forof.im.verify_miss");
     let next = ctx.new_block("forof.im.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));

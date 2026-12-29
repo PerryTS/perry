@@ -310,7 +310,7 @@ pub(crate) fn constructor_iter(value: f64) -> ConstructorIter {
     let jsv = JSValue::from_bits(value.to_bits());
     // Only the source can qualify for indexed iteration. Overrides and
     // proxies take GetIterator below, even if it returns another array.
-    if unsafe { crate::array::js_array_record_needs_iterator(value) } == 0 {
+    if unsafe { crate::array::array_record_needs_iterator(value) } == 0 {
         return ConstructorIter::Array(value);
     }
     if jsv.is_any_string() {

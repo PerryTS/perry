@@ -69,6 +69,20 @@ pub(crate) fn binding_reads(g: &Gen) -> FxHashSet<NodeId> {
     s
 }
 
+/// Every Array `nodes` hold is one no code outside the program can reach
+/// (not escaped, not HARD), and none holds the unknown value: only compiled
+/// code can give such an Array an own `@@iterator` or another prototype, which
+/// is [`Model::array_iteration_writes`]'s claim. No node at all proves nothing.
+fn unheld_arrays(m: &Model, nodes: &[NodeId]) -> bool {
+    !nodes.is_empty()
+        && nodes.iter().all(|&n| {
+            m.nodes[n as usize].pts.to_sorted().into_iter().all(|t| {
+                t != crate::model::TOP
+                    && (!m.walks_as_array(t) || !m.is_escaped(t) && !m.hard.contains_key(&t))
+            })
+        })
+}
+
 impl<'m> BindingNodes<'m> {
     /// With `Model::instance_nodes` off (the switch, or the sabotage
     /// `instlit`) a binding is its shared node: sound under R-OBS-BIRTH,
@@ -511,6 +525,9 @@ pub struct BindingFacts {
     /// Every value it holds is `true`, `false`, `undefined` or `null`
     /// (`booleans::holds_or_nullish`): its truthiness is `word == TAG_TRUE`.
     pub nullish_booleans: bool,
+    /// Unknown code holds no Array it may hold ([`unheld_arrays`]); kept only
+    /// where unknown code may run ([`crate::ProgramFacts::arrays_may_be_held`]).
+    pub unheld_arrays: bool,
     /// It holds only plain Arrays whose length nothing changes while its
     /// function runs (`held_lengths`): a loop of that function may hold
     /// `x.length` across its calls.
@@ -1185,6 +1202,7 @@ fn facts_of(g: &Gen, w: &OwnerWrites<'_>, nodes: &[NodeId]) -> BindingFacts {
     out.class_object = class_object_of(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
+    out.unheld_arrays = m.interp_reachable() && unheld_arrays(m, nodes);
     out.typeof_kinds = crate::typeof_kinds::of(m, nodes);
     out.rep = match arr_rep(w, nodes) {
         Some(r) => Rep::Arr(r),

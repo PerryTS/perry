@@ -489,6 +489,10 @@ pub struct ProgramFacts {
     /// (`Model::array_iteration_writes`); `None`: compiled code never
     /// changes it. Interpreted code writes none (owner rule 2026-11-29).
     pub array_iteration_written: Option<String>,
+    /// Interpreted code may run (`Model::interp_reachable`), and may give an
+    /// Array it holds an own `@@iterator` or another prototype: the claim
+    /// above is then one of the Arrays of [`BindingFacts::unheld_arrays`].
+    pub arrays_may_be_held: bool,
     /// GUARDS1: compiled code may write a typed view's metadata accessors
     /// (`length`, `byteLength`, `byteOffset`, `buffer`) on a typed-array or
     /// Buffer prototype or change such a prototype's [[Prototype]], and why
@@ -2326,6 +2330,7 @@ fn compute_act<'a>(
         fnproto_bind_written,
         native_extern_sites,
         array_iteration_written,
+        arrays_may_be_held: g.m.interp_reachable(),
         array_iterator_close_written,
         typed_metadata_written,
         array_methods_written,

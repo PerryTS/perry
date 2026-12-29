@@ -147,15 +147,18 @@ fn read_held(
 fn admit(
     ctx: &mut FnCtx<'_>,
     src: &str,
+    source: Option<u32>,
     need: usize,
     hit_idx: usize,
     miss_l: &str,
 ) -> (String, String, Option<String>) {
+    crate::expr::check_walk(ctx, src, source);
     let hit_l = ctx.block_label(hit_idx);
     if crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
         && !crate::expr::typed_feedback_emission_enabled()
     {
-        let (h, l, c) = crate::expr::emit_spread_stack_admission(ctx, src, need, miss_l);
+        let asks = crate::expr::walk_asks(&ctx.wpfacts, source);
+        let (h, l, c) = crate::expr::emit_spread_stack_admission(ctx, src, asks, need, miss_l);
         ctx.block().br(&hit_l);
         ctx.current_block = hit_idx;
         return (h, l, Some(c));
@@ -261,7 +264,11 @@ fn produce<'f, 'a>(
     let miss_l = refused
         .as_ref()
         .map_or_else(|| vec_l.clone(), |(idx, ..)| ctx.block_label(*idx));
-    let (mut src_h, mut len, mut cap) = admit(ctx, &vals[k], need, stack_idx, &miss_l);
+    let source = match exprs[k] {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    };
+    let (mut src_h, mut len, mut cap) = admit(ctx, &vals[k], source, need, stack_idx, &miss_l);
 
     if !late.is_empty() {
         let late_vals = rooting::with_rooted_group(ctx, late.len(), |ctx, group| {
@@ -277,7 +284,7 @@ fn produce<'f, 'a>(
             held_v = read_held(ctx, roots, held)?;
             vals = read_vals(ctx, roots)?;
             let again_idx = ctx.new_block("sdispatch.stack_late");
-            (src_h, len, cap) = admit(ctx, &vals[k], need, again_idx, &vec_l);
+            (src_h, len, cap) = admit(ctx, &vals[k], source, need, again_idx, &vec_l);
         }
         vals.extend(late_vals);
     }
