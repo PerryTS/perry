@@ -413,7 +413,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "randomBytes" => perry_runtime::object::native_module_crypto_random::random_bytes_call(
             arg(0),
             arg(1),
-            args_len as usize,
+            args_len,
         ),
         "generateKeyPair" => js_crypto_generate_key_pair_async(arg(0), arg(1), arg(2)),
         "generateKeyPairSync" => {

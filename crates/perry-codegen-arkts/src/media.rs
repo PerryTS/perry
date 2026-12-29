@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #369 — emit four pieces of ArkTS glue for the perry/media

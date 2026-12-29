@@ -182,6 +182,32 @@ pub(crate) fn class_birth_slot_is_f64(ctx: &FnCtx<'_>, class_name: &str, field_i
 pub(crate) fn class_instances_grow_past_layout(ctx: &FnCtx<'_>, class_name: &str) -> bool {
     class_constructors_add_keys(ctx, class_name)
         || class_instances_carry_private_elements(ctx, class_name)
+        || class_instances_carry_computed_fields(ctx, class_name)
+}
+
+/// Do instances of `class_name` (or of any subclass) hold a field with a
+/// computed key? The birth layout lists the named fields only, so no finished
+/// instance carries its ShapeId, and a named field after the computed one is
+/// one slot further on.
+fn class_instances_carry_computed_fields(ctx: &FnCtx<'_>, class_name: &str) -> bool {
+    let carries = |name: &str| {
+        let mut current = ctx.classes.get(name).copied();
+        for _ in 0..MAX_SUBCLASS_DEPTH {
+            let Some(class) = current else { break };
+            if class.fields.iter().any(|field| field.key_expr.is_some()) {
+                return true;
+            }
+            current = class
+                .extends_name
+                .as_deref()
+                .and_then(|parent| ctx.classes.get(parent).copied());
+        }
+        false
+    };
+    carries(class_name)
+        || transitive_subclasses(ctx, class_name)
+            .into_iter()
+            .any(carries)
 }
 
 /// The constructor-key half of [`class_instances_grow_past_layout`].
@@ -546,7 +572,6 @@ pub(crate) fn emit_proven_shape_recheck(
 /// emits the unchanged miss call there). Returns `(guardcall_label,
 /// obj_handle)`: the handle is derived from the range check's subtraction and
 /// is the one the fast block must address the slot through.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_class_field_read_precheck(
     ctx: &mut FnCtx,
     obj_bits: &str,

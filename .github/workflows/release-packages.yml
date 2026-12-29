@@ -295,6 +295,15 @@ jobs:
             echo "checkout-sha=$CHECKOUT_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "mode=$MODE  tag=${TAG:-<none — stage-only build>}  checkout-ref=$CHECKOUT_REF  checkout-sha=$CHECKOUT_SHA"
+      # Last step, so a run that preflight refuses leaves no tag.
+      - name: Tag the nightly commit
+        if: steps.resolve.outputs.mode == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.checkout-sha }}
+        run: ./scripts/release/nightly_tag.sh
 
   # ---------------------------------------------------------------------------
   # Gate: wait for Tests + Simulator Tests to pass on this commit before we
@@ -2597,9 +2606,12 @@ jobs:
             # The tag already exists at this SHA; do not pass --target.
             gh release create "$TAG" -R "$REPO" \
               --title "$TAG" --notes-file /tmp/release-notes.md
-          else
-            gh release create "$TAG" -R "$REPO" \
-              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md
+          elif ! gh release create "$TAG" -R "$REPO" \
+              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md; then
+            # GITHUB_TOKEN may not tag a commit whose workflow files differ from
+            # main. npm is already published here, so say how to finish.
+            echo "::error::could not create release $TAG. With HTTP 403 or 404, the workflow files of $SHA differ from main and GITHUB_TOKEN may not tag it. If tag $TAG does not exist, a maintainer creates it (the gh login needs the workflow scope): gh api repos/$REPO/git/refs -f ref=refs/tags/$TAG -f sha=$SHA. Then re-run the failed jobs of this run; they reuse the tag." >&2
+            exit 1
           fi
           echo "Created release $TAG at $SHA"
 
@@ -2675,11 +2687,17 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
-            echo "::error::nightly tag $TAG already exists; rerun tomorrow or use a new commit."
+          # Preflight made the tag (scripts/release/nightly_tag.sh says why).
+          # No --target: GitHub would compare its workflow files with main again.
+          tagged=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha) || {
+            echo "::error::nightly tag $TAG is missing; start a new nightly run."
+            exit 1
+          }
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::nightly tag $TAG points at $tagged, not $SHA."
             exit 1
           fi
-          gh release create "$TAG" -R "$REPO" --target "$SHA" \
+          gh release create "$TAG" -R "$REPO" --verify-tag \
             --title "Perry $TAG" --notes "Automated nightly build from commit $SHA." \
             --draft --prerelease
 
@@ -2846,9 +2864,13 @@ jobs:
           PACKAGE_REF: ${{ needs.preflight.outputs.checkout-ref }}
           PACKAGE_SHA: ${{ needs.preflight.outputs.checkout-sha }}
           VERIFY_NPM: ${{ needs.preflight.outputs.assets-run != '' }}
+          MODE: ${{ needs.preflight.outputs.mode }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
+          # A nightly's packages carry the workspace version, which its perry
+          # asks for; only the release tag has the -<date>-r<run>-g<sha> part.
+          if [ "$MODE" = nightly ]; then RELEASE_VERSION=${RELEASE_VERSION%%-*}; fi
           # Tooling comes from the dispatch; the catalog belongs to the build.
           if [ "$(git rev-parse HEAD)" != "$PACKAGE_SHA" ]; then
             git fetch --no-tags --depth 1 origin "$PACKAGE_REF"
@@ -3619,10 +3641,10 @@ jobs:
           printf 'console.log("host package ok")\n' > "$work/hello.ts"
           PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/hello.ts" -o "$work/hello"
           "$work/hello" | grep -Fx "host package ok"
-          printf 'import { js_ads_interstitial_show } from "perry/ads";\njs_ads_interstitial_show().then((r) => console.log("ext package ok", typeof r));\n' > "$work/ads.ts"
+          printf 'import argon2 from "argon2";\nargon2.hash("x").then((r) => console.log("ext package ok", typeof r));\n' > "$work/argon2.ts"
           # (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
           printf 'const bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);\nconst m = WebAssembly.instantiate(bytes);\nconsole.log("wasm host ok", m.instance.exports.add(2, 3));\n' > "$work/wasm.ts"
-          for pair in ads:ext wasm:wasm-host; do
+          for pair in argon2:ext wasm:wasm-host; do
             program=${pair%:*}
             kind=${pair#*:}
             if PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/$program.ts" -o "$work/$program" > "$work/$program-missing.log" 2>&1; then
@@ -3634,8 +3656,8 @@ jobs:
           done
           npm install -g --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
             "./$(tgz perry-ext-x86_64-unknown-linux-gnu)" "./$(tgz perry-wasm-host-x86_64-unknown-linux-gnu)"
-          PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/ads.ts" -o "$work/ads"
-          "$work/ads" | grep -Fx "ext package ok string"
+          PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/argon2.ts" -o "$work/argon2"
+          "$work/argon2" | grep -Fx "ext package ok string"
           PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/wasm.ts" -o "$work/wasm"
           "$work/wasm" | grep -Fx "wasm host ok 5"
 

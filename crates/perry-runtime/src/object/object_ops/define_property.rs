@@ -192,7 +192,13 @@ pub(crate) unsafe fn throw_definition_rejected(
 ) -> ! {
     let obj = f64::from_bits(receiver.get_nanbox_u64());
     if crate::proxy_hooks::proxy_is_proxy(obj) != 0 {
-        throw_object_type_error(b"'defineProperty' on proxy: trap returned falsish");
+        let name = describe_value_for_type_error(key.get_nanbox_f64());
+        let message =
+            format!("'defineProperty' on proxy: trap returned falsish for property '{name}'");
+        let string = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+        drop(message);
+        drop(name);
+        crate::exception::throw_core(crate::error::CoreError::type_error(string));
     }
     let current = scope.root_nanbox_f64(js_object_get_own_property_descriptor(
         obj,

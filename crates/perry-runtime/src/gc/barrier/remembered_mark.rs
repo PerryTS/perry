@@ -150,7 +150,7 @@ impl DirtyHeaderSlotScan {
         if self.cursor >= self.work.len() {
             unsafe {
                 if self.changed {
-                    run_gc_rewrite_hook((*self.header).obj_type, self.user_ptr as usize);
+                    run_gc_rewrite_hook((*self.header).obj_type, self.user_ptr);
                 }
             }
             true

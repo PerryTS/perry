@@ -7,7 +7,6 @@
 //! allocations in that realm and NaN-boxed arguments that are valid JS values.
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::missing_safety_doc)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
 mod bun_tcp;
 mod ip;
@@ -232,7 +231,7 @@ mod static_record_layout_tests {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F20_0.alloc_record() as i64);
         for slot in 0..4 {
             assert_eq!(
                 unsafe {

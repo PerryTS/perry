@@ -68,7 +68,7 @@ fn static_prop_name(key: &ast::PropName) -> Option<String> {
 ///   - a constructor that is a getter / setter / generator (a SpecialMethod),
 ///   - a static method or accessor named `prototype`,
 ///   - a static field named `prototype`.
-/// Test262 language/.../class/elements/syntax/early-errors + definition/*.
+///     Test262 language/.../class/elements/syntax/early-errors + definition/*.
 pub fn validate_class_element_early_errors(class: &ast::Class, class_name: &str) -> Result<()> {
     let mut constructor_count = 0usize;
     for member in &class.body {

@@ -7,7 +7,6 @@ use super::*;
 /// chain ends at (`accessor_one`: the setter is called; no setter: strict
 /// code throws); else a key absent from receiver and chain (`absent_key`):
 /// the store adds an own key. One kind over all receivers.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::derive) fn judge_store(
     m: &Model,
     by_id: &FxHashMap<TmplId, &TemplateFacts>,

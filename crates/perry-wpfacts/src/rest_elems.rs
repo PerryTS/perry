@@ -77,9 +77,10 @@
 //! `Cons::MCall`, `Cons::Store`), so an Array a native `fill` writes with
 //! plain doubles may be admitted.
 
-use crate::bindings::{ElemRep, ModuleBindings, owner_metadata_written, tok_arr_rep};
+use crate::bindings::{ElemRep, ModuleBindings, tok_arr_rep};
 use crate::r#gen::Gen;
 use crate::model::{Cons, Model, NodeId, SiteId, TOP, TmplId, TmplKind, Tok};
+use crate::owner_writes::OwnerWrites;
 use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_REST_ELEMS=0` turns the storage kind off.
@@ -164,11 +165,12 @@ pub(crate) fn fused_fill(m: &Model, call: crate::model::CallId) -> bool {
 }
 
 /// Why token `t` of template `tm` cannot be stored at rest, if it cannot.
-fn tok_refusal(m: &Model, t: Tok, tm: TmplId) -> Option<&'static str> {
+fn tok_refusal(w: &OwnerWrites<'_>, t: Tok, tm: TmplId) -> Option<&'static str> {
+    let m = w.model();
     if m.is_escaped(t) || m.hard.contains_key(&t) {
         return Some("escaped");
     }
-    if owner_metadata_written(m, tm) {
+    if w.written(tm) {
         return Some("metadata");
     }
     if m.arr_used.contains(&t) {
@@ -256,6 +258,7 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -375,6 +378,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
     births.extend(m.push_fill_tmpls.keys().copied());
     births.sort_unstable();
     births.dedup();
+    let writes = OwnerWrites::new(m);
     for tm in births {
         if !matches!(m.tmpls[tm as usize].kind, TmplKind::Arr { plain: true, .. }) {
             continue;
@@ -386,7 +390,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
         let refusal = if toks.is_empty() {
             Some("no token")
         } else {
-            toks.iter().find_map(|&t| tok_refusal(m, t, tm))
+            toks.iter().find_map(|&t| tok_refusal(&writes, t, tm))
         };
         match refusal {
             Some(w) => {

@@ -375,7 +375,6 @@ impl Model {
     /// for its class S (no input holds ⊤), `named` the topval sender,
     /// `why` its words, `rule` the rule that runs, `pos` the operation's
     /// program position, `at` the solver line.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn seed_made(
         &mut self,
         n: NodeId,

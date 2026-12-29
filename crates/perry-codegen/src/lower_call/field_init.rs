@@ -404,8 +404,8 @@ fn ctor_prologue_assigned_fields_inner(
 ///   this same check when the chain is walked from the leaf.)
 /// * **An early `return` would skip a later assignment**, leaving a raw-f64
 ///   field unwritten, so any `Return` anywhere in the body is rejected.
-/// Per-class prologue sets for `leaf`'s whole inheritance chain, root → leaf,
-/// or `None` if ANY class on it is disqualified.
+///   Per-class prologue sets for `leaf`'s whole inheritance chain, root → leaf,
+///   or `None` if ANY class on it is disqualified.
 pub(crate) fn chain_prologue_assigned_fields(
     classes: &std::collections::HashMap<String, &perry_hir::Class>,
     leaf: &str,
@@ -529,7 +529,8 @@ fn root_fields_run_at_own_super(ctx: &FnCtx<'_>, root: &str) -> bool {
 }
 
 /// Does `class_name`'s own constructor reach its parent ONLY through
-/// `super(...spread)` lowered to `js_super_construct_apply`?
+/// `super(...spread)` lowered to `js_super_construct_apply`, or through a body
+/// run in place whose own `super()` is live?
 ///
 /// That runtime helper runs the parent's registered standalone constructor on
 /// the same `this` (every local class registers one), and that constructor
@@ -600,12 +601,43 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
                     };
                     ancestor = next.to_string();
                 }
+                // The body that runs in place next may have a live `super()`:
+                // `class C extends B { constructor() { super(); } }` over the
+                // same form of `B`, whose parent has fields, no constructor and
+                // a builtin or dynamic parent. That `super()` runs the parent's
+                // whole constructor, the root's fields included.
+                if ctx
+                    .classes
+                    .get(&ancestor)
+                    .is_some_and(|body| crate::expr::super_constructor::requires_live(ctx, body))
+                {
+                    return true;
+                }
                 current = ancestor;
             }
             _ => return false,
         }
     }
     false
+}
+
+/// Modules that import each other: is a class of `chain` (root first) imported
+/// and its root a class of this module? The constructor function of the
+/// imported class then installs the root's fields.
+fn imported_constructor_installs_root(ctx: &FnCtx<'_>, chain: &[String]) -> bool {
+    let local = |name: &String| {
+        ctx.classes
+            .get(name)
+            .is_some_and(|class| !class.is_imported_stub())
+    };
+    local(&chain[0])
+        && chain[1..].iter().any(|name| {
+            !local(name)
+                && ctx
+                    .imported_class_ctors
+                    .get(name)
+                    .is_some_and(|ctor| ctor.stops_constructor_walk())
+        })
 }
 
 /// The classes a constructor-owning `leaf` must stage BEFORE its body runs:
@@ -615,6 +647,7 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
 /// `super(...spread)` re-runs the whole parent constructor (#11120).
 fn staged_before_ctor_body(ctx: &FnCtx<'_>, chain: &[String], leaf: &str) -> Vec<String> {
     if chain.len() <= 1
+        || imported_constructor_installs_root(ctx, chain)
         || root_fields_run_at_own_super(ctx, &chain[0])
         || ctor_super_reruns_parent_ctor(ctx, leaf)
     {

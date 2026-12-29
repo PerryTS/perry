@@ -43,6 +43,12 @@
     },
     {
       "file": "crates/perry-runtime/src/os_process_streams.rs",
+      "name": "STDIO_DEFAULT_ENCODING",
+      "verdict": "not_a_gc_pointer",
+      "why": "Two `Cell<i32>` Buffer encoding tags, one for stdout and one for stderr, written by `set_stdio_default_encoding` and read by `write_chunk_to_fd`. Small integers, never an address or a NaN-boxed value."
+    },
+    {
+      "file": "crates/perry-runtime/src/os_process_streams.rs",
       "name": "STDIO_ENDING",
       "verdict": "not_a_gc_pointer",
       "why": "Two booleans: whether end() of stdout and of stderr waits for its tick."
@@ -106,6 +112,12 @@
       "name": "PAGE_GENERATIONS",
       "verdict": "not_a_gc_pointer",
       "why": "Address classification metadata: PageGenerationMap maps native page numbers to PageGenerationRange values (base/end addresses, generation/space enums and object_starts). object_starts points into ArenaBlock.object_starts, a Rust-owned Box<[u64]> bitmap, never a GC cell or JSValue. Ranges describe mapped arena extents and are registered/unregistered with blocks; the collector neither marks nor relocates these native metadata pointers. Const initialization makes this pre-existing holder visible to the rule-T inventory."
+    },
+    {
+      "file": "crates/perry-runtime/src/builtins/formatting/native_object.rs",
+      "name": "DESCRIBED",
+      "verdict": "test_only",
+      "why": "cfg(test) thread-local Cell<usize> that counts how often the test describer was asked. It stores neither a heap pointer nor a NaN-boxed value and is absent from release builds."
     },
     {
       "file": "crates/perry-runtime/src/object/shapes_birth_width.rs",
@@ -319,17 +331,17 @@
           "function": "run_to_completion"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/census.rs": "a560e90e8064b7c5f8bea50bd67ccf4a30fe15d501440e2696878f0497bfd2b7",
+          "crates/perry-runtime/src/gc/census.rs": "77aaefd1b239822e899c0edb53ccb3753d43628a33594c9c30812a2e36652ed8",
           "crates/perry-runtime/src/gc/cycle.rs": "484c30fafdfbd5ee2a2a7f735a8f244169028f046763ad6b03d1010d79a5f69f",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "00a713ab4f9aa4caa7f5b62e267ccc94ad81902117581bbffa249fbb6b327a95",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/arena/inline.rs": "b4e410b2361b98926740747fd9dfd0cada7d91d87ec7856faa6f3f766dfca1dd",
-          "crates/perry-runtime/src/gc/mod.rs": "96ac3c3ea9159999cadce505d3ddd2b4a8f49ae0703a78ffa0fc857ef569ef35",
+          "crates/perry-runtime/src/gc/mod.rs": "3baef6b4857c3adcf3214b3a660e1de5be9bb1917e4c768e888652e966314727",
           "crates/perry-runtime/src/gc/policy.rs": "3a6679e9d25fd35667f802b68eaba148c2ac761c8aec942c425484ab8362692e",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "4d6538570c1e673c9940125b740aebf3595a5a95c091b42f8bcd9635bf2356e3",
           "crates/perry-runtime/src/gc/ephemeron.rs": "d5d03ea5cd13daed9a67ac1eacdab8bfec79eba2e6a46b167c882bc1d41c849f",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
-          "crates/perry-runtime/src/gc/verify_honest.rs": "9b48495854fe6281464fd4f5517c8beb4ae2fccfbacddc3f90312b60bd858c3d",
+          "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ad012c17bda55ed697694ec7c8ef29ed88825138086c708d522babe1606cc65a",
           "crates/perry-runtime/src/gc/policy/due_trigger.rs": "2266aa2eb2f1200117024d3ccc0e5e809c1884788c96f3ca6900b842c496b586",
           "crates/perry-runtime/src/gc/policy/external_side.rs": "784d0f573bae36304f655819f1ec28b985c7492309795efb8bb8dc163a20134a",
@@ -977,12 +989,6 @@
       "name": "CACHED",
       "verdict": "not_a_gc_pointer",
       "why": "Memoizes the sym_key of the Symbol.for('NextInternalRequestMeta') REGISTERED symbol. Registered / well-known symbols are Box::leak'd (symbol.rs's SYMBOL_REGISTRY / WELL_KNOWN_SYMBOLS), so they live outside the GC arena and their addresses are stable for the process. A FRESH Symbol() would not be — see #7246."
-    },
-    {
-      "file": "crates/perry-runtime/src/thread.rs",
-      "name": "ACTIVE_THREAD_JOBS",
-      "verdict": "not_a_gc_pointer",
-      "why": "In-flight job counter for perry/thread."
     },
     {
       "file": "crates/perry-runtime/src/timer/handle_object.rs",
@@ -1646,7 +1652,7 @@
       "sources": {
         "crates/perry-runtime/src/string/intern.rs": "2b40fce4ed9295ca9aac2d76a6e2946c958f39a52ef1af476e3b9288a351f81f",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
-        "crates/perry-runtime/src/string/concat.rs": "5027918fda642d3fcc5a00d1fd1bc3272cb05c6622a1dcc95902dffd8c84fa10",
+        "crates/perry-runtime/src/string/concat.rs": "5e4ac27d9d3bf2f592d14da64cba0a9698eb03bc1f959625f59a152fcc25a711",
         "crates/perry-runtime/src/gc/malloc.rs": "0008f0603a869b28cdfd73f13a274f40148fd7fe8c06697a6f6c6f91f103de51"
       }
     },
@@ -2244,9 +2250,9 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "00a713ab4f9aa4caa7f5b62e267ccc94ad81902117581bbffa249fbb6b327a95",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ad012c17bda55ed697694ec7c8ef29ed88825138086c708d522babe1606cc65a",
-          "crates/perry-runtime/src/gc/mod.rs": "96ac3c3ea9159999cadce505d3ddd2b4a8f49ae0703a78ffa0fc857ef569ef35",
+          "crates/perry-runtime/src/gc/mod.rs": "3baef6b4857c3adcf3214b3a660e1de5be9bb1917e4c768e888652e966314727",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
         }
       }
@@ -2754,6 +2760,12 @@
       "name": "NATIVE_NAMESPACE_OVERRIDE_ORDER",
       "verdict": "not_a_gc_pointer",
       "why": "Owned Rust strings recording the order of module overrides."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/native_module.rs",
+      "name": "WEB_CRYPTO_READS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<[(u32, bool); 2]>: the layout id of the Web Crypto namespace at the last complete read of each of its two methods, and whether that read gave the method. The ids are compared, never followed; no address enters it."
     },
     {
       "file": "crates/perry-runtime/src/object/shapes_facts_index.rs",
@@ -3949,10 +3961,6 @@
       "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_member_access.rs",
       "name": "PRIVATE_METHOD_OWNER_HINT",
       "why": "RefCell<Option<(u32, String)>>: a declaring class_id plus an OWNED Rust String naming the private method. Neither field is, or is derived from, a heap address, so a copying collection cannot invalidate it and there is nothing for a scanner to visit."
-    },
-    {
-      "file": "crates/perry-runtime/src/object/instanceof.rs",
-      "name": "SUPPRESS_INSTANCEOF_RHS_THROW"
     },
     {
       "file": "crates/perry-runtime/src/object/iterator_prototypes.rs",

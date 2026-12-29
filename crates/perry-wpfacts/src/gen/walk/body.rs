@@ -171,7 +171,7 @@ impl<'a> Gen<'a> {
             module: mi,
             f: fxi,
             this: info.this,
-            ret: info.ret,
+            ret: info.rest_ret(),
             class,
             ctor_of,
             new_target: fn_ctor.then_some(fxi),

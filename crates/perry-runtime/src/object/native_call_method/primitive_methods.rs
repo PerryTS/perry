@@ -61,7 +61,6 @@ pub(crate) unsafe fn class_value_method_call(
 /// The class-constructor arm of the method tower: `C.m(args)` on a class
 /// value (its function object, routed here by the function-shape arm, or the
 /// legacy INT32 / `C.prototype` immediate from `dispatch_primitive`).
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 unsafe fn class_receiver_arm(
     class_id: u32,

@@ -13,7 +13,7 @@ pub(super) fn canonical(name: &str) -> bool {
 
 impl Model {
     /// Rule R-SEAL-NAME (TASEAL1): a store of exact name `a` into typed
-    /// array `t` leaves its owner seal (`bindings::owner_metadata_written`)
+    /// array `t` leaves its owner seal (`owner_writes::OwnerWrites::written`)
     /// in a whole-program solve when `a` is a String name that is no
     /// CanonicalNumericIndexString (the caller) and that no object on the
     /// chain declares. TypedArray [[Set]] (10.4.5.5) under it is

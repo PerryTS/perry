@@ -16,7 +16,6 @@ pub(crate) enum MaterializationReason {
     // materialization site; kept as part of the serialized reason taxonomy.
     #[allow(dead_code)]
     GenericCall,
-    #[allow(dead_code)]
     DynamicPropertyAccess,
     #[allow(dead_code)]
     ExceptionPath,

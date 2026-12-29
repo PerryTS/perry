@@ -191,6 +191,35 @@ impl Delta {
             e.values.prepare();
         }
     }
+    /// The delta without the values `apart` names: the same events in the
+    /// same order, so a delivery of it (`Tokens::Delivery`) is that delivery
+    /// of this delta less those values. `None`: it names none.
+    pub(crate) fn without(&self, apart: impl Fn(u32) -> bool) -> Option<Delta> {
+        let mut len = 0;
+        let events: Vec<Event> = self
+            .events
+            .iter()
+            .map(|e| {
+                let v: Vec<u32> = match &e.values {
+                    Values::Owned(v) => v.iter().copied().filter(|&t| !apart(t)).collect(),
+                    Values::Shared(s) => s
+                        .chunks
+                        .iter()
+                        .flat_map(|c| c.iter().copied())
+                        .filter(|&t| !apart(t))
+                        .collect(),
+                };
+                len += v.len();
+                Event {
+                    values: Values::Owned(v),
+                    boundary: e.boundary,
+                    had_targets: e.had_targets,
+                    mergeable: false,
+                }
+            })
+            .collect();
+        (len != self.len).then_some(Delta { events, len })
+    }
     pub(crate) fn delivery_len(&self, dst: u32) -> usize {
         self.events
             .iter()

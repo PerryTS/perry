@@ -144,10 +144,10 @@ impl PostTraceProbe {
     /// * otherwise only membership in this thread's malloc-tracked header
     ///   list proves both ownership and liveness-of-the-mapping (the sweep
     ///   deregisters before dealloc).
-    /// Anything else — other threads' heaps, `Box`-leaked pseudo-objects,
-    /// handles, stale already-freed malloc addresses — returns `None` (skip).
-    /// A malloc owner this cycle's malloc sweep frees (copied minor: its
-    /// from-space predicate never sees malloc owners).
+    ///   Anything else — other threads' heaps, `Box`-leaked pseudo-objects,
+    ///   handles, stale already-freed malloc addresses — returns `None` (skip).
+    ///   A malloc owner this cycle's malloc sweep frees (copied minor: its
+    ///   from-space predicate never sees malloc owners).
     fn malloc_owner_is_dead(&self, addr: usize) -> bool {
         self.malloc_swept
             && matches!(

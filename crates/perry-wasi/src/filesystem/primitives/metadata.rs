@@ -21,7 +21,6 @@ pub struct Metadata {
     pub(crate) ext: ImplMetadataExt,
 }
 
-#[allow(clippy::len_without_is_empty)]
 impl Metadata {
     /// Constructs a new instance of `Self` from the given [`std::fs::File`].
     #[inline]

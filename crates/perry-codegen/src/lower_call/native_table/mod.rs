@@ -192,7 +192,6 @@ pub(super) static NATIVE_MODULE_TABLE: LazyLock<Vec<NativeModSig>> = LazyLock::n
 /// `NATIVE_MODULE_TABLE`. Returns args/ret as opaque tag strings so
 /// downstream crates (perry-api-manifest's drift test) don't have to
 /// know about `NativeArgKind` / `NativeRetKind` (#512).
-#[allow(clippy::type_complexity)]
 pub(crate) fn iter_native_module_table() -> impl Iterator<
     Item = (
         &'static str,

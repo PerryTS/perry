@@ -5131,20 +5131,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "perry-ext-ads"
-version = "0.5.1663"
-dependencies = [
- "block2",
- "objc2",
- "objc2-foundation",
- "perry-ffi",
-]
-
-[[package]]
 name = "perry-ext-argon2"
 version = "0.5.1663"
 dependencies = [
  "argon2",
+ "getrandom 0.4.4",
+ "perry-codec",
  "perry-ffi",
 ]
 
@@ -5413,10 +5405,7 @@ dependencies = [
 name = "perry-realm-table"
 version = "0.5.1663"
 dependencies = [
- "perry-hir",
  "perry-runtime-manifest",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5505,6 +5494,8 @@ version = "0.5.1663"
 dependencies = [
  "perry-abi",
  "perry-dispatch",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5557,6 +5548,7 @@ dependencies = [
  "pbkdf2",
  "perry-codec",
  "perry-container-compose",
+ "perry-ext-argon2",
  "perry-ext-bcrypt",
  "perry-ext-net",
  "perry-ext-zlib",

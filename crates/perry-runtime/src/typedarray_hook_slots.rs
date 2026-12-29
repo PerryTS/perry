@@ -36,7 +36,7 @@ static FORMAT_TYPED_ARRAY: Hook<fn(*const TypedArrayHeader, usize) -> String> = 
 pub(crate) fn format_typed_array(ta: *const TypedArrayHeader, depth: usize) -> String {
     FORMAT_TYPED_ARRAY
         .get()
-        .map_or_else(|| String::new(), |run| run(ta, depth))
+        .map_or_else(String::new, |run| run(ta, depth))
 }
 #[cfg(test)]
 static JS_NATIVE_MEMORY_COPY: Hook<extern "C" fn(u64, u64) -> ()> = Hook::empty();
@@ -529,7 +529,7 @@ static TYPED_ARRAY_FROM_SOURCE_RAW_VALUES: Hook<unsafe fn(f64) -> Vec<f64>> = Ho
 pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
     TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
         .get()
-        .map_or_else(|| Vec::new(), |run| unsafe { run(val) })
+        .map_or_else(Vec::new, |run| unsafe { run(val) })
 }
 
 /// What `%TypedArray%.from` reads its elements from.

@@ -52,9 +52,9 @@ fn instructions(object: &[u8], triple: &str) -> usize {
             |w: &&[u8]| w[0] == 0xf2 && w[1] & 0xf8 == 0x48 && w[2..] == [0x0f, 0x38, 0xf1];
         return object.windows(5).filter(is_crc).count();
     }
-    let words = object.chunks_exact(4);
-    let is_crc32cx = |word: &&[u8]| {
-        let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+    let words = object.as_chunks::<4>().0.iter();
+    let is_crc32cx = |word: &&[u8; 4]| {
+        let word = u32::from_le_bytes(**word);
         word & 0xffe0_fc00 == 0x9ac0_5c00
     };
     words.filter(is_crc32cx).count()

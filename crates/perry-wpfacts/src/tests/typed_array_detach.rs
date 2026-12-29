@@ -8,9 +8,9 @@
 //! - R-DETACH-VIEW: a byte stream's `enqueue(view)`, a BYOB reader's
 //!   `read(view)` and `respondWithNewView(view)` transfer the view's buffer
 //!   (WHATWG Streams TransferArrayBuffer).
-//! Observed through the elements of the program Array the read fills
-//! (`Rep::Arr` elem F64 while the length holds, Boxed once a read may be
-//! `undefined`).
+//!   Observed through the elements of the program Array the read fills
+//!   (`Rep::Arr` elem F64 while the length holds, Boxed once a read may be
+//!   `undefined`).
 
 use crate::FactsConfig;
 use crate::bindings::{ElemRep, Rep};

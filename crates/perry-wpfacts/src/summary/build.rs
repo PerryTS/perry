@@ -108,6 +108,18 @@ impl Lex {
     }
 }
 
+/// What call `k` gives the body: its result and, for a returned call, the
+/// control nodes of the arguments its callee hands back
+/// (`CallSite::own_to`): whether it does is the call's answer too.
+fn call_results(m: &Model, k: CallId) -> impl Iterator<Item = NodeId> + '_ {
+    let cs = &m.calls[k as usize];
+    let to = cs
+        .own_to
+        .iter()
+        .flat_map(|to| to.iter().flat_map(|t| [t.1, t.2]));
+    std::iter::once(cs.ret).chain(to)
+}
+
 /// The parameter-derived nodes of `f`: what its parameters, its `this`, the
 /// closure values in `roots` and the outer terms in `through` (walked, not
 /// members) reach by copy, every field of a rule on such a node, and the
@@ -181,7 +193,9 @@ fn slice(
                 add(y, &mut d, &mut work);
             }
             for k in ks {
-                add(m.calls[k as usize].ret, &mut d, &mut work);
+                for y in call_results(m, k) {
+                    add(y, &mut d, &mut work);
+                }
             }
         }
         if let Some(rs) = ix.refs.get(&x) {
@@ -198,13 +212,17 @@ fn slice(
                     add(y, &mut d, &mut work);
                 }
                 for k in ks {
-                    add(m.calls[k as usize].ret, &mut d, &mut work);
+                    for y in call_results(m, k) {
+                        add(y, &mut d, &mut work);
+                    }
                 }
             }
         }
         if let Some(cs) = ix.calls_of.get(&x) {
             for &k in cs {
-                add(m.calls[k as usize].ret, &mut d, &mut work);
+                for y in call_results(m, k) {
+                    add(y, &mut d, &mut work);
+                }
             }
         }
     }
@@ -680,7 +698,7 @@ fn results_in_own_closure(
     cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
     f: FnIdx,
 ) -> bool {
-    let ret = m.funcs[f as usize].ret;
+    let ret = m.funcs[f as usize].rest_ret();
     if ret == NO_NODE {
         return false;
     }
@@ -724,7 +742,7 @@ fn results_in_own_closure(
             .flatten()
             .map(|&(h, i)| &m.nodes[h as usize].cons[i as usize]);
         for c in own.chain(named) {
-            if let Cons::Guard { from, dst, .. } = c
+            if let Cons::Guard { from, dst, .. } | Cons::Meet { arg: from, dst, .. } = c
                 && *from == x
                 && m.node_fn[*dst as usize] == f
                 && seen.insert(*dst)
@@ -739,7 +757,6 @@ fn results_in_own_closure(
 /// One function's slice from `roots`: grown by the closure values of its
 /// children with an outer term in it, and (`bare`, rule R-FN-BIRTH) of every
 /// child, and by KEYBIRTH roots, until none is new.
-#[allow(clippy::too_many_arguments)]
 fn grow(
     m: &Model,
     ix: &Index,
@@ -1422,7 +1439,7 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
                 Some(&a) => args_index_reads(s, a, &m.atoms, &m.nodes, &m.labels),
                 None => Vec::new(),
             };
-            if let Some((j, k, gated)) = keyed_param(s, &param_nodes, &areads) {
+            if let Some((j, k, gated)) = keyed_param(s, &param_nodes, &areads, &m.own_flow) {
                 s.switch = Some((j, Vec::new()));
                 m3 = Some((k, gated));
             }
@@ -1670,7 +1687,20 @@ fn keyed_param(
     s: &Summary,
     param_nodes: &FxHashSet<NodeId>,
     areads: &[(u32, NodeId, usize)],
+    own_flow: &FxHashSet<NodeId>,
 ) -> Option<(u32, Vec<NodeId>, Vec<bool>)> {
+    // Rule R-RET-OWN: a rule that hands the key back to the caller
+    // (`return g(key)`) is no other use of it. The run's parameter holds the
+    // one key, and so does what the call gets back (ECMA-262 10.2.1.3).
+    let handed = |c: &Cons| {
+        let (Cons::Guard { dst, .. } | Cons::Meet { dst, .. }) = c else {
+            return false;
+        };
+        is_slot(*dst)
+            && s.orig
+                .get((*dst & !SLOT) as usize)
+                .is_some_and(|o| own_flow.contains(o))
+    };
     // The parameter and the locals only it writes (the body's binding of
     // the parameter is a copy of it): each is a key and nothing else.
     // `gated[i]`: copy `k[i]` holds the key through an `if` arm's gate.
@@ -1709,7 +1739,7 @@ fn keyed_param(
                 let Cons::Guard { from, dst, .. } = c else {
                     continue;
                 };
-                if *from != x || k.contains(dst) {
+                if *from != x || k.contains(dst) || handed(c) {
                     continue;
                 }
                 if !is_slot(*dst)
@@ -1747,7 +1777,7 @@ fn keyed_param(
         }
         let mut keyed = false;
         for (ci, (h, c)) in s.cons.iter().enumerate() {
-            if ci == skip {
+            if ci == skip || handed(c) && !k.contains(h) {
                 continue;
             }
             if k.contains(h) {
@@ -2294,7 +2324,13 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         }
     }
     s.params = m.funcs[f as usize].params.iter().map(|&p| enc(p)).collect();
-    s.ret = enc(m.funcs[f as usize].ret);
+    s.ret = enc(m.funcs[f as usize].rest_ret());
+    s.own = m.funcs[f as usize]
+        .ret_own
+        .iter()
+        .flat_map(|&(_, l, p)| [l, p])
+        .map(&enc)
+        .collect();
     // A run's fresh rest array, or its `arguments` object (no rest beside
     // it, `arguments_per_run`): both take the run's own call arguments.
     let fi = &m.funcs[f as usize];

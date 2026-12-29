@@ -776,7 +776,7 @@ fn concat_byte_parts(mut l: ConcatPart, mut r: ConcatPart) -> f64 {
                 l.data = string_data(left_now);
             }
             if !r.owner.is_null() {
-                r.data = right.with_const_ptr::<StringHeader, _>(|right| string_data(right));
+                r.data = right.with_const_ptr::<StringHeader, _>(string_data);
             }
             storage
         }
@@ -1607,8 +1607,7 @@ fn concat_primitive_rooted_copy<const MAX_PARTS: usize>(
                 continue;
             }
             if let Some(handle) = handles[i] {
-                piece_ptrs[i] =
-                    handle.with_const_ptr::<StringHeader, _>(|piece| string_data(piece));
+                piece_ptrs[i] = handle.with_const_ptr::<StringHeader, _>(string_data);
             }
             ptr::copy_nonoverlapping(piece_ptrs[i], cursor, len);
             cursor = cursor.add(len);

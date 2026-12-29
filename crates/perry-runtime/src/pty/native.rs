@@ -17,8 +17,6 @@
 //! Works headless: the pty pair is allocated fresh — no controlling tty on
 //! the parent is required (CI runners included).
 
-#![allow(clippy::manual_c_str_literals)]
-
 use std::io;
 use std::os::unix::io::RawFd;
 

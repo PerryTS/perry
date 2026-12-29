@@ -228,19 +228,13 @@ fn run_spawn(with_literals: bool) {
     let promise =
         scope.root_raw_mut_ptr((result.to_bits() & POINTER_MASK) as *mut crate::promise::Promise);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while promise.with_mut_ptr(|promise_ptr| crate::promise::js_promise_state(promise_ptr)) == 0 {
+    while promise.with_mut_ptr(crate::promise::js_promise_state) == 0 {
         js_thread_process_pending();
         assert!(Instant::now() < deadline, "worker promise did not settle");
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(
-        promise.with_mut_ptr(|promise_ptr| crate::promise::js_promise_state(promise_ptr)),
-        1
-    );
-    assert_eq!(
-        promise.with_mut_ptr(|promise_ptr| crate::promise::js_promise_value(promise_ptr)),
-        19.0
-    );
+    assert_eq!(promise.with_mut_ptr(crate::promise::js_promise_state), 1);
+    assert_eq!(promise.with_mut_ptr(crate::promise::js_promise_value), 19.0);
     finish(&observations, 1);
     // SAFETY: spawn queues its result only after the body returns. A settled
     // promise and the checks above establish that observation use has ended;

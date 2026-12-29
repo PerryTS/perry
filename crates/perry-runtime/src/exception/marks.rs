@@ -248,7 +248,6 @@ impl<T> CatchStack<T> {
     }
 
     #[inline]
-    #[allow(dead_code)] // mark-stack accessors kept as one complete API
     pub(crate) fn last_mut(&mut self) -> Option<&mut T> {
         self.entries.last_mut().map(|(_, value)| value)
     }

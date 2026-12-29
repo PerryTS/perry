@@ -1,0 +1,1 @@
+**fix(codegen):** in two modules that import each other, `new` of an imported subclass, written in the module of its parent, runs the subclass: its constructor when it has one, and the fields of both classes. It ran only the parent's constructor body.

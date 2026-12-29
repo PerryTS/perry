@@ -13,10 +13,10 @@ pub(super) unsafe fn object_has_null_proto_flag(object: *const ObjectHeader) -> 
 ///   throws "is not a function".
 /// * `None`: the receiver is not an ordinary object with a modeled chain; the
 ///   caller answers for the receiver's kind.
-/// An ordinary object: a heap `ObjectHeader` (plain object, class instance,
-/// `Object.create(..)` result, Error, …) whose method lookup is this
-/// dispatcher's own-property / class / prototype-chain walk. Primitives,
-/// functions, classes, arrays, collections, buffers and handles are not.
+///   An ordinary object: a heap `ObjectHeader` (plain object, class instance,
+///   `Object.create(..)` result, Error, …) whose method lookup is this
+///   dispatcher's own-property / class / prototype-chain walk. Primitives,
+///   functions, classes, arrays, collections, buffers and handles are not.
 pub(super) unsafe fn is_ordinary_object_receiver(object: f64) -> bool {
     let receiver = JSValue::from_bits(object.to_bits());
     if !receiver.is_pointer()

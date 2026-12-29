@@ -209,7 +209,7 @@ pub extern "C" fn js_object_set_field_by_property_id(
 /// Returning the literal rather than answering `bool` is deliberate: a caller has nothing
 /// to pair with its own pointer, so the obvious code cannot hold a stale one. Same shape as
 /// `buffer_method_name_static` (#7747).
-
+///
 /// Bit flipped into the ShapeId a compact MRU word publishes when the key is
 /// SPILL-located. **Must equal `PACKED_SPILL_FLIP` in perry-codegen.**
 ///
@@ -282,6 +282,19 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
     unsafe { crate::object::field_rep_store::migrate_on_miss(obj as usize) };
     let gc_header = unsafe { crate::value::addr_class::try_read_gc_header(obj as usize) };
     let gc_kind = gc_header.map(|h| h.obj_type);
+    // A module namespace: `crypto.randomUUID` answers from the last complete
+    // read of it (#17617).
+    use crate::object::native_module::WebCryptoRead;
+    let mut unread = None;
+    if gc_kind == Some(crate::gc::GC_TYPE_OBJECT)
+        && unsafe { (*obj).class_id } == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+    {
+        match unsafe { crate::object::native_module::web_crypto_read(obj, key) } {
+            WebCryptoRead::Method(value) => return value,
+            WebCryptoRead::Unread(index, name) => unread = Some((index, name)),
+            WebCryptoRead::Complete => {}
+        }
+    }
     if gc_kind == Some(crate::gc::GC_TYPE_OBJECT)
         && unsafe { super::super::native_this_alias::object_alias(obj) }.is_some()
     {
@@ -393,6 +406,15 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
     }
     if (obj as usize) < 0x10000 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    if let Some((index, name)) = unread {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_const_ptr(obj);
+        let value = super::get_field_by_name::get_field_by_name_after_site_miss(obj, key);
+        receiver.with_const_ptr(|obj| unsafe {
+            crate::object::native_module::note_web_crypto_read(obj, index, name, value.bits())
+        });
+        return f64::from_bits(value.bits());
     }
     let value = super::get_field_by_name::get_field_by_name_after_site_miss(obj, key);
     f64::from_bits(value.bits())
@@ -896,7 +918,7 @@ pub(crate) unsafe fn stamp_private_evaluation_brand(obj: *mut ObjectHeader, clas
         // A1_UNPROVEN: instance from a JS value, no type test (kind-A/B question for S0b-S0e).
         obj_handle.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(obj), crate::object::MetaReason::EvalBrand));
     let brand = class_handle.get_nanbox_f64().to_bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
     (*meta).private_evaluation_brand = brand;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1479,7 +1501,9 @@ fn class_field_add_slow(receiver: f64, key: f64, value: f64) -> f64 {
             value.get_nanbox_f64(),
         )
     {
-        throw_private_type_error("Cannot define class field on receiver");
+        unsafe {
+            crate::object::object_ops::throw_definition_rejected(&scope, &receiver, &key);
+        }
     }
     if predecessor != LayoutWord(0) {
         unsafe {

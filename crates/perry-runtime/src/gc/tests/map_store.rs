@@ -269,7 +269,7 @@ fn map_store_survives_old_page_defrag_sweeps_and_exit_walk() {
             crate::gc::mark_state::set_marked(old_header);
             crate::gc::mark_state::set_marked(header_from_user_ptr(
                 test_map_store_word(old_map) as *const u8
-            ) as *mut GcHeader);
+            ));
         }
         // This fixture drives the sweep directly, so perform the permanent
         // layout metadata root visit that a real full trace would do first.

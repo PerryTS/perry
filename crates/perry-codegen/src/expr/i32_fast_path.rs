@@ -504,7 +504,6 @@ fn byte_read_is_bounds_proven(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// requires — so returning `false` is always the safe direction. We only commit
 /// to the fast path when every leaf is recognizably int-sourced AND the whole
 /// chain is provably f64-exact ([`i32_chain_magnitude_bits`]).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn can_lower_expr_as_i32(
     e: &Expr,
     i32_slots: &std::collections::HashMap<u32, String>,

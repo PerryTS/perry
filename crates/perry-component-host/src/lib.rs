@@ -102,6 +102,14 @@ impl Interrupt {
     }
 }
 
+/// The world a component is linked against and what provides its imports.
+#[derive(Clone, Copy)]
+struct Linkage<'a> {
+    world: &'a World,
+    imports: &'a Imports,
+    async_imports: &'a AsyncImports,
+}
+
 impl Host {
     pub fn new(bytes: &[u8], world: &World, imports: &Imports, options: &Options) -> Result<Self> {
         Self::new_with_resource_hook(bytes, world, imports, options, Arc::new(|_| Ok(Vec::new())))
@@ -155,9 +163,11 @@ impl Host {
     ) -> Result<Self> {
         Self::new_prepared(
             bytes,
-            world,
-            imports,
-            async_imports,
+            Linkage {
+                world,
+                imports,
+                async_imports,
+            },
             options,
             resource_hook,
             dispatcher,
@@ -178,9 +188,11 @@ impl Host {
     ) -> Result<Self> {
         Self::new_prepared(
             bytes,
-            world,
-            imports,
-            async_imports,
+            Linkage {
+                world,
+                imports,
+                async_imports,
+            },
             options,
             resource_hook,
             Some(Arc::new(asynchronous::dispatch::Dispatcher::default())),
@@ -188,17 +200,19 @@ impl Host {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn new_prepared(
         bytes: &[u8],
-        world: &World,
-        imports: &Imports,
-        async_imports: &AsyncImports,
+        linkage: Linkage<'_>,
         options: &Options,
         resource_hook: ResourceHook,
         dispatcher: Option<Arc<asynchronous::dispatch::Dispatcher>>,
         disposal: bool,
     ) -> Result<Self> {
+        let Linkage {
+            world,
+            imports,
+            async_imports,
+        } = linkage;
         ensure!(
             options.memory_bytes > 0 && options.fuel > 0 && options.instances > 0,
             "component limits must be positive"

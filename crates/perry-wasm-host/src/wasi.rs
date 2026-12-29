@@ -166,12 +166,12 @@ macro_rules! dispatch {
             let mut memory = wiggle::GuestMemory::Unshared(memory);
             match name {
                 $(stringify!($name) => {
-                    #[allow(unused_mut, unused_variables)]
-                    let mut args = args.iter();
-                    $(let $arg = *args.next().expect("validated syscall arity") as $ty;)*
+                    let [$($arg),*] = args else {
+                        unreachable!("validated syscall arity");
+                    };
                     complete(async {
                         let result = wasi_common::snapshots::preview_1::wasi_snapshot_preview1::$name(
-                            ctx, &mut memory, $($arg),*
+                            ctx, &mut memory, $(*$arg as $ty),*
                         ).await?;
                         Ok(result_code!(result, $ret))
                     })

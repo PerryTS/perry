@@ -167,8 +167,8 @@ pub extern "C" fn js_class_method_bind(
                         {
                             return own;
                         }
-                        let lexical_owner = private_owner
-                            .and_then(|owner| super::current_private_lexical_brand_value(owner));
+                        let lexical_owner =
+                            private_owner.and_then(super::current_private_lexical_brand_value);
                         let canonical = lexical_owner
                             .or_else(|| private_evaluation_brand_value(instance))
                             .map(|brand| class_evaluation_method_value_for_name(owner, name, brand))

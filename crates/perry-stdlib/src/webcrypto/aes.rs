@@ -577,7 +577,6 @@ pub(super) unsafe fn extract_aes_cbc_args(
 /// algorithm-name + iv (+ optional aad) from the algorithm object, plus
 /// the raw key bytes (validating they came from an AES-GCM importKey)
 /// and the data bytes. Returns `None` if any required piece is missing.
-
 pub(super) fn increment_ctr_counter(counter: &mut [u8; 16], length: u32) {
     let n = u128::from_be_bytes(*counter);
     let mask = if length == 128 {

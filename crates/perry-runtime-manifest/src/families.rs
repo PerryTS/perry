@@ -836,7 +836,6 @@ pub const OPEN_MODULES: &[&str] = &[
     "ffi",
     "lodash",
     "nodemailer",
-    "perry/ads",
     "perry/audio",
     "perry/background",
     "perry/component",

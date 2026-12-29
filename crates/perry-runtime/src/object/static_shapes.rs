@@ -71,7 +71,6 @@ use crate::codegen_abi::{LayoutWord, ShapeId};
 /// registration seeds these facts separately from its Any/F64 allocation
 /// shape, after all prototype registrations; `requested == 0` requests a dynamic id.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
     keys: u64,
     key_count: u32,
@@ -104,7 +103,6 @@ pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
 /// object handle because minting/setup may move it. Keys, body infos and the
 /// requested id are compiler-owned permanent-image facts.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_finalize_constfn_static(
     object: u64,
     requested: u32,
@@ -135,7 +133,6 @@ pub extern "C" fn js_object_finalize_constfn_static(
 /// Thread reconstruction has completed all stores before this call. Unlike a
 /// compiled allocation, its ordinary base rep may be Any; every F64 lane is
 /// therefore validated from the current receiver before publishing final facts.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_constfn_static(
     object: u64,
     requested: u32,
@@ -1379,7 +1376,6 @@ fn census_layout_request(
     word
 }
 
-#[allow(clippy::too_many_arguments)]
 fn publish_layout_facts(
     path: &str,
     list: shapes::ShapeKeys,
@@ -1502,7 +1498,6 @@ pub(crate) fn seed_plain_by_names(
     )
 }
 /// [`seed_plain_by_names`] for a completed ConstFn content.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn seed_plain_constfn_by_names(
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     packed: *const u8,
@@ -1540,7 +1535,6 @@ pub(crate) fn seed_plain_constfn_by_names(
     )
 }
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
     keys: u64,
     key_count: u32,
@@ -1565,7 +1559,6 @@ pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
 
 /// [`js_object_final_layout_for_class_keys_static_constfn`] for a holder that
 /// may carry the list's trie node (a linked seed list).
-#[allow(clippy::too_many_arguments)]
 fn final_layout_constfn(
     list: shapes::ShapeKeys,
     key_count: u32,
@@ -1599,7 +1592,6 @@ fn final_layout_constfn(
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_private(
     keys: u64,
     key_count: u32,

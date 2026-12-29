@@ -183,7 +183,6 @@ pub(super) fn prepare(
 }
 
 /// Called only in a branch dominated by the prepared guard's passing flag.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_proven(
     ctx: &mut FnCtx<'_>,
     counter_id: u32,

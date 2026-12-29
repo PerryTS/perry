@@ -11,4 +11,6 @@ workspace = true
 [dependencies]
 perry-abi.workspace = true
 perry-dispatch.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 

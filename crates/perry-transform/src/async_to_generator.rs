@@ -513,8 +513,8 @@ fn hoist_awaits_in_stmt(mut stmt: Stmt, next_id: &mut LocalId, hoisted: &mut Vec
             update,
             body,
         } => {
-            let cond_awaits = condition.as_ref().is_some_and(|c| expr_contains_await(c));
-            let upd_awaits = update.as_ref().is_some_and(|u| expr_contains_await(u));
+            let cond_awaits = condition.as_ref().is_some_and(expr_contains_await);
+            let upd_awaits = update.as_ref().is_some_and(expr_contains_await);
             // A continue inside try{..}finally{..} is an abrupt completion:
             // the finally must run BEFORE the update (and can override it).
             // prefix_loop_continues would insert the update before the

@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2190 entries across 105 modules
+// Coverage: 2186 entries across 104 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -134,9 +134,17 @@ declare module "@perryts/pdf" {
 
 declare module "argon2" {
   /** stdlib */
-  export function hash(password: string): any;
+  export const argon2d: any;
   /** stdlib */
-  export function verify(hash: string, password: string): any;
+  export const argon2i: any;
+  /** stdlib */
+  export const argon2id: any;
+  /** stdlib */
+  export function hash(password: any, options?: any): any;
+  /** stdlib */
+  export function needsRehash(digest: string, options?: any): boolean;
+  /** stdlib */
+  export function verify(digest: string, password: any, options?: any): any;
 }
 
 declare module "assert" {
@@ -2351,23 +2359,6 @@ declare module "perry" {
   export function readEmbedded(path: string): Buffer;
 }
 
-declare module "perry/ads" {
-  /** stdlib */
-  export function js_ads_banner_create(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_banner_destroy(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_interstitial_load(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_interstitial_show(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_request_consent(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_rewarded_load(...args: any[]): any;
-  /** stdlib */
-  export function js_ads_rewarded_show(...args: any[]): any;
-}
-
 declare module "perry/audio" {
   /** stdlib */
   export function createBus(...args: any[]): any;
@@ -2919,8 +2910,6 @@ declare module "perry/tui" {
 }
 
 declare module "perry/ui" {
-  /** stdlib */
-  export function AdBanner(...args: any[]): any;
   /** stdlib */
   export function App(...args: any[]): any;
   /** stdlib */

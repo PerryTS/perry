@@ -13,7 +13,6 @@ use perry_hir::{Class, Expr, Module, Param, Stmt};
 
 use super::ptr_shape::PtrShapeLocal;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_array_callback_shapes(
     hir: &Module,
     closures: &[(u32, Expr)],
@@ -108,7 +107,6 @@ pub(crate) fn collect_array_callback_shapes(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_function(
     function: &perry_hir::Function,
     boxed_vars: &HashSet<u32>,
@@ -132,7 +130,6 @@ fn collect_function(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn collect_region(
     stmts: &[Stmt],
     params: &[Param],

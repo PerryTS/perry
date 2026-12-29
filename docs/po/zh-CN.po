@@ -32831,10 +32831,6 @@ msgstr "[`perf_hooks`](#perf_hooks)"
 msgid "[`perry`](#perry)"
 msgstr "[`perry`](#perry)"
 
-#: src/api/reference.md:64
-msgid "[`perry/ads`](#perryads)"
-msgstr "[`perry/ads`](#perryads)"
-
 #: src/api/reference.md:65
 msgid "[`perry/audio`](#perryaudio)"
 msgstr "[`perry/audio`](#perryaudio)"
@@ -38465,38 +38461,6 @@ msgstr "模块 `embeddedFiles`"
 msgid "`readEmbedded` — module"
 msgstr "模块 `readEmbedded`"
 
-#: src/api/reference.md:2134 src/native-libraries/governance.md:33
-msgid "`perry/ads`"
-msgstr "`perry/ads`"
-
-#: src/api/reference.md:2138
-msgid "`js_ads_banner_create` — module"
-msgstr "`js_ads_banner_create` — 模块"
-
-#: src/api/reference.md:2139
-msgid "`js_ads_banner_destroy` — module"
-msgstr "`js_ads_banner_destroy` — 模块"
-
-#: src/api/reference.md:2140
-msgid "`js_ads_interstitial_load` — module"
-msgstr "`js_ads_interstitial_load` — 模块"
-
-#: src/api/reference.md:2141
-msgid "`js_ads_interstitial_show` — module"
-msgstr "`js_ads_interstitial_show` — 模块"
-
-#: src/api/reference.md:2142
-msgid "`js_ads_request_consent` — module"
-msgstr "模块 `js_ads_request_consent`"
-
-#: src/api/reference.md:2143
-msgid "`js_ads_rewarded_load` — module"
-msgstr "`js_ads_rewarded_load` — 模块"
-
-#: src/api/reference.md:2144
-msgid "`js_ads_rewarded_show` — module"
-msgstr "`js_ads_rewarded_show` — 模块"
-
 #: src/api/reference.md:2146
 msgid "`perry/audio`"
 msgstr "`perry/audio`"
@@ -39516,11 +39480,6 @@ msgstr "`waitUntilExit` — 实例 _(类：`TuiApp`)_"
 #: src/api/reference.md:2493
 msgid "`write` — instance _(class: `TuiStdout`)_"
 msgstr "`write` — 实例 _(类：`TuiStdout`)_"
-
-#: src/api/reference.md:2499
-#, fuzzy
-msgid "`AdBanner` — module"
-msgstr "`Spinner` — 模块"
 
 #: src/api/reference.md:2500
 msgid "`App` — module"
@@ -48676,10 +48635,6 @@ msgstr "迁移目标"
 #: src/native-libraries/governance.md:31
 msgid "Current status"
 msgstr "目前情况"
-
-#: src/native-libraries/governance.md:33
-msgid "`perry-ext-ads`"
-msgstr "`perry-ext-ads`"
 
 #: src/native-libraries/governance.md:33
 msgid "Obsolete integration"

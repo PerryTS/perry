@@ -31,12 +31,6 @@ for (const s of subjects) {
       mix(s.indexOf(needle, pos));
       mix(s.lastIndexOf(needle, pos));
       mix(s.includes(needle, pos) ? 1 : 0);
-      // Left out of startsWith/endsWith: a position between the two halves of
-      // a pair, and a needle that is one half of a pair.
-      if (needle === "\uD800" || needle === "\uDC00") continue;
-      const unit = s.charCodeAt(pos);
-      const before = s.charCodeAt(pos - 1);
-      if (unit >= 0xdc00 && unit < 0xe000 && before >= 0xd800 && before < 0xdc00) continue;
       mix(s.startsWith(needle, pos) ? 1 : 0);
       mix(s.endsWith(needle, pos) ? 1 : 0);
     }

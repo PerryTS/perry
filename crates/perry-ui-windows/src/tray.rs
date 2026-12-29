@@ -54,10 +54,10 @@ struct TrayEntry {
 }
 
 thread_local! {
-    static TRAYS: RefCell<Vec<TrayEntry>> = RefCell::new(Vec::new());
+    static TRAYS: RefCell<Vec<TrayEntry>> = const { RefCell::new(Vec::new()) };
     /// Monotonic uID for `NOTIFYICONDATAW.uID`. Starts at 1 — `0` is fine on
     /// Windows but reserving it matches our handle convention.
-    static NEXT_TRAY_UID: std::cell::Cell<u32> = std::cell::Cell::new(1);
+    static NEXT_TRAY_UID: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
 }
 
 /// Load an icon from a file path. Empty path → fall back to `IDI_APPLICATION`.
@@ -79,10 +79,9 @@ fn load_tray_icon(path: &str) -> HICON {
                 cx,
                 cy,
                 LR_LOADFROMFILE | LR_DEFAULTCOLOR,
-            ) {
-                if !handle.is_invalid() {
-                    return HICON(handle.0);
-                }
+            ) && !handle.is_invalid()
+            {
+                return HICON(handle.0);
             }
         }
 

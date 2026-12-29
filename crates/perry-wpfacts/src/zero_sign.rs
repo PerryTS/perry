@@ -202,6 +202,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::NotObjectProto { dst }
         | Cons::NotInstance { dst, .. }
         | Cons::MemberOf { dst, .. }
+        | Cons::Meet { dst, .. }
         | Cons::NotRegExp { dst }
         | Cons::ProtoObjects { dst }
         | Cons::NotNull { dst }
@@ -492,7 +493,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
     known.extend(m.field_any.values().copied());
     for f in &m.funcs {
         known.extend(f.params.iter().copied());
-        known.push(f.ret);
+        known.extend([f.ret, f.rest_ret()]);
     }
     // The nodes with the bit, and the edges no node of their source lists:
     // a guard's test names the operand it delivers (`Use::Test`).
@@ -508,7 +509,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
         for c in nd.cons.iter() {
             match c {
                 Cons::Plus { num, .. } => known.push(*num),
-                Cons::Guard { from, dst, .. } => aside.push((*from, *dst)),
+                Cons::Guard { from, dst, .. } | Cons::Meet { arg: from, dst, .. } => {
+                    aside.push((*from, *dst))
+                }
                 _ => {}
             }
         }

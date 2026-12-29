@@ -122,6 +122,8 @@ pub(crate) struct BodyInput {
     pub environment: Vec<u32>,
     pub params: Vec<Operand>,
     pub ret: Operand,
+    /// `Summary::own`.
+    pub own: Vec<Operand>,
     pub this: Operand,
     /// The rest parameter's local (`Absolute(NO_NODE)`: none).
     pub rest: Operand,
@@ -147,6 +149,7 @@ impl BodyInput {
             environment: (locals.len() as u32..(locals.len() + outer.len()) as u32).collect(),
             params: Vec::new(),
             ret: Operand::Absolute(NO_NODE),
+            own: Vec::new(),
             this: Operand::Absolute(NO_NODE),
             rest: Operand::Absolute(NO_NODE),
             seeds: Vec::new(),
@@ -186,6 +189,7 @@ pub(crate) fn encode_body(input: BodyInput, keep: &FxHashSet<NodeId>, arm_copies
         nslots: input.orig.len() as u32,
         params: input.params.into_iter().map(lower).collect(),
         ret: lower(input.ret),
+        own: input.own.into_iter().map(lower).collect(),
         this: lower(input.this),
         rest: lower(input.rest),
         seeds: input.seeds,
@@ -246,7 +250,7 @@ fn returns_own_closure(s: &Summary, arm_copies: bool) -> bool {
     }
     if arm_copies {
         for (_, c) in &s.cons {
-            if let Cons::Guard { from, dst, .. } = c {
+            if let Cons::Guard { from, dst, .. } | Cons::Meet { arg: from, dst, .. } = c {
                 succ.entry(*from).or_default().push(*dst);
             }
         }
@@ -282,7 +286,12 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
         }
     };
     let mut pinned = vec![false; n];
-    for &p in s.params.iter().chain([&s.ret, &s.this, &s.rest]) {
+    for &p in s
+        .params
+        .iter()
+        .chain(&s.own)
+        .chain([&s.ret, &s.this, &s.rest])
+    {
         if let Some(i) = sl(p) {
             pinned[i] = true;
         }
@@ -357,19 +366,28 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
     for &(a, b) in &s.edges {
         add_edge(a, b, &mut out, &mut inn, &mut abs_edges);
     }
+    // Of them, the rules whose only output the slot is.
+    let mut fills = vec![0u32; n];
+    for (_, c) in cons.iter().flatten() {
+        if let Some(i) = read_dst(c).and_then(sl) {
+            fills[i] += 1;
+        }
+    }
     let mut dead = vec![false; n];
     let mut changed = true;
     while changed {
         changed = false;
-        // (c) read rules into slots that reach nothing.
+        // (c) read rules into slots that reach nothing and that nothing but
+        // such rules names.
         for k in 0..cons.len() {
             let Some((_, c)) = &cons[k] else { continue };
             let Some(i) = read_dst(c).and_then(sl) else {
                 continue;
             };
-            if pinned[i] || !out[i].is_empty() || uses[i] != 1 {
+            if pinned[i] || !out[i].is_empty() || uses[i] != fills[i] {
                 continue;
             }
+            fills[i] -= 1;
             let (h, c) = cons[k].take().unwrap();
             for x in std::iter::once(h).chain(cons_fields(&c).0) {
                 if let Some(j) = sl(x) {
@@ -517,6 +535,7 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
         .collect();
     s.params = s.params.iter().map(|&p| rn(p)).collect();
     s.ret = rn(s.ret);
+    s.own = s.own.iter().map(|&p| rn(p)).collect();
     s.this = rn(s.this);
     s.rest = rn(s.rest);
     s.outer = s.outer.iter().map(|&o| map[o as usize]).collect();

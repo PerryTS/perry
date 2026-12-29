@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 pub(crate) fn collect_state_bindings(init: &[Stmt]) -> HashMap<LocalId, StateBinding> {

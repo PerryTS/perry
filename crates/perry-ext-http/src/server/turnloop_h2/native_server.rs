@@ -370,7 +370,6 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn listen(
     server_handle: i64,
     path: Option<&str>,
@@ -380,7 +379,7 @@ pub(crate) fn listen(
     tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
     _allow_http1: bool,
     _settings: Http2SettingsState,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
 ) -> Result<(u16, String), tl::NetError> {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
@@ -421,7 +420,7 @@ pub(crate) fn listen(
             host,
             port,
             backlog,
-            reuse_port,
+            options,
             no_delay,
             tls.clone(),
         )

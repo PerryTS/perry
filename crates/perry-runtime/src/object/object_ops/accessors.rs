@@ -178,11 +178,21 @@ pub extern "C" fn js_object_get_own_field_or_undef(
         // the collector rewrites the descriptor's traced `keys` slot, so a
         // live descriptor never legitimately retains the old stub.
         let key_count = keys_view.count() as usize;
-        if key_count > (*keys).capacity as usize || key_count > 65536 {
+        if key_count > (*keys).capacity as usize {
             return f64::from_bits(TAG_UNDEF);
         }
+        // A long list is asked through its index, and only the key found is
+        // looked at: a scan per key takes quadratic time.
+        let positions = if key_count >= crate::object::KEYS_INDEX_BUILD_THRESHOLD as usize {
+            match crate::object::keys_find_slot_by_bytes(keys_view, key_count as u32, key_bytes) {
+                Some(slot) => slot as usize..slot as usize + 1,
+                None => return f64::from_bits(TAG_UNDEF),
+            }
+        } else {
+            0..key_count
+        };
         let key_slots = crate::object::keys_array_dense_slots(keys).0;
-        for i in 0..key_count {
+        for i in positions {
             let key_val = crate::JSValue::from_bits((*key_slots.add(i)).to_bits());
             // #1781: SSO-aware match by byte slice — the
             // own-property-or-undef path was the route through which

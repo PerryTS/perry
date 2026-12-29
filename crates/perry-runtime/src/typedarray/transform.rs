@@ -370,7 +370,7 @@ pub(crate) fn typed_array_find_last_this(
         None => js_typed_array_get(ta, i),
     };
     let current_value = || match receiver.as_ref() {
-        Some(root) => root.with_const_ptr(|t| ta_receiver_value(t)),
+        Some(root) => root.with_const_ptr(ta_receiver_value),
         None => ta_receiver_value(ta),
     };
     let callback = scope.root_raw_const_ptr(callback);
@@ -381,7 +381,7 @@ pub(crate) fn typed_array_find_last_this(
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.
-        let cb_site = callback.with_const_ptr(|cb| crate::closure::DirectCall3::resolve(cb));
+        let cb_site = callback.with_const_ptr(crate::closure::DirectCall3::resolve);
         for i in (0..len).rev() {
             candidate.set_nanbox_f64(current_get(i as i32));
             let receiver_value = current_value();
@@ -433,7 +433,7 @@ pub(crate) fn typed_array_find_last_index_this(
         None => js_typed_array_get(ta, i),
     };
     let current_value = || match receiver.as_ref() {
-        Some(root) => root.with_const_ptr(|t| ta_receiver_value(t)),
+        Some(root) => root.with_const_ptr(ta_receiver_value),
         None => ta_receiver_value(ta),
     };
     let callback = scope.root_raw_const_ptr(callback);
@@ -444,7 +444,7 @@ pub(crate) fn typed_array_find_last_index_this(
         // #8180: resolve the callback's dispatch ONCE. It is invariant for a
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.
-        let cb_site = callback.with_const_ptr(|cb| crate::closure::DirectCall3::resolve(cb));
+        let cb_site = callback.with_const_ptr(crate::closure::DirectCall3::resolve);
         for i in (0..len).rev() {
             candidate.set_nanbox_f64(current_get(i as i32));
             let receiver_value = current_value();

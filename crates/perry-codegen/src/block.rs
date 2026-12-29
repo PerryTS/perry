@@ -239,8 +239,11 @@ impl LlBlock {
                 *frame = self.counter.copied_frame();
             }
             crate::inst::LlInst::Store { ptr, .. } => {
-                if let Some(guard) = self.counter.thread_guard(ptr) {
-                    let (callee, args) = guard.before_store();
+                if let Some((callee, args)) = self
+                    .counter
+                    .thread_guard(ptr)
+                    .and_then(|guard| guard.before_store())
+                {
                     self.emit_thread_guard(callee, args);
                 }
             }

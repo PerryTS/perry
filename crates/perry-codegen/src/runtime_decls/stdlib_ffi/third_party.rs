@@ -1,5 +1,5 @@
 //! Third-party package stdlib FFI declarations (extracted from stdlib_ffi.rs):
-//! bcrypt/argon2, perry/ads, perry/thread, jsonwebtoken, sharp, cron,
+//! bcrypt/argon2, perry/thread, jsonwebtoken, sharp, cron,
 //! async_hooks/AsyncLocalStorage, DisposableStack, zlib, Buffer and
 //! child_process.
 
@@ -8,9 +8,9 @@ use crate::types::{DOUBLE, I32, I64, PTR, VOID};
 
 pub(crate) fn declare_third_party(module: &mut LlModule) {
     // ========== bcrypt / argon2 ==========
-    module.declare_function("js_argon2_hash", I64, &[I64]);
-    module.declare_function("js_argon2_hash_options", I64, &[I64, I64]);
-    module.declare_function("js_argon2_verify", I64, &[I64, I64]);
+    module.declare_function("js_argon2_hash", I64, &[I64, I64]);
+    module.declare_function("js_argon2_needs_rehash", DOUBLE, &[I64, I64]);
+    module.declare_function("js_argon2_verify", I64, &[I64, I64, I64]);
     module.declare_function("js_bcrypt_compare", I64, &[I64, I64]);
     module.declare_function("js_bcrypt_compare_sync", DOUBLE, &[I64, I64]);
     module.declare_function("js_bcrypt_gen_salt", I64, &[DOUBLE]);
@@ -23,21 +23,6 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // `perry.nativeLibrary.functions` block (see
     // https://github.com/PerryTS/google-auth) and are added to
     // `ffi_signatures` on demand by the external-nativeLibrary path.
-
-    // ========== perry/ads (issue #867) ==========
-    // Four promise-returning entry points (NR_PTR — i64 return,
-    // NaN-boxed as POINTER) plus two synchronous banner FFI
-    // functions (NR_F64 / NR_VOID). String args lower to
-    // `*const StringHeader` (i64) per the codegen NA_STR
-    // convention; the f64 handle is the NaN-boxable numeric
-    // return for banner_create.
-    module.declare_function("js_ads_interstitial_load", I64, &[I64]);
-    module.declare_function("js_ads_interstitial_show", I64, &[]);
-    module.declare_function("js_ads_rewarded_load", I64, &[I64]);
-    module.declare_function("js_ads_rewarded_show", I64, &[]);
-    module.declare_function("js_ads_banner_create", DOUBLE, &[I64, I64]);
-    module.declare_function("js_ads_banner_destroy", VOID, &[DOUBLE]);
-    module.declare_function("js_ads_request_consent", I64, &[]);
 
     // ========== perry embedded-asset API (#5731) ==========
     // readEmbedded(path) → *mut BufferHeader (returned as I64 pointer).
@@ -66,6 +51,7 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_thread_spawn_with_literals", DOUBLE, &[DOUBLE, I64]);
     // Immutable module-global leaves (codegen/global_transfer.rs): publication
     // cell, current-agent cache and canonical slot addresses.
+    module.declare_function("js_thread_agent_slots", VOID, &[I64, I64]);
     module.declare_function("js_thread_global_publish", VOID, &[I64, I64, I64]);
     module.declare_function("js_thread_global_materialize", DOUBLE, &[I64, I64, I64]);
     // `perry/native` checked scalar conversions. Results remain ordinary

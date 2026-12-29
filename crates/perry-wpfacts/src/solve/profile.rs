@@ -91,6 +91,8 @@ impl Model {
             "perry: wpfacts offered memo learnt={learnt} hits={hits} at_pops={at_pops} emptied={emptied} most={most} bytes<={}",
             (most * 8 / 7).next_power_of_two().max(4) * 17
         );
+        let [deliveries, values] = self.esc_pop_stats;
+        eprintln!("perry: wpfacts escaped at pops deliveries={deliveries} values={values}");
         let mut natives: Vec<_> = p.natives.iter().collect();
         natives.sort_by(|a, b| a.0.cmp(b.0));
         for (name, (runs, sites)) in natives {

@@ -161,7 +161,7 @@ pub fn create(placeholder_ptr: *const u8, callback: f64) -> i64 {
             "NSControlTextDidBeginEditingNotification",
             move |_| {
                 if let Some(view) = super::get_widget(handle) {
-                    let field = unsafe { &*(Retained::as_ptr(&view) as *const NSTextField) };
+                    let field = &*(Retained::as_ptr(&view) as *const NSTextField);
                     apply_requested_selection(handle, field);
                 }
             },

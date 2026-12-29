@@ -456,7 +456,7 @@ pub extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
     let iterator = crate::symbol::get_iterator_or_throw(signals, not_a_sequence);
     let scope = crate::gc::RuntimeHandleScope::new();
     let sources = scope.root_raw_mut_ptr(crate::array::js_iterator_to_array(iterator));
-    let len = sources.with_const_ptr(|ptr| crate::array::js_array_length(ptr));
+    let len = sources.with_const_ptr(crate::array::js_array_length);
     for i in 0..len {
         let element = sources.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i));
         if !is_abort_signal_value(element) {

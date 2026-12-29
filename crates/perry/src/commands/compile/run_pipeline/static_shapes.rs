@@ -5,31 +5,68 @@ use super::super::pass_results::{PassResult, PassResults};
 use super::*;
 
 /// Each module's static shape ids and the class ids its births name,
-/// completed with the object-literal shapes it imports.
-#[allow(clippy::type_complexity)]
+/// completed with the object-literal shapes it imports and the prototypes of
+/// the subclasses other modules declare of its classes.
 pub(super) fn by_module(
+    ctx: &CompilationContext,
     options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
+    program_layouts: &perry_codegen::ProgramLayouts,
     static_shape_started: Instant,
 ) -> Result<HashMap<PathBuf, (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>)>> {
-    #[allow(clippy::type_complexity)]
+    let prototype_class = |(shape, _): &(perry_codegen::BirthShape, u32)| match shape.proto {
+        perry_codegen::BirthProto::Prototype(class, _) => Some(class),
+        _ => None,
+    };
+    let prototypes: HashMap<u32, (&perry_codegen::BirthShape, u32)> = static_shape_ids
+        .iter()
+        .filter_map(|(shape, &id)| match shape.proto {
+            perry_codegen::BirthProto::Prototype(class, _) => Some((class, (shape, id))),
+            _ => None,
+        })
+        .collect();
+    let below = program_layouts.classes_below();
     let static_shape_ids_by_module: HashMap<
         PathBuf,
         (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
     > = module_births
         .into_iter()
-        .map(|(path, births)| {
+        .map(|(path, births)| -> Result<_> {
             let class_ids: BTreeSet<u32> = births.iter().map(|b| b.class_id).collect();
             let mut ids: Vec<(perry_codegen::BirthShape, u32)> = births
                 .into_iter()
                 .filter_map(|b| static_shape_ids.get(&b.shape).map(|&id| (b.shape, id)))
                 .collect();
+            // Codegen counts neither a class the module declares, also one
+            // whose prototype has no static layout, nor one it imports.
+            let local: BTreeSet<u32> = ctx.native_modules[path]
+                .classes
+                .iter()
+                .map(|class| class.id)
+                .collect();
+            let imported = options.imported_classes(path);
+            let imported = imported.map_err(|error| anyhow!(error))?;
+            let imported: BTreeSet<u32> =
+                imported.iter().filter_map(|c| c.source_class_id).collect();
+            let declared: Vec<u32> = ids.iter().filter_map(prototype_class).collect();
+            for class in declared {
+                let below = below.get(&class).into_iter().flatten().copied();
+                let (imported, other): (Vec<u32>, Vec<u32>) = below
+                    .filter(|class| !local.contains(class))
+                    .partition(|class| imported.contains(class));
+                for classes in [imported, other] {
+                    if classes.len() <= perry_codegen::MAX_OTHER_MODULE_CLASSES {
+                        let found = classes.iter().filter_map(|class| prototypes.get(class));
+                        ids.extend(found.map(|(shape, id)| ((*shape).clone(), *id)));
+                    }
+                }
+            }
             ids.sort();
             ids.dedup();
-            (path.clone(), (ids, class_ids))
+            Ok((path.clone(), (ids, class_ids)))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let static_shape_ids_by_module = {
         let mut module_seeds = static_shape_ids_by_module;
         // Complete seed inputs before options are frozen and import inputs released.
@@ -156,7 +193,6 @@ pub(super) fn complete(
     opts.program_layouts = std::sync::Arc::clone(program_layouts);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn assign<'a>(
     ctx: &'a CompilationContext,
     module_pool: &rayon::ThreadPool,

@@ -316,9 +316,13 @@ pub(crate) unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f6
         }
         let self_ref =
             f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits());
-        // `string_arg_ptr`, not a bare mask: an inline SSO event name or encoding
-        // has no header behind its bits (#11519). The natives copy it out.
-        let arg_ptr = |n: usize| perry_ffi::string_arg_ptr(args[n]);
+        let arg_ptr = |n: usize| crate::string_header_arg(args[n]);
+        let listener = || {
+            crate::server::http2_server::server_stream::function_arg(
+                "listener",
+                args.get(1).copied(),
+            )
+        };
         Some(match name {
             "@@asyncIterator" => async_iterator::create(handle, true),
             "iterator" => {
@@ -346,22 +350,18 @@ pub(crate) unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f6
                 let event = perry_ffi::JsValue::from_bits(args[0].to_bits())
                     .to_owned_string()
                     .unwrap_or_default();
-                crate::client_incoming_read::remove_listener(
-                    handle,
-                    &event,
-                    (args[1].to_bits() & PTR_MASK) as i64,
-                )
+                crate::client_incoming_read::remove_listener(handle, &event, listener())
             }
             "setEncoding" if !args.is_empty() => {
                 crate::client_surface::js_http_incoming_message_set_encoding(handle, arg_ptr(0));
                 self_ref
             }
             "on" | "addListener" if args.len() >= 2 => {
-                crate::js_http_on(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
+                crate::js_http_on(handle, arg_ptr(0), listener());
                 self_ref
             }
             "once" if args.len() >= 2 => {
-                crate::js_http_once(handle, arg_ptr(0), (args[1].to_bits() & PTR_MASK) as i64);
+                crate::js_http_once(handle, arg_ptr(0), listener());
                 self_ref
             }
             "pipe" if !args.is_empty() => {

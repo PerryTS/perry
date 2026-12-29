@@ -599,7 +599,7 @@ pub(crate) fn callee_boxes_primitive_this(target: f64) -> bool {
 ///   - bound functions and non-closure values
 ///     (`clone_closure_rebind_this` no-ops on these — it only rewrites a
 ///     `CAPTURES_THIS` slot).
-/// Does [`rebind_explicit_this`] ALLOCATE for this target?
+///     Does [`rebind_explicit_this`] ALLOCATE for this target?
 ///
 /// Only the clone does, and it happens for one shape: a closure that carries
 /// `CAPTURES_THIS_FLAG` (never an arrow) and may be re-bound. Everything else —
@@ -1171,7 +1171,7 @@ unsafe fn function_bind_observable(
             &crate::closure::BOUND_FUNCTION_INFO,
             crate::codegen_abi::checked_closure_capture_count(captures.len()),
             captures.as_ptr(),
-        ) as *mut ClosureHeader
+        )
     };
     // Installing fresh captures cannot collect. The only remaining
     // allocation is the exceptional own length property, so only that arm

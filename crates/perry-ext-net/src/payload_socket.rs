@@ -1844,12 +1844,37 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
         return HIGH_WATER_MARK as f64;
     }
     if key == "_readableState" || key == "_writableState" {
-        let cached = scope.root_nanbox(p::record_get(state.get(), key));
-        if JsValue::from_bits(cached.get().to_bits()).is_pointer() {
-            return cached.get();
-        }
-        let object = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        let cached = p::record_get(state.get(), key);
+        let object = scope.root_nanbox(if JsValue::from_bits(cached.to_bits()).is_pointer() {
+            cached
+        } else {
+            f64::from_bits(perry_ffi::alloc_object().bits())
+        });
         p::record_set(state.get(), key, object.get());
+        // The fields a library reads instead of the public getters: `ws` asks
+        // for the length of both and for `endEmitted` and `finished`.
+        let fields: &[(&str, &str)] = if key == "_readableState" {
+            &[
+                ("length", "readableLength"),
+                ("highWaterMark", "readableHighWaterMark"),
+                ("ended", "readableEnded"),
+                ("endEmitted", "readableEnded"),
+            ]
+        } else {
+            &[
+                ("length", "writableLength"),
+                ("highWaterMark", "writableHighWaterMark"),
+                ("ended", "writableEnded"),
+                ("finished", "writableFinished"),
+                ("needDrain", "writableNeedDrain"),
+            ]
+        };
+        for (field, getter) in fields {
+            let value = get(owner.get(), getter);
+            p::own_set(object.get(), field, value);
+        }
+        let no = f64::from_bits(JsValue::from_bool(false).bits());
+        p::own_set(object.get(), "objectMode", no);
         return object.get();
     }
     enum Scalar {
