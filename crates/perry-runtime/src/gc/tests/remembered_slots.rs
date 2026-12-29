@@ -562,6 +562,30 @@ fn the_verifier_finds_an_owner_in_blocks_walked_in_any_address_order() {
     }
 }
 
+/// After a module compiled without write barriers was entered, a requested
+/// young collection is a full one: the edge no barrier recorded survives.
+#[test]
+fn a_module_without_write_barriers_ends_young_collections() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _roots = ShadowAndGlobalRootResetGuard;
+    let _scan = ConservativeScanDisabledGuard::new();
+    assert!(
+        crate::gc::gen_gc_enabled(),
+        "fixture: young collections run"
+    );
+    crate::gc::barrier::js_gc_write_barriers_omitted();
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    js_shadow_slot_set(0, ptr_bits(parent as usize));
+    let child = young_leaf();
+    unsafe { *fields = ptr_bits(child) };
+    crate::gc::gc_collect_minor();
+    assert!(
+        crate::pheap::is_cell_start(child as usize - GC_HEADER_SIZE),
+        "the collection freed a child of a reachable old object"
+    );
+}
+
 /// A listed malloc parent that dies leaves the list before the malloc sweep
 /// frees it: the page pass that follows writes the header of every listed
 /// parent.
