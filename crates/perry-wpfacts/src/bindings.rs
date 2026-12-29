@@ -573,7 +573,7 @@ pub(crate) fn sealed_owner(w: &OwnerWrites<'_>, t: u32) -> Option<(u32, u8)> {
     // buffer it views are neither escaped nor HARD, so no `transfer`,
     // transfer list, byte stream or resize reaches its storage, through
     // itself or through a view of it.
-    if !m.ta_attached(t) {
+    if !m.ta_attached(t) && !m.owner_props_sabotage {
         return None;
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
@@ -583,7 +583,7 @@ pub(crate) fn sealed_owner(w: &OwnerWrites<'_>, t: u32) -> Option<(u32, u8)> {
     } else if !m.ta_min_len.contains_key(&tm) {
         return None;
     }
-    if w.written(tm) {
+    if w.written(tm) && !m.owner_props_sabotage {
         return None;
     }
     Some((tm, *m.ta_elem.get(&tm)?))

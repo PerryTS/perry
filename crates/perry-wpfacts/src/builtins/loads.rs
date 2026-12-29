@@ -1561,6 +1561,16 @@ fn ns_static_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Nati
 pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId) {
     m.census_native_read(t, a, NativeMiss::Load(dst));
     let name = m.atoms[a as usize].clone();
+    // Rule R-NS-TAG: a builtin module's object is also what a namespace
+    // import of it names (`import * as fs from "node:fs"`), whose own
+    // `@@toStringTag` is the String "Module" (ECMA-262 28.3.1); the value
+    // `require` returns has none, so what the read finds below stays.
+    if matches!(ns, BuiltinNs::Module(_) | BuiltinNs::Process)
+        && &*name == crate::model::WK_TO_STRING_TAG
+        && !m.ns_tag_sabotage
+    {
+        m.add_prim(dst, prim::STR);
+    }
     if namespace_getter_load(m, t, t, ns, a, dst) {
         return;
     }
@@ -1590,7 +1600,9 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         }
     }
     if let Some(n) = namespace_native(m, t, ns, &name) {
-        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+        // Rule R-HOLDER-WRITTEN: the function may live on the object's
+        // interface prototype (`performance.now`).
+        if holder_written(m, t, a, NativeMiss::Load(dst)) {
             return opaque_member(m, dst);
         }
         let f = m.tok(TokKind::BuiltinFn(n));

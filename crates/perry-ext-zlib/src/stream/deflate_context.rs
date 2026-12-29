@@ -32,9 +32,10 @@ impl Context {
             Placed::try_new(owner, state).ok_or_else(out_of_memory)?,
             None,
         );
-        let status = unsafe { z::zng_deflateInit(&mut *context.0, level as i32) };
+        let status = unsafe { z::deflate_init(&mut *context.0, level as i32) };
         context.check(status)?;
-        let status = unsafe { z::deflateSetDictionary(&mut *context.0, dictionary.as_ptr(), len) };
+        let status =
+            unsafe { z::deflate_set_dictionary(&mut *context.0, dictionary.as_ptr(), len) };
         context.check(status)?;
         Ok(context)
     }
@@ -66,7 +67,7 @@ impl Context {
         // deflateParams can emit a block while changing strategy. Give it the
         // caller's output space, but never let it consume the next JS write.
         let parameters = if let Some((level, strategy)) = self.1 {
-            let status = unsafe { z::deflateParams(stream, level, strategy) };
+            let status = unsafe { z::deflate_params(stream, level, strategy) };
             if status == z::Z_OK {
                 self.1 = None;
             }
@@ -130,7 +131,7 @@ impl Context {
 }
 impl Drop for Context {
     fn drop(&mut self) {
-        unsafe { z::deflateEnd(&mut *self.0) };
+        unsafe { z::deflate_end(&mut *self.0) };
     }
 }
 pub(crate) fn encode_bytes(

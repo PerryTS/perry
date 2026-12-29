@@ -366,6 +366,81 @@ fn proxy_get_prototype_of_runs_the_trap_and_forwards() {
     site(t, "", "Object.getPrototypeOf(px).m();", true).unwrap();
 }
 
+/// Object.prototype.isPrototypeOf(V) (20.1.3.3) walks V's chain with
+/// [[GetPrototypeOf]]: V a Proxy, or one on its chain, runs its trap
+/// (10.5.1), in every form of the call. The trap is read from the handler:
+/// a getter there runs.
+#[test]
+fn proxy_is_prototype_of_runs_the_trap_of_the_argument() {
+    const OUT: &str = "getPrototypeOf(t: any) { external(payload); return null; }";
+    const KEEP: &str = "getPrototypeOf(t: any) { return null; }";
+    const GET_OUT: &str = "get getPrototypeOf(): any { external(payload); return undefined; }";
+    for op in [
+        "Payload.prototype.isPrototypeOf(px);",
+        "({} as any).isPrototypeOf(px);",
+        "(Map.prototype as any).isPrototypeOf(px);",
+        "(Payload as any).isPrototypeOf(px);",
+        "(5 as any).isPrototypeOf(px);",
+        "(Payload.prototype as any).isPrototypeOf(...[px]);",
+        "Object.prototype.isPrototypeOf.call(Payload.prototype, px);",
+        "Object.prototype.isPrototypeOf.apply(Payload.prototype, [px]);",
+        "Reflect.apply(Object.prototype.isPrototypeOf, Payload.prototype, [px]);",
+        "const f: any = Object.prototype.isPrototypeOf; f.call({}, px);",
+        "Payload.prototype.isPrototypeOf(Object.create(px));",
+    ] {
+        site("{}", OUT, op, false).unwrap_or_else(|e| panic!("{op}: {e}"));
+        site("{}", GET_OUT, op, false).unwrap_or_else(|e| panic!("getter, {op}: {e}"));
+        site("{}", KEEP, op, true).unwrap_or_else(|e| panic!("{op}: {e}"));
+    }
+    // The receiver is only compared; no argument is converted.
+    site(
+        "{}",
+        OUT,
+        "(px as any).x; Payload.prototype.isPrototypeOf({});",
+        true,
+    )
+    .unwrap();
+}
+
+/// `px.__proto__` is the getter of Object.prototype run on the Receiver
+/// (B.2.2.1.1): px.[[GetPrototypeOf]](), its trap, not the target's.
+#[test]
+fn proxy_dunder_proto_read_runs_the_trap() {
+    let out = "getPrototypeOf(t: any) { external(payload); return null; }";
+    let keep = "getPrototypeOf(t: any) { return null; }";
+    for op in ["px.__proto__;", "const { __proto__: q } = px;"] {
+        site("{}", out, op, false).unwrap_or_else(|e| panic!("{op}: {e}"));
+        site("{}", keep, op, true).unwrap_or_else(|e| panic!("{op}: {e}"));
+    }
+    let set = "setPrototypeOf(t: any, v: any) { external(payload); return true; }";
+    site("{}", set, "px.__proto__ = null;", false).unwrap();
+    let set = "setPrototypeOf(t: any, v: any) { return true; }";
+    site("{}", set, "px.__proto__ = null;", true).unwrap();
+    // An object made on the Proxy: its own [[GetPrototypeOf]] gives it.
+    site("{}", out, "Object.create(px).__proto__;", true).unwrap();
+    let ret = "getPrototypeOf(t: any) { return { m() { external(payload); } }; }";
+    site("{}", ret, "px.__proto__.m();", false).unwrap();
+}
+
+/// EnumerateObjectProperties (14.7.5.9) of an object whose chain holds a
+/// Proxy runs the Proxy's traps, also when the body reads no key.
+#[test]
+fn for_in_over_a_chain_with_a_proxy_runs_its_traps() {
+    let body = "for (const k in o) { console.log(1); }";
+    for h in [
+        "getPrototypeOf(t: any) { external(payload); return null; }",
+        "ownKeys(t: any) { external(payload); return []; }",
+    ] {
+        for o in ["Object.create(px)", "Object.create(Object.create(px))"] {
+            let op = format!("const o: any = {o}; {body}");
+            site("{}", h, &op, false).unwrap_or_else(|e| panic!("{h} {o}: {e}"));
+        }
+    }
+    let keep = "getPrototypeOf(t: any) { return null; }";
+    let op = format!("const o: any = Object.create(px); {body}");
+    site("{}", keep, &op, true).unwrap();
+}
+
 /// Rule PXINV: a computed-key delete passes the program's key to the
 /// `deleteProperty` trap (10.5.10 step 7), not any String.
 #[test]

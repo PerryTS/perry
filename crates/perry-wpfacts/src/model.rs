@@ -81,8 +81,8 @@ pub const IDX_ENUM_READ: u16 = 65;
 pub const IDX_ENUM_CHAIN: u16 = 66;
 /// An index store watched for the hole it may leave (`Cons::IndexHoleIn`).
 pub const IDX_HOLE_IN: u16 = 67;
-/// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
-pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::proto_chain_walk`: the [[GetPrototypeOf]] walk of one value node.
+pub const IDX_PROTO_CHAIN_WALK: u16 = 68;
 /// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
 pub const IDX_INSTANCEOF_PROTO: u16 = 75;
 /// `builtins::concat_operand`: the Gets of one `concat` argument.
@@ -2542,6 +2542,8 @@ pub struct Model {
     /// (key or prototype node, object, dst or call, rule): `IdxLoad` /
     /// `IdxKey` use 0-18; the `IDX_*` rules of DECISIONS 217 the rest.
     pub idx_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, u16)>,
+    /// The chain links each for-in enumerates (`Model::proto_chain`).
+    pub for_in_links: crate::pts::FxHashSet<NodeId>,
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
@@ -2798,6 +2800,16 @@ pub struct Model {
     /// (`proto_first_holds`); checked again whenever the worklist empties.
     pub proto_first_reads: Vec<(Tok, Atom, NodeId)>,
     pub proto_first_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Rule R-NULL-END: reads that took no `undefined` because the
+    /// receiver's intrinsic chain defines the key under a lock
+    /// (`builtins::locked_chain_defines`) and the receiver's chain reaches
+    /// it; followed to the end whenever the worklist empties
+    /// (`settle_null_end`).
+    pub null_end_reads: Vec<(Tok, Atom, NodeId)>,
+    pub null_end_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nullend`): a null prototype
+    /// gives such a read no `undefined`, whenever it arrives.
+    pub null_end_sabotage: bool,
     /// Named stores that wrote no own property: the lookup of the key on
     /// the receiver finds a realm accessor (`realm_accessor_sure`), whose
     /// setter runs instead (10.1.9.2 step 7). Checked again whenever the
@@ -2886,6 +2898,39 @@ pub struct Model {
     /// holds, and whether it has taken the own `length` field
     /// (`Model::ta_len_open`, once an own `length` may exist).
     pub ta_len_gates: FxHashMap<Tok, (NodeId, bool)>,
+    /// Rule R-TALEN-CHAIN: the `length` reads of typed arrays (receiver,
+    /// typed array, target, region) with the stage they were answered at
+    /// (`Model::ta_len_stage`); a read whose typed array reached a later
+    /// stage is answered again when the worklist empties
+    /// (`settle_ta_len_chain`).
+    pub ta_len_reads: Vec<(Tok, Tok, NodeId, Option<NodeId>, u8)>,
+    pub ta_len_seen: crate::pts::FxHashSet<(Tok, Tok, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=talenchain`): a `length`
+    /// read rule C1 answered is not answered again, and another prototype
+    /// from the new target does not end rule C1.
+    pub ta_len_chain_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=reflectdefine`):
+    /// `Reflect.defineProperty` gives its target, not a Boolean.
+    pub reflect_define_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=descclassproto`): a class
+    /// constructor's descriptors lack the value of its `prototype`.
+    pub desc_class_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=staticcallee`): a call of
+    /// a declared static field runs with `this` undefined.
+    pub static_callee_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nsdefaultname`): the name of
+    /// a declaration exported under another name is a namespace key.
+    pub ns_default_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=errproto`): the prototype
+    /// of an error object is `%Error.prototype%` whatever constructor made it.
+    pub err_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
+    /// host object inherits is answered from its declaration whatever the
+    /// program wrote onto the interface prototype that holds it.
+    pub holder_written_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldarrival`): a value that
+    /// arrives in a node's set is not marked as held.
+    pub held_arrival_sabotage: bool,
     /// A delete or definition through TOP can invalidate own keys only on escaped
     /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,
@@ -3120,6 +3165,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=ownermeta`): a typed array
+    /// stays a proven owner whatever its own properties and prototype became.
+    pub owner_props_sabotage: bool,
     /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
     /// called through a value shares its argument's bytes, as before the
     /// rule (`builtins::constructors::new_builtin_ns`).
@@ -3382,6 +3430,9 @@ pub struct Model {
     pub solver_made: u64,
     /// (bound value, `new`) → its merged call.
     pub bound_merged: FxHashMap<(u32, u8), CallId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nstag`): a module namespace
+    /// is born without its `@@toStringTag` key (rule R-NS-TAG off).
+    pub ns_tag_sabotage: bool,
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,

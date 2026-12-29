@@ -13,11 +13,6 @@
 // (SHF_GNU_RETAIN / N_NO_DEAD_STRIP), and this crate is in the stdlib archive,
 // so every program that links the stdlib would keep the HTTP server.
 //
-// Resolution is by symbol name (C ABI): the `()` signatures below are only
-// ever used to take the function's address, never to call it, so they need
-// not match the real definitions — the linker keys off the `#[unsafe(no_mangle)]`
-// symbol name alone.
-//
 // `cfg(not(test))`: the anchor must NOT fire in `cargo test -p perry-ext-http`.
 // Forcing the server functions into the unit-test binary drags in their
 // transitive `perry_ffi_spawn_blocking*` references, which only the host
@@ -26,215 +21,121 @@
 // The staticlib (the real perry-compile artifact) is built without `test`,
 // so retention there is unaffected. Nothing cargo-depends on this crate, so
 // gating on `test` is sufficient.
-#[cfg(not(test))]
-#[allow(clashing_extern_declarations)]
-mod force_link_http_server {
-    unsafe extern "C" {
-        // http server + IncomingMessage + ServerResponse entry points.
-        pub fn js_node_http_create_server();
-        pub fn js_node_http_create_server_with_options();
-        pub fn js_node_http_server_listen();
-        pub fn js_node_http_server_listening();
-        pub fn js_node_http_server_close();
-        pub fn js_node_http_server_on();
-        pub fn js_node_http_server_address_json();
-        pub fn js_node_http_server_process_pending();
-        pub fn js_node_http_server_has_active();
-        pub fn js_node_http_server_close_all_connections();
-        pub fn js_node_http_server_close_idle_connections();
-        pub fn js_node_http_server_headers_timeout();
-        pub fn js_node_http_server_set_headers_timeout();
-        pub fn js_node_http_server_keep_alive_timeout();
-        pub fn js_node_http_server_set_keep_alive_timeout();
-        pub fn js_node_http_server_keep_alive_timeout_buffer();
-        pub fn js_node_http_server_set_keep_alive_timeout_buffer();
-        pub fn js_node_http_server_request_timeout();
-        pub fn js_node_http_server_set_request_timeout();
-        pub fn js_node_http_server_idle_timeout();
-        pub fn js_node_http_server_set_idle_timeout();
-        pub fn js_node_http_server_max_headers_count();
-        pub fn js_node_http_server_set_max_headers_count();
-        pub fn js_node_http_server_max_requests_per_socket();
-        pub fn js_node_http_server_set_max_requests_per_socket();
-        pub fn js_node_http_server_set_timeout_method();
-        pub fn js_node_http_server_ref();
-        pub fn js_node_http_server_unref();
-        pub fn js_node_http_res_end();
-        pub fn js_node_http_res_write();
-        pub fn js_node_http_res_write_head();
-        pub fn js_node_http_res_set_header();
-        pub fn js_node_http_res_set_header_self();
-        pub fn js_node_http_res_get_header();
-        pub fn js_node_http_res_get_header_names();
-        pub fn js_node_http_res_get_headers();
-        pub fn js_node_http_res_has_header();
-        pub fn js_node_http_res_has_header_value();
-        pub fn js_node_http_res_remove_header();
-        pub fn js_node_http_res_append_header();
-        pub fn js_node_http_res_set_headers();
-        pub fn js_node_http_res_set_status();
-        pub fn js_node_http_res_get_status();
-        pub fn js_node_http_res_set_status_message();
-        pub fn js_node_http_res_get_status_message();
-        pub fn js_node_http_res_finished();
-        pub fn js_node_http_res_send_date();
-        pub fn js_node_http_res_set_send_date();
-        pub fn js_node_http_res_strict_content_length();
-        pub fn js_node_http_res_set_strict_content_length();
-        pub fn js_node_http_res_req_handle();
-        pub fn js_node_http_res_headers_sent();
-        pub fn js_node_http_res_writable_ended();
-        pub fn js_node_http_res_writable_finished();
-        pub fn js_node_http_res_flush_headers();
-        pub fn js_node_http_res_add_trailers();
-        pub fn js_node_http_res_cork();
-        pub fn js_node_http_res_uncork();
-        pub fn js_node_http_res_set_timeout();
-        pub fn js_node_http_res_write_early_hints();
-        pub fn js_node_http_res_write_continue();
-        pub fn js_node_http_res_write_processing();
-        pub fn js_node_http_res_on();
-        pub fn js_node_http_im_method();
-        pub fn js_node_http_im_url();
-        pub fn js_node_http_im_http_version();
-        pub fn js_node_http_im_headers_json();
-        pub fn js_node_http_im_raw_headers_json();
-        pub fn js_node_http_im_headers_distinct_json();
-        pub fn js_node_http_im_trailers_json();
-        pub fn js_node_http_im_raw_trailers_json();
-        pub fn js_node_http_im_trailers_distinct_json();
-        pub fn js_node_http_im_remote_address();
-        pub fn js_node_http_im_remote_port();
-        pub fn js_node_http_im_on();
-        pub fn js_node_http_im_read();
-        pub fn js_node_http_im_pause();
-        pub fn js_node_http_im_resume();
-        pub fn js_node_http_im_pause_self();
-        pub fn js_node_http_im_resume_self();
-        pub fn js_node_http_im_aborted();
-        pub fn js_node_http_im_complete();
-        pub fn js_node_http_im_destroy();
-        pub fn js_node_http_im_destroyed();
-        pub fn js_node_http_im_set_timeout();
-        // https server.
-        pub fn js_node_https_create_server();
-        pub fn js_node_https_server_new();
-        // http2 secure server.
-        pub fn js_node_http2_create_secure_server();
-        pub fn js_node_http2_server_listen();
-        pub fn js_node_http2_server_close();
-        pub fn js_node_http2_server_on();
-        pub fn js_node_http2_server_address_json();
-        // http2 settings helpers (#3168).
-        pub fn js_node_http2_get_default_settings();
-        pub fn js_node_http2_get_packed_settings();
-        pub fn js_node_http2_get_unpacked_settings();
-    }
-}
-
 /// Anchor table referencing every server FFI entry point so the compiler keeps
-/// them in the archive. See the module above (#1652).
-/// Gated with the module on `not(test)` so the unit-test binary doesn't drag
+/// them in the archive. See above (#1652).
+/// Gated on `not(test)` so the unit-test binary doesn't drag
 /// in the server's host-provided `perry_ffi_*` symbols.
 #[cfg(not(test))]
 #[used(compiler)]
 static FORCE_LINK_HTTP_SERVER: &[unsafe extern "C" fn()] = {
-    use force_link_http_server::*;
+    use crate::server::http2_server::dispatch::*;
+    use crate::server::http2_settings::*;
+    use crate::server::response::turnloop_shape::*;
+    use crate::server::response_cork::*;
+    use crate::server::response_end::*;
+    use crate::server::*;
     &[
-        js_node_http_create_server,
-        js_node_http_create_server_with_options,
-        js_node_http_server_listen,
-        js_node_http_server_listening,
-        js_node_http_server_close,
-        js_node_http_server_on,
-        js_node_http_server_address_json,
-        js_node_http_server_process_pending,
-        js_node_http_server_has_active,
-        js_node_http_server_close_all_connections,
-        js_node_http_server_close_idle_connections,
-        js_node_http_server_headers_timeout,
-        js_node_http_server_set_headers_timeout,
-        js_node_http_server_keep_alive_timeout,
-        js_node_http_server_set_keep_alive_timeout,
-        js_node_http_server_keep_alive_timeout_buffer,
-        js_node_http_server_set_keep_alive_timeout_buffer,
-        js_node_http_server_request_timeout,
-        js_node_http_server_set_request_timeout,
-        js_node_http_server_idle_timeout,
-        js_node_http_server_set_idle_timeout,
-        js_node_http_server_max_headers_count,
-        js_node_http_server_set_max_headers_count,
-        js_node_http_server_max_requests_per_socket,
-        js_node_http_server_set_max_requests_per_socket,
-        js_node_http_server_set_timeout_method,
-        js_node_http_server_ref,
-        js_node_http_server_unref,
-        js_node_http_res_end,
-        js_node_http_res_write,
-        js_node_http_res_write_head,
-        js_node_http_res_set_header,
-        js_node_http_res_set_header_self,
-        js_node_http_res_get_header,
-        js_node_http_res_get_header_names,
-        js_node_http_res_get_headers,
-        js_node_http_res_has_header,
-        js_node_http_res_has_header_value,
-        js_node_http_res_remove_header,
-        js_node_http_res_append_header,
-        js_node_http_res_set_headers,
-        js_node_http_res_set_status,
-        js_node_http_res_get_status,
-        js_node_http_res_set_status_message,
-        js_node_http_res_get_status_message,
-        js_node_http_res_finished,
-        js_node_http_res_send_date,
-        js_node_http_res_set_send_date,
-        js_node_http_res_strict_content_length,
-        js_node_http_res_set_strict_content_length,
-        js_node_http_res_req_handle,
-        js_node_http_res_headers_sent,
-        js_node_http_res_writable_ended,
-        js_node_http_res_writable_finished,
-        js_node_http_res_flush_headers,
-        js_node_http_res_add_trailers,
-        js_node_http_res_cork,
-        js_node_http_res_uncork,
-        js_node_http_res_set_timeout,
-        js_node_http_res_write_early_hints,
-        js_node_http_res_write_continue,
-        js_node_http_res_write_processing,
-        js_node_http_res_on,
-        js_node_http_im_method,
-        js_node_http_im_url,
-        js_node_http_im_http_version,
-        js_node_http_im_headers_json,
-        js_node_http_im_raw_headers_json,
-        js_node_http_im_headers_distinct_json,
-        js_node_http_im_trailers_json,
-        js_node_http_im_raw_trailers_json,
-        js_node_http_im_trailers_distinct_json,
-        js_node_http_im_remote_address,
-        js_node_http_im_remote_port,
-        js_node_http_im_on,
-        js_node_http_im_read,
-        js_node_http_im_pause,
-        js_node_http_im_resume,
-        js_node_http_im_pause_self,
-        js_node_http_im_resume_self,
-        js_node_http_im_aborted,
-        js_node_http_im_complete,
-        js_node_http_im_destroy,
-        js_node_http_im_destroyed,
-        js_node_http_im_set_timeout,
-        js_node_https_create_server,
-        js_node_https_server_new,
-        js_node_http2_create_secure_server,
-        js_node_http2_server_listen,
-        js_node_http2_server_close,
-        js_node_http2_server_on,
-        js_node_http2_server_address_json,
-        js_node_http2_get_default_settings,
-        js_node_http2_get_packed_settings,
-        js_node_http2_get_unpacked_settings,
+        anchor(js_node_http_create_server as *const ()),
+        anchor(js_node_http_create_server_with_options as *const ()),
+        anchor(js_node_http_server_listen as *const ()),
+        anchor(js_node_http_server_listening as *const ()),
+        anchor(js_node_http_server_close as *const ()),
+        anchor(js_node_http_server_on as *const ()),
+        anchor(js_node_http_server_address_json as *const ()),
+        anchor(js_node_http_server_process_pending as *const ()),
+        anchor(js_node_http_server_has_active as *const ()),
+        anchor(js_node_http_server_close_all_connections as *const ()),
+        anchor(js_node_http_server_close_idle_connections as *const ()),
+        anchor(js_node_http_server_headers_timeout as *const ()),
+        anchor(js_node_http_server_set_headers_timeout as *const ()),
+        anchor(js_node_http_server_keep_alive_timeout as *const ()),
+        anchor(js_node_http_server_set_keep_alive_timeout as *const ()),
+        anchor(js_node_http_server_keep_alive_timeout_buffer as *const ()),
+        anchor(js_node_http_server_set_keep_alive_timeout_buffer as *const ()),
+        anchor(js_node_http_server_request_timeout as *const ()),
+        anchor(js_node_http_server_set_request_timeout as *const ()),
+        anchor(js_node_http_server_idle_timeout as *const ()),
+        anchor(js_node_http_server_set_idle_timeout as *const ()),
+        anchor(js_node_http_server_max_headers_count as *const ()),
+        anchor(js_node_http_server_set_max_headers_count as *const ()),
+        anchor(js_node_http_server_max_requests_per_socket as *const ()),
+        anchor(js_node_http_server_set_max_requests_per_socket as *const ()),
+        anchor(js_node_http_server_set_timeout_method as *const ()),
+        anchor(js_node_http_server_ref as *const ()),
+        anchor(js_node_http_server_unref as *const ()),
+        anchor(js_node_http_res_end as *const ()),
+        anchor(js_node_http_res_write as *const ()),
+        anchor(js_node_http_res_write_head as *const ()),
+        anchor(js_node_http_res_set_header as *const ()),
+        anchor(js_node_http_res_set_header_self as *const ()),
+        anchor(js_node_http_res_get_header as *const ()),
+        anchor(js_node_http_res_get_header_names as *const ()),
+        anchor(js_node_http_res_get_headers as *const ()),
+        anchor(js_node_http_res_has_header as *const ()),
+        anchor(js_node_http_res_has_header_value as *const ()),
+        anchor(js_node_http_res_remove_header as *const ()),
+        anchor(js_node_http_res_append_header as *const ()),
+        anchor(js_node_http_res_set_headers as *const ()),
+        anchor(js_node_http_res_set_status as *const ()),
+        anchor(js_node_http_res_get_status as *const ()),
+        anchor(js_node_http_res_set_status_message as *const ()),
+        anchor(js_node_http_res_get_status_message as *const ()),
+        anchor(js_node_http_res_finished as *const ()),
+        anchor(js_node_http_res_send_date as *const ()),
+        anchor(js_node_http_res_set_send_date as *const ()),
+        anchor(js_node_http_res_strict_content_length as *const ()),
+        anchor(js_node_http_res_set_strict_content_length as *const ()),
+        anchor(js_node_http_res_req_handle as *const ()),
+        anchor(js_node_http_res_headers_sent as *const ()),
+        anchor(js_node_http_res_writable_ended as *const ()),
+        anchor(js_node_http_res_writable_finished as *const ()),
+        anchor(js_node_http_res_flush_headers as *const ()),
+        anchor(js_node_http_res_add_trailers as *const ()),
+        anchor(js_node_http_res_cork as *const ()),
+        anchor(js_node_http_res_uncork as *const ()),
+        anchor(js_node_http_res_set_timeout as *const ()),
+        anchor(js_node_http_res_write_early_hints as *const ()),
+        anchor(js_node_http_res_write_continue as *const ()),
+        anchor(js_node_http_res_write_processing as *const ()),
+        anchor(js_node_http_res_on as *const ()),
+        anchor(js_node_http_im_method as *const ()),
+        anchor(js_node_http_im_url as *const ()),
+        anchor(js_node_http_im_http_version as *const ()),
+        anchor(js_node_http_im_headers_json as *const ()),
+        anchor(js_node_http_im_raw_headers_json as *const ()),
+        anchor(js_node_http_im_headers_distinct_json as *const ()),
+        anchor(js_node_http_im_trailers_json as *const ()),
+        anchor(js_node_http_im_raw_trailers_json as *const ()),
+        anchor(js_node_http_im_trailers_distinct_json as *const ()),
+        anchor(js_node_http_im_remote_address as *const ()),
+        anchor(js_node_http_im_remote_port as *const ()),
+        anchor(js_node_http_im_on as *const ()),
+        anchor(js_node_http_im_read as *const ()),
+        anchor(js_node_http_im_pause as *const ()),
+        anchor(js_node_http_im_resume as *const ()),
+        anchor(js_node_http_im_pause_self as *const ()),
+        anchor(js_node_http_im_resume_self as *const ()),
+        anchor(js_node_http_im_aborted as *const ()),
+        anchor(js_node_http_im_complete as *const ()),
+        anchor(js_node_http_im_destroy as *const ()),
+        anchor(js_node_http_im_destroyed as *const ()),
+        anchor(js_node_http_im_set_timeout as *const ()),
+        anchor(js_node_https_create_server as *const ()),
+        anchor(js_node_https_server_new as *const ()),
+        anchor(js_node_http2_create_secure_server as *const ()),
+        anchor(js_node_http2_server_listen as *const ()),
+        anchor(js_node_http2_server_close as *const ()),
+        anchor(js_node_http2_server_on as *const ()),
+        anchor(js_node_http2_server_address_json as *const ()),
+        anchor(js_node_http2_get_default_settings as *const ()),
+        anchor(js_node_http2_get_packed_settings as *const ()),
+        anchor(js_node_http2_get_unpacked_settings as *const ()),
     ]
 };
+
+/// The address of an entry point, whose parameters do not matter here.
+#[cfg(not(test))]
+const fn anchor(entry: *const ()) -> unsafe extern "C" fn() {
+    // SAFETY: `entry` is the address of a function, and nobody calls the table.
+    unsafe { std::mem::transmute::<*const (), unsafe extern "C" fn()>(entry) }
+}

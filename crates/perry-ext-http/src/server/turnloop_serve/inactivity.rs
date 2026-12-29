@@ -3,7 +3,7 @@
 //! node. The connection's timer serves it together with the limits of HTTP.
 
 use super::*;
-use crate::server::server::object;
+use crate::server::http_server::object;
 
 /// The response that answers now, once a program uses these timeouts.
 const RESPONSE: &str = "httpTimeoutResponse";

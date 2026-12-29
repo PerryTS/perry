@@ -494,10 +494,12 @@ pub(crate) struct HandshakeFacts {
     pub(crate) server: bool,
     /// The handshake resumed an earlier session, so no certificate was sent.
     pub(crate) resumed: bool,
-    /// A client session's `checkServerIdentity` step; a server has none. It
-    /// takes `resumed`, and `Err` is what the callback threw.
-    pub(crate) check_identity: Option<fn(f64, bool) -> Result<f64, f64>>,
+    /// A client session's `checkServerIdentity` step; a server has none.
+    pub(crate) check_identity: Option<CheckIdentity>,
 }
+
+/// Takes the socket and [`HandshakeFacts::resumed`]; `Err` is what the callback threw.
+pub(crate) type CheckIdentity = fn(f64, bool) -> Result<f64, f64>;
 
 /// What `getPeerCertificate(true)` looks for the issuers of a peer in, as DER
 /// one after another.
@@ -833,7 +835,12 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
 /// shared name to the bundled registry while their event pump owns ext-net
 /// sockets. Keep generated TLS clients in the same backend as the pump.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_ext_tls_connect(
+    arg1: f64,
+    arg2: f64,
+    arg3: f64,
+    arg4: f64,
+) -> i64 {
     unsafe { js_tls_connect(arg1, arg2, arg3, arg4) }
 }
 

@@ -399,18 +399,7 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
         ("buffer.Buffer", "byteLength") => {
             crate::buffer::js_buffer_byte_length_value(arg(0), arg(1)) as f64
         }
-        ("buffer.Buffer", "compare") => {
-            let a = ptr_addr(arg(0));
-            let b = ptr_addr(arg(1));
-            if crate::buffer::is_registered_buffer(a) && crate::buffer::is_registered_buffer(b) {
-                crate::buffer::js_buffer_compare(
-                    a as *const crate::buffer::BufferHeader,
-                    b as *const crate::buffer::BufferHeader,
-                ) as f64
-            } else {
-                0.0
-            }
-        }
+        ("buffer.Buffer", "compare") => crate::buffer::js_buffer_compare_values(arg(0), arg(1)),
         ("buffer", "isAscii") => crate::buffer::js_buffer_is_ascii(arg(0)),
         ("buffer", "isUtf8") => crate::buffer::js_buffer_is_utf8(arg(0)),
         ("buffer", "atob" | "btoa") if args_len == 0 => {

@@ -61,6 +61,19 @@ pub extern "C" fn js_buffer_compare(a: *const BufferHeader, b: *const BufferHead
     })
 }
 
+/// `Buffer.compare(buf1, buf2)` (Node `lib/buffer.js`): both arguments must
+/// be Uint8Arrays (`ERR_INVALID_ARG_TYPE`, `buf1` first); their bytes are
+/// compared. No property of either argument is read.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_buffer_compare_values(buf1: f64, buf2: f64) -> f64 {
+    crate::object::buffer_dispatch::validate_buffer_target(buf1, "buf1", false);
+    crate::object::buffer_dispatch::validate_buffer_target(buf2, "buf2", false);
+    f64::from(js_buffer_compare(
+        buf1.to_bits() as *const BufferHeader,
+        buf2.to_bits() as *const BufferHeader,
+    ))
+}
+
 /// Lexicographic compare over Node's range-argument form:
 /// `buf.compare(target, targetStart, targetEnd, sourceStart, sourceEnd)`.
 #[unsafe(no_mangle)]

@@ -437,7 +437,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             Some(n) if module_object(m, t, n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
                 let ns = module_object(m, t, n).expect("guarded");
-                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                if holder_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
                 module_object_value(m, ns, dst);
@@ -448,7 +448,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             Some(n) if module_getter(m, t, n).is_some() => {
                 let Key::Named(a) = key else { unreachable!() };
                 let e = module_getter(m, t, n).expect("guarded");
-                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                if holder_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
                 super::super::effects::getter_load(m, e, t, a, dst);
@@ -461,7 +461,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                     .is_some() =>
             {
                 let Key::Named(a) = key else { unreachable!() };
-                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                if holder_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
                 let arr = m

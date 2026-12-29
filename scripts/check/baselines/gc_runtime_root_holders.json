@@ -138,7 +138,7 @@
       "why": "Set of (issuing AgentId u64, ClientRequest registry Handle i64) routing identities. mark_request inserts only Outbound.request_handle returned by perry-ffi register_handle; neither component is a GC heap address or NaN-boxed value. Request/response callbacks and actual Socket values remain in app records visited and rewritten by root_scanner::scan_http_roots. Per-agent retirement removes these scalar identities."
     },
     {
-      "file": "crates/perry-ext-http/src/server/server.rs",
+      "file": "crates/perry-ext-http/src/server/http_server.rs",
       "name": "TURNLOOP_UPGRADES",
       "verdict": "not_a_gc_pointer",
       "why": "turnloop P5. `HttpPendingUpgrade` carries only handle ids (i64) and an owned `Vec<u8>` of the bytes that followed the request head — no NaN-boxed value and no heap pointer. Carrying ids rather than closure addresses is deliberate: #8082 showed that a snapshot parked in a queue goes stale across a moving collection, so the dispatcher re-reads the listeners from the server handle, whose side tables scan_http_server_roots does rewrite."
@@ -2228,7 +2228,7 @@
       "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
       "name": "SATB_LOG",
       "verdict": "non_moving_snapshot",
-      "why": "Only a full mark arms the per-thread log, after installing the valid-pointer set. It stores raw words, including pointer-width slots on wasm32. The log drains through incremental_mark_barrier_value when full and at each mark step. enter_open_full drains before a copying minor can move young words. Disarming clears the log before removing the shading pointer.",
+      "why": "Only a full mark arms the per-thread log, after installing the valid-pointer set. satb_log_value drops every word on a thread whose log is not armed, although the marking byte is process-wide. It stores raw words, including pointer-width slots on wasm32. The log drains through incremental_mark_barrier_value when full and at each mark step. enter_open_full drains before a copying minor can move young words. Disarming clears the log before removing the shading pointer.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
@@ -2243,7 +2243,7 @@
           "function": "gc_drain_active_budgeted_cycle"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
+          "crates/perry-runtime/src/gc/barrier/satb.rs": "ec275addbe978320cd309c48d2e9a83b0d8ffd0406655ddb7bdd24ed38359983",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "4b34ec76d808559a7ba624a925568d7f642eccb7c7d3b8522de5215fa81e9854",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "ad012c17bda55ed697694ec7c8ef29ed88825138086c708d522babe1606cc65a",
           "crates/perry-runtime/src/gc/mod.rs": "0394fd14ec9a5567318a2a9647a3794cb8161345ce33f1011f8087b975e453a5",

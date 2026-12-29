@@ -263,6 +263,10 @@ unsafe fn view_bytes(view: f64) -> Option<Vec<u8>> {
 /// Socket-only outbound conversion. Keep the legacy extractor unchanged for
 /// Bun, options and certificate consumers. Validate encoding even for binary
 /// chunks, but only strings pass through the canonical Buffer decoder.
+///
+/// # Safety
+/// `value` and `encoding` are live JS values. The call allocates, so the caller roots what it
+/// reads afterwards, and it throws for a wrong chunk or encoding: no destructor may be pending.
 pub unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
     unsafe { socket_write_bytes(value, encoding, 0) }
 }

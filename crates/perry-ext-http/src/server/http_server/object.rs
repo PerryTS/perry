@@ -331,24 +331,24 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
         perry_ffi::fn_info!(#[realm("node:http.Server.prototype.close", effects = {
             calls(native("node:net.Server.prototype.close"), this = this, args = [arg(0)]);
             returns(this)
-        })] reference export crate::server::server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN))
+        })] reference export crate::server::http_server::object::close, 1; with_flags(perry_ffi::FN_BUILTIN))
     };
     if !secure {
         method("close", close_info, 0);
     }
     method(
         "closeAllConnections",
-        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeAllConnections")] reference export crate::server::server::object::close_all, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeAllConnections")] reference export crate::server::http_server::object::close_all, 0; with_flags(perry_ffi::FN_BUILTIN)),
         0,
     );
     method(
         "closeIdleConnections",
-        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeIdleConnections")] reference export crate::server::server::object::close_idle, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.closeIdleConnections")] reference export crate::server::http_server::object::close_idle, 0; with_flags(perry_ffi::FN_BUILTIN)),
         0,
     );
     method(
         "setTimeout",
-        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.setTimeout")] reference export crate::server::server::object::set_timeout, 2; with_flags(perry_ffi::FN_BUILTIN)),
+        perry_ffi::fn_info!(#[realm("node:http.Server.prototype.setTimeout")] reference export crate::server::http_server::object::set_timeout, 2; with_flags(perry_ffi::FN_BUILTIN)),
         2,
     );
     if secure {

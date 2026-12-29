@@ -114,6 +114,18 @@ pub(crate) unsafe fn try_get(receiver: JSValue, name: &[u8]) -> Option<f64> {
     }
 }
 
+/// Check mode: is `length` of the byte cell `cell` the intrinsic accessor's
+/// answer? The cell owns no `length` and no prototype of its own, and no
+/// built-in typed-array prototype was written; what else its bag holds does
+/// not matter ([`try_get`]). Allocates nothing.
+///
+/// # Safety
+/// `cell` is a live byte cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_typed_length_witness(cell: i64) -> i32 {
+    i32::from(try_get(JSValue::pointer(cell as *mut u8), b"length").is_some())
+}
+
 /// [`try_get`] for every name a typed array answers from its structure while
 /// it owns no property and inherits from its kind's intrinsic prototype:
 /// the metadata accessors, `buffer` (the ArrayBuffer alias, created on first

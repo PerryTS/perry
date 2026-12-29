@@ -8,11 +8,11 @@ use perry_ffi::bun_body::{CHUNK, DONE, PENDING};
 use perry_ffi::{GcRootVisitor, TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
 use super::{Promise, abort_request};
+use crate::server::http_server::{
+    object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
+};
 use crate::server::response::{
     FirstChunk, ResponseShape, response_socket, response_state, response_state_mut,
-};
-use crate::server::server::{
-    object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
 };
 use crate::server::turnloop_route::{self as route, RootedConnection};
 
@@ -249,9 +249,9 @@ mod tests {
         js_abort_controller_new, js_abort_controller_signal, js_promise_new, js_promise_resolve,
     };
     use super::*;
+    use crate::server::http_server::HttpServer;
     use crate::server::request::handle_to_pointer_f64;
     use crate::server::response::ServerResponse;
-    use crate::server::server::HttpServer;
     use std::cell::Cell;
 
     thread_local! {

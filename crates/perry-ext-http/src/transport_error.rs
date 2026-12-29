@@ -21,7 +21,7 @@ pub(crate) type Classified = (String, String, String, i64);
 fn fallback_errno(code: &str) -> i64 {
     #[cfg(windows)]
     {
-        return match code {
+        match code {
             "ECONNREFUSED" => -4078,
             "ETIMEDOUT" => -4039,
             "ECONNABORTED" => -4079,
@@ -30,7 +30,7 @@ fn fallback_errno(code: &str) -> i64 {
             "EHOSTUNREACH" => -4073,
             "ENETUNREACH" => -4062,
             _ => 0,
-        };
+        }
     }
     #[cfg(not(windows))]
     {
@@ -99,10 +99,10 @@ fn fallback_errno(code: &str) -> i64 {
 fn libuv_errno(code: &str, raw: Option<i32>) -> i64 {
     #[cfg(windows)]
     {
-        return match fallback_errno(code) {
+        match fallback_errno(code) {
             0 => raw.map_or(0, |n| -i64::from(n)),
             errno => errno,
-        };
+        }
     }
     #[cfg(not(windows))]
     {

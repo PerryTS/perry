@@ -405,7 +405,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize, head: Vec<Header>) {
     stream.request_handle = request_handle;
     stream.response_handle = response_handle;
 
-    super::queue_pending(crate::server::server::HttpPendingRequest {
+    super::queue_pending(crate::server::http_server::HttpPendingRequest {
         exchange_slot: None,
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request_handle),
@@ -483,7 +483,7 @@ pub(crate) fn on_reset(conn: &mut H2Conn, h2_id: u32, code: u32) {
         crate::server::http2_server::queue_turnloop_stream_reset(handle, code, in_order);
     }
     if request_handle != 0 {
-        crate::server::server::note_turnloop_request_aborted(request_handle);
+        crate::server::http_server::note_turnloop_request_aborted(request_handle);
     }
     terminate(conn, h2_id, false);
 }
@@ -548,7 +548,7 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, lost: bool) {
             );
         }
         if request_handle != 0 {
-            crate::server::server::note_turnloop_request_aborted(request_handle);
+            crate::server::http_server::note_turnloop_request_aborted(request_handle);
         }
     }
     retire(conn, h2_id);
@@ -772,9 +772,7 @@ pub(crate) fn h2_begin_stream(
 pub(crate) fn h2_send_body(conn_id: impl Into<Target>, h2_id: u32, bytes: &[u8]) -> Option<bool> {
     let conn_id = conn_id.into();
     super::conn::with_owned(conn_id, |conn| {
-        let Some(i) = index_of(conn, h2_id) else {
-            return None;
-        };
+        let i = index_of(conn, h2_id)?;
         if conn.streams[i].no_body {
             return Some(true);
         }
