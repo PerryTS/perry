@@ -76,11 +76,6 @@ MIRRORS: tuple[tuple[str, str, str], ...] = (
         "matrix",
     ),
     (
-        "llms.txt",
-        r"pinned Node oracle \((\d+\.\d+\.\d+)\)",
-        "matrix",
-    ),
-    (
         "tests/parity/node-compat-matrix.baseline.json",
         r'"nodeVersion":\s*"(\d+\.\d+\.\d+)"',
         "matrix",
@@ -91,7 +86,7 @@ MIRRORS: tuple[tuple[str, str, str], ...] = (
 # repo has paid for most often (CLAUDE.md, "Four ways a gate can be unable to
 # fail", item 4), so both populations have a floor that must itself be able to
 # fail -- see self_test().
-MIN_MIRRORS = 4
+MIN_MIRRORS = 3
 MIN_WORKFLOW_PINS = 20
 
 
@@ -330,11 +325,11 @@ def self_test() -> int:
         failures.append("rule 1 does not catch a drifted version restatement")
 
     # Rule 1b: a marker deleted by rewording is caught, not silently skipped.
-    reworded = _read("llms.txt").replace(
-        f"pinned Node oracle ({real['matrix']})", "pinned Node oracle", 1
+    reworded = _read("AGENTS.md").replace(
+        f"The oracle is Node `{real['gap']}`", "The oracle is Node", 1
     )
     if not any(
-        "matched nothing" in f for f in check(reader=fake_reader({"llms.txt": reworded}))
+        "matched nothing" in f for f in check(reader=fake_reader({"AGENTS.md": reworded}))
     ):
         failures.append("rule 1 does not catch a marker removed by rewording")
 

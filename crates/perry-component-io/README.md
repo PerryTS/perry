@@ -51,24 +51,10 @@ to undo completed filesystem effects. The filesystem provider uses this pool.
 Rust panic recovery applies only to unwind builds; Perry's shipping profiles
 abort on a Rust panic.
 
-The tests exercise actual loopback TCP, write half-close and reply reading,
-pending-read cancellation and peer EOF, timer progress beside pending work,
-capacity/re-admission, cancellation before a factory runs, non-Send future
-ownership, nested submissions, independent contexts and joined shutdown. Every
-cross-thread test has a watchdog. Persistent-resource tests additionally cover
-owner-thread construction/access/destruction, separate admission budgets,
-failed/undelivered registrations, cancellation and capacity recovery, retained
-owners, context teardown, coalesced release batches, exact concurrent TCP bytes
-and peer EOF after cancelling the last pending native owner. Run with:
+Every cross-thread test has a watchdog. Run them with one thread:
 
 ```sh
 cargo test --locked -p perry-component-io -- --test-threads=1
 cargo test --locked --profile prod -Z panic-abort-tests -p perry-component-io --lib -- --test-threads=1
 cargo clippy --locked -p perry-component-io --all-targets -- -D warnings
 ```
-
-The provider integration retains these contracts: isolated
-arguments/environment/preopens, traversal and symlink confinement, descriptor
-and stream lifetimes, explicit stdio, exact IP/port grants, TCP bind-before-connect,
-UDP peer restrictions, DNS opt-in and typed WASI errors. Provider tests cover
-those contracts separately.

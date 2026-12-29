@@ -1,27 +1,25 @@
 # Program facts dump
 
-`PERRY_FACTS_DUMP=<path>` writes what [program facts](program-facts.md) knows about a
-program. This page explains the lines that start with `D `, for tools that read the
-dump. The dump only observes: it never changes a fact, a cache key or the generated
-code.
+`PERRY_FACTS_DUMP=<path>` writes what [program facts](program-facts.md) knows about a program. This
+page explains the lines that start with `D `, for tools that read the dump. The dump only observes:
+it never changes a fact, a cache key or the generated code.
 
 ```sh
 PERRY_FACTS_DUMP=facts.txt perry compile main.ts
 grep '^D ' facts.txt
 ```
 
-Each such line is `D ` and one JSON object. `record` names its kind and `unit` the
-analysis that wrote it (`<whole>` for the whole program).
+Each such line is `D ` and one JSON object. `record` names its kind and `unit` the analysis that
+wrote it (`<whole>` for the whole program).
 
 ## Reading identities
 
 - Node, token, function and layout numbers mean something only inside one `unit`.
-- A source position is a module path and SWC's byte interval `[start, end)`, counted
-  from 1. A zero position marks code that Perry generated or transformed. Do not attach
-  it to a nearby expression.
+- A source position is a module path and SWC's byte interval `[start, end)`, counted from 1. A zero
+  position marks code that Perry generated or transformed. Do not attach it to a nearby expression.
 - Across units, a function is identified by `declarationKey`, never by its name.
-- The dump lists operations of the final HIR, not of the source. An expression that was
-  erased or became a special native operation can be missing.
+- The dump lists operations of the final HIR, not of the source. An expression that was erased or
+  became a special native operation can be missing.
 
 ## Records of the analysis
 
@@ -38,8 +36,8 @@ analysis that wrote it (`<whole>` for the whole program).
 | `layout` | A class or literal shape: declaration, parents and kind. |
 | `top-field` | A field that can hold an unknown value. |
 
-Value kinds are bits: number 1, string 2, boolean 4, null 8, undefined 16, bigint 32,
-symbol 64, object 128, function 256.
+Value kinds are bits: number 1, string 2, boolean 4, null 8, undefined 16, bigint 32, symbol 64,
+object 128, function 256.
 
 ## Records of unknown values
 
