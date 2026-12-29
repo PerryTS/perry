@@ -39,6 +39,14 @@ const options: [string, any][] = [
   ["empty header", { headers: { Authorization: "" } }],
 ];
 for (const [label, value] of options) console.log(label, await sent(url, value));
+const malformed = `http://a%zz:p@${at}`;
+console.log("malformed, auth", await sent(malformed, { auth: "x:y" }));
+console.log("malformed, undefined auth", await sent(malformed, { auth: undefined }));
+// An array is a header of its own, whatever it holds: only "" gives way.
+for (const value of ["", [""], [], ["mine"]]) {
+  const headers = { Authorization: value };
+  console.log(JSON.stringify(value), await sent(url, { headers }), await sent({ host: "127.0.0.1", port, auth: "x:y", headers }));
+}
 console.log("alone, auth", await sent({ host: "127.0.0.1", port, auth: "é:1" }));
 console.log("alone, empty auth", await sent({ host: "127.0.0.1", port, auth: "" }));
 

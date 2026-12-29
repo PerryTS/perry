@@ -173,21 +173,15 @@ unsafe extern "C" {
 }
 
 /// The credentials of a URL string as `user:password`, unless the options have
-/// an `auth` of their own: an undefined one still hides the URL's, as in Node.
+/// an `auth` of their own: an undefined one still hides the URL's, and a
+/// malformed URL throws all the same, as in Node.
 pub(crate) unsafe fn url_auth(url: f64, options: f64) -> Option<String> {
     if !crate::is_string_value(url) {
         return None;
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let url = scope.root_nanbox(url);
-    if JsValue::from_bits(options.to_bits()).is_pointer() {
-        let options = scope.root_nanbox(options);
-        let key = JsValue::from_string_ptr(alloc_string("auth").as_raw());
-        let own = unsafe { js_object_has_own(options.get(), f64::from_bits(key.bits())) };
-        if JsValue::from_bits(own.to_bits()).to_bool() {
-            return None;
-        }
-    }
+    let options = scope.root_nanbox(options);
     let parts = {
         let url = JsValue::from_bits(url.get().to_bits()).to_owned_string()?;
         let url = url::Url::parse(&url).ok()?;
@@ -206,6 +200,13 @@ pub(crate) unsafe fn url_auth(url: f64, options: f64) -> Option<String> {
         let decoded = JsValue::from_string_ptr(decoded as *mut StringHeader);
         scope.root_nanbox(f64::from_bits(decoded.bits()))
     });
+    if JsValue::from_bits(options.get().to_bits()).is_pointer() {
+        let key = JsValue::from_string_ptr(alloc_string("auth").as_raw());
+        let own = unsafe { js_object_has_own(options.get(), f64::from_bits(key.bits())) };
+        if JsValue::from_bits(own.to_bits()).to_bool() {
+            return None;
+        }
+    }
     let [user, password] = decoded.map(|part| {
         JsValue::from_bits(part.get().to_bits())
             .to_owned_string()
