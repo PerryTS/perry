@@ -1,0 +1,1 @@
+**perf(http):** a `node:http` answer with a declared length and a text or bytes body is sent from the response object alone, from `writeHead` to the end of the exchange. A JSON API with mixed answers serves about 1.1 times as many requests.

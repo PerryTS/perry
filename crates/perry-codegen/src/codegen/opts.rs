@@ -529,8 +529,8 @@ pub struct CompileOptions {
 
     /// When true, emit LLVM `reassoc` per-instruction fast-math flags on
     /// every f64 op. Off by default — Perry produces bit-exact output
-    /// with Node's f64 arithmetic. On (via `--fast-math`,
-    /// `PERRY_FAST_MATH=1`, or `perry.fastMath: true` in package.json),
+    /// with Node's f64 arithmetic. On (via `--fast-math`
+    /// or `perry.fastMath: true` in package.json),
     /// the optimizer is permitted to reassociate FP chains, producing
     /// observable 1-ULP differences from Node in exchange for better
     /// vectorization of tight reductions. See `fp_contract_mode` for the

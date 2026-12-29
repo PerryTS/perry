@@ -607,14 +607,18 @@ pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32)
 /// `filename` is the absolute file path, `dirname` is its parent directory.
 /// Used by both bare-object synthesis and the member-access fast path.
 pub(crate) fn import_meta_paths(ctx: &LoweringContext) -> (String, String, String) {
-    let path = perry_abi::source_path::plain_path(&ctx.baked_source_path());
-    let url = perry_abi::source_path::file_url(&path);
-    let dirname = match path.rfind('/') {
-        Some(i) if i > 0 => path[..i].to_string(),
-        Some(_) => "/".to_string(),
+    let filename = ctx.baked_source_path().into_owned();
+    let windows = crate::source_remap::is_windows_path(&filename);
+    let url = {
+        use perry_abi::source_path::{file_url, plain_path};
+        file_url(&plain_path(&filename))
+    };
+    let dirname = match filename.rfind(if windows { '\\' } else { '/' }) {
+        // The separator belongs to the root itself: `/` or `C:\`.
+        Some(i) if i == 0 || (windows && i == 2) => filename[..=i].to_string(),
+        Some(i) => filename[..i].to_string(),
         None => String::new(),
     };
-    let filename = path;
     (url, dirname, filename)
 }
 
@@ -639,8 +643,16 @@ mod import_meta_path_tests {
         let ctx = LoweringContext::new(r"\\?\C:\project\bundle.mjs");
         let (url, dirname, filename) = import_meta_paths(&ctx);
         assert_eq!(url, "file:///C:/project/bundle.mjs");
-        assert_eq!(dirname, "C:/project");
-        assert_eq!(filename, "C:/project/bundle.mjs");
+        assert_eq!(dirname, r"C:\project");
+        assert_eq!(filename, r"C:\project\bundle.mjs");
+    }
+
+    #[test]
+    fn a_file_in_the_root_of_a_drive_keeps_the_root() {
+        let ctx = LoweringContext::new("C:/bundle.mjs");
+        let (_, dirname, filename) = import_meta_paths(&ctx);
+        assert_eq!(dirname, r"C:\");
+        assert_eq!(filename, r"C:\bundle.mjs");
     }
 
     #[test]
@@ -653,8 +665,8 @@ mod import_meta_path_tests {
                 other => panic!("{name}: {other:?}"),
             }
         };
-        assert_eq!(value("__dirname"), "C:/project");
-        assert_eq!(value("__filename"), "C:/project/bundle.cjs");
+        assert_eq!(value("__dirname"), r"C:\project");
+        assert_eq!(value("__filename"), r"C:\project\bundle.cjs");
     }
 
     #[test]
@@ -662,7 +674,7 @@ mod import_meta_path_tests {
         let ctx = LoweringContext::new(r"\\?\UNC\server\share\bundle.mjs");
         let (url, dirname, filename) = import_meta_paths(&ctx);
         assert_eq!(url, "file://server/share/bundle.mjs");
-        assert_eq!(dirname, "//server/share");
-        assert_eq!(filename, "//server/share/bundle.mjs");
+        assert_eq!(dirname, r"\\server\share");
+        assert_eq!(filename, r"\\server\share\bundle.mjs");
     }
 }

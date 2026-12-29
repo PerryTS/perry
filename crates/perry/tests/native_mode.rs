@@ -500,6 +500,7 @@ fn regular_code_does_not_create_native_objects() {
     );
 }
 
+#[cfg(not(windows))]
 /// Copies the suite of the memory package and its programs to `dir`.
 fn copy_suite(dir: &Path) {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native/test");
@@ -515,6 +516,7 @@ fn copy_suite(dir: &Path) {
     }
 }
 
+#[cfg(not(windows))]
 fn suite_passes(flags: &[&str]) {
     let dir = tempfile::tempdir().expect("a directory");
     copy_suite(dir.path());
@@ -534,11 +536,15 @@ fn suite_passes(flags: &[&str]) {
     );
 }
 
+// `thread` of native files is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn the_suite_of_the_memory_package_passes() {
     suite_passes(&[]);
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn the_suite_of_the_memory_package_passes_in_a_debug_build() {
     suite_passes(&["--native-debug"]);
@@ -659,6 +665,8 @@ const [from, to] = process.argv.slice(2)
 console.log(f(Number(from), Number(to)).toString(16))
 ";
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_debug_build_names_the_line_of_a_checksum_outside_of_an_array() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -711,6 +719,8 @@ fn a_checksum_is_the_same_on_every_processor() {
     }
 }
 
+// `--native-sanitize` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn the_address_sanitizer_sees_what_a_checksum_reads() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -764,6 +774,8 @@ fn an_array_stays_in_native_code() {
     refuses("function f(a: Arena): u32 { return a.size }", pass);
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_debug_build_names_the_line_of_a_mistake() {
     let native = "\"use native\"
@@ -919,6 +931,8 @@ console.log(reserve(shared.subarray(0, 4), 3), add(shared, 1, 1), Atomics.load(s
     assert_eq!(output, expected);
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_debug_build_names_the_line_of_an_atomic_access_outside_of_an_array() {
     let native = "\"use native\"
@@ -970,16 +984,21 @@ export function f(a: Int32Array, n: u32, i: number): number {
 /// calls them.
 const THREADS: &str = include_str!("fixtures/native_threads/threads.ts");
 const THREADS_MAIN: &str = include_str!("fixtures/native_threads/main.ts");
+#[cfg(not(windows))]
 /// What Node prints for `main.ts`, where the threads run one after another:
 /// node --conditions=perry main.ts
 const THREADS_EXPECTED: &str = include_str!("fixtures/native_threads/expected.txt");
 
+// `thread` of native files is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn threads_give_what_node_gives() {
     let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
     assert_eq!(run(&files), THREADS_EXPECTED);
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn threads_give_what_node_gives_in_a_debug_build() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -995,6 +1014,8 @@ fn threads_give_what_node_gives_in_a_debug_build() {
     assert!(ran.status.success(), "{ran:?}");
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_debug_build_names_the_line_of_a_mistake_with_threads() {
     // The order is forced: a thread starts when the one before has been
@@ -1080,6 +1101,7 @@ export function f(n: u32): u32 {
     }
 }
 
+#[cfg(not(windows))]
 /// Compiles with `--native-sanitize`; `None` where no clang with the library
 /// of the sanitizer links programs, which the compiler says.
 fn compile_watched(dir: &Path, files: &[(&str, &str)], sanitizer: &str) -> Option<()> {
@@ -1093,6 +1115,7 @@ fn compile_watched(dir: &Path, files: &[(&str, &str)], sanitizer: &str) -> Optio
     Some(())
 }
 
+#[cfg(not(windows))]
 /// Runs a program built with a sanitizer. Only native code is watched, so what
 /// the runtime still holds when the program ends is no finding.
 fn run_watched(program: &Path, arguments: &[&str]) -> (bool, String, String) {
@@ -1107,6 +1130,7 @@ fn run_watched(program: &Path, arguments: &[&str]) -> (bool, String, String) {
     (ran.status.success(), output, errors)
 }
 
+#[cfg(not(windows))]
 /// Mistakes that two threads make together, and the same work without them.
 const MISTAKES: &str = "\"use native\"
 import { alloc, free, join, thread, u32 } from \"@perryts/native\"
@@ -1141,6 +1165,7 @@ export function f(n: u32): u32 {
 }
 ";
 
+#[cfg(not(windows))]
 /// `f(n)` of [`MISTAKES`], built with `sanitizer`: 20 runs without a mistake
 /// report nothing, and 20 runs of each case report what the case names, in the
 /// function that makes the mistake.
@@ -1168,6 +1193,8 @@ fn a_sanitizer_reports(sanitizer: &str, cases: &[(&str, &str, &str)]) {
     }
 }
 
+// `--native-sanitize` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn the_thread_sanitizer_reports_two_threads_on_one_field() {
     a_sanitizer_reports(
@@ -1176,6 +1203,8 @@ fn the_thread_sanitizer_reports_two_threads_on_one_field() {
     );
 }
 
+// `--native-sanitize` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn the_address_sanitizer_reports_memory_that_is_not_the_programs() {
     a_sanitizer_reports(
@@ -1200,6 +1229,8 @@ fn the_address_sanitizer_reports_memory_that_is_not_the_programs() {
     );
 }
 
+// `--native-sanitize` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_sanitizer_finds_nothing_in_programs_that_are_right() {
     for sanitizer in ["thread", "address"] {
@@ -1223,6 +1254,8 @@ fn a_sanitizer_finds_nothing_in_programs_that_are_right() {
     }
 }
 
+// `--native-sanitize` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_sanitizer_is_for_programs_of_this_system() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1383,13 +1416,18 @@ import { alloc, free, i8, i16, i32, u8, u16, u32 } from \"@perryts/native\"
     assert_eq!(output, "67 66 0 0 1000\n".repeat(kinds.len()));
 }
 
+#[cfg(not(windows))]
 const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+#[cfg(not(windows))]
 const FILES_MAIN: &str = include_str!("fixtures/native_c/main.ts");
+#[cfg(not(windows))]
 /// What Node prints for `main.ts`, where the functions work on `node:fs`:
 /// node --conditions=perry main.ts <folder>
 const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+#[cfg(not(windows))]
 const FILES_IN_C: &str = include_str!("fixtures/native_c/files.c");
 
+#[cfg(not(windows))]
 /// Runs a program with a new folder for its file, which it leaves empty.
 fn run_in_scratch(dir: &Path, program: &str) -> Output {
     let scratch = dir.join("scratch");
@@ -1403,6 +1441,8 @@ fn run_in_scratch(dir: &Path, program: &str) -> Output {
     ran
 }
 
+// The functions of `@perryts/native/c` are those of POSIX.
+#[cfg(not(windows))]
 #[test]
 fn c_functions_give_what_node_and_c_give() {
     let files = [("files.ts", FILES), ("main.ts", FILES_MAIN)];
@@ -1446,7 +1486,8 @@ export function f(bytes: Uint8Array): i64 { return pwritee(1, bytes, 0n, 0n) }
     let main = "import { f } from \"./native.ts\"\nconsole.log(f(new Uint8Array(1)))\n";
     let message = refusal(&[("native.ts", native), ("main.ts", main)]);
     assert!(
-        message.contains("`pwritee` is declared as a C function at native.ts:3:1,"),
+        message.contains("`pwritee` is declared as a C function at ")
+            && message.contains("native.ts:3:1, and no library"),
         "{message}"
     );
 }
@@ -1478,6 +1519,8 @@ fn a_declared_c_function_takes_numbers_and_addresses_only() {
     }
 }
 
+// `--native-debug` is refused on Windows.
+#[cfg(not(windows))]
 #[test]
 fn a_debug_build_checks_what_a_c_function_gets() {
     let native = "\"use native\"
@@ -1552,7 +1595,11 @@ fn regular_code_does_not_call_a_declared_c_function() {
 /// library has, except the one of this system.
 #[test]
 fn a_c_function_of_another_system_is_not_needed() {
-    let here = if cfg!(target_os = "macos") { 0 } else { 4 };
+    let here = match std::env::consts::OS {
+        "macos" => 0,
+        "windows" => 3,
+        _ => 4,
+    };
     let native = format!(
         "\"use native\"
 import {{ type i32 }} from \"@perryts/native\"
@@ -1573,6 +1620,10 @@ declare const __platform__: number
 console.log(f(-6), platform() === __platform__)
 ";
     for flags in [&[][..], &["--native-debug"]] {
+        // `--native-debug` is refused on Windows.
+        if cfg!(windows) && !flags.is_empty() {
+            continue;
+        }
         let dir = tempfile::tempdir().expect("a directory");
         let files = [("native.ts", native.as_str()), ("main.ts", main)];
         let compiled = compile_with(dir.path(), &files, flags);

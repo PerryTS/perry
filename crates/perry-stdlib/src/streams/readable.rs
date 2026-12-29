@@ -195,6 +195,7 @@ pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
             if !bytes.is_empty() {
                 s.push_chunk(chunk_bits, bytes.len() as f64);
             }
+            s.is_buffered = true;
             s.state = ReadableState::Closed;
         }
     }

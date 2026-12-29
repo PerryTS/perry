@@ -74,7 +74,7 @@ fn format_params(name: &str, pairs: &[(String, String)]) -> String {
     custom_inspect_params(
         || name.to_string(),
         pairs,
-        super::settings::break_length() as f64,
+        super::settings::break_length(),
         |quoted| styled(quoted, "string"),
     )
 }
@@ -151,7 +151,7 @@ fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
         .iter()
         .map(|&(name, value)| match kind {
             KIND_KEYS => string(name),
-            KIND_ENTRIES if depth + 1 > inspect_settings().depth => "[Array]".to_string(),
+            KIND_ENTRIES if super::past_depth(depth + 1) => "[Array]".to_string(),
             KIND_ENTRIES => array_of(&[string(name), string(value)]),
             _ => string(value),
         })

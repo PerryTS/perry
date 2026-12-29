@@ -32,49 +32,59 @@ pub(crate) unsafe fn nm_dispatch_assert(ctx: &NmCtx, module_name: &str, method_n
         ptr_to_f64,
         typed_kind
     );
+    // Absent is not the same as an explicit `undefined`.
+    let message = || {
+        if args_len > 2 {
+            arg(2)
+        } else {
+            f64::from_bits(crate::value::TAG_HOLE)
+        }
+    };
     match (module_name, method_name) {
         ("assert", "default") | ("assert/strict", "default") => js_assert_ok(arg(0), arg(1)),
         ("assert", "strict") | ("assert/strict", "strict") => js_assert_ok(arg(0), arg(1)),
         ("assert", "ok") | ("assert/strict", "ok") => js_assert_ok(arg(0), arg(1)),
         ("assert", "fail") | ("assert/strict", "fail") => js_assert_fail(arg(0)),
-        ("assert", "equal") => js_assert_equal(arg(0), arg(1), arg(2)),
-        ("assert", "notEqual") => js_assert_not_equal(arg(0), arg(1), arg(2)),
+        ("assert", "equal") => js_assert_equal(arg(0), arg(1), message()),
+        ("assert", "notEqual") => js_assert_not_equal(arg(0), arg(1), message()),
         ("assert", "strictEqual")
         | ("assert/strict", "strictEqual")
-        | ("assert/strict", "equal") => js_assert_strict_equal(arg(0), arg(1), arg(2)),
+        | ("assert/strict", "equal") => js_assert_strict_equal(arg(0), arg(1), message()),
         ("assert", "notStrictEqual")
         | ("assert/strict", "notStrictEqual")
-        | ("assert/strict", "notEqual") => js_assert_not_strict_equal(arg(0), arg(1), arg(2)),
+        | ("assert/strict", "notEqual") => js_assert_not_strict_equal(arg(0), arg(1), message()),
         ("assert", "deepStrictEqual")
         | ("assert/strict", "deepStrictEqual")
         | ("assert/strict", "deepEqual")
             if assert_skip_prototype =>
         {
-            js_assert_deep_strict_equal_skip_prototype(arg(0), arg(1), arg(2))
+            js_assert_deep_strict_equal_skip_prototype(arg(0), arg(1), message())
         }
         ("assert", "notDeepStrictEqual")
         | ("assert/strict", "notDeepStrictEqual")
         | ("assert/strict", "notDeepEqual")
             if assert_skip_prototype =>
         {
-            js_assert_not_deep_strict_equal_skip_prototype(arg(0), arg(1), arg(2))
+            js_assert_not_deep_strict_equal_skip_prototype(arg(0), arg(1), message())
         }
-        ("assert", "deepEqual") => js_assert_deep_equal(arg(0), arg(1), arg(2)),
-        ("assert", "notDeepEqual") => js_assert_not_deep_equal(arg(0), arg(1), arg(2)),
+        ("assert", "deepEqual") => js_assert_deep_equal(arg(0), arg(1), message()),
+        ("assert", "notDeepEqual") => js_assert_not_deep_equal(arg(0), arg(1), message()),
         ("assert", "deepStrictEqual")
         | ("assert/strict", "deepStrictEqual")
-        | ("assert/strict", "deepEqual") => js_assert_deep_strict_equal(arg(0), arg(1), arg(2)),
+        | ("assert/strict", "deepEqual") => js_assert_deep_strict_equal(arg(0), arg(1), message()),
         ("assert", "partialDeepStrictEqual") | ("assert/strict", "partialDeepStrictEqual") => {
-            js_assert_partial_deep_strict_equal(arg(0), arg(1), arg(2))
+            js_assert_partial_deep_strict_equal(arg(0), arg(1), message())
         }
         ("assert", "notDeepStrictEqual")
         | ("assert/strict", "notDeepStrictEqual")
         | ("assert/strict", "notDeepEqual") => {
-            js_assert_not_deep_strict_equal(arg(0), arg(1), arg(2))
+            js_assert_not_deep_strict_equal(arg(0), arg(1), message())
         }
-        ("assert", "match") | ("assert/strict", "match") => js_assert_match(arg(0), arg(1), arg(2)),
+        ("assert", "match") | ("assert/strict", "match") => {
+            js_assert_match(arg(0), arg(1), message())
+        }
         ("assert", "doesNotMatch") | ("assert/strict", "doesNotMatch") => {
-            js_assert_does_not_match(arg(0), arg(1), arg(2))
+            js_assert_does_not_match(arg(0), arg(1), message())
         }
         ("assert", "throws") | ("assert/strict", "throws") => {
             js_assert_throws(arg(0), arg(1), arg(2))
@@ -399,18 +409,7 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
         ("buffer.Buffer", "byteLength") => {
             crate::buffer::js_buffer_byte_length_value(arg(0), arg(1)) as f64
         }
-        ("buffer.Buffer", "compare") => {
-            let a = ptr_addr(arg(0));
-            let b = ptr_addr(arg(1));
-            if crate::buffer::is_registered_buffer(a) && crate::buffer::is_registered_buffer(b) {
-                crate::buffer::js_buffer_compare(
-                    a as *const crate::buffer::BufferHeader,
-                    b as *const crate::buffer::BufferHeader,
-                ) as f64
-            } else {
-                0.0
-            }
-        }
+        ("buffer.Buffer", "compare") => crate::buffer::js_buffer_compare_values(arg(0), arg(1)),
         ("buffer", "isAscii") => crate::buffer::js_buffer_is_ascii(arg(0)),
         ("buffer", "isUtf8") => crate::buffer::js_buffer_is_utf8(arg(0)),
         ("buffer", "atob" | "btoa") if args_len == 0 => {

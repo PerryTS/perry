@@ -240,6 +240,10 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // A call binding's positional write of a rest array (R-SPREAD-REST).
         Cons::RestSpread { .. } => Reject(R2Write("[rest]".to_string())),
         Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
+        // The chain walk of a for-in: the keys are the `Protocol::OwnKeys`
+        // on the value, a record's prototype is Object.prototype, and no
+        // link is a value of the program.
+        Cons::ProtoOf { dst } if m.for_in_links.contains(dst) => Allowed,
         Cons::Identity { route } => match route {
             IdentityRoute::JsonReplacer => Reject(R5Protocol("JsonReplacer".into())),
             r => Reject(R4Identity(r.name().into())),

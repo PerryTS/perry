@@ -1,6 +1,6 @@
 # TOP birth census (diagnostic only)
 
-Enable `PERRY_FACTS_DUMP=<file> PERRY_FACTS_UNITS=0 PERRY_FACTS_BIRTH_CENSUS=1` on a facts run. The census observes the final solver model, including initialization. It records repeated injection attempts, all TOP nodes, copy/rule transfers, escape/TopSink registrations, native write/read gates and summary-slot origins. It does not use type annotations to decide facts.
+Enable `PERRY_FACTS_DUMP=<file> PERRY_FACTS_BIRTH_CENSUS=1` on a facts run. The census observes the final solver model, including initialization. It records repeated injection attempts, all TOP nodes, copy/rule transfers, escape/TopSink registrations, native write/read gates and summary-slot origins. It does not use type annotations to decide facts.
 
 A birth is a destination node with at least one explicit TOP injection independent of a TOP predecessor. All independent injector locations at that node share one origin bit; `birth-injectors.tsv.gz` lists every injecting rule and reason. TOP-induced escape inputs and written-native reads become dependent edges, not fresh origins. Independent opaque native outputs and external callback inputs remain births. This is observed monotone forward reachability, not a claim that removing one root proves every reachable site. The diagnostic ceiling measures that separately.
 

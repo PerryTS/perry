@@ -38,6 +38,7 @@ mod loop_interrupt;
 mod loop_speed;
 mod nanbox_operands;
 mod native_homes;
+mod never_runs;
 mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;

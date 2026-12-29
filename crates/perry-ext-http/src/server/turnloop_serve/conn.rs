@@ -38,12 +38,14 @@ use turnloop_http::http1;
 use super::wire::{self, Framing};
 use crate::latin1;
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
+use crate::server::http_server::{
+    HttpPendingRequest, limits, with_base_server, with_base_server_mut,
+};
 use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
     ResponseShape, alloc_http1_server_response_for_turnloop, response_route,
 };
-use crate::server::server::{HttpPendingRequest, limits, with_base_server, with_base_server_mut};
 
 #[path = "body_delivery.rs"]
 mod body_delivery;
@@ -51,7 +53,7 @@ mod body_delivery;
 mod writes;
 use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use writes::{write_raw, write_raw_notified, write_two_notified};
+use writes::{write_raw, write_raw_notified, write_two, write_two_notified};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -124,8 +126,9 @@ struct BodyFeed {
     /// This feed stopped the socket's read (its request's buffer is full).
     read_stopped: bool,
     /// The response finished first and keeps the connection: the decoder
-    /// restarts once the body has been delivered.
-    reuse: bool,
+    /// restarts once the body has been delivered. Since when the client sent
+    /// nothing: the keep-alive limit runs, as from node's `resOnFinish`.
+    reuse: Option<Instant>,
 }
 
 /// Feeds whose socket read is stopped, so `_read` on any other request
@@ -170,7 +173,7 @@ impl ServerOwner {
                 // The socket's state holds the owner while its parser exists.
                 let owner = unsafe { perry_ffi::native_payload::link_event_owner(link) }
                     .expect("live HTTP socket retains its server");
-                crate::server::server::object_handle(owner)
+                crate::server::http_server::object_handle(owner)
             }
         }
     }
@@ -197,6 +200,11 @@ pub(crate) struct Conn {
     requests: u64,
     /// The idle close the last finished response set, in ms; zero is never.
     idle_close_ms: u64,
+    /// That limit ran out and a `'timeout'` listener kept the connection:
+    /// nothing is due until the client sends again.
+    idle_heard: bool,
+    /// The program set the socket's timeout after that limit, which it replaces.
+    idle_replaced: bool,
     /// `server.keepAliveTimeout` as the current request arrived, which its
     /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
@@ -319,7 +327,7 @@ fn note_aborted(id: &RootedSocket) {
 /// Take the next decoded request for `server_handle`, if any. Requests wait
 /// on their server (`HttpServer::pending`).
 pub(crate) fn take_pending(server_handle: i64) -> Option<HttpPendingRequest> {
-    crate::server::server::take_server_pending(server_handle)
+    crate::server::http_server::take_server_pending(server_handle)
 }
 
 /// The parser's owner is an ordinary child of the rooted Socket. `f` may
@@ -447,7 +455,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_CLOSED => {
             if event.flags & tl::NET_FLAG_STALE == 0 {
                 on_closed(&socket);
-                crate::server::server::abort_disconnected_requests();
+                crate::server::http_server::abort_disconnected_requests();
             }
             unsafe {
                 net::dispatch_common(event);
@@ -517,6 +525,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 seq: 0,
                 requests: 0,
                 idle_close_ms: 0,
+                idle_heard: false,
+                idle_replaced: false,
                 keep_alive_timeout_ms: 0.0,
                 max_requests: 0.0,
                 at_limit: false,
@@ -561,7 +571,11 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         );
     }
     if announce {
-        crate::server::server::emit_to_listeners(server.address(), "connection", &[socket.value()]);
+        crate::server::http_server::emit_to_listeners(
+            server.address(),
+            "connection",
+            &[socket.value()],
+        );
     }
     if socket.is_current() {
         refresh_deadline(&socket);
@@ -609,6 +623,7 @@ fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
     if c.active.is_none() && !c.paused && !bytes.is_empty() {
         c.clock.receiving(Instant::now);
     }
+    c.renew_idle_in_body(bytes);
     c.input.extend_from_slice(bytes);
     if let Some((code, reason)) = c.callback_threw.filter(|_| !bytes.is_empty()) {
         let error = turnloop_http::Error::new(code, reason);
@@ -836,14 +851,13 @@ fn decode_step(c: &mut Conn) -> Step {
             }
             Some(http1::Event::End | http1::Event::Upgrade) => {
                 end_receipt(c);
-                outcome = match c.building.take().map(|building| take_upgrade(c, building)) {
-                    Some(Ok(upgrade)) => upgrade,
-                    Some(Err(building)) => {
+                outcome = match c.building.take() {
+                    Some(building) => take_upgrade(c, building, |c, building| {
                         c.seq += 1;
                         c.paused = true;
                         let (request, message, send_continue) = finish_request(c, building);
                         Step::Dispatch(request, message, send_continue)
-                    }
+                    }),
                     None => Step::Again,
                 };
             }
@@ -856,13 +870,10 @@ fn decode_step(c: &mut Conn) -> Step {
                     // already called the handler by now.
                     outcome = dispatch_streamed(c);
                 } else if let Some(building) = c.building.take_if(|b| withholds_body(b)) {
-                    match take_upgrade(c, building) {
-                        Ok(upgrade) => outcome = upgrade,
-                        Err(building) => {
-                            c.building = Some(building);
-                            outcome = dispatch_streamed(c);
-                        }
-                    }
+                    outcome = take_upgrade(c, building, |c, building| {
+                        c.building = Some(building);
+                        dispatch_streamed(c)
+                    });
                 }
             }
         }
@@ -939,8 +950,13 @@ fn withholds_body(building: &Building) -> bool {
         && building.body.is_empty()
 }
 
-/// Route an upgrade request away from `'request'`, or give it back.
-fn take_upgrade(c: &mut Conn, building: Building) -> Result<Step, Building> {
+/// Route an upgrade request away from `'request'`. `otherwise` takes any other
+/// request.
+fn take_upgrade(
+    c: &mut Conn,
+    building: Building,
+    otherwise: impl FnOnce(&mut Conn, Building) -> Step,
+) -> Step {
     // `ws`'s own precedence: an attached `WebSocketServer` answers before the
     // `'upgrade'` listeners.
     let step = if building.websocket && perry_ext_ws::has_attached_server(c.server.address()) {
@@ -949,10 +965,10 @@ fn take_upgrade(c: &mut Conn, building: Building) -> Result<Step, Building> {
         Step::Upgrade(building)
     } else {
         // Node serves an upgrade without a listener as an ordinary request.
-        return Err(building);
+        return otherwise(c, building);
     };
     c.paused = true;
-    Ok(step)
+    step
 }
 
 /// Stop the receipt deadline, keeping where it started ([`callback_threw`]).
@@ -976,7 +992,7 @@ fn dispatch_streamed(c: &mut Conn) -> Step {
         trailers: Vec::new(),
         ended: false,
         read_stopped: false,
-        reuse: false,
+        reuse: None,
     });
     let (request, mut message, send_continue) = finish_request(c, building);
     message.body_open = true;
@@ -1023,9 +1039,10 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 let roots = perry_ffi::TransientRootScope::enter();
                 let request_class = match server {
                     ServerOwner::Http(_) => {
-                        let owner = roots
-                            .root_nanbox(crate::server::server::object::value(server.address()));
-                        crate::server::server::object::message_class(&owner, false)
+                        let owner = roots.root_nanbox(crate::server::http_server::object::value(
+                            server.address(),
+                        ));
+                        crate::server::http_server::object::message_class(&owner, false)
                     }
                     ServerOwner::Legacy(id) => {
                         with_base_server(id, |s| s.request_class).filter(|value| {
@@ -1066,7 +1083,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 request.server_handle = server.address();
                 request.request = req.get();
                 request.response = response;
-                crate::server::server::queue_server_pending(request);
+                crate::server::http_server::queue_server_pending(request);
                 // Outside the connection borrow: `write_raw` takes the same
                 // lock, and `std::sync::Mutex` is not reentrant.
                 if send_continue {
@@ -1112,9 +1129,9 @@ pub(crate) fn has_listener(server_handle: i64, name: &str) -> bool {
     // A server built on its JavaScript receiver keeps its listeners on that
     // receiver's EventEmitter, not in the native lists; `fire_upgrade_listeners`
     // emits there too.
-    if crate::server::server::object::state(server_handle).is_some() {
+    if crate::server::http_server::object::state(server_handle).is_some() {
         let scope = TransientRootScope::enter();
-        let server = scope.root_nanbox(crate::server::server::object::value(server_handle));
+        let server = scope.root_nanbox(crate::server::http_server::object::value(server_handle));
         let event = perry_ffi::alloc_string(name);
         let event = f64::from_bits(JsValue::from_string_ptr(event.as_raw()).bits());
         let count = unsafe { perry_ffi::runtime_call(server.get(), b"listenerCount", &[event]) };
@@ -1493,15 +1510,22 @@ pub(crate) fn committed_length(conn_id: f64, seq: u64) -> Option<(RootedSocket, 
     })
 }
 
-/// Send the whole message [`commit_sized_head`] committed.
+/// Writes a head and its body.
+type WriteMessage<'a> = dyn FnMut(&[u8], &[u8]) + 'a;
+
+/// Send the whole message [`commit_sized_head`] committed: `message` gives its
+/// head and its body once the callback of `notify` is registered.
 pub(crate) fn send_committed(
     conn_id: &RootedSocket,
     seq: u64,
-    bytes: &[u8],
     len: u64,
     notify: &mut dyn FnMut() -> f64,
+    message: &mut dyn FnMut(&mut WriteMessage<'_>),
 ) {
-    write_raw_notified(conn_id, bytes, Some(notify));
+    if conn_id.is_current() {
+        let user = net::write_callback(conn_id.value(), notify());
+        message(&mut |head, body| write_two(conn_id, head, body, user));
+    }
     complete_response(conn_id, seq, Framing::Sized(len));
 }
 
@@ -1715,6 +1739,7 @@ pub(crate) fn finish_body_notified(
 
 /// Retire the answered request and decide the connection's fate.
 fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
+    let mut body_open = false;
     let decision = with_conn(conn_id, |c| {
         if !owns(c, seq) {
             return None;
@@ -1732,7 +1757,9 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
             // The request's body is still arriving, or not yet pushed. Node
             // keeps the connection and dumps what nobody reads; the next
             // request is decoded once this body has ended (`end_feed`).
-            feed.reuse = reusable;
+            feed.reuse = reusable.then(Instant::now);
+            c.idle_close_ms = 0;
+            body_open = reusable;
             return if reusable { None } else { Some(None) };
         }
         c.paused = false;
@@ -1752,9 +1779,10 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
     match decision {
         Some(Some(Some(turn))) => {
             decode_after(conn_id, Some(turn));
-            arm_idle_close(conn_id);
+            inactivity::arm_idle_close(conn_id);
         }
         Some(Some(None)) => finish_and_close(conn_id),
+        _ if body_open => inactivity::arm_idle_close(conn_id),
         _ => {}
     }
 }
@@ -1845,22 +1873,7 @@ fn await_next(id: &RootedSocket) {
         c.clock = Clock::KeepAlive(Instant::now());
     });
     settle_input(id);
-    arm_idle_close(id);
-}
-
-/// Close a connection that became idle after the interval its server has now.
-/// The connection is already reusable, so a throwing accessor leaves it open
-/// without a limit, as in node.
-fn arm_idle_close(id: &RootedSocket) {
-    let server = with_conn(id, |c| {
-        (matches!(c.clock, Clock::KeepAlive(_)) && !c.closing).then(|| c.server.address())
-    });
-    let Some(Some(server)) = server else { return };
-    let idle = limits::idle_limit(server);
-    if idle > 0 {
-        with_conn(id, |c| c.idle_close_ms = idle);
-        refresh_deadline(id);
-    }
+    inactivity::arm_idle_close(id);
 }
 
 /// `res.destroy()` / `socket.destroy()` on the turnloop connection.
@@ -1924,7 +1937,7 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         // The pump invokes the live receiver's emit and observes its result.
         ServerOwner::Http(_) => true,
         ServerOwner::Legacy(id) => with_base_server(id, |s| {
-            crate::server::server::server_has_event_listener(s, "clientError")
+            crate::server::http_server::server_has_event_listener(s, "clientError")
         })
         .unwrap_or(false),
     };
@@ -1969,7 +1982,7 @@ fn queue_client_error(
     kind: ClientErrorKind,
     received: Received,
 ) {
-    use crate::server::server::{exchanges, object, object_handle};
+    use crate::server::http_server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(object::value(server_handle));
     let slot = object::state(server_handle).map(|_| {
@@ -2076,7 +2089,7 @@ fn defer_eof(id: &RootedSocket) -> bool {
             .is_some_and(|feed| !feed.bytes.is_empty() || feed.ended)
     })
     .unwrap_or(false);
-    let queued = crate::server::server::with_base_server_mut(server_handle, |s| {
+    let queued = crate::server::http_server::with_base_server_mut(server_handle, |s| {
         let queued = !s.pending.is_empty() || body_waits;
         s.deferred_eofs |= queued;
         queued
@@ -2092,7 +2105,7 @@ fn defer_eof(id: &RootedSocket) -> bool {
 /// each request has run its handler, so an answered one has already closed
 /// its connection and an unanswered one is aborted now.
 pub(crate) fn settle_deferred_eofs(server_handle: i64) {
-    let due = crate::server::server::with_base_server_mut(server_handle, |s| {
+    let due = crate::server::http_server::with_base_server_mut(server_handle, |s| {
         s.pending.is_empty() && std::mem::take(&mut s.deferred_eofs)
     })
     .unwrap_or(false);
@@ -2197,11 +2210,8 @@ fn on_timer(id: &RootedSocket) {
             );
         }
         Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
-            // Node's idle limit is a timeout of the socket too.
-            if inactivity::heard(id) {
-                with_conn(id, |c| c.idle_close_ms = 0);
-            } else {
-                finish_and_close(id);
+            if !inactivity::waits_for_finish(id) {
+                inactivity::idle_ended(id);
             }
         }
         _ => refresh_deadline(id),
@@ -2254,14 +2264,17 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
         return (Clock::Off, None);
     }
     let own = clock_deadline(c, c.clock);
-    if c.callback_threw.is_none() {
-        return own;
-    }
     // node runs both timers of such a connection: the first one closes it.
-    let receipt = clock_deadline(c, Clock::Receiving(c.receipt_start));
-    match (own.1, receipt.1) {
+    let (idle, receipt) = if let Some(since) = c.idle_in_body() {
+        (clock_deadline(c, Clock::KeepAlive(since)), own)
+    } else if c.callback_threw.is_some() {
+        (own, clock_deadline(c, Clock::Receiving(c.receipt_start)))
+    } else {
+        return own;
+    };
+    match (idle.1, receipt.1) {
         (Some(idle), Some(left)) if left <= idle => receipt,
-        (Some(_), _) => own,
+        (Some(_), _) => idle,
         (None, _) => receipt,
     }
 }
@@ -2269,6 +2282,9 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
 fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
     if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
+    }
+    if (c.idle_heard || c.idle_replaced) && matches!(clock, Clock::KeepAlive(_)) {
+        return (clock, None);
     }
     // The idle limit is the connection's own; only receipt asks the server.
     let (request, headers) = match clock {
@@ -2364,7 +2380,7 @@ fn on_websocket(id: &RootedSocket, building: Building) {
         return;
     };
     let roots = TransientRootScope::enter();
-    let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
+    let server = roots.root_nanbox(crate::server::http_server::object::value(server_handle));
     let _ = secure;
     let head = perry_ext_ws::turnloop_link::request_head(
         &building.method,
@@ -2414,14 +2430,16 @@ fn on_websocket(id: &RootedSocket, building: Building) {
     // The same queue the hyper path uses, so the main-thread drain fires
     // `wss.on('connection')` and the server's `'upgrade'` listeners in the
     // order they already ran in.
-    crate::server::server::queue_turnloop_upgrade(crate::server::server::HttpPendingUpgrade {
-        server: server.get(),
-        request_handle,
-        ws_id,
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        raw_socket_value: f64::from_bits(JsValue::UNDEFINED.bits()),
-        head: Vec::new(),
-    });
+    crate::server::http_server::queue_turnloop_upgrade(
+        crate::server::http_server::HttpPendingUpgrade {
+            server: server.get(),
+            request_handle,
+            ws_id,
+            owner_agent: perry_ffi::agent_post::current_agent(),
+            raw_socket_value: f64::from_bits(JsValue::UNDEFINED.bits()),
+            head: Vec::new(),
+        },
+    );
 }
 
 // ── Upgrade ─────────────────────────────────────────────────────────────────
@@ -2443,7 +2461,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         None => return,
     };
     let roots = TransientRootScope::enter();
-    let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
+    let server = roots.root_nanbox(crate::server::http_server::object::value(server_handle));
     if !has_listener(
         server_handle,
         crate::server::upgrade::event_of(&building.method),
@@ -2484,14 +2502,16 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     } else {
         head
     };
-    crate::server::server::queue_turnloop_upgrade(crate::server::server::HttpPendingUpgrade {
-        server: server.get(),
-        request_handle,
-        ws_id: 0,
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        raw_socket_value: id.value(),
-        head,
-    });
+    crate::server::http_server::queue_turnloop_upgrade(
+        crate::server::http_server::HttpPendingUpgrade {
+            server: server.get(),
+            request_handle,
+            ws_id: 0,
+            owner_agent: perry_ffi::agent_post::current_agent(),
+            raw_socket_value: id.value(),
+            head,
+        },
+    );
 }
 
 #[cfg(test)]

@@ -275,9 +275,7 @@ fn turn() {
     perry_runtime::event_pump::js_loop_turn_bounded(0);
     perry_runtime::timer::js_event_loop_poll_callbacks();
     perry_runtime::timer::js_event_loop_check_phase();
-    unsafe {
-        perry_ext_http::js_http_process_pending();
-    }
+    perry_ext_http::js_http_process_pending();
     // A write completes, and an Agent gets its socket back, in a tick.
     perry_runtime::promise::js_promise_run_microtasks();
     std::thread::sleep(Duration::from_millis(1));

@@ -1096,12 +1096,7 @@ pub extern "C-unwind" fn js_unsettled_top_level_await_exit() {
     #[cfg(windows)]
     {
         eprint!("{}", std::str::from_utf8(MESSAGE).unwrap_or(""));
-        unsafe extern "system" {
-            fn ExitProcess(uExitCode: u32);
-        }
-        unsafe {
-            ExitProcess(13);
-        }
+        crate::process::end_process_now(13);
     }
 
     #[cfg(not(any(unix, windows)))]

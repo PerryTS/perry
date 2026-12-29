@@ -20,13 +20,9 @@
 //! baked into your app at build time via `bundledPublicKey` on
 //! `UpdaterOptions`.
 //!
-//! v1 (digest-only) signing is intentionally not exposed here. Existing
-//! v1 manifests stay valid for verify-side compatibility, but new
-//! deployments should use v2 from day one — the verify-side at
-//! `crates/perry-updater/src/core.rs::perry_updater_verify_signature_v2`
-//! rejects empty version strings up-front to keep the v1/v2 payload
-//! spaces fully disjoint, so a v2-aware client can't be tricked into
-//! accepting a v1 signature even when an attacker controls the manifest.
+//! `checkForUpdate` accepts only manifests of version 2, so nothing here signs
+//! for version 1. `perry_updater_verify_signature_v2` rejects an empty version,
+//! which would make both signatures the same.
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;

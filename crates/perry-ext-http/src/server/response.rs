@@ -1275,7 +1275,7 @@ fn encoded_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
 
 /// Whether a string written with `encoding` joins its head: Node compares the
 /// name, so `'utf-8'` does not.
-fn is_utf8(encoding: f64) -> bool {
+pub(crate) fn is_utf8(encoding: f64) -> bool {
     !crate::is_string_value(encoding)
         || crate::extract_string_value(encoding)
             .is_none_or(|name| name.is_empty() || name == "utf8")
@@ -2200,7 +2200,7 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 }
 
 #[path = "response_turnloop.rs"]
-mod turnloop_shape;
+pub(crate) mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     ResponseRoute, alloc_h2_writer, alloc_http1_server_response_for_turnloop,
     alloc_server_response_for_turnloop, exchange_response, limit_exchange, req_handle_of,

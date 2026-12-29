@@ -204,7 +204,7 @@ pub(super) unsafe fn construct(
         // `async-runtime` alone), so the arm compiled out and every
         // value-held builtin constructor fell through: `new (Map-as-value)`
         // threw "Constructor Map requires 'new'", an aliased EventTarget
-        // had no surface. The prebuilt FULL stdlib (PERRY_SKIP_BUILD fast
+        // had no surface. The prebuilt FULL stdlib (the fast
         // mode) masked it, which is exactly the fast/full gap-suite mode
         // divergence #8223 documents.
         n if builtin_alias_construct::handles(n) => {

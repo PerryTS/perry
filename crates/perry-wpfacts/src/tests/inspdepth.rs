@@ -68,6 +68,44 @@ fn console_dir_with_a_depth_reads_to_that_depth() {
     assert!(!proven(&pf, "size"), "{}", pf.dump_text());
 }
 
+/// `console.dir` calls a `sorted` function and gets what it returns, also from
+/// options that a spread holds; it calls no other entry.
+#[test]
+fn console_dir_calls_its_comparison_function() {
+    let hands = |options: &str| {
+        let pf = facts_of(&format!("console.dir({{ b: 1, a: 2 }}, {options});"));
+        !proven(&pf, "size")
+    };
+    assert!(hands("{ sorted: (): any => s }"));
+    assert!(hands("...([{ sorted: (): any => s }] as [any])"));
+    assert!(!hands("{ other: (): any => s }"));
+}
+
+/// `console.table` looks at each own property of the table and of its rows, so
+/// the traps of a Proxy run; `console.log` shows a Proxy without them.
+#[test]
+fn console_table_runs_the_traps_of_its_rows() {
+    let hands = |call: &str| {
+        let pf = facts_of(&format!(
+            r#"
+            const proxy: any = new Proxy({{ a: 1 }}, {{
+                h: s,
+                getOwnPropertyDescriptor(target: any, key: any) {{
+                    external((this as any).h);
+                    return Reflect.getOwnPropertyDescriptor(target, key);
+                }},
+            }} as any);
+            {call}
+            "#
+        ));
+        !proven(&pf, "size")
+    };
+    assert!(hands("console.table(proxy);"));
+    assert!(hands("console.table([proxy]);"));
+    assert!(hands("console.table(...([[proxy]] as [any]));"));
+    assert!(!hands("console.log(proxy);"));
+}
+
 /// (c) node: an Error at depth 3 still shows its own `x` (errors.rs:107,
 /// no limit check); `x` is a function, whose own `y` is shown at depth 1,
 /// so `Deep` at depth 2 runs its hook.

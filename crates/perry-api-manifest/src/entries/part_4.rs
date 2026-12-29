@@ -123,6 +123,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     internal_method("buffer", "isBuffer", false, None),
     internal_method("buffer", "isEncoding", false, None),
     internal_method("buffer", "byteLength", false, None),
+    internal_method("buffer", "compare", false, None),
     // Issue #800: WHATWG base64 aliases exposed from node:buffer.
     method("buffer", "atob", false, None),
     method("buffer", "btoa", false, None),

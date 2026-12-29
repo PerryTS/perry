@@ -173,7 +173,7 @@ fn spawn_sync(
     };
     set(slot::OUTPUT, output);
     let status = match run.code {
-        Some(c) => c as f64,
+        Some(c) => cp_exit_code_number(c),
         None => TAG_NULL_F64,
     };
     set(slot::STATUS, status);

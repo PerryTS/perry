@@ -1834,12 +1834,14 @@ fn wrap_form(
     // byte-for-byte.
     // Debug-quoted absolute dir of this module, the starting point for the
     // require.resolve node_modules subpath fallback.
-    let module_dir_literal = format!(
+    let module_dir = source_path
+        .parent()
+        .map(|p| perry_hir::source_remap::baked_path_of(p).into_owned())
+        .unwrap_or_default();
+    let module_dir_literal = format!("{module_dir:?}");
+    let node_modules_literal = format!(
         "{:?}",
-        source_path
-            .parent()
-            .map(|p| perry_hir::source_remap::baked_path_of(p).into_owned())
-            .unwrap_or_default()
+        perry_hir::source_remap::baked_child(&module_dir, "node_modules")
     );
     let module_path_literal = format!("{:?}", perry_hir::source_remap::baked_path_of(source_path));
     let module_filename_literal = module_path_literal.clone();
@@ -1912,7 +1914,7 @@ fn wrap_form(
     __cjs_module.loaded = false;
     __cjs_module.children = [];
     __cjs_module.parent = undefined;
-    __cjs_module.paths = [{module_dir_literal} + '/node_modules'];
+    __cjs_module.paths = [{node_modules_literal}];
     __cjs_module.require = undefined;"#
         )
     } else {
@@ -1926,7 +1928,7 @@ fn wrap_form(
         loaded: false,
         children: [],
         parent: undefined,
-        paths: [{module_dir_literal} + '/node_modules'],
+        paths: [{node_modules_literal}],
         require: undefined
     }};"#
         )

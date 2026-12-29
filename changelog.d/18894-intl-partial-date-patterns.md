@@ -1,0 +1,1 @@
+`Intl.DateTimeFormat` and `toLocaleString` with only some of year, month, day, hour, minute and second use the order, separators and widths of the locale's CLDR patterns, as in Node: `12/31` for month and day in zh-TW, `02` for a 24-hour hour.

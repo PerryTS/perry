@@ -191,9 +191,10 @@ fn a_reused_socket_without_response_bytes_hangs_up() {
 fn connect_error_preserves_node_peer_and_transport_fields() {
     let mut conn = Conn::new(request(), false);
     let effects = on_error(&mut conn, "ECONNREFUSED", "connect", -111);
+    let expected = if cfg!(windows) { -4078 } else { -111 };
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Push(PendingHttpEvent::TransportError { message, code, syscall, errno, .. })
-        if message == "connect ECONNREFUSED 127.0.0.1:9" && code == "ECONNREFUSED" && syscall == "connect" && *errno == -111)));
+        if message == "connect ECONNREFUSED 127.0.0.1:9" && code == "ECONNREFUSED" && syscall == "connect" && *errno == expected)));
     assert!(conn.request().is_none());
 }
 

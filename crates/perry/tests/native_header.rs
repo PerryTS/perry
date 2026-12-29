@@ -1,6 +1,9 @@
 //! The C header that `--output-type cdylib` writes beside the library. C and
 //! C++ programs include it and declare nothing of the library themselves.
 
+// `--output-type cdylib` is refused on Windows.
+#![cfg(not(windows))]
+
 use std::path::Path;
 use std::process::{Command, Output};
 

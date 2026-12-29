@@ -9,8 +9,8 @@
 //! `super::`.
 
 use super::colors::{special, styled};
+use super::format_jsvalue;
 use super::value_repr::more_items_label;
-use super::{format_jsvalue, inspect_settings};
 use crate::string::StringHeader;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
@@ -25,6 +25,21 @@ fn format_member(value: f64, depth: usize) -> String {
     }
 }
 
+/// Whether the Map or Set at `container` has an own property that prints: any
+/// under `showHidden`.
+unsafe fn has_shown_key(container: *const u8) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let container = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(container as i64));
+    let names = if super::inspect_settings().show_hidden {
+        let names = crate::object::js_object_get_own_property_names(container.get_nanbox_f64());
+        crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader
+    } else {
+        crate::object::js_object_keys_value(container.get_nanbox_f64()).cast_const()
+    };
+    crate::array::js_array_length(names) > 0
+        || super::boxed_primitives::has_shown_symbol(&container)
+}
+
 /// Render a `Map` as `Map(size) { key => value, ... }`.
 ///
 /// # Safety
@@ -33,12 +48,15 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     if map.is_null() {
         return "Map(0) {}".to_string();
     }
-    if depth > inspect_settings().depth {
-        return special("[Map]");
-    }
     let size = (*map).size as usize;
     if size == 0 || (*map).entries.is_null() {
+        if super::past_depth(depth) && has_shown_key(map.cast()) {
+            return special("[Map]");
+        }
         return "Map(0) {}".to_string();
+    }
+    if super::past_depth(depth) {
+        return special("[Map]");
     }
     // #9415: `size` is the LIVE count, but the raw entry indices run `0..used`
     // — a tombstoned `delete` writes `MAP_HOLE_KEY_BITS` (`TAG_HOLE`) over the
@@ -91,12 +109,15 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
     if set.is_null() {
         return "Set(0) {}".to_string();
     }
-    if depth > inspect_settings().depth {
-        return special("[Set]");
-    }
     let size = (*set).size as usize;
     if size == 0 || (*set).elements.is_null() {
+        if super::past_depth(depth) && has_shown_key(set.cast()) {
+            return special("[Set]");
+        }
         return "Set(0) {}".to_string();
+    }
+    if super::past_depth(depth) {
+        return special("[Set]");
     }
     // #9415: same tombstone bound as `format_map` above — `new Set([1,2,3])`
     // after `delete 1` printed `Set(2) { NaN, 2 }`, both rendering the hole and
@@ -247,11 +268,16 @@ mod tests {
     #[test]
     fn deep_nesting_collapses_to_type_label() {
         unsafe {
-            let m = crate::map::js_map_alloc(0);
-            // Past the inspect depth limit, Node prints `[Map]` / `[Set]`.
-            assert_eq!(format_map(m as *const crate::map::MapHeader, 99), "[Map]");
-            let s = crate::set::js_set_alloc(0);
-            assert_eq!(format_set(s as *const crate::set::SetHeader, 99), "[Set]");
+            // Past the inspect depth limit, Node prints `[Map]` / `[Set]`, but
+            // an empty one as at any depth.
+            let m = crate::map::js_map_alloc(1);
+            assert_eq!(format_map(m, 99), "Map(0) {}");
+            let m = crate::map::js_map_set(m, 1.0, 2.0);
+            assert_eq!(format_map(m, 99), "[Map]");
+            let s = crate::set::js_set_alloc(1);
+            assert_eq!(format_set(s, 99), "Set(0) {}");
+            let s = crate::set::js_set_add(s, 1.0);
+            assert_eq!(format_set(s, 99), "[Set]");
         }
     }
 }

@@ -82,7 +82,6 @@ fn compile(root: &Path, runtime: &Path, source: &str, output: &str) -> PathBuf {
         .env("PERRY_RUNTIME_DIR", runtime)
         .env("PERRY_LL_OPT_LEVEL", "0")
         .env_remove("PERRY_KEEP_SYMBOLS")
-        .env_remove("PERRY_DEBUG_SYMBOLS")
         .args([
             "--format",
             "json",

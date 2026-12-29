@@ -50,7 +50,7 @@ fn format_known_key(value: f64, depth: usize) -> Option<String> {
         return format_key_object(value);
     }
     let settings = super::inspect_settings();
-    if !settings.custom_inspect || depth > settings.depth {
+    if !settings.custom_inspect || super::past_depth(depth) {
         return Some("CryptoKey {}".to_string());
     }
     let native = NativeInspect {
