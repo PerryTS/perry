@@ -703,6 +703,10 @@ unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
         b",".to_vec()
     } else {
+        // `ToString(separator)`: a Symbol is a TypeError, not "Symbol(…)".
+        if crate::symbol::js_is_symbol(separator_value) != 0 {
+            crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
+        }
         let separator = crate::value::js_jsvalue_to_string(separator_value);
         crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
