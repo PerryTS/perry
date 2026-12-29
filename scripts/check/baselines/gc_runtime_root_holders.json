@@ -317,7 +317,7 @@
           "crates/perry-runtime/src/gc/cycle.rs": "1a5fa19919ce31bfb351698b008982e528bf740f372805942a950cb7613aba4c",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "6e31362e265185b93fbb5687ad3f6812e95293d1672fe35785c0b6921429d12f",
           "crates/perry-runtime/src/arena/inline.rs": "415bafd69c9f52e7eb02c56692aaf266b3f9f0ca7a741d1c3419b9f09d5a9e2f",
-          "crates/perry-runtime/src/gc/mod.rs": "84b48ee3ef8947afd0a8828f7def983a6532fe4135623d25e98a3974e4c5fde9",
+          "crates/perry-runtime/src/gc/mod.rs": "70a1774ea3e31b97c1bd41cd43f383a65fcd7e1b0a4a290308f7390213babd4c",
           "crates/perry-runtime/src/gc/policy.rs": "f2cb6142ea175eaf695a940c527f1a2e2dae41adc9b9e244a44d4097ccf3d452",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "1ecd36e6af87a7ec2b3e2dc0aec8e7c841881b65c48a9ff7e04d8b2a8a204266",
@@ -2154,7 +2154,7 @@
           "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "6e31362e265185b93fbb5687ad3f6812e95293d1672fe35785c0b6921429d12f",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "bbf8216b0bd021a8611253ff83b0dcb4c0dcf9dc1890952d55179403a355b386",
-          "crates/perry-runtime/src/gc/mod.rs": "84b48ee3ef8947afd0a8828f7def983a6532fe4135623d25e98a3974e4c5fde9",
+          "crates/perry-runtime/src/gc/mod.rs": "70a1774ea3e31b97c1bd41cd43f383a65fcd7e1b0a4a290308f7390213babd4c",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
         }
       }

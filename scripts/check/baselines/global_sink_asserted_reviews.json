@@ -5,7 +5,7 @@
       "crates/perry-runtime/src/buffer/backing.rs": "8e402636f80501fea3d8f0fed46aab31162e8f25463562a36ad2ed5a1d4f6b21",
       "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "fcce268d1147205e8e1aaede100ffa4766e34ea9fad27e9480f47c1444e3d4f4",
       "crates/perry-runtime/src/buffer/store_tests.rs": "10d016b4ac252fb17dcb08323643f56a72306e6313585f47d64cd8ca57bc4330",
-      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "f0ed21af0b8149066c5b9edcd7bc9ebbf34d39cded151a9056686df2eff817be",
+      "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "fcc9a26c368c8b5e93aa26c3b3c9d6eaa46227f4ba156a720b8fecbbdc5c3b29",
       "crates/perry-runtime/src/test_support.rs": "00409767932029c11730440bb8f72ed169ae08cb52a12d7ab17b1e4555b13552"
     }
   },
@@ -235,19 +235,19 @@
   "crates/perry-runtime/src/tui/input.rs::CAPTURED": {
     "claim": "Reviewed 2026-11-16 (c6bf6e91f1, #14547): private to input.rs tests, pushed only by their capture_bytes callback, and cleared immediately before each assertion; both asserting tests hold event_pump::tests::serial() through reset(). Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-11-16 against f2bf060c58 (#14552): reset() is pub(super) for the new input/reader_tests.rs, whose tests hold serial() through it and touch neither CAPTURED nor INPUT_BYTES_MODE. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "4df8219b4df0a6c31c0e50cb4d172ccb00a144a3bfc8fe0ed97360cc55f1f4ad"
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f"
     }
   },
   "crates/perry-runtime/src/tui/input.rs::INPUT_BYTES_MODE": {
     "claim": "Reviewed 2026-11-16 (c6bf6e91f1, #14547): a private input-mode flag written only by js_perry_tui_use_input/_bytes (called from no other module) and by the test reset(), which every input.rs test calls first and which holds event_pump::tests::serial(); the one asserting test sets it and reads it back under that lock. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-11-16 against f2bf060c58 (#14552): reset() is pub(super) for the new input/reader_tests.rs, whose tests hold serial() through it and touch neither CAPTURED nor INPUT_BYTES_MODE. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "4df8219b4df0a6c31c0e50cb4d172ccb00a144a3bfc8fe0ed97360cc55f1f4ad"
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f"
     }
   },
   "crates/perry-runtime/src/tui/input.rs::READER": {
     "claim": "Reviewed 2026-11-16 (f2bf060c58, #14552): the Unix stdin reader slot, written only by enable_raw_mode/disable_raw_mode. Its one asserting test, input/reader_tests.rs enable_restarts_after_eof, runs inside test_isolation::in_own_process and holds event_pump::tests::serial() through reset(), and ends by disabling raw mode, which takes the reader back to None. Independently, the workspace builds tests with panic-abort-tests (.cargo/config.toml), so libtest runs every test in a fresh process of its own: no sibling test shares the process. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/tui/input.rs": "4df8219b4df0a6c31c0e50cb4d172ccb00a144a3bfc8fe0ed97360cc55f1f4ad",
+      "crates/perry-runtime/src/tui/input.rs": "ea9d08e7636c58391fb0d641c53ea84a8c1101ed13e622a195e2dc5f6b006d4f",
       "crates/perry-runtime/src/tui/input/reader_tests.rs": "02aa01655324b8bdea0915825f0399d88642a8e7529ee762fb093695b256c1f5"
     }
   },
@@ -401,7 +401,7 @@
   "crates/perry-runtime/src/object/runtime_layouts/slot_order_tests.rs::KEYS": {
     "claim": "Local to the invalid slot permutation test. Its address supplies the immutable input to register_one. The assertion checks rejection of the layout.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/runtime_layouts/slot_order_tests.rs": "ef954903ea3e04d5aabef918549198685d6dbf89379781878da6cdfa359984d7"
+      "crates/perry-runtime/src/object/runtime_layouts/slot_order_tests.rs": "fa7a9b4caae59a905a5550e07e506aa435751958f6979ed7c17a2718608ca18f"
     }
   },
   "crates/perry-runtime/src/tls_hot/provider_tests.rs::MADE": {
@@ -437,7 +437,7 @@
   "crates/perry-runtime/src/pheap/mod.rs::OFF": {
     "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages. Re-audited for the page heap: OFF is still the fn-local switch.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/mod.rs": "32066f0d9f48a9b6afe315eb6e942a53f80d2889f2209db17ab92b7c52b06c67"
+      "crates/perry-runtime/src/pheap/mod.rs": "debe6410a41fa5a3fa68271254dabe522d495dc096090bb32a7dee955f6c46d0"
     }
   },
   "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {
@@ -449,19 +449,19 @@
   "crates/perry-runtime/src/pheap/audit.rs::FIRST": {
     "claim": "A lexical name collision, not a reader: the head of the audit allocator's block list, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "1a9ac22ebb9e19edbcb45a0b046bc807e2d64f0bed2c94c2a7c85361e03acdf6"
+      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
     }
   },
   "crates/perry-runtime/src/pheap/audit.rs::IMAGE": {
     "claim": "A lexical name collision, not a reader: the load address of the program image, for report lines, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "1a9ac22ebb9e19edbcb45a0b046bc807e2d64f0bed2c94c2a7c85361e03acdf6"
+      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
     }
   },
   "crates/perry-runtime/src/pheap/audit.rs::STATE": {
     "claim": "A lexical name collision, not a reader: the address of the audit's own mapping, in builds with the feature pheap-audit only. No assertion reads it; the hits are other items and strings of that name.",
     "source_sha256": {
-      "crates/perry-runtime/src/pheap/audit.rs": "1a9ac22ebb9e19edbcb45a0b046bc807e2d64f0bed2c94c2a7c85361e03acdf6"
+      "crates/perry-runtime/src/pheap/audit.rs": "5739bee919d8a7d72851cf01332a76ed84d8e8b858ee11436ac32f83f9fe404d"
     }
   }
 }
