@@ -316,6 +316,7 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
         pattern: std::ptr::null(),
         flags: std::ptr::null(),
         data: 0,
+        number: std::sync::atomic::AtomicU64::new(0),
     }));
     let site = std::ptr::addr_of_mut!(descriptor.data);
     let old = {
