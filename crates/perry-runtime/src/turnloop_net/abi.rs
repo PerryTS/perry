@@ -1153,7 +1153,8 @@ pub unsafe extern "C" fn js_perry_net_link_read_stop(
     )
 }
 
-/// Link form of [`js_perry_net_write`] (the bytes are copied).
+/// Link form of [`js_perry_net_write`]: `head` and `bytes` behind it as one
+/// write. What the kernel does not take at once is copied.
 ///
 /// # Safety
 /// As [`js_perry_net_link_tcp_listen`] and [`js_perry_net_write`].
@@ -1161,19 +1162,24 @@ pub unsafe extern "C" fn js_perry_net_link_read_stop(
 pub unsafe extern "C" fn js_perry_net_link_write(
     core: *mut c_void,
     link: usize,
+    head: *const u8,
+    head_len: usize,
     bytes: *const u8,
     len: usize,
     user: u64,
     out_queued: *mut usize,
     err: *mut PerryNetError,
 ) -> i32 {
-    let owned = if bytes.is_null() || len == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: the caller promises a readable range for `len` bytes.
-        unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()
+    let range = |bytes: *const u8, len: usize| {
+        if bytes.is_null() || len == 0 {
+            &[][..]
+        } else {
+            // SAFETY: the caller promises a readable range for `len` bytes.
+            unsafe { std::slice::from_raw_parts(bytes, len) }
+        }
     };
-    match unsafe { transport::write(core.cast(), link_arg(link), owned, user) } {
+    let (head, bytes) = (range(head, head_len), range(bytes, len));
+    match unsafe { transport::write_two(core.cast(), link_arg(link), head, bytes, user) } {
         Ok(queued) => {
             if !out_queued.is_null() {
                 // SAFETY: the caller supplies a writable `usize`.
