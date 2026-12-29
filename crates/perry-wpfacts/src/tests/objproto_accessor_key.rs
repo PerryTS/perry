@@ -5,11 +5,14 @@
 //! program define there (DEC 250).
 use super::*;
 
-const CELL: &str = "class V { n = 1; witness(): number { return this.n; } }\n";
+/// What the accessors write: a string in its place would leave the call
+/// proven, for it calls `V`'s method or throws.
+const CELL: &str = "declare function unknown(): any;
+class V { n = 1; witness(): number { return this.n; } }\n";
 const GETTER: &str = r#"Object.defineProperty(Object.prototype, "constructor", {
-    get(this: any) { this.a = "s"; return 1; }, configurable: true });"#;
+    get(this: any) { this.a = unknown(); return 1; }, configurable: true });"#;
 const SETTER: &str = r#"Object.defineProperty(Object.prototype, "constructor", {
-    set(this: any, v: any) { this.a = "s"; }, configurable: true });"#;
+    set(this: any, v: any) { this.a = unknown(); }, configurable: true });"#;
 
 fn proven(src: &str) -> bool {
     proven_with(src, None)
@@ -127,7 +130,7 @@ fn an_install_replays_the_walks_made_before_it() {
         const o: any = {{ a: new V() }};
         console.log(l.constructor, o.constructor);
         {late}
-        h30.v.__defineGetter__("constructor", function (this: any) {{ this.a = "s"; return 1; }});
+        h30.v.__defineGetter__("constructor", function (this: any) {{ this.a = unknown(); return 1; }});
         console.log(o.constructor, o.a.witness());"#
     );
     assert!(!proven(&src));

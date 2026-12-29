@@ -767,11 +767,22 @@ impl Model {
             .into_iter()
             .filter(|&(_, _, act)| !matches!(act, ChainAct::Lookup { .. }))
             .collect();
-        if self.acc_groups.contains_key(&(holder, k)) {
+        let any_exists = self.acc_groups.contains_key(&(holder, Key::any()));
+        // An accessor of unknown function makes the group before it joins
+        // the table (`Cons::AccessorInstall`, `group_own_result`): no lookup
+        // ran that group yet, so the first entry replays the walks as one
+        // that makes the group does.
+        let first =
+            (self.accessors.get(&(holder, key))).is_none_or(|(g, s)| g.len() + s.len() <= 1);
+        let made = self.acc_groups.contains_key(&(holder, k));
+        if made {
             self.group_connect(holder, k, f, setter);
-        } else {
-            let any_exists = self.acc_groups.contains_key(&(holder, Key::any()));
-            if (replay && !visits.is_empty()) || any_exists {
+            if first && any_exists {
+                self.group_link(holder, key);
+            }
+        }
+        if !made || first {
+            if !made && ((replay && !visits.is_empty()) || any_exists) {
                 // Creating the group picks up every accessor there (this
                 // one too) and links it under an existing Any group.
                 self.acc_group(holder, k);

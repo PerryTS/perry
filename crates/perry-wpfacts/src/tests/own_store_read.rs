@@ -144,15 +144,26 @@ fn closure_capture_keeps_chain() {
     assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
 }
 
+/// The accessor of `Object.prototype` runs in the store's and the read's
+/// own walks: what its getter returns is among the read's values.
 #[test]
 fn prototype_accessor_keeps_chain() {
     let pf = clone(
-        r#"Object.defineProperty(Object.prototype, "constructor", {
-            set(v: any) { Object.defineProperty(this, "constructor", { value: v }); },
-            get() { return 1; }, configurable: true });"#,
+        r#"class Inherited { chainMark = 0; }
+        Object.defineProperty(Object.prototype, "constructor", {
+            set(v: any) { }, get() { return new Inherited(); }, configurable: true });"#,
         &format!("{STORE} {INNER}"),
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    inherited_read(&pf);
+}
+
+fn inherited_read(pf: &ProgramFacts) {
+    let entry = site(pf, "chainMark");
+    assert!(
+        entry.top || entry.receivers.iter().any(|r| r == "t.ts:Inherited"),
+        "{:?}",
+        entry.receivers
+    );
 }
 
 #[test]
@@ -169,11 +180,12 @@ fn class_getter_off_chain_reads_own_only() {
 #[test]
 fn annexb_prototype_setter_keeps_chain() {
     // `Object.prototype.__defineSetter__` under a key the for-in yields:
-    // the store runs the setter with `this` = dst, which deletes the key.
+    // the store runs the setter with `this` = dst, which defines the key.
     let pf = clone(
-        r#"(Object.prototype as any).__defineSetter__("constructor", function (this: any, v: any) {
-            delete this.constructor; });"#,
+        r#"class Inherited { chainMark = 0; }
+        (Object.prototype as any).__defineSetter__("constructor", function (this: any, v: any) {
+            Object.defineProperty(this, "constructor", { value: new Inherited() }); });"#,
         &format!("{STORE} {INNER}"),
     );
-    assert!(unproven(&pf, "size"), "{:?}", calls(&pf, "size"));
+    inherited_read(&pf);
 }

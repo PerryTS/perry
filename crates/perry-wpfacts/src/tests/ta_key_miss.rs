@@ -313,11 +313,13 @@ fn key_miss_refused_by_each_holder_however_written() {
         "Object.prototype",
     ] {
         for (what, middle) in writes(holder) {
-            cases.push((
-                format!("{holder} {what}"),
-                verdict_k(&middle),
-                "chain:written",
-            ));
+            // The unknown descriptors may hold a getter that runs with the
+            // array as receiver and defines on it.
+            let want = match what {
+                "defineProperties unknown" => "own:may-hold-the-name",
+                _ => "chain:written",
+            };
+            cases.push((format!("{holder} {what}"), verdict_k(&middle), want));
         }
     }
     check(cases);

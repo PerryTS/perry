@@ -18,11 +18,8 @@ fn first_block(src: &str) -> String {
 }
 
 /// B.2.2.2 `__defineGetter__` called (through `Function.prototype.call`, a
-/// native frame) on a builtin prototype: an accessor under a key the realm
-/// declares there has no model (E5), so the native hands the prototype to
-/// unknown code. The receiver is a parameter: the escape of the getter, a
-/// marker beside ⊤, does not come first. (The former fixture, a Proxy
-/// getter on a plain object, is modeled since PXNT/PXANNEXB: no ⊤.)
+/// native frame) on a builtin prototype: the native hands the getter, which
+/// any lookup that reaches the prototype may run, to unknown code.
 const NATIVE_HANDS: &str = "function k(h: any): void { Object.prototype.__defineGetter__.call(h, \"map\", function () { return 1; }); }\nk(Array.prototype);\n";
 
 #[test]
@@ -36,19 +33,19 @@ fn stop_report_names_the_native_and_the_handed_value() {
     );
     assert!(
         b.lines()
-            .any(|l| l.starts_with("  hands:   native:Array (E5 __defineGetter__")),
+            .any(|l| l.starts_with("  hands:   fn:t.ts:closure1 (accessor under a computed key")),
         "no hands line:\n{b}"
     );
 }
 
-/// The same native call with the getter a parameter too: the binding of a
-/// parameter (`run_unsummarized`'s `param-bind` edge) stands at the
-/// function's declaration, so the edge into the receiver's node has a
-/// program position.
+/// A native called through a parameter: the binding of a parameter
+/// (`run_unsummarized`'s `param-bind` edge) stands at the function's
+/// declaration, so the edge into the handed value's node has a program
+/// position.
 #[test]
 fn stop_report_parameter_binding_has_a_position() {
     let b = first_block(
-        "function k(h: any, y: any): void { Object.prototype.__defineGetter__.call(h, \"map\", y); }\nk(Array.prototype, function () { return 1; });\n",
+        "function k(h: any, y: any): void { Function.prototype.call.call(y, h, \"map\"); }\nk(Array.prototype, structuredClone);\n",
     );
     assert!(b.contains("a native hands a value to unknown code"), "{b}");
     assert!(b.contains("  fed by:  "), "no fed-by line:\n{b}");

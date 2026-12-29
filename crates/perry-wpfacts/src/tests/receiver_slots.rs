@@ -87,7 +87,6 @@ fn changing_the_receivers_descriptor_or_chain_refuses_the_certificate() {
         "delete privateRecord.target;",
         "Object.defineProperty(privateRecord, 'target', { get() { return 99; } });",
         "Object.setPrototypeOf(privateRecord, sibling);",
-        "Object.defineProperty(Object.prototype, 'target', { get() { return 99; } });",
     ] {
         let pf = facts(&format!(
             "declare const key: string;
@@ -125,6 +124,22 @@ fn changing_the_receivers_descriptor_or_chain_refuses_the_certificate() {
             );
         }
     }
+}
+
+/// The own key answers before `Object.prototype` (10.1.8.1 step 2): an
+/// accessor there does not touch the receiver's own field.
+#[test]
+fn an_accessor_behind_the_own_key_keeps_the_certificate() {
+    let pf = facts(
+        "const privateRecord = { source: 1, target: 2 };
+         Object.defineProperty(Object.prototype, 'target', { get() { return 99; } });
+         console.log(privateRecord.target);",
+    );
+    assert!(
+        !matches!(target(&pf).verdict, Verdict::No(_)),
+        "{}",
+        pf.dump_text()
+    );
 }
 
 #[test]

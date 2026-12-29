@@ -621,6 +621,7 @@ pub(crate) fn verdict_cause(v: &crate::Verdict) -> Option<Result<Unknown, String
         // `known_object_store`, `literal_store`).
         || starts("the receiver may own the key")
         || starts("data and accessor definitions of the key")
+        || starts("an accessor defined on Object.prototype")
         || starts("not exactly one accessor function")
         || starts("the template has an accessor under the key")
         || starts("an accessor of the key on the known object")

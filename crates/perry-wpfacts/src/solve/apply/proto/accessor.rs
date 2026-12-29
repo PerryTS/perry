@@ -117,7 +117,7 @@ impl Model {
             }
             Cons::AccessorInstall {
                 key,
-                f,
+                f: installed,
                 setter,
                 from,
             } => {
@@ -129,6 +129,7 @@ impl Model {
                     // value; on a holder other than a program object or
                     // prototype (`num_class_holder`) it is one under a
                     // computed key, as before the rule.
+                    let mut f = installed;
                     let mut key = match num_class && !self.num_class_holder(t) {
                         true => star,
                         false => key,
@@ -277,6 +278,17 @@ impl Model {
                         }
                         if builtins::add_locked_proto(self, t) {
                             key = self.atom("constructor");
+                        }
+                        // A native member, class or bound function under a
+                        // key nobody knows is the unknown function there
+                        // (`f` escaped above, the any-key field holds its
+                        // unknown result): it takes the receiver as one
+                        // does. Its own model would add nothing to that
+                        // but a run per function and receiver, and a
+                        // descriptor copied under an unknown key brings
+                        // every member of the prototype.
+                        if !matches!(self.toks[f as usize], TokKind::Func(..)) {
+                            f = TOP;
                         }
                     }
                     if !self.accessors.contains_key(&(t, key)) {
