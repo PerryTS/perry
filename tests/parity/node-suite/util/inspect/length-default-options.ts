@@ -63,6 +63,7 @@ reset();
 console.log(util.formatWithOptions({ maxArrayLength: 5 }, "%O", changing));
 
 // formatWithOptions follows the default `compact`, unless its options have one.
+reset();
 const eight = [1, 2, 3, 4, 5, 6, 7, 8];
 for (const compact of [true, false]) {
   util.inspect.defaultOptions.compact = compact;
