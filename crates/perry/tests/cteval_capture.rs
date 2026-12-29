@@ -616,7 +616,7 @@ fn compile_mode(dir: &Path, cteval: Option<&str>) -> (String, String, String) {
 /// CTEVAL is on by default: with `PERRY_CTEVAL` unset the pure table module is
 /// imaged (the verify run attaches its roots and finds no diff), the compile
 /// prints nothing about it and leaves no report beside the executable. Needs
-/// the runner archives beside the runtime (scripts/build_cteval_runtime.sh).
+/// the runner archives beside the runtime (scripts/build/cteval_runtime.sh).
 #[test]
 fn cteval_is_on_by_default_and_quiet() {
     let dir = tempfile::tempdir().expect("tempdir");

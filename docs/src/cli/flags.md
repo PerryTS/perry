@@ -16,7 +16,7 @@ perry main.ts -o app            # the same, shorter
 | `--target <TARGET>` | Platform to build for (default: this computer). See [Targets](#targets). |
 | `--debug` | Build faster, for a slower program. See [Debug builds](#debug-builds). |
 | `--debug-symbols` | Keep function names and line numbers for debuggers and crash reports. See [Source-level debugging](debugging.md). |
-| `--type-check` | Check types with the project's own TypeScript before compiling. See [Type checking](../language/type-system.md#type-checking-with---type-check). |
+| `--type-check` | Check types with the project's own TypeScript before compiling. See [Type checking](../language/supported-features.md#type-checking). |
 | `--embed <PATTERN>` | Put a file, directory or glob pattern inside the program (repeatable). See [Embedding files](embedding.md). |
 | `--no-cache` | Compile everything again instead of reusing earlier results. |
 
@@ -68,7 +68,7 @@ web backend and goes away in the next release.
 | `--minify` | Shorten names and whitespace in the output of `--target web-legacy`. |
 | `--app-bundle-id <ID>` | Bundle identifier of the app, required for widget targets. |
 | `--skip-swift-build` | Write the Swift source of an Apple widget without building it. |
-| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). See [Windows 7](../platforms/windows-7.md). |
+| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). Programs need Windows 10 in any case, see [Windows 7 and 8](../platforms/windows.md#windows-7). |
 | `--windows-subsystem auto\|console\|windows` | Whether a Windows program opens a console (default: `auto`: not for a program that uses `perry/ui`). |
 | `--p12-keystore <FILE>` | Keystore that signs a [HarmonyOS](../platforms/harmonyos.md) app (`.p12`). |
 | `--p12-password <PASSWORD>` | Password of the HarmonyOS keystore. |
@@ -88,8 +88,8 @@ them, the password included, on the command line.
 | `--module-alias <SPECIFIER=FILE>` | Use a file of your choice for a module (repeatable). See [Replacing a module](build-values.md#replacing-a-module). |
 | `--source-root <DIR>` | Make source paths in the program relative to this directory. See [Source paths](build-values.md#source-paths). |
 | `--source-root-target <PATH>` | Path the program shows for `--source-root`, or `@entry` for its own directory (default: `/`). |
-| `--no-codegen` | Skip the `perry.codegen` commands of `package.json`. See [Project configuration](../getting-started/project-config.md). |
-| `--bundle-extensions <DIR>` | Compile the extensions found in this directory into the program. See [Native extensions](../plugins/native-extensions.md). |
+| `--no-codegen` | Skip the `perry.codegen` commands of `package.json`. See [codegen](package-json.md#codegen). |
+| `--bundle-extensions <DIR>` | Compile the `index.ts` of each directory inside this one into the program. It does not make the directories importable; [install a package](../native-libraries/overview.md) for that. |
 | `--enable-wasm-runtime` | Include WebAssembly support even if the source never names `WebAssembly`. |
 
 ## Output
@@ -117,13 +117,13 @@ them, the password included, on the command line.
 
 | Flag | What it does |
 |---|---|
-| `--fast-math` | Allow faster arithmetic whose last digits can differ from Node. See [Fast-math](fast-math.md). |
+| `--fast-math` | Allow faster arithmetic whose last digits can differ from Node. See [Fast-math](performance.md#fast-math). |
 | `--fp-contract off\|on\|fast` | Join a multiply and an add into one step (default: `off`, or `fast` with `--fast-math`). |
 | `--function-source full\|header` | How much source text `Function.toString()` keeps (default: `full`); `header` keeps the name and parameters. |
-| `--record-function-order` | Build a program that records which functions run first. See [Function order](function-order.md). |
+| `--record-function-order` | Build a program that records which functions run first. See [Function order](performance.md#function-order). |
 | `--function-order <FILE>` | Place the functions of a recording together, for a faster start. |
 | `--report-size` | Write a report of what takes space in the program, to `<output>.size-report.md`. |
-| `--facts production\|off\|dev` | Whether to analyze the whole program to make it faster (default: `production`). See [Whole-program analysis](whole-program-analysis.md). |
+| `--facts production\|off\|dev` | Whether to analyze the whole program to make it faster (default: `production`). See [Whole-program analysis](performance.md#whole-program-analysis). |
 | `--facts-budget <UNITS>` | Work limit of the whole-program analysis, in units (default: `unlimited`). |
 | `--facts-memory <GB>` | Memory limit of the whole-program analysis, in GB or `unlimited` (default: half the memory). |
 
@@ -131,15 +131,18 @@ them, the password included, on the command line.
 
 | Flag | What it does |
 |---|---|
-| `--lockdown` | Refuse a program that can start other programs or load native libraries. See [Lockdown](lockdown.md). |
+| `--lockdown` | Stop the build when a check finds a call that starts programs, or native libraries. See [Lockdown](security.md#lockdown). |
 | `--strict-dynamic-import` | Fail if a dynamic `import()` names a module only at run time. |
 | `--strict-unimplemented` | Fail if the source uses a Node API that Perry does not have. |
 | `--allow-computed-proto-writes` | Let `obj[key] = value` change the prototype when `key` is `"__proto__"`. |
 | `--allow-computed-builtin-writes` | Let `obj[key] = value` replace a built-in function. See [Replacing built-in functions](../language/limitations.md#replacing-built-in-functions). |
 | `--native-debug` | Check the memory of `"use native"` files while the program runs (macOS and Linux). See [Native files](../language/native-files.md). |
 | `--native-sanitize thread\|address` | Build `"use native"` files with an LLVM sanitizer (macOS and Linux). See [Sanitizers](../language/native-files.md#sanitizers). |
-| `--emit-attest` | Write a file with the program's hash, for `perry verify --attest`. See [Attestation](emit-attest.md). |
-| `--emit-sandbox` | Write a macOS sandbox profile for the program. See [Sandbox profiles](emit-sandbox.md). |
+| `--emit-attest` | Write a file with the program's hash, for `perry verify --attest`. See [Attestation](security.md#emit-attest). |
+| `--emit-sandbox` | Write a macOS sandbox profile for the program. See [Sandbox profiles](security.md#emit-sandbox). |
+
+To refuse `eval` and `new Function` with a text known only at run time, set
+`perry.eval = "error"`. See [Refusing code run from text](../language/limitations.md#refusing-eval).
 
 Without the two `--strict` flags the program builds, and throws an error only
 if it reaches such a line.
@@ -162,7 +165,7 @@ if it reaches such a line.
 ## Debugging the compiler
 
 For people who work on Perry, or who look for the reason of a slow or wrong
-program. [Compiler diagnostics](compiler-diagnostics.md) explains them.
+program. [Compiler diagnostics](debugging.md) explains them.
 
 | Flag | What it does |
 |---|---|
@@ -188,8 +191,7 @@ They work, but few people need them.
 |---|---|
 | `--host-surface`, `--native-…` | For libraries that a native host program links. See [Native host programs](native-hosts.md). |
 | `--print-api-manifest[=json\|markdown\|dts]` | Print the list of Node and Perry APIs that this version supports. Works without a command. |
-| `--no-auto-optimize` | Turn off the small runtime of [very small programs](../runtime/tiny-programs.md). |
-| `--minimal-stdlib`, `--strict-eval` | Have no effect; Perry accepts them so that existing scripts keep working. |
+| `--no-auto-optimize`, `--minimal-stdlib` | Turn off the small runtime of [very small programs](performance.md#smaller-programs). |
 
 ## Debug builds
 
@@ -223,20 +225,9 @@ Perry's runtime.
 
 ## Environment variables
 
-| Variable | What it does |
-|---|---|
-| `PERRY_NO_CACHE=1` | The same as `--no-cache`. |
-| `PERRY_CACHE_DIR` | The same as `--cache-dir`. |
-| `PERRY_TARGET_CPU` | The same as `--march`. |
-| `PERRY_DEBUG_BUILD=1` | The same as `--debug`. |
-| `PERRY_CODEGEN_MEMORY_MB` | Memory in megabytes that the compiler tries to stay within (default: from the free memory). |
-| `PERRY_FACTS_MODE`, `PERRY_FACTS_MAX_WORK`, `PERRY_FACTS_MAX_MEMORY` | The same as `--facts`, `--facts-budget` and `--facts-memory`; `0` means unlimited. |
-| `PERRY_LICENSE_KEY` | License key for `perry publish`. |
-| `PERRY_APPLE_CERTIFICATE_PASSWORD` | Password of the `.p12` certificate for `perry publish`. |
-| `PERRY_NO_UPDATE_CHECK=1` | Never look for a new version. See [Updates](updates.md). |
-
-A flag wins over its variable, and the variable wins over `perry.toml` and
-`package.json`.
+Many of these flags also have a variable. [Environment variables](environment.md) lists
+them all, with the flag that does the same. A flag wins over its variable, and the
+variable wins over `perry.toml` and `package.json`.
 
 ## See also
 

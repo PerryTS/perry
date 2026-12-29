@@ -4,7 +4,7 @@
 //! still names classes whose constructor-prologue stores are provable.
 //!
 //! Split out of `new.rs` to stay under the repo's 2000-line-per-file cap
-//! (`scripts/check_file_size.sh`).
+//! (`scripts/check/check_file_size.sh`).
 
 use crate::expr::FnCtx;
 

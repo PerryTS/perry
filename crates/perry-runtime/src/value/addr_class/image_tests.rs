@@ -46,7 +46,7 @@ fn image_size_covers_the_atom_hash_trailer() {
 fn native_string_validators_use_canonical_classifier() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = std::process::Command::new("python3")
-        .arg(root.join("scripts/string_validator_inventory.py"))
+        .arg(root.join("scripts/check/string_validator_inventory.py"))
         .output()
         .expect("source invariant requires Python 3");
     assert!(

@@ -24,7 +24,7 @@ perry-audio-miniaudio = { workspace = true }
 # runtime archive isn't linked on Android) next to libperry_stdlib.a, which
 # bundles one too. Both have the features of libperry_runtime.a: a function
 # they lack stays undefined, and the app fails to load ("cannot locate symbol";
-# scripts/check_stdlib_runtime_build.sh).
+# scripts/release/check_stdlib_runtime_build.sh).
 perry-runtime = { path = "../perry-runtime" }
 # Issue #552: native image processing (sharp). perry-stdlib doesn't cross-compile
 # to Android; perry-ext-sharp is the OpenSSL-free standalone with the same FFI

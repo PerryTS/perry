@@ -22,7 +22,7 @@
 //
 // STRUCTURE IS LOAD-BEARING. The single big `Promise.all` is what packs enough
 // lookups between two collections; the same total work split into many small
-// `Promise.all` calls (`benchmarks/app-patterns/kernels/promise_all_chains.ts`
+// `Promise.all` calls (`benchmarks/apps/promise_all_chains.ts`
 // is 1000 × 50) needs ~20× the work to hit the same window. Do not "simplify"
 // this to a loop of small combinator calls.
 //

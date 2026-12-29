@@ -30,7 +30,6 @@ const LINK_ENV_VARS: &[&str] = &[
     "PERRY_IOS_SYSROOT",
     "PERRY_MACOS_SYSROOT",
     "PERRY_TVOS_SYSROOT",
-    "PERRY_VISIONOS_SYSROOT",
     "ANDROID_NDK_HOME",
     "OHOS_SDK_HOME",
     "HARMONYOS_SDK_HOME",
@@ -289,7 +288,7 @@ fn compute_link_cache_state(
     feed_command_args(&mut hasher, cmd, &mut ctx)?;
     let stats = ctx.stats;
 
-    let link_fingerprint = perry_hex::encode(hasher.finalize());
+    let link_fingerprint = perry_codec::hex::encode(hasher.finalize());
     let manifest_name = format!(
         "{:016x}.json",
         super::super::object_cache::djb2_hash(output_identity.as_bytes())
@@ -827,7 +826,7 @@ fn hash_file_with_size(path: &Path) -> std::io::Result<(String, u64)> {
         size += n as u64;
         hasher.update(&buf[..n]);
     }
-    Ok((perry_hex::encode(hasher.finalize()), size))
+    Ok((perry_codec::hex::encode(hasher.finalize()), size))
 }
 
 fn resolve_program(program: &OsStr, cmd: &Command, cwd: &Path) -> Option<PathBuf> {

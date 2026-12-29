@@ -20,7 +20,7 @@ pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
 pub(super) use num_bigint::BigUint as RsaBigUint;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
-pub(super) use perry_base64::Engine as _;
+pub(super) use perry_codec::base64::Engine as _;
 pub(super) use perry_runtime::{
     JSValue, ObjectHeader, StringHeader, js_object_alloc, js_object_get_field_by_name,
     js_object_set_field_by_name, js_string_from_bytes,
@@ -468,8 +468,8 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
 }
 
 pub(crate) use crate::webcrypto::pq::{
-    PqAlgorithm, pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_public_key_from_pem,
-    pq_public_pem, pq_sign, pq_verify,
+    PqAlgorithm, pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_private_pem,
+    pq_public_key_from_pem, pq_public_pem, pq_sign, pq_verify,
 };
 
 pub(super) const ED25519_PRIVATE_PREFIX: &str = "PERRY-ED25519-PRIVATE:";
@@ -482,21 +482,23 @@ pub(super) const X25519_PUBLIC_PREFIX: &str = "PERRY-X25519-PUBLIC:";
 /// back into a KeyObject (#6302), and both sides must agree byte-for-byte or
 /// the `parse_*_surrogate` readers below reject the result.
 pub(crate) fn ed25519_private_surrogate(key: &ed25519_dalek::SigningKey) -> String {
-    let secret = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
-    let public = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let secret =
+        perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
+    let public = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(key.verifying_key().to_bytes());
     format!("{ED25519_PRIVATE_PREFIX}{secret}.{public}")
 }
 
 pub(crate) fn ed25519_public_surrogate(key: &ed25519_dalek::VerifyingKey) -> String {
-    let public = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
+    let public =
+        perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
     format!("{ED25519_PUBLIC_PREFIX}{public}")
 }
 
 pub(crate) fn parse_ed25519_private_surrogate(value: &str) -> Option<ed25519_dalek::SigningKey> {
     let rest = value.strip_prefix(ED25519_PRIVATE_PREFIX)?;
     let secret_b64 = rest.split('.').next()?;
-    let secret = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let secret = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(secret_b64.as_bytes())
         .ok()?;
     let secret: [u8; 32] = secret.as_slice().try_into().ok()?;
@@ -508,7 +510,7 @@ pub(crate) fn parse_ed25519_public_surrogate(value: &str) -> Option<ed25519_dale
         return Some(private.verifying_key());
     }
     let rest = value.strip_prefix(ED25519_PUBLIC_PREFIX)?;
-    let public = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let public = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(rest.as_bytes())
         .ok()?;
     let public: [u8; 32] = public.as_slice().try_into().ok()?;
@@ -609,18 +611,18 @@ pub(crate) fn curve25519_pem_from_surrogate(value: &str) -> Option<String> {
 }
 
 pub(crate) fn x25519_private_surrogate(secret: &[u8; 32]) -> String {
-    let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret);
+    let encoded = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(secret);
     format!("{X25519_PRIVATE_PREFIX}{encoded}")
 }
 
 pub(crate) fn x25519_public_surrogate(public: &[u8; 32]) -> String {
-    let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public);
+    let encoded = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public);
     format!("{X25519_PUBLIC_PREFIX}{encoded}")
 }
 
 pub(crate) fn parse_x25519_private_surrogate(value: &str) -> Option<[u8; 32]> {
     let rest = value.strip_prefix(X25519_PRIVATE_PREFIX)?;
-    let secret = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let secret = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(rest.as_bytes())
         .ok()?;
     secret.as_slice().try_into().ok()
@@ -633,7 +635,7 @@ pub(crate) fn parse_x25519_public_surrogate(value: &str) -> Option<[u8; 32]> {
         return Some(public.to_bytes());
     }
     let rest = value.strip_prefix(X25519_PUBLIC_PREFIX)?;
-    let public = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let public = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(rest.as_bytes())
         .ok()?;
     public.as_slice().try_into().ok()
@@ -996,14 +998,14 @@ pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
 }
 
 pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
-    let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(s.as_bytes())
         .ok()?;
     Some(RsaBigUint::from_bytes_be(&bytes))
 }
 
 pub(crate) fn b64u_uint(value: &RsaBigUint) -> String {
-    perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_bytes_be())
+    perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_bytes_be())
 }
 
 pub(crate) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
@@ -1145,7 +1147,8 @@ unsafe fn ec_jwk_object(
 ) -> Option<*mut ObjectHeader> {
     let (crv, point) = public_key.crv_and_point();
     let (x, y) = point.get(1..)?.split_at(point.len() / 2);
-    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let b64u =
+        |bytes: &[u8]| perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     let (x, y) = (b64u(x), b64u(y));
     let d = secret.map(b64u);
     let public: [(&[u8], &str); 4] = [(b"kty", "EC"), (b"x", &x), (b"y", &y), (b"crv", crv)];
@@ -1549,7 +1552,7 @@ fn pem_block_der<'a>(
     }
     // Also wiped when the end of the text is no base64.
     let mut der = Zeroizing::new(Vec::new());
-    let decoded = perry_base64::engine::general_purpose::STANDARD
+    let decoded = perry_codec::base64::engine::general_purpose::STANDARD
         .decode_vec(base64.as_bytes(), &mut der)
         .is_ok_and(|()| !der.is_empty());
     let headers = block.take(headers.unwrap_or(0));

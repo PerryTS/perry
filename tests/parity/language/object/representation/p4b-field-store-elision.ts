@@ -1,5 +1,5 @@
 // Representation-selection Phase 4b.1/4b.2: class-field store bookkeeping.
-// (RFC docs/representation-selection-rfc.md §5.7.)
+// (internals/representation.md §14.)
 //
 // 4b.1 retires `js_gc_note_slot_layout` and `js_string_addref_if_heap_string`
 // on Ptr<Shape>-proven class-field stores where each is provably dead. This

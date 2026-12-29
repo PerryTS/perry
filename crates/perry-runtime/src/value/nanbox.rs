@@ -213,7 +213,7 @@ pub extern "C" fn js_string_value_of(ptr: i64) -> f64 {
 /// NaN-box a `StringHeader*` so a heap string key can live in a
 /// [`crate::gc::RuntimeHandleScope`] slot as an ordinary `Nanbox` root — marked
 /// AND rewritten — instead of a `RawTagged` one that would have to be read back
-/// through `get_raw_const_ptr` (which `scripts/raw_handle_debt.py` counts).
+/// through `get_raw_const_ptr` (which `scripts/check/raw_handle_debt.py` counts).
 ///
 /// Unlike [`js_nanbox_string`] this NEVER allocates for a null pointer: it is
 /// used to root a value *before* the next collection point, so allocating here

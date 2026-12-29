@@ -1,0 +1,1 @@
+In a function body with both `function P` and `var P = function ...`, the initializer of the `var` runs in its place. It ran before all other statements, so a wrapper such as `var orig = f; var f = function () { return orig(); }` called itself without end.

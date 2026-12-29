@@ -1,43 +1,62 @@
-# Supported TypeScript Features
+# What works
 
-Perry compiles a practical subset of TypeScript to native code. This page lists what's supported.
+This page shows the TypeScript and JavaScript that Perry compiles. Start here if you want to
+know whether your code will build; [What does not work](limitations.md) has the exceptions.
 
-## Primitive Types
+You can write TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`) or JavaScript (`.js`, `.jsx`, `.mjs`,
+`.cjs`), and mix both. Everything on this page works in JavaScript too, without the types.
+
+| Subject | What works |
+|---|---|
+| Values | numbers, strings, booleans, `bigint`, `symbol`, `null`, `undefined` |
+| Functions | default and rest parameters, closures, generators, `async`, `for await` |
+| Classes | inheritance, getters, static and `#private` members, static blocks, extending built-ins such as `Error`, `Array` or `Map` |
+| Objects | destructuring, spread, computed keys, `?.`, `??`, `Object.defineProperty`, `Proxy`, `Reflect` |
+| Collections | `Array`, typed arrays, `Map`, `Set`, `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` |
+| Text | template strings, tagged templates, regular expressions with lookbehind and named groups |
+| Data | `JSON`, `Date`, `Temporal`, `Intl` |
+| Modules | `import`, `export`, `import type`, top-level `await`, `require`, `import()` of a fixed name |
+| Errors | `try`, `catch`, `finally`, `Error.cause`, `using` |
+| TypeScript | enums, interfaces, generics, namespaces, parameter properties, [some decorators](decorators.md) |
+
+## Types
+
+Types help you and your editor. Perry removes them and does not check them:
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:primitives}}
+{{#include ../../examples/language/supported_features.ts:interfaces}}
 ```
 
-All primitives are represented as 64-bit NaN-boxed values at runtime.
+### Checking types {#type-checking}
 
-## Variables and Constants
+Install this version of TypeScript, which is the only one that Perry works with, and add
+`--type-check`:
 
-```typescript
-{{#include ../../examples/language/supported_features.ts:variables}}
+```bash
+npm install --save-dev typescript@7.1.2
+perry compile main.ts -o app --type-check
 ```
 
-Perry infers types from initializers — `let x = 5` is inferred as `number` without an explicit annotation.
+The project needs a `tsconfig.json`. Type errors then stop the build. If TypeScript is missing
+or has another version, Perry prints a warning and compiles without checking, so run `tsc` in
+CI as well.
 
-## Functions
+A wrong type does not break a program: Perry looks at the values too. A cast with `as` changes
+nothing at run time, as in Node.js.
+
+## Functions and classes
 
 ```typescript
 {{#include ../../examples/language/supported_features.ts:functions}}
 ```
 
-## Classes
-
 ```typescript
 {{#include ../../examples/language/supported_features.ts:classes}}
 ```
 
-Supported class features:
-- Constructors
-- Instance and static methods
-- Instance and static properties
-- Inheritance (`extends`)
-- Method overriding
-- `instanceof` checks (via class ID chain)
-- Singleton patterns (static method return type inference)
+```typescript
+{{#include ../../examples/language/supported_features.ts:closures}}
+```
 
 ## Enums
 
@@ -45,194 +64,90 @@ Supported class features:
 {{#include ../../examples/language/supported_features.ts:enums}}
 ```
 
-Enums are compiled to constants and work across modules.
-
-## Interfaces and Type Aliases
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:interfaces}}
-```
-
-Interfaces and type aliases are erased at compile time (like `tsc`). They exist only for documentation and editor tooling.
-
-## Arrays
+## Arrays, objects and collections
 
 ```typescript
 {{#include ../../examples/language/supported_features.ts:arrays}}
 ```
 
-Generic `Array.prototype` methods box Symbol receivers with `ToObject`.
-Without an inherited `length`, the wrapper has array-like length zero;
-mutators such as `reverse` and `sort` return that Symbol wrapper.
-
-## Objects
-
 ```typescript
 {{#include ../../examples/language/supported_features.ts:objects}}
 ```
-
-## Destructuring
 
 ```typescript
 {{#include ../../examples/language/supported_features.ts:destructuring}}
 ```
 
-## Template Literals
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:template-literals}}
-```
-
-## Spread and Rest
-
 ```typescript
 {{#include ../../examples/language/supported_features.ts:spread-rest}}
 ```
-
-## Closures
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:closures}}
-```
-
-Perry performs closure conversion — captured variables are stored in heap-allocated closure objects.
-
-## Async/Await
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:async-await}}
-```
-
-Perry compiles async functions to a state machine driven by its own event loop (turnloop).
-
-## Promises
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:promises}}
-```
-
-## Generators
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:generators}}
-```
-
-## Map and Set
-
-Both `Map` and `WeakMap` support `getOrInsert(key, value)` and
-`getOrInsertComputed(key, callback)`. An existing entry wins even when its
-value is `undefined`. For a missing key, the computed form calls
-`callback(key)`, stores its return value and returns it. This store replaces
-any value the callback inserted for the same key.
-
-The Set methods `union`, `intersection`, `difference`, `symmetricDifference`,
-`isSubsetOf`, `isSupersetOf` and `isDisjointFrom` accept a set-like object
-with a numeric size and callable `has` and `keys` properties. A Map qualifies
-because its `keys()` iterator yields the keys used by `has()`. The four
-methods that return a Set use the method's own realm.
 
 ```typescript
 {{#include ../../examples/language/supported_features.ts:map-set}}
 ```
 
-## Regular Expressions
+`Map` and `WeakMap` also have `getOrInsert` and `getOrInsertComputed`, and `Set` has `union`,
+`intersection`, `difference` and the other set methods.
+
+Iterators have `map`, `filter`, `take`, `drop`, `flatMap`, `reduce`, `toArray`, `some`, `find`
+and the rest, and also `join(separator)` and `includes(value)`.
+
+## Asynchronous code
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:regex}}
+{{#include ../../examples/language/supported_features.ts:async-await}}
 ```
-
-## Error Handling
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:errors}}
+{{#include ../../examples/language/supported_features.ts:promises}}
 ```
-
-## JSON
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:json}}
+{{#include ../../examples/language/supported_features.ts:generators}}
 ```
 
-## typeof and instanceof
+## Text and regular expressions
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:typeof-instanceof}}
+{{#include ../../examples/language/supported_features.ts:template-literals}}
 ```
-
-`typeof` checks NaN-boxing tags at runtime. `instanceof` walks the class ID chain.
-
-## Modules
-
-ES module syntax is fully supported: named exports, default exports, and
-re-exports.
-
-The exporting module:
-
-```typescript
-{{#include ../../examples/language/modules/utils.ts:exports}}
-```
-
-The importing module:
-
-```typescript
-{{#include ../../examples/language/modules/main.ts:imports}}
-```
-
-Top-level `this` follows the module goal. In an ES module it is `undefined`,
-per ECMA-262 §16.2.1.6.4; Perry treats a file as an ES module when its extension
-or nearest `package.json` says so (`.mjs`, `.mts`, `"type": "module"`) or when
-the source itself has an `import`/`export` declaration. A CommonJS file keeps
-the CommonJS meaning: top-level `this` is the `module.exports` stand-in object
-(not `globalThis`).
-
-## BigInt
-
-```typescript
-{{#include ../../examples/language/supported_features.ts:bigint}}
-```
-
-## String Methods
 
 ```typescript
 {{#include ../../examples/language/supported_features.ts:string-methods}}
 ```
 
-## Math
-
 ```typescript
-{{#include ../../examples/language/supported_features.ts:math}}
+{{#include ../../examples/language/supported_features.ts:regex}}
 ```
 
-## Date
+## Errors
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:date}}
+{{#include ../../examples/language/supported_features.ts:errors}}
 ```
 
-## Console
+## Modules
+
+The module that exports:
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:console}}
+{{#include ../../examples/language/modules/utils.ts:exports}}
 ```
 
-As in Node, the `console` methods write through `process.stdout.write` or `process.stderr.write` when a program replaces it, on the stream or on its prototype (`process.stdout` and `process.stderr` do not own `write`; they inherit it): one `write(line, errorHandler)` call per line, with `this` set to the stream. An exception thrown by the replacement is swallowed, except a stack overflow.
-
-## Garbage Collection
-
-Perry uses a tracing generational collector with automatic allocation-pressure and safepoint scheduling. You can also request collection explicitly:
+The module that imports:
 
 ```typescript
-{{#include ../../examples/language/supported_features.ts:gc}}
+{{#include ../../examples/language/modules/main.ts:imports}}
 ```
 
-Copying minors, non-moving fallbacks and full sweeps cooperate with precise generated roots and runtime root scanners. Conservative stack scanning is diagnostic-only. See the [memory model](../internals/memory-model.md) for allocation and rooting details.
+A file is an ES module if it has `import` or `export`, or if its ending or the nearest
+`package.json` says so. `this` outside a function is then `undefined`, and in a CommonJS file
+`module.exports`.
 
-## JSX/TSX
+## JSX
 
-Perry's parser and HIR understand JSX syntax (parsed via SWC, lowered in
-`crates/perry-hir/src/jsx.rs`) and `.tsx` files link through Perry's built-in
-`jsx()` / `jsxs()` runtime path. You do not need a local
-`react/jsx-runtime` package just to compile TSX.
+`.tsx` and `.jsx` files work without a package. Perry has its own `jsx()` function with HTML
+tags, fragments and function components:
 
 ```tsx
 import { Box, Text } from "perry/tui";
@@ -241,89 +156,36 @@ function Greeting({ name }: { name: string }) {
   return <Text>{`Hello, ${name}!`}</Text>;
 }
 
-const page = <div className="card"><Greeting name="Perry" /></div>;
-const app = <Box><Greeting name="TUI" /></Box>;
+const app = <Box><Greeting name="Perry" /></Box>;
 ```
 
-JSX elements are transformed to function calls via the `jsx()` / `jsxs()`
-runtime. Perry's built-in adapter supports HTML-style intrinsic tags,
-fragments, function components, and compile-time rewrites for `perry/tui`
-`Box` / `Text` so those TUI JSX forms lower to the same native builders as the
-function-call form.
+This is not React: there are no hooks of React and no DOM. For [`perry/ui`](../ui/overview.md)
+write function calls instead of JSX. Solid is supported, see
+[`jsx`](../cli/package-json.md#jsx).
 
-Caveat: this is Perry's TSX runtime, not React DOM or full React reconciler
-semantics. For `perry/ui`, or for `perry/tui` intrinsics whose JSX rewrite has
-not landed yet, the function-call form remains the canonical native API.
+## Code that runs while compiling
 
-## JavaScript (`.js`) Input
-
-Perry is a TypeScript compiler, but TypeScript is a superset of JavaScript — so
-Perry also compiles plain JavaScript. `.js`, `.cjs`, `.mjs`, and `.jsx` files are
-parsed as JavaScript (decorators, JSX, and import attributes enabled) and lowered
-through the exact same native pipeline as `.ts`. No type annotations are required.
-
-```bash
-perry compile src/main.js -o myapp
-./myapp
-```
-
-Dynamic evaluation and CommonJS have supported paths, with limits on interpreter behavior and runtime module loading. See [Limitations](limitations.md) for the current boundaries.
-
-## Build-time macro imports
-
-An import with `with { type: "macro" }` calls its exported functions during
-compilation and replaces each call with its JSON result:
+An import with `type: "macro"` calls the function during the compile and puts the result in
+its place:
 
 ```typescript,no-test
 import { readTemplates } from "./templates.macro.ts" with { type: "macro" };
 const templates = await readTemplates();
 ```
 
-Perry compiles a temporary native runner using its own compiler and host
-runtime; Node and Bun are not required. The runner awaits Promise results.
-Calls in one importing module share the macro module instance and execute in
-syntax traversal order, with nested calls evaluated before their consumers. Each result is captured
-before later calls can mutate the macro module's objects; static arguments
-receive JSON values rather than references into an earlier result.
-Macro calls run on every compilation, so changes to build-time input files are
-observed even when ordinary compilation caching is enabled. The macro import
-and its initializer do not enter the application's runtime
-module graph.
+- The arguments must be known while compiling: constants, or results of other macros.
+- The result must be `null`, a boolean, a string, a finite number, or an array or object of
+  these. Anything else, or an error in the macro, stops the build.
+- Macros run at every compile, also when nothing changed.
+- A macro reads the files of the computer that compiles. Return their content; the files are
+  not put into the program.
 
-Arguments must be statically known. JSON literals, arrays, objects, constant
-bindings, arithmetic, conditionals, templates and earlier macro results have
-supported paths. Object-valued constants must be used only in static macro
-arguments; aliases or other uses are conservatively refused. Dynamic calls,
-spread arguments, and escaping macro function bindings are compile errors
-naming the import. Type annotations do not establish static values.
+## Garbage collection
 
-Results support null, booleans, Unicode scalar strings, finite numbers other
-than negative zero, dense arrays and
-plain objects. Object property order and own data keys are preserved. Functions,
-undefined, symbols, BigInt, cycles, accessors, non-enumerable properties and
-unsupported object instances fail compilation. Bun extensions such as Blob
-and Response serialization are not supported. A thrown error, rejected Promise
-or recursive macro expansion also fails compilation with the import identified.
+Memory is freed by itself. To start a collection yourself:
 
-Macro file reads access the build machine's files. A macro's `import.meta.url`
-identifies its real source file while the native runner executes, including
-when the application uses `--source-root`. Inline the contents that the installed
-application needs; an ordinary runtime file read is not packaged by this feature.
-Runtime `import.meta` lowering is unchanged.
+```typescript
+{{#include ../../examples/language/supported_features.ts:gc}}
+```
 
-## Node.js Compatibility
-
-Perry implements a large, real (non-stub) slice of the Node.js standard library —
-`fs`, `http`/`https`/`http2`, `net`/`tls`, `dns`/`dgram`, `crypto`, `stream`
-(+ `stream/web`), `events`, `child_process`, `cluster`, `worker_threads`, `zlib`,
-`process`, `async_hooks` / `AsyncLocalStorage`, `Atomics` / `SharedArrayBuffer`,
-and the WHATWG web globals (`fetch`, `URL`, streams, `structuredClone`,
-WebCrypto, …). Against Node's own test suite (node v26, 53 `node:*` modules)
-Perry passes ~97% of cases, with overall Node/TypeScript compatibility around
-95%. The per-module surface and remaining gaps are tracked in
-`docs/runtime-parity-gaps.md`.
-
-## Next Steps
-
-- [Type System](type-system.md) — Type inference and checking
-- [Limitations](limitations.md) — What's not supported yet
+[Explicit memory control](../internals/explicit-memory.md) has more.

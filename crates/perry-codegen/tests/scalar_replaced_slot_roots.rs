@@ -8,7 +8,7 @@
 //! between the store and the read swept the value out from under the alloca.
 //!
 //! The end-to-end proof is `tests/parity/language/object/representation/scalar-replaced-locals.ts`
-//! on the `cons_scan_off` arm of `scripts/gc_repsel_matrix.sh` — the only
+//! on the `cons_scan_off` arm of `scripts/gc/gc_repsel_matrix.sh` — the only
 //! configuration where the bug is observable, because every automatic
 //! collection otherwise forces a conservative native-stack scan that pins the
 //! alloca by accident. These tests pin the *codegen contract* that arm depends

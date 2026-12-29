@@ -21,10 +21,6 @@ pub struct LockArgs {
     #[arg(long, default_value = ".", value_name = "DIR")]
     pub project_root: PathBuf,
 
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub input: Option<PathBuf>,
-
     /// Platform the build is for (default: this computer)
     #[arg(long)]
     pub target: Option<String>,
@@ -71,7 +67,6 @@ fn scan_archives(
     format: crate::OutputFormat,
     collect: impl FnOnce(
         &std::path::Path,
-        Option<&std::path::Path>,
         Option<&str>,
         crate::OutputFormat,
     ) -> Result<Vec<crate::commands::perry_lock::ArchiveEntry>>,
@@ -80,12 +75,7 @@ fn scan_archives(
         args.target.clone(),
         args.wasi_preview.as_deref(),
     )?;
-    collect(
-        &args.project_root,
-        args.input.as_deref(),
-        target.as_deref(),
-        format,
-    )
+    collect(&args.project_root, target.as_deref(), format)
 }
 
 /// Entry point for `perry lock`. Discovers every prebuilt archive
@@ -159,7 +149,6 @@ mod tests {
     fn mode_prefers_frozen_when_set() {
         let args = LockArgs {
             project_root: ".".into(),
-            input: None,
             target: None,
             wasi_preview: None,
             update: vec![],
@@ -173,7 +162,6 @@ mod tests {
     fn mode_update_with_packages() {
         let args = LockArgs {
             project_root: ".".into(),
-            input: None,
             target: None,
             wasi_preview: None,
             update: vec!["pkg-a".into(), "pkg-b".into()],
@@ -190,7 +178,6 @@ mod tests {
     fn mode_update_all_no_packages() {
         let args = LockArgs {
             project_root: ".".into(),
-            input: None,
             target: None,
             wasi_preview: None,
             update: vec![],
@@ -207,7 +194,6 @@ mod tests {
     fn mode_default_when_nothing_set() {
         let args = LockArgs {
             project_root: ".".into(),
-            input: None,
             target: None,
             wasi_preview: None,
             update: vec![],
@@ -220,7 +206,6 @@ mod tests {
     fn args(target: Option<&str>, preview: Option<&str>) -> LockArgs {
         LockArgs {
             project_root: ".".into(),
-            input: None,
             target: target.map(String::from),
             wasi_preview: preview.map(String::from),
             update: vec![],
@@ -234,7 +219,7 @@ mod tests {
         scan_archives(
             &args(target, preview),
             crate::OutputFormat::Text,
-            |_, _, t, _| {
+            |_, t, _| {
                 *seen.borrow_mut() = Some(t.map(String::from));
                 Ok(vec![])
             },
@@ -263,7 +248,7 @@ mod tests {
         let err = scan_archives(
             &args(Some("wasm32-wasip1"), Some("2")),
             crate::OutputFormat::Text,
-            |_, _, _, _| panic!("scanned"),
+            |_, _, _| panic!("scanned"),
         )
         .unwrap_err()
         .to_string();

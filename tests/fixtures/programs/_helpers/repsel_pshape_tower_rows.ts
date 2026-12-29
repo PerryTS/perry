@@ -32,7 +32,7 @@ export class Row {
 // `r` inside the `map` callback has no static class, so `r.pick()` lowers to
 // the class-id switch tower (`idispatch.*`) rather than to either of the two
 // guard-dominated routing sites. Same shape as
-// `benchmarks/app-patterns/kernels/batch.ts`'s `rows.map((r) => r.rescore(1.5))`.
+// `benchmarks/apps/batch.ts`'s `rows.map((r) => r.rescore(1.5))`.
 export function pickAll(rows: Row[]): number[] {
     return rows.map((r) => r.pick());
 }

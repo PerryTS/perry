@@ -106,27 +106,28 @@ const ERROR_EXPLANATIONS: &[ErrorExplanation] = &[
     ErrorExplanation {
         code: "D002",
         title: "eval() Usage",
-        description: r#"eval() executes code at runtime, which cannot be compiled ahead-of-time.
+        description: r#"Perry compiles eval() when it can read the text in your source. Text known only at run
+time runs in Perry's interpreter, which does not support all of the language.
 
-Perry compiles TypeScript to native machine code at build time. eval() would require
-including an entire JavaScript runtime in the compiled binary, defeating the purpose of
-native compilation."#,
-        example: Some("eval(userCode);  // Cannot be compiled"),
+These throw a TypeError when the text is run: class declarations, async and generator
+functions, bigint literals, tagged templates and getters."#,
+        example: Some("eval(userCode);  // Runs in the interpreter"),
         suggestion: Some(
-            r#"Alternatives:
-1. Use a configuration-driven approach instead of code generation
-2. Pre-compile known code patterns into separate functions
-3. Use a switch/case for a finite set of operations"#,
+            "Keep the text to simple code, or write the code in a source file so Perry compiles it.",
         ),
         related: &["D003", "D001"],
     },
     ErrorExplanation {
         code: "D003",
         title: "new Function() Usage",
-        description: "new Function() creates functions from strings at runtime, which cannot be compiled ahead-of-time.",
-        example: Some("const fn = new Function('x', 'return x + 1');"),
+        description: r#"Perry compiles new Function() when it can read the text in your source. Text known only at
+run time runs in Perry's interpreter, which does not support all of the language.
+
+These throw a TypeError when the text is run: class declarations, async and generator
+functions, bigint literals, tagged templates and getters."#,
+        example: Some("const fn = new Function('x', userCode);  // Runs in the interpreter"),
         suggestion: Some(
-            "Define the function statically or use a lookup table of pre-defined functions.",
+            "Keep the text to simple code, or write the function in a source file so Perry compiles it.",
         ),
         related: &["D002", "D001"],
     },

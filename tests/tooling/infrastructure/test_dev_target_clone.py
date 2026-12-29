@@ -33,8 +33,8 @@ class CloneOfALaterBuild(unittest.TestCase):
             path = self.built / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
-        (self.built / "scripts").mkdir()
-        for name in ("scripts/dev_build.sh", "scripts/dev_target_clone.py", "rust-toolchain.toml"):
+        (self.built / "scripts/build").mkdir(parents=True)
+        for name in ("scripts/dev_build.sh", "scripts/build/dev_target_clone.py", "rust-toolchain.toml"):
             shutil.copy(PROJECT / name, self.built / name)
         self.run_in(self.built, "cargo", "generate-lockfile", "--offline")
         self.run_in(self.built, "git", "init", "-q")

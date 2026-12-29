@@ -23,7 +23,7 @@ pub(super) fn resolve(
     // Link the prebuilt runtime/stdlib/wrapper archives; the installer
     // generated after codegen installs exactly the optional features this
     // program needs, and the linker drops the rest. `--no-auto-optimize` and
-    // the legacy `--minimal-stdlib` are accepted no-ops: nothing is rebuilt.
+    // `--minimal-stdlib` change nothing here: they only turn off the tiny program.
     let _ = args.no_auto_optimize;
     let mut optimized_libs: Option<OptimizedLibs> = if native_link_set_skipped {
         None

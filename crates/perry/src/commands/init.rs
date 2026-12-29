@@ -104,7 +104,7 @@ pub fn run(args: InitArgs, format: OutputFormat, _use_color: bool) -> Result<()>
     fs::create_dir_all(&src_dir)?;
 
     match format {
-        OutputFormat::Text => println!("Creating new perry project '{}'...\n", name),
+        OutputFormat::Text => println!("Creating the project '{}'...\n", name),
         OutputFormat::Json => {}
     }
 
@@ -195,8 +195,7 @@ pub fn run(args: InitArgs, format: OutputFormat, _use_color: bool) -> Result<()>
         OutputFormat::Text => {
             println!("\nDone! Next steps:");
             println!("  cd {}", project_path.display());
-            println!("  perry compile src/main.ts");
-            println!("  ./main");
+            println!("  perry run");
         }
         OutputFormat::Json => {
             let result = serde_json::json!({

@@ -31,7 +31,7 @@ Regular files import and call `checksum` like any other function.
 - `__platform__`, see [One file for several systems](#one-file-for-several-systems).
 
 Strings, closures, regular arrays and objects, inheritance, generics, `throw` and
-`async` are compile errors for now, and so is a call of a regular function.
+`async` are compile errors, and so is a call of a regular function.
 
 ## Nothing is checked
 
@@ -69,7 +69,7 @@ that was never freed.
   says where a thread started that was never joined, and stops at a `join` of a
   thread that was joined before. It does not find two threads that use the same
   memory at the same time; [`--native-sanitize thread`](#sanitizers) does.
-- Windows has no threads in native files yet.
+- On Windows, native files have no threads.
 
 ## Sanitizers
 
@@ -100,7 +100,7 @@ report when it makes a mistake.
   `ASAN_OPTIONS=detect_leaks=0` turns that off.
 - The flag is for programs on macOS and Linux, one sanitizer per build, and not
   together with `--native-debug`. Clang links the program, with the sanitizer
-  libraries that come with it (compiler-rt); clang 23 is the one that is tested.
+  libraries that come with it (compiler-rt).
 
 ## Checksums
 
@@ -120,7 +120,7 @@ that the program is compiled for must have the instruction:
 | Compiled for | CRC-32C |
 | --- | --- |
 | x86-64 on Linux, macOS and Windows, Macs with Apple silicon | the instruction |
-| 64-bit ARM on Linux, Android and iOS | a table, about 20 times slower |
+| 64-bit ARM on Linux, Android and iOS | a table, much slower |
 | The same with a `--march` that has the instruction, such as `neoverse-n1` | the instruction |
 | x86-64 with `--march x86-64` or `generic` | a table |
 
@@ -154,7 +154,7 @@ export function writeZeros(fd: i32, n: u32): i64 {
 - `null` goes as `NULL`, for a parameter whose type ends in `| null`.
 - The result is a number, a boolean or `void`. Declare a pointer that C returns
   as `u64`, and make an object or an array of it with `fromAddress`.
-- A string, a function and a struct that C takes as a value have no form yet.
+- Strings, functions and structs that C takes as a value are not supported.
   A declaration with a string or a function is a compile error. A path is its
   bytes in a `Uint8Array` with a 0 byte after them.
 

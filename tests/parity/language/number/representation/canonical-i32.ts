@@ -1,5 +1,5 @@
 // Representation-selection Phase 1: canonical unboxed i32 locals
-// (PERRY_CANONICAL_I32_LOCALS, RFC docs/representation-selection-rfc.md).
+// (PERRY_CANONICAL_I32_LOCALS, internals/representation.md).
 //
 // Exercises every seam of the canonical-i32 storage model against Node:
 //  - an eligible strictly-i32-bounded accumulator whose value flows to boxed

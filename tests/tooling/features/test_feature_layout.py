@@ -17,9 +17,9 @@ class FeatureLayoutTests(unittest.TestCase):
     def test_default_layout_preserves_reports_and_check(self):
         with tempfile.TemporaryDirectory(prefix="perry-feature-layout-") as tmp:
             root = Path(tmp)
-            scripts = root / "scripts"
-            scripts.mkdir()
-            shutil.copy2(REPO_ROOT / "scripts/gen_feature_matrix.py", scripts)
+            scripts = root / "scripts/generate"
+            scripts.mkdir(parents=True)
+            shutil.copy2(REPO_ROOT / "scripts/generate/gen_feature_matrix.py", scripts)
             features = root / "tests/features"
             probes = features / "probes"
             probes.mkdir(parents=True)

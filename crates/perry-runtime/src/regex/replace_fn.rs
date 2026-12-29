@@ -467,7 +467,7 @@ fn replacement_is_callable(value: f64) -> bool {
 /// re-read, so two receivers compose by NESTING: the inner call runs `coerce`
 /// and re-reads `b`, the outer then re-reads `a`. Neither pre-call address is
 /// ever bound, which is the property `across_*` exists to provide (#7341) and
-/// the one `scripts/raw_handle_debt.py` counts. `path::value_args`'
+/// the one `scripts/check/raw_handle_debt.py` counts. `path::value_args`'
 /// `with_two_headers` uses the same nesting for the same reason.
 ///
 /// Both receivers are rooted BEFORE `coerce` runs, so a collection inside it

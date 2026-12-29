@@ -5,7 +5,7 @@ uses the same generated path. Record the admission rule, the workload and
 compiler snapshot, and evidence of emitted code before attributing a result
 to that mechanism.
 
-The [mechanism index](https://github.com/PerryTS/perry/blob/main/scripts/codegen_mechanisms.json)
+The [mechanism index](https://github.com/PerryTS/perry/blob/main/crates/perry-codegen/docs/codegen_mechanisms.json)
 starts with the per-site concat cache from
 [#9514](https://github.com/PerryTS/perry/pull/9514), following the correction in
 [#9824](https://github.com/PerryTS/perry/issues/9824#issuecomment-5554137476).
@@ -34,7 +34,7 @@ the ordinary fused helper and process-wide memo without this per-site diamond.
 `PERRY_CONCAT_SITE_CACHE=0` disables the lowering **when compiling the program**.
 
 The counted-loop shape in
-[`bench_object_property.ts`](https://github.com/PerryTS/perry/blob/main/benchmarks/suite/bench_object_property.ts)
+[`classes/property-access.ts`](https://github.com/PerryTS/perry/blob/main/benchmarks/classes/property-access.ts)
 is admitted: `"field_" + j` has `j` in `0..19`. Fresh object compilation with
 the codegen at `d36a1af0c` produced three tables and three fill call sites;
 disabling the cache produced none. Both builds retained the ordinary helper.
@@ -54,11 +54,11 @@ From the repository root, using the compiler whose behavior you want to audit:
 
 ```sh
 PERRY_NO_CACHE=1 PERRY_NO_AUTO_OPTIMIZE=1 PERRY_LLVM_KEEP_IR=1 PERRY_CONCAT_SITE_CACHE=1 \
-  perry compile benchmarks/suite/bench_object_property.ts \
+  perry compile benchmarks/classes/property-access.ts \
   --no-link --keep-intermediates -o /tmp/concat-on.o 2>/tmp/concat-on.log
 PERRY_NO_CACHE=1 PERRY_NO_AUTO_OPTIMIZE=1 PERRY_LLVM_KEEP_IR=1 \
   PERRY_CONCAT_SITE_CACHE=0 \
-  perry compile benchmarks/suite/bench_object_property.ts \
+  perry compile benchmarks/classes/property-access.ts \
   --no-link --keep-intermediates -o /tmp/concat-off.o 2>/tmp/concat-off.log
 nm -u /tmp/concat-on.o | rg 'js_string_concat_site_value'
 nm -u /tmp/concat-off.o | rg 'js_string_concat_site_value'

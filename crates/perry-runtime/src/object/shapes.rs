@@ -222,8 +222,7 @@ pub(crate) struct ShapeIndex {
     /// Keyed with [`crate::fast_hash::PtrHasher`], not the std default: the
     /// key is ALREADY a well-distributed FNV-1a hash, so running SipHash over
     /// it again buys no distribution and costs real time. On
-    /// `bench_populated_delete.ts` — perry's worst object-model gap against
-    /// node — `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
+    /// deletes from populated objects, `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
     /// self time**, second only to the lookup that performs them.
     slots: SlotIndex,
 }
@@ -6715,7 +6714,7 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
             continue;
         };
         let mut addr = indexed as usize;
-        // The census gate (`scripts/shape_descriptor_census.py`) pins this
+        // The census gate (`scripts/check/shape_descriptor_census.py`) pins this
         // exact two-armed expression so that a sabotage which widens the gate
         // or swaps the arms is red, and its own self-test sabotages this very
         // literal.

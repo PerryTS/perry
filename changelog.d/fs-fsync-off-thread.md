@@ -1,0 +1,1 @@
+- `fs.fsync`, `fs.fdatasync`, `FileHandle.sync` and `FileHandle.datasync` wait for the disk on the blocking pool. Before, they stopped the whole program for the time of the sync, although their form is asynchronous. A `FileHandle` that is closed meanwhile closes after its syncs, and `sync` of a closed handle is rejected with `EBADF`, both as in Node.js.

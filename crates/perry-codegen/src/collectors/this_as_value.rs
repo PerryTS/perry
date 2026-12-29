@@ -200,7 +200,7 @@ pub fn class_chain_extends_builtin_error(
 /// classes (`class Leaf extends Mid`, `class Mid extends EventEmitter`) and it
 /// must NOT fire for a chain that bottoms out in an ordinary user class — that
 /// instance is fully modeled and keeping it scalar-replaced is a real win
-/// (guarded by `scripts/run_issue_945_scalar_method_ir_guard.sh`).
+/// (guarded by `scripts/test/run_scalar_method_ir_guard.sh`).
 ///
 /// Generalizes [`class_chain_extends_builtin_error`] (#573), which stays as-is
 /// because it is name-keyed and therefore also fires for a *locally shadowed*

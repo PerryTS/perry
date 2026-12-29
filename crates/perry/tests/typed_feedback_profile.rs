@@ -60,7 +60,7 @@ fn capture_replay_guard_failure_and_semantic_parity() {
     let trace_path = dir.join("capture-trace.json");
     let captured = run(dir, "capture", false, Some(&trace_path));
     let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/typed-feedback-profile.py");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/debug/typed_feedback_profile.py");
     success(
         Command::new("python3")
             .arg(&script)
@@ -221,7 +221,7 @@ fn explicit_malformed_profile_has_actionable_diagnostic() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("scripts/typed-feedback-profile.py"),
+            stderr.contains("scripts/debug/typed_feedback_profile.py"),
             "{stderr}"
         );
     }

@@ -1,6 +1,6 @@
 // P2 typed signatures (DESIGN-p2 rev 2.3 §5): the function controls. Each
 // line is exact against node with the fact on, off and in check mode;
-// scripts/p2-signature-controls.py asserts the IR shape of each.
+// tests/integration/facts/signature_controls.py asserts the IR shape of each.
 // A loop bound the compiler cannot fold keeps each loop as written (E3 joins
 // the copies of one source call: a static loop's unrolled copies, the two
 // arms of a for…of, a callee the inliner copied into its callers).

@@ -188,7 +188,7 @@ The existing ordinary object header has no owned-index field. Subclasses
 retain their own class IDs, use parent-class registry traversal for weak
 branding, and find `__perry_wk_entries` through a potentially allocating
 by-name property access. Native payloads are also not a drop-in replacement:
-`native_payload.rs` and `docs/native-payload-pattern.md` forbid JS values,
+`native_payload.rs` and [Native payloads](native-payload.md) forbid JS values,
 NaN-boxed bits and GC pointers in `Box<T>`. Nothing traces or rewrites those
 contents. Moving the current raw key index there would invalidate its
 relocation and address-reuse safety argument.

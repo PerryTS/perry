@@ -130,7 +130,7 @@ fn hmac_end_finalizes_and_a_finalized_hmac_ends_empty() {
     hmac_step(&mut p, StreamOp::WRITE, b"abc");
     let (status, _, tag) = hmac_step(&mut p, StreamOp::FINAL, &[]);
     assert_eq!(status, StepStatus::ENDED);
-    assert_eq!(perry_hex::encode(&tag)[..16], *"342e519ce0ad6c03");
+    assert_eq!(perry_codec::hex::encode(&tag)[..16], *"342e519ce0ad6c03");
     assert!(
         p.state.is_none() && p.finalized,
         "end() finalizes the Hmac as digest() does"

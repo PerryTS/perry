@@ -6,7 +6,7 @@
 //! guard's plain-double half (`lower_call::index_split`), and the remaining
 //! direct routes with an integer array-index proof. The clone body therefore
 //! takes those parameters as raw `i32` (the representation-selection
-//! specialized ABI, RFC §5.4, with an `I32` slot), under
+//! specialized ABI, `internals/representation.md` §4, with an `I32` slot), under
 //! [`raw_body_name`]. The routes that hold the proved `i32` (the guard and the
 //! split) pass it straight through, so the body no longer re-derives it from
 //! the double it was handed.

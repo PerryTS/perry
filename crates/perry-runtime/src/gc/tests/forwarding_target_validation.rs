@@ -190,7 +190,7 @@ fn a_forwarding_target_must_be_an_object_start() {
 }
 
 /// The #8174 registry itself: `gc::dead_owner::fan_out` iterates this array
-/// instead of naming its prunes inline, and `scripts/gc_rekeyed_key_tables.py`
+/// instead of naming its prunes inline, and `scripts/check/gc_rekeyed_key_tables.py`
 /// reads it to adjudicate every `dead_owner:` verdict. A prune silently dropped
 /// from it would take a rekeyed table's death story with it — which is exactly
 /// how #8040 happened — so assert the shape the gate depends on.

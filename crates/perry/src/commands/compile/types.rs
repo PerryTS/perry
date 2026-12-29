@@ -32,7 +32,7 @@ pub enum JavaScriptPlatform {
 }
 
 /// How the whole-program analysis (the facts) is used (`--facts`, owner
-/// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
+/// 2026-12-17). See docs/src/cli/performance.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FactsMode {
     // Past the `--facts-budget` the build finishes without whole-program optimization.
@@ -515,18 +515,13 @@ pub struct CompileArgs {
     #[arg(long, hide = true)]
     pub native_worker_image: bool,
 
-    // Accepted so that existing scripts keep working.
     /// Turn off the small runtime of programs that only print constants
     #[arg(long, hide = true)]
     pub no_auto_optimize: bool,
 
-    /// Has no effect
+    /// The same as --no-auto-optimize
     #[arg(long, hide = true)]
     pub minimal_stdlib: bool,
-
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub strict_eval: bool,
 
     /// Files whose macros are being expanded, set by the compiler itself
     #[arg(long, hide = true)]
@@ -1128,7 +1123,7 @@ pub struct CompilationContext {
     /// `"8"`, `"10"`. `"10"` (default) means "no subsystem version suffix";
     /// `"7"` and `"8"` emit `,5.1` / `,6.02` on the linker `/SUBSYSTEM:` flag
     /// so the resulting PE marks itself runnable on the older OS. See issue
-    /// #303 + `docs/src/platforms/windows-7.md`. Ignored on non-Windows
+    /// #303 + `docs/src/platforms/windows.md`. Ignored on non-Windows
     /// targets.
     pub min_windows_version: String,
     /// Resolved Windows PE subsystem override for `--target windows`. One of
@@ -1184,13 +1179,11 @@ pub struct CompilationContext {
     /// `allow_dynamic_stdlib_packages` and is meaningful only while refusal is
     /// active (i.e. under lockdown / explicit re-enable).
     pub refuse_dynamic_stdlib_dispatch: bool,
-    /// #5206: strict-eval mode. When true, a runtime-unknown `eval(...)` /
-    /// `new Function(<dynamic body>)` site is a hard compile-time refusal
-    /// (the historical behavior). When false (the default), such a site is
-    /// compiled to a value that throws a descriptive `Error` only if reached,
-    /// and a visible end-of-compile notice lists every degraded site. Sources,
+    /// Strict-eval mode: the build refuses every `eval(...)` / `Function(...)`
+    /// call that would run a text at run time (`perry_hir::eval_refusal`).
+    /// When false (the default) the linked interpreter runs it. Sources,
     /// last wins: `perry.eval = "defer" | "error"` / `perry.strict = true` in
-    /// package.json or perry.toml → CLI `--strict-eval`. `PERRY_ALLOW_EVAL=1`
+    /// package.json, then in perry.toml. `PERRY_ALLOW_EVAL=1`
     /// always forces this off (back-compat escape hatch).
     pub strict_eval: bool,
     /// #5230: strict mode for non-resolvable (runtime-computed) dynamic
@@ -1276,7 +1269,7 @@ pub struct CompilationContext {
     /// last wins: `perry.emitSandbox: true` in package.json → env
     /// `PERRY_EMIT_SANDBOX=1` → CLI `--emit-sandbox`. The host
     /// invokes the binary via `sandbox-exec -f <binary>.sandbox
-    /// <binary>` (documented in docs/src/cli/emit-sandbox.md).
+    /// <binary>` (documented in docs/src/cli/security.md).
     pub emit_sandbox: bool,
     /// #496 — `--lockdown` mode. When true, the build refuses to
     /// link `perry-jsruntime`, refuses any `perry.nativeLibrary`

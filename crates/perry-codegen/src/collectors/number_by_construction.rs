@@ -22,7 +22,7 @@
 //! `x` and `y` are reassigned, so `expr/binary.rs`'s "both operands are
 //! statically primitive" test failed and **every multiply** bailed to the
 //! BigInt-aware `js_dynamic_mul` — six opaque calls per iteration of
-//! `benchmarks/suite/15_mandelbrot.ts`'s inner loop. `+` and `-` stayed inline
+//! `benchmarks/language/mandelbrot.ts`'s inner loop. `+` and `-` stayed inline
 //! because a `Binary { op: Mul, .. }` operand IS numeric by the recursive rule,
 //! which is why the symptom was "only the multiplies escape".
 //!

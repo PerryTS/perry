@@ -1,120 +1,31 @@
 # Camera
 
-The `perry/ui` module provides a live camera preview widget with color
-sampling capabilities.
+`CameraView` shows the live picture of the camera in your app, and can tell you the colour at a point. It
+works on **iOS, visionOS, Android, Linux and the web** (`--target web`). On macOS, Windows, tvOS and
+watchOS it is not supported: the view stays empty and `cameraSampleColor` returns `-1`.
 
 ```ts
 {{#include ../../examples/ui/camera/snippets.ts:imports}}
 ```
 
-> **Platform support:** real capture is implemented on **iOS**
-> (AVCaptureSession) and **Android** (Camera2). On **macOS**, **Linux**
-> (GTK4), **Windows**, and `--target web-legacy` the runtime exports no-op
-> stubs so cross-platform code compiles and links cleanly — `CameraView()`
-> returns handle 0 and `cameraSampleColor` returns `-1`. Wiring real
-> capture on those platforms (AVFoundation on macOS, GStreamer/V4L2 on
-> Linux, Media Foundation on Windows, `getUserMedia` on Web) is tracked as
-> a follow-up.
->
-> **`--target web`** captures with `getUserMedia`, preferring the
-> rear camera. `cameraStart` makes the browser ask for permission, and the
-> page must be served over HTTPS or from localhost. `cameraSampleColor`
-> returns `-1` until a frame arrives, or if access is refused.
-> `cameraRegisterFrameCallback` passes each new video frame as
-> `width * height * 3` RGB bytes. A handler slower than the video skips frames,
-> and a paused or hidden page delivers none.
-
-## Quick Example
-
 ```ts
 {{#include ../../examples/ui/camera/snippets.ts:quick-example}}
 ```
 
-## API Reference
+The camera starts only with `cameraStart`. The user must allow it; a phone and a browser ask by
+themselves. On the web the page must come from HTTPS or from `localhost`.
 
-### `CameraView()`
+| Function | What it does |
+|---|---|
+| `CameraView()` | Creates the view |
+| `cameraStart(view)`, `cameraStop(view)` | Turn the camera on and off |
+| `cameraFreeze(view)`, `cameraUnfreeze(view)` | Stop the picture and go on, with the camera still on |
+| `cameraSampleColor(x, y)` | The colour at a point, or `-1` without a picture |
+| `cameraSetOnTap(view, cb)` | Runs `cb(x, y)` when the user taps the picture |
+| `cameraRegisterFrameCallback(view, cb)` | Gives you each picture as RGB bytes, three for each pixel |
 
-Create a live camera preview widget.
+Points go from 0 to 1 in both directions, so `cameraSampleColor(0.5, 0.5)` is the middle. A colour is
+`red * 65536 + green * 256 + blue`; the example shows how to take it apart.
 
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:camera-create}}
-```
-
-Returns a widget handle. The camera does not start automatically — call `cameraStart()` to begin capture.
-
-### `cameraStart(handle)`
-
-Start the live camera feed.
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:camera-start}}
-```
-
-On iOS, the camera permission dialog is shown automatically on first use.
-
-### `cameraStop(handle)`
-
-Stop the camera feed and release the capture session.
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:camera-stop}}
-```
-
-### `cameraFreeze(handle)`
-
-Pause the live preview (freeze the current frame).
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:camera-freeze}}
-```
-
-The camera session remains active but the preview stops updating. Useful for "capture" moments where you want to inspect the frozen frame.
-
-### `cameraUnfreeze(handle)`
-
-Resume the live preview after a freeze.
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:camera-unfreeze}}
-```
-
-### `cameraSampleColor(x, y)`
-
-Sample the pixel color at normalized coordinates.
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:sample-color}}
-```
-
-- `x`, `y` are normalized coordinates (0.0–1.0)
-- Returns packed RGB as a number: `r * 65536 + g * 256 + b`
-- Returns `-1` if no frame is available
-
-To extract individual channels:
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:extract-channels}}
-```
-
-The color is averaged over a 5x5 pixel region around the sample point for noise reduction.
-
-### `cameraSetOnTap(handle, callback)`
-
-Register a tap handler on the camera view.
-
-```ts
-{{#include ../../examples/ui/camera/snippets.ts:on-tap}}
-```
-
-The callback receives normalized coordinates of the tap location, which can be passed directly to `cameraSampleColor()`.
-
-## Implementation
-
-On iOS, the camera uses AVCaptureSession with AVCaptureVideoPreviewLayer for GPU-accelerated live preview, and AVCaptureVideoDataOutput for frame capture. Color sampling reads pixel data from CVPixelBuffer.
-
-On Android, the camera uses Camera2 with a TextureView preview surface. Color sampling reads from the most recent ImageReader frame.
-
-## Next Steps
-
-- [Widgets](widgets.md) — All available widgets
-- [Audio Capture](../system/audio.md) — Microphone input and sound metering
+To let the user take or choose a photo, use the
+[photo picker](../system/geolocation.md) instead. For the microphone, see [Audio](../system/audio.md).

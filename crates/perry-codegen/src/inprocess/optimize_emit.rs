@@ -1000,7 +1000,7 @@ entry:
         );
     }
 
-    /// Layer-2 readiness (#7174, engine-plan layer 0 -> 2): the in-process
+    /// Layer-2 readiness (#7174): the in-process
     /// pipeline can schedule `RewriteStatepointsForGC` at the pinned LLVM —
     /// no `opt` subprocess, no version-skewed toolchain. This is the exact
     /// mechanism #7108 measured as viable-but-blocked under text-plus-clang.

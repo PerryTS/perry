@@ -42,6 +42,9 @@ Every member is classified in `workspace-architecture.json`:
 Its `decision` records the reviewed direction: `keep`, `merge`, `externalize`,
 `remove`, or `review`. Decisions describe the architecture roadmap; they do not
 authorize deleting compatibility without the relevant migration and tests.
+Its `what` says in a sentence what the crate is and why it is one, and
+`platforms`, where the crate names platforms, what really works on each: a stub
+that returns nothing is missing, not supported.
 Binding entries also carry a `migration` that refines the general decision:
 `core-runtime`, `compile-source`, `external-package`, or `remove`. The native
 [binding governance policy](../native-libraries/governance.md) defines those
@@ -74,6 +77,28 @@ reason to split or merge it.
 - Workspace dependencies are declared centrally when multiple members share
   the same internal crate or third-party version.
 
+## Duplicate native exports
+
+Two crates that export the same unmangled symbol can break the link of some feature
+combination. `scripts/check/native_export_collisions.py` finds them in the sources of
+`perry-runtime`, `perry-stdlib`, `perry-ffi` and every `perry-ext-*` crate, with their
+export macros expanded:
+
+```bash
+python3 scripts/check/native_export_collisions.py                              # the gate
+python3 scripts/check/native_export_collisions.py --no-raise-vs origin/main    # nothing new may be recorded
+python3 scripts/check/native_export_collisions.py --inventory                  # print the known ones
+```
+
+The known duplicates are recorded in `scripts/check/baselines/native_export_collisions.json` with their
+source paths. They are alternatives, never linked together: a `bundled-*` feature of
+`perry-stdlib` beside an external binding, or a runtime stub beside the real provider.
+Do not delete one side without tests for the builds that use it. When you do remove a
+duplicate, remove its record too, or the gate fails.
+
+The script reads sources only. It does not see UI crates, symbols from procedural macros
+or assembly, or code that a build script generates.
+
 ## Default build
 
 The default workspace member is the `perry` CLI. Cargo builds the CLI's real
@@ -88,7 +113,7 @@ cargo check -p perry
 cargo clippy -p perry --bins
 
 # Every host-compatible workspace member (Bash)
-mapfile -t excluded < <(python3 scripts/workspace_architecture.py \
+mapfile -t excluded < <(python3 scripts/check/workspace_architecture.py \
   --print-excluded-scope host-compatible)
 cargo_args=(--workspace)
 for package in "${excluded[@]}"; do cargo_args+=(--exclude "$package"); done
@@ -96,9 +121,9 @@ cargo check "${cargo_args[@]}"
 cargo clippy "${cargo_args[@]}"
 
 # Inspect or validate the workspace architecture
-python3 scripts/workspace_architecture.py --check --print-summary
-python3 scripts/workspace_architecture.py --markdown
-python3 scripts/workspace_architecture.py --json
+python3 scripts/check/workspace_architecture.py --check --print-summary
+python3 scripts/check/workspace_architecture.py --markdown
+python3 scripts/check/workspace_architecture.py --json
 ```
 
 `workspace-architecture.json` is the single source for Linux host exclusions;
@@ -109,7 +134,7 @@ release matrices; changing `default-members` does not remove that coverage.
 ## Inventory and baseline
 
 The audit joins `cargo metadata` with the reviewed policy. Its JSON and Markdown
-views reproduce each crate's category, decision, source path, Rust LOC,
+views reproduce each crate's category, decision, purpose, source path, Rust LOC,
 production dependencies, internal consumers, default membership, and workspace
 lint inheritance. LOC is reported live and is deliberately not committed.
 

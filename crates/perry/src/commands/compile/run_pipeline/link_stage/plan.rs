@@ -27,7 +27,7 @@ impl Inputs {
     pub(super) fn digest(feed: impl FnOnce(&mut Self)) -> String {
         let mut inputs = Self(Sha256::new());
         feed(&mut inputs);
-        perry_hex::encode(inputs.0.finalize())
+        perry_codec::hex::encode(inputs.0.finalize())
     }
 
     pub(super) fn field(&mut self, name: &str, value: &str) -> &mut Self {
@@ -50,7 +50,7 @@ impl Inputs {
         let mut sink = Sink(Sha256::new());
         let written = std::fmt::Write::write_fmt(&mut sink, format_args!("{value:?}"));
         written.expect("hashing cannot fail");
-        self.field(name, &perry_hex::encode(sink.0.finalize()))
+        self.field(name, &perry_codec::hex::encode(sink.0.finalize()))
     }
 
     /// `paths` by content, in order. False when one cannot be read.
@@ -167,7 +167,7 @@ impl LinkPlan {
         if !feed(&mut inputs) {
             return make(read()?);
         }
-        let files = perry_hex::encode(inputs.0.finalize());
+        let files = perry_codec::hex::encode(inputs.0.finalize());
         let slot = slots.with_extension(name);
         let kept = read_slot(&slot);
         if let Some(kept) = kept.as_ref().filter(|kept| kept.files == files) {
@@ -180,7 +180,7 @@ impl LinkPlan {
         let content = found.map_or_else(String::new, |found| {
             let mut inputs = start;
             found(&mut inputs, &input);
-            perry_hex::encode(inputs.0.finalize())
+            perry_codec::hex::encode(inputs.0.finalize())
         });
         let same = kept.filter(|kept| !content.is_empty() && kept.content == content);
         let bytes = match same {
@@ -226,7 +226,7 @@ fn read_slot(slot: &Path) -> Option<Slot> {
     let bytes = data.split_off(head + 1);
     let mut names = std::str::from_utf8(&data[..head]).ok()?.split(' ');
     let (files, content) = (names.next()?.to_owned(), names.next()?.to_owned());
-    let digest = perry_hex::encode(Sha256::digest(&bytes));
+    let digest = perry_codec::hex::encode(Sha256::digest(&bytes));
     (names.next() == Some(&digest) && names.next().is_none()).then_some(Slot {
         files,
         content,
@@ -236,7 +236,7 @@ fn read_slot(slot: &Path) -> Option<Slot> {
 
 fn write_slot(slot: &Path, made: &Slot) {
     let Some(dir) = slot.parent() else { return };
-    let digest = perry_hex::encode(Sha256::digest(&made.bytes));
+    let digest = perry_codec::hex::encode(Sha256::digest(&made.bytes));
     let mut data = format!("{} {} {digest}\n", made.files, made.content).into_bytes();
     data.extend_from_slice(&made.bytes);
     let tmp = slot.with_extension(format!("{}.tmp", std::process::id()));
