@@ -1034,12 +1034,18 @@ fn carry(
 }
 
 /// Whether [`emit`] writes the section for this target: ELF, Mach-O or
-/// COFF, from a host with LLVM's C++ API.
+/// COFF, from a host with LLVM's C++ API. Not Android, whose
+/// runtime captures no native frames, nor OpenHarmony, where no program has
+/// read the section: a recording body stays out of line there.
 pub(super) fn section_applies(effective_target: &str) -> bool {
     cfg!(not(windows))
         && ["linux", "apple", "windows"]
             .iter()
             .any(|os| effective_target.contains(os))
+        && !matches!(
+            crate::codegen::target_os_of(effective_target),
+            Some("android" | "ohos")
+        )
 }
 
 /// The object (or assembly text) of `module` with its inline-frame section:
