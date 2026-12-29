@@ -1927,13 +1927,13 @@ msgstr "objet"
 #: src/contributing/environment-variables.md:345
 #: src/contributing/environment-variables.md:448
 #: src/contributing/environment-variables.md:613
-#: src/contributing/environment-variables.md:658
-#: src/contributing/environment-variables.md:682
-#: src/contributing/environment-variables.md:734
-#: src/contributing/environment-variables.md:746
-#: src/contributing/environment-variables.md:798
-#: src/contributing/environment-variables.md:807
-#: src/contributing/environment-variables.md:815
+#: src/contributing/environment-variables.md:659
+#: src/contributing/environment-variables.md:683
+#: src/contributing/environment-variables.md:735
+#: src/contributing/environment-variables.md:747
+#: src/contributing/environment-variables.md:799
+#: src/contributing/environment-variables.md:808
+#: src/contributing/environment-variables.md:816
 msgid "Values"
 msgstr "Valeurs"
 
@@ -6632,13 +6632,13 @@ msgstr "Fonction"
 #: src/contributing/environment-variables.md:345
 #: src/contributing/environment-variables.md:448
 #: src/contributing/environment-variables.md:613
-#: src/contributing/environment-variables.md:658
-#: src/contributing/environment-variables.md:682
-#: src/contributing/environment-variables.md:734
-#: src/contributing/environment-variables.md:746
-#: src/contributing/environment-variables.md:798
-#: src/contributing/environment-variables.md:807
-#: src/contributing/environment-variables.md:815
+#: src/contributing/environment-variables.md:659
+#: src/contributing/environment-variables.md:683
+#: src/contributing/environment-variables.md:735
+#: src/contributing/environment-variables.md:747
+#: src/contributing/environment-variables.md:799
+#: src/contributing/environment-variables.md:808
+#: src/contributing/environment-variables.md:816
 msgid "What it does"
 msgstr "Ce qu'elle fait"
 
@@ -10152,17 +10152,16 @@ msgstr "\"résultat\""
 #: src/contributing/environment-variables.md:607
 #: src/contributing/environment-variables.md:608
 #: src/contributing/environment-variables.md:609
-#: src/contributing/environment-variables.md:660
 #: src/contributing/environment-variables.md:661
 #: src/contributing/environment-variables.md:662
 #: src/contributing/environment-variables.md:663
 #: src/contributing/environment-variables.md:664
-#: src/contributing/environment-variables.md:666
-#: src/contributing/environment-variables.md:736
-#: src/contributing/environment-variables.md:738
+#: src/contributing/environment-variables.md:665
+#: src/contributing/environment-variables.md:667
+#: src/contributing/environment-variables.md:737
 #: src/contributing/environment-variables.md:739
 #: src/contributing/environment-variables.md:740
-#: src/contributing/environment-variables.md:766
+#: src/contributing/environment-variables.md:741
 #: src/contributing/environment-variables.md:767
 #: src/contributing/environment-variables.md:768
 #: src/contributing/environment-variables.md:769
@@ -10191,6 +10190,7 @@ msgstr "\"résultat\""
 #: src/contributing/environment-variables.md:792
 #: src/contributing/environment-variables.md:793
 #: src/contributing/environment-variables.md:794
+#: src/contributing/environment-variables.md:795
 msgid "`0`"
 msgstr "`0`"
 
@@ -10354,7 +10354,6 @@ msgstr ""
 #: src/contributing/environment-variables.md:618
 #: src/contributing/environment-variables.md:622
 #: src/contributing/environment-variables.md:623
-#: src/contributing/environment-variables.md:624
 #: src/contributing/environment-variables.md:625
 #: src/contributing/environment-variables.md:626
 #: src/contributing/environment-variables.md:627
@@ -10362,13 +10361,13 @@ msgstr ""
 #: src/contributing/environment-variables.md:629
 #: src/contributing/environment-variables.md:630
 #: src/contributing/environment-variables.md:631
-#: src/contributing/environment-variables.md:633
+#: src/contributing/environment-variables.md:632
 #: src/contributing/environment-variables.md:634
 #: src/contributing/environment-variables.md:635
-#: src/contributing/environment-variables.md:641
-#: src/contributing/environment-variables.md:646
-#: src/contributing/environment-variables.md:651
-#: src/contributing/environment-variables.md:684
+#: src/contributing/environment-variables.md:636
+#: src/contributing/environment-variables.md:642
+#: src/contributing/environment-variables.md:647
+#: src/contributing/environment-variables.md:652
 #: src/contributing/environment-variables.md:685
 #: src/contributing/environment-variables.md:686
 #: src/contributing/environment-variables.md:687
@@ -10378,13 +10377,13 @@ msgstr ""
 #: src/contributing/environment-variables.md:691
 #: src/contributing/environment-variables.md:692
 #: src/contributing/environment-variables.md:693
-#: src/contributing/environment-variables.md:695
+#: src/contributing/environment-variables.md:694
 #: src/contributing/environment-variables.md:696
 #: src/contributing/environment-variables.md:697
 #: src/contributing/environment-variables.md:698
-#: src/contributing/environment-variables.md:704
+#: src/contributing/environment-variables.md:699
 #: src/contributing/environment-variables.md:705
-#: src/contributing/environment-variables.md:707
+#: src/contributing/environment-variables.md:706
 #: src/contributing/environment-variables.md:708
 #: src/contributing/environment-variables.md:709
 #: src/contributing/environment-variables.md:710
@@ -10392,7 +10391,7 @@ msgstr ""
 #: src/contributing/environment-variables.md:712
 #: src/contributing/environment-variables.md:713
 #: src/contributing/environment-variables.md:714
-#: src/contributing/environment-variables.md:716
+#: src/contributing/environment-variables.md:715
 #: src/contributing/environment-variables.md:717
 #: src/contributing/environment-variables.md:718
 #: src/contributing/environment-variables.md:719
@@ -10405,15 +10404,16 @@ msgstr ""
 #: src/contributing/environment-variables.md:726
 #: src/contributing/environment-variables.md:727
 #: src/contributing/environment-variables.md:728
-#: src/contributing/environment-variables.md:749
-#: src/contributing/environment-variables.md:758
+#: src/contributing/environment-variables.md:729
+#: src/contributing/environment-variables.md:750
 #: src/contributing/environment-variables.md:759
 #: src/contributing/environment-variables.md:760
-#: src/contributing/environment-variables.md:762
+#: src/contributing/environment-variables.md:761
 #: src/contributing/environment-variables.md:763
-#: src/contributing/environment-variables.md:803
-#: src/contributing/environment-variables.md:826
+#: src/contributing/environment-variables.md:764
+#: src/contributing/environment-variables.md:804
 #: src/contributing/environment-variables.md:827
+#: src/contributing/environment-variables.md:828
 msgid "`1`"
 msgstr "`1`"
 
@@ -11113,9 +11113,9 @@ msgstr "`borderWidth`"
 #: src/contributing/environment-variables.md:414
 #: src/contributing/environment-variables.md:420
 #: src/contributing/environment-variables.md:619
-#: src/contributing/environment-variables.md:640
-#: src/contributing/environment-variables.md:652
-#: src/contributing/environment-variables.md:761
+#: src/contributing/environment-variables.md:641
+#: src/contributing/environment-variables.md:653
+#: src/contributing/environment-variables.md:762
 msgid "number"
 msgstr "number"
 
@@ -19404,7 +19404,7 @@ msgid "Replace the command of the image."
 msgstr "Reproduisez le noyau avec:"
 
 #: src/container/overview.md:42 src/api/reference.md:2964
-#: src/contributing/environment-variables.md:765
+#: src/contributing/environment-variables.md:766
 msgid "`env`"
 msgstr "`env`"
 
@@ -19749,14 +19749,14 @@ msgstr "Paramètre"
 #: src/contributing/environment-variables.md:345
 #: src/contributing/environment-variables.md:448
 #: src/contributing/environment-variables.md:613
-#: src/contributing/environment-variables.md:658
-#: src/contributing/environment-variables.md:682
-#: src/contributing/environment-variables.md:734
-#: src/contributing/environment-variables.md:746
-#: src/contributing/environment-variables.md:798
-#: src/contributing/environment-variables.md:807
-#: src/contributing/environment-variables.md:815 src/testing/web-runtime.md:8
-#: src/internals/gc-rooting-checks.md:30
+#: src/contributing/environment-variables.md:659
+#: src/contributing/environment-variables.md:683
+#: src/contributing/environment-variables.md:735
+#: src/contributing/environment-variables.md:747
+#: src/contributing/environment-variables.md:799
+#: src/contributing/environment-variables.md:808
+#: src/contributing/environment-variables.md:816 src/testing/web-runtime.md:8
+#: src/internals/gc-rooting-checks.md:40
 msgid "Variable"
 msgstr "Variable"
 
@@ -24733,7 +24733,7 @@ msgstr "Compilation"
 msgid "Imports of the output"
 msgstr ""
 
-#: src/platforms/wasi-preview1-host.md:49 src/internals/gc-rooting-checks.md:67
+#: src/platforms/wasi-preview1-host.md:49 src/internals/gc-rooting-checks.md:79
 msgid "default"
 msgstr "default"
 
@@ -27659,8 +27659,8 @@ msgstr ""
 msgid "[Environment variables](environment.md#perry-dev) lists more settings."
 msgstr ""
 
-#: src/cli/commands.md:148 src/contributing/environment-variables.md:823
-#: src/contributing/environment-variables.md:825
+#: src/cli/commands.md:148 src/contributing/environment-variables.md:824
+#: src/contributing/environment-variables.md:826
 msgid "target"
 msgstr "target"
 
@@ -29452,7 +29452,7 @@ msgstr ""
 msgid "`PERRY_EVAL_CSP`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/cli/environment.md:26 src/contributing/environment-variables.md:650
+#: src/cli/environment.md:26 src/contributing/environment-variables.md:651
 msgid "`0` (on)"
 msgstr ""
 
@@ -29723,7 +29723,7 @@ msgstr "`PERRY_OPT_REPORT`"
 #: src/contributing/environment-variables.md:356
 #: src/contributing/environment-variables.md:364
 #: src/contributing/environment-variables.md:371
-#: src/contributing/environment-variables.md:822
+#: src/contributing/environment-variables.md:823
 #, fuzzy
 msgid "directory"
 msgstr "Répertoire du cache"
@@ -29990,8 +29990,8 @@ msgid "`PERRY_UNIT_CACHE_MAX_MB`"
 msgstr ""
 
 #: src/cli/environment.md:78 src/cli/environment.md:223
-#: src/contributing/environment-variables.md:636
-#: src/contributing/environment-variables.md:638
+#: src/contributing/environment-variables.md:637
+#: src/contributing/environment-variables.md:639
 msgid "megabytes"
 msgstr ""
 
@@ -30019,7 +30019,7 @@ msgstr "`PERRY_GC_SCAVENGE=0`"
 #: src/cli/environment.md:200 src/cli/environment.md:201
 #: src/cli/environment.md:205 src/cli/environment.md:207
 #: src/cli/environment.md:211 src/cli/environment.md:212
-#: src/cli/environment.md:214 src/contributing/environment-variables.md:828
+#: src/cli/environment.md:214 src/contributing/environment-variables.md:829
 msgid "path"
 msgstr "path"
 
@@ -30565,18 +30565,18 @@ msgstr "`PERRY_OPT_REPORT`"
 #: src/contributing/environment-variables.md:440
 #: src/contributing/environment-variables.md:441
 #: src/contributing/environment-variables.md:617
-#: src/contributing/environment-variables.md:642
-#: src/contributing/environment-variables.md:644
-#: src/contributing/environment-variables.md:648
-#: src/contributing/environment-variables.md:653
-#: src/contributing/environment-variables.md:715
-#: src/contributing/environment-variables.md:729
-#: src/contributing/environment-variables.md:753
+#: src/contributing/environment-variables.md:643
+#: src/contributing/environment-variables.md:645
+#: src/contributing/environment-variables.md:649
+#: src/contributing/environment-variables.md:654
+#: src/contributing/environment-variables.md:716
+#: src/contributing/environment-variables.md:730
 #: src/contributing/environment-variables.md:754
 #: src/contributing/environment-variables.md:755
 #: src/contributing/environment-variables.md:756
-#: src/contributing/environment-variables.md:802
-#: src/contributing/environment-variables.md:817
+#: src/contributing/environment-variables.md:757
+#: src/contributing/environment-variables.md:803
+#: src/contributing/environment-variables.md:818
 #, fuzzy
 msgid "file"
 msgstr "Profile"
@@ -30684,7 +30684,7 @@ msgstr ""
 msgid "`PERRY_LISTEN_ADDRS`"
 msgstr "`PERRY_WRITE_BARRIERS=0`"
 
-#: src/cli/environment.md:160 src/contributing/environment-variables.md:757
+#: src/cli/environment.md:160 src/contributing/environment-variables.md:758
 msgid "addresses, separated by commas"
 msgstr ""
 
@@ -46003,9 +46003,9 @@ msgstr "Gestion des erreurs"
 msgid "`throw_with_code`, `error_value_with_code`, `emit_warning`"
 msgstr ""
 
-#: src/native-libraries/abi.md:34 src/contributing/environment-variables.md:818
-#: src/contributing/environment-variables.md:819
-#: src/contributing/environment-variables.md:832
+#: src/native-libraries/abi.md:34 src/contributing/environment-variables.md:819
+#: src/contributing/environment-variables.md:820
+#: src/contributing/environment-variables.md:833
 msgid "JSON"
 msgstr "JSON"
 
@@ -50686,7 +50686,7 @@ msgstr ""
 
 #: src/contributing/environment-variables.md:141
 #: src/contributing/environment-variables.md:144
-#: src/contributing/environment-variables.md:647
+#: src/contributing/environment-variables.md:648
 #, fuzzy
 msgid "number (0)"
 msgstr "number (0..=1)"
@@ -52536,8 +52536,8 @@ msgstr "`PERRY_LICENSE_KEY`"
 
 #: src/contributing/environment-variables.md:350
 #: src/contributing/environment-variables.md:351
-#: src/contributing/environment-variables.md:672
 #: src/contributing/environment-variables.md:673
+#: src/contributing/environment-variables.md:674
 #, fuzzy
 msgid "set"
 msgstr "setup"
@@ -52684,10 +52684,10 @@ msgstr ""
 
 #: src/contributing/environment-variables.md:362
 #: src/contributing/environment-variables.md:411
-#: src/contributing/environment-variables.md:643
-#: src/contributing/environment-variables.md:645
-#: src/contributing/environment-variables.md:669
+#: src/contributing/environment-variables.md:644
+#: src/contributing/environment-variables.md:646
 #: src/contributing/environment-variables.md:670
+#: src/contributing/environment-variables.md:671
 msgid "bytes"
 msgstr ""
 
@@ -55104,476 +55104,491 @@ msgstr ""
 
 #: src/contributing/environment-variables.md:624
 #, fuzzy
-msgid "`PERRY_GC_PROTECT_OLD_SWEEP`"
-msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
+msgid "`PHEAP_STRESS`"
+msgstr "`PERRY_UPDATE_SERVER`"
 
 #: src/contributing/environment-variables.md:624
-msgid "Stops the program when it uses an old object that was freed."
+msgid "`everyalloc`, `everyslow`"
+msgstr ""
+
+#: src/contributing/environment-variables.md:624
+msgid ""
+"Collects each time the program makes a small object, or each time a thread "
+"takes a new run of cells; `everyalloc` does so less often in a long run."
 msgstr ""
 
 #: src/contributing/environment-variables.md:625
+#, fuzzy
+msgid "`PERRY_GC_PROTECT_OLD_SWEEP`"
+msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
+
+#: src/contributing/environment-variables.md:625
+msgid "Stops the program when it uses an old object that was freed."
+msgstr ""
+
+#: src/contributing/environment-variables.md:626
 #, fuzzy
 msgid "`PERRY_GC_VERIFY_ARRAY_HOLES`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/contributing/environment-variables.md:625
+#: src/contributing/environment-variables.md:626
 msgid "Checks the unused end of each array."
 msgstr ""
 
-#: src/contributing/environment-variables.md:626
+#: src/contributing/environment-variables.md:627
 #, fuzzy
 msgid "`PERRY_GC_VERIFY_EVACUATION`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/contributing/environment-variables.md:626
+#: src/contributing/environment-variables.md:627
 msgid "Checks that no reference to a moved object is left."
 msgstr ""
 
-#: src/contributing/environment-variables.md:627
+#: src/contributing/environment-variables.md:628
 #, fuzzy
 msgid "`PERRY_GC_VERIFY_MARK`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/contributing/environment-variables.md:627
+#: src/contributing/environment-variables.md:628
 msgid "Checks that every reachable object was marked."
 msgstr ""
 
-#: src/contributing/environment-variables.md:628
+#: src/contributing/environment-variables.md:629
 #, fuzzy
 msgid "`PERRY_GC_VERIFY_RS_NONFATAL`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/contributing/environment-variables.md:628
+#: src/contributing/environment-variables.md:629
 msgid "Prints a missing note about an object instead of stopping."
 msgstr ""
 
-#: src/contributing/environment-variables.md:629
+#: src/contributing/environment-variables.md:630
 #, fuzzy
 msgid "`PERRY_GC_STACKMAP_TRACE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:629
+#: src/contributing/environment-variables.md:630
 msgid "Prints how the collector reads the stack."
 msgstr ""
 
-#: src/contributing/environment-variables.md:630
+#: src/contributing/environment-variables.md:631
 #, fuzzy
 msgid "`PERRY_GC_STACK_MAP_CROSSCHECK`"
 msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
 
-#: src/contributing/environment-variables.md:630
+#: src/contributing/environment-variables.md:631
 msgid "Compares the two tables that describe the stack."
 msgstr ""
 
-#: src/contributing/environment-variables.md:631
+#: src/contributing/environment-variables.md:632
 #, fuzzy
 msgid "`PERRY_GC_STACK_MAP_EAGER`"
 msgstr "`PERRY_GC_SCAVENGE=0`"
 
-#: src/contributing/environment-variables.md:631
+#: src/contributing/environment-variables.md:632
 #, fuzzy
 msgid "Builds both tables at the start."
 msgstr "Construire le menu après la barre des tâches"
 
-#: src/contributing/environment-variables.md:632
+#: src/contributing/environment-variables.md:633
 #, fuzzy
 msgid "`PERRY_STACKMAP_WALKER`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:632
+#: src/contributing/environment-variables.md:633
 msgid "`fast`, `unwind`, `verify` (`fast`)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:632
+#: src/contributing/environment-variables.md:633
 msgid ""
 "Selects how the collector goes through the stack, or compares both ways."
 msgstr ""
 
-#: src/contributing/environment-variables.md:633
+#: src/contributing/environment-variables.md:634
 #, fuzzy
 msgid "`PERRY_GC_INTERP_SAFEPOINTS`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:633
+#: src/contributing/environment-variables.md:634
 msgid "Lets the collector run inside interpreted code."
 msgstr ""
 
-#: src/contributing/environment-variables.md:634
+#: src/contributing/environment-variables.md:635
 #, fuzzy
 msgid "`PERRY_GC_BLOCK_PERSIST_ALWAYS`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:634
+#: src/contributing/environment-variables.md:635
 msgid "Runs a step in every collection that is normally skipped."
 msgstr ""
 
-#: src/contributing/environment-variables.md:635
+#: src/contributing/environment-variables.md:636
 #, fuzzy
 msgid "`PERRY_GC_BUDGETED_OLD_RECLAIM`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:635
+#: src/contributing/environment-variables.md:636
 msgid "Runs every full collection in small steps while the program goes on."
 msgstr ""
 
-#: src/contributing/environment-variables.md:636
+#: src/contributing/environment-variables.md:637
 msgid "`PERRY_GC_MAJOR_PACING_FLOOR_MB`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:636
+#: src/contributing/environment-variables.md:637
 msgid "Sets the heap size below which no full collection starts."
 msgstr ""
 
-#: src/contributing/environment-variables.md:637
+#: src/contributing/environment-variables.md:638
 #, fuzzy
 msgid "`PERRY_GC_MAJOR_PACING_GROWTH`"
 msgstr "`PERRY_GC_FROMSPACE_SCAN_ABORT=1`"
 
-#: src/contributing/environment-variables.md:637
+#: src/contributing/environment-variables.md:638
 #, fuzzy
 msgid "number (2)"
 msgstr "number (0..=1)"
 
-#: src/contributing/environment-variables.md:637
+#: src/contributing/environment-variables.md:638
 msgid "Sets how much the heap grows before the next full collection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:638
+#: src/contributing/environment-variables.md:639
 #, fuzzy
 msgid "`PERRY_GC_SCAVENGE_NURSERY_MB`"
 msgstr "`PERRY_GC_SCAVENGE_NURSERY_MB=N`"
 
-#: src/contributing/environment-variables.md:638
+#: src/contributing/environment-variables.md:639
 msgid "Sets the size of the area for new objects."
 msgstr ""
 
-#: src/contributing/environment-variables.md:639
+#: src/contributing/environment-variables.md:640
 #, fuzzy
 msgid "`PERRY_GC_TENURING_SURVIVALS`"
 msgstr "`PERRY_GC_SCAVENGE_NURSERY_MB=N`"
 
-#: src/contributing/environment-variables.md:639
+#: src/contributing/environment-variables.md:640
 msgid "`0` to `3` (chosen while running)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:639
+#: src/contributing/environment-variables.md:640
 msgid "Sets after how many collections an object counts as old."
 msgstr ""
 
-#: src/contributing/environment-variables.md:640
+#: src/contributing/environment-variables.md:641
 #, fuzzy
 msgid "`PERRY_GC_TENURING_SURVIVALS_MAX`"
 msgstr "`PERRY_GC_SCAVENGE_NURSERY_MB=N`"
 
-#: src/contributing/environment-variables.md:640
+#: src/contributing/environment-variables.md:641
 msgid "Limits that number when the collector chooses it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:641
+#: src/contributing/environment-variables.md:642
 msgid "`PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:641
+#: src/contributing/environment-variables.md:642
 msgid "Lets a host program supply the heap; an experiment."
 msgstr ""
 
-#: src/contributing/environment-variables.md:642
+#: src/contributing/environment-variables.md:643
 #, fuzzy
 msgid "`PERRY_ALLOC_CENSUS`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:642
+#: src/contributing/environment-variables.md:643
 msgid "Writes the number of allocations by kind."
 msgstr ""
 
-#: src/contributing/environment-variables.md:643
+#: src/contributing/environment-variables.md:644
 #, fuzzy
 msgid "`PERRY_ALLOC_SITE_SAMPLE`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:643
+#: src/contributing/environment-variables.md:644
 msgid "Records which code allocates, once per this many bytes."
 msgstr ""
 
-#: src/contributing/environment-variables.md:644
+#: src/contributing/environment-variables.md:645
 #, fuzzy
 msgid "`PERRY_LIFE_ALLOC`"
 msgstr "`PERRY_SIZE_LTO=fat`"
 
-#: src/contributing/environment-variables.md:644
+#: src/contributing/environment-variables.md:645
 msgid "Writes how long sampled objects live."
 msgstr ""
 
-#: src/contributing/environment-variables.md:645
+#: src/contributing/environment-variables.md:646
 #, fuzzy
 msgid "`PERRY_LIFE_ALLOC_SAMPLE`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:645
+#: src/contributing/environment-variables.md:646
 msgid "Sets how often an object is sampled."
 msgstr ""
 
-#: src/contributing/environment-variables.md:646
+#: src/contributing/environment-variables.md:647
 #, fuzzy
 msgid "`PERRY_LIFE_MEASURE_RATE`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:646
+#: src/contributing/environment-variables.md:647
 msgid "Measures every object in a `PERRY_LIFE_MEASURE` build."
 msgstr ""
 
-#: src/contributing/environment-variables.md:647
+#: src/contributing/environment-variables.md:648
 #, fuzzy
 msgid "`PERRY_LIFE_MEASURE_SHIFT`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:647
+#: src/contributing/environment-variables.md:648
 msgid "Measures fewer objects; each step halves the share."
 msgstr ""
 
-#: src/contributing/environment-variables.md:648
+#: src/contributing/environment-variables.md:649
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:648
+#: src/contributing/environment-variables.md:649
 msgid "Measures which objects die together at the end of a loop or function."
 msgstr ""
 
-#: src/contributing/environment-variables.md:649
+#: src/contributing/environment-variables.md:650
 msgid "`PERRY_LIFE_REGIONS_CONFIRM`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:649
+#: src/contributing/environment-variables.md:650
 #, fuzzy
 msgid "`all`"
 msgstr "`--all`"
 
-#: src/contributing/environment-variables.md:649
+#: src/contributing/environment-variables.md:650
 msgid "Confirms every such measurement with a full collection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:650
+#: src/contributing/environment-variables.md:651
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS_FULL`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:650
+#: src/contributing/environment-variables.md:651
 msgid "`0` runs no full collection for it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:651
+#: src/contributing/environment-variables.md:652
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS_RATE`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:651
+#: src/contributing/environment-variables.md:652
 #, fuzzy
 msgid "Measures every loop and function."
 msgstr "Audit et vérification"
 
-#: src/contributing/environment-variables.md:652
+#: src/contributing/environment-variables.md:653
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS_SHIFT`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:652
+#: src/contributing/environment-variables.md:653
 msgid "Fixes the share of the loops and functions it measures."
 msgstr ""
 
-#: src/contributing/environment-variables.md:653
+#: src/contributing/environment-variables.md:654
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS_WHY`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:653
+#: src/contributing/environment-variables.md:654
 msgid "Writes what keeps an object alive that should be dead."
 msgstr ""
 
-#: src/contributing/environment-variables.md:654
+#: src/contributing/environment-variables.md:655
 #, fuzzy
 msgid "`PERRY_LIFE_REGIONS_WHY_N`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:654
+#: src/contributing/environment-variables.md:655
 #, fuzzy
 msgid "number (4)"
 msgstr "number (0..=1)"
 
-#: src/contributing/environment-variables.md:654
+#: src/contributing/environment-variables.md:655
 msgid "Sets how many such objects are written per place."
 msgstr ""
 
-#: src/contributing/environment-variables.md:656
+#: src/contributing/environment-variables.md:657
 #, fuzzy
 msgid "Garbage collector: switches"
 msgstr "Ramasse-miettes"
 
-#: src/contributing/environment-variables.md:660
+#: src/contributing/environment-variables.md:661
 #, fuzzy
 msgid "`PERRY_GEN_GC`"
 msgstr "`PERRY_GEN_GC=0`"
 
-#: src/contributing/environment-variables.md:660
+#: src/contributing/environment-variables.md:661
 msgid "Collects new objects apart from old ones."
 msgstr ""
 
-#: src/contributing/environment-variables.md:661
+#: src/contributing/environment-variables.md:662
 #, fuzzy
 msgid "`PERRY_GC_ARENA_REBASELINE_ALL`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:661
+#: src/contributing/environment-variables.md:662
 msgid "Sets the next start point after every kind of collection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:662
+#: src/contributing/environment-variables.md:663
 #, fuzzy
 msgid "`PERRY_GC_IDLE_RECLAIM`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:662
+#: src/contributing/environment-variables.md:663
 msgid "Frees memory when the program is idle."
 msgstr ""
 
-#: src/contributing/environment-variables.md:663
+#: src/contributing/environment-variables.md:664
 #, fuzzy
 msgid "`PERRY_GC_INCREMENTAL`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:663
+#: src/contributing/environment-variables.md:664
 msgid "Does a full collection in small steps."
 msgstr ""
 
-#: src/contributing/environment-variables.md:664
+#: src/contributing/environment-variables.md:665
 #, fuzzy
 msgid "`PERRY_GC_MOVING_SAFEPOINT`"
 msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 
-#: src/contributing/environment-variables.md:664
+#: src/contributing/environment-variables.md:665
 msgid "Moves objects between two turns of the event loop."
 msgstr ""
 
-#: src/contributing/environment-variables.md:665
+#: src/contributing/environment-variables.md:666
 #, fuzzy
 msgid "`PERRY_GC_RESTORE_DIRTY_PAGES`"
 msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 
-#: src/contributing/environment-variables.md:665
+#: src/contributing/environment-variables.md:666
 msgid "`0` off, `verify` compares (on)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:665
+#: src/contributing/environment-variables.md:666
 msgid "Visits only changed pages after a collection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:666
+#: src/contributing/environment-variables.md:667
 #, fuzzy
 msgid "`PERRY_GC_SCAVENGE`"
 msgstr "`PERRY_GC_SCAVENGE=0`"
 
-#: src/contributing/environment-variables.md:666
+#: src/contributing/environment-variables.md:667
 msgid "Uses the fast way to collect new objects."
 msgstr ""
 
-#: src/contributing/environment-variables.md:667
+#: src/contributing/environment-variables.md:668
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:667
+#: src/contributing/environment-variables.md:668
 #, fuzzy
 msgid "see the code"
 msgstr "En coulisse :"
 
-#: src/contributing/environment-variables.md:667
+#: src/contributing/environment-variables.md:668
 msgid ""
 "Experiment with one memory area per object layout; generated code does not "
 "use it now."
 msgstr ""
 
-#: src/contributing/environment-variables.md:668
+#: src/contributing/environment-variables.md:669
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_MODE`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:668
+#: src/contributing/environment-variables.md:669
 msgid "`L`, `K`, `J`, `P`, `O`, `N`, `B` (`L`)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:668
+#: src/contributing/environment-variables.md:669
 msgid "The same experiment: how an area grows."
 msgstr ""
 
-#: src/contributing/environment-variables.md:669
+#: src/contributing/environment-variables.md:670
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_FIRST`"
 msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 
-#: src/contributing/environment-variables.md:669
+#: src/contributing/environment-variables.md:670
 msgid "The same experiment: size of the first area."
 msgstr ""
 
-#: src/contributing/environment-variables.md:670
+#: src/contributing/environment-variables.md:671
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_MAX`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:670
+#: src/contributing/environment-variables.md:671
 msgid "The same experiment: size of the largest area."
 msgstr ""
 
-#: src/contributing/environment-variables.md:671
+#: src/contributing/environment-variables.md:672
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_PREFILL`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:671
+#: src/contributing/environment-variables.md:672
 #, fuzzy
 msgid "`0`, `1`"
 msgstr "`-> i64`"
 
-#: src/contributing/environment-variables.md:671
+#: src/contributing/environment-variables.md:672
 msgid "The same experiment: whether a new area is filled first."
 msgstr ""
 
-#: src/contributing/environment-variables.md:672
+#: src/contributing/environment-variables.md:673
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_STAT`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:672
+#: src/contributing/environment-variables.md:673
 msgid "The same experiment: prints its counts at exit."
 msgstr ""
 
-#: src/contributing/environment-variables.md:673
+#: src/contributing/environment-variables.md:674
 #, fuzzy
 msgid "`PERRY_EXP_LAYAREA_STAT_STATES`"
 msgstr "`PERRY_WATCHOS_MIN`"
 
-#: src/contributing/environment-variables.md:673
+#: src/contributing/environment-variables.md:674
 msgid "The same experiment: prints one line per layout too."
 msgstr ""
 
-#: src/contributing/environment-variables.md:674
+#: src/contributing/environment-variables.md:675
 #, fuzzy
 msgid "`PERRY_CONSERVATIVE_STACK_SCAN`"
 msgstr "`PERRY_CONSERVATIVE_STACK_SCAN=full`"
 
-#: src/contributing/environment-variables.md:674
+#: src/contributing/environment-variables.md:675
 msgid "`auto`, `1`, `0` (`auto`)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:674
+#: src/contributing/environment-variables.md:675
 msgid "Treats every stack value that looks like an address as one."
 msgstr ""
 
-#: src/contributing/environment-variables.md:676
+#: src/contributing/environment-variables.md:677
 #, fuzzy
 msgid "Runtime: tools"
 msgstr "Options runtime"
 
-#: src/contributing/environment-variables.md:678
+#: src/contributing/environment-variables.md:679
 msgid ""
 "These work only with the instrumented runtime: `cargo test`, or a program "
 "compiled with `PERRY_GC_INSTRUMENTS=1` after `scripts/build/instr_runtime."
@@ -55586,1262 +55601,1262 @@ msgid ""
 "`PERRY_SOURCE_READ_LOG`, `PERRY_GROWING_STRINGS` and `PERRY_ITER_BT`."
 msgstr ""
 
-#: src/contributing/environment-variables.md:684
+#: src/contributing/environment-variables.md:685
 #, fuzzy
 msgid "`PERRY_UNCAUGHT_BACKTRACE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:684
+#: src/contributing/environment-variables.md:685
 msgid "Adds the native call stack to the report of an uncaught error."
 msgstr ""
 
-#: src/contributing/environment-variables.md:685
+#: src/contributing/environment-variables.md:686
 #, fuzzy
 msgid "`PERRY_REJECTION_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:685
+#: src/contributing/environment-variables.md:686
 msgid "Prints the reason and the native call stack of an unhandled rejection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:686
+#: src/contributing/environment-variables.md:687
 #, fuzzy
 msgid "`PERRY_DEBUG`"
 msgstr "`PERRY_GEN_GC=0`"
 
-#: src/contributing/environment-variables.md:686
+#: src/contributing/environment-variables.md:687
 msgid "Prints warnings about wrong addresses in boxes and fields."
 msgstr ""
 
-#: src/contributing/environment-variables.md:687
+#: src/contributing/environment-variables.md:688
 #, fuzzy
 msgid "`PERRY_TRACE_THROW`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:687
+#: src/contributing/environment-variables.md:688
 msgid "Prints each thrown value and the native call stack."
 msgstr ""
 
-#: src/contributing/environment-variables.md:688
+#: src/contributing/environment-variables.md:689
 #, fuzzy
 msgid "`PERRY_TRACE_ASYNC`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:688
+#: src/contributing/environment-variables.md:689
 msgid "Prints each time an async function continues."
 msgstr ""
 
-#: src/contributing/environment-variables.md:689
+#: src/contributing/environment-variables.md:690
 msgid "`PERRY_TRACE_OBJECT_ARRAY_WRITE_GUARD`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:689
+#: src/contributing/environment-variables.md:690
 msgid "Prints why a fast write into an array was refused."
 msgstr ""
 
-#: src/contributing/environment-variables.md:690
+#: src/contributing/environment-variables.md:691
 #, fuzzy
 msgid "`PERRY_ERROR_STACK_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:690
+#: src/contributing/environment-variables.md:691
 msgid "Prints how the stack of an error was found."
 msgstr ""
 
-#: src/contributing/environment-variables.md:691
+#: src/contributing/environment-variables.md:692
 #, fuzzy
 msgid "`PERRY_STACK_SYMBOLS`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/contributing/environment-variables.md:691
+#: src/contributing/environment-variables.md:692
 msgid "Looks up names for the stack of an error with `nm`, which is slow."
 msgstr ""
 
-#: src/contributing/environment-variables.md:692
+#: src/contributing/environment-variables.md:693
 #, fuzzy
 msgid "`PERRY_EH_CHECK`"
 msgstr "`PERRY_NO_UPDATE_CHECK`"
 
-#: src/contributing/environment-variables.md:692
+#: src/contributing/environment-variables.md:693
 msgid "Checks at each `catch` that nothing of the skipped frames is left."
 msgstr ""
 
-#: src/contributing/environment-variables.md:693
+#: src/contributing/environment-variables.md:694
 #, fuzzy
 msgid "`PERRY_EH_TRACE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:693
+#: src/contributing/environment-variables.md:694
 msgid "Prints each step of finding a `catch`."
 msgstr ""
 
-#: src/contributing/environment-variables.md:694
+#: src/contributing/environment-variables.md:695
 #, fuzzy
 msgid "`PERRY_EH_WALKER`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:694
+#: src/contributing/environment-variables.md:695
 msgid "`off`, `diff`, `stats` (own walker)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:694
+#: src/contributing/environment-variables.md:695
 msgid ""
 "Selects how an error finds its `catch`: `off` uses the unwinder of the "
 "system, `diff` compares both ways, `stats` counts them."
 msgstr ""
 
-#: src/contributing/environment-variables.md:695
+#: src/contributing/environment-variables.md:696
 #, fuzzy
 msgid "`PERRY_BIGINT_MIX_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:695
+#: src/contributing/environment-variables.md:696
 msgid "Prints the native call stack when a BigInt meets a number."
 msgstr ""
 
-#: src/contributing/environment-variables.md:696
+#: src/contributing/environment-variables.md:697
 #, fuzzy
 msgid "`PERRY_ITER_BT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:696
+#: src/contributing/environment-variables.md:697
 msgid "Prints the value and the native call stack of an iterator error."
 msgstr ""
 
-#: src/contributing/environment-variables.md:697
+#: src/contributing/environment-variables.md:698
 #, fuzzy
 msgid "`PERRY_DISPATCH_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:697
+#: src/contributing/environment-variables.md:698
 msgid "Prints each method call that finds no method."
 msgstr ""
 
-#: src/contributing/environment-variables.md:698
+#: src/contributing/environment-variables.md:699
 #, fuzzy
 msgid "`PERRY_BUILTIN_PROTO_TRACE`"
 msgstr "`PERRY_GC_PROTECT_FROMSPACE=1`"
 
-#: src/contributing/environment-variables.md:698
+#: src/contributing/environment-variables.md:699
 msgid "Prints the first change of each built-in prototype."
 msgstr ""
 
-#: src/contributing/environment-variables.md:699
+#: src/contributing/environment-variables.md:700
 #, fuzzy
 msgid "`PERRY_ATTR_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:699
 #: src/contributing/environment-variables.md:700
 #: src/contributing/environment-variables.md:701
 #: src/contributing/environment-variables.md:702
 #: src/contributing/environment-variables.md:703
+#: src/contributing/environment-variables.md:704
 msgid "file or `1`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:699
+#: src/contributing/environment-variables.md:700
 msgid "Counts property attribute changes."
 msgstr ""
 
-#: src/contributing/environment-variables.md:700
+#: src/contributing/environment-variables.md:701
 #, fuzzy
 msgid "`PERRY_ENUM_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:700
+#: src/contributing/environment-variables.md:701
 msgid "Counts how objects are enumerated."
 msgstr ""
 
-#: src/contributing/environment-variables.md:701
+#: src/contributing/environment-variables.md:702
 #, fuzzy
 msgid "`PERRY_RECEIVER_REPR_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:701
+#: src/contributing/environment-variables.md:702
 msgid "Counts the kinds of values that property access meets."
 msgstr ""
 
-#: src/contributing/environment-variables.md:702
+#: src/contributing/environment-variables.md:703
 #, fuzzy
 msgid "`PERRY_REGEX_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:702
+#: src/contributing/environment-variables.md:703
 msgid "Counts the work of each regular expression."
 msgstr ""
 
-#: src/contributing/environment-variables.md:703
+#: src/contributing/environment-variables.md:704
 #, fuzzy
 msgid "`PERRY_SHAPE_MINT_DIAG`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:703
+#: src/contributing/environment-variables.md:704
 msgid "Counts where new object shapes come from."
 msgstr ""
 
-#: src/contributing/environment-variables.md:704
+#: src/contributing/environment-variables.md:705
 #, fuzzy
 msgid "`PERRY_SHAPE_FACT_AUDIT`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:704
+#: src/contributing/environment-variables.md:705
 msgid "Counts at exit how object shapes changed."
 msgstr ""
 
-#: src/contributing/environment-variables.md:705
+#: src/contributing/environment-variables.md:706
 #, fuzzy
 msgid "`PERRY_STATIC_SHAPE_CENSUS`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:705
+#: src/contributing/environment-variables.md:706
 #, fuzzy
 msgid "Prints each request for a shape stored in the binary."
 msgstr "Soumet une demande de réveil pour un identifiant enregistré."
 
-#: src/contributing/environment-variables.md:706
+#: src/contributing/environment-variables.md:707
 #, fuzzy
 msgid "`PERRY_FAMILY_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:706
+#: src/contributing/environment-variables.md:707
 msgid "`1`, `2`, `3` (off)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:706
+#: src/contributing/environment-variables.md:707
 msgid "Prints at exit how fields of shared layouts were written."
 msgstr ""
 
-#: src/contributing/environment-variables.md:707
+#: src/contributing/environment-variables.md:708
 #, fuzzy
 msgid "`PERRY_PLAN_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:707
+#: src/contributing/environment-variables.md:708
 msgid "Prints the decisions about property access."
 msgstr ""
 
-#: src/contributing/environment-variables.md:708
+#: src/contributing/environment-variables.md:709
 #, fuzzy
 msgid "`PERRY_PROBE_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:708
+#: src/contributing/environment-variables.md:709
 msgid "Prints why a fast property read was not possible."
 msgstr ""
 
-#: src/contributing/environment-variables.md:709
+#: src/contributing/environment-variables.md:710
 #, fuzzy
 msgid "`PERRY_METHOD_SITE_STATS`"
 msgstr "`ENGINE_METHOD_DIGESTS`"
 
-#: src/contributing/environment-variables.md:709
+#: src/contributing/environment-variables.md:710
 msgid "Counts method calls by how they were found."
 msgstr ""
 
-#: src/contributing/environment-variables.md:710
+#: src/contributing/environment-variables.md:711
 #, fuzzy
 msgid "`PERRY_LOOP_STATS`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:710
+#: src/contributing/environment-variables.md:711
 msgid "Prints counters of the event loop at exit."
 msgstr ""
 
-#: src/contributing/environment-variables.md:711
+#: src/contributing/environment-variables.md:712
 #, fuzzy
 msgid "`PERRY_MT_PROFILE`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:711
+#: src/contributing/environment-variables.md:712
 msgid "Prints counters of microtasks and timers at exit."
 msgstr ""
 
-#: src/contributing/environment-variables.md:712
+#: src/contributing/environment-variables.md:713
 #, fuzzy
 msgid "`PERRY_TLS_HOT_STATS`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:712
+#: src/contributing/environment-variables.md:713
 msgid "Prints counters of the fast access to thread data at exit."
 msgstr ""
 
-#: src/contributing/environment-variables.md:713
+#: src/contributing/environment-variables.md:714
 #, fuzzy
 msgid "`PERRY_STRING_PROBE`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:713
+#: src/contributing/environment-variables.md:714
 msgid "Prints counters of the fast string code at exit."
 msgstr ""
 
-#: src/contributing/environment-variables.md:714
+#: src/contributing/environment-variables.md:715
 #, fuzzy
 msgid "`PERRY_SOURCE_READ_COUNT`"
 msgstr "`PERRY_GC_FORCE_EVACUATE=1`"
 
-#: src/contributing/environment-variables.md:714
+#: src/contributing/environment-variables.md:715
 msgid "Counts reads of function source text."
 msgstr ""
 
-#: src/contributing/environment-variables.md:715
+#: src/contributing/environment-variables.md:716
 #, fuzzy
 msgid "`PERRY_SOURCE_READ_LOG`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:715
+#: src/contributing/environment-variables.md:716
 msgid "Writes one line for each such read."
 msgstr ""
 
-#: src/contributing/environment-variables.md:716
+#: src/contributing/environment-variables.md:717
 #, fuzzy
 msgid "`PERRY_CONTRACTS_REPORT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:716
+#: src/contributing/environment-variables.md:717
 msgid "Prints how many claims a `PERRY_CHECK_CONTRACTS` build loaded."
 msgstr ""
 
-#: src/contributing/environment-variables.md:717
+#: src/contributing/environment-variables.md:718
 #, fuzzy
 msgid "`PERRY_VERIFY_FACTS_LIFE_REPORT`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/contributing/environment-variables.md:717
+#: src/contributing/environment-variables.md:718
 msgid "Prints how many object ends a `PERRY_VERIFY_FACTS` build checked."
 msgstr ""
 
-#: src/contributing/environment-variables.md:718
+#: src/contributing/environment-variables.md:719
 #, fuzzy
 msgid "`PERRY_CHAIN_IMAGE_VERIFY`"
 msgstr "`PERRY_CONTAINER_VERIFY_IMAGES=1`"
 
-#: src/contributing/environment-variables.md:718
+#: src/contributing/environment-variables.md:719
 msgid "Checks the stored prototype chains against the real ones."
 msgstr ""
 
-#: src/contributing/environment-variables.md:719
+#: src/contributing/environment-variables.md:720
 #, fuzzy
 msgid "`PERRY_FIELD_REPR_VERIFY`"
 msgstr "`PERRY_UPDATE_SERVER`"
 
-#: src/contributing/environment-variables.md:719
+#: src/contributing/environment-variables.md:720
 msgid "Checks how the fields of each object are stored at every collection."
 msgstr ""
 
-#: src/contributing/environment-variables.md:720
+#: src/contributing/environment-variables.md:721
 #, fuzzy
 msgid "`PERRY_THENABLE_VERIFY`"
 msgstr "`PERRY_NO_TELEMETRY`"
 
-#: src/contributing/environment-variables.md:720
+#: src/contributing/environment-variables.md:721
 msgid "Checks the fast test for a `then` method against the full one."
 msgstr ""
 
-#: src/contributing/environment-variables.md:721
+#: src/contributing/environment-variables.md:722
 msgid "`PERRY_HANDLE_OFF_MUTATOR_FATAL`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:721
+#: src/contributing/environment-variables.md:722
 msgid "Stops the program when a native handle is freed on a wrong thread."
 msgstr ""
 
-#: src/contributing/environment-variables.md:722
+#: src/contributing/environment-variables.md:723
 #, fuzzy
 msgid "`PERRY_P6_DEBUG`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:722
+#: src/contributing/environment-variables.md:723
 msgid "Prints the steps of HTTP client requests."
 msgstr ""
 
-#: src/contributing/environment-variables.md:723
+#: src/contributing/environment-variables.md:724
 #, fuzzy
 msgid "`PERRY_DETERMINISTIC_NET`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:723
+#: src/contributing/environment-variables.md:724
 msgid ""
 "Answers DNS and UDP inside the process, for tests that must not use the "
 "network."
 msgstr ""
 
-#: src/contributing/environment-variables.md:724
+#: src/contributing/environment-variables.md:725
 #, fuzzy
 msgid "`PERRY_DYN_FAST_SCOPE`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:724
+#: src/contributing/environment-variables.md:725
 msgid "Uses a faster lookup of variables in interpreted code; an experiment."
 msgstr ""
 
-#: src/contributing/environment-variables.md:725
+#: src/contributing/environment-variables.md:726
 #, fuzzy
 msgid "`PERRY_JSON_PATH`"
 msgstr "`PERRY_NO_UPDATE_CHECK`"
 
-#: src/contributing/environment-variables.md:725
+#: src/contributing/environment-variables.md:726
 msgid "Prints the first calls that a web stream receives."
 msgstr ""
 
-#: src/contributing/environment-variables.md:726
+#: src/contributing/environment-variables.md:727
 #, fuzzy
 msgid "`PERRY_WASM_TRACE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:726
+#: src/contributing/environment-variables.md:727
 msgid "Prints each WebAssembly module, instance and call."
 msgstr ""
 
-#: src/contributing/environment-variables.md:727
+#: src/contributing/environment-variables.md:728
 #, fuzzy
 msgid "`PERRY_WINUI_DIAG`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:727
+#: src/contributing/environment-variables.md:728
 msgid "Prints how WinUI started."
 msgstr ""
 
-#: src/contributing/environment-variables.md:728
+#: src/contributing/environment-variables.md:729
 #, fuzzy
 msgid "`PERRY_UI_TEST_MODE`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:728
+#: src/contributing/environment-variables.md:729
 msgid "Runs an app only until its screenshot is taken."
 msgstr ""
 
-#: src/contributing/environment-variables.md:729
+#: src/contributing/environment-variables.md:730
 #, fuzzy
 msgid "`PERRY_UI_SCREENSHOT_PATH`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:729
+#: src/contributing/environment-variables.md:730
 msgid "Writes that screenshot here."
 msgstr ""
 
-#: src/contributing/environment-variables.md:730
+#: src/contributing/environment-variables.md:731
 #, fuzzy
 msgid "`PERRY_UI_TEST_EXIT_AFTER_MS`"
 msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 
-#: src/contributing/environment-variables.md:730
+#: src/contributing/environment-variables.md:731
 msgid "milliseconds (1000)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:730
+#: src/contributing/environment-variables.md:731
 msgid "Waits this long before the screenshot."
 msgstr ""
 
-#: src/contributing/environment-variables.md:732
+#: src/contributing/environment-variables.md:733
 #, fuzzy
 msgid "Runtime: switches"
 msgstr "Options runtime"
 
-#: src/contributing/environment-variables.md:736
+#: src/contributing/environment-variables.md:737
 msgid "`PERRY_ARRAY_SUBCLASS_ELEMENTS`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:736
+#: src/contributing/environment-variables.md:737
 msgid "Stores the elements of a class that extends `Array` like an array."
 msgstr ""
 
-#: src/contributing/environment-variables.md:737
+#: src/contributing/environment-variables.md:738
 #, fuzzy
 msgid "`PERRY_JSON_TAPE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:737
+#: src/contributing/environment-variables.md:738
 msgid "`0`, `1` (by size)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:737
+#: src/contributing/environment-variables.md:738
 msgid "Reads JSON first into a compact form."
 msgstr ""
 
-#: src/contributing/environment-variables.md:738
+#: src/contributing/environment-variables.md:739
 #, fuzzy
 msgid "`PERRY_NET_DEFER_EOF`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:738
+#: src/contributing/environment-variables.md:739
 msgid "Reports the end of a connection after its last data was handled."
 msgstr ""
 
-#: src/contributing/environment-variables.md:739
+#: src/contributing/environment-variables.md:740
 #, fuzzy
 msgid "`PERRY_SPIN_THROTTLE`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:739
+#: src/contributing/environment-variables.md:740
 msgid "Waits a little when the event loop turns without work."
 msgstr ""
 
-#: src/contributing/environment-variables.md:740
+#: src/contributing/environment-variables.md:741
 #, fuzzy
 msgid "`PERRY_STRING_FAST_PATHS`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:740
+#: src/contributing/environment-variables.md:741
 msgid "Uses fast code for short strings."
 msgstr ""
 
-#: src/contributing/environment-variables.md:742
+#: src/contributing/environment-variables.md:743
 msgid "Start state in the binary"
 msgstr ""
 
-#: src/contributing/environment-variables.md:744
+#: src/contributing/environment-variables.md:745
 msgid ""
 "Perry can run the start of a program at compile time and store the result in "
 "the binary. These variables serve the census run that records that state. A "
 "row that says \"rule\" is one check of that run, and `0` skips it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:748
+#: src/contributing/environment-variables.md:749
 #, fuzzy
 msgid "`PERRY_CTEVAL_OUT`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:748
-#: src/contributing/environment-variables.md:750
+#: src/contributing/environment-variables.md:749
+#: src/contributing/environment-variables.md:751
 msgid "file, set by Perry"
 msgstr ""
 
-#: src/contributing/environment-variables.md:748
+#: src/contributing/environment-variables.md:749
 msgid "Writes the results of the start code here and exits."
 msgstr ""
 
-#: src/contributing/environment-variables.md:749
+#: src/contributing/environment-variables.md:750
 #, fuzzy
 msgid "`PERRY_CTEVAL_VERIFY`"
 msgstr "`PERRY_NO_TELEMETRY`"
 
-#: src/contributing/environment-variables.md:749
+#: src/contributing/environment-variables.md:750
 msgid "Runs the start code again and compares it with the stored result."
 msgstr ""
 
-#: src/contributing/environment-variables.md:750
+#: src/contributing/environment-variables.md:751
 #, fuzzy
 msgid "`PERRY_SNAP_IMAGE_OUT`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:750
+#: src/contributing/environment-variables.md:751
 #, fuzzy
 msgid "Writes the start state here."
 msgstr "Où vit l'État"
 
-#: src/contributing/environment-variables.md:751
+#: src/contributing/environment-variables.md:752
 #, fuzzy
 msgid "`PERRY_SNAP_MODE`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:751
+#: src/contributing/environment-variables.md:752
 msgid "`top`"
 msgstr ""
 
-#: src/contributing/environment-variables.md:751
+#: src/contributing/environment-variables.md:752
 msgid ""
 "With `top`, assumes that a module that is not stored may read and write "
 "everything."
 msgstr ""
 
-#: src/contributing/environment-variables.md:752
+#: src/contributing/environment-variables.md:753
 #, fuzzy
 msgid "`PERRY_SNAP_DYN`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:752
+#: src/contributing/environment-variables.md:753
 #, fuzzy
 msgid "`defer`"
 msgstr "`buffer`"
 
-#: src/contributing/environment-variables.md:752
+#: src/contributing/environment-variables.md:753
 msgid "With `defer`, does not store a module that makes code at run time."
 msgstr ""
 
-#: src/contributing/environment-variables.md:753
+#: src/contributing/environment-variables.md:754
 #, fuzzy
 msgid "`PERRY_SNAP_D`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:753
+#: src/contributing/environment-variables.md:754
 msgid ""
 "Names the module starts already known not to be storable, one address per "
 "line."
 msgstr ""
 
-#: src/contributing/environment-variables.md:754
+#: src/contributing/environment-variables.md:755
 #, fuzzy
 msgid "`PERRY_SNAP_SKIP`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:754
+#: src/contributing/environment-variables.md:755
 msgid "Makes the check run: the module starts named here are not run."
 msgstr ""
 
-#: src/contributing/environment-variables.md:755
+#: src/contributing/environment-variables.md:756
 #, fuzzy
 msgid "`PERRY_SNAP_WD`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:755
+#: src/contributing/environment-variables.md:756
 msgid "Names the memory words that the check run leaves out of its comparison."
 msgstr ""
 
-#: src/contributing/environment-variables.md:756
+#: src/contributing/environment-variables.md:757
 #, fuzzy
 msgid "`PERRY_SNAP_POISON`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:756
+#: src/contributing/environment-variables.md:757
 msgid "Names the words whose use is an error in the check run."
 msgstr ""
 
-#: src/contributing/environment-variables.md:757
+#: src/contributing/environment-variables.md:758
 #, fuzzy
 msgid "`PERRY_SNAP_TRANSPARENT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:757
+#: src/contributing/environment-variables.md:758
 msgid "Names functions that do not count as a reader."
 msgstr ""
 
-#: src/contributing/environment-variables.md:758
+#: src/contributing/environment-variables.md:759
 #, fuzzy
 msgid "`PERRY_SNAP_NOPROTECT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:758
+#: src/contributing/environment-variables.md:759
 msgid "Does not protect memory pages."
 msgstr ""
 
-#: src/contributing/environment-variables.md:759
+#: src/contributing/environment-variables.md:760
 #, fuzzy
 msgid "`PERRY_SNAP_MARK`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:759
+#: src/contributing/environment-variables.md:760
 msgid "Marks what can be reached at the end."
 msgstr ""
 
-#: src/contributing/environment-variables.md:760
+#: src/contributing/environment-variables.md:761
 #, fuzzy
 msgid "`PERRY_SNAP_RSET`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:760
+#: src/contributing/environment-variables.md:761
 msgid "Counts the writes to stored memory after the start."
 msgstr ""
 
-#: src/contributing/environment-variables.md:761
+#: src/contributing/environment-variables.md:762
 #, fuzzy
 msgid "`PERRY_SNAP_INVENTORY_BEFORE`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/contributing/environment-variables.md:761
+#: src/contributing/environment-variables.md:762
 msgid "Compares the state before this module start."
 msgstr ""
 
-#: src/contributing/environment-variables.md:762
+#: src/contributing/environment-variables.md:763
 #, fuzzy
 msgid "`PERRY_SNAP_INVENTORY_LIVE`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/contributing/environment-variables.md:762
+#: src/contributing/environment-variables.md:763
 #, fuzzy
 msgid "Lists only what is still alive."
 msgstr "# Vérifiez que l'application est toujours en vie"
 
-#: src/contributing/environment-variables.md:763
+#: src/contributing/environment-variables.md:764
 #, fuzzy
 msgid "`PERRY_SNAP_DIGEST_DUMP`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:763
+#: src/contributing/environment-variables.md:764
 msgid "Writes every word that goes into the checksum."
 msgstr ""
 
-#: src/contributing/environment-variables.md:764
+#: src/contributing/environment-variables.md:765
 #, fuzzy
 msgid "`PERRY_SNAP_RTPC_JS`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:764
+#: src/contributing/environment-variables.md:765
 #, fuzzy
 msgid "`none`"
 msgstr "aucun"
 
-#: src/contributing/environment-variables.md:764
+#: src/contributing/environment-variables.md:765
 msgid ""
 "Treats every code address as one of the runtime, to test the rule of "
 "`PERRY_SNAP_RTPC`."
 msgstr ""
 
-#: src/contributing/environment-variables.md:765
+#: src/contributing/environment-variables.md:766
 #, fuzzy
 msgid "`PERRY_SNAP_SABOTAGE`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/contributing/environment-variables.md:765
+#: src/contributing/environment-variables.md:766
 msgid ""
 "Breaks the rule for environment variables, to prove that a test finds it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:766
+#: src/contributing/environment-variables.md:767
 #, fuzzy
 msgid "`PERRY_SNAP22_WATCH`"
 msgstr "`PERRY_WATCHOS_MIN`"
 
-#: src/contributing/environment-variables.md:766
+#: src/contributing/environment-variables.md:767
 msgid "Rule: inputs are watched while the start code runs."
 msgstr ""
 
-#: src/contributing/environment-variables.md:767
+#: src/contributing/environment-variables.md:768
 #, fuzzy
 msgid "`PERRY_SNAP25`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:767
+#: src/contributing/environment-variables.md:768
 msgid "Rule: each read of a program argument is recorded by itself."
 msgstr ""
 
-#: src/contributing/environment-variables.md:768
+#: src/contributing/environment-variables.md:769
 #, fuzzy
 msgid "`PERRY_SNAP_BACKING`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:768
+#: src/contributing/environment-variables.md:769
 msgid ""
 "Rule: a shared list of keys is named by its first key, not by who made it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:769
+#: src/contributing/environment-variables.md:770
 #, fuzzy
 msgid "`PERRY_SNAP_CMPLIT`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:769
+#: src/contributing/environment-variables.md:770
 msgid ""
 "Rule: comparing a program argument with a constant records only the answer."
 msgstr ""
 
-#: src/contributing/environment-variables.md:770
+#: src/contributing/environment-variables.md:771
 #, fuzzy
 msgid "`PERRY_SNAP_DKIDS`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:770
+#: src/contributing/environment-variables.md:771
 msgid ""
 "Rule: a module that was started from a skipped module still runs in the "
 "check run, in the same order."
 msgstr ""
 
-#: src/contributing/environment-variables.md:771
+#: src/contributing/environment-variables.md:772
 #, fuzzy
 msgid "`PERRY_SNAP_ENV`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:771
+#: src/contributing/environment-variables.md:772
 msgid ""
 "Rule: a module that reads an environment variable may still be stored; the "
 "variable is recorded as an input."
 msgstr ""
 
-#: src/contributing/environment-variables.md:772
+#: src/contributing/environment-variables.md:773
 #, fuzzy
 msgid "`PERRY_SNAP_FIRSTUSE`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:772
+#: src/contributing/environment-variables.md:773
 msgid ""
 "Rule: a table that the runtime fills on first use belongs to the runtime, "
 "not to the module that asked first."
 msgstr ""
 
-#: src/contributing/environment-variables.md:773
+#: src/contributing/environment-variables.md:774
 #, fuzzy
 msgid "`PERRY_SNAP_GKEY`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:773
+#: src/contributing/environment-variables.md:774
 msgid ""
 "Rule: each property of `globalThis` is tracked by itself, not the whole "
 "object."
 msgstr ""
 
-#: src/contributing/environment-variables.md:774
+#: src/contributing/environment-variables.md:775
 #, fuzzy
 msgid "`PERRY_SNAP_HOST`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:774
+#: src/contributing/environment-variables.md:775
 msgid ""
 "Rule: `process.argv` and `process.execPath` may be read only in the entry "
 "module, and no stored value may point to them."
 msgstr ""
 
-#: src/contributing/environment-variables.md:775
+#: src/contributing/environment-variables.md:776
 #, fuzzy
 msgid "`PERRY_SNAP_JOBQ`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:775
+#: src/contributing/environment-variables.md:776
 msgid "Rule: jobs that still wait in the queue are checked."
 msgstr ""
 
-#: src/contributing/environment-variables.md:776
+#: src/contributing/environment-variables.md:777
 #, fuzzy
 msgid "`PERRY_SNAP_KEYNAME`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:776
+#: src/contributing/environment-variables.md:777
 msgid "Rule: a property key is named by its text, not by its address."
 msgstr ""
 
-#: src/contributing/environment-variables.md:777
+#: src/contributing/environment-variables.md:778
 #, fuzzy
 msgid "`PERRY_SNAP_META`"
 msgstr "`PERRY_NO_TELEMETRY`"
 
-#: src/contributing/environment-variables.md:777
+#: src/contributing/environment-variables.md:778
 msgid ""
 "Rule: an empty extra record of an object, or its mark as a prototype, is not "
 "a change by the program."
 msgstr ""
 
-#: src/contributing/environment-variables.md:778
+#: src/contributing/environment-variables.md:779
 #, fuzzy
 msgid "`PERRY_SNAP_OPENF`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:778
+#: src/contributing/environment-variables.md:779
 msgid "Rule: functions that are still running at the end are reported."
 msgstr ""
 
-#: src/contributing/environment-variables.md:779
+#: src/contributing/environment-variables.md:780
 #, fuzzy
 msgid "`PERRY_SNAP_PENTRY`"
 msgstr "`PERRY_NO_TELEMETRY`"
 
-#: src/contributing/environment-variables.md:779
+#: src/contributing/environment-variables.md:780
 msgid ""
 "Rule: a stored module may not depend on what the entry module wrote, nor "
 "change what it read."
 msgstr ""
 
-#: src/contributing/environment-variables.md:780
+#: src/contributing/environment-variables.md:781
 #, fuzzy
 msgid "`PERRY_SNAP_PREACH`"
 msgstr "`PERRY_APPLE_P8_KEY`"
 
-#: src/contributing/environment-variables.md:780
+#: src/contributing/environment-variables.md:781
 msgid ""
 "Rule: a module that the entry loads by `import()` or `require` also depends "
 "on the inputs read before that."
 msgstr ""
 
-#: src/contributing/environment-variables.md:781
+#: src/contributing/environment-variables.md:782
 #, fuzzy
 msgid "`PERRY_SNAP_Q7`"
 msgstr "`PERRY_GEN_GC=0`"
 
-#: src/contributing/environment-variables.md:781
+#: src/contributing/environment-variables.md:782
 msgid ""
 "Rule: modules loaded by `import()` are checked one by one; with `0` none of "
 "them is stored."
 msgstr ""
 
-#: src/contributing/environment-variables.md:782
+#: src/contributing/environment-variables.md:783
 #, fuzzy
 msgid "`PERRY_SNAP_R1`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:782
+#: src/contributing/environment-variables.md:783
 msgid "Rule: a change of how a value is stored is not a change of the value."
 msgstr ""
 
-#: src/contributing/environment-variables.md:783
+#: src/contributing/environment-variables.md:784
 #, fuzzy
 msgid "`PERRY_SNAP_R2`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:783
+#: src/contributing/environment-variables.md:784
 msgid "Rule: a shared value that never changes is named by its content."
 msgstr ""
 
-#: src/contributing/environment-variables.md:784
+#: src/contributing/environment-variables.md:785
 #, fuzzy
 msgid "`PERRY_SNAP_R3`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:784
+#: src/contributing/environment-variables.md:785
 msgid ""
 "Rule: a `WeakMap` or `WeakSet` is compared by its entries, not by its "
 "storage."
 msgstr ""
 
-#: src/contributing/environment-variables.md:785
+#: src/contributing/environment-variables.md:786
 #, fuzzy
 msgid "`PERRY_SNAP_REALM`"
 msgstr "`PERRY_NO_TELEMETRY`"
 
-#: src/contributing/environment-variables.md:785
+#: src/contributing/environment-variables.md:786
 msgid ""
 "Rule: a built-in object made on first use belongs to the runtime, not to the "
 "module that asked first."
 msgstr ""
 
-#: src/contributing/environment-variables.md:786
+#: src/contributing/environment-variables.md:787
 #, fuzzy
 msgid "`PERRY_SNAP_RTPC`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:786
+#: src/contributing/environment-variables.md:787
 msgid ""
 "Rule: a code address stored in an `Error` must belong to the program, not to "
 "the runtime."
 msgstr ""
 
-#: src/contributing/environment-variables.md:787
+#: src/contributing/environment-variables.md:788
 #, fuzzy
 msgid "`PERRY_SNAP_SERIAL`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:787
+#: src/contributing/environment-variables.md:788
 msgid "Rule: the running number of a prototype is named by its object."
 msgstr ""
 
-#: src/contributing/environment-variables.md:788
+#: src/contributing/environment-variables.md:789
 #, fuzzy
 msgid "`PERRY_SNAP_SLACK`"
 msgstr "`PERRY_GEN_GC=0`"
 
-#: src/contributing/environment-variables.md:788
+#: src/contributing/environment-variables.md:789
 msgid "Rule: unused room in an object is not compared."
 msgstr ""
 
-#: src/contributing/environment-variables.md:789
+#: src/contributing/environment-variables.md:790
 #, fuzzy
 msgid "`PERRY_SNAP_SLOTOWNER`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
-#: src/contributing/environment-variables.md:789
+#: src/contributing/environment-variables.md:790
 msgid ""
 "Rule: a global variable belongs to the module that defines it, not to one "
 "that imports it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:790
+#: src/contributing/environment-variables.md:791
 #, fuzzy
 msgid "`PERRY_SNAP_STYLE`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/contributing/environment-variables.md:790
+#: src/contributing/environment-variables.md:791
 msgid ""
 "Rule: the question whether the output shows colors records only the answer."
 msgstr ""
 
-#: src/contributing/environment-variables.md:791
+#: src/contributing/environment-variables.md:792
 #, fuzzy
 msgid "`PERRY_SNAP_SYMID`"
 msgstr "`PERRY_APPLE_KEY_ID`"
 
-#: src/contributing/environment-variables.md:791
+#: src/contributing/environment-variables.md:792
 msgid ""
 "Rule: a symbol is named by where it was made, not by its running number."
 msgstr ""
 
-#: src/contributing/environment-variables.md:792
+#: src/contributing/environment-variables.md:793
 #, fuzzy
 msgid "`PERRY_SNAP_TAILSHAPE`"
 msgstr "`PERRY_APPLE_CERTIFICATE`"
 
-#: src/contributing/environment-variables.md:792
+#: src/contributing/environment-variables.md:793
 msgid ""
 "Rule: the shape number kept by an `arguments` object is named by the shape."
 msgstr ""
 
-#: src/contributing/environment-variables.md:793
+#: src/contributing/environment-variables.md:794
 #, fuzzy
 msgid "`PERRY_SNAP_WDSLOT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:793
+#: src/contributing/environment-variables.md:794
 msgid ""
 "Rule: a global variable written by a module that is not stored is left out "
 "of the comparison."
 msgstr ""
 
-#: src/contributing/environment-variables.md:794
+#: src/contributing/environment-variables.md:795
 #, fuzzy
 msgid "`PERRY_SNAP_WORKER`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:794
+#: src/contributing/environment-variables.md:795
 msgid "Rule: a start state that notes a running worker is refused."
 msgstr ""
 
-#: src/contributing/environment-variables.md:796
+#: src/contributing/environment-variables.md:797
 msgid "Link and archives: tools"
 msgstr ""
 
-#: src/contributing/environment-variables.md:800
+#: src/contributing/environment-variables.md:801
 #, fuzzy
 msgid "`PERRY_EXTRA_LINK_ARGS`"
 msgstr "`PERRY_GC_PROMOTE_IN_PLACE=0`"
 
-#: src/contributing/environment-variables.md:800
+#: src/contributing/environment-variables.md:801
 msgid "arguments, separated by spaces"
 msgstr ""
 
-#: src/contributing/environment-variables.md:800
+#: src/contributing/environment-variables.md:801
 msgid "Adds arguments at the end of every link."
 msgstr ""
 
-#: src/contributing/environment-variables.md:801
+#: src/contributing/environment-variables.md:802
 #, fuzzy
 msgid "`PERRY_LINK_PAD`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:801
+#: src/contributing/environment-variables.md:802
 msgid "object files, separated by spaces"
 msgstr ""
 
-#: src/contributing/environment-variables.md:801
+#: src/contributing/environment-variables.md:802
 msgid ""
 "Links these files before the runtime, to move its code in a measurement."
 msgstr ""
 
-#: src/contributing/environment-variables.md:802
+#: src/contributing/environment-variables.md:803
 #, fuzzy
 msgid "`PERRY_LINK_MAP`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:802
+#: src/contributing/environment-variables.md:803
 #, fuzzy
 msgid "Writes the map of the linker."
 msgstr "Où vit l'État"
 
-#: src/contributing/environment-variables.md:803
+#: src/contributing/environment-variables.md:804
 #, fuzzy
 msgid "`PERRY_FORCE_LINK_RESPONSE_FILE`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:803
+#: src/contributing/environment-variables.md:804
 msgid "Passes the link arguments in a file, as Windows needs it."
 msgstr ""
 
-#: src/contributing/environment-variables.md:805
+#: src/contributing/environment-variables.md:806
 msgid "Link and archives: switches"
 msgstr ""
 
-#: src/contributing/environment-variables.md:809
+#: src/contributing/environment-variables.md:810
 #, fuzzy
 msgid "`PERRY_LINK_LLD`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:809
+#: src/contributing/environment-variables.md:810
 msgid "`0`, `1` (on for a debug build)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:809
+#: src/contributing/environment-variables.md:810
 msgid "Links with lld on Linux."
 msgstr ""
 
-#: src/contributing/environment-variables.md:810
+#: src/contributing/environment-variables.md:811
 #, fuzzy
 msgid "`PERRY_HOT_TEXT_ORDER`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:810
+#: src/contributing/environment-variables.md:811
 msgid "`off`, `on` (on where it was measured)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:810
+#: src/contributing/environment-variables.md:811
 msgid ""
 "Puts the functions of the runtime that most programs use next to each other."
 msgstr ""
 
-#: src/contributing/environment-variables.md:811
+#: src/contributing/environment-variables.md:812
 #, fuzzy
 msgid "`PERRY_HOT_DATA_ORDER`"
 msgstr "`PERRY_UPDATE_MODE`"
 
-#: src/contributing/environment-variables.md:811
+#: src/contributing/environment-variables.md:812
 #, fuzzy
 msgid "`off` (on)"
 msgstr "`off`"
 
-#: src/contributing/environment-variables.md:811
+#: src/contributing/environment-variables.md:812
 msgid "Puts the data of the runtime that most programs use next to each other."
 msgstr ""
 
-#: src/contributing/environment-variables.md:813
+#: src/contributing/environment-variables.md:814
 msgid "Set by Perry or read when Perry itself is built"
 msgstr ""
 
-#: src/contributing/environment-variables.md:817
+#: src/contributing/environment-variables.md:818
 #, fuzzy
 msgid "`PERRY_DEV_STATE`"
 msgstr "`PERRY_GC_TRACE=1`"
 
-#: src/contributing/environment-variables.md:817
+#: src/contributing/environment-variables.md:818
 msgid ""
 "Where a program under `perry dev` keeps its `State` values between restarts."
 msgstr ""
 
-#: src/contributing/environment-variables.md:818
+#: src/contributing/environment-variables.md:819
 #, fuzzy
 msgid "`PERRY_WORKER_DATA`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:818
+#: src/contributing/environment-variables.md:819
 msgid "Hands `workerData` to a worker that runs as a process."
 msgstr ""
 
-#: src/contributing/environment-variables.md:819
+#: src/contributing/environment-variables.md:820
 #, fuzzy
 msgid "`PERRY_PROCESS_EXEC_ARGV`"
 msgstr "`PERRY_UPDATE_SERVER`"
 
-#: src/contributing/environment-variables.md:819
+#: src/contributing/environment-variables.md:820
 msgid "Hands `process.execArgv` to a forked child."
 msgstr ""
 
-#: src/contributing/environment-variables.md:820
+#: src/contributing/environment-variables.md:821
 #, fuzzy
 msgid "`PERRY_BUILD_COMMIT`"
 msgstr "`PERRY_WATCHOS_MIN`"
 
-#: src/contributing/environment-variables.md:820
 #: src/contributing/environment-variables.md:821
-#: src/contributing/environment-variables.md:831
+#: src/contributing/environment-variables.md:822
+#: src/contributing/environment-variables.md:832
 #, fuzzy
 msgid "commit"
 msgstr "\"commit_sha\""
 
-#: src/contributing/environment-variables.md:820
+#: src/contributing/environment-variables.md:821
 msgid "Sets the identity of the runtime in a release."
 msgstr ""
 
-#: src/contributing/environment-variables.md:821
+#: src/contributing/environment-variables.md:822
 #, fuzzy
 msgid "`PERRY_BUILD_GIT_SHA`"
 msgstr "`PERRY_SANDBOX_BUILDRS`"
 
-#: src/contributing/environment-variables.md:821
+#: src/contributing/environment-variables.md:822
 msgid "Is written into the reports of `PERRY_VERIFY_FACTS`."
 msgstr ""
 
-#: src/contributing/environment-variables.md:822
+#: src/contributing/environment-variables.md:823
 #, fuzzy
 msgid "`PERRY_BUILD_WORKSPACE_ROOT`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:822
+#: src/contributing/environment-variables.md:823
 msgid "The source tree in which this Perry was built."
 msgstr ""
 
-#: src/contributing/environment-variables.md:823
+#: src/contributing/environment-variables.md:824
 #, fuzzy
 msgid "`PERRY_HOST_TRIPLE`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:823
+#: src/contributing/environment-variables.md:824
 msgid "The system for which this Perry was built."
 msgstr ""
 
-#: src/contributing/environment-variables.md:824
+#: src/contributing/environment-variables.md:825
 #, fuzzy
 msgid "`PERRY_RUNTIME_BUILD_ID`"
 msgstr "`PERRY_SANDBOX_BUILDRS`"
 
-#: src/contributing/environment-variables.md:824
+#: src/contributing/environment-variables.md:825
 msgid "hash"
 msgstr ""
 
-#: src/contributing/environment-variables.md:824
+#: src/contributing/environment-variables.md:825
 msgid "The identity of the runtime sources."
 msgstr ""
 
-#: src/contributing/environment-variables.md:825
+#: src/contributing/environment-variables.md:826
 #, fuzzy
 msgid "`PERRY_RUNTIME_TARGET`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:825
+#: src/contributing/environment-variables.md:826
 msgid "The system for which this runtime was built."
 msgstr ""
 
-#: src/contributing/environment-variables.md:826
+#: src/contributing/environment-variables.md:827
 #, fuzzy
 msgid "`PERRY_RUNTIME_INSTRUMENTS`"
 msgstr "`PERRY_NO_INSTALL_PROMPT=1`"
 
-#: src/contributing/environment-variables.md:826
+#: src/contributing/environment-variables.md:827
 msgid "Builds the runtime with the tools of the collector."
 msgstr ""
 
-#: src/contributing/environment-variables.md:827
+#: src/contributing/environment-variables.md:828
 #, fuzzy
 msgid "`PERRY_RUNTIME_CTEVAL_RUNNER`"
 msgstr "`PERRY_UPDATE_SERVER`"
 
-#: src/contributing/environment-variables.md:827
+#: src/contributing/environment-variables.md:828
 msgid "Builds the runtime that runs start code at compile time."
 msgstr ""
 
-#: src/contributing/environment-variables.md:828
+#: src/contributing/environment-variables.md:829
 #, fuzzy
 msgid "`PERRY_TRAP_CLANG`"
 msgstr "`PERRY_TARGET_CPU`"
 
-#: src/contributing/environment-variables.md:828
+#: src/contributing/environment-variables.md:829
 msgid "The `clang` that builds the error handling of the runtime."
 msgstr ""
 
-#: src/contributing/environment-variables.md:829
+#: src/contributing/environment-variables.md:830
 #, fuzzy
 msgid "`PERRY_LLD_DIR`"
 msgstr "`PERRY_GC_DIAG=1`"
 
-#: src/contributing/environment-variables.md:829
+#: src/contributing/environment-variables.md:830
 msgid "directory (that of LLVM)"
 msgstr ""
 
-#: src/contributing/environment-variables.md:829
+#: src/contributing/environment-variables.md:830
 msgid "Where the build finds the lld for WebAssembly."
 msgstr ""
 
-#: src/contributing/environment-variables.md:830
+#: src/contributing/environment-variables.md:831
 #, fuzzy
 msgid "`PERRY_RELEASE_TAG`"
 msgstr "`PERRY_LICENSE_KEY`"
 
-#: src/contributing/environment-variables.md:830
+#: src/contributing/environment-variables.md:831
 #, fuzzy
 msgid "tag"
 msgstr "tags"
 
-#: src/contributing/environment-variables.md:830
+#: src/contributing/environment-variables.md:831
 msgid "The release from which this Perry downloads its parts."
 msgstr ""
 
-#: src/contributing/environment-variables.md:831
+#: src/contributing/environment-variables.md:832
 #, fuzzy
 msgid "`PERRY_SOURCE_REVISION`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/contributing/environment-variables.md:831
+#: src/contributing/environment-variables.md:832
 msgid "The commit that downloaded parts must match."
 msgstr ""
 
-#: src/contributing/environment-variables.md:832
+#: src/contributing/environment-variables.md:833
 #: src/contributing/releasing.md:136
 #, fuzzy
 msgid "`PERRY_CLI_UPDATE_PUBLIC_KEYS`"
 msgstr "\"$PERRY_CLI_UPDATE_SIGNING_KEY\""
 
-#: src/contributing/environment-variables.md:832
+#: src/contributing/environment-variables.md:833
 msgid "The keys that sign updates of Perry."
 msgstr ""
 
@@ -60194,7 +60209,7 @@ msgstr "Variable"
 msgid "effect"
 msgstr "effect"
 
-#: src/internals/garbage-collector.md:184 src/internals/gc-rooting-checks.md:36
+#: src/internals/garbage-collector.md:184 src/internals/gc-rooting-checks.md:48
 msgid "`PERRY_GC_HEAP_LIMIT=N`"
 msgstr "`PERRY_GC_HEAP_LIMIT=N`"
 
@@ -60264,7 +60279,7 @@ msgstr ""
 msgid "no young collections"
 msgstr "Pistes de collecte"
 
-#: src/internals/garbage-collector.md:192 src/internals/gc-rooting-checks.md:35
+#: src/internals/garbage-collector.md:192 src/internals/gc-rooting-checks.md:47
 msgid "`PHEAP_YOUNG=N`"
 msgstr ""
 
@@ -60992,52 +61007,73 @@ msgid ""
 "freed memory protected:"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:10 src/internals/gc-rooting-checks.md:11
+#: src/internals/gc-rooting-checks.md:10
 msgid "8"
 msgstr "8"
 
+#: src/internals/gc-rooting-checks.md:11
+msgid "everyalloc"
+msgstr ""
+
 #: src/internals/gc-rooting-checks.md:14
+msgid ""
+"The second line is the stress run of the tests. `scripts/gc/stress.env` "
+"holds its switches; a parity test asks for it with `// parity-gc: stress`, a "
+"test of the `perry` crate with `support/gc_stress.rs`. It collects at every "
+"birth of a small object, so a value that the collector does not see is gone "
+"at the next one. The `[poison]` line at the end counts the collections. The "
+"run needs address space for all memory the program ever used."
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:20
+msgid ""
+"`// parity-gc: verify` is the `PHEAP_VERIFY=1` run (`scripts/gc/verify."
+"env`), for tests of the remembered list: it checks the list itself. A dead "
+"parent on the list does no harm that a stress run would see."
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:24
 msgid "Which tool sees what"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:16
+#: src/internals/gc-rooting-checks.md:26
 #, fuzzy
 msgid "Fault"
 msgstr "Défaut"
 
-#: src/internals/gc-rooting-checks.md:16
+#: src/internals/gc-rooting-checks.md:26
 msgid "Tool"
 msgstr "Outil"
 
-#: src/internals/gc-rooting-checks.md:18
+#: src/internals/gc-rooting-checks.md:28
 msgid "A runtime cache without a scanner, or a reference only on the Rust heap"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:18
+#: src/internals/gc-rooting-checks.md:28
 #, fuzzy
-msgid "`PHEAP_POISON=1`. The static checker reads only emitted IR."
+msgid "The stress run. The static checker reads only emitted IR."
 msgstr "2. Les instruments d'exécution  seconde, et attention à la profondeur"
 
-#: src/internals/gc-rooting-checks.md:19
+#: src/internals/gc-rooting-checks.md:29
 msgid "A missing root in code for wasm or another shadow-frame target"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:19
+#: src/internals/gc-rooting-checks.md:29
 msgid "The static checker. The runtime only sees the consequence, later."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:20
+#: src/internals/gc-rooting-checks.md:30
 #, fuzzy
 msgid "A missing write barrier"
 msgstr "Barrière d'écriture missing/deleted"
 
-#: src/internals/gc-rooting-checks.md:20
+#: src/internals/gc-rooting-checks.md:30
 msgid ""
-"`PHEAP_VERIFY=1` for the edges the run produced, and an [assertion on the IR]"
-"(gc-rooting-invariant.md#write-barriers)."
+"The stress run, or `PHEAP_VERIFY=1` for the edges the run produced, and an "
+"[assertion on the IR](gc-rooting-invariant.md#write-barriers)."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:22
+#: src/internals/gc-rooting-checks.md:32
 msgid ""
 "A small program is weak evidence. Libraries spread objects into objects, "
 "capture variables in closures that outlive their frame, and build values "
@@ -61045,115 +61081,136 @@ msgid ""
 "that uses a real npm package."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:26
+#: src/internals/gc-rooting-checks.md:36
 #, fuzzy
 msgid "Runtime instruments"
 msgstr "Instruments de déracinement"
 
-#: src/internals/gc-rooting-checks.md:28
+#: src/internals/gc-rooting-checks.md:38
 #, fuzzy
 msgid "All are off by default."
 msgstr "Pourquoi activée par défaut"
 
-#: src/internals/gc-rooting-checks.md:30 src/internals/web-ui.md:55
+#: src/internals/gc-rooting-checks.md:40 src/internals/web-ui.md:55
 msgid "Effect"
 msgstr "Effet"
 
-#: src/internals/gc-rooting-checks.md:32
+#: src/internals/gc-rooting-checks.md:42
 #, fuzzy
 msgid "`PHEAP_VERIFY=1`"
 msgstr "`PERRY_GC_VERIFY_EVACUATION=1`"
 
-#: src/internals/gc-rooting-checks.md:32
+#: src/internals/gc-rooting-checks.md:42
 msgid ""
 "Checks the heap's invariants at every page refill and every collection; a "
 "failure aborts."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:33
+#: src/internals/gc-rooting-checks.md:43
 #, fuzzy
 msgid "`PHEAP_POISON=1`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/internals/gc-rooting-checks.md:33
+#: src/internals/gc-rooting-checks.md:43
 msgid ""
 "Overwrites or protects freed cells and never reuses them, so a use after "
 "free fails at once."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:34
+#: src/internals/gc-rooting-checks.md:44
+msgid "`PHEAP_STRESS=everyalloc`"
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:44
+msgid ""
+"A collection at every birth of a small object, one in 16 a full one. After "
+"10,000 collections at every second birth, after 20,000 at every fourth, and "
+"so on."
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:45
+msgid "`PHEAP_STRESS=everyslow`"
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:45
+msgid ""
+"A young collection each time a thread takes a new run of cells. Births that "
+"follow each other in one size class pass without one."
+msgstr ""
+
+#: src/internals/gc-rooting-checks.md:46
 #, fuzzy
 msgid "`PHEAP_EXIT_REPORT=1`"
 msgstr "`PERRY_OPT_REPORT`"
 
-#: src/internals/gc-rooting-checks.md:34
+#: src/internals/gc-rooting-checks.md:46
 msgid "Checks once at thread exit and prints counts, including collections."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:35
+#: src/internals/gc-rooting-checks.md:47
 msgid "Young window of N regions."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:36
+#: src/internals/gc-rooting-checks.md:48
 msgid "Heap budget in MiB; a small value makes collections frequent."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:37
+#: src/internals/gc-rooting-checks.md:49
 #, fuzzy
 msgid "`PHEAP_SABOTAGE=nostack`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/internals/gc-rooting-checks.md:37
+#: src/internals/gc-rooting-checks.md:49
 msgid "The scan reads no stack word: a test of the checkers."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:38
+#: src/internals/gc-rooting-checks.md:50
 #, fuzzy
 msgid "`PHEAP_SABOTAGE=remembered`"
 msgstr "`PERRY_ENTRY_SYMBOL`"
 
-#: src/internals/gc-rooting-checks.md:38
+#: src/internals/gc-rooting-checks.md:50
 msgid "Old-to-young stores are not remembered: a test of the checkers."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:40
+#: src/internals/gc-rooting-checks.md:52
 msgid ""
 "**A clean run needs proof that something ran.** It shows something only if "
 "collections happened while the value in question was live. Read the exit "
 "report."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:42
+#: src/internals/gc-rooting-checks.md:54
 msgid ""
 "**A fault on a freed cell is always a real use after free.** If the static "
 "checker disagrees, suspect the checker first."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:44
+#: src/internals/gc-rooting-checks.md:56
 msgid ""
 "**Walk up the stack.** The frame that faults often received the stale value "
 "from its caller."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:45
+#: src/internals/gc-rooting-checks.md:57
 msgid ""
 "No runtime check can see a value that was not used again before the program "
 "ended."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:47
+#: src/internals/gc-rooting-checks.md:59
 msgid ""
 "`scripts/gc/pheap_gate.sh <perry>` runs programs under both checkers, and "
 "the sabotage rows that must fail. `scripts/gc/gc_repsel_matrix.py` runs the "
 "GC programs in each arm of its matrix."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:50
+#: src/internals/gc-rooting-checks.md:62
 #, fuzzy
 msgid "The static checker"
 msgstr "1. Le vérificateur statique  exécute celui-ci"
 
-#: src/internals/gc-rooting-checks.md:52
+#: src/internals/gc-rooting-checks.md:64
 msgid ""
 "`scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR of a shadow-"
 "frame build. It reports every collection point that can run between the "
@@ -61161,56 +61218,56 @@ msgid ""
 "An unknown call counts as collecting."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:65
+#: src/internals/gc-rooting-checks.md:77
 msgid "mode"
 msgstr "mode"
 
-#: src/internals/gc-rooting-checks.md:65
+#: src/internals/gc-rooting-checks.md:77
 msgid "finds"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:67
+#: src/internals/gc-rooting-checks.md:79
 msgid "a root store that does not dominate a collection point"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:68
+#: src/internals/gc-rooting-checks.md:80
 #, fuzzy
 msgid "`--unrooted-allocas`"
 msgstr "`--unrooted-allocas --moving-only`"
 
-#: src/internals/gc-rooting-checks.md:68
+#: src/internals/gc-rooting-checks.md:80
 msgid "a value that lives in a plain `alloca` and never gets a root store"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:69
+#: src/internals/gc-rooting-checks.md:81
 #, fuzzy
 msgid "`--stale-registers`"
 msgstr "`--stale-registers` (non filtré)"
 
-#: src/internals/gc-rooting-checks.md:69
+#: src/internals/gc-rooting-checks.md:81
 msgid ""
 "a value read from a root and held in a register across a collection point"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:71
+#: src/internals/gc-rooting-checks.md:83
 msgid ""
 "`--moving-only` keeps the findings whose window holds a loop poll or a "
 "runtime helper that can run user code."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:74
+#: src/internals/gc-rooting-checks.md:86
 msgid ""
 "It does not see runtime tables and caches, locals in runtime Rust, symbols "
 "missing from its symbol sets, or a slot the object's layout tells the "
 "collector to skip. A clean report says nothing about those."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:78
+#: src/internals/gc-rooting-checks.md:90
 #, fuzzy
 msgid "The symbol sets"
 msgstr "chaîne de symbole"
 
-#: src/internals/gc-rooting-checks.md:80
+#: src/internals/gc-rooting-checks.md:92
 msgid ""
 "`POLL_CAPABLE_RUNTIME` and `ALLOC_RE` match exact emitted symbol names. A "
 "name codegen does not emit matches nothing and looks like coverage. When you "
@@ -61218,41 +61275,41 @@ msgid ""
 "change, and confirm the name against emitted IR:"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:86
+#: src/internals/gc-rooting-checks.md:98
 msgid "'call [^@]*@js_[A-Za-z0-9_.$]*('"
 msgstr "'call [^@]*@js_[A-Za-z0-9_.$]*('"
 
-#: src/internals/gc-rooting-checks.md:90
+#: src/internals/gc-rooting-checks.md:102
 msgid ""
 "`--audit-alloc-re`, `--audit-poll-capable` and `--audit-poll-reach` check "
 "the sets against the runtime's symbols. Nothing checks for a helper that "
 "none of them can name."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:94
+#: src/internals/gc-rooting-checks.md:106
 #, fuzzy
 msgid "The corpora and the CI gate"
 msgstr "Vérifier la porte d'entrée "
 
-#: src/internals/gc-rooting-checks.md:96
+#: src/internals/gc-rooting-checks.md:108
 msgid ""
 "A hand-written program uses few of the shapes that hold rooting hazards, so "
 "the checker runs over two corpora:"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:99
+#: src/internals/gc-rooting-checks.md:111
 msgid ""
 "`scripts/gc/gc_root_dominance_corpus.sh`: programs under `tests/fixtures/"
 "programs/` chosen for their lowerings;"
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:101
+#: src/internals/gc-rooting-checks.md:113
 msgid ""
 "`scripts/gc/gc_root_dominance_dep_corpus.sh`: a real npm dependency (`zod`), "
 "entered through `tests/fixtures/programs/gc-dep-corpus/main.ts`."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:104
+#: src/internals/gc-rooting-checks.md:116
 msgid ""
 "The `gc-root-dominance` job of `.github/workflows/gc.yml` runs both. On a "
 "pull request it runs only with the `run-extended-tests` label. It asserts "
@@ -61261,7 +61318,7 @@ msgid ""
 "that must all be reported."
 msgstr ""
 
-#: src/internals/gc-rooting-checks.md:110
+#: src/internals/gc-rooting-checks.md:122
 #, fuzzy
 msgid ""
 "Known violations are listed one by one in `scripts/gc/"
