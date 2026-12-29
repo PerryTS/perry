@@ -152,10 +152,16 @@ fn every_live_prototype_key_has_a_declaration() {
     // The facts are what is under test: the program runs without them.
     let compile = Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir.path())
-        .args(["compile", entry.to_str().unwrap(), "--no-cache", "-o"])
+        .args([
+            "compile",
+            entry.to_str().unwrap(),
+            "--no-cache",
+            "--facts",
+            "off",
+            "-o",
+        ])
         .arg(&binary)
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-        .env("PERRY_PROGRAM_FACTS", "0")
         .output()
         .expect("run perry compile");
     assert!(

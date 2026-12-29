@@ -81,8 +81,8 @@ correctness input, so regenerate the snapshot on the pinned Node, on Linux
 ## Case headers
 
 `scripts/parity.py` reads `// parity-<key>: <value>` comment lines from a case:
-`argv`, `node-argv`, `env` (space-separated `KEY=VALUE`), `skip` and
-`rlimit-as-mb`.
+`argv`, `node-argv`, `compile-argv` (options of `perry compile`), `env`
+(space-separated `KEY=VALUE`), `skip` and `rlimit-as-mb`.
 
 The full sweep executes a source file only when it is a self-contained,
 terminating program whose output can be compared with Node (or with a committed

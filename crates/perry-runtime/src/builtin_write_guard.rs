@@ -439,8 +439,7 @@ fn refuse(target: f64, key: f64, value: Option<f64>) {
     let message = format!(
         "Cannot replace built-in member {member} of {holder} through a computed or copied key: \
          this program was compiled to call it directly. Write the name in the source \
-         (X.{member} = f), or recompile with --allow-computed-builtin-writes \
-         (PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1)"
+         (X.{member} = f), or recompile with --allow-computed-builtin-writes"
     );
     crate::collection_iter::throw_type_error(&message)
 }

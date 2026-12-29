@@ -145,7 +145,7 @@ The order is always the same, so you can compare the lists before and after an u
 
 ## Sandbox profile (`--emit-sandbox`) {#emit-sandbox}
 
-On macOS, `--emit-sandbox` (`"emitSandbox": true`, `PERRY_EMIT_SANDBOX=1`) writes
+On macOS, `--emit-sandbox` (`"emitSandbox": true`) writes
 `myapp.sandbox` next to the program. Run it with:
 
 ```bash
@@ -181,7 +181,7 @@ Linux and Windows the variable does nothing.
 
 ## Checking a program (`--emit-attest`) {#emit-attest}
 
-`--emit-attest` (`"emitAttest": true`, `PERRY_EMIT_ATTEST=1`) writes `myapp.attest.json` with
+`--emit-attest` (`"emitAttest": true`) writes `myapp.attest.json` with
 the SHA-256 of the finished program, its size, the version of Perry, the commit and the time.
 
 ```bash

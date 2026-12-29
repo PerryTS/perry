@@ -217,6 +217,7 @@ def parse_headers(text: str) -> dict:
     return {
         "argv": (first("argv") or "").split(),
         "node_argv": (first("node-argv") or "").split(),
+        "compile_argv": (first("compile-argv") or "").split(),
         "env": env,
         "skip": first("skip"),
         "rlimit": first("rlimit-as-mb") is not None,
@@ -358,7 +359,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
     auto = auto_optimizes(hdr, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
-    flags, target = [], ["--target", mode] if web else []
+    flags, target = [*hdr["compile_argv"]], ["--target", mode] if web else []
     budget = compile_budget(text, auto)
     if mode == "web":
         flags.append("--no-cache")

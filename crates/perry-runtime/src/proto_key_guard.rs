@@ -69,7 +69,7 @@ fn stop(what: &'static str) -> ! {
         "perry: {what}: a write to \"__proto__\" through a computed or copied key is disabled \
          (prototype-pollution guard; this program was compiled assuming such a key is never \
          \"__proto__\"). Use obj.__proto__ = v or Object.setPrototypeOf, or recompile with \
-         --allow-computed-proto-writes (PERRY_ALLOW_COMPUTED_PROTO_WRITES=1)"
+         --allow-computed-proto-writes"
     );
     crate::process::exit_without_exit_listeners(STOP_EXIT_CODE)
 }

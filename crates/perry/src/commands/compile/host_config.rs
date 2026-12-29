@@ -727,17 +727,18 @@ pub(super) fn apply_pkg_and_toml_config(
     if args.allow_computed_builtin_writes {
         unsafe { std::env::set_var(perry_hir::builtin_write_flag::ENV, "1") };
     }
-    match std::env::var("PERRY_FP_CONTRACT") {
-        Ok(v) => {
-            ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;
-            fp_contract_explicit = true;
-        }
-        Err(std::env::VarError::NotPresent) => {}
-        Err(e) => return Err(e.into()),
-    }
     if let Some(mode) = args.fp_contract.as_deref() {
         ctx.fp_contract_mode = parse_fp_contract_mode(mode, "--fp-contract")?;
         fp_contract_explicit = true;
+    } else {
+        match std::env::var("PERRY_FP_CONTRACT") {
+            Ok(v) => {
+                ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;
+                fp_contract_explicit = true;
+            }
+            Err(std::env::VarError::NotPresent) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     if !fp_contract_explicit && ctx.fast_math {
         ctx.fp_contract_mode = FpContractMode::Fast;
