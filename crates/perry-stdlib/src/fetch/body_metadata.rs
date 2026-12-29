@@ -287,6 +287,7 @@ fn form_data_from_multipart(
     // Each file is a fresh id that only `store` names, and a body of thousands
     // of files spans more than one handle trace.
     let files = perry_runtime::gc::RuntimeHandleScope::new();
+    let mut held = perry_runtime::gc::RootedSlice::new();
     for part in parts {
         let value = if let Some(filename) = part.filename {
             let content_type = crate::fetch_blob::normalize_blob_type(
@@ -299,7 +300,7 @@ fn form_data_from_multipart(
                 file_name: Some(filename),
                 last_modified_ms: Some(file_last_modified_now()),
             });
-            let _ = files.root_nanbox_f64(handle_to_f64(file_id));
+            held.push(files.root_nanbox_f64(handle_to_f64(file_id)));
             FormDataValue::File(file_id)
         } else {
             FormDataValue::Text(String::from_utf8_lossy(&part.data).into_owned())
