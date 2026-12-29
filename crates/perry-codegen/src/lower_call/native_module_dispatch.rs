@@ -203,9 +203,16 @@ pub fn lower_native_module_dispatch(
                     arg_types.push(I64);
                 }
                 NativeArgKind::PtrI64 => {
+                    // A value of another type is passed as a missing one.
                     let blk = ctx.block();
-                    let handle = unbox_to_i64(blk, &lowered);
-                    llvm_args.push((I64, handle));
+                    let bits = blk.bitcast_double_to_i64(&lowered);
+                    let tag = blk.lshr(I64, &bits, "48");
+                    let object = blk.icmp_eq(I64, &tag, crate::nanbox::POINTER_TAG_TOP16_I64);
+                    let handle = blk.icmp_eq(I64, &tag, crate::nanbox::HANDLE_TAG_TOP16_I64);
+                    let is_reference = blk.or(crate::types::I1, &object, &handle);
+                    let address = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+                    let checked = blk.select(crate::types::I1, &is_reference, I64, &address, "0");
+                    llvm_args.push((I64, checked));
                     arg_types.push(I64);
                 }
                 NativeArgKind::JsvalI64 => {

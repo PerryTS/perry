@@ -46,6 +46,12 @@ pub(crate) fn object_url_blob_ids() -> std::collections::HashSet<usize> {
         .collect()
 }
 
+/// Does an unrevoked object URL name blob `id`?
+pub(crate) fn object_url_names_blob(id: usize) -> bool {
+    let urls = OBJECT_URL_REGISTRY.lock().unwrap();
+    urls.values().any(|&blob| blob == id)
+}
+
 fn throw_invalid_object_url_blob(value: f64) -> ! {
     let message = format!(
         "The \"obj\" argument must be an instance of Blob. Received {}",

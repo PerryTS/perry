@@ -2,7 +2,7 @@ use super::ec_sign::{EcPublicKey, EcSigningKey, parse_ec_public_key_pem};
 use super::ecdh_curve::{EcdhCurve, throw_invalid_curve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
-use super::unsupported_key::key_refusal;
+use super::unsupported_key::{key_refusal, public_key_block};
 pub(super) use crate::common::handle::{Handle, get_handle_mut};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
@@ -1522,6 +1522,24 @@ fn private_key_block(
     Ok(None)
 }
 
+/// The DER of the first readable block of `text` with `wanted` as its label.
+pub(super) fn pem_block(text: &str, wanted: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let mut lines = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
+    while let Some(line) = lines.next() {
+        if pem_line_label(line, "-----BEGIN ") != Some(wanted) {
+            continue;
+        }
+        let block = lines.clone().take_while(|line| !line.starts_with("-----"));
+        let end = lines.clone().nth(block.clone().count());
+        if end.and_then(|line| pem_line_label(line, "-----END ")) == Some(wanted)
+            && let Ok(Some(der)) = pem_block_der(block)
+        {
+            return Some(der);
+        }
+    }
+    None
+}
+
 /// The label of the first or last line of a PEM block.
 fn pem_line_label<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     let label = line
@@ -1608,7 +1626,7 @@ unsafe fn check_key_object(value: f64, private: bool) {
 /// that holds them, or a JWK, in `key`. A value that is no key throws, with
 /// nothing of it left in memory; a throw skips destructors, so a caller that
 /// owns bytes traps it.
-unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
+pub(super) unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
     key_input_pem_after(value, arg, private, || ())
 }
 
@@ -1720,6 +1738,8 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> 
 
 /// The public key of a public or private key's text.
 pub(super) fn public_pem_from_text(pem: &str) -> Option<String> {
+    let block = public_key_block(pem);
+    let pem = block.as_deref().unwrap_or(pem);
     let surrogate = curve25519_surrogate_from_pem(pem).map(|(surrogate, _)| surrogate);
     let pem = surrogate.as_deref().unwrap_or(pem);
     if let Some(v) = parse_ec_public_key_pem(pem) {

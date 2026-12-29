@@ -559,6 +559,7 @@ pub(crate) unsafe fn handle_upgrade_event(
         let listeners: Vec<i64> = listeners.iter().map(|listener| listener.get()).collect();
         let args = [res_arg.get(), socket_arg.get(), head_arg];
         call_request_listeners(request_handle, &listeners, &args);
+        crate::socket_handover::release(socket_arg.get());
 
         fire_request_close_once(request_handle);
     }

@@ -18,6 +18,7 @@
 use crate::backend::ContainerBackend;
 use crate::error::Result;
 use crate::types::{ComposeService, ContainerHandle};
+use crate::verification::{check_container, checked_service};
 
 /// Orchestrate a single service startup. Returns the container handle when a
 /// fresh container was created or `Ok(None)` when the service was already
@@ -28,6 +29,7 @@ pub async fn orchestrate_service(
     service_name: &str,
     backend: &dyn ContainerBackend,
 ) -> Result<Option<ContainerHandle>> {
+    let service = &checked_service(service_name, service).await?;
     if service.is_running(backend, service_name).await? {
         tracing::info!(service = %service_name, "already running, skipping");
         return Ok(None);
@@ -35,6 +37,11 @@ pub async fn orchestrate_service(
 
     if service.exists(backend, service_name).await? {
         tracing::info!(service = %service_name, "exists but stopped, starting");
+        check_container(
+            backend,
+            &crate::service::service_container_name(service, service_name),
+        )
+        .await?;
         service.start_command(backend, service_name).await?;
         return Ok(None);
     }

@@ -475,10 +475,8 @@ pub fn try_lower_closure_typed_local_call(
             for &root in &arg_roots {
                 lowered_args.push(callee_group.reread(ctx, root)?);
             }
-            let closure_handle = {
-                let blk = ctx.block();
-                unbox_to_i64(blk, &recv_box)
-            };
+            // An address only where a target was resolved for this value.
+            let closure_handle = unbox_to_i64(ctx.block(), &recv_box);
             // A method callback parameter can be resolved once at entry when
             // its actual value is directly callable. Keep the full dispatcher
             // as a nullable-target fallback: TypeScript's function annotation
@@ -557,6 +555,8 @@ pub fn try_lower_closure_typed_local_call(
                 }
 
                 ctx.current_block = fallback_idx;
+                let closure_handle =
+                    crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &recv_box);
                 // A plain call: the body receives `undefined`.
                 let fallback_value =
                     super::emit_closure_handle_call(ctx, &closure_handle, &lowered_args);
@@ -576,6 +576,10 @@ pub fn try_lower_closure_typed_local_call(
                 callee_group.release(ctx);
                 return Ok(Some(merged));
             }
+            // The declared type proves nothing about the value: a Number or a
+            // string must throw.
+            let closure_handle =
+                crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &recv_box);
             // Receiverless call of a closure-typed local: a plain call, the
             // body receives `undefined` as `this` (OrdinaryCallBindThis,
             // #3576) — no enclosing receiver can leak into it.

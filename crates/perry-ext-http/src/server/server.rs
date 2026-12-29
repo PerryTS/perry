@@ -870,7 +870,11 @@ pub(super) unsafe fn listen_http_server(
     unsafe {
         // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
         // as in Node.
-        let crate::server::types::ListenTarget { port, host } = parsed.settle(
+        let crate::server::types::ListenTarget {
+            port,
+            host,
+            ipv6_only,
+        } = parsed.settle(
             |callback| {
                 if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
                     register_listen_callback(s, callback);
@@ -888,7 +892,13 @@ pub(super) unsafe fn listen_http_server(
         let is_worker = crate::server::cluster_bind::is_cluster_worker();
         let rr = is_worker && crate::server::cluster_bind::worker_sched_is_rr();
         let resolved = if is_worker {
-            crate::server::cluster_bind::worker_query_listen(&host, port as i32, address_type, rr)
+            crate::server::cluster_bind::worker_query_listen(
+                &host,
+                port as i32,
+                address_type,
+                rr,
+                ipv6_only,
+            )
         } else {
             None
         };
@@ -897,6 +907,7 @@ pub(super) unsafe fn listen_http_server(
             host,
             port,
             resolved,
+            ipv6_only,
             rr_inject: cfg!(unix) && rr && resolved.is_some(),
             address_type,
         };
@@ -960,6 +971,7 @@ struct ListenPlan {
     port: u16,
     /// The port the cluster primary handed back, if any.
     resolved: Option<u16>,
+    ipv6_only: bool,
     /// A SCHED_RR worker whose primary answered: the primary owns the socket
     /// and passes accepted descriptors instead of this worker binding.
     rr_inject: bool,
@@ -976,7 +988,13 @@ impl ListenPlan {
         if self.rr_inject {
             return self.start_rr_inject();
         }
-        match try_listen_on_turnloop(self.server_handle, &self.host, self.port, self.resolved) {
+        match try_listen_on_turnloop(
+            self.server_handle,
+            &self.host,
+            self.port,
+            self.resolved,
+            self.ipv6_only,
+        ) {
             // The bind failed and `try_listen_on_turnloop` queued the error.
             Some(false) => false,
             Some(_) => true,
@@ -1443,6 +1461,10 @@ fn drain_upgrades(server_handle: i64) -> i32 {
                 perry_ext_net::native_transport::destroy(socket.get());
                 perry_ffi::drop_handle(up.request_handle);
             }
+            crate::socket_handover::release(socket.get());
+        } else if up.ws_id == 0 {
+            // The raw socket is gone, and there is nothing to hand over.
+            perry_ffi::drop_handle(up.request_handle);
         } else {
             perry_ext_ws::accept_attached_connection(
                 object_handle(owner.get()),

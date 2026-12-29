@@ -487,3 +487,22 @@ fn pipe_read_stream_waits_for_its_writer_on_the_pool() {
         "the chunk, then the end, arrive as loop completions"
     );
 }
+
+#[test]
+fn a_closed_read_stream_leaves_no_record() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let dir = deferred_test_dir("record");
+    let input = dir.join("input.txt");
+    std::fs::write(&input, DEFERRED_INPUT).unwrap();
+    let records = || STREAM_REGISTRY.with(|registry| registry.borrow().len());
+    let before = records();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_fs_create_read_stream(
+        string_value(input.to_str().unwrap().as_bytes()),
+        undefined_value(),
+    ));
+    assert_eq!(records(), before + 1);
+    call_js_method0(stream.get_nanbox_f64(), b"destroy");
+    drain_turns();
+    assert_eq!(records(), before);
+}

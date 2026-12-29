@@ -125,13 +125,19 @@ pub(crate) unsafe fn keys_find_slot_by_bytes(
 
     if key_count >= KEYS_INDEX_THRESHOLD {
         let h = key_bytes_hash(key_bytes.as_ptr(), key_bytes.len());
-        // build=false — consult-only. These call sites run on delete-churn
+        // Consult-only below `KEYS_INDEX_BUILD_THRESHOLD`. These call sites run on delete-churn
         // workloads where every delete drops the index; rebuilding it on the
         // next access (500 hashes) to use it once DOUBLED delete-heavy time
         // (1570 -> 3064 ms measured). Appends maintain the index incrementally
         // (shape_note_append), so stable-shape workloads still hit; churny
         // ones fall back to the raw dense scan below instead of thrashing.
-        match shapes::shape_slot_lookup_verdict(view, key_bytes, h, key_count, false) {
+        match shapes::shape_slot_lookup_verdict(
+            view,
+            key_bytes,
+            h,
+            key_count,
+            key_count >= KEYS_INDEX_BUILD_THRESHOLD,
+        ) {
             shapes::KeysIndexVerdict::Found(slot) => return Some(slot),
             // A COMPLETE index (indexed_len == key_count) proves absence:
             // every present key is indexed, holes index as nothing, and a
@@ -313,7 +319,13 @@ pub(crate) unsafe fn keys_find_slot_by_bytes_resolved_hashed(
     let list: super::shapes::ShapeKeys = view.into();
     let keys = list.arr();
     if key_count >= KEYS_INDEX_THRESHOLD {
-        match shapes::shape_slot_lookup_verdict(view, key_bytes, hash, key_count, false) {
+        match shapes::shape_slot_lookup_verdict(
+            view,
+            key_bytes,
+            hash,
+            key_count,
+            key_count >= KEYS_INDEX_BUILD_THRESHOLD,
+        ) {
             shapes::KeysIndexVerdict::Found(slot) => return Some(slot),
             shapes::KeysIndexVerdict::Absent => return None,
             shapes::KeysIndexVerdict::Unindexed => {}

@@ -32,7 +32,7 @@ pub(crate) fn throw_unknown_chunked_encoding(handle: i64, chunk: f64, encoding_b
         return;
     }
     // SAFETY: `encoding` is a NaN-boxed string (checked above).
-    let name = unsafe { crate::extract_string_value(encoding) }.unwrap_or_default();
+    let name = crate::extract_string_value(encoding).unwrap_or_default();
     if name.is_empty() || !begin_streaming_head(handle, true) {
         return;
     }
