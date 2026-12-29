@@ -10,7 +10,7 @@
 // emitted IR is textbook: the key is pushed into a temp-root slot BEFORE the
 // closure literal is lowered and re-read from that slot AFTER the closure's
 // allocation. Only the machine code is wrong, and only under the native-root
-// (RS4GC) lowering — `PERRY_RS4GC=0` is correct, and every GC knob
+// (RS4GC) lowering, and every GC knob
 // (`PERRY_GC_SCAVENGE=off`, `PERRY_GC_MOVING_LOOP_POLLS=0`,
 // `PERRY_GC_SCAVENGE_NURSERY_MB=1`) reproduces it identically. It is not a
 // collection-timing bug at all; see `function/precise_roots.rs`'s

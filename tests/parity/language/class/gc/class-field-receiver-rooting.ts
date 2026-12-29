@@ -15,8 +15,7 @@
 //    `root_reload.rs` (#7280), a front-end pass that re-materialises a value
 //    derived from a shadow-slot or handle-global load below any collection
 //    point it cannot dominate. It runs before either root lowering sees the
-//    IR, so it protects the shadow (`PERRY_RS4GC=0`) and native
-//    (`PERRY_RS4GC=1`, default) backends identically.
+//    IR, so it protects the shadow and native backends identically.
 //  * `object` a compound receiver — a class-field READ, `this.target.x = …`
 //    (`Runner.run` below) — `root_reload` cannot help because the receiver is
 //    the `phi` result of a class-field GET, not a direct root-slot load. #7640

@@ -18,17 +18,8 @@
 // flatMap / reduce were never converted and still bind the pre-collection
 // address.
 //
-// PROOF INSTRUMENT: the old collector could protect retired from-space, so a
-// stale use faulted at the instruction that made it — the same
-// instrument that pinned the `map_discard` arm. On unfixed `origin/main` the
-// `forEach` arm dies with
-//
-//   [gc-fromspace-protect] FAULT: signal 10 at 0x…
-//     last-known object: user_ptr=0x… obj_type=4 size=32     (GC_TYPE_CLOSURE)
-//   2  js_array_forEach + 4072
-//
-// and prints nothing. Node prints the arm's value; so must perry, with and
-// without the instrument.
+// The stress run frees and poisons a callback that only the raw parameter
+// holds. Node prints the arm's value; so must perry.
 //
 // One arm per process (argv[2]) so a fault attributes to exactly one method.
 function junk(n: number): number {

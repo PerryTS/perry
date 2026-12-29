@@ -129,22 +129,14 @@ function bumpBox(box: NumericBox): any {
 console.log("class-good", bumpBox(new NumericBox(8)));
 console.log("class-wrong", bumpBox(new StringBox("s") as any));
 
-// Keep the guarded parameter live across enough allocations for the moving-GC
-// matrix. Both the clone and a failed-guard fallback execute this body.
+// Keep the guarded parameter live across enough allocations for collections. Both the clone and a failed-guard fallback execute this body.
 //
 // The count is load-bearing, not arbitrary. A two-field literal is ~72 bytes,
 // so the original 50_000 allocated ~3.6 MB against a 64 MB initial nursery
 // threshold and triggered ZERO collections, so the fixture
-// would have passed unchanged while the clone held a stale pointer across an
-// evacuation. 1_200_000 is ~86 MB, which clears the threshold, and dropping
-// all but every 4096th object keeps a small live set churning so survivors
-// evacuate out of retired blocks instead of everything promoting together.
-//
-// Verified: `copying_minors=20` with 20 `[gc-fromspace-protect]
-// mode=ProtectPages` lines (bytes_protected=18874368 on the first retirement),
-// output byte-exact against node. With the from-space pages mprotect'd, a
-// guarded clone holding a stale parameter now faults at the offending
-// instruction instead of passing silently.
+// would have passed unchanged whatever the clone held. 1_200_000 is ~86 MB,
+// which clears the threshold, and dropping all but every 4096th object keeps a
+// small live set churning.
 function surviveMovingGc(payload: Payload): string {
   const before = payload.label;
   const kept: any[] = [];

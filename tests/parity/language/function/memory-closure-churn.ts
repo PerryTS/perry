@@ -8,8 +8,7 @@
 //     would burn 24 bytes of malloc + a HashSet insert that's never
 //     removed
 //   - Closure environment retains references to outer scope objects
-//   - Shadow-stack (v0.5.217-220) frame slot stores leak through
-//     PERRY_SHADOW_STACK=1 path
+//   - Shadow-stack frame slot stores leak
 //   - GC misses closures that share an environment with already-dead
 //     ones (sweep ordering bug)
 

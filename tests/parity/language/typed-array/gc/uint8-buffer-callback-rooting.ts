@@ -14,15 +14,9 @@
 //     non-movable but IS swept, and an arrow at a frameless call site is
 //     reachable only through that raw parameter).
 //
-// The callbacks below allocate inside a LOOP on purpose. A back-edge poll is
-// the only safepoint reachable from inside user JS (`js_gc_loop_safepoint`),
-// so an allocation-free callback gives the seeded GC schedule nothing to fire
-// on and the whole file passes vacuously. A run
-// whose `[poison]` line counts no collection protects
-// nothing. Pre-fix this file dies on the FIRST scheduled collection
-// (`[gc-schedule] FAILURE (signal 10) … safepoints=1`); post-fix the same seed
-// reports `safepoints=5306 copying_minors=5306 moved_objects=25760` and
-// exits 0.
+// The callbacks below allocate on purpose: a stress run collects at births, so
+// an allocation-free callback would let the whole file pass vacuously. A run
+// whose `[poison]` line counts no collection protects nothing.
 //
 // BOTH dispatch entries are exercised. A statically typed receiver reaches
 // `dispatch_uint8_buffer_method` through `dispatch_buffer_method`'s catch-all,

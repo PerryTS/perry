@@ -15,17 +15,9 @@
 // rewrite their addresses — and `scripts/gc/gc_root_dominance_check.py` reads
 // emitted LLVM IR, so it cannot see a Rust-side container at all.
 //
-// LIVE BY CONSTRUCTION. Every getter runs `churn`, which (a) has a loop
-// back-edge, so a GC safepoint poll is emitted inside user JS — the only place
-// polls fire — and (b) keeps allocating after that poll, so the retired
-// from-space bytes are recycled before `defineProperties` reads its key list
-// again.
-//
-// Witness configuration: the old collector at every safepoint with from-space protected.
-//
-// Before the fix that faults with `[gc-fromspace-protect] FAULT` naming a
-// retired from-space address; after it, this program is byte-identical to node
-// in every configuration.
+// LIVE BY CONSTRUCTION. Every getter runs `churn`, which allocates in a loop: a
+// stress run collects there, and poisons a key list that nothing else holds
+// before `defineProperties` reads it again.
 
 function churn(n: number): number {
   const bits: any[] = [];
