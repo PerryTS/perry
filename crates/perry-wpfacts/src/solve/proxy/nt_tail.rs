@@ -373,31 +373,9 @@ impl Model {
                     );
                 }
             }
-            // Rule PXPROTO: [[SetPrototypeOf]] (10.5.2) with V = what `src`
-            // holds (`Object.setPrototypeOf`, `Reflect.setPrototypeOf`,
-            // the `__proto__` setter): trap `setPrototypeOf( t, V )`; the
-            // forward t.[[SetPrototypeOf]](V), the same rule on the target.
+            // Rule PXPROTO: `Object.setPrototypeOf`, `Reflect.setPrototypeOf`.
             // The operation's E6 mark forwards with it (below).
-            Cons::ProtoFrom { src } => {
-                if !self.proxy_made(p, ProxyOp::SetProto(src)) {
-                    let t = self.proxies[p as usize].target;
-                    let ret = self.node_l("proxy-setprototypeof-ret");
-                    self.proxy_trap(p, "setPrototypeOf", None, vec![t, src], ret);
-                    // Steps 9-ff: IsExtensible(target), then
-                    // target.[[GetPrototypeOf]]() compared with V.
-                    self.proxy_inv(p, None, true);
-                    let r = self.reason("Proxy invariant check: target.[[GetPrototypeOf]]");
-                    self.cons(
-                        t,
-                        Cons::Meta {
-                            op: MetaOp::ProtoOf,
-                            reason: r,
-                        },
-                    );
-                    let fwd = self.proxy_forward(p, "setPrototypeOf", None);
-                    self.cons(fwd, Cons::ProtoFrom { src });
-                }
-            }
+            Cons::ProtoFrom { src } => self.proxy_set_proto(p, src),
             Cons::Hard {
                 kind: Hard::E6SetPrototypeOf,
                 reason,
@@ -480,8 +458,8 @@ impl Model {
             // [[GetPrototypeOf]] (10.5.1): `Object.getPrototypeOf`,
             // `Reflect.getPrototypeOf`, the prototype a `super` home reads.
             Cons::ProtoOf { dst } => {
-                let pn = self.proxy_proto_trap(p);
-                self.edge(pn, dst);
+                let t = self.tok(TokKind::Proxy(p));
+                self.proto_value(t, dst);
             }
             // Rule PXINT: an integrity level (`proxy_integrity`).
             Cons::Hard {

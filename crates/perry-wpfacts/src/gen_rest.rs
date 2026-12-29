@@ -595,13 +595,11 @@ impl<'a> Gen<'a> {
             | Expr::OsUserInfo
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
-            | Expr::ForInKeys(..)
             | Expr::TaggedTemplateStrings { .. }
             | Expr::TemplateRaw(..) => {
-                // Own keys and enumeration run no lookup; the others read
-                // elements or dispatch through `@@split` / `@@match`.
+                // These read elements or dispatch through `@@split` /
+                // `@@match`.
                 let proto = match e {
-                    Expr::ForInKeys(..) => Protocol::OwnKeys,
                     // path.parse(p) ToString's its argument (validated as a
                     // string).
                     Expr::PathParse(..) => Protocol::ToPrimitive,
@@ -620,6 +618,29 @@ impl<'a> Gen<'a> {
                 // Arrays of records.
                 let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
                 self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
+            }
+            // EnumerateObjectProperties (14.7.5.9): the own keys of the
+            // subject and of each object on its chain, the next one
+            // O.[[GetPrototypeOf]]() (`Model::proto_chain`). Only a Proxy
+            // there runs code: its `ownKeys`, `getOwnPropertyDescriptor`
+            // and `getPrototypeOf` traps, whether the body reads or not.
+            Expr::ForInKeys(o) => {
+                let v = self.expr(fx, o);
+                let links = self.m.proto_chain(v);
+                self.m.for_in_links.insert(links);
+                let reason = self.m.reason("primitive container builtin");
+                let region = self.sync_region();
+                for n in [v, links] {
+                    self.m.cons(
+                        n,
+                        Cons::Implicit {
+                            reason,
+                            proto: Protocol::OwnKeys,
+                            region,
+                        },
+                    );
+                }
+                self.primbox_kids_none(fx, "primitive container builtin", false)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.

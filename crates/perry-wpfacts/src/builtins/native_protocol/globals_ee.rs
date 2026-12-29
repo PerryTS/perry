@@ -1066,6 +1066,8 @@ pub(crate) fn event_emitter_method(
                         },
                     );
                 }
+                // `er instanceof Error` decides which of the two is thrown.
+                m.proto_chain_walk(unheard);
                 let reason = m.reason("argument of host error event nobody listens to");
                 m.cons(
                     unheard,

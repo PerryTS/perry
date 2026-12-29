@@ -948,6 +948,13 @@ impl Model {
                 }
                 self.given_prototype(t, src);
             }
+            // The setter's O is the Receiver: a Proxy whose [[Set]] the
+            // target `t` forwards runs its own [[SetPrototypeOf]].
+            if let Some(r) = self.store_recv
+                && let TokKind::Proxy(p) = self.toks[r as usize]
+            {
+                self.proxy_set_proto(p, src);
+            }
             // Rule PROTO-SET: a computed key known to spell `"__proto__"`
             // makes an own property only where the setter may not run, as
             // the named store does (`realm_set_skip`); its shaped store
