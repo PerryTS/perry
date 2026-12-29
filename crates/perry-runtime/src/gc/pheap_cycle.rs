@@ -228,6 +228,19 @@ pub(super) fn unlist_dead_malloc_parents() {
     });
 }
 
+/// A listed parent that is neither an allocated old page cell nor a tracked
+/// malloc object.
+#[cfg(any(test, debug_assertions))]
+pub(super) fn stray_listed_parent() -> Option<usize> {
+    crate::pheap::listed_parents().into_iter().find(|&parent| {
+        if crate::pheap::contains(parent) {
+            return !crate::pheap::is_cell_start(parent)
+                || !crate::pheap::is_old(parent as *mut u8);
+        }
+        !super::malloc::gc_malloc_header_is_tracked(parent as *const GcHeader)
+    })
+}
+
 /// `PHEAP_VERIFY`, on both sides of the malloc sweep: every listed parent is
 /// an allocated page cell or a tracked malloc object, and before the sweep the
 /// malloc object is one it keeps. A page cell needs no mark: the page pass
