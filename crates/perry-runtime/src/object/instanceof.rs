@@ -22,6 +22,7 @@ const CLASS_ID_URL: u32 = 0xFFFF0063;
 #[cfg(test)]
 mod builtin_prototype_tests;
 mod dynamic_dispatch;
+mod proxy_lhs;
 mod proxy_rhs;
 pub(crate) mod shape_ancestry;
 mod static_dispatch;
@@ -61,10 +62,6 @@ fn small_native_handle_id(value: f64) -> Option<i64> {
     }
     None
 }
-
-/// The most Proxies of Proxies `instanceof` looks through to the target. Each
-/// is older than the one around it, so the limit only stops a damaged chain.
-const MAX_PROXY_LAYERS: usize = 1 << 16;
 
 /// OrdinaryHasInstance step 3 (ECMA-262 7.3.21) for the `instanceof` entry
 /// points: "If Type(O) is not Object, return false." Checked AFTER a
@@ -262,7 +259,7 @@ pub(crate) fn global_builtin_constructor_class_id(name: &str) -> u32 {
 }
 
 #[inline]
-fn js_instanceof_dynamic_tail(value: f64, type_ref: f64) -> f64 {
+fn js_instanceof_dynamic_tail<const OPERATOR: bool>(value: f64, type_ref: f64) -> f64 {
     use crate::value::TAG_FALSE;
     if is_callable_function_value(type_ref) {
         return f64::from_bits(if ordinary_has_instance_prototype_walk(value, type_ref) {
@@ -285,8 +282,8 @@ fn js_instanceof_dynamic_tail(value: f64, type_ref: f64) -> f64 {
     // case at this site.)
     //
     // #3662: `OrdinaryHasInstance` (the `@@hasInstance` reflective path) wants
-    // `false` here, not a `TypeError`; it sets this flag for the call.
-    if SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.get()) {
+    // `false` here, not a `TypeError`. Only the operator throws.
+    if !OPERATOR {
         return f64::from_bits(TAG_FALSE);
     }
     throw_invalid_instanceof_rhs(type_ref)
@@ -332,6 +329,31 @@ fn ordinary_has_instance_prototype_walk_rooted(
     if is_primitive_operand(value.get_nanbox_f64()) {
         return false;
     }
+    let target = constructor_prototype(&scope, type_ref);
+    prototype_chain_has(value, &target)
+}
+
+/// OrdinaryHasInstance steps 4-5: `C.prototype`, a TypeError unless an Object.
+#[inline(always)]
+fn constructor_prototype<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    type_ref: &crate::gc::RuntimeHandle<'_>,
+) -> crate::gc::RuntimeHandle<'s> {
+    let target = read_constructor_prototype(scope, type_ref);
+    if proto_identity_addr(target.get_nanbox_f64()) == 0 {
+        // OrdinaryHasInstance step 5: "If P is not an Object, throw a
+        // TypeError" (the left operand is an object here, step 3 above).
+        throw_non_object_prototype(target.get_nanbox_f64());
+    }
+    target
+}
+
+/// OrdinaryHasInstance step 4: `C.prototype`, whatever it is.
+#[inline(always)]
+fn read_constructor_prototype<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    type_ref: &crate::gc::RuntimeHandle<'_>,
+) -> crate::gc::RuntimeHandle<'s> {
     // P = type_ref.prototype (the constructor's `.prototype` data property).
     let proto = unsafe {
         crate::value::js_dynamic_object_get_property(
@@ -352,12 +374,7 @@ fn ordinary_has_instance_prototype_walk_rooted(
             target.set_nanbox_f64(materialized);
         }
     }
-    if proto_identity_addr(target.get_nanbox_f64()) == 0 {
-        // OrdinaryHasInstance step 5: "If P is not an Object, throw a
-        // TypeError" (the left operand is an object here, step 3 above).
-        throw_non_object_prototype(target.get_nanbox_f64());
-    }
-    prototype_chain_has(value, &target)
+    target
 }
 
 /// Whether `value` is a primitive, or a runtime-internal word: neither has a
@@ -510,6 +527,28 @@ fn terminal_prototype_id(value: f64) -> Option<u64> {
     Some(proto_id)
 }
 
+/// Whether `value` is an ordinary object without the property `key`, its own or
+/// inherited from Object.prototype. `false` decides nothing.
+pub(crate) fn plain_object_lacks(value: f64, key: &[u8]) -> bool {
+    let lacks = |addr: usize| unsafe {
+        let keys = crate::object::object_keys(addr as *const ObjectHeader);
+        keys.arr().is_null()
+            || crate::object::keys_find_property_slot_by_bytes(keys, keys.count(), key).is_none()
+    };
+    let Some(proto_id) = terminal_prototype_id(value) else {
+        return false;
+    };
+    let addr = value_addr(value);
+    if !lacks(addr) || super::native_this_alias::alias_handle_for_object(value).is_some() {
+        return false;
+    }
+    if proto_id == crate::object::shapes::PROTO_ID_NULL {
+        return true;
+    }
+    let object_prototype = crate::object::prototype_chain::realm_default_prototype_addr(addr);
+    object_prototype != 0 && lacks(object_prototype)
+}
+
 /// Normalize a value to its heap-pointer address for prototype identity
 /// comparison — a NaN-boxed `POINTER_TAG` value or a raw heap pointer both
 /// resolve to their address; any non-pointer yields 0.
@@ -584,8 +623,8 @@ pub(crate) extern "C" fn function_prototype_has_instance_thunk(
 /// a non-callable `C` (or one whose constructor identity Perry cannot resolve)
 /// yields `false` rather than a `TypeError`. Delegates to the operator's full
 /// constructor-resolution path (`instanceof_dynamic`), which asks no
-/// `@@hasInstance` of `C` in this form, with the unresolved-RHS
-/// throw suppressed for the duration of the call, so every constructor shape the
+/// `@@hasInstance` of `C` in this form and does not throw for an unresolved
+/// RHS, so every constructor shape the
 /// operator understands (class objects, bound natives like `Array`/`Map`,
 /// INT32 class-refs, synthetic function class ids, …) resolves identically.
 fn ordinary_has_instance(constructor: f64, value: f64) -> bool {
@@ -594,19 +633,14 @@ fn ordinary_has_instance(constructor: f64, value: f64) -> bool {
     if crate::proxy_hooks::proxy_is_proxy(constructor) != 0 {
         return proxy_rhs::ordinary_proxy_has_instance(constructor, value);
     }
-    let prev = SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.replace(true));
-    let result = dynamic_dispatch::instanceof_dynamic::<false>(value, constructor);
-    SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.set(prev));
-    result.to_bits() == crate::value::TAG_TRUE
+    ordinary_dispatch(value, constructor).to_bits() == crate::value::TAG_TRUE
 }
 
-crate::perry_thread_local! {
-    /// When set, `js_instanceof_dynamic` returns `false` instead of throwing on
-    /// an unresolved / non-callable right-hand side. Used by
-    /// `OrdinaryHasInstance` (#3662), whose spec returns `false` there rather
-    /// than the `TypeError` the `instanceof` operator raises.
-    static SUPPRESS_INSTANCEOF_RHS_THROW: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
+/// OrdinaryHasInstance of a constructor that is no Proxy: the operator's own
+/// dispatch with no `@@hasInstance` asked.
+#[inline(never)]
+fn ordinary_dispatch(value: f64, constructor: f64) -> f64 {
+    dynamic_dispatch::instanceof_dynamic::<false>(value, constructor)
 }
 
 /// Whether `value` is a (non-callable) object for the purposes of the
@@ -777,14 +811,9 @@ fn is_event_emitter_async_resource_instance_value(value: f64) -> bool {
 /// so `InstanceofOperator` throws a `TypeError` ("Right-hand side ... is not
 /// callable") regardless of the LHS. The codegen recognizes these statically
 /// (they never map to a real class id) and calls this instead of the
-/// `js_instanceof(_, 0)` fold, which would wrongly return `false`. Honors the
-/// `SUPPRESS_INSTANCEOF_RHS_THROW` scope used by `Symbol.hasInstance` helpers.
+/// `js_instanceof(_, 0)` fold, which would wrongly return `false`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_instanceof_noncallable_rhs() -> f64 {
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-    if SUPPRESS_INSTANCEOF_RHS_THROW.with(|c| c.get()) {
-        return f64::from_bits(TAG_FALSE);
-    }
     throw_type_error(b"Right-hand side of 'instanceof' is not callable");
 }
 

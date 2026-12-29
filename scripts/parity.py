@@ -219,6 +219,7 @@ def parse_headers(text: str) -> dict:
     return {
         "argv": (first("argv") or "").split(),
         "node_argv": (first("node-argv") or "").split(),
+        "compile_argv": (first("compile-argv") or "").split(),
         "env": env,
         "skip": first("skip"),
         "rlimit": first("rlimit-as-mb") is not None,
@@ -420,7 +421,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
             # A runtime rebuild and the web build need a temporary folder that outlives the
             # run: they start a build server there, and lock against other runs.
             env.update(dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(ctx["scratch"])))
-    flags, target = [], ["--target", mode] if web else []
+    flags, target = [*hdr["compile_argv"]], ["--target", mode] if web else []
     budget = compile_budget(text, auto)
     if mode == "web":
         flags.append("--no-cache")

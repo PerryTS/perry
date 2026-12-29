@@ -816,6 +816,7 @@ Perry can run the start of a program at compile time and store the result in the
 
 | Variable | Values | What it does |
 |---|---|---|
+| `PERRY_DEPRECATED_ENV_TOLD` | `1` | Tells a `perry` that this one starts not to warn about deprecated variables. |
 | `PERRY_DEV_STATE` | file | Where a program under `perry dev` keeps its `State` values between restarts. |
 | `PERRY_WORKER_DATA` | JSON | Hands `workerData` to a worker that runs as a process. |
 | `PERRY_PROCESS_EXEC_ARGV` | JSON | Hands `process.execArgv` to a forked child. |

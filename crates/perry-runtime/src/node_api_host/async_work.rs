@@ -19,7 +19,7 @@ pub(crate) struct AsyncWorkInner {
     env_serial: u64,
     owner: std::thread::ThreadId,
     execute: usize,
-    complete: usize,
+    complete: NapiAsyncCompleteCallback,
     data: usize,
     module: Option<u32>,
     state: AtomicU8,
@@ -74,11 +74,11 @@ pub unsafe extern "C" fn napi_create_async_work(
     data: *mut c_void,
     result: *mut NapiAsyncWork,
 ) -> NapiStatus {
-    if result.is_null() || execute.is_none() || complete.is_none() {
+    if result.is_null() || execute.is_none() {
         return set_status(
             env,
             NapiStatus::InvalidArg,
-            "execute, complete, and result must not be null",
+            "execute and result must not be null",
         );
     }
     if (!async_resource.is_null() && value_bits(env, async_resource).is_err())
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn napi_create_async_work(
         env_serial,
         owner: std::thread::current().id(),
         execute: execute.unwrap() as usize,
-        complete: complete.unwrap() as usize,
+        complete,
         data: data as usize,
         module: active_module(env),
         state: AtomicU8::new(WORK_CREATED),
@@ -302,11 +302,11 @@ pub(crate) fn drain_async_completions() -> i32 {
         };
         let mut scope = std::ptr::null_mut();
         let opened = unsafe { napi_open_handle_scope(env, &mut scope) } == NapiStatus::Ok;
-        let complete: unsafe extern "C" fn(NapiEnv, NapiStatus, *mut c_void) =
-            unsafe { std::mem::transmute(work.complete) };
-        with_active_module(env, work.module, || unsafe {
-            complete(env, status, work.data as *mut c_void);
-        });
+        if let Some(complete) = work.complete {
+            with_active_module(env, work.module, || unsafe {
+                complete(env, status, work.data as *mut c_void);
+            });
+        }
         if opened {
             unsafe {
                 napi_close_handle_scope(env, scope);
