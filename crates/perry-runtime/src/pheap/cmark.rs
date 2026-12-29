@@ -2272,7 +2272,9 @@ pub fn begin_end() -> Vec<usize> {
         } else {
             unsafe { crate::gc::mark_state::in_malloc_row(parent as *const _) }
         };
-        if reached {
+        // A large parent comes once per range of dirty pages, one call after
+        // the other; the ending trace scans a seed whole.
+        if reached && seeds.last() != Some(&(parent as usize)) {
             seeds.push(parent as usize);
         }
     });
