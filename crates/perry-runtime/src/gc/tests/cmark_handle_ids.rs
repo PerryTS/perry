@@ -61,7 +61,7 @@ fn seen(sab: u16, before: &dyn Fn(), open: &dyn Fn(), drained: &dyn Fn()) -> boo
     let _ = gc_collect_minor();
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
     open();
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     drained();
     assert!(cmark::ends_by_row());
     let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {

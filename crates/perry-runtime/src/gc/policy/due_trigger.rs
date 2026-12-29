@@ -150,7 +150,12 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     let old_reclaimable = old_gen_reclaimable_pressure_bytes();
     let old_in_use = old_reclaimable.saturating_add(external_side_old_reclaim_pressure_bytes());
     let old_baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.get());
-    let old_reclaim_why = if old_pending {
+    let old_reclaim_why = if crate::pheap::cmark::is_the_old_reclaim() {
+        // The open marking cycle is the old reclaim (R-PACE-OLD for the full
+        // marker): the young rungs are the whole ladder, and the young request
+        // that finds the marking done ends it.
+        None
+    } else if old_pending {
         Some("pending")
     } else if super::allocation_pacing::due(old_in_use, false) {
         Some("pacing")

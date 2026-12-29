@@ -3220,7 +3220,7 @@ mod cmark_tests {
         cmark::step_words(k);
         action(&mut h, if young { y } else { p }, &kids);
         cmark::step_words(k);
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         assert!(cmark::phase() == cmark::Phase::Done);
         let before = cmark::stats().0;
         collect_full(&mut h);
@@ -3243,7 +3243,7 @@ mod cmark_tests {
         assert!(cmark::request_start());
         collect_young(&mut h);
         h.roots.clear();
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         collect_full(&mut h);
         assert!(cmark::stats().2 >= 1 + 2 * W as u64);
     }
@@ -3267,7 +3267,7 @@ mod cmark_tests {
         let o = born_old(TOTAL, false);
         put(o, 0, y);
         h.roots.push(o);
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         collect_end(&mut h);
         assert!(sweep::pending());
         assert!(!cmark::request_start(), "no cycle starts on unswept pages");
@@ -3299,7 +3299,7 @@ mod cmark_tests {
         // The next cycle starts from a clean row.
         assert!(cmark::request_start());
         collect_young(&mut h);
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         collect_end(&mut h);
         sweep::finish(&mut |_| {});
         assert_eq!(old_bytes(), old);
@@ -3325,7 +3325,7 @@ mod cmark_tests {
         for _ in 0..2 {
             assert!(cmark::request_start());
             collect_young(&mut h);
-            cmark::run_to_end();
+            cmark::run_to_end(0);
             collect_end(&mut h);
             sweep::finish(&mut |_| {});
         }
@@ -3375,7 +3375,7 @@ mod cmark_tests {
         };
         assert!(cmark::request_start());
         collect_young(&mut h);
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         let kids: Vec<usize> = (0..9)
             .map(|i| {
                 let kid = super::young(TOTAL, false);
@@ -3410,7 +3410,7 @@ mod cmark_tests {
         collect_young(&mut h);
         assert!(!contains(big), "its mapping is gone");
         assert!(cmark::phase() == cmark::Phase::Marking);
-        cmark::run_to_end();
+        cmark::run_to_end(0);
         collect_end(&mut h);
         sweep::finish(&mut |_| {});
         assert!(kids.iter().all(|&k| is_cell_start(k)));
@@ -3591,7 +3591,7 @@ mod cmark_tests {
             assert!(cmark::phase() == cmark::Phase::Marking);
             let before = cmark::t0_violations();
             put(kids[0], 0, 0);
-            cmark::run_to_end();
+            cmark::run_to_end(0);
             assert!(cmark::phase() == cmark::Phase::Done);
             collect_full(&mut h);
             assert_eq!(

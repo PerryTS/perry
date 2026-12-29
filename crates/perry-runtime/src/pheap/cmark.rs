@@ -336,6 +336,8 @@ pub(super) struct Cm {
     /// (the slice rule: scanned >= handed at every refill).
     pub scanned: usize,
     pub handed: usize,
+    /// The old bytes at t0 and one band of the full's trigger more.
+    grow_limit: usize,
     /// `PHEAP_CMARK_CHECK`, between `close` and the comparison: the old cells
     /// that had no `fmark` when marking ended, by address.
     old_unmarked: Vec<usize>,
@@ -421,6 +423,7 @@ impl Cm {
         ids_on: false,
         scanned: 0,
         handed: 0,
+        grow_limit: 0,
         old_unmarked: Vec::new(),
         checking: false,
         ctx: ("", "", 0),
@@ -1247,15 +1250,28 @@ pub(super) fn slice(h: &mut Heap, bytes: usize) {
 }
 
 /// The marker run to completion (a synchronous full: `gc()`, out of memory).
-pub fn run_to_end() {
+/// `why`: who could not wait, for the log.
+pub fn run_to_end(why: u32) {
     let h = heap();
     match h.cm.phase {
-        Phase::Marking => loop {
-            step(&mut h.cm, usize::MAX);
-            if try_finish(h) {
-                break;
+        Phase::Marking => {
+            let (cells, bytes) = (h.cm.cells, h.cm.scanned);
+            loop {
+                step(&mut h.cm, usize::MAX);
+                if try_finish(h) {
+                    break;
+                }
             }
-        },
+            if h.cm.log {
+                eprintln!(
+                    "[cmark-sync] cycle={} trigger={why} cells={} bytes={} before={bytes} handed={}",
+                    h.cm.cycles + 1,
+                    h.cm.cells - cells,
+                    h.cm.scanned - bytes,
+                    h.cm.handed
+                );
+            }
+        }
         // The young collection that was to start the cycle did not run.
         Phase::Starting => {
             h.cm.phase = Phase::Idle;
@@ -1275,6 +1291,20 @@ pub fn request_start() -> bool {
     }
     h.cm.phase = Phase::Starting;
     true
+}
+
+/// The old bytes have grown by a whole band since t0.
+pub fn outgrown() -> bool {
+    crate::gc::cmark_old_bytes() >= heap().cm.grow_limit
+}
+/// A cycle is open and owes the reclaim of the old bytes, unless they outgrew it.
+pub fn is_the_old_reclaim() -> bool {
+    BUILT
+        && match heap().cm.phase {
+            Phase::Idle => false,
+            Phase::Starting => true,
+            Phase::Marking | Phase::Done => !outgrown(),
+        }
 }
 
 pub fn on() -> bool {
@@ -1354,6 +1384,7 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
+    h.cm.grow_limit = crate::gc::cmark_growth_limit();
     if h.cm.check == 3 {
         t0_copy(h);
     }
@@ -2328,6 +2359,11 @@ pub fn configure(on: bool, check: u8, sab: u16) {
     h.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);
     h.cm.end_in_tests = false;
+}
+/// Unit tests: the old bytes grew by the whole band.
+#[cfg(test)]
+pub fn test_outgrow() {
+    heap().cm.grow_limit = 0;
 }
 #[cfg(test)]
 pub fn step_words(k: usize) -> bool {

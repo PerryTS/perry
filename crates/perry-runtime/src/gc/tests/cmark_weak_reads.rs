@@ -38,7 +38,7 @@ fn survives(sab: u16, seed: &mut dyn FnMut(), read: &mut dyn FnMut() -> u64) -> 
     assert!(cmark::request_start());
     let _ = gc_collect_minor();
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     let word = read();
     assert!(
         word & POINTER_MASK != 0,

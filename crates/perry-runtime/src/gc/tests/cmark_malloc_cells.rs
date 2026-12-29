@@ -92,7 +92,7 @@ fn start(sab: u16) {
     assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
 }
 fn end() {
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     assert!(cmark::ends_by_row());
     let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
         kind: GcTriggerKind::Direct,
@@ -121,7 +121,7 @@ fn held(sab: u16, make: fn() -> u64) -> u64 {
 }
 fn born(sab: u16, make: fn() -> u64) -> u64 {
     start(sab);
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     let cell = make();
     store(KEEP, cell);
     cell
@@ -133,7 +133,7 @@ fn moved(sab: u16, make: fn() -> u64) -> u64 {
     store(OTHER, cell);
     start(sab);
     store(OTHER, UNDEFINED);
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     store(KEEP, cell);
     cell
 }
@@ -215,7 +215,7 @@ fn a_child_moved_out_of_a_malloc_cell_in_a_cycle() {
     start(0);
     let cell = address(closure) as *mut ClosureHeader;
     crate::closure::js_closure_set_capture_f64(cell, 0, f64::from_bits(UNDEFINED));
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     store(OTHER, child);
     end();
     assert!(page_cell(child), "the overwritten word was not logged");
@@ -227,7 +227,7 @@ fn a_child_moved_out_of_a_malloc_cell_in_a_cycle() {
 fn a_young_child_of_a_malloc_birth_in_a_cycle() {
     let _fixture = fixture();
     start(0);
-    cmark::run_to_end();
+    cmark::run_to_end(0);
     let child = crate::string::js_string_from_str("a young child, not a short string");
     let closure = closure_over(string_bits(child as usize));
     store(KEEP, closure);

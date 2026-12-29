@@ -293,6 +293,7 @@ mod heap_snapshot;
 mod heap_stats;
 mod pheap_cycle;
 pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
+pub(crate) use policy::{cmark_growth_limit, cmark_old_bytes};
 mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
@@ -359,12 +360,13 @@ pub(super) enum FullEscalation {
 /// place. THE ONE PLACE that decides it. Not while a cycle is open (it is the
 /// full, and is finished first), and not for a caller that needs the young
 /// collection itself: a cycle that starts at the end of one asks with
-/// `FullEscalation::Refused`, and a collector that marks beside the program
-/// refuses here whenever it can start such a cycle.
+/// `FullEscalation::Refused`, and with the full marker on (`cmark_takes_full`)
+/// the young collection runs and starts the cycle.
 fn full_replaces_young(escalation: FullEscalation) -> bool {
     escalation == FullEscalation::Allowed
         && !policy::gc_budgeted_cycle_active()
         && policy::survivors_make_full_due()
+        && !cmark_takes_full()
 }
 
 fn gc_collect_minor_with_trigger_inner(
@@ -739,6 +741,12 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
     {
         return;
     }
+    if !gen_gc_enabled() {
+        // A module compiled without write barriers was entered while a cycle
+        // was open: its stores log nothing, so the cycle proves nothing.
+        cmark::abandon();
+        return;
+    }
     if cmark::phase() == cmark::Phase::Idle
         && crate::pheap::young_enabled()
         && gen_gc_enabled()
@@ -747,7 +755,7 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
     {
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
     }
-    cmark::run_to_end();
+    cmark::run_to_end(trigger.kind.ffi_code());
     if cmark::ends_by_row() {
         return;
     }
@@ -777,6 +785,36 @@ fn cmark_takes_full() -> bool {
     }
     let _ = cmark::request_start();
     true
+}
+
+/// The growth of the old bytes asks for a full (`GcTriggerKind::OldGenBytes`).
+/// With the full marker on it is a marking cycle: a young collection starts one,
+/// and while one marks it is the full that was asked for. If the old bytes grow
+/// by a whole band more before its marking ends (it advances with the bytes the
+/// page heap hands out, and external bytes are none), it is finished here.
+fn gc_collect_old_reclaim(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    use crate::pheap::cmark;
+    if cmark::BUILT
+        && !crate::pheap::collection_off()
+        && !crate::pheap::collecting()
+        && cmark::on()
+        && crate::pheap::young_enabled()
+        && gen_gc_enabled()
+        && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+    {
+        pheap_cycle::finish_pending_sweep();
+        if cmark::request_start() || cmark::phase() == cmark::Phase::Starting {
+            return gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
+        }
+        if cmark::phase() == cmark::Phase::Marking && !cmark::outgrown() {
+            return GcCollectOutcome {
+                freed_bytes: 0,
+                malloc_swept: false,
+                trace: None,
+            };
+        }
+    }
+    gc_collect_full_mark_sweep_with_trigger(trigger)
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {

@@ -352,10 +352,8 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             super::diagnostic_hooks::site_trigger_decision("safepoint", "OldReclaim");
             super::diagnostic_hooks::site_set_full_site("safepoint_old_reclaim");
             // No `force_full_scan`: roots are precise at this safepoint.
-            gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
-                GcTriggerKind::OldGenBytes,
-            ))
-            .emit_after_current();
+            gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+                .emit_after_current();
             super::record_safepoint_drain(super::SafepointDrainKind::OldReclaim);
             return true;
         }
