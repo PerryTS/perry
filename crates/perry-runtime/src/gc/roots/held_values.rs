@@ -47,6 +47,14 @@ impl HeldValues {
         self.0.push(element(value));
     }
 
+    /// The last value; the list no longer roots it.
+    #[inline]
+    pub fn pop(&mut self) -> Option<f64> {
+        let last = self.last().copied();
+        let _ = self.0.pop();
+        last
+    }
+
     #[inline]
     pub fn truncate(&mut self, len: usize) {
         self.0.truncate(len);
