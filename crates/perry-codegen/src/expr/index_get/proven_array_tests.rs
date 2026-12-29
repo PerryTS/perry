@@ -765,7 +765,12 @@ const HEAL_SRC: &str = "export function plain(a: number[]): number { let s = 0; 
                         export function captured(a: number[]): number { const f = () => a.length + a[0 & 255]; return f(); }\n";
 
 fn heal_ir(rep: FactsArrRep) -> String {
-    let m = lower(HEAL_SRC);
+    param_ir(HEAL_SRC, rep)
+}
+
+/// The IR of `src`, where every function's first parameter is an Array `rep`.
+fn param_ir(src: &str, rep: FactsArrRep) -> String {
+    let m = lower(src);
     let mut elision = ElisionFacts::default();
     for f in &m.functions {
         elision
@@ -1235,6 +1240,187 @@ fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
         }
     }
     assert!(reloads, "the fast copy re-loads {slot}\n{}", f.join("\n"));
+}
+
+/// The function that holds the loop of the source function `name`: its
+/// `$sig` variant, else `$generic`, else the plain one; no wrapper.
+fn loop_body<'a>(ir: &'a str, name: &str) -> Vec<&'a str> {
+    let head = ["$sig(", "$generic(", "("]
+        .iter()
+        .map(|variant| format!("{name}{variant}"))
+        .find_map(|key| {
+            ir.lines()
+                .find(|l| l.starts_with("define") && l.contains("@perry_fn_") && l.contains(&key))
+        })
+        .unwrap_or_else(|| panic!("{name} defined\n{ir}"));
+    ir.lines()
+        .skip_while(|l| *l != head)
+        .take_while(|l| *l != "}")
+        .collect()
+}
+
+/// The blocks a split's `from` copy reaches without passing through the
+/// other copy or the join.
+fn copy_blocks<'a>(f: &[&'a str], from: &str) -> Vec<(String, Vec<&'a str>)> {
+    let blocks = blocks_of(f);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work: Vec<String> = blocks
+        .iter()
+        .map(|(l, _)| l.clone())
+        .filter(|l| l.starts_with(&format!("{from}.")))
+        .collect();
+    assert_eq!(work.len(), 1, "one {from}\n{}", f.join("\n"));
+    while let Some(b) = work.pop() {
+        let other = ["nopoll.generic.", "nopoll.fast.", "nopoll.join."]
+            .iter()
+            .any(|p| b.starts_with(p) && !b.starts_with(&format!("{from}.")));
+        if other || !seen.insert(b.clone()) {
+            continue;
+        }
+        let (_, lines) = blocks.iter().find(|(l, _)| *l == b).expect("block");
+        work.extend(branch_targets(lines));
+    }
+    blocks
+        .into_iter()
+        .filter(|(l, _)| seen.contains(l))
+        .collect()
+}
+
+/// The calls in `blocks`, without LLVM's intrinsics, inline asm and the
+/// module's own index helper, which LLVM inlines.
+fn real_calls<'a>(blocks: &[(String, Vec<&'a str>)]) -> Vec<&'a str> {
+    blocks
+        .iter()
+        .flat_map(|(_, lines)| lines.iter().copied())
+        .filter(|l| {
+            (l.contains("call ") || l.contains("invoke "))
+                && !l.contains("@llvm.")
+                && !l.contains(" asm ")
+                && !l.contains("@perry_array_index_normalize_i32(")
+        })
+        .collect()
+}
+
+/// Is a call-free copy entered? (A discarded one keeps its label.)
+fn has_copy(f: &[&str]) -> bool {
+    branch_targets(f)
+        .iter()
+        .any(|t| t.starts_with("nopoll.fast."))
+}
+
+/// On a scan target a loop that reads a plain Array whose storage may move
+/// has the call-free copy, entered through the heal. The copy holds no call,
+/// so no collection can start while it runs: it may keep nothing but an
+/// element address of the Array. The same search finds the ordinary copy's
+/// calls (the control).
+#[test]
+fn an_array_loop_has_a_call_free_copy_on_a_scan_target() {
+    let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+    let ir = heal_ir(HEAL_GROWABLE);
+    let f = loop_body(&ir, "__plain");
+    let text = f.join("\n");
+    let fast = copy_blocks(&f, "nopoll.fast");
+    assert!(fast.len() > 3, "the copy is entered and loops\n{text}");
+    assert_eq!(real_calls(&fast), Vec::<&str>::new(), "{text}");
+    let generic = copy_blocks(&f, "nopoll.generic");
+    assert!(
+        real_calls(&generic)
+            .iter()
+            .any(|l| l.contains("@js_array_forwarded_head(")),
+        "control: the ordinary copy calls\n{text}"
+    );
+    // The entry heals the binding; the copy is reached only from there.
+    let into_fast: Vec<String> = blocks_of(&f)
+        .into_iter()
+        .filter(|(_, ls)| {
+            branch_targets(ls)
+                .iter()
+                .any(|t| t.starts_with("nopoll.fast."))
+        })
+        .map(|(l, _)| l)
+        .collect();
+    assert!(
+        into_fast.len() == 1 && into_fast[0].starts_with("nopoll.healed."),
+        "{into_fast:?}\n{text}"
+    );
+    // The copy tests no forwarded bit.
+    let tests = |blocks: &[(String, Vec<&str>)]| {
+        blocks.iter().any(|(_, ls)| forwarding_test(&ls.join("\n")))
+    };
+    assert!(!tests(&fast), "{text}");
+    assert!(tests(&generic), "control\n{text}");
+}
+
+/// An Array whose storage never moves has no forwarded test, so nothing asks
+/// for the copy on a scan target.
+#[test]
+fn an_unmoved_array_has_no_copy_on_a_scan_target() {
+    let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+    let rep = FactsArrRep {
+        fixed: true,
+        ..HEAL_GROWABLE
+    };
+    assert!(has_copy(&loop_body(&heal_ir(HEAL_GROWABLE), "__plain")));
+    assert!(!has_copy(&loop_body(&heal_ir(rep), "__plain")));
+}
+
+/// A body that may grow or replace the Array has no copy: `push`, and an
+/// assignment to the binding. `plain` beside them has one (the control).
+#[test]
+fn a_loop_that_grows_or_replaces_its_array_has_no_copy() {
+    let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+    let ir = param_ir(
+        "export function plain(a: number[], n: number): number { let s = 0; for (let i = 0; i < n; i++) { s += a[i & 255]; } return s; }\n\
+         export function grows(a: number[], n: number): number { let s = 0; for (let i = 0; i < n; i++) { a.push(i); s += a[i & 255]; } return s; }\n\
+         export function replaced(a: number[], n: number, b: number[]): number { while (a[0 & 255] < n) a = b; return a.length; }\n",
+        HEAL_GROWABLE,
+    );
+    assert!(has_copy(&loop_body(&ir, "__plain")), "control\n{ir}");
+    for name in ["__grows", "__replaced"] {
+        let f = loop_body(&ir, name);
+        assert!(!has_copy(&f), "{}", f.join("\n"));
+    }
+}
+
+/// A call in the body that the source does not show (`o.x` may run a getter,
+/// which may grow the Array) leaves the copy for the ordinary one: no block
+/// the copy reaches holds it.
+#[test]
+fn a_call_in_the_body_leaves_the_copy_on_a_scan_target() {
+    let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+    let ir = param_ir(
+        "export function getter(a: number[], n: number, o: any): number { let s = 0; for (let i = 0; i < n; i++) { s = a[i & 255] + o.x; } return s; }\n",
+        HEAL_GROWABLE,
+    );
+    let f = loop_body(&ir, "__getter");
+    let text = f.join("\n");
+    assert!(has_copy(&f), "{text}");
+    let fast = copy_blocks(&f, "nopoll.fast");
+    assert_eq!(real_calls(&fast), Vec::<&str>::new(), "{text}");
+    let generic = copy_blocks(&f, "nopoll.generic");
+    assert!(!real_calls(&generic).is_empty(), "control\n{text}");
+}
+
+/// A `while` over an Array counts no stride on a scan target and reads no
+/// arming word; on a polling target it does both (the control).
+#[test]
+fn an_array_while_copy_has_no_stride_on_a_scan_target() {
+    const FIND: &str = "export function find(a: number[], k: number): number { let i = 0; while (a[i & 255] < k) i++; return i; }\n";
+    let stride = |f: &[&str]| f.iter().any(|l| l.starts_with("nopoll.stride."));
+    {
+        let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
+        let ir = param_ir(FIND, HEAL_GROWABLE);
+        let f = loop_body(&ir, "__find");
+        assert!(has_copy(&f) && stride(&f), "control\n{}", f.join("\n"));
+    }
+    let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+    let ir = param_ir(FIND, HEAL_GROWABLE);
+    let f = loop_body(&ir, "__find");
+    let text = f.join("\n");
+    assert!(has_copy(&f) && !stride(&f), "{text}");
+    assert!(!ir.contains("PERRY_GC_POLL_ARMED"), "{ir}");
+    let fast = copy_blocks(&f, "nopoll.fast");
+    assert_eq!(real_calls(&fast), Vec::<&str>::new(), "{text}");
 }
 
 /// The IR of `test`, where the array `SIZES` always holds 10 and 20.

@@ -91,6 +91,12 @@ fn emit_gc_loop_poll_if_needed(
     controls: &[&perry_hir::Expr],
 ) -> bool {
     crate::verify_facts::life_measure::iteration(ctx, body);
+    if crate::codegen::helpers::scan_roots() {
+        // No poll here, but `nopoll_clone` asks on every target whether a
+        // call-free clone tier took the loop.
+        note_call_free_tier(ctx);
+        return false;
+    }
     if !moving_safepoint_polls_enabled() || ctx.block().is_terminated() {
         return false;
     }
@@ -128,10 +134,7 @@ fn emit_gc_loop_poll_if_needed(
     // than to the generic diamond. Inside a fact scope, it can: the clone is
     // call-free or it is not entered, and the slow clone — lowered after the
     // scope is popped — keeps its poll either way.
-    if in_call_free_clone(ctx) {
-        if ctx.nopoll_clone_depth == 0 {
-            ctx.call_free_tier_loops += 1;
-        }
+    if note_call_free_tier(ctx) {
         return false;
     }
     // Only an ALLOCATING loop body can defer a collection to this poll; skip the
@@ -159,6 +162,19 @@ fn emit_gc_loop_poll_if_needed(
         return false;
     }
     emit_armed_gc_loop_safepoint(ctx);
+    true
+}
+
+/// Is the current block a back edge inside a call-free clone? One of a clone
+/// tier (not of `nopoll_clone`'s own copy) counts as a loop that tier took
+/// (`ctx.call_free_tier_loops`).
+fn note_call_free_tier(ctx: &mut FnCtx<'_>) -> bool {
+    if ctx.block().is_terminated() || !in_call_free_clone(ctx) {
+        return false;
+    }
+    if ctx.nopoll_clone_depth == 0 {
+        ctx.call_free_tier_loops += 1;
+    }
     true
 }
 

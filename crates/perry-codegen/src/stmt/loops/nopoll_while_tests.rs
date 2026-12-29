@@ -180,6 +180,33 @@ fn an_unbounded_while_copy_counts_its_stride() {
     );
 }
 
+/// A scan target has no poll to remove, so a loop that reads no plain Array
+/// is lowered once: typed-array `while` and `for` loops, which all get a copy
+/// on a polling target (the control).
+#[test]
+fn a_loop_without_an_array_binding_has_no_copy_on_a_scan_target() {
+    const FOR: &str = r#"
+export function mix(u: Uint8Array, n: number, z: any): any {
+  let h: any = z;
+  for (let i = 0; i < n; i++) { const b = u[i]; h = (h ^ b) + 1; }
+  return h;
+}
+"#;
+    for (source, name) in [(BISECT, "bisect"), (SCAN, "scan"), (FOR, "mix")] {
+        let copies = |ir: &str| ir.matches("\nnopoll.").count();
+        {
+            let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
+            let ir = ir(source);
+            let f = func(&ir, name);
+            assert!(copies(f) > 0, "control: a copy where loops poll:\n{f}");
+        }
+        let _scan = crate::codegen::helpers::NativeRootsPin::scan();
+        let ir = ir(source);
+        let f = func(&ir, name);
+        assert_eq!(copies(f), 0, "{name} is lowered once:\n{f}");
+    }
+}
+
 /// Near misses of the bisection shape keep the stride count: `hi = m - 1`
 /// (an inclusive search), a `continue` that writes neither bound, and a
 /// midpoint that is not `(lo + hi) >>> 1`.

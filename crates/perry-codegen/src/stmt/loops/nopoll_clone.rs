@@ -44,6 +44,24 @@
 //! length, owner flag, data pointer) has no clobber in the loop and is
 //! hoisted by LLVM.
 //!
+//! # Scan targets
+//!
+//! A target whose stacks are scanned (`helpers::scan_roots`) has no loop
+//! poll, so the copy has no poll to remove. What it still removes is the cold
+//! arm of a plain Array read: a binding whose storage may move is tested for a
+//! forwarded header at every element, and that arm calls, so LLVM reloads the
+//! header per element and unrolls nothing. There the loop is split exactly
+//! when it reads such a binding ([`healed_receivers`]); every other loop is
+//! lowered once. The copy looks at no arming word: it has no stride count and
+//! a bisection no entry test.
+//!
+//! The Array needs no root of its own while the copy runs. A collection of
+//! this thread's heap starts inside a call, the copy makes none, and no other
+//! thread collects this heap; so none can run while only an element address
+//! is in a register. (The scan would find that address too: it takes a raw
+//! word anywhere in a cell, or at its end, for the cell.) Both ways out,
+//! `nopoll.join` and `nopoll.generic`, name the Array by its binding's slot.
+//!
 //! # Replay
 //!
 //! A cut taken mid-iteration re-runs that iteration from the generic copy's
@@ -165,12 +183,6 @@ fn while_enabled() -> bool {
     })
 }
 
-/// A target whose stacks are scanned has no GC poll, so nothing there asks
-/// for a call-free copy: every loop is lowered once.
-fn single() -> bool {
-    crate::codegen::helpers::scan_roots()
-}
-
 /// Lower the loop after its init: once, or as a generic copy plus a
 /// call-free fast copy.
 pub(super) fn lower(
@@ -181,7 +193,7 @@ pub(super) fn lower(
     body: &[Stmt],
     rest: LowerRest,
 ) -> Result<()> {
-    if !enabled() || single() || !admit(init, condition, update, body) {
+    if !enabled() || !admit(init, condition, update, body) {
         return rest(ctx, init, condition, update, body);
     }
     split(ctx, init, condition, update, body, rest, Bound::None)
@@ -197,10 +209,11 @@ pub(super) fn lower_while(
     body: &[Stmt],
     rest: LowerRest,
 ) -> Result<()> {
-    if !while_enabled() || single() || !admit_while(condition, body) {
+    if !while_enabled() || !admit_while(condition, body) {
         return rest(ctx, None, Some(condition), None, body);
     }
-    let bound = if bisect_enabled() {
+    // The entry test replaces the stride count, which a scan target has not.
+    let bound = if bisect_enabled() && !crate::codegen::helpers::scan_roots() {
         bisection(condition, body).map(|b| Bound::Bisection(b.lo, b.hi))
     } else {
         None
@@ -222,7 +235,8 @@ pub(super) fn lower_while(
 enum Bound {
     None,
     /// R-LOOP-NOPOLL-STRIDE: a counted look every
-    /// [`super::safepoint::NOPOLL_STRIDE`] back edges.
+    /// [`super::safepoint::NOPOLL_STRIDE`] back edges. A scan target has no
+    /// arming word: the same copy without the look.
     Stride,
     /// R-LOOP-BISECT: `(lo, hi)` of a bisection; an entry test, no count.
     Bisection(u32, u32),
@@ -449,8 +463,14 @@ fn split(
     rest: LowerRest,
     bound: Bound,
 ) -> Result<()> {
+    let scan = crate::codegen::helpers::scan_roots();
     let strided = bound == Bound::Stride;
+    let counted = strided && !scan;
     if ctx.nopoll_clone_depth > 0 || !ctx.pending_labels.is_empty() || ctx.block().is_terminated() {
+        return rest(ctx, init, condition, update, body);
+    }
+    // Scan targets (module docs): no Array binding to heal, no second copy.
+    if scan && healed_receivers(ctx, init, condition, update, body).is_empty() {
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
@@ -461,9 +481,10 @@ fn split(
     let fast_l = ctx.block_label(fast);
     let join_l = ctx.block_label(join);
 
-    // The generic copy first: whether it polls decides whether a fast copy
-    // has anything to remove. Its region words are recorded for the fast
-    // copy (R-NOPOLL-IC); the enclosing split's keep theirs and gain these.
+    // The generic copy first: whether it polls decides (on a polling target)
+    // whether a fast copy has anything to remove. Its region words are
+    // recorded for the fast copy (R-NOPOLL-IC); the enclosing split's keep
+    // theirs and gain these.
     let outer_sites = std::mem::take(&mut ctx.nopoll_region_sites);
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
@@ -476,7 +497,7 @@ fn split(
     ctx.nopoll_resumed_init = saved_resumed;
     lowered?;
     // A call-free clone tier already took this loop: its fast clone holds no
-    // poll and its slow clone is the only one that polls. A second copy would
+    // poll and its slow clone is the only one that may. A second copy would
     // duplicate the clone and its guards for nothing.
     let tier_took = ctx.call_free_tier_loops != tier_loops;
     if !ctx.block().is_terminated() {
@@ -494,16 +515,17 @@ fn split(
             ctx.func.name
         );
     }
-    let live = if polls && !tier_took {
+    let live = if (polls || scan) && !tier_took {
         healed_receivers(ctx, init, condition, update, body)
     } else {
         Vec::new()
     };
-    if polls && !tier_took {
+    let copied = !tier_took && if scan { !live.is_empty() } else { polls };
+    if copied {
         ctx.current_block = fast;
         let f_start = ctx.func.num_blocks();
         ctx.nopoll_clone_depth += 1;
-        let stride = strided.then(|| {
+        let stride = counted.then(|| {
             let slot = ctx.func.alloca_entry(crate::types::I32);
             let n = super::safepoint::NOPOLL_STRIDE.to_string();
             ctx.block().store(crate::types::I32, &n, &slot);
@@ -533,7 +555,7 @@ fn split(
             ctx.block().br(&join_l);
         }
         let f_end = ctx.func.num_blocks();
-        let outcome = if strided && !every_cycle_strided(ctx, fast, f_start, f_end, &ticks) {
+        let outcome = if counted && !every_cycle_strided(ctx, fast, f_start, f_end, &ticks) {
             Err("a cycle without a stride tick".to_string())
         } else {
             cut(ctx, entry, fast, f_start, f_end, &generic_l)
