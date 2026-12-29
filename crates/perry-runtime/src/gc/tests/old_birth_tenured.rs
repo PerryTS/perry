@@ -24,3 +24,25 @@ unsafe fn assert_born_tenured(user: usize, path: &str) {
         "{path}: the barrier's parent gate would skip this old object"
     );
 }
+
+/// Red control: drop `GC_FLAG_TENURED` in `arena::paged_old_birth`.
+#[test]
+fn every_old_generation_birth_and_promotion_is_tenured() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    for (size, path) in [(64, "small old birth"), (40_000, "large old birth")] {
+        let cell = crate::arena::arena_alloc_gc_old(size, 8, GC_TYPE_STRING) as usize;
+        assert_eq!(
+            cell_generation(cell),
+            Some(crate::pheap::Gen::Old),
+            "{path}"
+        );
+        unsafe { assert_born_tenured(cell, path) };
+    }
+    let leaf = young_leaf();
+    js_shadow_slot_set(0, ptr_bits(leaf));
+    let _ = gc_collect_minor();
+    let _ = gc_collect_minor();
+    assert_eq!(cell_generation(leaf), Some(crate::pheap::Gen::Old));
+    unsafe { assert_born_tenured(leaf, "promotion") };
+}

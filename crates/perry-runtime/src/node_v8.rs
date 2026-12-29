@@ -243,6 +243,8 @@ pub extern "C" fn js_v8_get_heap_statistics() -> f64 {
     let rss = crate::process::get_rss_bytes();
     // A plausible default V8 old-space limit; not enforced by Perry.
     let heap_size_limit: u64 = 2_197_815_296;
+    let (external, _) = crate::gc::memory_usage_external();
+    let (born, _) = crate::arena::allocation_totals();
     unsafe {
         build_object(&[
             ("total_heap_size", heap_total as f64),
@@ -261,8 +263,8 @@ pub extern "C" fn js_v8_get_heap_statistics() -> f64 {
             ("number_of_detached_contexts", 0.0),
             ("total_global_handles_size", 0.0),
             ("used_global_handles_size", 0.0),
-            ("external_memory", 0.0),
-            ("total_allocated_bytes", heap_total as f64),
+            ("external_memory", external as f64),
+            ("total_allocated_bytes", born as f64),
         ])
     }
 }

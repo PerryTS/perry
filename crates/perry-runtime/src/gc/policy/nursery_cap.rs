@@ -89,35 +89,12 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
             (!inline.data.is_null()).then_some(inline.offset)
         }
     };
-    // #8122: before the first copying minor has measured survivors, denominate
-    // the FIRST cap in this program's objects too (one header walk, once per
-    // process, halfway to the base cap). Not while a collection is in
-    // progress or a budgeted cycle is active — the young generation is being
-    // rewritten then and the walk would read forwarding stubs.
-    //
-    // The seeded test comes first because the seed can happen only once: in
-    // steady state this is one thread-local read instead of three.
-    if !super::tenuring::object_census_seeded()
-        && GC_FLAGS.with(|f| f.get()) & GC_FLAG_IN_ALLOC == 0
-        && !gc_budgeted_cycle_active()
-    {
-        super::tenuring::maybe_seed_object_census_from_allocation(from_space_in_use);
-    }
     let cap = scavenge_nursery_cap_dueness_bytes();
-    // #10698: while the census is unseeded, the first reading at or past the
-    // seed point seeds it and re-denominates the cap, so "not due" only
-    // holds below whichever comes first.
-    let limit = if super::tenuring::object_census_seeded() {
-        cap
-    } else {
-        cap.min(super::tenuring::object_census_seed_point_bytes())
-    };
-
     YoungScavengeCapProbe {
         due: from_space_in_use >= cap,
         reading: Some(super::trigger_watermark::YoungArmReading {
             from_space_in_use,
-            limit,
+            limit: cap,
             inline_offset,
         }),
     }

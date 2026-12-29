@@ -121,11 +121,7 @@ impl DueTriggerMemo {
 ///
 /// Only the #10169 flag branch below breaks that: it consumes the flag and
 /// returns early, so a second evaluation takes the ordinary path and may
-/// answer differently (for example `OldReclaim`). The #8122 census seed does
-/// not break it. The seed runs inside the young-cap arm before that arm's
-/// comparison, so the first evaluation already compared against the seeded
-/// cap; no earlier arm reads the census and the malloc arm after it does not
-/// either, and a second evaluation cannot seed again.
+/// answer differently (for example `OldReclaim`).
 pub(in crate::gc) fn gc_budgeted_due_trigger_eval() -> (Option<BudgetedGcTrigger>, bool) {
     let (due, repeatable, _) = gc_budgeted_due_trigger_probe();
     (due, repeatable)

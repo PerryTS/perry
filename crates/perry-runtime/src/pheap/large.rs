@@ -60,6 +60,8 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     if finalize {
         s |= L_FINALIZE;
     }
+    h.born += n * PAGE;
+    h.born_large += super::large_share(n);
     if old {
         s |= L_MARK | L_AGE;
         h.old_bytes += n * PAGE;

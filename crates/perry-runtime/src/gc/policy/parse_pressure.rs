@@ -281,8 +281,6 @@ pub(in crate::gc) const fn tiny_parse_boundary_poll_next(remaining: u8) -> (u8, 
 /// nursery-policy reads on their hot path.
 pub(in crate::gc) fn gc_schedule_json_construction_grace(in_use: usize) {
     if in_use >= scavenge_nursery_cap_dueness_bytes()
-        // Numerical pressure only: young_scavenge_cap_due can run the initial
-        // object census. Keep that heap walk at the later scheduler check.
         && (committed_trigger_base().is_some_and(|base| crate::arena::arena_total_bytes() >= base)
             || crate::arena::copying_from_space_in_use_bytes()
                 >= scavenge_nursery_cap_dueness_bytes())

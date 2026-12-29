@@ -112,11 +112,12 @@ fn dead_young_closure_owner_is_pruned_by_the_young_prune() {
 // -------------------------------------------------------------- descriptors
 
 /// Install a young getter on a young `owner`, rooted only through the
-/// accessor, take a copying minor, and return (owner after, getter after).
-fn young_getter_across_a_minor(owner: usize) -> (usize, usize, usize) {
+/// accessor, and take a young collection: both cells stay where they are.
+/// Red control: leave accessor slots out of the owner's metadata trace.
+fn young_getter_across_a_minor(owner: usize) {
+    let _scan = ConservativeScanDisabledGuard::new();
     js_shadow_slot_set(0, ptr_bits(owner));
-    // The getter closure is reachable ONLY through the accessor.
-    let getter = young_closure();
+    let (getter, dead) = (young_closure(), young_closure());
     crate::object::set_accessor_descriptor(
         owner,
         "g".to_string(),
@@ -125,17 +126,41 @@ fn young_getter_across_a_minor(owner: usize) -> (usize, usize, usize) {
             set: 0,
         },
     );
-
     let _ = gc_collect_minor();
+    assert!(cell_generation(dead).is_none(), "premise: it collected");
+    let acc = crate::object::get_accessor_descriptor(owner, "g").expect("the accessor is kept");
+    assert_eq!((acc.get & POINTER_MASK) as usize, getter);
+    assert!(cell_generation(getter).is_some(), "the getter was freed");
+}
 
-    let owner_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-    assert_ne!(owner_after, owner);
-    let acc = crate::object::get_accessor_descriptor(owner_after, "g")
-        .expect("accessor must follow its owner to the new address");
-    let getter_after = (acc.get & POINTER_MASK) as usize;
-    assert_ne!(getter_after, getter, "the getter must have been evacuated");
-    assert!(crate::arena::pointer_in_nursery(getter_after));
-    (owner_after, getter, getter_after)
+#[test]
+fn a_young_accessor_getter_is_kept_by_its_object() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let (owner, _) = unsafe { alloc_nursery_test_object(0) };
+    young_getter_across_a_minor(owner as usize);
+}
+
+#[test]
+fn a_young_accessor_getter_is_kept_by_its_array() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    young_getter_across_a_minor(crate::array::js_array_alloc(0) as usize);
+}
+
+#[test]
+fn a_young_closure_prop_value_is_kept_by_its_owner() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let owner = young_closure();
+    js_shadow_slot_set(0, ptr_bits(owner));
+    let (value, dead) = (young_leaf(), young_leaf());
+    crate::closure::closure_set_dynamic_prop(owner, "memo", f64::from_bits(string_bits(value)));
+    let _ = gc_collect_minor();
+    assert!(cell_generation(dead).is_none(), "premise: it collected");
+    let bits = crate::closure::closure_get_own_dynamic_prop(owner, "memo")
+        .expect("the property is kept")
+        .to_bits();
+    assert_eq!(bits, string_bits(value));
+    assert!(cell_generation(value).is_some(), "the value was freed");
 }
 
 // ------------------------------------------------------------------- shapes

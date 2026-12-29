@@ -103,7 +103,6 @@ unsafe fn plant_and_collect(stepped: bool, sabotaged: bool) -> Result {
             sweep.eden_live_bytes,
             sweep.eden_dead_bytes,
             sweep.arena_live_bytes,
-            sweep.arena_live_from_space_bytes,
             sweep.reset_blocks,
         ),
         fates,

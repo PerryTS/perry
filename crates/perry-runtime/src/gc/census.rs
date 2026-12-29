@@ -222,7 +222,7 @@ fn census_pass1_if_armed_impl() {
         return;
     }
     let mut marked: Vec<usize> = Vec::with_capacity(1 << 16);
-    crate::arena::arena_walk_objects_with_block_index(|header_ptr, _| {
+    crate::arena::arena_walk_objects(|header_ptr| {
         if header_is_marked(header_ptr as *const GcHeader) {
             marked.push(header_ptr as usize);
         }
@@ -754,14 +754,23 @@ fn take_census(label: &str, pass1: Option<Vec<usize>>) {
         ..Census::default()
     };
 
-    // Arena regions: block-index bounds in walk order.
-    let spaces = crate::arena::arena_space_census();
-    let bounds: Vec<usize> = spaces.iter().map(|s| s.block_index_end).collect();
-    crate::arena::arena_walk_objects_with_block_index(|header_ptr, block_idx| {
-        let space = bounds.iter().position(|&end| block_idx < end).unwrap_or(4);
-        // SAFETY: the walker hands out headers of walkable objects inside
-        // mapped arena blocks; the collector owns the heap at this point.
-        unsafe { c.visit(header_ptr as *const GcHeader, space) };
+    // The page heap's cells, by age: `SPACE_NAMES` rows 0, 1 and 4.
+    let mut space_used = [0usize; 5];
+    crate::pheap::for_each_cell(&mut |cell| {
+        let space = match cell.generation {
+            crate::pheap::Gen::New => 0,
+            crate::pheap::Gen::Survivor => 1,
+            crate::pheap::Gen::Old => 4,
+        };
+        space_used[space] += cell.bytes;
+        let header = cell.header as *const GcHeader;
+        // SAFETY: an allocated cell; its header word is zero until written.
+        // The collector owns the heap at this point.
+        unsafe {
+            if *(cell.header as *const u64) != 0 && gc_type_is_arena_walkable((*header).obj_type) {
+                c.visit(header, space);
+            }
+        }
     });
     let malloc_headers: Vec<*mut GcHeader> = MALLOC_STATE.with(|s| s.borrow().objects.clone());
     for header in malloc_headers {
@@ -794,12 +803,7 @@ fn take_census(label: &str, pass1: Option<Vec<usize>>) {
             "walked_bytes": c.space_walked_bytes[i],
         });
         if i < 5 {
-            let s = &spaces[i];
-            row["blocks"] = serde_json::json!(s.blocks);
-            row["tombstones"] = serde_json::json!(s.tombstones);
-            row["capacity_bytes"] = serde_json::json!(s.capacity_bytes);
-            row["used_bytes"] = serde_json::json!(s.used_bytes);
-            row["object_starts_bytes"] = serde_json::json!(s.object_starts_bytes);
+            row["used_bytes"] = serde_json::json!(space_used[i]);
         }
         space_rows.push(row);
     }
@@ -894,8 +898,8 @@ fn take_census(label: &str, pass1: Option<Vec<usize>>) {
     let late_total: u64 = c.space_late.iter().map(|a| a.bytes).sum();
     let late_objects: u64 = c.space_late.iter().map(|a| a.count).sum();
     let pass1_present = c.pass1.is_some();
-    let arena_capacity: usize = spaces.iter().map(|s| s.capacity_bytes).sum();
-    let arena_used: usize = spaces.iter().map(|s| s.used_bytes).sum();
+    let arena_capacity = crate::arena::arena_total_bytes();
+    let arena_used: usize = space_used.iter().sum();
     let seq = SEQ.with(|s| {
         let v = s.get();
         s.set(v + 1);

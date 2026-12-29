@@ -128,9 +128,8 @@ impl TriggerWatermark {
     ///
     /// `young` is `None` when the young arm did not read the young
     /// generation (the nursery cap is not in force). Otherwise it carries the
-    /// from-space occupancy the arm compared, the cap it compared it against
-    /// (already lowered to the census-seed point while the census is
-    /// unseeded), and the inline offset the occupancy was read through —
+    /// from-space occupancy the arm compared, the cap it compared it against,
+    /// and the inline offset the occupancy was read through —
     /// `None` when the inline allocator was not initialized, in which case no
     /// fast path is published.
     pub(super) fn after_nothing_due(malloc_limit: usize, young: Option<YoungArmReading>) -> Self {

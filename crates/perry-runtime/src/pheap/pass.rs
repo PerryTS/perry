@@ -551,6 +551,8 @@ impl Heap {
 struct Reached {
     bytes: usize,
     cells: usize,
+    /// Large objects of any age (`super::large_share`).
+    large: usize,
 }
 
 /// Full collection: a reached large run is old; false for an unreached one.
@@ -571,6 +573,7 @@ fn keep_large(run: usize, old: &mut usize, new: &mut Reached) -> bool {
         }
     }
     *old += run_pages(run) * PAGE;
+    new.large += super::large_share(run_pages(run));
     if s & L_AGE == 0 {
         new.bytes += run_pages(run) * PAGE;
         new.cells += 1;
@@ -681,6 +684,7 @@ pub fn finish_full() {
     h.young_large.clear();
     h.old_bytes = old;
     h.old_after_full = old;
+    h.large_after_full = new.large;
     // The window this collection ended is read as a young collection reads its own.
     if h.window_at_full != 0 && !h.sabotage_fullread {
         h.young_reads = [new.cells, h.young_reads[0]];

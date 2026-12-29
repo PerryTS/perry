@@ -1507,6 +1507,12 @@ impl GcCycleState {
         self.counts.marked_bytes = sweep.arena_live_bytes;
         self.counts.dead_objects = sweep.dead_objects;
         self.counts.dead_block_bytes = sweep.dead_block_bytes;
+        if self.minor.is_some() {
+            let young = crate::pheap::young_outcome();
+            self.counts.promoted_objects = young.promoted_cells as u64;
+            self.counts.promoted_bytes = young.promoted_bytes as u64;
+            self.counts.rem_slots = young.remset_len as u64;
+        }
 
         if self.minor.is_some() {
             if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
@@ -1842,23 +1848,18 @@ impl GcCycleState {
             trace.pause_us = elapsed_us;
             trace.capture_layout_scans();
         }
-        // #7901: a non-moving sweep leaves dead holes beside survivors, so it
-        // must publish the LIVE from-space share alongside the total; a
-        // following copied minor subtracts that instead of the high-water.
         // Births since the sweep's snapshot are live at completion too.
         let (born_live, born_large, born_old_late) = self
             .sweep_birth_window
             .take()
             .map_or((0, 0, 0), |window| window.walk_births());
-        let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
+        let (arena_live_bytes, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes.saturating_add(born_live) as usize,
-                Some(sweep.arena_live_from_space_bytes as usize),
                 Some(sweep.arena_large_live_bytes.saturating_add(born_large) as usize),
             ),
-            None => (crate::arena::arena_live_allocated_bytes(), None, None),
+            None => (crate::arena::arena_live_allocated_bytes(), None),
         };
-        crate::arena::record_arena_live_census(arena_live_bytes, from_space_live);
         // #7865: arena-growth pacing tests a POST-collection occupancy, which
         // is the same kind of quantity as its post-full baseline. Recorded here
         // rather than per-kind because this is the one site both kinds reach.

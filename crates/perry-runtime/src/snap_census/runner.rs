@@ -1261,7 +1261,7 @@ unsafe fn start_census(out: String) {
         crate::gc::gc_suppress();
     }
     // The objects that exist now are the runtime's (init 0).
-    crate::arena::arena_walk_objects_with_block_index(|header, _| {
+    crate::arena::arena_walk_objects(|header| {
         let size = (*(header as *const crate::gc::GcHeader)).size as usize;
         st.cells.set_start(header as usize);
         st.cells.sizes.insert(header as u64, size as u32);

@@ -109,18 +109,6 @@ pub(crate) fn copying_active_survivor_in_use_bytes() -> usize {
 /// O(1) between layout changes; see `arena/from_space.rs`.
 pub(crate) use super::stats::copying_from_space_in_use_bytes;
 
-/// #7901: is `block_idx` inside the copying collector's from-space (Eden plus
-/// the ACTIVE survivor semispace)? The inactive semispace is to-space and is
-/// empty at sweep time, so it deliberately does not count.
-#[inline]
-pub(crate) fn block_in_copying_from_space(
-    block_idx: usize,
-    general_n: usize,
-    active_survivor: &std::ops::Range<usize>,
-) -> bool {
-    block_idx < general_n || active_survivor.contains(&block_idx)
-}
-
 /// Global block indices of both survivor arenas (the region between the
 /// general arena and the longlived arena).
 pub(crate) fn survivor_block_index_range() -> std::ops::Range<usize> {
@@ -128,17 +116,6 @@ pub(crate) fn survivor_block_index_range() -> std::ops::Range<usize> {
     let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
     let survivor1_n = SURVIVOR_ARENA_1.with(|a| unsafe { (*a.get()).blocks.len() });
     general_n..general_n + survivor0_n + survivor1_n
-}
-
-pub(crate) fn active_survivor_block_index_range() -> std::ops::Range<usize> {
-    let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
-    let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
-    let survivor1_n = SURVIVOR_ARENA_1.with(|a| unsafe { (*a.get()).blocks.len() });
-    match ACTIVE_SURVIVOR.with(|active| active.get()) {
-        0 => general_n..general_n + survivor0_n,
-        1 => general_n + survivor0_n..general_n + survivor0_n + survivor1_n,
-        _ => general_n..general_n,
-    }
 }
 
 /// Discard empty Eden pages before collector scratch reaches its high-water.
