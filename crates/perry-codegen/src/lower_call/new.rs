@@ -1244,31 +1244,34 @@ fn lower_new_impl_inner<'a>(
     // as a hidden backing on `this` (#6710 follow-up).
     let usp_parent_runtime =
         !has_own_ctor && !has_imported_ctor && builtin_parent == Some("URLSearchParams");
-    let inherited_ctor_class: Option<String> = if !has_own_ctor && has_extends {
-        // Walk the inheritance chain to find the closest ancestor with
-        // an explicit ctor — same logic as the body-inlining loop below.
-        let mut walker = class.extends_name.as_deref();
-        let mut found: Option<String> = None;
-        while let Some(pname) = walker {
-            if let Some(parent_class) = ctx.classes.get(pname).copied() {
-                if parent_class.constructor.is_some() {
-                    found = Some(pname.to_string());
+    // Its function runs the whole chain above it, so no body runs in place.
+    let imported_ctor_owner = super::new_helpers::imported_ctor_below_local_parent(ctx, class);
+    let inherited_ctor_class: Option<String> =
+        if !has_own_ctor && has_extends && imported_ctor_owner.is_none() {
+            // Walk the inheritance chain to find the closest ancestor with
+            // an explicit ctor — same logic as the body-inlining loop below.
+            let mut walker = class.extends_name.as_deref();
+            let mut found: Option<String> = None;
+            while let Some(pname) = walker {
+                if let Some(parent_class) = ctx.classes.get(pname).copied() {
+                    if parent_class.constructor.is_some() {
+                        found = Some(pname.to_string());
+                        break;
+                    }
+                    if parent_class.extends_expr.is_some()
+                        && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
+                    {
+                        break;
+                    }
+                    walker = parent_class.extends_name.as_deref();
+                } else {
                     break;
                 }
-                if parent_class.extends_expr.is_some()
-                    && !crate::expr::super_constructor::static_parent_edge(ctx, parent_class)
-                {
-                    break;
-                }
-                walker = parent_class.extends_name.as_deref();
-            } else {
-                break;
             }
-        }
-        found
-    } else {
-        None
-    };
+            found
+        } else {
+            None
+        };
     // Issue #740: synthesized `__perry_cap_<id>` ctor params (added by
     // `lower_class_decl` when a class declared inside a function captures
     // outer-scope locals) must be visible to field initializers, since
@@ -1387,7 +1390,10 @@ fn lower_new_impl_inner<'a>(
         // inherited constructor and inline it. TypeScript semantics:
         // `class Child extends Parent {}` auto-forwards constructor
         // arguments to the parent constructor.
-        let mut parent_name = class.extends_name.as_deref();
+        let mut parent_name = class
+            .extends_name
+            .as_deref()
+            .filter(|_| imported_ctor_owner.is_none());
         let mut found_inherited_ctor = false;
         while let Some(pname) = parent_name {
             if let Some(parent_class) = ctx.classes.get(pname).copied() {
@@ -2052,7 +2058,7 @@ fn lower_new_impl_inner<'a>(
             || (class.extends_expr.is_some() && !has_extends)
         {
             apply_field_initializers_recursive(ctx, class_name, FieldInitMode::SelfOnly)?;
-        } else if let Some(stop_at) = inherited_ctor_class {
+        } else if let Some(stop_at) = inherited_ctor_class.or(imported_ctor_owner) {
             apply_field_initializers_recursive(
                 ctx,
                 class_name,
