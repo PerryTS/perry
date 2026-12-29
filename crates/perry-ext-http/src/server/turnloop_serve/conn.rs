@@ -198,6 +198,8 @@ pub(crate) struct Conn {
     /// That limit ran out and a `'timeout'` listener kept the connection:
     /// nothing is due until the client sends again.
     idle_heard: bool,
+    /// The program set the socket's timeout after that limit, which it replaces.
+    idle_replaced: bool,
     /// `server.keepAliveTimeout` as the current request arrived, which its
     /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
@@ -519,6 +521,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 requests: 0,
                 idle_close_ms: 0,
                 idle_heard: false,
+                idle_replaced: false,
                 keep_alive_timeout_ms: 0.0,
                 max_requests: 0.0,
                 at_limit: false,
@@ -2289,7 +2292,7 @@ fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
     if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
     }
-    if c.idle_heard && matches!(clock, Clock::KeepAlive(_)) {
+    if (c.idle_heard || c.idle_replaced) && matches!(clock, Clock::KeepAlive(_)) {
         return (clock, None);
     }
     // The idle limit is the connection's own; only receipt asks the server.

@@ -233,7 +233,8 @@ fn end_feed(id: &RootedSocket, state: f64) {
         c.paused = false;
         let reuse = !c.read_eof && c.decoder.reset().is_ok();
         reuse.then(|| {
-            c.idle_close_ms = 0;
+            // The limit stays set: a request behind the body then gets the
+            // server's timeout again (`inactivity::begin`).
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
@@ -242,7 +243,7 @@ fn end_feed(id: &RootedSocket, state: f64) {
     match decision {
         Some(Some(turn)) => {
             decode_after(id, Some(turn));
-            inactivity::arm_idle_close(id);
+            inactivity::renew_idle_close(id);
         }
         Some(None) => finish_and_close(id),
         None => {}

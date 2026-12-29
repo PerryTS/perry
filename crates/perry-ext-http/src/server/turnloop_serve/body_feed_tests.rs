@@ -23,6 +23,7 @@ fn conn() -> Conn {
         requests: 0,
         idle_close_ms: 0,
         idle_heard: false,
+        idle_replaced: false,
         keep_alive_timeout_ms: 5_000.0,
         max_requests: 0.0,
         at_limit: false,

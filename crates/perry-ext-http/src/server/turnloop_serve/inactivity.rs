@@ -38,33 +38,69 @@ impl Conn {
 /// The connection is already reusable, so a throwing accessor leaves it open
 /// without a limit, as in node.
 pub(super) fn arm_idle_close(id: &RootedSocket) {
+    replace_timeout(id);
+    renew_idle_close(id);
+}
+
+/// The keep-alive limit takes the place of a timeout set before it. One that
+/// is set later takes the place of the limit: node has one timer for both.
+fn replace_timeout(id: &RootedSocket) {
+    if net::inactivity_used() {
+        net::forget_timeout_set(id.value());
+        with_conn(id, |c| c.idle_replaced = false);
+    }
+}
+
+/// The answer to `request` emits `'finish'`, where node sets the limit: a
+/// timeout that the program set since `end()` came before it.
+pub(crate) fn finished(request: f64) {
+    if !net::inactivity_used() {
+        return;
+    }
+    let Some(id) = crate::server::server::connection_of(request) else {
+        return;
+    };
+    let idle = with_conn(&id, |c| {
+        c.idle_close_ms > 0
+            && (matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some())
+    });
+    if idle == Some(true) {
+        replace_timeout(&id);
+        refresh_deadline(&id);
+    }
+}
+
+/// [`arm_idle_close`] once the body of an answered request ended, which leaves
+/// a timeout the program set since.
+pub(super) fn renew_idle_close(id: &RootedSocket) {
     let server = with_conn(id, |c| {
         let idle = matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some();
         (idle && !c.closing).then(|| c.server.address())
     });
     let Some(Some(server)) = server else { return };
     let idle = limits::idle_limit(server);
+    with_conn(id, |c| c.idle_close_ms = idle);
     if idle > 0 {
-        with_conn(id, |c| {
-            c.idle_close_ms = idle;
-            c.idle_heard = false;
-        });
+        with_conn(id, |c| c.idle_heard = false);
         refresh_deadline(id);
     }
 }
 
 /// The time left, when the timeout is what limits the connection: between two
-/// requests the keep-alive limit takes its place.
+/// requests the keep-alive limit takes its place, unless it was set after that.
 pub(super) fn left(id: &RootedSocket) -> Option<Duration> {
     if !net::inactivity_used() {
         return None;
     }
+    let replaced = net::timeout_set(id.value());
     with_conn(id, |c| {
+        c.idle_replaced = replaced;
         !(c.handshaking
             || c.websocket
             || c.destroyed
             || (matches!(c.clock, Clock::KeepAlive(_)) || c.idle_in_body().is_some())
-                && c.idle_close_ms > 0)
+                && c.idle_close_ms > 0
+                && !replaced)
     })
     .filter(|own| *own)?;
     net::inactivity_left(id.value())
