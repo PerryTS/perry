@@ -143,7 +143,6 @@ pub(crate) fn create_list_from_array_like(value: f64) -> crate::gc::HeldValues {
                 }
                 return out;
             }
-            return out;
         }
     }
     if !reflect_value_is_object(value) {

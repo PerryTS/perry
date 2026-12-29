@@ -996,7 +996,7 @@ fn object_set_field_by_name_transition_fast_impl_value<const CHAIN_PROVEN: bool>
         if !cached_install {
             // A remint is not covered by the non-collecting cached stamp.
             // Decline without changing the receiver; the rooted miss owns it.
-            roots?;
+            roots.as_ref()?;
             set_object_keys(obj, next_keys);
         }
 

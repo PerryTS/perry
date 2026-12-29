@@ -917,7 +917,7 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
                 // #6185: results are already serialized into agent-independent
                 // form; this arena is about to go away with the scope, so purge
                 // anything this worker left in a global queue.
-                drop(closure_handle);
+                drop(callback);
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, results, thrown)
@@ -1157,7 +1157,7 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
 
                 // #6185: see parallel_map's worker — purge this agent's queue
                 // entries before its arena goes away.
-                drop(closure_handle);
+                drop(callback);
                 drop(gc_scope);
                 crate::agent::retire_agent(worker_agent);
                 (idx, kept, thrown)
@@ -1350,7 +1350,6 @@ unsafe fn spawn_impl(closure_val: f64, literal_prepare: i64) -> *mut crate::prom
         // nothing can ever legally settle those, and their pointers are about to
         // dangle. Must run AFTER the result is queued: that entry is tagged with
         // `owner_agent`, not `worker_agent`, so it survives the purge.
-        drop(closure_handle);
         drop(gc_scope);
         crate::agent::retire_agent(worker_agent);
     });

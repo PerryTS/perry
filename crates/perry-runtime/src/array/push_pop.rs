@@ -472,7 +472,10 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // before a header dereference.
         let installed =
             install_array_growth_forwarding_with(arr as usize, new_ptr as *mut u8, |addr| {
-                if matches!(source_generation, crate::arena::HeapGeneration::Unknown) {
+                if matches!(
+                    crate::arena::classify_heap_generation(arr as usize),
+                    crate::arena::HeapGeneration::Unknown
+                ) {
                     // The resolver has a native-storage exception; keep the
                     // ownership classifier when no R2 region proved this head.
                     value::addr_class::try_read_tracked_gc_header(addr)
