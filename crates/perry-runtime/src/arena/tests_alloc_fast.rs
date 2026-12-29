@@ -6,19 +6,15 @@ use crate::gc::{GC_HEADER_SIZE, GC_TYPE_STRING};
 fn thread_exit_finalizes_owned_payloads_in_the_pending_runtime_burst() {
     tests::run_with_fresh_arenas(|| unsafe {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        js_inline_arena_state();
-        sync_inline_arena_state();
         let before = crate::map::test_thread_map_side_deallocation_snapshot();
         let map = crate::map::js_map_alloc(8);
         assert!(!map.is_null());
-        ARENA.with(|cell| {
-            let arena = &*cell.get();
-            let inline = &*hot_inline_state();
-            assert!(
-                arena.blocks[arena.current].offset < inline.offset,
-                "fixture must leave owned storage in a pending fast-path burst"
-            );
-        });
+        // The Map is in the open run: nothing has closed it since the birth.
+        assert!(
+            crate::pheap::cell_of(map as usize)
+                .is_some_and(|cell| cell.generation == crate::pheap::Gen::New),
+            "fixture must leave owned storage in a pending fast-path burst"
+        );
         // Exercise Arena::drop directly, before test TLS destructors remove
         // the per-thread deallocation counter. The thread makes no further
         // JS allocations after taking out its Eden arena.
@@ -70,23 +66,20 @@ fn zero_bound_birth_keeps_hidden_floor_slots_out_of_initialization() {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let proto = crate::object::js_object_alloc(0, 0);
         let proto_value = crate::value::js_nanbox_pointer(proto as i64);
-        let mut zero_bound = false;
+        let mut last = None;
         for _ in 0..64 {
             let value = crate::object::js_object_create(proto_value);
             let obj =
                 crate::value::js_nanbox_get_pointer(value) as *mut crate::object::ObjectHeader;
             if crate::object::object_live_slot_count(obj) == 0 {
-                zero_bound = true;
+                last = Some(obj);
                 break;
             }
         }
-        assert!(
-            zero_bound,
-            "fixture must leave the birth-width tracking period"
-        );
-        let state = js_inline_arena_state();
-        sync_inline_arena_state();
-        let expected = (*state).data.add((*state).offset + GC_HEADER_SIZE);
+        let last = last.expect("fixture must leave the birth-width tracking period");
+        // The next birth of this size takes the next cell of the open run.
+        let cell = crate::pheap::cell_of(last as usize).expect("a live object");
+        let expected = cell.header.add(cell.bytes + GC_HEADER_SIZE);
         let floor = crate::object::header::object_slot_at(
             expected as *mut crate::object::ObjectHeader,
             crate::object::header::meta_form_alloc_bytes(0) as u32,

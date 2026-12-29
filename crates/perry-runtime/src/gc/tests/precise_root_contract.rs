@@ -73,12 +73,7 @@ fn global_liveness_witness(mistype: bool) {
         ptr_bits(user as usize)
     };
     js_gc_register_global_root(&mut root as *mut u64 as i64);
-    GC_NEXT_MALLOC_TRIGGER.with(|v| v.set(malloc_object_count().saturating_sub(1)));
-    gc_check_trigger();
-    assert_eq!(
-        complete_budgeted_gc_cycle().status,
-        JS_GC_STEP_STATUS_COMPLETED
-    );
+    js_gc_collect();
     assert_eq!(
         tracked_malloc_headers_matching(&dead),
         0,

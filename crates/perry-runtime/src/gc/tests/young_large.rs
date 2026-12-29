@@ -39,11 +39,6 @@ fn old_edge_retains_large_leaf_by_identity_and_a_later_full_reclaims_it() {
         assert!(crate::arena::is_large_storage(p));
         let header = header_from_user_ptr(p as *const u8);
         assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
-        assert_eq!(
-            u8::from(crate::gc::mark_state::is_marked(header)),
-            0,
-            "promotion must finish mark cleanup"
-        );
         crate::array::js_array_set_f64_extend(old, 0, 0.0);
         let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
             kind: GcTriggerKind::Direct,

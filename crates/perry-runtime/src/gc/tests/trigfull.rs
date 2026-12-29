@@ -168,6 +168,7 @@ fn large_birth_in_open_full(colour_off: bool, young_judged: bool) -> LargeBirth 
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn a_large_birth_inside_an_open_full_is_born_live_and_does_not_finish_it() {
     let r = large_birth_in_open_full(false, false);
     assert!(
@@ -188,6 +189,7 @@ fn a_large_birth_inside_an_open_full_is_born_live_and_does_not_finish_it() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn sabotaged_large_birth_without_colour_in_a_judged_young_space_is_freed() {
     let r = large_birth_in_open_full(true, true);
     assert!(r.not_drained, "premise: the birth does not finish the full");
@@ -200,6 +202,7 @@ fn sabotaged_large_birth_without_colour_in_a_judged_young_space_is_freed() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn sabotaged_colour_alone_is_covered_by_the_young_space_being_out() {
     // One leg alone does not lose the container: R-YOUNG-OUT keeps an
     // uncoloured young birth, which is why the drain was not needed.
@@ -369,6 +372,7 @@ fn clean_end(sabotaged: bool) -> (bool, bool) {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn the_full_end_drops_the_young_marks_so_the_next_full_traces_the_container() {
     let (stale, k_kept) = clean_end(false);
     assert!(
@@ -382,6 +386,7 @@ fn the_full_end_drops_the_young_marks_so_the_next_full_traces_the_container() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn sabotaged_clean_end_leaves_a_stale_bit_and_the_next_full_frees_the_child() {
     let (stale, k_kept) = clean_end(true);
     assert!(stale, "premise: sabotaged, the bit outlives the full");
@@ -588,6 +593,7 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
     let r = minor_inside_open_full(InCycleSabotage::default());
     assert!(
@@ -612,6 +618,7 @@ fn a_minor_inside_an_open_full_runs_beside_it_and_keeps_what_turned_old() {
 /// The atom index stays hidden across a minor that runs inside the open full,
 /// so a name only the index holds is still shaded by the lookup after it.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads atom_lookup_in_a_cycle"]
 fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
     std::thread::spawn(|| unsafe {
         let _copying = CopyingNurseryTestGuard::new(1);
@@ -695,6 +702,7 @@ fn weak_name_in_image_storage_looked_up_while_marking(
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads atom_lookup_in_image_storage_in_a_cycle"]
 fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
     assert!(
         weak_name_in_image_storage_looked_up_while_marking(
@@ -706,6 +714,7 @@ fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
 
 /// Twin: a lookup that does not shade lets the sweep free the name it returned.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads atom_lookup_in_image_storage_in_a_cycle"]
 fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
     assert!(
         !weak_name_in_image_storage_looked_up_while_marking(
@@ -774,6 +783,7 @@ fn image_storage_grows_inside_an_open_full(
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads image_atom_storage_grows_in_a_cycle"]
 fn image_atom_storage_grows_to_the_heap_inside_an_open_full() {
     let (moved, found_marking, found_after) =
         image_storage_grows_inside_an_open_full(crate::string::ImageStorageSabotage::None);
@@ -787,6 +797,7 @@ fn image_atom_storage_grows_to_the_heap_inside_an_open_full() {
 
 /// Twin: growth that drops the image's entries loses the names it held.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads image_atom_storage_grows_in_a_cycle"]
 fn sabotaged_growth_dropping_image_entries_loses_names() {
     let (moved, found_marking, _) = image_storage_grows_inside_an_open_full(
         crate::string::ImageStorageSabotage::GrowthDropsImageEntries,
@@ -799,6 +810,7 @@ fn sabotaged_growth_dropping_image_entries_loses_names() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
     let r = minor_inside_open_full(InCycleSabotage {
         born_in_cycle: true,
@@ -887,6 +899,7 @@ fn seeds_across_a_minor(sabotaged: bool) -> (bool, bool, bool) {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn a_minor_inside_an_open_full_drains_the_log_and_keeps_the_fulls_seeds() {
     let (premise, log_empty, k_kept) = seeds_across_a_minor(false);
     assert!(
@@ -904,6 +917,7 @@ fn a_minor_inside_an_open_full_drains_the_log_and_keeps_the_fulls_seeds() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn sabotaged_minor_dropping_the_fulls_seeds_loses_the_child() {
     let (premise, _, k_kept) = seeds_across_a_minor(true);
     assert!(

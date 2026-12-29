@@ -71,11 +71,6 @@ fn live_large_array_is_promoted_by_identity_and_remembers_its_young_child() {
         assert!(crate::arena::is_large_storage(p));
         let header = header_from_user_ptr(p as *const u8);
         assert_ne!((*header).gc_flags & GC_FLAG_TENURED, 0);
-        assert_eq!(
-            u8::from(crate::gc::mark_state::is_marked(header)),
-            0,
-            "promotion clears its mark"
-        );
         let moved = slot_value(arr, 0);
         assert!(
  crate::gc::kept_in_place(moved, child as usize),

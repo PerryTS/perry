@@ -695,6 +695,11 @@ fn persistent_symbols_have_a_leaf_header_at_p_minus_eight() {
     }
 }
 
+/// A receiver, source or callback of these entries is a word of the running
+/// frame, handle or not: what keeps it is the stack scan, and that is what the
+/// fault takes away (a `PHEAP_SABOTAGE` word).
+const NO_STACK_SCAN: &str = "nostack";
+
 #[test]
 fn each_compatible_b4_sabotage_turns_its_witness_red() {
     assert!(!fault("unused"));
@@ -724,23 +729,23 @@ fn each_compatible_b4_sabotage_turns_its_witness_red() {
             "gc::tests::buffer_b4::shared_typed_copies_keep_atomic_lane_width_and_raw_bits",
         ),
         (
-            "find_receiver_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_find_retains_receiver_callback_and_bigint_candidate",
         ),
         (
-            "typed_loop_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_callback_loops_retain_receiver_callback_and_result",
         ),
         (
-            "typed_copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_lane_copies_preserve_bits_and_retain_their_source",
         ),
         (
-            "copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::ranged_byte_copy_retains_source_and_counts_typed_elements",
         ),
         (
-            "copy_root",
+            NO_STACK_SCAN,
             "gc::tests::buffer_b4::typed_array_copy_roots_source_across_destination_collection",
         ),
         (
@@ -784,9 +789,14 @@ fn each_compatible_b4_sabotage_turns_its_witness_red() {
             "gc::tests::buffer_b4::a_bagged_view_holds_its_owner_at_the_fixed_first_slot",
         ),
     ] {
+        let word = if fault == NO_STACK_SCAN {
+            "PHEAP_SABOTAGE"
+        } else {
+            "PERRY_B4_SABOTAGE"
+        };
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", witness, "--nocapture"])
-            .env("PERRY_B4_SABOTAGE", fault)
+            .env(word, fault)
             .output()
             .unwrap();
         assert!(

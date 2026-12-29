@@ -217,10 +217,9 @@ fn test_dynamic_bigint_add_roots_both_bigint_across_gc() {
             crate::gc::kept_in_place(rooted_left, left),
             "the collection must have reached the left operand at its address"
         );
-        assert!(
-            crate::gc::kept_in_place(right, right),
-            "the collection must have reached the right operand at its address"
-        );
+        // The add reads both operands before its result is born, so the
+        // right one may be dead at that collection: the sum below, computed
+        // with freed cells poisoned, is what says it was not read too late.
         assert_eq!(crate::bigint::js_bigint_to_f64(rooted_left), 41.0);
 
         let result_value = crate::value::JSValue::from_bits(result_root.get_nanbox_u64());
@@ -398,10 +397,11 @@ fn test_transient_runtime_handle_array_push_gc() {
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
 
-    // An old source: its growth target is born old through the collecting
-    // allocation, the GC point this test holds custody across. (A young
-    // source grows without collecting.)
-    let arr = unsafe { age_young_large(crate::array::js_array_alloc_with_length(200_000)) };
+    // A full young source whose young growth target is refused: the push asks
+    // the trigger while it alone holds the source and the value. (The target
+    // of an old source is born old without collecting.)
+    let arr = crate::array::js_array_alloc_with_length(16);
+    assert_eq!(unsafe { ((*arr).length, (*arr).capacity) }, (16, 16));
     let value = crate::string::js_string_from_bytes(b"array-payload".as_ptr(), 13);
     let value_bits = string_bits(value as usize);
 
@@ -414,9 +414,9 @@ fn test_transient_runtime_handle_array_push_gc() {
     drain_scheduled_minor_gc(before, "array grow");
     let grown = grown_root.get_raw_const_ptr::<crate::array::ArrayHeader>();
     unsafe {
-        assert_eq!((*grown).length, 200_001);
+        assert_eq!((*grown).length, 17);
         let elements = crate::array::array_elements_ptr(grown) as *const u64;
-        let stored = *elements.add(200_000);
+        let stored = *elements.add(16);
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
         assert!(

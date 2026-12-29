@@ -290,6 +290,7 @@ fn overflow_slots_beyond_legacy_layout_mask_are_traced() {
     );
 }
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: cmark_weak_reads weakref_deref_in_a_cycle and weakmap_get_in_a_cycle"]
 fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
     const HOLDERS: u32 = 8;
     let _guard = CopyingNurseryTestGuard::new(HOLDERS);
@@ -300,16 +301,6 @@ fn full_atomic_finalize_slices_weak_holders_with_tiny_budget() {
         let target = crate::object::js_object_alloc(0, 0);
         let weak_ref = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
         js_shadow_slot_set(slot, ptr_bits(weak_ref as usize));
-    }
-
-    // Recent blocks are conservatively persisted for register-held values.
-    // Move the holders/targets outside that window so weak-only targets are
-    // genuinely white at finalization.
-    let aged_from = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(aged_from) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
     }
 
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::Direct));

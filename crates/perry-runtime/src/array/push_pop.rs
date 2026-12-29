@@ -187,6 +187,21 @@ unsafe fn grow_backing_to<const MAY_COLLECT: bool>(
     unsafe { grow_backing_unguarded::<MAY_COLLECT>(arr, min_capacity, exact) }
 }
 
+/// Is the array young, so that its replacement may be? Asked before the
+/// replacement's birth, and again after a collection that may have aged it.
+///
+/// # Safety
+/// `arr` is a live, forwarding-resolved array head.
+#[inline(always)]
+unsafe fn young_growth_source(arr: *mut ArrayHeader) -> bool {
+    let header = arr.cast::<u8>().sub(gc::GC_HEADER_SIZE) as *const gc::GcHeader;
+    (*header).gc_flags & gc::GC_FLAG_TENURED == 0
+        && matches!(
+            crate::arena::classify_heap_generation(arr as usize),
+            crate::arena::HeapGeneration::Nursery
+        )
+}
+
 /// [`grow_backing_to`] without the integrity refusal: the store of a sealed
 /// or non-extensible Array grows when its `length` does (ArraySetLength adds
 /// no property). Every element add goes through the guarded form.
@@ -313,12 +328,9 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // forwarding word is a root every collector visits, copies through and
         // rewrites (`gc::image_cells::install_image_forwarding`), so a young
         // target is as safe behind it as behind any remembered image slot.
-        let source_generation = crate::arena::classify_heap_generation(arr as usize);
         let source_is_image =
             growth::growth_stub_source(arr as usize) == growth::GrowthStubSource::Image;
-        let source_requires_old_target = !source_is_image
-            && ((*old_header).gc_flags & gc::GC_FLAG_TENURED != 0
-                || !matches!(source_generation, crate::arena::HeapGeneration::Nursery));
+        let source_requires_old_target = !source_is_image && !young_growth_source(arr);
         if !MAY_COLLECT
             && (source_requires_old_target
                 || crate::gc_type_is_not_array!((*old_header).obj_type)
@@ -351,15 +363,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
                 // The young birth declined because a collection may be owed:
                 // ask here, then keep a source that is still young young.
                 gc::gc_check_trigger();
-                let head = source.get_raw_mut_ptr::<ArrayHeader>();
-                let header = head.cast::<u8>().sub(gc::GC_HEADER_SIZE) as *const gc::GcHeader;
-                if source_is_image
-                    || ((*header).gc_flags & gc::GC_FLAG_TENURED == 0
-                        && matches!(
-                            crate::arena::classify_heap_generation(head as usize),
-                            crate::arena::HeapGeneration::Nursery
-                        ))
-                {
+                if source_is_image || young_growth_source(source.get_raw_mut_ptr()) {
                     target =
                         crate::arena::arena_alloc_gc_young_owing(new_size, 8, gc::GC_TYPE_ARRAY);
                 }

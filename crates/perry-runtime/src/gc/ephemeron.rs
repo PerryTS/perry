@@ -65,26 +65,6 @@ fn discover_sabotaged() -> bool {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Test twin: a full rewrites a weak key without recording its slot in
-    /// the set the cycle restores.
-    pub(in crate::gc) static KEY_REWRITE_UNRECORDED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-#[inline(always)]
-fn rewrite_unrecorded() -> bool {
-    #[cfg(test)]
-    {
-        KEY_REWRITE_UNRECORDED.with(std::cell::Cell::get)
-    }
-    #[cfg(not(test))]
-    {
-        false
-    }
-}
-
 /// Publishing a weak pair owes generational coverage and conditional work,
 /// never unconditional insertion shading. In particular, growth copies old
 /// weak pairs whose keys are not live mutator arguments.
@@ -279,7 +259,7 @@ impl Ephemerons {
                 let current = crate::weakref::weak_target_current((*entry).key, valid);
                 if current != (*entry).key {
                     (*entry).key = current;
-                    if let Some(sticky) = sticky.as_deref_mut().filter(|_| !rewrite_unrecorded()) {
+                    if let Some(sticky) = sticky.as_deref_mut() {
                         let header = header_from_user_ptr(table.cast());
                         remember_evacuated_old_to_young_slot(sticky, header, &mut (*entry).key);
                     }

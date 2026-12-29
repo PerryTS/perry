@@ -410,6 +410,7 @@ fn a_function_family_born_by_the_first_class_value_after_the_final_remark_surviv
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn with_the_birth_colour_and_log_sabotaged_a_post_remark_function_birth_is_lost() {
     assert!(
         !function_birth_during_full(When::AfterRemark, true),
@@ -427,6 +428,7 @@ fn a_regex_family_born_alone_after_the_final_remark_survives() {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn with_the_birth_colour_and_log_sabotaged_a_post_remark_regex_family_birth_is_lost() {
     assert!(
         !birth_during_full(Subject::RegexFamily, When::AfterRemark, true),
@@ -444,6 +446,7 @@ fn a_math_namespace_born_by_an_unbuilt_global_read_after_the_final_remark_surviv
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn with_the_birth_colour_and_log_sabotaged_a_post_remark_math_namespace_birth_is_lost() {
     assert!(
         !birth_during_full(Subject::MathNamespace, When::AfterRemark, true),
@@ -467,6 +470,7 @@ fn minors_in_cycle() -> u64 {
 /// scanned) and by the namespace. After the full they are intact and
 /// `Math.max(1, 2)` answers 2.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
     std::thread::Builder::new()
         .stack_size(16 << 20)

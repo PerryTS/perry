@@ -81,10 +81,9 @@ fn global_this_bootstrap_runs_in_a_no_move_window() {
         let _pacing = crate::gc::policy::force_legacy_gc_pacing();
         crate::gc::ensure_gc_initialized();
         clear_pending_collection();
-        prime_current_block_near_full();
 
         arm_one_pending_collection();
-        let arena_before = crate::arena::arena_total_bytes();
+        let arena_before = crate::arena::arena_in_use_bytes();
         let collections_before = gc_collection_count();
         let exit_probe = &crate::gc::policy::window_exit_probe::COLLECTIONS_AT_WINDOW_EXIT;
         exit_probe.with(|c| c.set(None));
@@ -97,14 +96,14 @@ fn global_this_bootstrap_runs_in_a_no_move_window() {
              bootstrap never ran and this test measured nothing"
         );
 
-        let arena_after = crate::arena::arena_total_bytes();
+        let arena_after = crate::arena::arena_in_use_bytes();
         let collections_after = gc_collection_count();
 
-        // LIVE SUBJECT, half 1: the window really did span a block boundary, so
-        // `arena_alloc_gc` really did reach `gc_check_trigger()` inside it.
+        // LIVE SUBJECT, half 1: the window handed out many runs, and every
+        // new run of a collecting birth asks `gc_check_trigger()`.
         assert!(
-            arena_after >= arena_before + (1 << 20),
-            "the bootstrap must consume at least one arena block for this test \
+            arena_after >= arena_before + (1 << 18),
+            "the bootstrap must allocate through many runs for this test \
              to say anything (before={arena_before} after={arena_after})"
         );
         // THE INVARIANT: nothing collected, and therefore nothing moved, while

@@ -396,6 +396,7 @@ fn mutator_assist_work_units_scale_with_debt() {
 /// cycle is in flight are born MARKED (from the FIRST build slice, not just
 /// the barrier window), and birth flags reset once the cycle completes.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
 fn budgeted_cycle_allocations_are_born_marked_for_the_whole_cycle() {
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(1);
@@ -487,104 +488,45 @@ fn forwarded_array_stub_propagates_liveness_to_grown_array() {
     assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
 }
 
-/// A minor sweep must retain EVERY array-growth forwarding stub, marked or
-/// not. Growth stubs are PERMANENT (#6228 above: stale pre-growth pointers
-/// keep resolving for reads; references to them are never rewritten), and a
-/// minor treats old-gen parents as black leaves — their slots are visited
-/// only via remembered-set dirty pages. A stale pre-growth pointer held in an
-/// old parent whose page is not dirty (a long-lived Map's entries buffer that
-/// hasn't been written since) therefore never marks the stub, so "unmarked"
-/// does NOT imply "unreferenced". The pre-fix sweep freed such stubs once
-/// their block left the recent-allocation window; reads through the stale
-/// pointer then returned reused-memory garbage (observed in a large
-/// esbuild-bundled TUI app: a render cell-cache Map value's `.length` read
-/// back as a heap pointer, aborting every frame). Only a full trace — which
-/// visits every live parent — may reclaim stubs by mark.
-///
-/// Drives `IncrementalSweepState` directly, exactly as `cycle.rs::step_sweep`
-/// constructs it for a minor (`retain_all_forwarded_stubs = true`), with the
-/// stub deliberately UNMARKED and aged out of the recent-allocation window —
-/// the precise pre-fix reclaim conditions.
+/// Growth stubs are PERMANENT for a young collection: a stale pre-growth
+/// pointer held only by an old parent keeps the stub, and through it the live
+/// array, however many young collections pass without a new store into that
+/// parent. (A minor once freed such a stub as unmarked, and a cached value's
+/// `.length` read back as a heap pointer.) The parent took the reference while
+/// the array was young, so it is on the remembered list until the stub is old.
 #[test]
-fn minor_sweep_retains_window_expired_growth_stub() {
-    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
-        crate::gc::heap_generation::HeapChangeKind::Sweep,
-    );
-    // #7056: this exercises the BUDGETED/incremental stepper, which the
-    // shipped default now bypasses — scavenge defers alloc-point
-    // collections to a precise safepoint instead of starting a cycle here.
-    // Pin legacy pacing so the test keeps asserting the path it was written
-    // for; the new default's behaviour is asserted by the probe matrix.
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
+fn a_growth_stub_that_only_an_old_parent_names_survives_young_collections() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _ = &trigger_guard;
-    reset_old_reclaim_pressure();
-    clear_marks();
-    clear_mark_seeds();
-
-    let arr = crate::array::js_array_alloc(4);
-    let pre_growth = arr as usize;
-    // Push past capacity: js_array_grow reallocates and installs the
-    // forwarding stub at `pre_growth`.
-    for i in 0..64 {
-        crate::array::js_array_push(
-            pre_growth as *mut crate::array::ArrayHeader,
-            crate::JSValue::number(i as f64),
-        );
-    }
-    let stub_header = unsafe { header_from_user_ptr(pre_growth as *const u8) };
-    assert!(
-        unsafe { (*stub_header).gc_flags } & GC_FLAG_FORWARDED != 0,
-        "growth past capacity must leave a forwarding stub at the old address"
-    );
-    // Mark the grown TARGET (a live survivor); leave the STUB unmarked, as a
-    // minor does when the only reference sits in an old black-leaf parent
-    // slot on a non-dirty page.
-    let target = unsafe { forwarding_address(stub_header) as usize };
-    unsafe {
-        crate::gc::mark_state::set_marked(header_from_user_ptr(target as *const u8));
-    }
-    js_shadow_slot_set(0, ptr_bits(target));
-
-    // Age the stub's block out of the recent-allocation window
-    // (`general_block_in_recent_window` keeps `current - 4 ..= current`):
-    // raw arena churn marches the current block index forward.
-    // Small allocations advance the GENERAL bump blocks (large ones are
-    // routed to dedicated blocks and would leave `current` untouched).
-    let general_before = crate::arena::general_block_count();
-    for _ in 0..8 * crate::arena::BLOCK_SIZE / (4 * 1024) {
-        let filler = crate::arena::arena_alloc_gc(4 * 1024, 8, GC_TYPE_STRING);
-        std::hint::black_box(filler);
-    }
-    assert!(
-        crate::arena::general_block_count() >= general_before + 6,
-        "filler churn must advance the general allocation window past the stub's block"
-    );
-
-    // Minor-shaped sweep, exactly as cycle.rs builds it (age-bump minor,
-    // no old-block reclaim, retain_all_forwarded_stubs = true).
-    let mut sweep = IncrementalSweepState::new(true, false, None, false, true);
-    for _ in 0..5_000_000 {
-        if sweep.step(1024) {
-            break;
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let (parent, elements) = unsafe { alloc_old_test_array(4) };
+    js_shadow_slot_set(0, ptr_bits(parent as usize));
+    let grown_twice = |listed: bool| {
+        let arr = crate::array::js_array_alloc(4) as usize;
+        if listed {
+            unsafe { *elements = ptr_bits(arr) };
+            runtime_write_barrier_slot(parent as usize, elements as usize, ptr_bits(arr));
         }
+        for i in 0..64 {
+            crate::array::js_array_push(arr as *mut _, crate::JSValue::number(f64::from(i)));
+        }
+        let stub = unsafe { header_from_user_ptr(arr as *const u8) };
+        assert_ne!(
+            unsafe { (*stub).gc_flags } & GC_FLAG_FORWARDED,
+            0,
+            "growth past capacity must leave a forwarding stub at the old address"
+        );
+        arr
+    };
+    let stale = grown_twice(true);
+    let twin = grown_twice(false);
+    for _ in 0..4 {
+        assert_young_collection(&collect_minor_trace(GcTriggerKind::Direct));
+        assert_eq!(cell_generation(twin), None, "a stub nothing names is freed");
+        assert!(collection_reached(stale), "the old parent keeps the stub");
+        let live = stale as *const crate::array::ArrayHeader;
+        assert_eq!(crate::array::js_array_length(live), 64);
+        assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
     }
-    let stats = sweep.stats();
-    assert!(
-        stats.retained_forwarded_stub_objects >= 1,
-        "minor sweep must report the retained stub"
-    );
-
-    // The stub must have survived: the header still forwards, and reads
-    // through the stale pre-growth pointer still see the grown array.
-    assert!(
-        unsafe { (*stub_header).gc_flags } & GC_FLAG_FORWARDED != 0,
-        "minor sweep reclaimed a window-expired growth stub it cannot prove unreferenced"
-    );
-    let live = pre_growth as *const crate::array::ArrayHeader;
-    assert_eq!(crate::array::js_array_length(live), 64);
-    assert_eq!(crate::array::js_array_get_f64_unchecked(live, 63), 63.0);
 }
 
 /// #6950: the pacing path must measure allocation debt against the SAME

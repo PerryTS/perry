@@ -191,8 +191,9 @@ fn cached_constfn_key_add_moves_receiver_and_current_closure() {
 }
 
 #[test]
-fn cached_constfn_key_add_long_key_safely_falls_back_after_relocation() {
-    moving_roundtrip("cached_cf_long_moving_method", 0);
+fn cached_constfn_key_add_reuses_the_edge_of_a_long_live_key() {
+    // The edge names a long key by its address, which a live key keeps.
+    moving_roundtrip("cached_cf_long_moving_method", 1);
 }
 
 fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
@@ -274,7 +275,7 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
         assert_eq!(
             shapes::test_cached_transition_stamps(),
             expected_cached_stamps,
-            "content keys reuse the cache; relocated pointer keys safely miss"
+            "content keys and live pointer keys reuse the cached edge"
         );
         shapes::test_reset_cached_transition_stamps();
         let before_receiver = second.with_mut_ptr::<ObjectHeader, _>(|obj| obj as usize);

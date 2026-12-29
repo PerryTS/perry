@@ -75,8 +75,7 @@ fn rooted_instance() -> (f64, usize) {
 
 /// Arm the next arena block allocation to collect.
 fn arm_collection_on_next_block(trigger_guard: &GcTriggerThresholdTestGuard) {
-    force_next_general_arena_alloc_slow();
-    trigger_guard.make_arena_trigger_due();
+    arm_birth_collection(trigger_guard);
 }
 
 fn current_addr() -> usize {

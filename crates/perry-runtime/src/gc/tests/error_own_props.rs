@@ -177,9 +177,19 @@ fn test_error_user_props_survive_copied_minor_move() {
         None,
         "the same collection frees an unrooted twin"
     );
+    // The twin's cell is free memory now. The next error born in it must not
+    // take over the property.
+    let mut heir = crate::error::js_error_new() as usize;
+    for _ in 0..200_000 {
+        if heir == twin {
+            break;
+        }
+        heir = crate::error::js_error_new() as usize;
+    }
+    assert_eq!(heir, twin, "premise: the dead error's cell is used again");
     assert!(
-        crate::node_submodules::diagnostics::error_user_prop(twin, "code").is_none(),
-        "a dead error's props must be dropped (a recycled address would inherit them)"
+        crate::node_submodules::diagnostics::error_user_prop(heir, "code").is_none(),
+        "an error born at a dead error's address must not inherit its props"
     );
 }
 
