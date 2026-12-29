@@ -44,11 +44,12 @@ pub enum LockHolder {
     Namespace,
     /// Any other built-in object (a prototype, a namespace such as `Math`, a
     /// constructor's statics), when INTERPRETED code writes it (owner
-    /// 2026-12-28): that code adds no member, `constructor` aside, beside
-    /// what the object's own lock refuses every writer. Whole-program facts
-    /// read a key of a built-in that neither the realm nor the program's
-    /// compiled code gives it as absent, so a key interpreted code added would
-    /// not be seen.
+    /// 2026-12-28): that code adds no member, does not change `constructor`
+    /// and does not relink the object, beside what the object's own lock
+    /// refuses every writer. Whole-program facts read a key of a built-in that
+    /// neither the realm nor the program's compiled code gives it as absent,
+    /// and its `constructor` and prototype as the realm's, so a change by
+    /// interpreted code would not be seen.
     Interpreted,
 }
 
@@ -128,8 +129,10 @@ impl LockHolder {
 /// The key a mutation names, as the lock classifies it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockKey {
-    /// `constructor`: patchable on every built-in prototype (owner ruling
-    /// 2026-11-03; Next.js redefines `Date.prototype.constructor`). The key
+    /// `constructor`: compiled code may patch it on every built-in prototype
+    /// (owner ruling 2026-11-03; Next.js redefines
+    /// `Date.prototype.constructor`), interpreted code may not
+    /// ([`LockHolder::Interpreted`]). The key
     /// is exempt, not one mutation of it: after its (admitted) delete,
     /// defining it again is an add of the same exempt key.
     Constructor,
@@ -176,11 +179,9 @@ pub enum LockMutation {
 #[inline(always)]
 pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -> bool {
     match (key, mutation) {
-        (_, LockMutation::Relink) => !matches!(
-            holder,
-            LockHolder::Runtime(InstanceReads::Chain) | LockHolder::Interpreted
-        ),
-        (LockKey::Constructor | LockKey::Replaceable, _) => false,
+        (_, LockMutation::Relink) => !matches!(holder, LockHolder::Runtime(InstanceReads::Chain)),
+        (LockKey::Constructor, _) => matches!(holder, LockHolder::Interpreted),
+        (LockKey::Replaceable, _) => false,
         (LockKey::Image, _) => !matches!(holder, LockHolder::Interpreted),
         // Not own: nothing to replace, delete or redefine.
         (
@@ -204,8 +205,8 @@ pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -
 #[inline(always)]
 pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
     match key {
-        LockKey::Constructor | LockKey::Replaceable => false,
-        LockKey::Image => {
+        LockKey::Replaceable => false,
+        LockKey::Constructor | LockKey::Image => {
             refuses(holder, key, LockMutation::Replace)
                 && refuses(holder, key, LockMutation::Delete)
                 && refuses(holder, key, LockMutation::Redefine)
@@ -333,15 +334,18 @@ mod tests {
             LockMutation::Replace,
             LockMutation::Delete,
             LockMutation::Redefine,
-            LockMutation::Relink,
         ] {
             assert!(!refuses(interpreted, LockKey::Image, m));
+            assert!(refuses(interpreted, LockKey::Constructor, m));
+            assert!(!refuses(LockHolder::Namespace, LockKey::Constructor, m));
         }
-        assert!(!refuses(
+        assert!(refuses(
             interpreted,
             LockKey::Constructor,
             LockMutation::Add
         ));
+        assert!(refuses(interpreted, LockKey::Image, LockMutation::Relink));
+        assert!(final_on(interpreted, LockKey::Constructor));
         assert!(!refuses(
             LockHolder::Namespace,
             LockKey::Absent,

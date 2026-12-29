@@ -972,7 +972,8 @@ unsafe fn locked_violation_as(
     };
     // The one decision (`perry_abi::lock::refuses`) with the key's class: an
     // image position is `Image`, a key that is not own `Absent`, and
-    // `constructor` `Constructor` in either case (owner ruling 2026-11-03);
+    // `constructor` `Constructor` in either case (owner ruling 2026-11-03),
+    // which only the interpreter's lock refuses;
     // `"__proto__"` that is not own `Proto` (G1, owner 2026-12-13), `"return"`
     // that is not own `Close`. The key text is built only when the class
     // alone, or a key that is not own under one of those two spellings, would
@@ -984,7 +985,10 @@ unsafe fn locked_violation_as(
                   text: &dyn Fn() -> String,
                   wrap: fn(String) -> Violation| {
         let not_own = class == LockKey::Absent;
-        if !refuses(holder, class, m) && !(not_own && named_add_refused) {
+        if !refuses(holder, class, m)
+            && !refuses(holder, LockKey::Constructor, m)
+            && !(not_own && named_add_refused)
+        {
             return None;
         }
         let k = text();
@@ -1293,8 +1297,9 @@ fn namespace_family(family: usize) -> bool {
 
 /// What the interpreter's lock refuses of `mutation` of the sealed built-in
 /// `obj`: a direct change of an image member of a namespace holder or the
-/// realm global, and an add to any built-in but the realm global. `console` keeps
-/// its members elsewhere ([`namespace_family`]).
+/// realm global; and an add, a change of `constructor` and a relink of any
+/// built-in but the realm global, indirect or not. `console` keeps its members
+/// elsewhere ([`namespace_family`]).
 unsafe fn interp_violation(
     obj: *const ObjectHeader,
     meta: *mut super::ObjectMeta,

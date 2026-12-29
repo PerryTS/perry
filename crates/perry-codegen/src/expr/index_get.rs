@@ -1107,7 +1107,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // real singleton (`js_get_global_this`) when receiver is
             // GlobalGet AND the key is string-typed.
             if matches!(object.as_ref(), Expr::GlobalGet(_))
-                && (matches!(index.as_ref(), Expr::String(_)) || is_string_expr(ctx, index))
+                && is_string_expr(ctx, index)
+                && !is_claimed_string_key(ctx, index)
             {
                 let key_box = lower_expr(ctx, index)?;
                 // A computed key can name `process` / `console` (or read a

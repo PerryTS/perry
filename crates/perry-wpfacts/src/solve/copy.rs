@@ -410,7 +410,7 @@ impl Model {
         if self.copy_edge_sabotage == CopyEdgeSabotage::None {
             let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
             let mut members = Vec::new();
-            a.members_into(&mut members);
+            a.sorted_into(&mut members);
             assert!(
                 members.iter().all(|&t| b.contains_tok(t)),
                 "SUBSET-EDGE: node {dst} ({}) lacks a member of node {src} ({})",
