@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile, rm, writeFile } from "node:fs/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-const sourcePath = new URL("../src/index.ts", import.meta.url);
+const sourcePath = new URL("./updater.ts", import.meta.url);
 const nativeImport = /import \{([\s\S]*?)\} from "perry\/updater";/;
 
 function armed(generation, restartCount = 0) {
@@ -25,6 +26,7 @@ async function loadUpdater(overrides = {}) {
   const clearedTimers = [];
   const exits = [];
   const exitHandlers = [];
+  const errorHandlers = [];
   const clears = [];
   const writes = [];
   const native = {
@@ -68,6 +70,7 @@ async function loadUpdater(overrides = {}) {
       exit: (code) => exits.push(code),
       on: (event, callback) => {
         if (event === "exit") exitHandlers.push(callback);
+        if (event === "uncaughtExceptionMonitor") errorHandlers.push(callback);
       },
     },
   });
@@ -86,7 +89,7 @@ async function loadUpdater(overrides = {}) {
     );
     return `const {${destructuring}} = globalThis.__perryUpdaterNative;`;
   });
-  const modulePath = `${repoRoot}.updater-test-${Date.now()}-${Math.random()}.ts`;
+  const modulePath = join(tmpdir(), `updater-test-${Date.now()}-${Math.random()}.mts`);
   await writeFile(modulePath, transformed);
   const updater = await import(pathToFileURL(modulePath).href);
 
@@ -96,6 +99,7 @@ async function loadUpdater(overrides = {}) {
     clearedTimers,
     exits,
     exitHandlers,
+    errorHandlers,
     clears,
     writes,
     native,
@@ -117,10 +121,48 @@ async function loadUpdater(overrides = {}) {
 }
 
 test("rollback failure preserves the sentinel and does not exit", async () => {
-  const ctx = await loadUpdater({ sentinel: armed("generation-1", 1), rollbackResult: 0 });
+  const exe = join(tmpdir(), `updater-test-${Date.now()}-${Math.random()}`);
+  await writeFile(`${exe}.prev`, "");
+  const ctx = await loadUpdater({
+    sentinel: armed("generation-1", 1),
+    rollbackResult: 0,
+    native: { getExePath: () => exe },
+  });
   try {
     await assert.rejects(ctx.updater.initUpdater({ crashLoopThreshold: 2 }), /rollback failed/);
     assert.equal(ctx.sentinel, armed("generation-1", 1));
+    assert.deepEqual(ctx.exits, []);
+  } finally {
+    await ctx.restore();
+    await rm(`${exe}.prev`);
+  }
+});
+
+test("a program without a backup starts and forgets the sentinel", async () => {
+  const ctx = await loadUpdater({ sentinel: armed("generation-1", 1), rollbackResult: 0 });
+  try {
+    await ctx.updater.initUpdater({ crashLoopThreshold: 2 });
+    assert.equal(ctx.sentinel, "");
+    assert.deepEqual(ctx.exits, []);
+  } finally {
+    await ctx.restore();
+  }
+});
+
+test("an update that ended before the installation never rolls back", async () => {
+  const sentinel = JSON.stringify({ ...JSON.parse(armed("generation-1", 1)), sha256: "ab" });
+  let rollbacks = 0;
+  const ctx = await loadUpdater({
+    sentinel,
+    native: {
+      computeFileSha256: (path) => (path === "/app.staged" ? "ab" : ""),
+      performRollback: () => (rollbacks += 1),
+    },
+  });
+  try {
+    await ctx.updater.initUpdater({ crashLoopThreshold: 2 });
+    assert.equal(ctx.sentinel, "");
+    assert.equal(rollbacks, 0);
     assert.deepEqual(ctx.exits, []);
   } finally {
     await ctx.restore();
@@ -161,6 +203,20 @@ test("a stale exit hook cannot clear a newer generation", async () => {
     assert.equal(ctx.sentinel, armed("generation-2"));
   } finally {
     await ctx.restore();
+  }
+});
+
+test("only an uncaught error that ends the program counts as a crash", async () => {
+  for (const [code, cleared] of [[0, true], [1, false]]) {
+    const ctx = await loadUpdater({ sentinel: armed("generation-1") });
+    try {
+      await ctx.updater.initUpdater({ crashLoopThreshold: 3 });
+      ctx.errorHandlers.at(-1)();
+      ctx.exitHandlers.at(-1)(code);
+      assert.equal(ctx.sentinel === "", cleared, `exit code ${code}`);
+    } finally {
+      await ctx.restore();
+    }
   }
 });
 

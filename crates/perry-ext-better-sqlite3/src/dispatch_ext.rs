@@ -15,7 +15,7 @@ use perry_ffi::{ErrorKind, Handle, JsValue, StringHeader, TransientRootScope, al
 
 use crate::error::Failure;
 use crate::{SqliteDbHandle, SqliteStmtHandle};
-use crate::{bits, database, iterate, settings, statement, transaction};
+use crate::{bits, database, functions, iterate, settings, statement, transaction};
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
@@ -50,6 +50,8 @@ const DB_METHODS: &[&str] = &[
     "close",
     "pragma",
     "transaction",
+    "function",
+    "aggregate",
     "serialize",
     "loadExtension",
     "defaultSafeIntegers",
@@ -59,7 +61,7 @@ const DB_METHODS: &[&str] = &[
 /// The methods of better-sqlite3 that Perry does not have. A call throws: an
 /// `undefined` result would let the program go on as if it had worked. A read
 /// is `undefined`, so a program can test for them.
-const MISSING_DB_METHODS: &[&str] = &["explain", "backup", "function", "aggregate", "table"];
+const MISSING_DB_METHODS: &[&str] = &["explain", "backup", "table"];
 
 fn throw_missing(name: &str) -> ! {
     let message = format!("Perry does not support Database.{name}() of better-sqlite3");
@@ -126,6 +128,11 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
                 }
                 "pragma" => database::js_better_sqlite3_pragma(handle, arg(args, 0), arg(args, 1)),
                 "transaction" => value(transaction::transaction(handle, arg(args, 0))),
+                "function" => value(functions::function(handle, args).map(|()| this)),
+                "aggregate" => {
+                    let added = functions::aggregate(handle, arg(args, 0), arg(args, 1));
+                    value(added.map(|()| this))
+                }
                 "serialize" => value(settings::serialize(handle, arg(args, 0))),
                 "loadExtension" => value(settings::load_extension(handle, args).map(|()| this)),
                 "defaultSafeIntegers" => {
@@ -231,7 +238,7 @@ unsafe fn property_of(handle: Handle, name: &str) -> Option<f64> {
     unsafe {
         let database = perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
             let conn = db.lock();
-            let in_transaction = conn.as_ref().is_some_and(|conn| !conn.is_autocommit());
+            let in_transaction = conn.as_ref().is_some_and(|conn| conn.in_transaction());
             (
                 db.name.clone(),
                 conn.is_some(),

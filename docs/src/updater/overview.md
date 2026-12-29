@@ -94,13 +94,13 @@ deleted.
 
 ## An installer
 
-The package `@perry/updater` does the whole update. **It is not on npm**: copy
-[`packages/perry-updater`](https://github.com/PerryTS/perry/tree/main/packages/perry-updater)
-from Perry's repository into your project.
+`perry/updater` is part of Perry and does the whole update; there is nothing to install. A
+project with its own copy of the older `@perry/updater` can keep it, or delete it and import
+the same names from `perry/updater`.
 
 | System | What it replaces |
 |---|---|
-| macOS | a single program, or a whole `.app` |
+| macOS | a single program. For a whole `.app`, see [your own installer](#your-own-installer) |
 | Linux | a single program or an AppImage, not a directory |
 | Windows | nothing: the installation fails and leaves the old version in place |
 
@@ -153,23 +153,12 @@ program under a new number.
 
 ### 4. Check and install
 
-```typescript,no-test
-import { checkForUpdate, initUpdater } from "@perry/updater";
-
-await initUpdater();      // early in the program: goes back if the new version crashes
-
-const update = await checkForUpdate({
-  manifestUrl: "https://updates.example.com/myapp.json",
-  publicKey: "BASE64_ED25519_PUBKEY",
-  currentVersion: "1.4.0",
-});
-if (update !== null) {
-  await update.download((done, total) => console.log(`${done} of ${total}`));
-  await update.installAndRelaunch();   // ends this process
-}
+```typescript
+{{#include ../../examples/updater/snippets.ts:update}}
 ```
 
-`checkForUpdate` returns `null` when there is nothing newer or no entry for this system.
+`checkForUpdate` returns `null` when there is nothing newer or no entry for this system. Every
+address must begin with `https://`, except on this computer.
 
 `initUpdater` notices when a new version crashes again and again while it starts, and puts the
 old one back. The settings are `crashLoopThreshold` (default 2), `healthCheckMs` (default one
@@ -187,7 +176,8 @@ updates at the same time, and do not use a network drive.
 
 ## Your own installer
 
-The functions that `@perry/updater` uses are in `perry/updater`:
+`perry/updater` also has the parts of the update. `installUpdate` replaces a whole `.app` when
+the new one is unpacked beside it:
 
 ```typescript
 {{#include ../../examples/updater/snippets.ts:imports-low-level}}
