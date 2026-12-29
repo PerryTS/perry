@@ -17,9 +17,8 @@ use crate::gc::oldgen::dead_blocks::sabotage;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Result {
-    /// `(freed, eden live, eden dead, arena live, from-space live, reset
-    /// blocks)` from the sweep.
-    stats: (u64, u64, u64, u64, u64, usize),
+    /// `(freed, eden live, eden dead, arena live, reset blocks)` from the sweep.
+    stats: (u64, u64, u64, u64, usize),
     /// `(obj_type, gc_flags)` of every planted header after the collection, in
     /// planting order.
     fates: Vec<(u8, u8)>,
