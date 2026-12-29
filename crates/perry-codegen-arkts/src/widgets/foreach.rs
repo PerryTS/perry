@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v5: emit ArkUI `ForEach(<array>, (__item) => { <body> })`
@@ -10,7 +9,6 @@ use crate::*;
 /// that resolves to a top-level binding (via `bindings`). Other shapes
 /// (e.g., complex computed expressions) fall back to a degraded inline
 /// emit so the build doesn't break.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_for_each(
     array: &Expr,
     callback: &Expr,

@@ -62,7 +62,7 @@ pub(super) unsafe fn native_module_enum(
     // module at its raw-handle-debt ceiling. `js_array_push*` self-root their
     // array argument (they are JS-facing entry points), so a `with_mut_ptr`
     // scope is the right custody for each push.
-    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    let count = keys_h.with_const_ptr(crate::array::js_array_length);
     let result = crate::array::js_array_alloc(count);
     let result_h = scope.root_raw_mut_ptr(result);
 
@@ -447,7 +447,7 @@ pub(crate) fn for_in_keys_with(value: f64, proxy_subject: bool) -> *mut ArrayHea
             let level_scope = crate::gc::RuntimeHandleScope::new();
             let enum_arr =
                 level_scope.root_raw_const_ptr(js_object_keys_value(current.get_nanbox_f64()));
-            let en = enum_arr.with_const_ptr(|array| crate::array::js_array_length(array));
+            let en = enum_arr.with_const_ptr(crate::array::js_array_length);
             if diag {
                 let en64 = en as u64;
                 crate::hot_diag::enum_with(|d| {
@@ -691,7 +691,7 @@ unsafe fn proxy_values_or_entries(value: f64, want_pairs: bool) -> *mut ArrayHea
     let keys_arr = (keys_boxed.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader;
     let keys_h = scope.root_raw_mut_ptr(keys_arr);
     let len = crate::array::js_array_length(keys_h.get_raw_const_ptr::<ArrayHeader>());
-    let out_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(len.max(1) as u32));
+    let out_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(len.max(1)));
     let key_h = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     // Allocated once and rewritten per iteration so an N-key proxy doesn't
     // push N slots onto the handle stack (same discipline as
@@ -837,7 +837,7 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
     // Where each key is, and whether to ask for its enumerability.
     let mut places: Vec<(bool, u32)> = Vec::new();
     let mut list = |keys: &crate::gc::RuntimeHandle<'_>, take_added: bool| {
-        let n = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_length(keys));
+        let n = keys.with_const_ptr::<ArrayHeader, _>(crate::array::js_array_length);
         for i in 0..n {
             let key =
                 keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, i));
@@ -1097,8 +1097,7 @@ pub(crate) unsafe fn keys_contain_array_index(keys_view: crate::object::ObjectKe
             if crate::gc_type_is_array!((*keys_gc).obj_type) && (*keys).length <= (*keys).capacity {
                 // The receiver's own count, a prefix of the array.
                 let len = ((*keys).length as usize).min(keys_view.count() as usize);
-                let elements =
-                    crate::array::array_elements_ptr(keys as *const ArrayHeader) as *const f64;
+                let elements = crate::array::array_elements_ptr(keys) as *const f64;
                 let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
                 for i in 0..len {
                     let key_val = crate::JSValue::from_bits((*elements.add(i)).to_bits());
@@ -1358,9 +1357,7 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
                         super::entries_shape::ArrayEnum::Keys,
                     );
                 }
-                let elements =
-                    crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader)
-                        as *const u64;
+                let elements = crate::array::array_elements_ptr(arr) as *const u64;
                 // Index properties may carry a non-default descriptor
                 // (`Object.defineProperty(arr, i, { enumerable: false })`).
                 // Object.keys / for-in must skip non-enumerable indices — but

@@ -203,7 +203,7 @@ def repository_lockfiles(root: Path) -> list[Path]:
 def manifest_problems(root: Path, manifests: list[Path]) -> list[str]:
     problems = []
     for path in manifests:
-        label = str(path.relative_to(root))
+        label = path.relative_to(root).as_posix()
         try:
             doc = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError) as error:
@@ -232,7 +232,7 @@ def lock_dependency_problems(entries: dict, label: str) -> list[str]:
 def repository_lock_problems(root: Path, locks: list[Path]) -> list[str]:
     problems = []
     for path in locks:
-        label = str(path.relative_to(root))
+        label = path.relative_to(root).as_posix()
         text = path.read_text(encoding="utf-8")
         try:
             tomllib.loads(text)
@@ -285,7 +285,7 @@ def wasi_fixture_problems(root: Path, metadata_loader=None) -> list[str]:
     problems = []
     for manifest in sorted((root / "tests/integration/wasi/components").glob("*/*/Cargo.toml")):
         directory = manifest.parent
-        label = str(directory.relative_to(root))
+        label = directory.relative_to(root).as_posix()
         for edge in edges_from_metadata(metadata_loader(directory)):
             problems.append(f"{label}: tokio edge {edge['crate']} -> {edge['dep']}")
         lock = directory / "Cargo.lock"

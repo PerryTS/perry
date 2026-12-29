@@ -62,10 +62,22 @@ pub type HandlePropertySetDispatchExtensionFn = unsafe extern "C" fn(
 /// custom shape.
 pub type HandleOwnPropertyNamesDispatchFn = unsafe extern "C" fn(handle: i64) -> f64;
 
-/// Function pointer type for resolving `Object.getPrototypeOf(handle)`.
-/// Returns a NaN-boxed object/null, or `undefined` when the handle has no
-/// custom prototype.
-pub type HandlePrototypeDispatchFn = unsafe extern "C" fn(handle: i64) -> f64;
+/// Who asks for the prototype of a registry handle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrototypeRead {
+    /// The program, or a property read: the prototype the program sees.
+    Observed,
+    /// A method call, before the native methods. A Sign, Verify, ECDH or
+    /// DiffieHellman has no answer then: its methods run by name first, and
+    /// resolving the prototype costs more than such a method.
+    MethodCall,
+}
+
+/// Function pointer type for the prototype of a perry-stdlib handle: a
+/// NaN-boxed object/null, or `undefined` when the handle has no custom
+/// prototype. `for_method_call`: the read is a [`PrototypeRead::MethodCall`].
+pub type HandlePrototypeDispatchFn =
+    unsafe extern "C" fn(handle: i64, for_method_call: bool) -> f64;
 
 /// #1545: probe for whether a stream-band id (see [`stream_handle_id`]) is a
 /// live Web Streams handle. Registered by the stdlib; callers classify the

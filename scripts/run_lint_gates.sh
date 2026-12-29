@@ -42,6 +42,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+source scripts/build/python3_on_windows.sh
 
 : "${BASE_SHA:=origin/main}"
 export BASE_SHA
@@ -455,7 +456,7 @@ while IFS=$'\t' read -r _kind _step _command _reason; do
             COMPILE_HOST_SCOPE+=("$_reason")
             ;;
     esac
-done <<< "$_extracted"
+done <<< "${_extracted//$'\r'/}" # Python ends its lines with CRLF on Windows.
 
 EXCLUDES=()
 if [[ "${1:-}" == "--list" || "${SKIP_COMPILE_GATES:-0}" != "1" ]]; then
@@ -466,7 +467,7 @@ if [[ "${1:-}" == "--list" || "${SKIP_COMPILE_GATES:-0}" != "1" ]]; then
     fi
     while IFS= read -r _pkg; do
         [ -n "$_pkg" ] && EXCLUDES+=(--exclude "$_pkg")
-    done <<< "$_excluded_packages"
+    done <<< "${_excluded_packages//$'\r'/}"
 fi
 
 compile_command() {

@@ -991,7 +991,6 @@ fn declared_proto_tag(class: &perry_hir::Class) -> u8 {
 /// descriptor without a static identity takes its word from the plan, and
 /// the plan holds only what this pre-pass reported, so no such descriptor
 /// of the final code escapes the report.
-#[allow(clippy::too_many_arguments)]
 fn note_desc_band_row(
     triple: &str,
     sect: &str,
@@ -1041,7 +1040,6 @@ fn note_desc_band_row(
 
 /// One descriptor plus its keys and index tables. `keys` is the key sequence
 /// in enumeration order with each key's slot.
-#[allow(clippy::too_many_arguments)]
 fn emit_desc(
     llmod: &mut LlModule,
     sect: &str,
@@ -1687,7 +1685,6 @@ pub(crate) fn literal_desc_symbol(prefix: &str, id: u32) -> String {
 }
 
 /// Emit one descriptor (its key sequence, slot = position, and key index).
-#[allow(clippy::too_many_arguments)]
 fn emit_descriptor(
     llmod: &mut LlModule,
     sect: &str,

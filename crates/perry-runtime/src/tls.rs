@@ -1459,9 +1459,8 @@ fn altname_error(host: &str, cert_value: f64, reason: String) -> f64 {
     })
     .collect::<Vec<_>>();
     let cert_key = scope.root_string_ptr(key("cert"));
-    let error = scope.root_raw_mut_ptr(
-        message.with_mut_ptr(|message| crate::error::js_error_new_with_message(message)),
-    );
+    let error =
+        scope.root_raw_mut_ptr(message.with_mut_ptr(crate::error::js_error_new_with_message));
     for (field, value) in fields {
         error.with_mut_ptr(|error| {
             field.with_const_ptr(|field| {

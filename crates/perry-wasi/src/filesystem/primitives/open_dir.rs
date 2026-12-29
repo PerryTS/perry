@@ -2,7 +2,6 @@
 //! This defines `open_dir`, a wrapper around `open` which can be used to open
 //! path as a directory.
 
-#[allow(unused_imports)]
 use crate::filesystem::primitives::open_unchecked;
 use crate::filesystem::primitives::{
     FollowSymlinks, dir_options, open, open_ambient_dir_impl, readdir_options,

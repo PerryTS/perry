@@ -4,9 +4,7 @@
 
 use perry_abi::wasm_host::WasmHostOps;
 
-#[allow(unused_imports)]
 use super::externals::*;
-#[allow(unused_imports)]
 use super::*;
 
 unsafe extern "C" {

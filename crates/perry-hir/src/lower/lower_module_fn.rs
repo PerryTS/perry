@@ -306,6 +306,7 @@ fn should_enable_react_automatic_jsx(name: &str, ast_module: &ast::Module) -> bo
         return false;
     }
 
+    let name = name.replace('\\', "/");
     has_react_ecosystem_import
         || name.contains("node_modules/@tanstack/react-")
         || name.contains("node_modules/@tanstack/react-router/")
@@ -649,7 +650,6 @@ pub fn lower_module_full_with_browser_context(
 
 /// Lower one module of a program, whose classes take their ids from the
 /// program's numbering.
-#[allow(clippy::too_many_arguments)]
 pub fn lower_module_full_with_class_ids(
     ast_module: &ast::Module,
     name: &str,

@@ -45,7 +45,6 @@ mod tests {
     /// `records` is `(instruction_offset, roots, derived, repeat)` — roots as
     /// `(dwarf_reg, offset)`, derived as `(base_index, dwarf_reg, offset)`;
     /// empty lists with `repeat` set encode the repeat flag.
-    #[allow(clippy::type_complexity)]
     fn one_map_with_derived(
         function: u64,
         records: &[(u32, Vec<(u16, i32)>, Vec<(u32, u16, i32)>, bool)],

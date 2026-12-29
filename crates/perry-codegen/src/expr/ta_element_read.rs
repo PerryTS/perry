@@ -453,7 +453,6 @@ struct Misses<'a> {
 /// Number-key range and exactness tests and the live-length bounds test.
 /// Returns the element's address; the current block is the one that loads it,
 /// with [`LaneMem::shared`]: the admission lets a fixed SharedArrayBuffer in.
-#[allow(clippy::too_many_arguments)]
 fn emit_admission(
     ctx: &mut FnCtx<'_>,
     blocks: &AdmissionBlocks,
@@ -567,7 +566,6 @@ fn emit_admission(
 /// (the same admission); each one that fails goes to `miss`. `boxed` and
 /// `key` are the lowered receiver and key. `drop_bounds` is a negative
 /// control only.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_address_or_miss(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

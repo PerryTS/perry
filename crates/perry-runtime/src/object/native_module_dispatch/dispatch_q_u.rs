@@ -4,13 +4,6 @@
 //! `nm_general_closures!` macro is supplied by the parent module.
 use super::*;
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_punycode(
     ctx: &NmCtx,
@@ -59,13 +52,6 @@ pub(crate) unsafe fn nm_dispatch_punycode(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_querystring(
     ctx: &NmCtx,
@@ -117,13 +103,6 @@ pub(crate) unsafe fn nm_dispatch_querystring(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_readline(
     ctx: &NmCtx,
@@ -157,6 +136,12 @@ pub(crate) unsafe fn nm_dispatch_readline(
         typed_kind
     );
     match (module_name, method_name) {
+        // Node's `createInterface` is `new Interface` with the same arguments.
+        ("readline", "Interface" | "createInterface")
+            if let Some(construct) = crate::readline_helpers::CONSTRUCT_INTERFACE.get() =>
+        {
+            construct(args_ptr, args_len)
+        }
         ("readline", "clearLine") => {
             crate::readline_helpers::js_readline_clear_line_args(pack_args())
         }
@@ -181,13 +166,6 @@ pub(crate) unsafe fn nm_dispatch_readline(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_repl(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -228,13 +206,6 @@ pub(crate) unsafe fn nm_dispatch_repl(ctx: &NmCtx, module_name: &str, method_nam
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_sea(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -278,13 +249,6 @@ pub(crate) unsafe fn nm_dispatch_sea(ctx: &NmCtx, module_name: &str, method_name
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_sqlite(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -334,13 +298,6 @@ pub(crate) unsafe fn nm_dispatch_sqlite(ctx: &NmCtx, module_name: &str, method_n
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_stream(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -510,13 +467,6 @@ pub(crate) unsafe fn nm_dispatch_timers(ctx: &NmCtx, module_name: &str, method_n
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_tls(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -591,13 +541,6 @@ pub(crate) unsafe fn nm_dispatch_tls(ctx: &NmCtx, module_name: &str, method_name
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_tty(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -636,13 +579,6 @@ pub(crate) unsafe fn nm_dispatch_tty(ctx: &NmCtx, module_name: &str, method_name
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_url(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {

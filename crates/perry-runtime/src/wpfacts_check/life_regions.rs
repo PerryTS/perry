@@ -481,17 +481,17 @@ pub(crate) fn evacuated(old: usize, new: usize, total: u32) {
         if !r.started {
             return;
         }
-        if let Some((addr, sample)) = r.last_born.take() {
-            if addr == new {
-                r.cnt -= 1;
-                r.bytes -= total as u64;
-                r.untrack_old(new);
-                if let Some(i) = sample {
-                    if let Some(top) = r.stack.last_mut() {
-                        top.bs.retain(|&b| b != i);
-                    }
-                    r.bs[i as usize].n = 0;
+        if let Some((addr, sample)) = r.last_born.take()
+            && addr == new
+        {
+            r.cnt -= 1;
+            r.bytes -= total as u64;
+            r.untrack_old(new);
+            if let Some(i) = sample {
+                if let Some(top) = r.stack.last_mut() {
+                    top.bs.retain(|&b| b != i);
                 }
+                r.bs[i as usize].n = 0;
             }
         }
         // A tenured nursery object (or an old one) moves to the old arena.

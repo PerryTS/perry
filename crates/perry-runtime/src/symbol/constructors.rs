@@ -31,7 +31,7 @@ pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
         if js_is_symbol(description_f64) != 0 {
             crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
         }
-        crate::builtins::js_string_coerce(description_f64) as *mut StringHeader
+        crate::builtins::js_string_coerce(description_f64)
     };
     let sym = alloc_symbol(desc_ptr, false);
     f64::from_bits(POINTER_TAG | (sym as u64 & POINTER_MASK))

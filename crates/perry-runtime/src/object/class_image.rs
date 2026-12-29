@@ -44,7 +44,7 @@
 //! * Nothing else. A thread that neither entered nor adopted — a pump running
 //!   JS on the primary heap's behalf (Android's UI thread firing timers via
 //!   `nativePumpTick`), a reactor thread, a libtest thread — reads and writes
-//! the primary image.
+//!   the primary image.
 //!
 //! Why not key by `AgentId` or by thread: `CURRENT_AGENT` defaults to
 //! `PRIMARY_AGENT` and a host's app thread is a plain `std::thread::spawn`

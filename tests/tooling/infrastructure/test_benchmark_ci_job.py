@@ -35,6 +35,7 @@ def executable(path, text):
     path.chmod(0o755)
 
 
+@unittest.skipIf(os.name == "nt", "the benchmark job runs on Linux and needs /usr/bin/time")
 class BenchmarkJob(unittest.TestCase):
     def run_job(self, folder, baseline_ms, http="ok"):
         work = folder / "checkout"

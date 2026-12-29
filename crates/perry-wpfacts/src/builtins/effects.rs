@@ -2467,7 +2467,6 @@ fn run(
 
 /// `run` of the effects `pick` takes, the receiver node `recv` when given
 /// (F4's shared node, its tokens the receivers), else a node holding `t`.
-#[allow(clippy::too_many_arguments)]
 fn run_some(
     m: &mut Model,
     entry: &'static RealmEntry,
@@ -2491,7 +2490,6 @@ fn run_some(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_in(
     m: &mut Model,
     entry: &'static RealmEntry,

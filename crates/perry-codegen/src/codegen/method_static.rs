@@ -9,7 +9,6 @@ use super::*;
 /// no `this` parameter. Mostly identical to `compile_function` but
 /// the LLVM symbol name is scoped by module, class id, class name, and
 /// method name instead of `perry_fn_<modprefix>__<name>`.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::codegen) fn compile_static_method(
     llmod: &mut LlModule,
     class: &perry_hir::Class,

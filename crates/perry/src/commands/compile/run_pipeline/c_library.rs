@@ -344,7 +344,11 @@ mod tests {
 
     #[test]
     fn a_library_links_for_its_own_system_only() {
-        assert!(links_here(&perry_codegen::linker::host_triple()));
+        // Perry builds no C library for Windows.
+        assert_eq!(
+            links_here(&perry_codegen::linker::host_triple()),
+            !cfg!(windows)
+        );
         assert!(!links_here("aarch64-linux-android"));
         assert!(!links_here("x86_64-pc-windows-msvc"));
         assert!(!links_here("riscv64-unknown-linux-gnu"));
@@ -353,7 +357,7 @@ mod tests {
     #[test]
     fn a_web_page_and_windows_have_no_library() {
         for output_type in ["cdylib", "cstaticlib"] {
-            assert!(check_target(output_type, None).is_ok());
+            assert_eq!(check_target(output_type, None).is_ok(), !cfg!(windows));
             for (target, message) in [
                 ("web", "needs native mode"),
                 ("windows", "not available for Windows yet"),

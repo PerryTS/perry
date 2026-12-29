@@ -163,7 +163,7 @@ pub extern "C" fn js_array_alloc(capacity: u32) -> *mut ArrayHeader {
         // HOLE-initialize the whole capacity so the unused [length, capacity)
         // slack never holds stale arena bits that the whole-heap from-space
         // scan misreads as live from-space pointers.
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
         for i in 0..actual_capacity as usize {
             // GC_STORE_AUDIT(INIT): initialization of a just-allocated array
             // that is not yet reachable from any root, and TAG_HOLE is a
@@ -267,7 +267,7 @@ pub(crate) fn js_array_try_alloc_tag_scanned_unfilled(capacity: u32) -> *mut Arr
 /// `ptr` is a fresh array nothing else references yet.
 #[inline(always)]
 pub(crate) unsafe fn fill_capacity_with_holes_from(ptr: *mut ArrayHeader, from: u32) {
-    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
     for i in from as usize..(*ptr).capacity as usize {
         // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
         // written with a non-pointer sentinel: no old value, no edge, no barrier.
@@ -393,7 +393,7 @@ pub fn realm_string_array(items: &[&str], longlived: bool) -> f64 {
 /// # Safety
 /// `ptr` is a just-allocated, unpublished GC_TYPE_ARRAY whose `capacity` is set.
 unsafe fn fill_fresh_capacity_with_holes(ptr: *mut ArrayHeader) {
-    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
     for i in 0..(*ptr).capacity as usize {
         // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
         // written with a non-pointer sentinel: no old value, no edge, no barrier.
@@ -501,7 +501,7 @@ pub extern "C" fn js_array_alloc_with_length(capacity: u32) -> *mut ArrayHeader 
         (*ptr).named = std::ptr::null_mut();
         (*ptr).ek_prefix = 0;
         (*ptr).ek_kind = 0;
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
         // The whole capacity: `[length, capacity)` is hole-filled on every
         // array (`array_truncate_length`).
         for i in 0..actual_capacity as usize {
@@ -534,7 +534,7 @@ pub(crate) fn js_array_alloc_with_length_exact(capacity: u32) -> *mut ArrayHeade
         (*ptr).named = std::ptr::null_mut();
         (*ptr).ek_prefix = 0;
         (*ptr).ek_kind = 0;
-        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+        let elements_ptr = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
         for i in 0..capacity as usize {
             // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel for fresh array slots.
             std::ptr::write(elements_ptr.add(i), crate::value::TAG_HOLE);

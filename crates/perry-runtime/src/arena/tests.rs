@@ -853,7 +853,7 @@ fn longlived_walk_yields_indices_outside_general_range() {
     let general_n = general_block_count();
     let mut seen_ll_idx: Option<usize> = None;
     arena_walk_objects_with_block_index(|header_ptr, block_idx| {
-        let user_ptr = unsafe { (header_ptr as *mut u8).add(GC_HEADER_SIZE) } as usize;
+        let user_ptr = unsafe { header_ptr.add(GC_HEADER_SIZE) } as usize;
         if user_ptr == ll {
             seen_ll_idx = Some(block_idx);
         }

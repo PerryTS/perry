@@ -2012,13 +2012,12 @@ unsafe fn dispatch_stream(
                     route,
                     cell: link.0,
                 };
-                if let Some(entry) = c.entry.as_mut() {
-                    if entry.pipe_eof_timer.is_some() {
-                        let created =
-                            with_driver(|driver| windows_pipe::arm_eof(driver, name, entry));
-                        if matches!(created, Some(Ok(true))) {
-                            hold(link);
-                        }
+                if let Some(entry) = c.entry.as_mut()
+                    && entry.pipe_eof_timer.is_some()
+                {
+                    let created = with_driver(|driver| windows_pipe::arm_eof(driver, name, entry));
+                    if matches!(created, Some(Ok(true))) {
+                        hold(link);
                     }
                 }
             }

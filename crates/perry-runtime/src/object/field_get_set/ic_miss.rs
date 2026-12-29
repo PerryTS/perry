@@ -209,7 +209,7 @@ pub extern "C" fn js_object_set_field_by_property_id(
 /// Returning the literal rather than answering `bool` is deliberate: a caller has nothing
 /// to pair with its own pointer, so the obvious code cannot hold a stale one. Same shape as
 /// `buffer_method_name_static` (#7747).
-
+///
 /// Bit flipped into the ShapeId a compact MRU word publishes when the key is
 /// SPILL-located. **Must equal `PACKED_SPILL_FLIP` in perry-codegen.**
 ///
@@ -359,13 +359,15 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
                 if let Some(ctor) = crate::object::fetch_handle_constructor_value(obj as usize) {
                     return f64::from_bits(ctor.bits());
                 }
-                if let Some(dispatch) = handle_property_dispatch() {
-                    let bits = dispatch(obj as i64, key_ptr, key_len);
-                    if bits.to_bits() != crate::value::TAG_UNDEFINED {
-                        return bits;
-                    }
-                }
-                return crate::object::null_stub_value();
+                let dispatched = match handle_property_dispatch() {
+                    Some(dispatch) => dispatch(obj as i64, key_ptr, key_len),
+                    None => f64::from_bits(crate::value::TAG_UNDEFINED),
+                };
+                let constructor = crate::object::http_handle_prototype::constructor_or_stub(
+                    obj as usize,
+                    dispatched,
+                );
+                return f64::from_bits(constructor.bits());
             }
         }
         if let Some(dispatch) = handle_property_dispatch() {
@@ -894,7 +896,7 @@ pub(crate) unsafe fn stamp_private_evaluation_brand(obj: *mut ObjectHeader, clas
         // A1_UNPROVEN: instance from a JS value, no type test (kind-A/B question for S0b-S0e).
         obj_handle.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(obj), crate::object::MetaReason::EvalBrand));
     let brand = class_handle.get_nanbox_f64().to_bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
     (*meta).private_evaluation_brand = brand;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

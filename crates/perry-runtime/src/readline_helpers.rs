@@ -8,6 +8,21 @@ use crate::closure::{
 use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{JSValue, TAG_UNDEFINED, js_jsvalue_to_string};
 
+/// `readline.Interface(...)`, with or without `new`. perry-stdlib has the
+/// interface and fills this in a program that imports `node:readline`.
+pub static CONSTRUCT_INTERFACE: crate::feature_hooks::Hook<
+    unsafe extern "C" fn(*const f64, usize) -> f64,
+> = crate::feature_hooks::Hook::empty();
+
+/// `readline.Interface.prototype`, also in a program that imports only
+/// `createInterface`.
+pub fn interface_prototype() -> f64 {
+    crate::object::native_module_registry::install_readline_constructor_metadata();
+    // Minted by the export's own body, so that a later `new` constructs it.
+    crate::object::native_module::readline_interface_export(0);
+    crate::object::native_export_prototype_value("readline", "Interface")
+}
+
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }

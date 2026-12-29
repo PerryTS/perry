@@ -917,7 +917,7 @@ pub(crate) fn canonicalize_array_numeric_store_value_from_flags(flags: u16, valu
 
 #[inline]
 unsafe fn array_slot_bits(arr: *const ArrayHeader, index: usize) -> u64 {
-    let slot = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64;
+    let slot = crate::array::array_elements_ptr(arr) as *const u64;
     *slot.add(index)
 }
 
@@ -1487,7 +1487,6 @@ pub(crate) unsafe fn array_numeric_raw_f64_set_inbounds(
 }
 
 #[inline]
-
 /// [`array_numeric_raw_f64_push_inbounds`] for an already-resolved receiver.
 ///
 /// The append chain re-entered `clean_arr_ptr` — allocator-ownership plus
@@ -1574,13 +1573,17 @@ pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32
         return 0;
     }
     unsafe {
-        if !array_slots_are_numeric(arr) {
+        // Every caller marks a literal it just filled with ordinary values.
+        debug_assert!(!crate::layout_slot::is_i32_layout(arr));
+        // One pass checks and canonicalizes; as in
+        // `refresh_array_numeric_layout_resolved`, any slot that is not a
+        // number (a hole included) drops both numeric-layout claims.
+        let dense = rebuild_array_numeric_raw_f64(arr);
+        if !dense {
             clear_array_numeric_layout(arr);
-            return 0;
         }
-        rebuild_array_numeric_raw_f64(arr);
+        i32::from(dense)
     }
-    1
 }
 
 #[unsafe(no_mangle)]

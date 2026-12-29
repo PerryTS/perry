@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v6 — discover top-level `let x = state(initial)` declarations

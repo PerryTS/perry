@@ -703,7 +703,7 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
                         trap_next,
                         trap.box_activation,
                         inner,
-                        || std::ptr::null_mut(),
+                        std::ptr::null_mut,
                     );
                 }
             }

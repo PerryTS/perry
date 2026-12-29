@@ -6,7 +6,47 @@ use super::*;
 use perry_runtime::gc::RuntimeHandleScope;
 
 pub(super) fn install() {
-    crate::common::dispatch::install_readline(method, property);
+    crate::common::dispatch::install_readline(method, property, prototype);
+}
+
+/// `node:readline`'s install: the generated installer of a program that
+/// imports the module calls it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stdlib_install_readline() {
+    perry_runtime::readline_helpers::CONSTRUCT_INTERFACE.set(construct);
+}
+
+/// `readline.Interface(options)` or `(input, output, completer, terminal)`:
+/// node takes the first argument for options when it has an `input`.
+unsafe extern "C" fn construct(args: *const f64, len: usize) -> f64 {
+    let args = if args.is_null() {
+        &[]
+    } else {
+        // SAFETY: the runtime passes `len` arguments.
+        unsafe { std::slice::from_raw_parts(args, len) }
+    };
+    let scope = RuntimeHandleScope::new();
+    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let arg = |i: usize| args.get(i).map_or_else(undefined, |a| a.get_nanbox_f64());
+    let input = object_field(arg(0), b"input").unwrap_or_else(undefined);
+    if perry_runtime::value::js_is_truthy(input) != 0 {
+        return handle_value(js_readline_create_interface(arg(0)));
+    }
+    let names = b"input\0output\0completer\0terminal\0";
+    let options = js_object_alloc_with_shape(
+        READLINE_ITER_SHAPE_ID + 2,
+        4,
+        names.as_ptr(),
+        names.len() as u32,
+    );
+    for i in 0..4 {
+        js_object_set_field(options, i, JSValue::from_bits(arg(i as usize).to_bits()));
+    }
+    handle_value(js_readline_create_interface(boxed_ptr(options as i64)))
+}
+
+unsafe fn prototype(handle: i64) -> Option<f64> {
+    is_interface(handle).then(perry_runtime::readline_helpers::interface_prototype)
 }
 
 fn is_interface(handle: i64) -> bool {

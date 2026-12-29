@@ -857,6 +857,29 @@ impl<'a> Gen<'a> {
         if !self.guard_ranges && !self.guard_presence {
             return 0;
         }
+        // Rule R-ELEM-GUARD: the test with its guarded element reads named
+        // as locals.
+        let named = self.elem_named(fx.module, cond);
+        match self.typeof_spelled(fx.module, cond, named.as_ref().unwrap_or(cond)) {
+            Some((e, webs)) => self.narrow_spelled(fx, cond, &e, positive, skip, webs),
+            None => {
+                let e = named.as_ref().unwrap_or(cond);
+                self.narrow_spelled(fx, cond, e, positive, skip, Vec::new())
+            }
+        }
+    }
+
+    /// `narrow_guard_skip` of `cond`, read as `spelled`; `spelled_webs`: the
+    /// web of each local that only `spelled` reads.
+    fn narrow_spelled(
+        &mut self,
+        fx: &Fx,
+        cond: &Expr,
+        spelled: &Expr,
+        positive: bool,
+        skip: Option<u32>,
+        spelled_webs: Vec<(u32, Option<u32>)>,
+    ) -> usize {
         let mut facts = Vec::new();
         let module: &'a perry_hir::Module = self.modules[fx.module as usize].1;
         let pred = |fid: u32| -> Option<Predicate<'a>> {
@@ -871,11 +894,8 @@ impl<'a> Gen<'a> {
             join_sabotage: self.and_join_sabotage,
             g1_falsy: self.g1_sabotage,
         };
-        // Rule R-ELEM-GUARD: the test with its guarded element reads named
-        // as locals.
-        let named = self.elem_named(fx.module, cond);
         implied_w(
-            named.as_ref().unwrap_or(cond),
+            spelled,
             positive,
             &|l| Some(Bound::Local(l)),
             &pred,
@@ -961,6 +981,7 @@ impl<'a> Gen<'a> {
         for (x, w) in diff_webs {
             webs.entry(x).or_insert(w);
         }
+        webs.extend(spelled_webs);
         let prev = std::mem::replace(
             &mut self.cell_guard,
             self.cell_guard_on
@@ -1421,6 +1442,11 @@ impl<'a> Gen<'a> {
         i: usize,
         byte_offset: u32,
     ) -> usize {
+        let spelled = self.typeof_spelled(fx.module, disc, disc);
+        let (disc, webs) = match &spelled {
+            Some((e, webs)) => (e, webs.clone()),
+            None => (disc, Vec::new()),
+        };
         // Rule CASE-TYPEOF: `switch (typeof local)` (`case_typeof_on`).
         let by_typeof = case_typeof_on()
             && matches!(disc, Expr::TypeOf(o) if matches!(o.as_ref(), Expr::LocalGet(_)));
@@ -1469,6 +1495,9 @@ impl<'a> Gen<'a> {
             left: Box::new(disc.clone()),
             right: Box::new(lit.clone()),
         };
+        if spelled.is_some() {
+            return self.narrow_spelled(fx, &cond, &cond, true, None, webs);
+        }
         self.narrow_guard(fx, &cond, true)
     }
 

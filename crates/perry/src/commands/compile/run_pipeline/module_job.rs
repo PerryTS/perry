@@ -480,7 +480,6 @@ fn validate_module_ffi_symbols(
 
 /// Runs every module's codegen job on the pool, largest estimate first, and
 /// returns one result per module in `codegen_modules` order.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_all(
     module_pool: &rayon::ThreadPool,
     module_jobs: usize,

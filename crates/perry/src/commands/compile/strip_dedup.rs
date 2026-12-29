@@ -156,6 +156,10 @@ fn pid_is_live(pid: u32) -> bool {
         fn CloseHandle(hObject: isize) -> i32;
     }
 
+    // The table lists the idle process as 0; no process of ours has that id.
+    if pid == 0 {
+        return false;
+    }
     let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
     entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -1148,9 +1152,9 @@ pub(super) fn strip_duplicate_objects_from_well_known_lib(lib_path: &PathBuf) ->
 ///  2. every symbol it defines that a *sibling* member references is also
 ///     defined by the stdlib archive (a sibling referencing one of the copy's
 ///     LTO-promoted `.llvm.` internals would go undefined — keep the member).
-/// Anything the user object needs beyond stdlib's copy is provided by the
-/// standalone `libperry_runtime.a` gap-filler linked after stdlib (the
-/// long-standing DCE-fallback contract in `build_and_run_link`).
+///     Anything the user object needs beyond stdlib's copy is provided by the
+///     standalone `libperry_runtime.a` gap-filler linked after stdlib (the
+///     long-standing DCE-fallback contract in `build_and_run_link`).
 ///
 /// Non-fatal by construction: any nm/ar failure or rule miss returns the
 /// original archive unchanged.

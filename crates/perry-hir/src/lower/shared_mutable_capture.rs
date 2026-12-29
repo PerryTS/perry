@@ -119,7 +119,7 @@ fn is_evaluation_owner_init(id: LocalId, value: &Expr) -> bool {
 /// Detect shared-mutable class captures and rewrite them to one-element array
 /// boxes. A no-op when there are none (the common case), so non-capturing /
 /// immutable-capture code is left byte-identical.
-
+///
 /// Does `name` denote a class-capture field/param for one of `ids`?
 /// Matches by parsed outer id (see `crate::cap_fields`): the names carry a
 /// per-module salt, and these per-module passes only ever compare names

@@ -28,7 +28,6 @@ fn old_integrity_facts_key(facts: u64, flags: u16) -> u64 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn old_facts_key(
     list: u64,
     logical_key_count: u32,
@@ -61,7 +60,7 @@ fn old_facts_key(
         h = fold(h, rep);
     }
     if !infos.is_empty() {
-        h = fold(h, 0x7_4346_4e);
+        h = fold(h, 0x0743_464e);
         for entry in infos {
             h = fold(h, u64::from(entry.slot));
             h = fold(

@@ -1475,11 +1475,7 @@ fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &s
             crate::closure::closure_define_dynamic_prop(
                 method_handle_ptr as usize,
                 "name",
-                f64::from_bits(
-                    name_handle
-                        .with_mut_ptr(|name_handle_ptr| JSValue::string_ptr(name_handle_ptr))
-                        .bits(),
-                ),
+                f64::from_bits(name_handle.with_mut_ptr(JSValue::string_ptr).bits()),
             )
         });
         method_handle.with_mut_ptr::<crate::closure::ClosureHeader, _>(|method_handle_ptr| {
@@ -1699,7 +1695,6 @@ pub(crate) fn builtin_closure_is_non_constructable_value(value: f64) -> bool {
 // `js_nm_install_<module>()`, so unimported modules' machinery dead-strips.
 // ---------------------------------------------------------------------------
 
-#[allow(unused_mut)]
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_module(
     property_name: &str,
@@ -1745,7 +1740,6 @@ pub(crate) unsafe fn nm_attach_tty(
     value
 }
 
-#[allow(unused_mut)]
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_tls(
     property_name: &str,
@@ -1786,7 +1780,6 @@ pub(crate) unsafe fn nm_attach_wasi(
     value
 }
 
-#[allow(unused_mut)]
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_stream(
     property_name: &str,
@@ -1892,7 +1885,7 @@ pub(crate) unsafe fn ensure_child_process_prototype(value: f64) -> f64 {
     let proto = crate::realm_decl! { birth js_object_alloc_with_shape(
         0x7FFF_FDA0,
         1,
-        b"constructor\0".as_ptr(),
+        c"constructor".as_ptr().cast(),
         b"constructor\0".len() as u32,
     ); realm { "node:child_process.ChildProcess.prototype", extends = "node:events.EventEmitter.prototype", members = { constructor; }; } };
     js_object_set_field(
@@ -2089,7 +2082,6 @@ pub(crate) unsafe fn nm_attach_perf_hooks(
     value
 }
 
-#[allow(unused_mut)]
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_async_hooks(
     property_name: &str,

@@ -36,7 +36,6 @@ mod text;
 mod types;
 mod vector;
 #[cfg(test)]
-#[allow(unused_imports)]
 pub(crate) use from_text::{add_function_from_text, add_function_from_text_with};
 
 /// LLVM's numeric id for the `preserve_none` calling convention

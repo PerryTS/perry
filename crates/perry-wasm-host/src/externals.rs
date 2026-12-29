@@ -296,7 +296,6 @@ pub extern "C" fn perry_wasm_host_func_arity(handle: *mut c_void) -> usize {
 /// Invoke a function obtained from a funcref table. This is the generic
 /// counterpart to the instance-export fast path in `lib.rs`.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_func_call(
     handle: *mut c_void,
     arg_kinds: *const u8,

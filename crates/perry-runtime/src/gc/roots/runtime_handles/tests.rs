@@ -220,7 +220,7 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let scope = RuntimeHandleScope::new();
     let root = unsafe { scope.root_nanbox_cell(&cell) };
     scan_runtime_handle_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid));
-    let header = unsafe { header_from_user_ptr(nursery) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(nursery) };
     unsafe {
         assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
         set_forwarding_address(header, destination);

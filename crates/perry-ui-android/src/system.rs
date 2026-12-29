@@ -508,9 +508,10 @@ pub fn notification_schedule_location(
     unsafe {
         __android_log_print(
             5,
-            b"PerryNotification\0".as_ptr(),
-            b"schedule_location: Geofencing API not wired on Android (#96 follow-up); skipped\0"
-                .as_ptr(),
+            c"PerryNotification".as_ptr().cast(),
+            c"schedule_location: Geofencing API not wired on Android (#96 follow-up); skipped"
+                .as_ptr()
+                .cast(),
         );
     }
 }

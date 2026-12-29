@@ -86,7 +86,6 @@ pub(super) mod sink {
     pub(crate) unsafe fn perry_dom_push_page(_: i32, _: i32) {}
     pub(crate) unsafe fn perry_dom_pop_page(_: i32) {}
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) unsafe fn perry_dom_animate(
         _: i32,
         _: *const u8,

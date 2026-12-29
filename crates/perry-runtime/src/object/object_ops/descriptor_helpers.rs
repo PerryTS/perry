@@ -135,12 +135,6 @@ pub(crate) unsafe fn registered_buffer_index_own_property_present(
     let buf = raw_buffer_addr as *const crate::buffer::BufferHeader;
     Some((idx as usize) < crate::buffer::store::length(buf as usize))
 }
-
-/// `ToPropertyDescriptor` field presence: `HasProperty(descriptor, name)` —
-/// own OR inherited. Spec §6.2.6.5 reads each descriptor field with
-/// `HasProperty` then `Get`, so an inherited `value`/`get`/... counts as
-/// present (e.g. `Object.defineProperty(o, k, child)` where `child`'s prototype
-/// carries `value`). `descriptor_value` is the NaN-boxed descriptor object.
 // ─── #6748 follow-up: single-pass descriptor decode ──────────────────────────
 // `ToPropertyDescriptor` reads up to 6 fields; the per-field helpers below
 // each allocate the field-name string and run a full `HasProperty`/`[[Get]]`
@@ -151,7 +145,6 @@ pub(crate) unsafe fn registered_buffer_index_own_property_present(
 // `None` whenever any spec-visible subtlety could apply (closure/exotic/class
 // receivers, custom [[Prototype]], accessor-backed fields, a polluted
 // `Object.prototype`), and callers keep the general per-field path.
-
 pub(crate) const DESC_VALUE: usize = 0;
 pub(crate) const DESC_GET: usize = 1;
 pub(crate) const DESC_SET: usize = 2;
@@ -359,12 +352,7 @@ pub(crate) unsafe fn decode_property_descriptor<'scope>(
                 name.as_ptr(),
                 name.len() as u32,
             ));
-            let key_value = || {
-                f64::from_bits(
-                    key.with_mut_ptr(|key_ptr| crate::JSValue::string_ptr(key_ptr))
-                        .bits(),
-                )
-            };
+            let key_value = || f64::from_bits(key.with_mut_ptr(crate::JSValue::string_ptr).bits());
             if crate::object::js_object_has_property(descriptor.get_nanbox_f64(), key_value())
                 .to_bits()
                 != crate::value::TAG_TRUE

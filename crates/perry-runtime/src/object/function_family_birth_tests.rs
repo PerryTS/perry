@@ -15,7 +15,7 @@ static KEYS: [PerryLayoutKey; 1] = [PerryLayoutKey {
     slot: 0,
     attrs: crate::codegen_abi::LAYOUT_KEY_OPTIONAL,
     _pad: 0,
-    off: crate::object::layout_desc::layout_key_off(0 as u32),
+    off: crate::object::layout_desc::layout_key_off(0_u32),
 }];
 static mut SYMBOL: u64 = crate::value::TAG_UNDEFINED;
 static mut LAYOUT: PerryLayoutDesc = PerryLayoutDesc {

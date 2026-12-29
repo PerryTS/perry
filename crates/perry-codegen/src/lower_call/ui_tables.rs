@@ -81,7 +81,6 @@ pub(super) fn pad_declared_call(row: &UiSig, args: &[Expr]) -> Option<Vec<Expr>>
 
 /// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
 /// `(image, sx, sy, sw, sh, dx, dy, dw, dh)`; a size of -1 means the image's own.
-
 pub fn perry_ui_instance_method_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_INSTANCE_TABLE.iter().find(|s| s.method == method)
 }

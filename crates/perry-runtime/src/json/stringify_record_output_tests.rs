@@ -266,7 +266,7 @@ fn cached_key_prefixes_follow_shape_changes_and_slot_replacement() {
                 })
             });
         }
-        let original_bits = original.with_const_ptr(|original| make_pointer_bits(original));
+        let original_bits = original.with_const_ptr(make_pointer_bits);
         assert_eq!(
             output_bytes(JSValue::from_bits(original_bits)),
             original_text.as_bytes()

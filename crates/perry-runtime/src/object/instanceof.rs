@@ -877,7 +877,6 @@ fn subclass_of_builtin_reaches(value: f64, class_id: u32) -> bool {
 /// Check if a value is an instance of a class with the given class_id
 /// Walks the inheritance chain to check parent classes
 /// Returns NaN-boxed TAG_TRUE / TAG_FALSE so the result identifies as a boolean.
-
 #[cfg(test)]
 mod null_lhs_tests {
     use super::*;

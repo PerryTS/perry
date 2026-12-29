@@ -94,7 +94,7 @@ fn dispatch_after_listener_relocation(shared_stream_listener: bool) {
         // Child-local listeners cannot make this assertion pass, and stale
         // pre-relocation receiver/argument bits cannot reach the expected value.
         crate::node_stream::js_node_stream_method_on(
-            crate::value::js_nanbox_get_pointer(destination.get_nanbox_f64()) as i64,
+            crate::value::js_nanbox_get_pointer(destination.get_nanbox_f64()),
             event.get_nanbox_f64(),
             second.get_nanbox_f64(),
         );

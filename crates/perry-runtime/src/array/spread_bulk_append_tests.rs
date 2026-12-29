@@ -106,7 +106,7 @@ fn a_frozen_source_copies_and_stays_unwritten() {
 fn an_int32_boxed_element_is_stored_as_a_double_under_a_numeric_layout() {
     let src = of(&[1.0, 2.0, 3.0]);
     unsafe {
-        let slots = array_elements_ptr(src) as *mut u64;
+        let slots = array_elements_ptr(src);
         clear_array_numeric_layout(src);
         *slots.add(1) = 0x7FFE_0000_0000_0009;
     }

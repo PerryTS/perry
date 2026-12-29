@@ -31,11 +31,19 @@ mod perf_instance_bind;
 mod static_exports;
 pub(crate) use perf_instance_bind::instance_bound_perf_method;
 pub(crate) use static_exports::construct as static_export_construct;
-/// `crypto.X509Certificate`, for perry-stdlib. A runtime read that mints a
-/// constructor goes through the export's own body: the generic mint carries no
-/// [[Construct]], and a later `new crypto.X509Certificate()` finds that value.
-pub use static_exports::js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value;
 pub(crate) use static_exports::selected_value as selected_native_export_value;
+/// The node:crypto classes whose instances are registry handles, for
+/// perry-stdlib. A runtime read that mints a constructor goes through the
+/// export's own body: the generic mint carries no [[Construct]], and a later
+/// `new crypto.X509Certificate()` finds that value.
+pub use static_exports::{
+    js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value,
+    js_native_export_63727970746f_5369676e as sign_export_value,
+    js_native_export_63727970746f_45434448 as ecdh_export_value,
+    js_native_export_63727970746f_566572696679 as verify_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e as diffie_hellman_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e47726f7570 as diffie_hellman_group_export_value,
+};
 // `assert`'s constructors are read through their own export bodies: whichever
 // path reads one first, the value is the decorated, constructable export.
 pub(crate) use static_exports::{
@@ -47,6 +55,7 @@ pub(crate) use static_exports::{
     js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
+    js_native_export_726561646c696e65_496e74657266616365 as readline_interface_export,
     js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
     js_native_export_617373657274_417373657274 as assert_assert_export,
     js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
@@ -2026,7 +2035,7 @@ pub(crate) unsafe fn copy_native_module_exports(
         return false;
     };
     let keys_h = scope.root_raw_const_ptr(keys);
-    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    let count = keys_h.with_const_ptr(crate::array::js_array_length);
     for i in 0..count {
         let scope = crate::gc::RuntimeHandleScope::new();
         let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));

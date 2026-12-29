@@ -327,7 +327,6 @@ impl OldYoungEdgeVerifyStats {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn record_missing_diag(
         &mut self,
         parent: usize,

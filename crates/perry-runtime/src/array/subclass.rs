@@ -637,8 +637,7 @@ fn layout_field_value(obj: *const ObjectHeader, slot: u32, live_inline_slots: u3
             if !meta.is_null() {
                 let spill = (*meta).spill as *const ArrayHeader;
                 if !spill.is_null() && slot < (*spill).length {
-                    let elements =
-                        crate::array::array_elements_ptr(spill as *const ArrayHeader) as *const u64;
+                    let elements = crate::array::array_elements_ptr(spill) as *const u64;
                     return JSValue::from_bits(*elements.add(slot as usize));
                 }
             }

@@ -351,7 +351,7 @@ def run_target(target: PackageTarget, args: argparse.Namespace, out_dir: Path, w
         "compile": empty_step(),
         "run": empty_step(),
         "total_ms": 0,
-        "logs_dir": str(log_dir.relative_to(out_dir)),
+        "logs_dir": log_dir.relative_to(out_dir).as_posix(),
     }
     if args.dry_run:
         result["total_ms"] = int((time.monotonic() - started) * 1000)
@@ -372,7 +372,7 @@ def run_target(target: PackageTarget, args: argparse.Namespace, out_dir: Path, w
         "exit_code": install.exit_code,
         "duration_ms": install.duration_ms,
         "timed_out": install.timed_out,
-        "log": str((log_dir / "install.log").relative_to(out_dir)),
+        "log": (log_dir / "install.log").relative_to(out_dir).as_posix(),
     }
     if install.exit_code != 0:
         result["status"] = "install-timeout" if install.timed_out else "install-fail"
@@ -392,7 +392,7 @@ def run_target(target: PackageTarget, args: argparse.Namespace, out_dir: Path, w
         "exit_code": compile_result.exit_code,
         "duration_ms": compile_result.duration_ms,
         "timed_out": compile_result.timed_out,
-        "log": str((log_dir / "compile.log").relative_to(out_dir)),
+        "log": (log_dir / "compile.log").relative_to(out_dir).as_posix(),
     }
     if compile_result.exit_code != 0:
         result["status"] = "compile-timeout" if compile_result.timed_out else "compile-fail"
@@ -411,7 +411,7 @@ def run_target(target: PackageTarget, args: argparse.Namespace, out_dir: Path, w
         "exit_code": run_result.exit_code,
         "duration_ms": run_result.duration_ms,
         "timed_out": run_result.timed_out,
-        "log": str((log_dir / "run.log").relative_to(out_dir)),
+        "log": (log_dir / "run.log").relative_to(out_dir).as_posix(),
     }
     if run_result.exit_code != 0:
         result["status"] = "run-timeout" if run_result.timed_out else "run-fail"

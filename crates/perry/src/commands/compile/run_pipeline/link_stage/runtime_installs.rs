@@ -3,7 +3,6 @@
 
 use super::super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
     component_host_lib: &Option<PathBuf>,
     ctx: &CompilationContext,
@@ -37,6 +36,11 @@ pub(super) fn emit(
             if crate::commands::stdlib_features::reaches_bs3_owner(ctx.native_module_imports.iter())
             {
                 crate::commands::stdlib_installs::install_bs3_owner(&mut callees);
+            }
+            let imports_readline =
+                |name: &String| name.strip_prefix("node:").unwrap_or(name) == "readline";
+            if ctx.native_module_imports.iter().any(imports_readline) {
+                crate::commands::stdlib_installs::install_readline(&mut callees);
             }
             callees
         });

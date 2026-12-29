@@ -370,7 +370,7 @@ def command_status(metadata: dict[str, Any], label: str, name: str) -> str:
 
 def rel(path: Path, root: Path) -> str:
     try:
-        return str(path.resolve().relative_to(root.resolve()))
+        return path.resolve().relative_to(root.resolve()).as_posix()
     except Exception:
         return str(path)
 

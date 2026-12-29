@@ -262,10 +262,10 @@ pub(crate) fn enum_error() -> bool {
 ///   BigInt, 10.4.5.15 TypedArrayGetElement), nothing else (23.2.5.1);
 /// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise,
 ///   Date, RegExp, an Error under ENUM-ERROR).
-/// Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
-/// A prototype
-/// the program gave the instance is the next link (`proto_node`); a
-/// program-made member of the built-in prototype is `enum_top_written`.
+///   Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
+///   A prototype
+///   the program gave the instance is the next link (`proto_node`); a
+///   program-made member of the built-in prototype is `enum_top_written`.
 pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {
     enum_free_instance(m, t)
         || matches!(m.toks[t as usize], TokKind::Obj(tm, _)

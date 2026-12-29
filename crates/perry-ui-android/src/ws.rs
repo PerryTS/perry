@@ -23,7 +23,12 @@ unsafe extern "C" {
 fn ws_log(msg: &str) {
     let c_msg = std::ffi::CString::new(msg).unwrap_or_default();
     unsafe {
-        __android_log_print(3, b"PerryWS\0".as_ptr(), b"%s\0".as_ptr(), c_msg.as_ptr());
+        __android_log_print(
+            3,
+            c"PerryWS".as_ptr().cast(),
+            c"%s".as_ptr().cast(),
+            c_msg.as_ptr(),
+        );
     }
 }
 

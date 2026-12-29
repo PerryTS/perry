@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_module_init(
     llmod: &mut LlModule,
     hir: &HirModule,

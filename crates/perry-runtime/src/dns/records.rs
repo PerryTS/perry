@@ -40,7 +40,6 @@ pub(crate) fn naptr_record(
     ])
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn soa_record(
     nsname: &str,
     hostmaster: &str,

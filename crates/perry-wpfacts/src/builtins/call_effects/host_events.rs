@@ -304,7 +304,6 @@ pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId
 ///
 /// Listener registration and `postMessage` are the Worker methods of
 /// `bobj_method` (builtins/collections/builtin_objects.rs `worker_method`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn worker_host<S: WorkerSite>(
     s: &mut S,
     t: Tok,

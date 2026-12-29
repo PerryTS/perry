@@ -1,9 +1,5 @@
 #![cfg_attr(target_os = "android", feature(linkage))]
 #![cfg(target_os = "android")]
-// The crate's pre-existing runtime symbol declarations use caller-specific
-// Rust representations for the same C ABI values. Normalizing that ABI is a
-// separate change from the JNI migration.
-#![allow(clashing_extern_declarations)]
 
 // Issue #552: force libperry_ui_android.a to bundle perry-ext-sharp's
 // `js_sharp_*` symbols (resize / jpeg / toBuffer / etc). Without this `extern
@@ -96,8 +92,8 @@ pub fn log_debug(msg: &str) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryDebug\0".as_ptr(),
-            b"%s\0".as_ptr(),
+            c"PerryDebug".as_ptr().cast(),
+            c"%s".as_ptr().cast(),
             c_msg.as_ptr(),
         );
     }
@@ -141,7 +137,7 @@ fn redirect_stdio_to_logcat() {
                     for &b in &buf[..n as usize] {
                         if b == b'\n' || line.len() >= 3000 {
                             line.push(0);
-                            __android_log_write(4, b"Perry\0".as_ptr(), line.as_ptr());
+                            __android_log_write(4, c"Perry".as_ptr().cast(), line.as_ptr());
                             line.clear();
                         } else {
                             line.push(b);
@@ -164,8 +160,8 @@ pub extern "C" fn JNI_OnLoad(
     unsafe {
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"JNI_OnLoad: starting\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"JNI_OnLoad: starting".as_ptr().cast(),
         );
     }
 
@@ -186,8 +182,8 @@ pub extern "C" fn JNI_OnLoad(
         let ret = mallopt(-204, 0);
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"JNI_OnLoad: mallopt(-204, 0) returned %d\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"JNI_OnLoad: mallopt(-204, 0) returned %d".as_ptr().cast(),
             ret,
         );
     }
@@ -195,7 +191,11 @@ pub extern "C" fn JNI_OnLoad(
     jni_bridge::init_vm(vm);
     redirect_stdio_to_logcat();
     unsafe {
-        __android_log_print(3, b"PerryJNI\0".as_ptr(), b"JNI_OnLoad: done\0".as_ptr());
+        __android_log_print(
+            3,
+            c"PerryJNI".as_ptr().cast(),
+            c"JNI_OnLoad: done".as_ptr().cast(),
+        );
     }
     jni::sys::JNI_VERSION_1_6
 }
@@ -316,8 +316,8 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
     unsafe {
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"nativeMain: calling main()\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"nativeMain: calling main()".as_ptr().cast(),
         );
         // The UI thread outlives main(): keep its I/O agent (fetch, timers)
         // alive instead of shutting it down in main()'s exit epilogue.
@@ -325,8 +325,8 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
         main();
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"nativeMain: main() returned\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"nativeMain: main() returned".as_ptr().cast(),
         );
     }
 
