@@ -19,10 +19,15 @@ pub(super) fn resolve_candidates(
         if path.starts_with("file:") {
             *path = url::Url::parse(path)
                 .ok()
-                .and_then(|url| match url.path() {
-                    // A path inside the binary, which has no drive on Windows.
-                    embedded if embedded.starts_with("/$bunfs/") => Some(embedded.into()),
-                    _ => url.to_file_path().ok(),
+                .and_then(|url| {
+                    // A path inside the binary has no drive, so on Windows it
+                    // is no file path.
+                    let embedded = || {
+                        url.path()
+                            .starts_with("/$bunfs/")
+                            .then(|| url.path().into())
+                    };
+                    url.to_file_path().ok().or_else(embedded)
                 })
                 .ok_or_else(|| {
                     format!(
