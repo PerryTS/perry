@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_writefile_fd_no_truncate";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_writefile_fd_no_truncate-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const path = ROOT + "/file.txt";
 fs.writeFileSync(path, "abcdef");
 

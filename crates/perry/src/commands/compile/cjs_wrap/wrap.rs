@@ -50,7 +50,8 @@ fn resolved_native_addon(
     specifier: &str,
     native_addon_paths: Option<&std::collections::BTreeMap<PathBuf, String>>,
 ) -> Option<(std::path::PathBuf, String)> {
-    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)?;
+    let target = super::super::resolve::resolve_relative_require_path(specifier, source_path)
+        .or_else(|| required_package_addon(specifier, source_path))?;
     if target.extension().and_then(|extension| extension.to_str()) != Some("node") {
         return None;
     }
@@ -75,6 +76,28 @@ fn resolved_native_addon(
         .collect::<Vec<_>>()
         .join("/");
     Some((target, format!("{package}/{relative}")))
+}
+
+/// The `.node` file a `require` of a package loads, when the package's entry
+/// is the addon itself. The import of the package stays in the wrapper: it is
+/// what makes the collector check the approval and ship the file.
+fn required_package_addon(specifier: &str, source_path: &Path) -> Option<PathBuf> {
+    if is_watcher_facade(specifier)
+        || perry_hir::is_node_builtin_module(specifier.strip_prefix("node:").unwrap_or(specifier))
+        || perry_hir::is_bare_prefix_only_builtin(specifier)
+        || super::super::resolve::is_relative_specifier(specifier)
+        || Path::new(specifier).is_absolute()
+    {
+        return None;
+    }
+    published_package_file(specifier, source_path)?
+        .ask_canonicalize()
+        .ok()
+        .filter(|target| {
+            target
+                .extension()
+                .is_some_and(|extension| extension == "node")
+        })
 }
 
 /// Resolve a literal CommonJS require to the target that its shim should use
@@ -965,7 +988,10 @@ fn wrap_form(
         .zip(import_local_names.iter())
         .zip(edge_targets.iter().enumerate())
         .map(|((spec, local), (i, edge))| (spec, local, edge.as_ref().map(|_| i)))
-        .filter(|(spec, _, _)| resolved_native_addon(source_path, spec, native_addon_paths).is_none())
+        .filter(|(spec, _, _)| {
+            required_package_addon(spec, source_path).is_some()
+                || resolved_native_addon(source_path, spec, native_addon_paths).is_none()
+        })
         .map(|(spec, local, edge)| {
             // #4904: Node's underscore-prefixed internal http modules are
             // require-only re-exports of the public `http` surface

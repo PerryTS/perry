@@ -946,7 +946,7 @@ unsafe extern "C" fn fail_tick(closure: *const RawClosureHeader, _: JsThis) -> f
         && raise
         && !client_events::request_gone(handle)
     {
-        unsafe { client_events::raise_request_error(handle, error.get()) };
+        unsafe { client_events::fire_request_error_listeners(handle, error.get()) };
     }
     undefined()
 }

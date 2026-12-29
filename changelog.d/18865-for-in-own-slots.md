@@ -1,0 +1,1 @@
+**perf(runtime):** `for-in` over an object whose keys have storage slots of their own, as objects built by conditional or computed stores have, walks the key list of its layout in place. It copied the list and looked every key up again (#14976).

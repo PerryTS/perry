@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_realpath_url_errors";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_realpath_url_errors-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const file = ROOT + "/target.txt";
 const missing = ROOT + "/missing.txt";

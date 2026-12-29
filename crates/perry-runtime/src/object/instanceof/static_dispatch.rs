@@ -96,7 +96,7 @@ fn global_binding_value(binding: Option<&'static str>) -> f64 {
     global_binding_read(binding).unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-fn global_binding_read(binding: Option<&'static str>) -> Option<f64> {
+pub(super) fn global_binding_read(binding: Option<&'static str>) -> Option<f64> {
     let name = binding?;
     Some(crate::object::js_get_global_this_builtin_value(
         name.as_ptr(),
@@ -283,16 +283,12 @@ fn instanceof_dispatch(
         }
     }
 
-    // `proxy instanceof C` follows the proxy's prototype chain, which forwards
-    // to the target (absent a `getPrototypeOf` trap) — so unwrap to the target
-    // before walking the class chain. The proxy is a small id with no chain of
-    // its own; the hooks above were handed the proxy itself. (drizzle's
-    // aliased-column proxies + `is(value, type)`.)
-    if !lhs_non_proxy {
-        let mut depth = 0;
-        while depth < super::MAX_PROXY_LAYERS && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-            value = crate::proxy_hooks::proxy_target(value);
-            depth += 1;
+    // `proxy instanceof C` asks the Proxy for its prototype; the hooks above
+    // were handed the Proxy itself.
+    if !lhs_non_proxy && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+        match super::proxy_lhs::class_id_has_instance(value, class_id, constructor, binding) {
+            Ok(answer) => return answer,
+            Err(target) => value = target,
         }
     }
     // OrdinaryHasInstance step 3: once no user `@@hasInstance` answered, a

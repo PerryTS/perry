@@ -910,6 +910,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
     (
+        "PERRY_DEPRECATED_ENV_TOLD",
+        "Silences the warning about deprecated variables in a child perry; no compile decision reads it.",
+    ),
+    (
         "PERRY_DEV_RECORD_CHECK",
         "Records what each module read and reports on the records; the output stays the same.",
     ),

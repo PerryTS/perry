@@ -93,3 +93,43 @@ fn package_addon_keeps_its_package_logical_id() {
         "{wrapped}"
     );
 }
+
+#[test]
+fn a_package_whose_entry_is_an_addon_loads_its_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    let modules = dir.path().join("node_modules");
+    let package = modules.join("demo-binding");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"demo-binding","main":"demo.node"}"#,
+    )
+    .unwrap();
+    std::fs::write(package.join("demo.node"), []).unwrap();
+    for specifier in ["demo-binding", "demo-binding/demo.node"] {
+        let (wrapped, _) = wrap_commonjs_with_addon_paths(
+            &format!("const binding = require('{specifier}'); module.exports = binding;"),
+            &dir.path().join("index.cjs"),
+            None,
+            false,
+            None,
+            None,
+            None,
+            false,
+            Default::default(),
+            &mut Vec::new(),
+            None,
+        );
+        assert!(
+            wrapped.contains("process.dlopen(nativeModule, \"demo-binding/demo.node\")"),
+            "{wrapped}"
+        );
+        // The collector checks the approval of what the wrapper imports.
+        assert!(
+            wrapped
+                .lines()
+                .any(|line| line.starts_with("import _req_") && line.contains("demo")),
+            "{wrapped}"
+        );
+    }
+}

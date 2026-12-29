@@ -1,10 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_open_as_blob_validation";
-try {
-  fs.rmSync(ROOT, { recursive: true, force: true });
-} catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_open_as_blob_validation-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const file = ROOT + "/file.txt";
 fs.writeFileSync(file, "valid");
@@ -14,7 +13,7 @@ function reportThrow(label: string, fn: () => unknown) {
     const value = fn();
     console.log(label, "ok", value instanceof Promise);
   } catch (e: any) {
-    console.log(label, "throw", e.name, e.code, e.message);
+    console.log(label, "throw", e.name, e.code, e.message.replace(ROOT, "<root>"));
   }
 }
 

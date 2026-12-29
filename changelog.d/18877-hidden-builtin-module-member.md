@@ -1,0 +1,1 @@
+A member of a builtin module made `enumerable: false` is left out of `Object.keys`, `Object.entries`, `for...in`, spread, `Object.assign` and object rest, and its descriptor and `propertyIsEnumerable` say so.

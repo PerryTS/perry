@@ -26,7 +26,7 @@ pub(super) fn require_host_surface(
              host-surface manifest (host-surface-v1.json), and the link includes none. \
              Without it the facts would read the host's globals (document, window, the DOM \
              interfaces) as absent and miscompile the program. Link the provider that ships \
-             its host-surface-v1.json, or compile with PERRY_PROGRAM_FACTS=0."
+             its host-surface-v1.json, or compile with --facts off."
         );
     }
     Ok(())

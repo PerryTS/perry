@@ -391,6 +391,9 @@ fn what_the_program_has_answers_first_and_its_getters_still_ask_the_page() {
     assert_eq!(made, 2.0);
 
     assert!(members::iterator(object.get_nanbox_f64()).is_some());
+    assert!(crate::symbol::iterator_of(object.get_nanbox_f64()).is_some());
+    let own = value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    assert_eq!(crate::symbol::iterator_of(own), None);
     let iterator = crate::symbol::well_known_symbol("iterator");
     let iterator = f64::from_bits(value::JSValue::pointer(iterator as *const u8).bits());
     value::js_dyn_index_set(object.get_nanbox_f64(), iterator, closure(&LOCAL_NAME));

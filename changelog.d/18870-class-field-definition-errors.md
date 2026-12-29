@@ -1,0 +1,1 @@
+**fix(runtime):** a class field that cannot be defined on an ordinary object reports the property and the reason, as `Object.defineProperty` does: `Cannot define property k, object is not extensible` or `Cannot redefine property: k`. When a proxy with a `defineProperty` trap refuses, the error names the property too.

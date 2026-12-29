@@ -3,7 +3,7 @@ name = "perry-ext-argon2"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native bindings for the npm `argon2` package — uses only `perry-ffi`. Sixth port under #466 Phase 5."
+description = "Native bindings for the npm `argon2` package"
 
 [lints]
 workspace = true
@@ -12,8 +12,10 @@ workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+perry-codec.workspace = true
 perry-ffi.workspace = true
-argon2 = "0.6"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
 
 [dev-dependencies]
 perry-ffi = { workspace = true, features = ["runtime-link"] }

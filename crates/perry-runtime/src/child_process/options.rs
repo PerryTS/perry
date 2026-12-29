@@ -408,9 +408,13 @@ pub(super) fn cp_apply_extra_stdio(
         if let CpStdio::Fd(source) = *kind
             && let Err(error) = cp_clone_fd(source)
         {
-            // Inheriting a closed slot leaves it closed. Duplicating it
-            // to a different descriptor still fails with EBADF.
-            if source == fd as i32 && error.raw_os_error() == Some(libc::EBADF) {
+            // A closed descriptor in the slot of its own number leaves the slot
+            // closed. Node starts processes with posix_spawn on Apple systems,
+            // which refuses it like any other slot.
+            if !cfg!(target_vendor = "apple")
+                && source == fd as i32
+                && error.raw_os_error() == Some(libc::EBADF)
+            {
                 closed_slots.push(fd);
             } else {
                 return Err(error);
@@ -881,7 +885,8 @@ mod tests {
         let mut command = std::process::Command::new("/bin/sh");
         let mut slots = vec![CpStdio::Ignore; closed as usize + 1];
         slots[closed as usize] = CpStdio::Fd(closed);
-        cp_apply_extra_stdio(&mut command, &slots).unwrap();
+        let own = cp_apply_extra_stdio(&mut command, &slots);
+        assert_eq!(own.is_err(), cfg!(target_vendor = "apple"));
         drop(command);
         slots[closed as usize] = CpStdio::Ignore;
         slots.push(CpStdio::Fd(closed));

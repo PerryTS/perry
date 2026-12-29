@@ -146,3 +146,42 @@ for (const length of written) {
 for (const length of ["10", "200", "abc", "", true, null] as any[]) {
   console.log(inspect({ a: 1, b: 2, c: 3 }, { breakLength: length }), inspect(eight, { breakLength: length }));
 }
+
+// A limit keeps its fraction, and one above any length shows everything.
+const items: any[] = [
+  [1, 2, 3],
+  [1, , 3, , 5],
+  [, , 3, 4],
+  new Map([[1, 2], [3, 4], [5, 6]]),
+  new Set([1, 2, 3]),
+  new Uint8Array(3).buffer,
+  big.slice(0, 12),
+];
+for (const maxArrayLength of [0.5, 1.5, 2.5, 2.999, 7.5, 4294967294, 4294967295, 1e300]) {
+  for (const item of items) console.log(maxArrayLength, inspect(item, { maxArrayLength }));
+  console.log(inspect(wide, { breakLength: maxArrayLength }));
+}
+
+// The getter of a length runs once, and a Number object counts as its number.
+let lengthReads = 0;
+const counted = {
+  get maxArrayLength() {
+    lengthReads++;
+    // Allocates, so what is inspected has to survive a collection.
+    return Array.from({ length: 200 }, (_, i) => ({ i })).length / 100;
+  },
+  get breakLength() {
+    lengthReads++;
+    return 20;
+  },
+};
+console.log(inspect([wide, 2, 3], counted), lengthReads);
+console.log(formatWithOptions(counted, [1, 2, 3], wide), lengthReads > 1);
+console.dir([1, 2, 3], counted);
+console.log(inspect([1, 2, 3], { maxArrayLength: new Number(2) as any }));
+console.log(inspect(wide, { breakLength: new Number(300) as any }));
+try {
+  inspect([1], { get maxArrayLength(): number { throw new Error("read"); } });
+} catch (error) {
+  console.log((error as Error).message);
+}

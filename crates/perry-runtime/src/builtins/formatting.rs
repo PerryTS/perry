@@ -42,7 +42,7 @@ mod native_object;
 pub use native_object::{INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect};
 mod hook_arguments;
 mod key_object;
-pub(crate) use hook_arguments::primitive_options;
+pub(crate) use hook_arguments::{primitive_options, settled_options};
 pub use key_object::install_key_printer;
 pub(crate) use key_object::{is_key, key_as_text};
 mod primitive_format;
@@ -51,8 +51,8 @@ mod settings;
 use settings::past_depth;
 mod sorting;
 pub(crate) use settings::{
-    Getters, InspectSettings, InspectSettingsGuard, Sorted, inspect_settings, is_compact_true,
-    length_option, retire_inspect_settings,
+    Getters, InspectSettings, InspectSettingsGuard, Sorted, break_length_option, inspect_settings,
+    is_compact_true, max_array_length_option, retire_inspect_settings,
 };
 mod strip_vt;
 mod url_search_params;
@@ -417,7 +417,7 @@ fn props_body(base: String, mut parts: Vec<String>, depth: usize, brace_len: usi
     // Beside a bare brace a single entry stays, however wide.
     let is_beside_brace = settings.is_compact_true && parts.len() == 1 && base.is_empty();
     let on_one_line = settings.compact
-        && (total <= settings::break_length() || is_beside_brace)
+        && (!settings::is_too_wide(total) || is_beside_brace)
         && !base.contains('\n')
         && !parts.iter().any(|part| part.contains('\n'));
     let text_len: usize = parts.iter().map(|part| part.len() + 4).sum();
@@ -944,11 +944,11 @@ unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader, depth
         return "<Buffer >".to_string();
     }
     if crate::buffer::is_uint8array_buffer(buf_ptr as usize) {
-        let limit = settings::max_array_length();
         let (len, shown) = crate::buffer::bytes::no_gc(|scope| {
             let value = crate::value::js_nanbox_pointer(buf_ptr as i64);
             let bytes = crate::buffer::bytes::bytes(value, scope).unwrap_or(&[]);
-            (bytes.len(), bytes[..bytes.len().min(limit)].to_vec())
+            let (shown, _) = settings::shown_items(bytes.len());
+            (bytes.len(), bytes[..shown].to_vec())
         });
         return format_view(buf_ptr as usize, "Uint8Array", len, depth, |i| {
             shown[i].to_string()
@@ -1133,6 +1133,9 @@ unsafe fn inherited_inspect_custom_closure(obj: f64) -> f64 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let sym = f64::from_bits(crate::value::JSValue::pointer(custom_sym as *const u8).bits());
+    if crate::symbol::plain_object_lacks_inspect_custom(obj, sym) {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
     crate::symbol::js_object_get_symbol_property(obj, sym)
 }
 
@@ -1223,6 +1226,8 @@ unsafe fn run_inspect_custom_hook(
     if crate::value::JSValue::from_bits(ret.to_bits()).is_any_string() {
         return Some(jsvalue_string_content(ret).unwrap_or_default());
     }
+    // The lengths stay those the value began with, whatever the hook changed.
+    let _lengths = settings::keep_lengths();
     // #1251: a non-string result is formatted at the hook's own `depth`.
     Some(format_jsvalue(ret, depth))
 }
