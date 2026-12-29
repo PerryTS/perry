@@ -4662,6 +4662,13 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         return Ok(Some(value));
     }
 
+    // An element that the guard of its loop proved a u32 has its 32 bits from
+    // one conversion, without the range test of a general ToInt32. (One proven
+    // an i32 was taken above.)
+    if let Some(lowered) = lower_packed_u32_loop_index_get(ctx, expr)? {
+        return Ok(Some(lowered.value));
+    }
+
     // The guard of a packed loop copy proved the element a Number: ToInt32 of
     // it needs neither a test nor the dynamic operator, whose Number result
     // would take the running value of `s ^= a[i]` through a double.
