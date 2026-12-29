@@ -438,10 +438,13 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
             // not this snapshot, so keep the snapshot in mutable handles and
             // reload each pointer immediately before dispatch.
             let callback_scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let mut callbacks_keep = perry_runtime::gc::RootedSlice::new();
             let callback_handles: Vec<_> = readable_callbacks
                 .iter()
                 .map(|l| {
-                    let handle = callback_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
+                    let handle = callback_scope
+                        .root_raw_const_ptr(l.cb as *const ClosureHeader)
+                        .held(&mut callbacks_keep);
                     (handle, l.once)
                 })
                 .collect();
@@ -605,10 +608,13 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 perry_runtime::os::stdin_encoding_flush_jsvalue()
             } {
                 let flush_scope = perry_runtime::gc::RuntimeHandleScope::new();
+                let mut flush_keep = perry_runtime::gc::RootedSlice::new();
                 let flush_handles: Vec<_> = flush_targets
                     .iter()
                     .map(|l| {
-                        let handle = flush_scope.root_raw_const_ptr(l.cb as *const ClosureHeader);
+                        let handle = flush_scope
+                            .root_raw_const_ptr(l.cb as *const ClosureHeader)
+                            .held(&mut flush_keep);
                         (handle, l.once)
                     })
                     .collect();
@@ -642,9 +648,15 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 .lock()
                 .map(|mut v| std::mem::take(&mut *v))
                 .unwrap_or_default();
-            for listener in end_cbs {
+            // The registry no longer names them, and each call can collect.
+            let end_scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let end_handles: perry_runtime::gc::RootedSlice<'_> = end_cbs
+                .iter()
+                .map(|listener| end_scope.root_raw_const_ptr(listener.cb as *const ClosureHeader))
+                .collect();
+            for callback in &end_handles {
                 js_closure_call0(
-                    listener.cb as *const ClosureHeader,
+                    callback.get_raw_const_ptr::<ClosureHeader>(),
                     perry_runtime::closure::plain_call_receiver(),
                 );
                 fired += 1;

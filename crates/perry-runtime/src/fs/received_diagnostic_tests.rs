@@ -137,7 +137,10 @@ fn received_native_brands() {
     let _lock = crate::gc::global_side_table_test_lock();
     let scope = crate::gc::RuntimeHandleScope::new();
     let mut values = Vec::new();
-    let mut add = |value, name| values.push((scope.root_nanbox_f64(value), name));
+    let mut held = crate::gc::RootedSlice::new();
+    let mut add = |value, name| {
+        values.push((scope.root_nanbox_f64(value).held(&mut held), name));
+    };
     add(
         crate::value::js_nanbox_pointer(crate::buffer::buffer_alloc(1) as i64),
         "Buffer",

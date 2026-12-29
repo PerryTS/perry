@@ -3,7 +3,7 @@ use super::*;
 pub(super) fn call(port: f64, method: &str, args: &[f64]) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let port = scope.root_nanbox_f64(port);
-    let args: Vec<_> = args
+    let args: perry_runtime::gc::RootedSlice<'_> = args
         .iter()
         .map(|value| scope.root_nanbox_f64(*value))
         .collect();
@@ -594,11 +594,11 @@ fn close_events_run_last_closed_first_and_peers_follow_in_the_next_pump() {
         ] {
             CLOSE_ORDER.store(0, Ordering::Relaxed);
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let mut ports = Vec::new();
+            let mut ports = perry_runtime::gc::RootedSlice::new();
             for _ in 0..4 {
                 let (a, b) = channel();
-                let a = scope.root_nanbox_f64(a);
-                ports.extend([a, scope.root_nanbox_f64(b)]);
+                ports.push(scope.root_nanbox_f64(a));
+                ports.push(scope.root_nanbox_f64(b));
             }
             for (index, port) in ports.iter().enumerate() {
                 on_close_record(port, index as u64 + 1);

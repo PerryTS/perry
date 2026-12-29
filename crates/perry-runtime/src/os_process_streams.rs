@@ -1031,10 +1031,13 @@ pub extern "C" fn js_migrate_stdin_listeners_to_provider() {
             .lock()
             .map(|mut listeners| std::mem::take(&mut *listeners))
             .unwrap_or_default();
+        let mut held = crate::gc::RootedSlice::new();
         let callbacks: Vec<_> = listeners
             .into_iter()
             .map(|l| {
-                let handle = scope.root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader);
+                let handle = scope
+                    .root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader)
+                    .held(&mut held);
                 (handle, if l.once { STDIN_LISTENER_ONCE } else { 0 })
             })
             .collect();
@@ -1738,10 +1741,13 @@ fn emit_stdin_listeners(
 ) {
     let snapshot = list.lock().map(|l| l.clone()).unwrap_or_default();
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut held = crate::gc::RootedSlice::new();
     let handles: Vec<_> = snapshot
         .iter()
         .map(|l| {
-            let handle = scope.root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader);
+            let handle = scope
+                .root_raw_const_ptr(l.cb as *const crate::closure::ClosureHeader)
+                .held(&mut held);
             (handle, l.once)
         })
         .collect();

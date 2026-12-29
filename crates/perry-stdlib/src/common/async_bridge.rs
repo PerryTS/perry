@@ -1124,7 +1124,7 @@ mod tests {
         let promises: perry_runtime::gc::RootedSlice<'_> = (0..3)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
             .collect();
-        let results: Vec<_> = (0..3)
+        let results: perry_runtime::gc::RootedSlice<'_> = (0..3)
             .map(|_| scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0)))
             .collect();
         let address = |i: usize| results[i].get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64;

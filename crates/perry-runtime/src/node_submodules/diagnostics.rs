@@ -82,6 +82,18 @@ pub(crate) enum StoreTransform {
     NonCallable,
 }
 
+/// Root a copy of a channel's stores: a transform can unbind a later store,
+/// and each call can collect.
+pub(super) fn hold_stores(stores: &[(f64, StoreTransform)]) -> crate::gc::PinnedValues {
+    crate::gc::PinnedValues::new(stores.iter().flat_map(|&(store, transform)| {
+        let callback = match transform {
+            StoreTransform::Callable(callback) => Some(callback),
+            StoreTransform::None | StoreTransform::NonCallable => None,
+        };
+        std::iter::once(store).chain(callback)
+    }))
+}
+
 pub(crate) struct DiagChannelState {
     pub(crate) name: f64,
     pub(crate) obj: *mut ObjectHeader,
@@ -988,6 +1000,8 @@ pub(crate) fn publish_channel_local(id: i64, data: f64) {
     if subscribers.is_empty() {
         return;
     }
+    // A subscriber can unsubscribe a later one, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(subscribers.iter().copied());
     for subscriber in subscribers {
         // Match Node's safe subscriber behavior for the happy path; exceptions
         // propagate through Perry's exception mechanism and are catchable.
@@ -1385,6 +1399,7 @@ pub(crate) fn run_stores(id: i64, data: f64, fn_value: f64, this_arg: f64, cb_ar
     js_closure_set_capture_ptr(next, 3, this_arg.to_bits() as i64);
     js_closure_set_capture_ptr(next, 4, cb_args_arr.to_bits() as i64);
     let mut next_value = boxed_ptr(next);
+    let _held = hold_stores(&stores);
     for (store, transform) in stores.into_iter().rev() {
         let context = match transform {
             StoreTransform::Callable(t) => {

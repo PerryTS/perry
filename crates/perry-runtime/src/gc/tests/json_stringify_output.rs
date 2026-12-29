@@ -156,7 +156,7 @@ fn exercise_large_parse_output_debt(use_result_entry: bool, block_boundary: bool
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let scope = RuntimeHandleScope::new();
     let payload = "x".repeat(1024 * 1024);
-    let sources: Vec<_> = (0..2)
+    let sources: crate::gc::RootedSlice<'_> = (0..2)
         .map(|id| {
             let text = format!(r#"{{"id":{id},"text":"{payload}"}}"#);
             scope.root_string_ptr(crate::js_string_from_bytes(

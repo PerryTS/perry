@@ -26,9 +26,10 @@ extern "C" fn collecting_getter(
 unsafe fn object_of_getters(members: &[(&str, f64)]) -> f64 {
     let scope = RuntimeHandleScope::new();
     let undefined = f64::from_bits(JSValue::undefined().bits());
+    let mut held = perry_runtime::gc::RootedSlice::new();
     let members: Vec<_> = members
         .iter()
-        .map(|&(name, value)| (name, scope.root_nanbox_f64(value)))
+        .map(|&(name, value)| (name, scope.root_nanbox_f64(value).held(&mut held)))
         .collect();
     let object = scope.root_nanbox_f64(nanbox_pointer(js_object_alloc(0, 0)));
     for (name, value) in &members {
@@ -66,9 +67,13 @@ fn with_moving_heap(body: impl FnOnce() + Send + 'static) {
 /// `{ key: <JWK>, format: "jwk" }` with a getter behind every member.
 unsafe fn jwk_input(members: &[(&str, &str)]) -> f64 {
     let scope = RuntimeHandleScope::new();
+    let mut held = perry_runtime::gc::RootedSlice::new();
     let members: Vec<_> = members
         .iter()
-        .map(|&(name, text)| (name, scope.root_nanbox_f64(string_value(text.as_bytes()))))
+        .map(|&(name, text)| {
+            let value = scope.root_nanbox_f64(string_value(text.as_bytes()));
+            (name, value.held(&mut held))
+        })
         .collect();
     let members: Vec<_> = members
         .iter()

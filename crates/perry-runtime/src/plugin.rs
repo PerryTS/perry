@@ -876,6 +876,9 @@ pub extern "C" fn perry_plugin_emit_hook(hook_name: f64, context: f64) -> f64 {
     // Determine effective mode from first handler (all handlers for a hook should use same mode,
     // but if mixed, use the mode of each individual handler)
     let mut current_ctx = context;
+    // A handler can remove a later one, and each call can collect.
+    let _held =
+        crate::gc::PinnedValues::new(handlers.iter().map(|&(bits, _)| f64::from_bits(bits)));
     for (handler_bits, mode) in handlers {
         let result = unsafe { call_closure_1(handler_bits, current_ctx) };
         let result_bits = result.to_bits();
@@ -921,6 +924,8 @@ pub extern "C" fn perry_plugin_emit_event(event: f64, data: f64) -> f64 {
         }
     };
 
+    // A handler can remove a later one, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(handlers.iter().copied().map(f64::from_bits));
     for handler_bits in handlers {
         unsafe {
             call_closure_1(handler_bits, data);

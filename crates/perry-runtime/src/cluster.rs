@@ -335,6 +335,12 @@ pub(crate) fn cluster_emit_event(event: &str, args: &[f64]) -> bool {
     if listeners.is_empty() {
         return false;
     }
+    // The registry may no longer name these, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(
+        listeners
+            .iter()
+            .map(|listener| f64::from_bits(listener.callback_bits)),
+    );
     for listener in listeners {
         let cb = f64::from_bits(listener.callback_bits);
         unsafe {
@@ -1474,6 +1480,8 @@ fn drain_disconnect_callbacks_if_idle() {
         std::mem::take(&mut state.disconnect_callbacks)
     });
 
+    // The state no longer names these, and each closure allocation can collect.
+    let _held = crate::gc::PinnedValues::new(callbacks.iter().copied().map(f64::from_bits));
     for bits in callbacks {
         let deferred = crate::closure::js_closure_alloc(&infos::CLUSTER_CALLBACK_THUNK, 1);
         crate::closure::js_closure_set_capture_ptr(deferred, 0, bits as i64);
@@ -1583,6 +1591,8 @@ fn invoke_disconnect_callbacks_if_idle() {
         }
         std::mem::take(&mut state.disconnect_callbacks)
     });
+    // The state no longer names these, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(callbacks.iter().copied().map(f64::from_bits));
     for bits in callbacks {
         let callback = f64::from_bits(bits);
         unsafe {

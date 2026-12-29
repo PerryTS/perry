@@ -31,7 +31,7 @@ fn unregister_visits_the_records_of_its_token_only() {
     const OBJECTS: usize = 2_000;
     let scope = crate::gc::RuntimeHandleScope::new();
     let registry = scope.root_nanbox_f64(registry());
-    let tokens: Vec<_> = (0..OBJECTS)
+    let tokens: crate::gc::RootedSlice<'_> = (0..OBJECTS)
         .map(|_| scope.root_nanbox_f64(object()))
         .collect();
     for (i, token) in tokens.iter().enumerate() {
@@ -97,7 +97,8 @@ fn a_dead_token_leaves_the_index() {
     crate::pheap::scan::test_force_scan();
     let scope = crate::gc::RuntimeHandleScope::new();
     let registry = scope.root_nanbox_f64(registry());
-    let targets: Vec<_> = (0..100).map(|_| scope.root_nanbox_f64(object())).collect();
+    let targets: crate::gc::RootedSlice<'_> =
+        (0..100).map(|_| scope.root_nanbox_f64(object())).collect();
     for target in &targets {
         js_finreg_register(
             registry.get_nanbox_f64(),

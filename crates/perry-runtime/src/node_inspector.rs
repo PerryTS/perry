@@ -518,6 +518,8 @@ fn emit_notification(session: f64, method: &str) {
 
 fn emit_to_sessions(method: &str, params: f64) {
     let sessions = INSPECTOR_SESSIONS.with(|sessions| sessions.borrow().clone());
+    // A listener can close a later session, and each call can collect.
+    let _held = crate::gc::PinnedValues::new(sessions.iter().copied().map(f64::from_bits));
     for bits in sessions {
         let session = f64::from_bits(bits);
         if is_hidden_truthy(session, KEY_RUNTIME_ENABLED) {

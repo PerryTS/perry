@@ -119,6 +119,7 @@ pub(crate) extern "C" fn diag_channel_with_store_scope(
             .map(|c| c.stores.clone())
             .unwrap_or_default()
     });
+    let _held = hold_stores(&stores);
     let mut handles = Vec::new();
     for (store, transform) in stores {
         let context = match transform {

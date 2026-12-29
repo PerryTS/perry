@@ -570,7 +570,7 @@ fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
-    let objects: Vec<_> = (0..4)
+    let objects: crate::gc::RootedSlice<'_> = (0..4)
         .map(|_| scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new())))
         .collect();
     let shape = |bits: u64| unsafe {
