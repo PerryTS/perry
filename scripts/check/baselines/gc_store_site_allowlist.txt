@@ -10,3 +10,4 @@
 # INIT, POINTER_FREE, STACK. See scripts/check/gc_store_site_inventory.py.
 
 crates/perry-runtime/src/gc/ | * | collector-internal: the barrier implementation and GC unit tests perform raw stores by design (helpers in gc/barrier.rs ARE the barriers; gc/tests/ deliberately writes unbarriered slots to exercise detection)
+crates/perry-runtime/src/arena/layarea.rs | as *mut u64).write(filler( | writes the header word of an inert filler cell over unused bytes of an allocation area: no object is stored and no slot of a live object is written.

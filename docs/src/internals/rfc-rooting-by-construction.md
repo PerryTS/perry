@@ -10,6 +10,11 @@ below. Campaign map and per-module ledger: **#7615**.
 **Problem:** [The GC rooting invariant](gc-rooting-invariant.md) — #7154, #7184,
 #7192, #7206, #7211.
 
+**Scope:** codegen rooting matters on shadow-frame targets (wasm and others).
+Native targets emit no root records, and no object is moved: see
+[Garbage collector](garbage-collector.md). The text below refers to statepoints,
+from-space protection and evacuation; the current collector has none of them.
+
 ## The case
 
 Five instances of one bug in about a day. Each was found by a different means,

@@ -327,11 +327,11 @@ def assert_rule3_licenses_the_kind_fence_removal(rule3: str, gc_types: str) -> N
 # Pin the live authority and refusal edges, not the deleted PIC writers.
 DISPATCH_CHECKS = (
     ("crates/perry-runtime/src/object/shapes.rs", "scan_shape_table_keys_mut",
-     r"scan_shape_table_young\(visitor,\s*table,\s*&mut\s+inner,\s*rewrite_phase\)",
+     r"scan_shape_table_young\(visitor,\s*table,\s*&mut\s+inner\)",
      "young metadata scan remains reachable from the full scanner"),
     ("crates/perry-runtime/src/object/shapes.rs", "scan_shape_table_young",
-     r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*rewrite_phase,\s*keys\)",
-     "young metadata scan reaches the same carrier-gated rewrite"),
+     r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*keys\)",
+     "young metadata scan reaches the same carrier-gated visit"),
     ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower",
      r"\bnative_call_method_tower_keyed\s*\(",
      "method tower forwards to its keyed form"),
@@ -484,7 +484,6 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
         "crates/perry-runtime/src/object/live_slots.rs",
         "crates/perry-codegen/src/lower_call/new_alloc.rs",
         "crates/perry-runtime/src/gc/layout_slot_visit.rs",
-        "crates/perry-runtime/src/gc/copying_object_scan.rs",
         "crates/perry-runtime/src/object/field_set_by_name/tail.rs",
         "crates/perry-runtime/src/typed_feedback/guards.rs",
         "crates/perry-runtime/src/object/native_call_method.rs",
@@ -534,7 +533,6 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
     live_slots = clean["crates/perry-runtime/src/object/live_slots.rs"]
     codegen_alloc = clean["crates/perry-codegen/src/lower_call/new_alloc.rs"]
     layout_visit = clean["crates/perry-runtime/src/gc/layout_slot_visit.rs"]
-    copying_object_scan = clean["crates/perry-runtime/src/gc/copying_object_scan.rs"]
     transition_tail = clean[
         "crates/perry-runtime/src/object/field_set_by_name/tail.rs"
     ]
@@ -671,7 +669,6 @@ def assert_authority_surfaces(sources: dict[str, str]) -> None:
          function_body(layout_visit, "visit_gc_layout_slot_descriptors_generic")),
         ("visit_object_layout_slots",
          function_body(layout_visit, "visit_object_layout_slots")),
-        ("plain_object_plan", function_body(copying_object_scan, "plain_object_plan")),
     ):
         require_code(
             body,
@@ -1345,22 +1342,9 @@ def run_sabotage_selftests(sources: dict[str, str], baseline: dict[str, object])
         lambda: assert_authority_surfaces(header_fact_read),
     )
 
-    plan_fact_read = dict(sources)
-    path = "crates/perry-runtime/src/gc/copying_object_scan.rs"
-    plan_fact_read[path] = plan_fact_read[path].replace(
-        "let keys_edge = crate::object::gc_shape_keys_edge_slot(shape);",
-        "let _mirror = (*obj).keys_array;\n    let keys_edge = crate::object::gc_shape_keys_edge_slot(shape);",
-        1,
-    )
-    expect_rejected(
-        "copying plain-object scan reads the header mirror for a fact",
-        lambda: assert_authority_surfaces(plan_fact_read),
-    )
-
     for path, name in (
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_gc_layout_slot_descriptors_generic"),
         ("crates/perry-runtime/src/gc/layout_slot_visit.rs", "visit_object_layout_slots"),
-        ("crates/perry-runtime/src/gc/copying_object_scan.rs", "plain_object_plan"),
     ):
         missing_edge = dict(sources)
         body = function_body(sources[path], name)

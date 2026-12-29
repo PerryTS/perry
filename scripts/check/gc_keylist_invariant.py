@@ -1,8 +1,9 @@
 """Structural custody gate for the scanner-free, weak canonical trie (I3).
 
-The trie is a shape authority, not a root. Its addresses are born old and
-movement-pinned, and its full-trace prune runs before sweep can reuse storage.
-The contract rejects a removed old birth, movement exclusion or death prune.
+The trie is a shape authority, not a root. Its addresses are born old, and its
+full-trace prune runs before sweep can reuse storage. No collection moves an
+object, so there is no movement exclusion to require.
+The contract rejects a removed old birth or death prune.
 """
 from pathlib import Path
 import re
@@ -26,7 +27,6 @@ def keylist_contract_problems(entry: dict, root: Path | None) -> list[str]:
                            r"if canonical\s*\{\s*"
                            r"(?:#\[cfg\(perry_gc_instruments\)\]\s*crate::arena::alloc_life::shape_shared\(header\);\s*)?"
                            r"\(\*header\)\.gc_flags \|= crate::gc::GC_FLAG_SHAPE_SHARED;"],
-        "gc/oldgen.rs": [r"flags & \(GC_FLAG_FORWARDED \| GC_FLAG_PINNED \| GC_FLAG_SHAPE_SHARED\) == 0"],
         "gc/dead_owner.rs": [r"prune: crate::object::canonical_keys::prune_dead_canonical_keys"],
     }
     problems = []
@@ -48,7 +48,7 @@ def keylist_contract_self_test(root: Path) -> list[str]:
     failures = []
     with tempfile.TemporaryDirectory() as tmp:
         copied = Path(tmp)
-        files = ["object/canonical_keys.rs", "object/key_attrs.rs", "array/alloc.rs", "gc/oldgen.rs", "gc/dead_owner.rs"]
+        files = ["object/canonical_keys.rs", "object/key_attrs.rs", "array/alloc.rs", "gc/dead_owner.rs"]
         prefix = "crates/perry-runtime/src/"
         for file in files:
             dest = copied / (prefix + file)
@@ -59,7 +59,6 @@ def keylist_contract_self_test(root: Path) -> list[str]:
         for file, before, after in [
             ("array/alloc.rs", "arena_alloc_gc_realmless(bytes, 8, crate::gc::GC_TYPE_ARRAY, true)", "arena_alloc_gc(bytes, 8, crate::gc::GC_TYPE_ARRAY)"),
             ("array/alloc.rs", "gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED", "gc_flags |= 0"),
-            ("gc/oldgen.rs", "GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_SHAPE_SHARED", "GC_FLAG_FORWARDED | GC_FLAG_PINNED"),
             ("gc/dead_owner.rs", "prune: crate::object::canonical_keys::prune_dead_canonical_keys", "prune: omitted"),
         ]:
             path = copied / (prefix + file)

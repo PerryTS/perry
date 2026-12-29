@@ -148,8 +148,8 @@
     {
       "path": "crates/perry-runtime/src/object/canonical_keys.rs",
       "function": "prepare_old_parent_key",
-      "body_sha256": "ee48e2e2d7e0b330a1c258448e71acf16e4a825e225bf938e1e499556c332cb5",
-      "claim": "Only nursery heap strings need the existing GC tenure bit. Inline key slots have no object to tenure; their bits are retained.",
+      "body_sha256": "82e942589a33459aacaf149847dbd2dcf8353024efa2b8069aa8b64454830f2a",
+      "claim": "Takes the heap string address and does nothing with it: no header is read or written. An inline key slot returns first.",
       "rule": "heap-tag-only",
       "support_files": []
     },

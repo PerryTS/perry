@@ -106,6 +106,12 @@ LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?gc_flags\w*\s*[:=]")
 # An entry that matches nothing is a failure — delete it when the site goes.
 ALLOWLIST: list[tuple[str, str, str]] = [
     (
+        "crates/perry-runtime/src/gc/dead_owner.rs",
+        "GC_FLAG_MARKED | GC_FLAG_PINNED",
+        "The arms of `let kept = if in_arena { .. } else { .. }`, a mask the "
+        "next line reads flags with (`flags & kept != 0`). Nothing is written.",
+    ),
+    (
         "crates/perry-runtime/src/gc/malloc.rs",
         "pinned = state.push_test_object(64, GC_FLAG_PINNED)",
         "MallocState::push_test_object seeds a synthetic malloc-space header "
@@ -152,15 +158,6 @@ ALLOWLIST: list[tuple[str, str, str]] = [
         "the latch sabotage test deliberately plants a young pin WITHOUT "
         "arming the latch, to prove the dynamic move_young guard catches an "
         "incomplete latch. It must stay a raw write or it tests nothing.",
-    ),
-    (
-        "crates/perry-runtime/src/gc/tests/forwarding_target_validation.rs",
-        "(*fake_header).gc_flags = 0x86;",
-        "#8174 plants the RECYCLED BYTES #8040 observed at a dead side-table "
-        "key, verbatim, and reads them as a GcHeader. 0x86 happens to carry "
-        "bit 2, but nothing here is pinning anything: the address is payload "
-        "interior of a live allocation and there is no object at it. Writing "
-        "the bytes as named flags would be a lie about what was measured.",
     ),
 ]
 

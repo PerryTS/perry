@@ -1,10 +1,10 @@
 {
   "crates/perry-runtime/src/buffer/backing.rs::LIVE_BACKINGS": {
-    "claim": "Native backing ownership crosses worker threads; every exact-count reader re-execs in an isolated process, including the detach/pin witness. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. Readers checked: backing.rs tests, buffer/store_tests.rs, buffer/adopted_backing_tests.rs and gc/tests/buffer_bytes.rs (the detach/pin witness) each open with isolated_process_guard. Re-audited 2026-12-02 against 136952baf2/e03e52175e..405195eb01: backing.rs (ed17835044) adds the native-host-objects Backing::external, whose test-only fetch_add is matched by a fetch_sub on its release path; adopted_backing_tests.rs (4b60ca404d, ed17835044) only widens a size assert by the host release words; test_support.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). The exact-count readers are still the same four files, each under isolated_process_guard. Re-audited 2026-12-09 against ed17835044..175bc0186d: backing.rs gains the native-host-wasm externally_accounted flag, accounted_capacity() and with_external_accounting(), and narrows alignment to u8; none touches LIVE_BACKINGS' fetch_add/fetch_sub sites, and every exact-count reader still takes isolated_process_guard.",
+    "claim": "Native backing ownership crosses worker threads; every exact-count reader re-execs in an isolated process, including the detach/pin witness. Re-audited 2026-11-15 against f639f62213 (#13836) and e03e52175e: test_support.rs no longer re-execs the test binary; isolated_process_guard/isolated_test now assert (current_test_name) that the test already owns its process, which the workspace's panic-abort-tests gives every libtest case (.cargo/config.toml). Every exact-count reader still takes that guard, so the witness is still alone in its process. Readers checked: backing.rs tests, buffer/store_tests.rs, buffer/adopted_backing_tests.rs and gc/tests/buffer_bytes.rs (the detach/pin witness) each open with isolated_process_guard. Re-audited 2026-12-02 against 136952baf2/e03e52175e..405195eb01: backing.rs (ed17835044) adds the native-host-objects Backing::external, whose test-only fetch_add is matched by a fetch_sub on its release path; adopted_backing_tests.rs (4b60ca404d, ed17835044) only widens a size assert by the host release words; test_support.rs changes only by 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). The exact-count readers are still the same four files, each under isolated_process_guard. Re-audited 2026-12-09 against ed17835044..175bc0186d: backing.rs gains the native-host-wasm externally_accounted flag, accounted_capacity() and with_external_accounting(), and narrows alignment to u8; none touches LIVE_BACKINGS' fetch_add/fetch_sub sites, and every exact-count reader still takes isolated_process_guard. Re-audited for the page heap: store_tests.rs gains a test that a byte-store birth serves an owed collection; it reads the collection count, never the backing count.",
     "source_sha256": {
       "crates/perry-runtime/src/buffer/backing.rs": "6fd187f7259bcf1eea15638db10947c81b18b66d0b1e07e40c20521c75459802",
       "crates/perry-runtime/src/buffer/adopted_backing_tests.rs": "78310490b4f0ee8565bd4065f13fbfecf7da9e063441e5101d22ea1e2cb2980f",
-      "crates/perry-runtime/src/buffer/store_tests.rs": "548d4059e85823d102e0015c6c1a982666a2b76bc1faa387bb759b41feb3f079",
+      "crates/perry-runtime/src/buffer/store_tests.rs": "d3037cd019bbd377e8ed63c5906090f2baf0dee8f144b787973a11ce9fb7d019",
       "crates/perry-runtime/src/gc/tests/buffer_bytes.rs": "33e947ff23c8e0dacc66da94100e8bae94040bd0b4c9fa643978f66f88194e45",
       "crates/perry-runtime/src/test_support.rs": "88463a827e00b700d1c4e9baf7f6b11377c4721327dc689565fb5a9a2c67632e"
     }
@@ -75,9 +75,9 @@
     }
   },
   "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs::ON": {
-    "claim": "Immutable OnceLock diagnostic flag: walk_trace_enabled initializes it once from PERRY_GC_STACKMAP_TRACE and only reads it afterwards; nothing resets it and no test asserts a value that a sibling test can change. The frame-walk test sabotage (SKIP_ONE_CFI_STEP) is thread-local.",
+    "claim": "Immutable OnceLock diagnostic flag: walk_trace_enabled initializes it once from PERRY_GC_STACKMAP_TRACE and only reads it afterwards; nothing resets it and no test asserts a value that a sibling test can change. The frame-walk test sabotage (SKIP_ONE_CFI_STEP) is thread-local. Re-audited for the page heap: a diagnostic frame visitor is added; ON is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs": "55676647b357ad89945c70d6decbf39af3b46413601ab3db1bf3127a6ff280e0"
+      "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs": "ffb98fed989e0d1fc46a69e3da0221da89403d0e1698925d7a6bffdd03fb4a02"
     }
   },
   "crates/perry-runtime/src/symbol/space.rs::BASE": {
@@ -111,9 +111,9 @@
     }
   },
   "crates/perry-runtime/src/gc/idle_reclaim.rs::COMPLETIONS": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private reducer counter is asserted by no test; the hits read the thread_local Cell named COMPLETIONS of fs/stream/write_file_input/deferred/relocation_tests.rs. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; COMPLETIONS is untouched, still a private reducer counter no test asserts.",
+    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private reducer counter is asserted by no test; the hits read the thread_local Cell named COMPLETIONS of fs/stream/write_file_input/deferred/relocation_tests.rs. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; COMPLETIONS is untouched, still a private reducer counter no test asserts. Re-audited for the page heap: the idle compaction call is gone and a full-only path calls the same note functions; still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "b78b01da0effa4ac7dddc4eb3ca4be583cd0ecb821ca71313ad48d8d3f6622e0"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "845455c52e7417fdd06ee81ba379722868dd12ac59aba514ed76566247b441f4"
     }
   },
   "crates/perry-runtime/src/turnloop_net/census.rs::COMPLETIONS": {
@@ -126,12 +126,6 @@
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private check-build counter (family.rs has no test module) is asserted by no test; the hit is a test-local `static SITE: RuntimeStoreSite` in object/field_get_set/runtime_store_site.rs. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
       "crates/perry-runtime/src/wpfacts_check/family.rs": "faf38c9b57d4c7387f6715c8470eac6fcb4007e49f22e22da267d6b74d489240"
-    }
-  },
-  "crates/perry-runtime/src/wpfacts_check/life.rs::SABOTAGE": {
-    "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. Both SABOTAGE statics are fn-local OnceLock<bool> negative-control switches (minor_decides, engine_metadata), initialized once from PERRY_FACTS_SABOTAGE and never asserted; the hit is the word \"SABOTAGE\" in an assertion message of gc/large_extent_selection_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes two flag reads through addr_class::try_read_gc_header; SABOTAGE, DIED_IN_CALL and UNBORN are untouched. Re-audited 2026-12-02 against the pin..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)). Re-audited 2026-12-09 against 6a178083e1..fd38774512: the only change is a header flag read routed through gc::mark_state::is_marked_or_pinned; SABOTAGE is untouched.",
-    "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "09dae03945290fd429776268e9afc5fe0c21cc7ad5c0714d08d5c5fe5e3b62a9"
     }
   },
   "crates/perry-runtime/src/wpfacts_check/life_measure.rs::K": {
@@ -270,9 +264,9 @@
     }
   },
   "crates/perry-runtime/src/gc/idle_reclaim.rs::EPOCH": {
-    "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; EPOCH is untouched, still the fn-local OnceLock<Instant> clock origin.",
+    "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 777244c494..9869880e02: work_capped returns the time left in the window and a PARK_OWED_STARTS counter with a park-owed start path is added; EPOCH is untouched, still the fn-local OnceLock<Instant> clock origin. Re-audited for the page heap: the idle compaction call is gone and a full-only path is added; EPOCH is untouched.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/idle_reclaim.rs": "b78b01da0effa4ac7dddc4eb3ca4be583cd0ecb821ca71313ad48d8d3f6622e0"
+      "crates/perry-runtime/src/gc/idle_reclaim.rs": "845455c52e7417fdd06ee81ba379722868dd12ac59aba514ed76566247b441f4"
     }
   },
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
@@ -422,10 +416,34 @@
       "crates/perry-runtime/src/tls_os_pool/tests.rs": "23e78cdd1453ab873e61c783a0f62b35340cbc052d093d7fd2608111a5083928"
     }
   },
-  "crates/perry-runtime/src/wpfacts_check/life.rs::EXACT": {
-    "claim": "The lifetime reporter reads this private aggregate at exit. No assertion reads totals::EXACT.",
+  "crates/perry-runtime/src/arena/layarea.rs::FIRST": {
+    "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; no assertion reads it.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/life.rs": "09dae03945290fd429776268e9afc5fe0c21cc7ad5c0714d08d5c5fe5e3b62a9"
+      "crates/perry-runtime/src/arena/layarea.rs": "167f700b827ae0fd56892956032299b4373cd0fb866cab3d844a34d101d5e312"
+    }
+  },
+  "crates/perry-runtime/src/arena/layarea.rs::MAX": {
+    "claim": "A lexical name collision, not a reader: an allocation-area size read from the environment once; the assertions name the constants of integer types (usize::MAX).",
+    "source_sha256": {
+      "crates/perry-runtime/src/arena/layarea.rs": "167f700b827ae0fd56892956032299b4373cd0fb866cab3d844a34d101d5e312"
+    }
+  },
+  "crates/perry-runtime/src/gc/pheap_cycle.rs::ON": {
+    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_YOUNG_TRACE switch; the hits are the word ON in assertion messages.",
+    "source_sha256": {
+      "crates/perry-runtime/src/gc/pheap_cycle.rs": "bc28aec6ed27eea3af8c3ffd01557d4362bac7af11f745aaddd247ebb3747f6e"
+    }
+  },
+  "crates/perry-runtime/src/pheap/mod.rs::OFF": {
+    "claim": "A lexical name collision, not a reader: a fn-local OnceLock of the PHEAP_NO_YOUNG switch; the hits are the word OFF in assertion messages.",
+    "source_sha256": {
+      "crates/perry-runtime/src/pheap/mod.rs": "c9d34ed3cc28cdceb39346265f2e8dd3e629606806dc2cb5400108afca737789"
+    }
+  },
+  "crates/perry-runtime/src/gc/tests/scan_service.rs::DROPS": {
+    "claim": "Each test that uses DROPS declares its own fn-local static, so no other test can write the counter it asserts on. The hits in other files read their own statics of that name.",
+    "source_sha256": {
+      "crates/perry-runtime/src/gc/tests/scan_service.rs": "504dd362c108868fa8d1a0b413f1f889ce98093231197045ce19343a882ad984"
     }
   }
 }

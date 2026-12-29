@@ -144,12 +144,6 @@
       "why": "#9794 allocation-site sampling: bytes remaining until the next sample. A `Cell<usize>` countdown, decremented per allocation and reset on fire — a quantity, never an address."
     },
     {
-      "file": "crates/perry-runtime/src/arena/from_space.rs",
-      "name": "SEALED_YOUNG_BYTES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Cached young-generation occupancy for the GC due check: a `Cell<SealedYoungBytes>` holding a validity flag, the heap generation it was measured at (a u64 epoch), and a byte count (Eden bytes outside the current block plus the active survivor space). Quantities only; it never stores a block, object or header address."
-    },
-    {
       "file": "crates/perry-runtime/src/array/header_gc_slots.rs",
       "name": "DENSE_MOVE_LAYOUT_CLASSIFIED_SLOTS",
       "verdict": "test_only",
@@ -298,7 +292,7 @@
       "file": "crates/perry-runtime/src/gc/census.rs",
       "name": "PASS1_MARKED",
       "verdict": "non_moving_snapshot",
-      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything. No moving minor, JS callback or resumed mutator intervenes.",
+      "why": "Only a synchronous full trace records the raw header set after mark propagation. trace_is_receiver_census excludes both budgeted cycles and a mutator window after the snapshot. Block persistence and weak processing operate on existing edges. The sweep consumes the set before reclaiming anything. No object moves, and no other collection, JS callback or resumed mutator intervenes.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/census.rs",
@@ -314,30 +308,28 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/census.rs": "811e33dc468f81d3bef81bbb10ba505cc499767609f334dbd22d8ae74918b86f",
-          "crates/perry-runtime/src/gc/cycle.rs": "484c30fafdfbd5ee2a2a7f735a8f244169028f046763ad6b03d1010d79a5f69f",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "99610a92af4a05bb1cd84f348863fdb34fde65527d97187c6a70cc6163005169",
-          "crates/perry-runtime/src/arena/inline.rs": "b4e410b2361b98926740747fd9dfd0cada7d91d87ec7856faa6f3f766dfca1dd",
-          "crates/perry-runtime/src/gc/mod.rs": "96ac3c3ea9159999cadce505d3ddd2b4a8f49ae0703a78ffa0fc857ef569ef35",
-          "crates/perry-runtime/src/gc/policy.rs": "3a6679e9d25fd35667f802b68eaba148c2ac761c8aec942c425484ab8362692e",
+          "crates/perry-runtime/src/gc/cycle.rs": "903d0cb56540abc5ede7c00ade326135a17f53c1151610173ea00e0bf4a744d3",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "a139d5539167576068f4232a4f6ef1a5aeb1a41b9ba0a6f30c50b48342e8e89b",
+          "crates/perry-runtime/src/arena/inline.rs": "57fa955d24f31462e64587cb0435bbe8484b795092e598df1f00f8bada256cbc",
+          "crates/perry-runtime/src/gc/mod.rs": "8e5a6a7e88e13da43610c47262f0be733185373137480002ef679ba147a0742f",
+          "crates/perry-runtime/src/gc/policy.rs": "60d8492e659a03da021fbb3cb910f9386fdf0d3b21b862a7a789b0ec5b05aa38",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
-          "crates/perry-runtime/src/gc/allocation_pacing.rs": "77a11af40bc23cf5d176aead4d2f8aef1265a39545db9730e48a549112b62809",
-          "crates/perry-runtime/src/gc/ephemeron.rs": "d5d03ea5cd13daed9a67ac1eacdab8bfec79eba2e6a46b167c882bc1d41c849f",
+          "crates/perry-runtime/src/gc/allocation_pacing.rs": "b7217c914653296fd6cc8878d90e244d378823b53fe6972135cd3af220be9283",
+          "crates/perry-runtime/src/gc/ephemeron.rs": "b5aa615e671740b5a0e5fe09ec5318a449fbd080b451383e9f6c5c307f0c489b",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
           "crates/perry-runtime/src/gc/verify_honest.rs": "35e5e2beadd219c9a058490fcc0dbe3ccfd1606a5adb37d6ff991eaf4c85fa5b",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "915e5e884ad8811691bd59ec00ea22101ba01fddfcb5b78e272c183ff853feaa",
-          "crates/perry-runtime/src/gc/policy/due_trigger.rs": "2266aa2eb2f1200117024d3ccc0e5e809c1884788c96f3ca6900b842c496b586",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "239660f3484f6b5df7ace292ec4c3128367baa5ceaee8296fa0a50195eaa9041",
+          "crates/perry-runtime/src/gc/policy/due_trigger.rs": "e3e883d71dd526a87f315807f5fb716a945bd2a2a8d1ac72cb4f8471cd208b1e",
           "crates/perry-runtime/src/gc/policy/external_side.rs": "784d0f573bae36304f655819f1ec28b985c7492309795efb8bb8dc163a20134a",
           "crates/perry-runtime/src/gc/policy/knobs.rs": "8cede2af42671cf307dcad4561c3424e1428b42346803ee1424b78702029a2ee",
-          "crates/perry-runtime/src/gc/policy/leaf_window.rs": "4237f14084d9127af4736e15b9d04e523ebc22f7175fdb454548977914f2acb1",
-          "crates/perry-runtime/src/gc/policy/major_pacing.rs": "683af8ea20361e9cc66c30dfbad97668f6a163979ee2501a89fcd766d05e9f4c",
+          "crates/perry-runtime/src/gc/policy/major_pacing.rs": "93a6f82cee5b0cd5110a7b5c3fa8adf39d3c0aefdfa148dc88c4cd635b4da989",
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
-          "crates/perry-runtime/src/gc/policy/manual_collect.rs": "b033233b2942e4c3023b37d62650c7b8718631f13ce7a44a81e64b6b22d9f3fa",
-          "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "36b049729cae4cb2f56029cab15f6135fb776a9fde29cd5af9ef2fb35473da96",
-          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "fc533cbf88b7ca47feca40241f460933b103221ee68a1bfd94b60b8a42771f5e",
+          "crates/perry-runtime/src/gc/policy/manual_collect.rs": "1ba9cbc8b58df757af6f2c6a054e6df810f2245b598d9fccdb68290b0c3a3994",
+          "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "932896554eb3efe66b0a9fe238664763d9fb1e41a71266b79179b5efc8016fe7",
+          "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "14714198136a55103bf2d5c27de5e61d85dc1aa680041a226bc35504973086cd",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
-          "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
-          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "dac01a2ad2b50e716e2cc3484c298501125aa0e23ebfa659c900cbe8de85f935",
-          "crates/perry-runtime/src/gc/policy/safepoint.rs": "bd6cc5cf9ab3adeb9374cb2df1684f397b1780c3276a8c0977642868ad4a4240",
+          "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
+          "crates/perry-runtime/src/gc/policy/safepoint.rs": "b60cfba99de3e0a3e3bbb98c984e33c9973df4f20de9480427f639cdd7344345",
           "crates/perry-runtime/src/gc/policy/suppress.rs": "686205100f2d614c73488a0adceae1ec9b443b168b67741197503a026c233fb7"
         }
       }
@@ -359,12 +351,6 @@
       "name": "ARMED_SITE",
       "verdict": "test_only",
       "why": "Cell<Option<&'static str>>: a static string-literal site NAME an armed rooting-regression test compares against, never a GC heap pointer. Declared under #[cfg(test)] only (collection_points.rs:15); the whole module compiles to an empty inline no-op outside cfg(test), so this storage never exists in a shipped binary."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copying/cohort_test_state.rs",
-      "name": "LAST_COHORT_SPLIT",
-      "verdict": "test_only",
-      "why": "The parent copying.rs declares cohort_test_state under #[cfg(test)]; this Cell<(usize, usize, usize, usize)> holds only the byte counts of the last survivor-space/fresh-cohort split for the tenuring lock tests. It is absent from shipped binaries."
     },
     {
       "file": "crates/perry-runtime/src/gc/diag_sites.rs",
@@ -401,12 +387,6 @@
       "name": "THREAD_INCREMENTAL_COMPLETIONS",
       "verdict": "not_a_gc_pointer",
       "why": "#9965 verifier attribution: per-thread `Cell<u64>` tally of completed budgeted cycles. `note_incremental_completion` only increments the count and `incremental_completions_on_current_thread` only reads it; it cannot hold a heap pointer or NaN-boxed value."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/oldgen_defrag.rs",
-      "name": "LAST_IDLE_PREDICTED_RELEASE",
-      "verdict": "not_a_gc_pointer",
-      "why": "#9772: releasable block BYTES the last idle selection promised — a size, not an address. A `Cell<usize>` compared against what the collection actually released."
     },
     {
       "file": "crates/perry-runtime/src/gc/policy/external_side.rs",
@@ -451,54 +431,6 @@
       "why": "#10169: a `Cell<bool>` scheduling flag — set when a document-sized JSON result was born old under young pressure, consumed by the next `gc_budgeted_due_trigger` decision. Holds no address of any kind."
     },
     {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort.rs",
-      "name": "BACKOFF_SHIFT",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10182: a `Cell<u32>` count of consecutive futile promoted-cohort fulls (capped at 3), the shift applied to the cohort bound. Holds no address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort.rs",
-      "name": "COHORT_FULLS",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10182 live-subject counter: a `Cell<u64>` count of promoted-cohort fulls this thread ran. A tally, never an address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort.rs",
-      "name": "OLD_LIVE_AT_LAST_FULL",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10182: a `Cell<usize>` byte count, the old-gen occupancy the last full collection verified, which the promoted-cohort bound is proportional to. Holds no address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort.rs",
-      "name": "PROMOTED_SINCE_FULL",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10182: a `Cell<usize>` byte count, the bytes promoted into old-gen since the last full collection, read by the promoted-cohort bound. Holds no address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
-      "name": "LAST_SURVIVAL_FOR_TESTS",
-      "verdict": "test_only",
-      "why": "Declared under #[cfg(test)]; a `RefCell<Option<(usize, usize, usize, MinorView)>>` holding the block count, promoted and live byte counts and view verdict of the last #10241 survival probe, read by the promoted-cohort tests. Byte counts only; absent from shipped binaries."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
-      "name": "MINOR_REMEMBERED_PARENTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "#10241: the remembered set of the copying minor recording for a cohort full at the same safepoint, as generation PAGE KEYS (`addr >> 12`, one `PtrHashSet<usize>` of dirty old pages), kept only for a minor that promotes in place and whose remembered set names no parent by header. Page keys are not addresses of any object and are never dereferenced; the cohort full re-derives the objects on those pages from the old page index after its own mark. Cleared by `adopt_census::begin_recording`/`discard` and consumed by `arm_survival_probe`, so it never outlives the safepoint."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
-      "name": "SKIP_PARENT_CHECK",
-      "verdict": "test_only",
-      "why": "Declared under #[cfg(test)] in the survival sabotage module; a `Cell<bool>` switch. Absent from shipped binaries."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promoted_cohort/survival.rs",
-      "name": "UNFED",
-      "verdict": "test_only",
-      "why": "Declared under #[cfg(test)] in the survival sabotage module; a `Cell<bool>` switch. Absent from shipped binaries."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/survival_diag.rs",
       "name": "MINOR_SEQ",
       "verdict": "not_a_gc_pointer",
@@ -509,18 +441,6 @@
       "name": "FAST_PATH_HITS",
       "verdict": "test_only",
       "why": "#[cfg(test)] Cell<u64> count of fast-path answers the trigger watermark gave on this thread, so a test can assert the fast path was taken. It stores only a count and is absent from shipped binaries."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/verify_diag.rs",
-      "name": "LAST_VERIFY_BUDGETED_COMPLETIONS",
-      "verdict": "not_a_gc_pointer",
-      "why": "#9965 verifier attribution: per-thread `Cell<u64>` storing the preceding verifier invocation's budgeted-cycle completion count. It is compared with the current count to derive the diagnostic `after_budgeted_step` boolean and can never contain a heap pointer or NaN-boxed value."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/verify_diag.rs",
-      "name": "VERIFY_MINOR_ORDINAL",
-      "verdict": "not_a_gc_pointer",
-      "why": "#9965 verifier attribution: per-thread `Cell<u64>` monotonically counting evacuation-verifier invocations so failure and success diagnostics can label the minor ordinal. It stores only a saturating counter, never a heap pointer or NaN-boxed value."
     },
     {
       "file": "crates/perry-runtime/src/hot_diag.rs",
@@ -1638,10 +1558,10 @@
       "verdict": "weak_heap_change_cache",
       "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard.",
       "sources": {
-        "crates/perry-runtime/src/string/intern.rs": "f40f502713e6db10e3076416be90d6d2dae74000f16b697c463f30ae00ae006a",
+        "crates/perry-runtime/src/string/intern.rs": "69512645a2012ad31c6299e44275b232f1fc292736edc6fa9ba144eec4a6e365",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
         "crates/perry-runtime/src/string/concat.rs": "4348a1f8fce1d418b2ee8dcf5688e2066ef24d23c4b2a36825ba6768232a7e33",
-        "crates/perry-runtime/src/gc/malloc.rs": "a20380b343595fc00e8aa8fa0484bb86022fa0a910e0e9549f3867e46b89df38"
+        "crates/perry-runtime/src/gc/malloc.rs": "9bd50317f7f8057601dfb85a95e1678f4d449542717b1986f31631a7abdae8e9"
       }
     },
     {
@@ -1793,12 +1713,6 @@
       "name": "TEST_INLINE_DECOMMITS",
       "verdict": "not_a_gc_pointer",
       "why": "Test-only per-thread numeric count of calls to decommit_payload_pages. Pin-lifetime witnesses compare the count to detect premature OS advice even when macOS retains page contents. It stores no owner, payload address or JS value and is absent from production builds."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/idle_compact.rs",
-      "name": "TEST_PASS_CHEAP_GATES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Test-only Boolean allowing idle-compaction prediction fixtures to pass the cheap admission gates. It stores no heap state, block address, selected object or callback; compaction state and page selection remain separate."
     },
     {
       "file": "crates/perry-runtime/src/gc/image_cells.rs",
@@ -2222,7 +2136,7 @@
       "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
       "name": "SATB_LOG",
       "verdict": "non_moving_snapshot",
-      "why": "Only a full mark arms the per-thread log, after installing the valid-pointer set. It stores raw words, including pointer-width slots on wasm32. The log drains through incremental_mark_barrier_value when full and at each mark step. enter_open_full drains before a copying minor can move young words. Disarming clears the log before removing the shading pointer.",
+      "why": "Only a full mark arms the per-thread log, after installing the valid-pointer set. It stores raw words, including pointer-width slots on wasm32. The log drains through incremental_mark_barrier_value when full and at each mark step. enter_open_full drains before a young collection inside the open full can free young cells, and again when it ends. No object moves. Disarming clears the log before removing the shading pointer.",
       "window": {
         "start": {
           "file": "crates/perry-runtime/src/gc/barrier/satb.rs",
@@ -2238,9 +2152,9 @@
         },
         "sources": {
           "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
-          "crates/perry-runtime/src/gc/barrier/mod.rs": "99610a92af4a05bb1cd84f348863fdb34fde65527d97187c6a70cc6163005169",
-          "crates/perry-runtime/src/gc/policy/budgeted.rs": "915e5e884ad8811691bd59ec00ea22101ba01fddfcb5b78e272c183ff853feaa",
-          "crates/perry-runtime/src/gc/mod.rs": "96ac3c3ea9159999cadce505d3ddd2b4a8f49ae0703a78ffa0fc857ef569ef35",
+          "crates/perry-runtime/src/gc/barrier/mod.rs": "a139d5539167576068f4232a4f6ef1a5aeb1a41b9ba0a6f30c50b48342e8e89b",
+          "crates/perry-runtime/src/gc/policy/budgeted.rs": "239660f3484f6b5df7ace292ec4c3128367baa5ceaee8296fa0a50195eaa9041",
+          "crates/perry-runtime/src/gc/mod.rs": "8e5a6a7e88e13da43610c47262f0be733185373137480002ef679ba147a0742f",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
         }
       }
@@ -2256,12 +2170,6 @@
       "name": "SATB_LOG_SABOTAGED",
       "verdict": "test_only",
       "why": "3d1660ffd7: #[cfg(test)] thread_local! Cell<bool> (satb.rs:155-158) read by satb_log_value (line 115) so a fixture can drop every logged word. Absent from shipped builds."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copying.rs",
-      "name": "OPEN_JUDGED_SABOTAGED",
-      "verdict": "test_only",
-      "why": "9869880e02: declared in the #[cfg(test)] thread_local! block of copying.rs (lines 828-840, beside UNTRACED_DECLINE_REASON) and read at line 1348 so the R-OPEN-JUDGED fixture can let the opening minor skip its trace. Absent from shipped builds."
     },
     {
       "file": "crates/perry-runtime/src/gc/cycle.rs",
@@ -2282,12 +2190,6 @@
       "why": "3d1660ffd7: #[cfg(test)] thread_local! Cell<bool> (ephemeron.rs:47-53) read by discover_sabotaged so the weak-growth fixture can skip ephemeron discovery in the store barrier; discover_sabotaged is a constant false without cfg(test). Absent from shipped builds."
     },
     {
-      "file": "crates/perry-runtime/src/gc/mark/promotion_record.rs",
-      "name": "STATE",
-      "verdict": "not_a_gc_pointer",
-      "why": "fd38774512: per-thread RefCell<State> (Off, Recording(map), Ready(map)) of PtrHashMap<usize, PromotedBlock {liveness, extent, bytes}>. The keys are arena BLOCK data base addresses of blocks a copying minor promoted in place and the values are sizes and a liveness enum: facts about blocks, not object cells, no NaN-boxed value and nothing visited by the collector. The record lives for one safepoint: begin_recording opens it for the minor, finish_recording keeps it for the promoted-cohort full that may follow at the same safepoint, ready_blocks hands it to the survival probe, and discard (promotion_record.rs:58-66, safepoint.rs:367-378) empties it before the mutator resumes."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/old_free.rs",
       "name": "PROMOTION_EXTENT",
       "verdict": "not_a_gc_pointer",
@@ -2298,12 +2200,6 @@
       "name": "LAST_RECLAIMED",
       "verdict": "test_only",
       "why": "fd38774512: #[cfg(test)] thread_local! RefCell<Vec<usize>> (dead_blocks.rs:77-80) of the block bases the last sweep reclaimed whole, read by last_reclaimed_block_bases and written at line 136 for test assertions. Absent from shipped builds."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "TEST_OLD_HOLES_BYTES",
-      "verdict": "test_only",
-      "why": "e81c4fc37a: #[cfg(test)] thread_local! Cell<Option<usize>> (promote_in_place.rs:332-334) overriding the old-hole byte count a minor reads (line 326). Absent from shipped builds."
     },
     {
       "file": "crates/perry-runtime/src/node_stream_constructors/birth_memo.rs",
@@ -2372,12 +2268,6 @@
       "why": "Boolean state flag for young large birth colour sabotaged. The type cannot encode an address."
     },
     {
-      "file": "crates/perry-runtime/src/arena/copy_bump.rs",
-      "name": "STALE_CURSOR",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for stale cursor. The type cannot encode an address."
-    },
-    {
       "file": "crates/perry-runtime/src/arena/walk.rs",
       "name": "YOUNG_CLEAN_END_SABOTAGED",
       "verdict": "not_a_gc_pointer",
@@ -2420,30 +2310,6 @@
       "why": "Total allocation size in bytes for old-bit births."
     },
     {
-      "file": "crates/perry-runtime/src/gc/copy_place.rs",
-      "name": "OLD_ALLOCATORS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for old allocators. The type cannot encode an address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copy_place.rs",
-      "name": "SKIP_MOVE_HOOK",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for skip move hook. The type cannot encode an address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copying_array_scan.rs",
-      "name": "DROP_LAST_ELEMENT",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for drop last element. The type cannot encode an address."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copying_array_scan.rs",
-      "name": "FORGET_REMEMBERING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for forget remembering. The type cannot encode an address."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/cycle.rs",
       "name": "YOUNG_JUDGED_SABOTAGED",
       "verdict": "not_a_gc_pointer",
@@ -2478,12 +2344,6 @@
       "name": "IMMORTAL_KEY_SABOTAGE",
       "verdict": "test_only",
       "why": "Test fixture for external_weak.rs recording immortal key sabotage. No production storage."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/leaf_service.rs",
-      "name": "KEEP_FREED_STUB_TARGET",
-      "verdict": "not_a_gc_pointer",
-      "why": "Boolean state flag for keep freed stub target. The type cannot encode an address."
     },
     {
       "file": "crates/perry-runtime/src/gc/minor_in_cycle.rs",
@@ -2646,24 +2506,6 @@
       "name": "LIMIT_DRAINS",
       "verdict": "test_only",
       "why": "Test fixture for budgeted.rs recording limit drains. No production storage."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "BOUNDED_PROBES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Number of bounded collection probes."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "BOUNDED_PROBES_CAPPED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Count of probes reaching their work cap."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "LAST_BOUNDED_PROBE_MARKED_BYTES",
-      "verdict": "test_only",
-      "why": "Test fixture for promote_in_place.rs recording last bounded probe marked bytes. No production storage."
     },
     {
       "file": "crates/perry-runtime/src/gc/telemetry.rs",
@@ -3280,6 +3122,119 @@
       "name": "FUNCTION_INTRINSICS_BUILDING",
       "verdict": "not_a_gc_pointer",
       "why": "Boolean reentrancy guard for installing the function intrinsics."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/barrier_arming.rs",
+      "name": "REMEMBERED_SET_RECONSTRUCTED",
+      "verdict": "not_a_gc_pointer",
+      "why": "Boolean: this thread has rebuilt its remembered set. The type cannot encode an address."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/barrier_arming.rs",
+      "name": "RECONSTRUCT_CENSUS",
+      "verdict": "not_a_gc_pointer",
+      "why": "RememberedReconstructCensus: counters of the last remembered-set rebuild. No address."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/barrier_arming.rs",
+      "name": "TEST_ARMED_OVERRIDE",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] Cell<Option<bool>> overriding the barrier-armed answer."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/malloc.rs",
+      "name": "MALLOC_REGISTRY_REBUILD_COUNT",
+      "verdict": "not_a_gc_pointer",
+      "why": "Count of malloc-registry rebuilds."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/noroots.rs",
+      "name": "RETS",
+      "verdict": "not_a_gc_pointer",
+      "why": "PHEAP_KEEPS=who only: (stack slot address, return address) pairs of one scan. Neither names a heap cell."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/noroots.rs",
+      "name": "CODE",
+      "verdict": "not_a_gc_pointer",
+      "why": "PHEAP_KEEPS=who only: the executable address ranges of the process."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/noroots.rs",
+      "name": "FUNCTION_SLOTS",
+      "verdict": "not_a_gc_pointer",
+      "why": "PHEAP_KEEPS=class only: code address of a compiled function to its (register, offset) slot list."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/policy/safepoint.rs",
+      "name": "SERVING_OWED",
+      "verdict": "not_a_gc_pointer",
+      "why": "Boolean: owed releases are being served. The type cannot encode an address."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/policy/safepoint.rs",
+      "name": "SCAN_SERVICE_SABOTAGED",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] Boolean that turns the runtime service points off for the scan-target fixtures."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/roots.rs",
+      "name": "FFI_MUTABLE_ROOT_SCANNERS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Function pointers of the root scanners native packages register. Code addresses, not heap cells."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/tenuring.rs",
+      "name": "YOUNG_TRACE_FIXED",
+      "verdict": "not_a_gc_pointer",
+      "why": "Three durations in nanoseconds of the last young collection."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/shapes.rs",
+      "name": "RECYCLED_KEYS_CHECK_SUPPRESSED",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] Boolean that suppresses the recycled-keys check for a fixture."
+    },
+    {
+      "file": "crates/perry-runtime/src/string/intern.rs",
+      "name": "IMAGE_STORAGE_SABOTAGE",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] fieldless enum that selects one atom-table fault for a fixture."
+    },
+    {
+      "file": "crates/perry-runtime/src/weakref.rs",
+      "name": "WEAK_HOLDERS",
+      "verdict": "covered_elsewhere",
+      "scanner": "gc::dead_owner post-trace prune -> weakref::prune_dead_weak_holders",
+      "why": "Weak registry of WeakRef and FinalizationRegistry wrappers. It must not keep a wrapper alive, so no root scanner visits it. Nothing moves, so an address stays valid while its cell lives, and the post-trace prune of every collection drops a dead wrapper before its cell is reused."
+    },
+    {
+      "file": "crates/perry-runtime/src/perf_hooks.rs",
+      "name": "PERF_ENTRY_KEYS_ARRAY",
+      "verdict": "covered_elsewhere",
+      "scanner": "object::side_table_roots::scan_shape_cache_roots_mut",
+      "why": "Identity of the entry shape. js_object_alloc_with_shape takes the key list from the per-thread shape cache, which roots it for the life of the thread and never drops an entry. Nothing moves, so the recorded address stays that list."
+    },
+    {
+      "file": "crates/perry-runtime/src/perf_hooks.rs",
+      "name": "RESOURCE_ENTRY_KEYS_ARRAY",
+      "verdict": "covered_elsewhere",
+      "scanner": "object::side_table_roots::scan_shape_cache_roots_mut",
+      "why": "Identity of the PerformanceResourceTiming entry shape. js_object_alloc_with_shape takes the key list from the per-thread shape cache, which roots it for the life of the thread and never drops an entry. Nothing moves, so the recorded address stays that list."
+    },
+    {
+      "file": "crates/perry-runtime/src/perf_hooks.rs",
+      "name": "NODE_TIMING_KEYS_ARRAY",
+      "verdict": "covered_elsewhere",
+      "scanner": "object::side_table_roots::scan_shape_cache_roots_mut",
+      "why": "Identity of the nodeTiming entry shape. js_object_alloc_with_shape takes the key list from the per-thread shape cache, which roots it for the life of the thread and never drops an entry. Nothing moves, so the recorded address stays that list."
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/diagnostics.rs",
+      "name": "DIAG_CHANNEL_BY_KEY",
+      "verdict": "covered_elsewhere",
+      "scanner": "node_submodules::scan_node_submodule_singleton_roots_mut",
+      "why": "Lookup from a channel name to its id. A symbol name is owned and rooted by DIAG_CHANNELS[id].name, and eviction removes both rows together. Nothing moves, so the symbol address stays the key while the channel exists."
     }
   ],
   "_FRONTIER_README": "Identity-pinned debt ratchet over new perry-ui* candidates and otherwise-unclassified core raw/Perry TLS declarations (see the census docstring, “The identity-pinned frontier”). A new uncovered holder fails until it is scanned, receives a researched holders verdict, or is deliberately pinned as debt. Moving a researched false positive to holders graduates it from this list. A fixed or classified holder makes its old frontier pin stale, so the receipt must be deleted.",
@@ -3505,14 +3460,6 @@
       "name": "REMEMBERED_SET"
     },
     {
-      "file": "crates/perry-runtime/src/gc/copying.rs",
-      "name": "UNTRACED_DECLINE_REASON"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/copying_object_scan.rs",
-      "name": "PLAN_ATTEMPTS"
-    },
-    {
       "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
       "name": "TEST_MALLOC_TRIM_CALLS"
     },
@@ -3523,30 +3470,6 @@
     {
       "file": "crates/perry-runtime/src/gc/cycle_malloc_trim.rs",
       "name": "TEST_MIMALLOC_PURGES"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/forwarding.rs",
-      "name": "REFUSALS_BY_WALK"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/forwarding.rs",
-      "name": "REFUSED_FORWARDING_SOURCES"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/forwarding.rs",
-      "name": "REFUSED_FORWARDING_TARGETS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/forwarding.rs",
-      "name": "REPORTED_SOURCES"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/forwarding.rs",
-      "name": "REPORTED_TARGETS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/fromspace_scan.rs",
-      "name": "SNAPSHOT_PAGES"
     },
     {
       "file": "crates/perry-runtime/src/gc/json_defer.rs",
@@ -3663,34 +3586,6 @@
     {
       "file": "crates/perry-runtime/src/gc/policy/major_pacing.rs",
       "name": "TEST_PACING_ARENA_IN_USE"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "FIRST_CYCLE_PROMOTION_ATTEMPTS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "FIRST_CYCLE_PROMOTION_ROLLBACKS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "IN_PLACE_PROMOTED_OBJECTS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "IN_PLACE_PROMOTION_CYCLES"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "UNTRACED_PROMOTED_OBJECTS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "UNTRACED_PROMOTION_CYCLES"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/promote_in_place.rs",
-      "name": "YOUNG_CAPACITY_CREDIT"
     },
     {
       "file": "crates/perry-runtime/src/gc/roots.rs",
@@ -4398,6 +4293,10 @@
     {
       "file": "crates/perry-runtime/src/component/persistent/poll.rs",
       "name": "DRIVERS"
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/noroots.rs",
+      "name": "PENDING"
     }
   ]
 }

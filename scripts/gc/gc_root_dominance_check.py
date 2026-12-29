@@ -38,7 +38,7 @@ Usage
     python3 scripts/gc/gc_root_dominance_check.py .perry-trace/llvm --moving-only
 
 The WASI platform emits every root store in the `@js_shadow_slot_bind`
-call form; native targets use the statepoint mode.
+call form; native targets have no root records (the collector scans the stack).
 `PERRY_GC_MOVING_LOOP_POLLS=1` is what puts `js_gc_loop_safepoint` in the IR,
 which is what the `MOVING` classification keys on.
 
@@ -1659,9 +1659,8 @@ def is_collecting(callee):
 # Measured on the gate corpus at the commit that added these six names: 55
 # `--stale-registers` uses have an emitted property-GET helper in their window
 # and 31 of them classified `MOVING: no`, so `--moving-only` dropped all 31 —
-# including the shape that faults deterministically under
-# `PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800` at zod's
-# `clone`. The protector and the checker disagreed and the checker was wrong.
+# including a shape at zod's `clone` that faults deterministically when run.
+# The run and the checker disagreed and the checker was wrong.
 #
 # The premise for each addition is the SAME premise the set already grants
 # `js_object_get_field_by_name`: it runs a user getter through a transmuted
@@ -4627,9 +4626,8 @@ __SAFEPOINT__
 
 # The property-GET window, both directions.
 #
-# This is the shape at which `--stale-registers` and
-# `PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800`
-# disagreed at zod's `clone(schema, def, params)`: the protector faulted
+# This is the shape at which `--stale-registers` and a run under from-space
+# protection disagreed at zod's `clone(schema, def, params)`: the run faulted
 # deterministically, the checker classified the window `MOVING: no`, and
 # `--moving-only` — the arm `gc-root-dominance.yml` gates on — dropped it. The
 # checker was the wrong one. `POLL_CAPABLE_RUNTIME` held
@@ -7325,7 +7323,7 @@ entry.0:
                   "and routes a Proxy to js_proxy_get (:84), so a register held "
                   "across it MUST classify MOVING and survive --moving-only. "
                   f"Got {pget_moving!r}. This is the shape that faults under "
-                  "PERRY_GC_PROTECT_FROMSPACE_DEPTH=800 at zod's `clone` while "
+                  "under from-space protection at zod's `clone` while "
                   "the checker called the window non-moving; a gate that cannot "
                   "see a live bug is the failure mode this whole file exists "
                   "to avoid.", file=sys.stderr)

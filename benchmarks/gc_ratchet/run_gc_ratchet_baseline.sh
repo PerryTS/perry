@@ -19,7 +19,7 @@
 #
 # --check  measure and compare against the pinned artifact under the
 #          `pinned_host` profile, which gates RSS and wall time as well as
-#          retention and the evacuation counters. Default.
+#          retention and the collection counters. Default.
 # --pin    overwrite the pinned artifact. Do this ONLY when a shift has been
 #          reviewed and accepted. Re-pinning to make a red gate go green defeats
 #          the entire point of the ratchet.

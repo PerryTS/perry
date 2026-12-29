@@ -11,6 +11,7 @@
 # Rows per program
 #   verify  PHEAP_VERIFY=1: exit 0, the expected output, `[pheap-exit] verify=ok`.
 #   poison  PHEAP_POISON=1: exit 0, the expected output, a `[poison]` report.
+#   off     (stress programs) no switch: the expected output, no checker line.
 # The stress programs must also collect (young and full collections counted
 # from the exit report), so a heap that never collects cannot pass.
 #
@@ -91,6 +92,24 @@ run_checked() {
   fi
 }
 
+# run_off <row> <expected> <out> <err> -- <env and command...>: the checkers are
+# silent when nobody asked for them.
+run_off() {
+  local row=$1 expected=$2 out=$3 err=$4
+  shift 5
+  run_limited "$RUN_TIMEOUT" env -u PHEAP_VERIFY -u PHEAP_POISON -u PHEAP_EXIT_REPORT "$@" > "$out" 2> "$err"
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    fail "$row rc=$rc: exit status"
+  elif ! same_output "$expected" "$out"; then
+    fail "$row rc=$rc: output differs from node"
+  elif grep -aqE '^\[(pheap-exit|poison)' "$err"; then
+    fail "$row rc=$rc: a checker reported although it is off"
+  else
+    pass "$row rc=$rc"
+  fi
+}
+
 # run_sabotage <row> <expected> <out> <err> -- <env and command...>: must fail.
 run_sabotage() {
   local row=$1 expected=$2 out=$3 err=$4
@@ -157,6 +176,11 @@ PROG
   [ "$failed" -eq "$before" ] || { echo "self-test: a crashing sabotage run was not counted as caught"; bad=1; }
   SABOTAGE_RUNS=2 run_sabotage "self-test sabotage wrong" "$t/expected" "$t/out" "$t/err" -- MODE=wrong bash "$t/prog" >/dev/null
   [ "$failed" -eq "$before" ] || { echo "self-test: a wrong-output sabotage run was not counted as caught"; bad=1; }
+  before=$failed
+  run_off "self-test off silent" "$t/expected" "$t/out" "$t/err" -- MODE=noreport bash "$t/prog" >/dev/null
+  [ "$failed" -eq "$before" ] || { echo "self-test: a silent run was not accepted as off"; bad=1; }
+  run_off "self-test off talks" "$t/expected" "$t/out" "$t/err" -- MODE=good bash "$t/prog" >/dev/null
+  [ "$failed" -eq $((before + 1)) ] || { echo "self-test: a checker that reports while off did not fail"; bad=1; }
   before=$failed
   SABOTAGE_RUNS=2 run_sabotage "self-test sabotage survives" "$t/expected" "$t/out" "$t/err" -- MODE=good bash "$t/prog" >/dev/null
   [ "$failed" -eq $((before + 1)) ] || { echo "self-test: a sabotage run that passes did not fail the gate"; bad=1; }
@@ -231,6 +255,10 @@ for source in "$root"/benchmarks/gc_ratchet/probes/*.ts "$root"/tests/fixtures/g
     -- PHEAP_VERIFY=1 $small "$bin"
   run_checked "$name poison" poison "$work/$name.expected" "$work/$name.poison.out" "$work/$name.poison.err" "$stress" \
     -- PHEAP_POISON=1 "$bin"
+
+  if [ "$stress" = 1 ]; then
+    run_off "$name off" "$work/$name.expected" "$work/$name.off.out" "$work/$name.off.err" -- "$bin"
+  fi
 
   if [ "$name" = gcstress ]; then
     run_sabotage "$name sabotage nostack (poison)" "$work/$name.expected" "$work/$name.sab.out" "$work/$name.sab.err" \

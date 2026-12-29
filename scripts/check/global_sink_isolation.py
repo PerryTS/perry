@@ -104,6 +104,8 @@ def rel(path) -> str:
 PAIRS = {"{": "}", "(": ")", "[": "]"}
 SOURCE_TOKEN = re.compile(r"::|[{};]|[A-Za-z_][A-Za-z0-9_]*")
 ASSERTED_IDENT = re.compile(r"[A-Z][A-Z0-9_]{2,}")
+# `usize::MAX` names a constant of the primitive type, never a crate static.
+PRIMITIVE_CONST = re.compile(r"(?<![\w:])(?:[iu](?:8|16|32|64|128|size)|f32|f64)::[A-Z][A-Z0-9_]*\b")
 
 
 def local_associated_constants(source: str) -> set[str]:
@@ -125,6 +127,7 @@ def referenced_idents(code: str, constants=frozenset()) -> set[str]:
     """
     for constant in constants:
         code = re.sub(r"(?<![\w:])" + re.escape(constant) + r"\b", "0", code)
+    code = PRIMITIVE_CONST.sub("0", code)
     scopes = [set()]
     pending = [set()]
     referenced = set()
@@ -497,6 +500,7 @@ pub(crate) fn test_clear_prose() {
 pub(crate) fn test_clear_local_shadows() {
     { const BARE_TABLE: u64 = 1; let _ = BARE_TABLE; }
     { let BARE_TABLE = 2; let _ = BARE_TABLE; }
+    let _ = usize::BARE_TABLE;
 }
 fn get_bare_table() -> u64 { *BARE_TABLE.lock().unwrap() }
 pub(crate) fn test_clear_cross_body() {

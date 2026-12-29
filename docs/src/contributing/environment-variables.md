@@ -351,8 +351,6 @@ row: the test that reads one says what it does.
 | `PERRY_LLVM_DIFF_DIR` | directory | Writes both versions here when `PERRY_LLVM_INPROCESS=diff` finds a difference. |
 | `PERRY_LLVM_INPROCESS` | `0`, `1`, `native`, `diff` (chosen by size) | Selects whether LLVM runs inside Perry or as a separate program, or compares the two. |
 | `PERRY_DIALECT_DUMP` | directory | Writes a function here that LLVM rejects. |
-| `PERRY_LL_RS4GC_MAX_INSTRS` | number | Limits the size of a function that LLVM prepares for the collector. |
-| `PERRY_DEBUG_ASM_MAP` | `1` | Makes a debug build take the way through assembly text. |
 | `PERRY_DEBUG_INIT` | `1` | Prints the name of each module before it runs. |
 | `PERRY_ALLOW_PARTIAL_CODEGEN` | `1` | Links although a module failed to compile, with empty code in its place. |
 | `PERRY_ENTRY_SYMBOL` | name (`main`) | Sets the name of the start function. |
@@ -637,27 +635,19 @@ row: the test that reads one says what it does.
 | Variable | Values | What it does |
 |---|---|---|
 | `PERRY_GC_TRACE` | `1` | Prints one JSON line per collection. |
+| `PHEAP_VERIFY` | `1` | Checks the whole heap each time a thread takes a new run of cells and after each collection; a program with a large heap gets very slow. |
+| `PHEAP_POISON` | `1` | Overwrites and blocks the memory of freed objects, so the program stops when it uses one. |
 | `PERRY_GC_DIAG` | `1` | Prints messages of the collector. |
 | `PERRY_GC_CENSUS` | file | Writes the number and size of living objects by kind. |
 | `PERRY_GC_INSTRUMENTS` | `1` | Links the runtime that contains the tools of this list; set it when you compile. |
 | `PERRY_GC_SCHEDULE_SEED` | number | Collects at random places that depend on this number, to find a fault again. |
 | `PERRY_GC_SCHEDULE_RATE` | share from 0 to 1 | Sets how often that happens. |
 | `PERRY_GC_SCHEDULE_ALLOC_KB` | kilobytes | Sets how much must be allocated between two such places. |
-| `PERRY_GC_FORCE_EVACUATE` | `1` | Moves every living object in each small collection. |
-| `PERRY_GC_PROTECT_FROMSPACE` | `1`, `poison` (off) | Stops the program when it uses an address from which an object has moved; `poison` only overwrites the old place. |
-| `PERRY_GC_PROTECT_FROMSPACE_DEPTH` | number | Sets for how many collections such addresses stay blocked. |
-| `PERRY_GC_PROTECT_FROMSPACE_HOLDERS` | `1` | Names the objects that still hold such an address. |
 | `PERRY_GC_PROTECT_OLD_SWEEP` | `1` | Stops the program when it uses an old object that was freed. |
-| `PERRY_GC_POISON_FROMSPACE` | `1` | Overwrites the memory from which objects have moved. |
-| `PERRY_GC_FROMSPACE_SCAN` | `1` | Looks for such addresses in the heap after a collection. |
-| `PERRY_GC_FROMSPACE_SCAN_ABORT` | `1` | Stops the program when it finds one. |
-| `PERRY_GC_SCAN_NATIVE_STACK` | `1` | Looks for such addresses on the stack. |
-| `PERRY_GC_SCAN_NATIVE_STACK_ABORT` | `1` | Stops the program when it finds one. |
 | `PERRY_GC_VERIFY_ARRAY_HOLES` | `1` | Checks the unused end of each array. |
 | `PERRY_GC_VERIFY_EVACUATION` | `1` | Checks that no reference to a moved object is left. |
 | `PERRY_GC_VERIFY_MARK` | `1` | Checks that every reachable object was marked. |
 | `PERRY_GC_VERIFY_RS_NONFATAL` | `1` | Prints a missing note about an object instead of stopping. |
-| `PERRY_GC_NATIVE_SLOT_VERIFY` | `1` | Checks the stack places that the collector knows. |
 | `PERRY_GC_STACKMAP_TRACE` | `1` | Prints how the collector reads the stack. |
 | `PERRY_GC_STACK_MAP_CROSSCHECK` | `1` | Compares the two tables that describe the stack. |
 | `PERRY_GC_STACK_MAP_EAGER` | `1` | Builds both tables at the start. |
@@ -691,15 +681,11 @@ row: the test that reads one says what it does.
 |---|---|---|
 | `PERRY_GEN_GC` | `0` | Collects new objects apart from old ones. |
 | `PERRY_GC_ARENA_REBASELINE_ALL` | `0` | Sets the next start point after every kind of collection. |
-| `PERRY_GC_IDLE_COMPACT` | `0` | Compacts the heap when the program is idle. |
-| `PERRY_GC_IDLE_COMPACT_BLOCKS` | `0` | Chooses whole blocks for that. |
 | `PERRY_GC_IDLE_RECLAIM` | `0` | Frees memory when the program is idle. |
 | `PERRY_GC_INCREMENTAL` | `0` | Does a full collection in small steps. |
 | `PERRY_GC_MALLOC_PURGE` | `0` | Hands free memory back to the system after a collection. |
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
-| `PERRY_GC_OLD_DEFRAG` | `0` | Compacts old objects. |
 | `PERRY_GC_PAGE_CLASS_TABLE` | `0` | Finds the kind of a memory page in a table. |
-| `PERRY_GC_PROMOTE_IN_PLACE` | `0` | Makes a full block old without moving its objects. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
 | `PERRY_LAZY_STACK_MAPS` | `0` | Reads the description of the stack only when it is needed. |

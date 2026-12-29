@@ -65,9 +65,9 @@ The generic JavaScript value ABI is a 64-bit NaN-boxed word. Proven native value
 
 ### Garbage Collection
 
-The per-thread tracing collector combines copying nursery collection, non-moving fallbacks and full mark-sweep. Native roots use LLVM statepoints; supported fallback targets use shadow frames. Runtime root scanners cover globals and side tables. Conservative stack scanning is diagnostic-only. Adaptive aging, large young storage and whole-block promotion have separate policies.
+Each thread has its own tracing, generational collector on a non-moving page heap. Native targets find references by scanning the stack; wasm and some other targets use shadow frames. Runtime root scanners cover globals and side tables.
 
-See [Internals → Memory Model](../internals/memory-model.md) for the full picture (NaN-boxing, heap layout, root discovery, generational behaviour, env-var escape hatches).
+See [Internals → Garbage collector](../internals/garbage-collector.md) for the collector and [Memory Model](../internals/memory-model.md) for value representation.
 
 ### Handle-Based UI
 

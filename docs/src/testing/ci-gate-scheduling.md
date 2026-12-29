@@ -133,7 +133,6 @@ and most likely to delay a run:
 | workflow | cron | runner of the heavy job |
 |---|---|---|
 | `gc-ratchet` | `7 */6 * * *` | `macos-14` |
-| `gc-moving-witnesses` | `12 */6 * * *` | `ubuntu-latest` |
 | `gc-root-dominance` | `17 */6 * * *` | `macos-14` (×2) |
 | `auto-opt-app-patterns` | `22 */6 * * *` | `ubuntu-latest` |
 | `tls-budget` | `27 */6 * * *` | `macos-14` |

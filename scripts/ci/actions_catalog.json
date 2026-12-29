@@ -284,38 +284,6 @@
           "validation_only_events": []
         },
         {
-          "id": "gc-moving-witnesses",
-          "file": "gc-moving-witnesses.yml",
-          "original_events": {
-            "pull_request": {
-              "types": [
-                "opened",
-                "synchronize",
-                "reopened",
-                "labeled"
-              ]
-            },
-            "schedule": [
-              {
-                "cron": "12 */6 * * *"
-              }
-            ],
-            "push": {
-              "tags": [
-                "v*"
-              ]
-            },
-            "workflow_dispatch": null
-          },
-          "inputs": {},
-          "parent_input_map": {},
-          "pr_label": "run-extended-tests",
-          "required_jobs": [
-            "gc-moving-witnesses"
-          ],
-          "validation_only_events": []
-        },
-        {
           "id": "gc-native-roots",
           "file": "gc-native-roots.yml",
           "original_events": {
@@ -451,7 +419,6 @@
           "options": [
             "all",
             "gc-ratchet",
-            "gc-moving-witnesses",
             "gc-native-roots",
             "gc-root-dominance",
             "gc-parse-churn-gate",

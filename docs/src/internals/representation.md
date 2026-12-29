@@ -215,12 +215,13 @@ NaN, the infinities, `-0`, fractions and out-of-range integers fail the I32 chec
 - An address derived from a pointer, such as the data of a typed array, lives only
   between two safepoints and is computed again after each one.
 
-`scripts/gc/gc_repsel_matrix.sh` runs the cases in the `representation/` and `gc/` folders
-of `tests/parity/` under every collector mode. A new representation puts its case in a
-`representation/` folder and extends
+`scripts/gc/gc_repsel_matrix.py` runs the cases in the `representation/` and `gc/` folders
+of `tests/parity/` with each representation switched off in turn, while the collector runs
+often and checks the whole heap. A new representation puts its case in a
+`representation/` folder, gets an arm in that script, and extends
 `tests/parity/language/object/representation/gc-stress.ts`, which allocates enough to
-make the collector run. An arm whose collector never ran counts as unverified, not as
-passed; `tests/parity/gc_matrix_inert_arms.txt` lists the arms known to be so.
+make the collector run. The matrix fails when an arm hardly ever collected, and when an
+arm with a broken collector was not caught.
 
 ## 14. Fields and arrays keep their layout
 

@@ -943,17 +943,6 @@ jobs:
           python3 scripts/check/check_llvm_corpus_currency.py --self-test
           python3 scripts/check/check_llvm_corpus_currency.py
 
-      # #9925. Both native root-dominance corpus generators scraped the
-      # production statepoint pass constant from inprocess.rs, so splitting
-      # that module left the scheduled gate unable to emit either corpus. The
-      # shared reader follows the unique declaration across codegen modules;
-      # keep its parser and the live repository lookup in required lint.
-      - name: Statepoint pass source reader
-        if: ${{ !cancelled() }}
-        run: |
-          python3 scripts/check/read_statepoint_rewrite_passes.py --self-test
-          python3 scripts/check/read_statepoint_rewrite_passes.py --check
-
       # #7877, second round. The knob audit above covers env-var names; it says
       # nothing about the paths and numbers the same pages state. Both drifted:
       # the memory-model source map pointed at a `gc.rs` deleted in the module
@@ -993,19 +982,6 @@ jobs:
         run: |
           python3 scripts/check/check_string_tag_tests.py --self-test
           python3 scripts/check/check_string_tag_tests.py
-
-      # #7970. `gc_evacuation_liveness_assert.py` is the liveness gate for every
-      # forced-evacuation arm, and it reads ONLY `[gc-copy-minor]` lines, which
-      # exist only under `PERRY_GC_DIAG=1`. When an arm forgot that flag the
-      # assert reported "the forced-evacuation arm evacuated NOTHING" — sending
-      # readers to debug a collector that was in fact evacuating 16277 objects
-      # per run. It now separates "the instrument was off" from "the subject was
-      # dead", and this proves it still can, in both directions. Hermetic and
-      # instant, so it belongs in `lint` (a REQUIRED context) rather than only
-      # in the GC gate it serves — which is itself still red.
-      - name: GC evacuation-liveness assert can say no
-        if: ${{ !cancelled() }}
-        run: python3 scripts/gc/gc_evacuation_liveness_assert.py --self-test
 
       # Both checks read the same extern signatures. The wasm32 table must
       # stay current even on PRs that do not trigger the WASI workflow.
@@ -1191,23 +1167,12 @@ jobs:
           python3 scripts/ci/gc_gate_wiring_check.py --self-test
           python3 scripts/ci/gc_gate_wiring_check.py
 
-      # The other half of the same hazard (#7255). `gc_gate_wiring_check.py`
-      # asserts the matrix JOB can run; this asserts the matrix ARMS can fail.
-      # Four of the six PR-gating arms sat at copy-minor 0/50 for five weeks
-      # while the script's header advertised 12/22, because an all-UNVER table
-      # exits 0. Both checks are build-free, so they belong in `lint`:
-      # `--self-test` covers the red/green rule itself, `--check-registry`
-      # covers the known-inert list (names resolve to real arms, every entry
-      # cites an issue, and the matrix still calls the checker at all — a gate
-      # nobody invokes is the same hazard one level up).
-      - name: GC matrix liveness gate
+      # gc_gate_wiring_check.py asserts that the matrix job can run; this
+      # asserts that the matrix can say no: a failed cell, an arm that never
+      # collected, a sabotage arm nobody caught, a missing shard.
+      - name: GC matrix can say no
         if: ${{ !cancelled() }}
-        run: |
-          ./scripts/gc/gc_repsel_matrix.sh --self-test-liveness-parser
-          ./scripts/gc/gc_repsel_matrix.sh --self-test-fixture-env
-          python3 scripts/gc/gc_repsel_matrix_merge.py --self-test
-          python3 scripts/gc/gc_matrix_liveness_check.py --self-test
-          python3 scripts/gc/gc_matrix_liveness_check.py --check-registry
+        run: python3 scripts/gc/gc_repsel_matrix.py --self-test
 
       # Dark-test gate. Some of this repo's suites are driven by an explicit
       # registry rather than a glob, and a test file added without its registry
@@ -2531,29 +2496,29 @@ jobs:
   # ---------------------------------------------------------------------------
   # GC x representation-selection stress matrix
   #
-  # This is the only CI execution of the requires=move allocation-point arms
-  # over the representation corpus. PRs run the high-signal subset; sweep and
-  # full tiers run every arm. The final job id remains `gc-stress`, a blocking
-  # input to the tier fan-in; scripts/ci/gc_gate_wiring_check.py asserts it stays
-  # main-line reachable and able to fail (#7194).
+  # Every program of the gc/ and representation/ folders, in every arm, under
+  # the page heap's checkers, with frequent collections; two arms break the
+  # collector on purpose and must be caught. PRs run the high-signal subset;
+  # sweep and full tiers run every arm. The final job id remains `gc-stress`,
+  # a blocking input to the tier fan-in; scripts/ci/gc_gate_wiring_check.py
+  # asserts it stays main-line reachable and able to fail (#7194).
   #
   # The legacy write-barrier corruption-window hunts remain in the final job as
   # an informational continue-on-error step. Only that nondeterministic step is
-  # soft; matrix coverage, parity, liveness, and the GC instrument smoke gate.
+  # soft; matrix coverage, parity, liveness, and the page-heap gate are not.
   # Stable round-robin slices of the gc/ and representation/ folders. Full/sweep
   # tiers use four shards; the PR subset uses one (scripts/ci/ci_plan.py). Every
   # shard still runs every selected arm, so the complete cross-product remains
   # covered. fail-fast:false preserves evidence from all shards after a red.
   gc-stress-shard:
     name: gc-stress matrix (${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).gc_stress.total }})
-    # The gap-suite builds are this matrix's compiler and archives
+    # The gap-suite build is this matrix's compiler and archives
     # (ci_plan.py self-test: gc_stress runs on the gap_suite tiers).
-    needs: [plan, gap-suite-build, gap-suite-build-instr]
+    needs: [plan, gap-suite-build]
     if: >-
       always() &&
       fromJSON(needs.plan.outputs.plan).jobs.gc_stress &&
-      needs.gap-suite-build.result == 'success' &&
-      needs.gap-suite-build-instr.result == 'success'
+      needs.gap-suite-build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -2615,18 +2580,11 @@ jobs:
         with:
           name: gap-suite-fast-build
           path: target/release
-      - name: Download the instrumented build
-        uses: ./.github/actions/perry/actions/download-artifact # v8
-        with:
-          name: gap-suite-instr-build
-          path: target/release
       - name: Ensure the downloaded compiler is executable
         run: chmod +x target/release/perry
 
-      # Liveness is corpus-wide, so a shard defers only that verdict to the
-      # strict fan-in below. GNU timeout fires before the job cap: TERM lets
-      # the harness record the active file/environment and completed cells,
-      # leaving time for the always() artifact upload.
+      # What an arm must have collected is judged over the corpus, so a shard
+      # leaves that verdict to the strict fan-in below.
       - name: GC x representation-selection matrix shard ${{ matrix.shard }}
         env:
           MODE: ${{ fromJSON(needs.plan.outputs.plan).gc_stress.mode }}
@@ -2635,11 +2593,9 @@ jobs:
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=1m 75m \
-            ./scripts/gc/gc_repsel_matrix.sh \
-              --no-build \
+            python3 scripts/gc/gc_repsel_matrix.py \
               --arms "$MODE" \
               --shard "$SHARD/$TOTAL" \
-              --defer-liveness \
               --json "gc-repsel-matrix-$SHARD.json"
       - name: Upload shard report and interruption progress
         if: always()
@@ -2653,7 +2609,7 @@ jobs:
   # It rejects missing/duplicate/interrupted shards, proves every expected cell
   # appears exactly once, then applies liveness to the reconstructed corpus.
   gc-stress:
-    needs: [plan, gap-suite-build, gap-suite-build-instr, gc-stress-shard]
+    needs: [plan, gap-suite-build, gc-stress-shard]
     if: ${{ always() && fromJSON(needs.plan.outputs.plan).jobs.gc_stress }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -2692,11 +2648,11 @@ jobs:
           MODE: ${{ fromJSON(needs.plan.outputs.plan).gc_stress.mode }}
         run: |
           set -euo pipefail
-          python3 scripts/gc/gc_repsel_matrix_merge.py --self-test
-          python3 scripts/gc/gc_repsel_matrix_merge.py \
+          python3 scripts/gc/gc_repsel_matrix.py --self-test
+          python3 scripts/gc/gc_repsel_matrix.py --merge \
             --expect "$EXPECT" \
-            --mode "$MODE" \
-            --output gc-repsel-matrix.json \
+            --arms "$MODE" \
+            --json gc-repsel-matrix.json \
             gc-repsel-shards/gc-repsel-matrix-*.json
 
       # The remaining GC stress arms are aggregate-only. Repeating them in
@@ -2731,19 +2687,20 @@ jobs:
         with:
           name: gap-suite-fast-build
           path: target/release
-      - name: Download the instrumented build
-        uses: ./.github/actions/perry/actions/download-artifact # v8
-        with:
-          name: gap-suite-instr-build
-          path: target/release
       - name: Ensure the downloaded compiler is executable
         run: chmod +x target/release/perry
 
-      # GATING. The kill-policy requires every GC knob to have a live arm;
-      # gc_instrument_smoke asserts both the default-inert and stressed-live
-      # sides of the from-space/schedule instruments.
-      - name: GC rooting-bug instruments (inert-when-off, live-when-on)
-        run: ./scripts/gc/gc_instrument_smoke.sh target/release/perry
+      # GATING. The heap checkers: silent when off, live when on, and able to
+      # fail (sabotage rows). Node gives the reference output.
+      - name: Setup Node.js
+        uses: ./.github/actions/perry/actions/setup-node # v7
+        with:
+          node-version-file: .node-version
+      - name: Page-heap gate (heap checkers and sabotage rows)
+        run: |
+          set -euo pipefail
+          bash scripts/gc/pheap_gate.sh --self-test
+          PERRY_RUNTIME_DIR="$PWD/target/release" bash scripts/gc/pheap_gate.sh target/release/perry
 
       - name: Run GC write-barrier stress tests
         # Informational: these are ~200s nondeterministic corruption-window

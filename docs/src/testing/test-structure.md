@@ -79,8 +79,8 @@ also be unique because CI names its output and result markers by basename.
 Add a relocated `.ts` entry there when it already participates in compile
 smoke; a parity skip does not imply a compile-smoke skip.
 
-`scripts/gc/gc_repsel_matrix.sh` runs every case in a `gc/` or `representation/`
-folder on every collector arm (`scripts/gc/gc_corpus_sources.py` lists them), so
+`scripts/gc/gc_repsel_matrix.py` runs every case in a `gc/` or `representation/`
+folder in every arm (`scripts/gc/gc_corpus_sources.py` lists them), so
 putting a case there is its registration. The GC root-dominance check compiles the
 same folders plus the paths of `scripts/gc/gc_root_dominance_corpus.txt`.
 

@@ -220,7 +220,7 @@ The shards restore the shared compiler cache but do not upload eight near-duplic
 copies. Their aggregate matrix result is a direct dependency of `full-suite-gate`.
 
 The **satellite gates** (`gc-ratchet`, `gc-root-dominance`, `gc-native-roots`,
-`gc-moving-witnesses`, `gc-parse-churn-gate`, `gc-ptr-shape-off-witness`,
+`gc-parse-churn-gate`, `gc-ptr-shape-off-witness`,
 `tls-budget`, `auto-opt-app-patterns`, `eh-transport`, `llvm-inprocess`, `ext-link`,
 `container-tests`) keep their six-hourly / nightly main-line sweeps and their
 release-tag arms (see [CI gate scheduling](ci-gate-scheduling.md) and

@@ -77,15 +77,6 @@
       ]
     },
     {
-      "workflow": "gc-moving-witnesses.yml",
-      "max_age_hours": 12,
-      "why": "Asserts the copying minor actually moved objects -- the 'gate must assert its subject was live' arm (#7024/#7025).",
-      "source_workflow": "gc.yml",
-      "job_names": [
-        "gc-moving-witnesses / gc-moving-witnesses"
-      ]
-    },
-    {
       "workflow": "auto-opt-app-patterns.yml",
       "max_age_hours": 12,
       "why": "Auto-optimize app-pattern regression sweep.",
