@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_buffer_paths";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_buffer_paths-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(Buffer.from(ROOT), { recursive: true });
 const p = Buffer.from(ROOT + "/file.txt");
 

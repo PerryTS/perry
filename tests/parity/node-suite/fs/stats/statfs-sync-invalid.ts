@@ -3,6 +3,7 @@
 // invalid path type throws `TypeError [ERR_INVALID_ARG_TYPE]`; a missing
 // path throws `Error [ENOENT]` with syscall `statfs`.
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
 
 // Mirror the established fs error-shape probes (stat-lstat-missing-errors.ts):
 // assert name/code/syscall, not the raw message body — Perry's `std::io::Error`
@@ -32,5 +33,5 @@ probe("statfsSync boolean", null, () => fs.statfsSync(true as any));
 
 // A valid path still returns a populated StatFs object (regression guard for
 // the success path / #2561 fields).
-const ok = fs.statfsSync("/tmp");
+const ok = fs.statfsSync(tmpdir());
 console.log("statfsSync ok:", typeof ok.bsize, ok.bsize > 0, ok.blocks >= ok.bfree);

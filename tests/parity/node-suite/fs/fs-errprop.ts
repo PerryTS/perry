@@ -4,10 +4,11 @@
 // dangling-symlink success), never volatile message text.
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const dir = "/tmp/perry_fs_errprop_2735";
-fs.rmSync(dir, { recursive: true, force: true });
-fs.mkdirSync(dir, { recursive: true });
+const dir = fs.mkdtempSync(join(tmpdir(), "perry_fs_errprop_2735-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const src = dir + "/src.txt";
 const existing = dir + "/existing.txt";

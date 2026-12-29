@@ -1,6 +1,8 @@
 // Integration Test 1: Full-Stack Application Simulation
 // Tests: Classes, private fields, file I/O, strings, arrays
 import * as fs from 'fs';
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Counter class with private fields
 class Counter {
@@ -29,12 +31,15 @@ console.log(counter.getCount());  // 12
 
 // Test 3: File I/O
 console.log("=== Test 3: File I/O ===");
-fs.writeFileSync("/tmp/compilets_test.txt", "Hello, Perry!");
-console.log(fs.existsSync("/tmp/compilets_test.txt"));  // 1
-let content = fs.readFileSync("/tmp/compilets_test.txt");
+const tempDir = fs.mkdtempSync(join(tmpdir(), "perry_integration_app-"));
+process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+const file = tempDir + "/test.txt";
+fs.writeFileSync(file, "Hello, Perry!");
+console.log(fs.existsSync(file));  // 1
+let content = fs.readFileSync(file);
 console.log(content);  // Hello, Perry!
-fs.unlinkSync("/tmp/compilets_test.txt");
-console.log(fs.existsSync("/tmp/compilets_test.txt"));  // 0
+fs.unlinkSync(file);
+console.log(fs.existsSync(file));  // 0
 
 // Test 4: String methods
 console.log("=== Test 4: String Methods ===");

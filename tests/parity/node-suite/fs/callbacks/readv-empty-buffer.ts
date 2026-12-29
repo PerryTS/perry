@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // readv/writev with empty buffers in the middle of the list should skip them
 // without short-circuiting the surrounding reads/writes.
-const ROOT = "/tmp/perry_node_suite_fs_readv_empty";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_readv_empty-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const path = ROOT + "/file.bin";
 fs.writeFileSync(path, "ABCDEFGH");
 

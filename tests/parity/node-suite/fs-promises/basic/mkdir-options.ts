@@ -1,7 +1,10 @@
 import * as fsp from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_mkdir_options";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_mkdir_options-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 await fsp.mkdir(ROOT + "/a/b", { recursive: true });
 console.log("promises mkdir recursive dir:", (await fsp.stat(ROOT + "/a/b")).isDirectory());

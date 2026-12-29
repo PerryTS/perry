@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_readdir_recursive_dirents";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_readdir_recursive_dirents-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(ROOT + "/a", { recursive: true });
 fs.writeFileSync(ROOT + "/root.txt", "root");
 fs.writeFileSync(ROOT + "/a/child.txt", "child");

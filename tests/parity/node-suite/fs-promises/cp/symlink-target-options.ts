@@ -1,8 +1,10 @@
 import * as fsp from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_cp_symlink_target_options";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_cp_symlink_target_options-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 const base = ROOT + "/default";
 await fsp.mkdir(base, { recursive: true });

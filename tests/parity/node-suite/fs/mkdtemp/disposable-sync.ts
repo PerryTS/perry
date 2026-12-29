@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_mkdtemp_disposable_sync";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_mkdtemp_disposable_sync-"));
 
 const disposable = (fs as any).mkdtempDisposableSync(ROOT + "/sync-");
 console.log(

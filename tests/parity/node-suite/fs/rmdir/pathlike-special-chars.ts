@@ -1,12 +1,13 @@
 import * as fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // @ts-ignore
 process.emitWarning = function () {};
 
-const ROOT = "/tmp/perry_node_suite_fs_rmdir_pathlike_special_chars";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_rmdir_pathlike_special_chars-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const special = ROOT + "/dir []{}() !-á";
 fs.mkdirSync(special);
