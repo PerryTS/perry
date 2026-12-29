@@ -506,3 +506,26 @@ fn a_method_call_by_array_holds_its_arguments() {
     };
     assert_eq!(whole, 3.0);
 }
+
+/// A bound function that is a temporary leaves its arguments to the copy.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wide_bound_call_holds_its_bound_arguments() {
+    crate::pheap::scan::test_blind_scan();
+    let mut held = crate::gc::HeldValues::new();
+    let info = crate::fn_info!(native_args collect_then_count_whole_args, 0);
+    let callee = crate::closure::js_closure_alloc(info, 0);
+    held.push(crate::value::js_nanbox_pointer(callee as i64));
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let bound = {
+        let array = array_of_fresh_strings(3);
+        let mut operands: crate::gc::HeldValues = std::iter::once(undefined).collect();
+        let array = array as *const crate::array::ArrayHeader;
+        operands.extend((0..3).map(|i| crate::array::js_array_get_f64(array, i)));
+        unsafe { crate::closure::js_function_bind(held[0], operands.as_ptr(), operands.len()) }
+    };
+    let rest = [undefined; 14];
+    let bound = crate::value::js_nanbox_get_pointer(bound) as *const crate::closure::ClosureHeader;
+    let whole = unsafe { crate::closure::dispatch_bound_function(bound, &rest) };
+    assert_eq!(whole, 3.0);
+}
