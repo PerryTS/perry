@@ -61,10 +61,17 @@ fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
     let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
 
-    let init =
-        crate::closure::js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
-    let original = init as usize;
-    let options = hook_options(&[(b"init", init)]);
+    // The callbacks and the family prototype live in the callee's own frame
+    // while the hook is born, so the subject is the scan of that frame. The
+    // test keeps the callback complemented: its own frame names no cell.
+    crate::pheap::scan::test_force_scan();
+    #[inline(never)]
+    fn options_and_hidden_callback() -> (f64, usize) {
+        let init =
+            crate::closure::js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
+        (hook_options(&[(b"init", init)]), !(init as usize))
+    }
+    let (options, hidden) = options_and_hidden_callback();
 
     force_next_general_arena_alloc_slow();
     arm_birth_collection(&trigger_guard);
@@ -82,10 +89,10 @@ fn test_async_hook_option_lookup_roots_callbacks_across_copied_minor_gc() {
 
     let (callback, _resource_bits) = crate::async_hooks::test_async_hooks_scanner_snapshot();
     assert!(
-        crate::gc::kept_in_place(assert_callable_closure(ptr_bits(callback)), original),
+        crate::gc::kept_in_place(assert_callable_closure(ptr_bits(callback)), !hidden),
         "the collection must have reached the init callback at its address"
     );
-    assert_eq!(assert_callable_closure(ptr_bits(callback)), original);
+    assert_eq!(assert_callable_closure(ptr_bits(callback)), !hidden);
 }
 
 #[test]
@@ -496,9 +503,11 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
         let bits = value.to_bits();
         assert_eq!(bits & TAG_MASK, STRING_TAG);
         let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
+        // The clone owns its strings; only the clone roots them.
+        assert_ne!(ptr as usize, original, "a clone, not the source string");
         assert!(
-            crate::gc::kept_in_place(ptr as usize, original),
-            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            collection_reached(ptr as usize),
+            "the clone's string survives through the clone"
         );
         assert!(
             unsafe { crate::value::addr_class::try_read_tracked_gc_header(ptr as usize) }.is_some()

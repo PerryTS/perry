@@ -100,6 +100,7 @@ fn young_parent_cut_during_mark(sabotaged: bool) -> bool {
 }
 
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn a_young_parent_store_during_a_cycle_loses_no_snapshot_object() {
     assert!(
         young_parent_cut_during_mark(false),
@@ -120,6 +121,7 @@ fn sabotaged_young_root_region_loses_the_object_the_young_parent_dropped() {
 /// finishes the cycle first (`gc_collect_minor_with_diagnostics`), whose end
 /// empties the log, so no logged young word outlives a copy.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
 fn an_old_parent_logs_the_young_words_it_drops_and_the_drain_shades_them() {
     std::thread::spawn(|| unsafe {
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

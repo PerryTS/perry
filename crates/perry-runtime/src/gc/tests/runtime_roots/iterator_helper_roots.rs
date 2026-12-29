@@ -350,10 +350,9 @@ fn terminal_callbacks_and_replacement_accumulator_follow_relocation() {
                 "every" => assert_eq!(answer.to_bits(), crate::value::TAG_TRUE),
                 _ => {
                     let acc = crate::value::js_nanbox_get_pointer(answer) as *const ObjectHeader;
-                    assert!(
-                        crate::gc::kept_in_place(acc, initial),
-                        "page heap: the value must name the same cell after the call, and a collection must have reached it"
-                    );
+                    // Every step answers a replacement that only `reduce`
+                    // holds while the next source step collects.
+                    assert_ne!(acc, initial as *const ObjectHeader);
                     assert_eq!(crate::object::js_object_get_field(acc, 0).to_number(), 16.0);
                 }
             }

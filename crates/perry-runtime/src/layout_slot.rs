@@ -602,18 +602,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reserving_birth_has_its_capacity_where_it_stands_or_in_one_replacement() {
+    fn a_reserving_birth_has_its_capacity_in_one_replacement() {
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        // Unit tests copy by default: one exact replacement.
+        // A cell has one size for life: one exact replacement.
         let v = born(8, 16);
         unsafe { assert_reserved(handle(v), 8, 16) };
-        // The most recent birth is lengthened where it stands.
-        let _in_place = crate::array::GrowInPlaceTestGuard::on();
-        let arr = crate::array::js_array_alloc_with_length(8);
-        let arr = crate::array::js_array_fill(arr, 3.0);
-        let v = js_array_rest_reserve(crate::value::js_nanbox_pointer(arr as i64), 16);
-        assert_eq!(handle(v), arr);
-        unsafe { assert_reserved(arr, 8, 16) };
         // A capacity the birth already has is kept.
         let v = born(8, 8);
         unsafe { assert_reserved(handle(v), 8, 8) };

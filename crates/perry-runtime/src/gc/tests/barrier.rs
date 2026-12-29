@@ -520,7 +520,7 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
 }
 
 #[test]
-fn test_dirty_page_map_growth_span_marks_new_entries_pages() {
+fn test_dirty_page_map_growth_span_lists_the_new_store() {
     let _guard = GcTestIsolationGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     reset_remembered_set();
@@ -539,17 +539,10 @@ fn test_dirty_page_map_growth_span_marks_new_entries_pages() {
     assert!(crate::arena::pointer_in_old_gen(unsafe {
         crate::map::test_map_store_word(map)
     }));
-    let stats = mark_remembered_set_roots(&build_valid_pointer_set());
-    assert!(stats.dirty_pages_scanned >= 1);
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        assert_ne!(
-            crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
-            0
-        );
-    }
-    clear_marks();
-    remembered_set_clear();
+    // The growth copied the young child into a store that is old from birth,
+    // through no store of the program.
+    let store = unsafe { crate::map::test_map_store_word(map) };
+    assert_remembered_parent_keeps(store as usize, young, "grown map store");
 }
 
 /// A store into the elements of an old Set lists the Set's store.

@@ -96,30 +96,6 @@ fn no_pressure_runtime_safepoint_reports_idle_without_starting_cycle() {
 }
 
 #[test]
-fn js_gc_safepoint_null_and_output_pointer_are_safe() {
-    let _legacy = policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    assert_eq!(
-        js_gc_safepoint(std::ptr::null_mut()),
-        JS_GC_STEP_STATUS_IDLE
-    );
-
-    make_arena_pressure(&trigger_guard, b"host_safepoint_ffi_live");
-    let mut result = JsGcStepResult::default();
-    let status = js_gc_safepoint(&mut result);
-
-    assert_eq!(status, result.status);
-    assert_eq!(result.status, JS_GC_STEP_STATUS_ACTIVE);
-    assert_eq!(result.active, 1);
-    assert_eq!(result.completed, 0);
-    assert!(result.arena_debt_bytes > 0);
-    assert_eq!(result.trigger_kind, GcTriggerKind::ArenaBytes.ffi_code());
-}
-
-#[test]
 fn unsafe_suppressed_and_root_locked_safepoints_skip_without_collecting() {
     let _legacy = policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(1);

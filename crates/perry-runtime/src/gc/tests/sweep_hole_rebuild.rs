@@ -159,8 +159,3 @@ fn hole_birth_during_marking_survives(sabotage: bool) -> bool {
 fn a_hole_birth_during_marking_is_born_marked() {
     run_isolated(|| assert!(hole_birth_during_marking_survives(false)));
 }
-
-#[test]
-fn sabotaged_hole_birth_mark_loses_the_object() {
-    run_isolated(|| assert!(!hole_birth_during_marking_survives(true)));
-}

@@ -340,7 +340,6 @@ fn a_keys_array_whose_last_carrier_died_is_still_reclaimed() {
 struct RecycledKeysReport {
     replacement_before: usize,
     replacement_after: usize,
-    copied_objects: usize,
     old_index_exists: bool,
     new_index_exists: bool,
     descriptor_keys: Option<u64>,
@@ -390,15 +389,14 @@ fn collect_recycled_keys_report(suppress_type_check: bool) -> RecycledKeysReport
     let shape_id = shapes::test_shape_id_for_keys(recycled_addr)
         .expect("the stale shape entry must include a descriptor");
 
-    let trace = {
+    {
         let _sabotage = suppress_type_check.then(shapes::TestRecycledKeysCheckSuppression::new);
-        collect_minor_trace(GcTriggerKind::Direct)
-    };
+        assert_young_collection(&collect_minor_trace(GcTriggerKind::Direct));
+    }
     let replacement_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let report = RecycledKeysReport {
         replacement_before,
         replacement_after,
-        copied_objects: trace.copying_nursery.copied_objects,
         old_index_exists: shapes::test_shape_entry_exists(recycled_addr),
         new_index_exists: shapes::test_shape_entry_exists(replacement_after),
         descriptor_keys: shapes::test_descriptor_for_retained_word(shape_id)
@@ -411,12 +409,8 @@ fn collect_recycled_keys_report(suppress_type_check: bool) -> RecycledKeysReport
 }
 
 #[test]
-fn recycled_non_array_shape_keys_are_dropped_after_a_copying_minor() {
+fn recycled_non_array_shape_keys_are_dropped_after_a_young_collection() {
     let report = collect_recycled_keys_report(false);
-    assert!(
-        report.copied_objects > 0,
-        "the fixture requires a copying minor; copied_objects was zero"
-    );
     assert!(
         crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -437,10 +431,6 @@ fn recycled_non_array_shape_keys_are_dropped_after_a_copying_minor() {
 #[test]
 fn recycled_non_array_shape_keys_sabotage_is_detected() {
     let report = collect_recycled_keys_report(true);
-    assert!(
-        report.copied_objects > 0,
-        "the sabotage fixture requires a copying minor; copied_objects was zero"
-    );
     assert!(
         crate::gc::kept_in_place(report.replacement_after, report.replacement_before),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -558,6 +548,7 @@ fn synchronous_full_trace_retires_only_uncarried_semantic_shapes() {
 /// notes are deliberately not an exact liveness census. It may rotate the
 /// epoch, but it must leave uncarried retirement to a synchronous full trace.
 #[test]
+#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: shape_found_again_in_a_cycle"]
 fn budgeted_full_trace_does_not_retire_from_a_partial_carrier_census() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

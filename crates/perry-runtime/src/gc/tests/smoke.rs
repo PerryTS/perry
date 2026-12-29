@@ -36,8 +36,9 @@ fn test_remembered_set_restores_live_old_young_after_full_gc() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let _rooted = scope.root_raw_mut_ptr(old);
     let twin = young_leaf();
-    // Run a full collection.
-    let _freed = gc_collect_inner();
+    // `gc_collect_inner` answers with a young collection; ask for the full.
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     assert_eq!(
         cell_generation(twin),
         None,

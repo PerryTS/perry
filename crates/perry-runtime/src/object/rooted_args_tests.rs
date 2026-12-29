@@ -431,7 +431,10 @@ fn date_local_components_read_every_field_from_its_root() {
             ))
         })
         .ok();
-        assert_survived(&a, "new Date(components)");
+        // The first conversion takes component 0 before it collects, and
+        // nothing reads that component afterwards: it may die there. The
+        // other six are read after a collection.
+        assert_survived(&a[1..], "new Date(components)");
         made
     };
     assert_eq!(local(), Some(want));

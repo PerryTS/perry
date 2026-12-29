@@ -215,7 +215,10 @@ fn prototype_edge() {
     );
     let bits = crate::object::prototype_chain::object_static_prototype(moved)
         .expect("owner retains prototype");
-    assert_ne!((bits & POINTER_MASK) as usize, proto);
+    assert!(
+        crate::gc::kept_in_place((bits & POINTER_MASK) as usize, proto),
+        "the array's edge is the prototype's only root"
+    );
     assert_eq!(
         crate::object::js_object_get_field(
             (bits & POINTER_MASK) as *const crate::object::ObjectHeader,

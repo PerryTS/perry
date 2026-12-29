@@ -25,8 +25,6 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 pub(crate) struct TestNativeOwner {
-    // Drop the root scope before freeing the native argument cell.
-    _roots: crate::gc::RuntimeHandleScope,
     owner: Box<Guarded>,
 }
 impl TestNativeOwner {
@@ -41,16 +39,11 @@ impl TestNativeOwner {
                 bag: UnsafeCell::new(0.0),
             },
         });
-        let roots = crate::gc::RuntimeHandleScope::new();
-        unsafe {
-            roots.root_nanbox_cell(&owner.record.bag);
-        }
+        // The bag word lies in a Box, which the stack scan does not read.
+        crate::gc::js_gc_register_global_root(owner.record.bag.get() as i64);
         let record = &owner.record as *const Record as usize;
         OWNER_RECORDS.with(|o| o.borrow_mut().push(record));
-        Self {
-            _roots: roots,
-            owner,
-        }
+        Self { owner }
     }
     pub(crate) fn handle(&self) -> i64 {
         (&self.owner.record as *const Record) as i64
@@ -65,6 +58,7 @@ impl Drop for TestNativeOwner {
     fn drop(&mut self) {
         let record = &self.owner.record as *const Record as usize;
         OWNER_RECORDS.with(|o| o.borrow_mut().retain(|r| *r != record));
+        crate::gc::roots::forget_global_root(self.owner.record.bag.get().cast());
     }
 }
 thread_local! {

@@ -761,6 +761,13 @@ pub extern "C" fn js_gc_register_global_root(ptr: i64) {
     register_global_root(ptr as *mut u64);
 }
 
+/// Unit tests: a fixture that owns a registered word takes it off the list
+/// before it frees the word.
+#[cfg(test)]
+pub(crate) fn forget_global_root(root: *mut u64) {
+    GLOBAL_ROOTS.with(|roots| roots.borrow_mut().retain(|&r| r != root));
+}
+
 /// The registration behind [`js_gc_register_global_root`]. A verification
 /// failure unwinds from here; across the C ABI it aborts the process.
 pub(super) fn register_global_root(root: *mut u64) {

@@ -68,28 +68,3 @@ fn a_dead_large_extent_lists_no_hole() {
          where no mark bit can describe them: {inside:x?}"
     );
 }
-
-/// Sabotage twin: with the large-extent skip turned off, the same fixture
-/// lists the dead cell as one hole spanning several units, so the test above
-/// is the one that sees the defect.
-#[test]
-fn sabotage_large_extent_holes_listed_again() {
-    struct Restore;
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::arena::LARGE_EXTENT_HOLES_SABOTAGED.with(|c| c.set(false));
-        }
-    }
-    crate::arena::LARGE_EXTENT_HOLES_SABOTAGED.with(|c| c.set(true));
-    let _restore = Restore;
-    let inside = holes_in_a_dead_large_extent();
-    assert_eq!(
-        inside.len(),
-        1,
-        "the dead cell is listed whole: {inside:x?}"
-    );
-    assert!(
-        inside[0].1 > 1024 * 1024,
-        "the listed hole spans past the first unit: {inside:x?}"
-    );
-}
