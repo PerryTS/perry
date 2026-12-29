@@ -24,6 +24,18 @@ pub(super) fn is_program_function(value: f64) -> bool {
     matches!(InstanceofRhs::classify(value).kind, RhsKind::Ordinary)
 }
 
+/// Whether the constructor `value` has a `prototype` of its own that is data:
+/// reading it runs no code of the program. Neither runs nor allocates.
+pub(super) fn owns_data_prototype(value: f64) -> bool {
+    let rhs = InstanceofRhs::classify(value);
+    matches!(rhs.kind, RhsKind::Class(_) | RhsKind::ClassObject)
+        || rhs.closure.is_some_and(|(closure, _)| {
+            unsafe { crate::closure::shape::closure_own_prototype_by_shape(closure) }
+                .flatten()
+                .is_some()
+        })
+}
+
 /// The info word is the authority for a function's dispatch kind. Keep the
 /// admitted cell beside that fact; an own-hook getter may move the cell, but
 /// cannot change its body identity.

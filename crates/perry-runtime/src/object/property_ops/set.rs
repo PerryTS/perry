@@ -878,6 +878,10 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
 }
 
 pub(crate) fn reflect_target_get_prototype_of(value: f64) -> f64 {
+    // `null` from a Proxy is its answer: its trap is not asked again.
+    if lookup(value).is_some() {
+        return proxy_get_prototype_of_impl(value);
+    }
     prototype_of_for_set(value).unwrap_or_else(|| crate::object::js_object_get_prototype_of(value))
 }
 

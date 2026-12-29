@@ -145,3 +145,61 @@ const revokes = (answer: any): any => {
 for (const C of [Error, Map, Own] as any[]) {
   console.log(C.name, ask(() => revokes({}) instanceof C), ask(() => revokes(null) instanceof C), ask(() => revokes(C.prototype) instanceof C));
 }
+
+// F.prototype may be a getter that revokes the Proxy or gives it a trap: the
+// Proxy is asked after the read, also when it had no trap before.
+const readsFirst = (C: any, act: () => void, make: () => any): string => {
+  let reads = 0;
+  const get = () => { reads++; act(); return Map.prototype; };
+  Object.defineProperty(C, "prototype", { get, configurable: true });
+  const result = `${ask(() => make() instanceof C)} ${reads}`;
+  delete C.prototype;
+  return result;
+};
+for (const layers of [0, 2]) {
+  const F: any = () => {};
+  const pair: any = Proxy.revocable(new Map(), {});
+  console.log(layers, readsFirst(F, () => pair.revoke(), () => wrap(pair.proxy, layers, {})));
+  const handler: any = {};
+  console.log(layers, readsFirst(F, () => { handler.getPrototypeOf = () => null; }, () => wrap(new Proxy(new Map(), handler), layers, {})));
+  console.log(layers, readsFirst(F, () => {}, () => wrap(new Map(), layers, {})));
+}
+
+// Each Proxy on the chain is asked once, also when the trap answers with the
+// target's own prototype.
+const chainOf = (steps: string[], revoking: boolean, between: boolean) => {
+  const pair: any = Proxy.revocable({}, { getPrototypeOf() { steps.push("link"); if (revoking) pair.revoke(); return null; } });
+  const link = between ? Object.create(pair.proxy) : pair.proxy;
+  return new Proxy(Object.create(link), { getPrototypeOf() { steps.push("outer"); return link; } });
+};
+for (const C of [Map, Error, Array, Object, Own, Uint8Array, Promise] as any[]) {
+  for (const revoking of [true, false]) for (const between of [true, false]) {
+    const steps: string[] = [];
+    const value: any = chainOf(steps, revoking, between);
+    console.log(C.name, revoking, between, ask(() => value instanceof C), steps.join());
+  }
+}
+const steps: string[] = [];
+const named: any = chainOf(steps, true, false);
+console.log(ask(() => named instanceof Map), steps.join());
+
+// A null prototype of a fixed target is an answer: each trap runs once.
+let nullCalls = 0;
+const nullTrap = { getPrototypeOf() { nullCalls++; return null; } };
+const fixedNull = Object.preventExtensions(Object.create(null));
+for (const layers of [1, 2, 12]) {
+  let value: any = fixedNull;
+  for (let i = 0; i < layers; i++) value = new Proxy(value, nullTrap);
+  for (const read of [Object.getPrototypeOf, Reflect.getPrototypeOf, (v: any) => v instanceof Map, (v: any) => Object.setPrototypeOf(v, null) === v]) {
+    nullCalls = 0;
+    console.log(layers, ask(() => read(value) as any), nullCalls);
+  }
+}
+nullCalls = 0;
+console.log(Object.getPrototypeOf(new Proxy(new Proxy({}, nullTrap), {})), nullCalls);
+let selfCalls = 0;
+const self: any = new Proxy({}, { getPrototypeOf() { selfCalls++; return self; } });
+console.log(Object.getPrototypeOf(new Proxy(self, {})) === self, selfCalls);
+nullCalls = 0;
+const settable: any = new Proxy(new Proxy(fixedNull, nullTrap), { setPrototypeOf: () => true });
+console.log(Object.setPrototypeOf(settable, null) === settable, nullCalls);

@@ -2,7 +2,7 @@
 //! step 6 starts at the Proxy's [[GetPrototypeOf]], so its trap answers and a
 //! revoked Proxy throws. Without a trap the target answers, and the target's
 //! own dispatch knows the values whose prototype is not materialized.
-use super::dynamic_dispatch::is_program_function;
+use super::dynamic_dispatch::{is_program_function, owns_data_prototype};
 use super::*;
 use crate::proxy_hooks::{
     ProxyPrototype, proxy_is_proxy, proxy_is_revoked, proxy_prototype_step,
@@ -14,12 +14,15 @@ use crate::proxy_hooks::{
 #[cold]
 #[inline(never)]
 pub(super) fn constructor_has_instance(mut proxy: f64, constructor: f64) -> f64 {
-    // Nothing runs or allocates here, so the order of the steps cannot show.
-    while let Some(target) = proxy_untrapped_prototype_target(proxy) {
-        proxy = target;
-    }
-    if proxy_is_proxy(proxy) == 0 {
-        return ordinary_dispatch(proxy, constructor);
+    // Nothing runs or allocates here, so the order of the steps cannot show. A
+    // getter for `prototype` can revoke a Proxy or give it a trap.
+    if owns_data_prototype(constructor) {
+        while let Some(target) = proxy_untrapped_prototype_target(proxy) {
+            proxy = target;
+        }
+        if proxy_is_proxy(proxy) == 0 {
+            return ordinary_dispatch(proxy, constructor);
+        }
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let proxy = scope.root_nanbox_f64(proxy);
@@ -68,7 +71,7 @@ pub(super) fn constructor_has_instance(mut proxy: f64, constructor: f64) -> f64 
                 }
                 if !of_program
                     && (is_builtin(constructor.get_nanbox_f64(), "stream", "Writable")
-                        || (!null && is_prototype_of(&value, &innermost)))
+                        || (!null && is_prototype_of(&value, &innermost) && !reaches_proxy(&value)))
                 {
                     return ordinary_dispatch(
                         innermost.get_nanbox_f64(),
@@ -98,6 +101,26 @@ fn is_prototype_of(
 ) -> bool {
     let actual = js_object_get_prototype_of(object.get_nanbox_f64());
     proto_identity_addr(actual) == proto_identity_addr(link.get_nanbox_f64())
+}
+
+/// Whether `link` is a Proxy or has one on its prototype chain. The walk above
+/// has asked it, and the target's dispatch would ask it again. Runs no trap.
+fn reaches_proxy(link: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let link = scope.root_nanbox_f64(link.get_nanbox_f64());
+    for _ in 0..100_000 {
+        if proxy_is_proxy(link.get_nanbox_f64()) != 0 {
+            return true;
+        }
+        let next = js_object_get_prototype_of(link.get_nanbox_f64());
+        let addr = proto_identity_addr(next);
+        // Some native values answer themselves.
+        if addr == 0 || addr == proto_identity_addr(link.get_nanbox_f64()) {
+            return false;
+        }
+        link.set_nanbox_f64(next);
+    }
+    false
 }
 
 /// Whether `constructor` is this one of a builtin module. `Writable` and
