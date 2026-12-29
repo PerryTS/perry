@@ -141,7 +141,8 @@ pub(in crate::gc) use old_reclaim::{
     old_reclaim_pressure_due, survivors_make_full_due,
 };
 use old_reclaim::{OldReclaimReentryGuard, old_reclaim_at_allocation_point};
-pub(crate) use old_reclaim::{cmark_growth_limit, cmark_old_bytes};
+pub(crate) use old_reclaim::{cmark_external_bytes, cmark_growth_limit, cmark_old_bytes};
+pub(in crate::gc) use old_reclaim::{note_cycle_swept, note_swept_external};
 #[cfg(test)]
 pub(in crate::gc) use old_reclaim::{
     old_reclaim_defer_within_slack, old_reclaim_open_bytes, old_reclaim_pressure_due_inner,
@@ -511,6 +512,9 @@ crate::perry_thread_local! {
     /// since the last trigger decision (`note_young_leaf_born_old`).
     pub(super) static GC_YOUNG_LEAF_BORN_OLD: TriggerInput<bool> = const { TriggerInput::new(false) };
     pub(super) static GC_LAST_OLD_RECLAIM_IN_USE_BYTES: TriggerInput<usize> = const { TriggerInput::new(0) };
+    /// The priced reading a marking cycle left, until its sweep is over: what
+    /// the sweep gives back of it is not known before (`note_cycle_swept`).
+    pub(super) static GC_UNSWEPT_POST_BYTES: Cell<Option<usize>> = const { Cell::new(None) };
     /// Reclaimable old bytes measured right after the last FULL
     /// mark-sweep — the baseline for major-GC pacing
     /// (`arena_growth_full_escalation_due`).

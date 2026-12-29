@@ -469,6 +469,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     crate::pheap::audit::before_page_pass("young");
     crate::pheap::finish_young();
     crate::pheap::sweep::after_young(&mut finalize_swept);
+    swept();
     #[cfg(feature = "pheap-audit")]
     super::noroots::collection_ended();
     crate::pheap::verify_after_collection();
@@ -557,6 +558,7 @@ pub(crate) fn cmark_log_flush() {
 /// The hook of an old cell the sweep after a marking cycle found dead. The
 /// collection that ended the cycle pruned every table keyed by its address.
 fn finalize_swept(cell: *mut u8) {
+    let held = super::policy::cmark_external_bytes();
     unsafe {
         super::oldgen::finalize_dead_arena_payload(
             cell as *mut GcHeader,
@@ -564,12 +566,34 @@ fn finalize_swept(cell: *mut u8) {
             true,
         )
     };
+    let released = held.saturating_sub(super::policy::cmark_external_bytes());
+    if released != 0 {
+        super::policy::note_swept_external(released);
+        crate::pheap::sweep::gave_back(released);
+    }
+}
+
+/// A step of the sweep is over: was it the last one?
+fn swept() {
+    if !crate::pheap::sweep::pending() {
+        super::policy::note_cycle_swept();
+    }
+}
+
+/// A precise safepoint: hooks may run, so the external births since the last
+/// step pay for the sweep they owe.
+pub(super) fn pay_sweep_debt() {
+    if crate::pheap::sweep::pending() && !crate::pheap::collecting() {
+        crate::pheap::sweep::pay(&mut finalize_swept);
+        swept();
+    }
 }
 
 /// Sweep the pages of the last marking cycle that hold young cells.
 pub(super) fn sweep_before_young() {
     if crate::pheap::sweep::pending() {
         crate::pheap::sweep::before_young(&mut finalize_swept);
+        swept();
     }
 }
 
@@ -577,5 +601,6 @@ pub(super) fn sweep_before_young() {
 pub(crate) fn finish_pending_sweep() {
     if crate::pheap::sweep::pending() {
         crate::pheap::sweep::finish(&mut finalize_swept);
+        swept();
     }
 }

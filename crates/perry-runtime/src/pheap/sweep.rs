@@ -62,12 +62,13 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
         super::poison::swept_page(pg);
     }
     pg.set_flags(pg.flags() & !F_QUEUED);
-    let (mut occupied, mut young) = (0usize, 0u64);
+    let (mut occupied, mut young, mut dead) = (0usize, 0u64, 0usize);
     for w in 0..pg.geom().bw as usize {
         let live = pg.live_at_end(w);
         pg.fmark(w).store(0, Relaxed);
         unsafe {
             let old = *pg.mark(w) & *pg.age(w);
+            dead += (old & !live).count_ones() as usize;
             *pg.mark(w) &= live;
             *pg.age(w) &= live;
             *pg.born(w) &= !old;
@@ -75,6 +76,7 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) {
             occupied += (*pg.mark(w) | *pg.age(w) | *pg.born(w)).count_ones() as usize;
         }
     }
+    h.sweep_given += dead * pg.cell_words() * 8;
     if young == 0 {
         r.clear(TOUCHED, p);
         r.clear(SURVIVOR, p);
@@ -106,6 +108,7 @@ fn large(h: &mut Heap, run: usize, hook: Option<Hook<'_>>) -> bool {
     let (r, p) = (Region::of(run), Region::page_index(run));
     r.clear(FINALIZE, p);
     r.clear(UNSWEPT, p);
+    h.sweep_given += run_pages(run) * PAGE;
     h.free_run(run, run_pages(run));
     true
 }
@@ -181,8 +184,33 @@ pub fn after_young(hook: Hook<'_>) {
     let h = heap();
     if h.sweeping() {
         let n = h.outcome.pages_passed;
-        pages(h, n, Some(hook));
+        pages(h, n, Some(&mut *hook));
+        pay(hook);
     }
+}
+
+/// External bytes were born over an unswept heap: they are owed to the sweep.
+/// Not swept here: a birth runs inside the code that fills the new cell, and a
+/// hook must not.
+pub(super) fn owe(h: &mut Heap, bytes: usize) {
+    h.sweep_owed += bytes;
+}
+
+/// The hook of a dead cell released `bytes` external bytes.
+pub fn gave_back(bytes: usize) {
+    heap().sweep_given += bytes;
+}
+
+/// R-CYCLE-BAND: births pay for the sweep byte for byte. Sweep until as many
+/// bytes came back as external births owe, or nothing is left. Hooks may run.
+pub fn pay(hook: Hook<'_>) {
+    let h = heap();
+    h.sweep_given = 0;
+    while h.sweeping() && h.sweep_given < h.sweep_owed {
+        pages(h, 1, None);
+        pages(h, 1, Some(&mut *hook));
+    }
+    h.sweep_owed = 0;
 }
 
 /// Sweep everything that is left.
@@ -236,6 +264,7 @@ pub fn finish_end() {
         }
         h.sweep_plain.push(base);
     }
+    h.sweep_owed = 0;
     let old = h.cm.live_bytes;
     (h.old_bytes, h.old_after_full) = (old, old);
     h.large_after_full = h.cm.live_large;

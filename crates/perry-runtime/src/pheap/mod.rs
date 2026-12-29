@@ -214,6 +214,10 @@ struct Heap {
     /// pages whose dead cells owe a finalize hook (`sweep.rs`).
     sweep_plain: Vec<usize>,
     sweep_hooks: Vec<usize>,
+    /// External bytes born since the last step that could pay for them
+    /// ([`sweep::pay`]), and the bytes the sweep gave back in that step.
+    sweep_owed: usize,
+    sweep_given: usize,
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
     poison_protected: u64,
@@ -556,6 +560,8 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     judge: false,
     sweep_plain: Vec::new(),
     sweep_hooks: Vec::new(),
+    sweep_owed: 0,
+    sweep_given: 0,
     poison_stats: [0; 6],
     poison_protected: 0,
     cm: cmark::Cm::NEW,

@@ -1908,13 +1908,16 @@ impl GcCycleState {
             // held and the mark kept, not the occupancy at completion. Old
             // bytes born since the snapshot (above a TAMS, below one with a
             // bit, after the sweep's snapshot) are growth toward the next band.
-            let born_old = born_old_since_snapshot(born_old_late as usize);
-            finish_full_old_reclaim_baseline(born_old);
+            // A marking cycle's snapshot is its t0.
+            let (cycle_old, cycle_external) = crate::pheap::cmark::take_growth();
+            let born_old =
+                born_old_since_snapshot(born_old_late as usize).saturating_add(cycle_old);
+            finish_full_old_reclaim_baseline(born_old, cycle_external);
             super::allocation_pacing::finish_full(
                 arena_live_bytes.saturating_add(super::policy::external_side_live_bytes()),
                 self.freed_bytes as usize,
                 arena_large_live,
-                born_old,
+                born_old.saturating_add(cycle_external),
             );
         }
 

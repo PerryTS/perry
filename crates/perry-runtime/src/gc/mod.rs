@@ -284,7 +284,7 @@ mod heap_snapshot;
 mod heap_stats;
 mod pheap_cycle;
 pub(crate) use pheap_cycle::{cmark_log_flush, cmark_log_open};
-pub(crate) use policy::{cmark_growth_limit, cmark_old_bytes};
+pub(crate) use policy::{cmark_external_bytes, cmark_growth_limit, cmark_old_bytes};
 mod noroots;
 pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
@@ -692,7 +692,7 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 /// failed allocation, and a thread about to park, which gives birth to nothing
 /// that would pay for a sweep.
 fn wants_memory_now(kind: GcTriggerKind) -> bool {
-    kind == GcTriggerKind::IdleReclaim
+    matches!(kind, GcTriggerKind::IdleReclaim)
         || matches!(
             kind.progress_kind(GcCollectionKind::Full),
             GcProgressKind::ExplicitFull | GcProgressKind::EmergencyFull

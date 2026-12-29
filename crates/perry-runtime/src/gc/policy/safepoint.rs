@@ -308,6 +308,7 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // flag is mirrored into the poll arming word, and clearing it behind the
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
+    super::super::pheap_cycle::pay_sweep_debt();
     let _declared = DeclaredSafepointGuard::enter();
     let kind = match due {
         // #7909: the nursery cap and the whole-arena trigger are the same

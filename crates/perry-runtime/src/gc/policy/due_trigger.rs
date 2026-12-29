@@ -163,6 +163,8 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
         Some("pacing")
     } else if old_reclaim_pressure_due(old_in_use, old_baseline) {
         Some("growth_band")
+    } else if super::old_reclaim::cycle_start_due(old_in_use, old_baseline) {
+        Some("cycle_start")
     } else {
         None
     };

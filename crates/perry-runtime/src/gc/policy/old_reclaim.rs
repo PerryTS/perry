@@ -241,8 +241,43 @@ pub(crate) fn cmark_old_bytes() -> usize {
 }
 /// cmark, at t0: how far that reading may grow while the marker works.
 pub(crate) fn cmark_growth_limit() -> usize {
-    let now = old_reclaim_in_use_bytes();
-    now.saturating_add(old_reclaim_open_bytes(now))
+    let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
+    baseline.saturating_add(old_reclaim_open_bytes(baseline))
+}
+/// cmark: the external bytes held now, whoever owns them.
+pub(crate) fn cmark_external_bytes() -> usize {
+    external_side_live_bytes()
+}
+
+/// R-CYCLE-BAND: is it time to start a marking cycle, so that it ends within
+/// the band an old reclaim is due at?
+pub(super) fn cycle_start_due(old_in_use: usize, baseline: usize) -> bool {
+    let due = crate::pheap::cmark::start_due(
+        old_in_use.saturating_sub(baseline),
+        old_reclaim_open_bytes(baseline),
+    );
+    if due {
+        note_old_reclaim_cycle_started();
+    }
+    due
+}
+
+/// The sweep after a marking cycle released `bytes` external bytes of a dead
+/// owner. The end of the cycle could not know them dead, so its baseline holds
+/// them: they leave it here. They are no debt either (`_DRAINED_SINCE_FULL`):
+/// the full they were held for is this one.
+pub(in crate::gc) fn note_swept_external(bytes: usize) {
+    GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|c| c.set(c.get().saturating_sub(bytes)));
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|c| c.set(c.get().saturating_sub(bytes)));
+    GC_UNSWEPT_POST_BYTES.with(|c| c.set(c.get().map(|post| post.saturating_sub(bytes))));
+    super::allocation_pacing::note_swept_external(bytes);
+}
+
+/// The sweep after a marking cycle is over: price the cycle.
+pub(in crate::gc) fn note_cycle_swept() {
+    if let Some(post) = GC_UNSWEPT_POST_BYTES.with(Cell::take) {
+        update_old_reclaim_backoff(post);
+    }
 }
 
 /// The pure predicate: no pacing side effect, so the debt arithmetic and the
@@ -285,8 +320,13 @@ fn old_reclaim_priced_in_use_bytes() -> usize {
 /// Price the full that just finished against the band that scheduled it.
 /// The census holds the `born_old` bytes born while it ran; what it reclaimed
 /// is judged without them (R-BASELINE-MARKED).
-fn price_finished_old_reclaim_full(born_old: usize) {
-    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes().saturating_sub(born_old));
+fn price_finished_old_reclaim_full(born: usize) {
+    let post = old_reclaim_priced_in_use_bytes().saturating_sub(born);
+    if crate::pheap::sweep::pending() {
+        GC_UNSWEPT_POST_BYTES.with(|c| c.set(Some(post)));
+        return;
+    }
+    update_old_reclaim_backoff(post);
 }
 
 /// Cap on the old-reclaim backoff, deliberately tighter than
@@ -393,7 +433,9 @@ pub(in crate::gc) fn maybe_schedule_old_reclaim_after_copied_minor() {
     }
 }
 
-pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
+/// `born_external`: the same for external bytes, which a marking cycle's
+/// program goes on allocating.
+pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize, born_external: usize) {
     // Medium-parse pacing (2026-09-14): the full this baseline records is the
     // collection the drained bytes were being held for, so the debt is paid
     // here — before the baseline is read, or the baseline would carry it into
@@ -407,7 +449,7 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // snapshot held and its mark kept. The old bytes born while it ran are
     // live (allocate-black, above TAMS) but are growth toward the next band.
     // A synchronous full has no mutator window: `born_old` is 0.
-    let baseline = old_in_use.saturating_sub(born_old);
+    let baseline = old_in_use.saturating_sub(born_old.saturating_add(born_external));
     GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
     if born_old != 0 && super::super::telemetry::gc_log_enabled() {
         eprintln!(
@@ -420,7 +462,7 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(post_old));
     update_major_pacing_backoff(post_old);
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
-    price_finished_old_reclaim_full(born_old);
+    price_finished_old_reclaim_full(born_old.saturating_add(born_external));
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     super::rearm_owed_handle_collection();
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));

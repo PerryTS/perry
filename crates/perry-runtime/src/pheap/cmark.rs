@@ -327,8 +327,18 @@ pub(super) struct Cm {
     pub handed: usize,
     /// The old bytes at t0 and one band of the full's trigger more.
     grow_limit: usize,
+    /// External bytes ever born on this thread; at t0, those held.
+    ext_born: usize,
+    ext_t0: usize,
+    /// Old bytes born since t0, promotions included.
+    old_born: usize,
+    /// Bytes ever handed out, heap and external: at t0, and where the growth
+    /// past the baseline begins (the last cycle's t0, or an exact full).
+    out_t0: usize,
+    out_base: usize,
+    /// What a cycle that ended says of its births ([`take_growth`]).
+    growth: Option<(usize, usize)>,
     /// At t0: that reading, and the old bytes of the page heap.
-    grow_from: usize,
     t0_old_bytes: usize,
     /// `PHEAP_CMARK_LOG`: the longest slice of the cycle.
     slice_max_us: u64,
@@ -419,7 +429,12 @@ impl Cm {
         scanned: 0,
         handed: 0,
         grow_limit: 0,
-        grow_from: 0,
+        ext_born: 0,
+        ext_t0: 0,
+        old_born: 0,
+        out_t0: 0,
+        out_base: 0,
+        growth: None,
         t0_old_bytes: 0,
         slice_max_us: 0,
         old_unmarked: Vec::new(),
@@ -1219,16 +1234,20 @@ fn try_finish(h: &mut Heap) -> bool {
     false
 }
 
-/// THE PROGRAM-THREAD DRIVER: a refill handed out `bytes`. The marker must have scanned as
-/// many bytes of old cells since t0 as refills have handed out since t0 ([`external_born`]:
-/// and external births).
+/// THE PROGRAM-THREAD DRIVER: `bytes` were handed out, by a refill or outside the heap
+/// ([`external_born`]). The marker scans the larger of two shares: as many bytes of old cells
+/// since t0 as were handed out since t0, and, of the bytes left to mark, the part `bytes` is of
+/// the bytes left until the band is used up. So the marking ends inside the band.
 #[inline(never)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;
     if h.cm.late != 0 {
         return;
     }
-    let owed = h.cm.handed.saturating_sub(h.cm.scanned) / 8;
+    let to_mark = h.cm.t0_old_bytes.saturating_sub(h.cm.scanned);
+    let left = h.cm.grow_limit.saturating_sub(crate::gc::cmark_old_bytes());
+    let share = to_mark as u128 * bytes as u128 / (left as u128 + bytes as u128).max(1);
+    let owed = h.cm.handed.saturating_sub(h.cm.scanned).max(share as usize) / 8;
     if owed == 0 {
         return;
     }
@@ -1245,21 +1264,19 @@ pub(super) fn slice(h: &mut Heap, bytes: usize) {
 /// into the reading that asks for the old reclaim and the page heap hands out
 /// none of them, so without this a program that grows by them alone never gets
 /// a slice: the cycle stays open for a whole band of garbage and is then marked
-/// in the pause. The pace is the trigger's: when the reading arrives at the
-/// limit where the cycle is no longer waited for, all bytes that were old at t0
-/// have been owed.
+/// in the pause. Over an unswept heap they pay for the sweep instead.
 pub fn external_born(bytes: usize) {
     if !BUILT {
         return;
     }
     let h = heap();
-    if h.cm.phase != Phase::Marking || h.mode != Mode::Idle {
-        return;
+    h.cm.ext_born = h.cm.ext_born.saturating_add(bytes);
+    if h.sweeping() {
+        super::sweep::owe(h, bytes);
     }
-    let grown = crate::gc::cmark_old_bytes().saturating_sub(h.cm.grow_from);
-    let band = h.cm.grow_limit.saturating_sub(h.cm.grow_from).max(1);
-    let owed = (h.cm.t0_old_bytes as u128 * grown.min(band) as u128 / band as u128) as usize;
-    slice(h, bytes.max(owed.saturating_sub(h.cm.handed)));
+    if h.cm.phase == Phase::Marking && h.mode == Mode::Idle {
+        slice(h, bytes);
+    }
 }
 
 /// The marker run to completion (a synchronous full: `gc()`, out of memory).
@@ -1308,7 +1325,46 @@ pub fn request_start() -> bool {
     true
 }
 
-/// The old bytes have grown by a whole band since t0.
+/// Bytes handed out on this thread so far, heap and external.
+fn handed_out(h: &Heap) -> usize {
+    super::born_bytes().0.saturating_add(h.cm.ext_born)
+}
+
+/// A full is over: the old and the external bytes born since the snapshot its
+/// baseline is of. An exact full has no program beside it: none.
+pub fn take_growth() -> (usize, usize) {
+    if !BUILT {
+        return (0, 0);
+    }
+    let h = heap();
+    let growth = h.cm.growth.take();
+    h.cm.out_base = if growth.is_some() {
+        h.cm.out_t0
+    } else {
+        handed_out(h)
+    };
+    growth.unwrap_or((0, 0))
+}
+
+/// R-CYCLE-BAND: one band from the baseline to the END of a cycle. The reading
+/// has grown by `grown` since the baseline, while `out` bytes were handed out.
+/// The marker scans one old byte per byte handed out, so while it scans all of
+/// them the reading grows by `old * grown / out` more. Start when that takes
+/// what is left of the band.
+pub fn start_due(grown: usize, band: usize) -> bool {
+    if !on() || grown == 0 {
+        return false;
+    }
+    let h = heap();
+    if h.cm.phase != Phase::Idle || h.sweeping() {
+        return false;
+    }
+    let out = handed_out(h).saturating_sub(h.cm.out_base).max(1);
+    let meanwhile = h.old_bytes as u128 * grown as u128 / out as u128;
+    grown as u128 + meanwhile >= band as u128
+}
+
+/// The band since the last baseline is used up.
 pub fn outgrown() -> bool {
     crate::gc::cmark_old_bytes() >= heap().cm.grow_limit
 }
@@ -1402,9 +1458,11 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
-    h.cm.grow_from = crate::gc::cmark_old_bytes();
     h.cm.grow_limit = crate::gc::cmark_growth_limit();
     h.cm.t0_old_bytes = h.old_bytes;
+    h.cm.old_born = 0;
+    h.cm.ext_t0 = crate::gc::cmark_external_bytes();
+    h.cm.out_t0 = handed_out(h);
     h.cm.slice_max_us = 0;
     if h.cm.check == 3 {
         t0_copy(h);
@@ -1805,12 +1863,14 @@ pub(super) fn born_small(h: &mut Heap, pg: Page, i: usize) {
     if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
         pg.fmark(i >> 6).fetch_or(1u64 << (i & 63), Relaxed);
         h.cm.live_bytes += pg.cell_words() * 8;
+        h.cm.old_born += pg.cell_words() * 8;
     }
 }
 #[inline]
 pub(super) fn born_large(h: &mut Heap, run: usize) {
     if h.cm.live && h.cm.sab & SAB_NOBORNMARK == 0 {
         h.cm.live_bytes += run_pages(run) * PAGE;
+        h.cm.old_born += run_pages(run) * PAGE;
         h.cm.live_large += super::large_share(run_pages(run));
         lstate(run).fetch_or(L_FMARK, Relaxed);
     }
@@ -2349,6 +2409,8 @@ pub fn begin_end() -> Vec<usize> {
 /// The ending collection is over (`sweep::finish_end`).
 pub(super) fn ended(h: &mut Heap) {
     h.cm.live = false;
+    let external = crate::gc::cmark_external_bytes().saturating_sub(h.cm.ext_t0);
+    h.cm.growth = Some((h.cm.old_born, external));
     let malloc_rows = h.cm.malloc.len();
     forget_malloc(&mut h.cm);
     h.cm.cycles += 1;
