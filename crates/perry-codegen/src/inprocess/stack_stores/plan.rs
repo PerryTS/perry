@@ -13,6 +13,9 @@ pub(super) struct Inst {
     pub uses: Vec<Value>,
     /// A call that may run a collection.
     pub collects: bool,
+    /// A collecting call whose callee does not store what it was passed: the
+    /// uses stay in their slots until it returns.
+    pub holds: bool,
 }
 
 #[derive(Default)]
@@ -63,7 +66,8 @@ struct Liveness {
     /// Blocks in reverse post-order from the entry.
     order: Vec<u32>,
     live_in: Vec<Vec<Value>>,
-    /// Per block, the collecting calls with the values live across each.
+    /// Per block, the collecting calls with the values each needs stored: those
+    /// live across it, and its own operands where it holds them.
     calls: Vec<Vec<(u32, Vec<Value>)>>,
     /// Per block, `(instruction, value)` of every last use, ascending.
     ends: Vec<Vec<(u32, Value)>>,
@@ -192,12 +196,14 @@ fn liveness(body: &Body) -> Liveness {
             if let Some(v) = inst.def {
                 live.remove(v);
             }
-            if inst.collects && !live.list.is_empty() {
+            if inst.collects {
                 let mut across = live.list.clone();
+                if inst.holds {
+                    across.extend(&inst.uses);
+                }
                 across.sort_unstable();
+                across.dedup();
                 calls[b as usize].push((i as u32, across));
-            } else if inst.collects {
-                calls[b as usize].push((i as u32, Vec::new()));
             }
             for &v in &inst.uses {
                 if live.insert(v) {
@@ -216,10 +222,11 @@ fn liveness(body: &Body) -> Liveness {
     }
 }
 
-/// The first slot of every value that is live across a collecting call. A
+/// The first slot of every value that some collecting call needs stored. A
 /// value is given its slot at its definition, blocks in an order in which a
 /// definition comes before all it dominates: what is live there has its slot
-/// already, so two values that are ever live together never share one.
+/// already, so two values that are ever live together never share one. The
+/// operands of one call are live together in front of it.
 fn assign(body: &Body, live: &Liveness) -> (Vec<u32>, u32) {
     let mut wanted = vec![false; body.width.len()];
     for (_, across) in live.calls.iter().flatten() {

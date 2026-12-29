@@ -5,6 +5,7 @@ fn op(def: Option<Value>, uses: &[Value]) -> Inst {
         def,
         uses: uses.to_vec(),
         collects: false,
+        holds: false,
     }
 }
 
@@ -13,6 +14,42 @@ fn call(def: Option<Value>, uses: &[Value]) -> Inst {
         collects: true,
         ..op(def, uses)
     }
+}
+
+fn holding(def: Option<Value>, uses: &[Value]) -> Inst {
+    Inst {
+        holds: true,
+        ..call(def, uses)
+    }
+}
+
+#[test]
+fn a_call_that_holds_its_operands_finds_them_stored_once() {
+    // %2 = holding(%0, %1); holding(%2, %0); nothing is used after that.
+    let made = |last: Inst| body(3, &[0, 1], line(vec![holding(Some(2), &[0, 1]), last]));
+    let held = made(holding(None, &[2, 0, 0]));
+    let plan_held = plan(&held);
+    let stores: Vec<Vec<Value>> = plan_held
+        .sites
+        .iter()
+        .map(|s| s.stores.iter().map(|&(v, _)| v).collect())
+        .collect();
+    // %0 stays where the first call put it.
+    assert_eq!(stores, [vec![0, 1], vec![2]]);
+    let slot_of = |site: usize, v: Value| {
+        let (_, slot) = plan_held.sites[site]
+            .stores
+            .iter()
+            .find(|s| s.0 == v)
+            .unwrap();
+        *slot
+    };
+    assert_ne!(slot_of(0, 0), slot_of(0, 1));
+    assert_ne!(slot_of(1, 2), slot_of(0, 0));
+    check_path(&held, &plan_held, &[0]);
+    // Control: a callee that stores its own parameters leaves nothing to do.
+    let plain = plan(&body(2, &[0, 1], line(vec![call(None, &[0, 1])])));
+    assert_eq!(plain.slots, 0);
 }
 
 fn body(values: usize, params: &[Value], blocks: Vec<Block>) -> Body {
@@ -211,10 +248,12 @@ fn every_call_on_every_path_finds_its_live_values_and_nothing_else() {
                     width.push(1 + roll(5) / 4);
                     width.len() as u32 - 1
                 });
+                let collects = roll(2) == 0;
                 insts.push(Inst {
                     def,
                     uses,
-                    collects: roll(2) == 0,
+                    collects,
+                    holds: collects && roll(2) == 0,
                 });
                 seen.extend(def);
             }

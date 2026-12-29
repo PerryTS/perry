@@ -45,6 +45,37 @@ fn a_dead_value_is_not_stored() {
     assert!(!ir.contains("alloca"), "{ir}");
 }
 
+/// A runtime function does not store its parameters, a compiled one does.
+#[test]
+fn an_operand_is_stored_unless_the_callee_is_compiled_code() {
+    let ir = |callee: &str, head: &str| {
+        let call = format!("call void {callee}(i64 %v)");
+        let body = format!("define void @f(i64 %v, ptr %fp) {{\n {call}\n ret void\n}}");
+        stored(&format!("{head}\n{body}"))
+    };
+    let runtime = ir("@js_use", "declare void @js_use(i64)");
+    assert_eq!(stores(&runtime).len(), 1, "{runtime}");
+    assert!(runtime.contains("store volatile i64 %v"), "{runtime}");
+    // Through a value: the callee is not known.
+    let unknown = ir("%fp", "");
+    assert!(unknown.contains("store volatile i64 %v"), "{unknown}");
+    // Controls: the callee's own frame has it, here or in another module.
+    let other = ir("@perry_fn_m__g", "declare void @perry_fn_m__g(i64)");
+    assert!(stores(&other).is_empty(), "{other}");
+    let here = ir(
+        "@g",
+        "define i64 @g(i64 %p) {\n call void @collects()\n ret i64 %p\n}",
+    );
+    assert_eq!(stores(&here).len(), 1, "{here}");
+    assert!(here.contains("store volatile i64 %p"), "{here}");
+    // Control: a call that cannot collect.
+    let leaf = ir(
+        "@js_leaf",
+        "declare void @js_leaf(i64) \"gc-leaf-function\"",
+    );
+    assert!(stores(&leaf).is_empty(), "{leaf}");
+}
+
 #[test]
 fn a_proven_number_is_not_stored() {
     let number = "define double @f(double %a) {\n %n = fmul double %a, 3.0\n\

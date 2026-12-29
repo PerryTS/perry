@@ -6,6 +6,12 @@
 //! the call and may name a heap object. The scan then reads the area like any
 //! native frame. It is the whole of the compiler's root bookkeeping on wasm.
 //!
+//! The operands of such a call are stored too when the callee is not compiled
+//! code ([`holds_operands`]): a runtime function keeps its parameters in wasm
+//! locals, which nothing reads. So every argument of a runtime function is
+//! rooted until it returns. A compiled callee is a function this pass went
+//! over: its own frame has the parameters it still needs at each of its calls.
+//!
 //! Why it is complete: it runs on the module after the optimizer, so the
 //! values it sees live across a call are the ones the backend keeps across it.
 //! The backend derives others from them (an address moved behind the call), but
@@ -123,6 +129,21 @@ unsafe fn may_collect(inst: LLVMValueRef) -> bool {
         callee.is_null()
             || (LLVMGetIntrinsicID(callee) == 0
                 && LLVMGetStringAttributeAtIndex(callee, at, name, len).is_null())
+    }
+}
+
+/// Prefixes of the functions other compiled modules define.
+const COMPILED: [&str; 3] = ["perry_fn_", "perry_method_", "perry_closure_"];
+
+/// Whether the caller of the collecting call `call` must keep the operands
+/// visible while it runs. Only a callee known to be compiled code does that
+/// itself; one called through a value may be a function of the runtime.
+unsafe fn holds_operands(call: LLVMValueRef) -> bool {
+    unsafe {
+        let callee = LLVMIsAFunction(LLVMGetCalledValue(call));
+        callee.is_null()
+            || (LLVMCountBasicBlocks(callee) == 0
+                && !callee_name(call).is_some_and(|n| COMPILED.iter().any(|p| n.starts_with(p))))
     }
 }
 
@@ -323,10 +344,12 @@ unsafe fn store_in(function: LLVMValueRef, layout: LLVMTargetDataRef) -> bool {
                 let uses = (0..LLVMGetNumOperands(inst) as u32)
                     .filter_map(|i| number.get(&LLVMGetOperand(inst, i)).copied())
                     .collect();
+                let collects = may_collect(inst);
                 body.blocks[b].insts.push(plan::Inst {
                     def,
                     uses,
-                    collects: may_collect(inst),
+                    collects,
+                    holds: collects && holds_operands(inst),
                 });
             }
             let end = LLVMGetBasicBlockTerminator(blocks[b]);
