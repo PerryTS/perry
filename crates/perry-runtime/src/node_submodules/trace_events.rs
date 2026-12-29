@@ -205,13 +205,11 @@ fn categories_from_array(categories: f64) -> Vec<String> {
 }
 
 fn trace_state_value<T>(id: i64, f: impl FnOnce(&TraceState) -> T) -> T {
-    TRACE_STATES.with(|states| {
-        let states = states.borrow();
-        let Some(state) = states.get(&id) else {
-            throw_invalid_this();
-        };
-        f(state)
-    })
+    // A throw abandons the frame and its borrow, so it comes after the borrow.
+    match TRACE_STATES.with(|states| states.borrow().get(&id).map(f)) {
+        Some(value) => value,
+        None => throw_invalid_this(),
+    }
 }
 
 fn adjust_enabled_counts(categories: &[String], enable: bool) {
@@ -238,15 +236,17 @@ fn set_trace_enabled(id: i64, enabled: bool) {
     init_trace_events_runtime();
     let changed_categories = TRACE_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let Some(state) = states.get_mut(&id) else {
-            throw_invalid_this();
-        };
+        let state = states.get_mut(&id)?;
         if state.enabled == enabled {
-            return None;
+            return Some(None);
         }
         state.enabled = enabled;
-        Some(state.active_categories.clone())
+        Some(Some(state.active_categories.clone()))
     });
+    // As in `trace_state_value`: the throw comes after the borrow.
+    let Some(changed_categories) = changed_categories else {
+        throw_invalid_this();
+    };
     if let Some(categories) = changed_categories {
         adjust_enabled_counts(&categories, enabled);
         if enabled {
