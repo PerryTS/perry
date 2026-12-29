@@ -643,6 +643,9 @@ pub(crate) struct BodyWebs {
     pub(crate) site_web: FxHashMap<(Site, Role), (Local, Option<u32>)>,
     pub(crate) ssa: Ssa,
     pub(crate) stats: WebStats,
+    /// Rule TYPEOF-LOCAL (`typeof_copy`): a read of `t` that holds
+    /// `typeof v` -> `v` and the read of `v` in that `typeof`.
+    pub(crate) typeof_copies: FxHashMap<Site, (Local, Site)>,
 }
 
 /// The webs of the eligible locals of one body: `params` then `body`,
@@ -1047,6 +1050,8 @@ fn array_use(e: &Expr) -> Option<Local> {
 
 #[path = "webs_flow.rs"]
 mod flow;
+#[path = "typeof_copy.rs"]
+mod typeof_copy;
 use flow::{Builder, VarInitRefs};
 
 // ── the walk's side: PERRY_FACTS_WEBS (unset = split, 0 = off, count) ──

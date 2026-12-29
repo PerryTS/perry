@@ -365,6 +365,16 @@ fn symbol_in_prototype_chain(prototype: f64, key: f64) -> Option<f64> {
     }
 }
 
+/// Whether the prototype of a registry handle has a `constructor`.
+fn handle_inherits_constructor(handle: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = super::super::object_ops::get_prototype_of_resolved(handle);
+    let proto = scope.root_nanbox_f64(proto);
+    let key = crate::string::canonical_key(b"constructor");
+    // SAFETY: the rooted prototype is a value and the key a live string.
+    unsafe { prototype_value_has_property(proto.get_nanbox_u64(), key) }
+}
+
 #[inline(never)]
 fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // A host object answers its own [[HasProperty]]. The probe declines a
@@ -494,6 +504,9 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
             if own_expando_named(addr as i64, key) {
                 return nanbox_true;
             }
+            let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            let is_constructor = unsafe { crate::string::js_string_key_bytes(key_val, &mut sso) }
+                == Some(b"constructor");
             if let Some(dispatch) = super::super::class_registry::handle_property_dispatch() {
                 unsafe {
                     let key_ptr = crate::value::js_get_string_pointer_unified(key)
@@ -508,6 +521,11 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         }
                     }
                 }
+            }
+            // The one inherited name a read of a handle takes from its prototype
+            // (`http_handle_prototype::constructor_or_stub`).
+            if is_constructor && handle_inherits_constructor(obj) {
+                return nanbox_true;
             }
         } else if crate::value::addr_class::is_small_handle(addr)
             && unsafe { crate::symbol::js_is_symbol(key) } != 0

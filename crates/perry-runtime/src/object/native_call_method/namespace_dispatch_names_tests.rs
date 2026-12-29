@@ -30,6 +30,8 @@ const DISPATCHED_BUT_UNLISTED: &[(&str, &[&str])] = &[
             "setMaxListeners",
         ],
     ),
+    // Node's internal classes: a hash has them as `constructor`.
+    ("crypto", &["#Hash", "#Hmac"]),
     ("fs", &["isDirectory"]),
     ("os", &["eol"]),
     // `send` and `disconnect` exist only in a process with an IPC channel.

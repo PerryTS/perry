@@ -220,7 +220,6 @@ fn is_client_request_property(name: &str) -> bool {
                 | "_header"
                 | "socket"
                 | "connection"
-                | "constructor"
         )
 }
 

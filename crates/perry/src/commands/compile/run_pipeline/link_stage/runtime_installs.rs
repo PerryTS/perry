@@ -37,6 +37,11 @@ pub(super) fn emit(
             {
                 crate::commands::stdlib_installs::install_bs3_owner(&mut callees);
             }
+            let imports_readline =
+                |name: &String| name.strip_prefix("node:").unwrap_or(name) == "readline";
+            if ctx.native_module_imports.iter().any(imports_readline) {
+                crate::commands::stdlib_installs::install_readline(&mut callees);
+            }
             callees
         });
         if matches!(format, OutputFormat::Text) && verbose > 0 {

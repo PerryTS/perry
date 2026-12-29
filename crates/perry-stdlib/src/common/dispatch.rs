@@ -48,9 +48,11 @@ pub(crate) use fastify_net::dispatch_external_net_socket;
 pub(crate) fn install_readline(
     method: super::feature_hooks::MethodArm,
     property: super::feature_hooks::PropertyArm,
+    prototype: super::feature_hooks::HandleArm,
 ) {
     method_dispatch::install_readline(method);
     property_dispatch::install_readline(property);
+    init::install_readline(prototype);
 }
 
 // ---- per-feature installs (see `super::feature_hooks`) ----

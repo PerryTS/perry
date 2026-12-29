@@ -136,6 +136,12 @@ pub(crate) unsafe fn nm_dispatch_readline(
         typed_kind
     );
     match (module_name, method_name) {
+        // Node's `createInterface` is `new Interface` with the same arguments.
+        ("readline", "Interface" | "createInterface")
+            if let Some(construct) = crate::readline_helpers::CONSTRUCT_INTERFACE.get() =>
+        {
+            construct(args_ptr, args_len)
+        }
         ("readline", "clearLine") => {
             crate::readline_helpers::js_readline_clear_line_args(pack_args())
         }
