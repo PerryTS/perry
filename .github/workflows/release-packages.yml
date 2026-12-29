@@ -295,6 +295,15 @@ jobs:
             echo "checkout-sha=$CHECKOUT_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "mode=$MODE  tag=${TAG:-<none — stage-only build>}  checkout-ref=$CHECKOUT_REF  checkout-sha=$CHECKOUT_SHA"
+      # Last step, so a run that preflight refuses leaves no tag.
+      - name: Tag the nightly commit
+        if: steps.resolve.outputs.mode == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.checkout-sha }}
+        run: ./scripts/release/nightly_tag.sh
 
   # ---------------------------------------------------------------------------
   # Gate: wait for Tests + Simulator Tests to pass on this commit before we
@@ -2597,9 +2606,12 @@ jobs:
             # The tag already exists at this SHA; do not pass --target.
             gh release create "$TAG" -R "$REPO" \
               --title "$TAG" --notes-file /tmp/release-notes.md
-          else
-            gh release create "$TAG" -R "$REPO" \
-              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md
+          elif ! gh release create "$TAG" -R "$REPO" \
+              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md; then
+            # GITHUB_TOKEN may not tag a commit whose workflow files differ from
+            # main. npm is already published here, so say how to finish.
+            echo "::error::could not create release $TAG. With HTTP 403 or 404, the workflow files of $SHA differ from main and GITHUB_TOKEN may not tag it. If tag $TAG does not exist, a maintainer creates it (the gh login needs the workflow scope): gh api repos/$REPO/git/refs -f ref=refs/tags/$TAG -f sha=$SHA. Then re-run the failed jobs of this run; they reuse the tag." >&2
+            exit 1
           fi
           echo "Created release $TAG at $SHA"
 
@@ -2675,11 +2687,17 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
-            echo "::error::nightly tag $TAG already exists; rerun tomorrow or use a new commit."
+          # Preflight made the tag (scripts/release/nightly_tag.sh says why).
+          # No --target: GitHub would compare its workflow files with main again.
+          tagged=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha) || {
+            echo "::error::nightly tag $TAG is missing; start a new nightly run."
+            exit 1
+          }
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::nightly tag $TAG points at $tagged, not $SHA."
             exit 1
           fi
-          gh release create "$TAG" -R "$REPO" --target "$SHA" \
+          gh release create "$TAG" -R "$REPO" --verify-tag \
             --title "Perry $TAG" --notes "Automated nightly build from commit $SHA." \
             --draft --prerelease
 
