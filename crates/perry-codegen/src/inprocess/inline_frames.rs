@@ -30,7 +30,7 @@
 //! ([`inline_forwarders`]): every inline site of a body is then judged in the
 //! function its copy lands in.
 //!
-//! Three steps, all in this process (the external `opt` path never inlines
+//! Four steps, all in this process (the external `opt` path never inlines
 //! a body that can record frames: admission requires `supported`):
 //! - [`prepare`], before `always-inline`: a line-0 subprogram on every
 //!   inlinable body and every function that calls one, a line-0 location on
@@ -47,6 +47,9 @@
 //!   A call of a statement the HIR inliner copied names the statement's
 //!   function itself (`COPIED_FRAME_ATTR`), and that function is the
 //!   innermost element of its chain, whether LLVM inlined the call or not.
+//! - [`keep_physical_frames`], directly after it: the bodies that are still
+//!   called keep their own frame. LLVM's inliner runs later in the pipeline
+//!   and knows nothing of chains, so a body it copied would lose its frame.
 //! - [`emit`]: the unit's object with the section, where the target has one
 //!   ([`section_applies`]).
 //! - [`finish`], after emission (directly after [`stamp`] when no chain was
@@ -800,13 +803,11 @@ fn frame_function(module: &Module<'_>, name: &str) -> Option<String> {
 /// target writes the section ([`section_applies`]): where it does not, the
 /// calls stay as they are and the chains are only counted.
 pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, carried: bool) -> Result<String> {
-    // One table for the module, not per function: the optimizer after the
-    // rewrite may still inline a body whose calls are statepoints into
-    // another function (a callee whose only collecting calls the leaf
-    // analysis ignores is called through a gc-leaf call), and the copied
-    // statepoint keeps its ID. A module-wide index names the same chain
-    // wherever the call ends up; the compact-map rewrite gives each function
-    // only the chains its own records name.
+    // One table for the module, not per function: the optimizer after this
+    // may still inline a body into another function (a callee whose only
+    // collecting calls the leaf analysis ignores is called through a gc-leaf
+    // call), and the copied call keeps its location. A module-wide index
+    // names the same chain wherever the call ends up.
     let mut lines = String::new();
     let mut stamped = 0usize;
     // Stamped calls a `tail` marker and a following `ret` made tail calls:
@@ -966,6 +967,26 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, carried: bool) -> 
         }
     }
     Ok(lines)
+}
+
+/// After [`stamp`]: every call that can record frames is `noinline`, unless
+/// its callee is only declared here. The chains are complete at this point;
+/// a body LLVM's own inliner copied afterwards would have neither a physical
+/// frame nor a record (a callback that throws, copied into its one caller).
+/// An indirect call is marked too: the optimizer may find its callee. The
+/// attribute is copied with the call, so it holds inside a body that is
+/// still inlined through a gc-leaf call. A gc-leaf call stays inlinable: its
+/// callee records no frame.
+pub(super) fn keep_physical_frames(module: &Module<'_>) {
+    let ctx = unsafe { LLVMGetModuleContext(module.as_mut_ptr()) };
+    let noinline = unsafe { LLVMCreateEnumAttribute(ctx, enum_kind("noinline"), 0) };
+    for f in functions(module) {
+        for inst in instructions(f) {
+            if may_record(inst) && called_function(inst).is_none_or(is_definition) {
+                unsafe { LLVMAddCallSiteAttribute(inst, LLVMAttributeFunctionIndex, noinline) };
+            }
+        }
+    }
 }
 
 /// The carrier of chain `id` (from 1) on the call `inst` of `f`: the call's

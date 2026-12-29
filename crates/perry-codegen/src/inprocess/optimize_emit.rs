@@ -295,6 +295,8 @@ pub(super) fn optimize_and_emit(
                 super::inline_frames::section_applies(effective_target),
             )?;
         }
+        // LLVM's inliner, below, names no chain.
+        super::inline_frames::keep_physical_frames(module);
         if let Some(frames) = frames {
             if inline_chains.is_empty() {
                 super::inline_frames::finish(module, frames);

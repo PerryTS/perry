@@ -438,6 +438,99 @@ use object::read::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
 
 const LINUX: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
 
+/// The assembly of `caller` after the whole pipeline of a unit.
+fn caller_after_pipeline(ir: &str, target: &str, level: &str) -> String {
+    let context = Context::create();
+    let module = super::super::parse_ir_text(&context, ir, "kept_frames").expect("the unit parses");
+    let args = [level.to_string(), "-S".to_string()];
+    let text = super::super::single_piece(
+        super::super::optimize_and_emit_module(&module, target, &args, true)
+            .expect("the unit emits"),
+    );
+    let text = String::from_utf8(text).expect("assembly text");
+    let start = text.find("\ncaller:").expect("the caller is emitted");
+    let body = &text[start..];
+    body[..body.find(".size").unwrap_or(body.len())].to_string()
+}
+
+/// A body with one caller is cheap to LLVM's own inliner, which runs after
+/// the chains are stamped: copied there it would have no frame at all
+/// (`xs.forEach(function thrower() { throw ... })` lost `thrower`). The call
+/// stays, direct or found by the optimizer; a gc-leaf call does not have to.
+#[test]
+fn a_recording_body_keeps_its_frame_through_the_whole_pipeline() {
+    let unit = |call: &str| {
+        format!(
+            r#"
+declare double @make_error(double)
+declare void @raise(double)
+define internal double @thrower(double %x) "perry-js-frame" "perry-inline-carrier" {{
+  %e = call double @make_error(double %x)
+  call void @raise(double %e)
+  unreachable
+}}
+define internal double @silent(double %x) "perry-js-frame" "perry-inline-carrier" {{
+  %y = fadd double %x, 1.0
+  ret double %y
+}}
+define double @caller(double %x) "perry-js-frame" "perry-inline-carrier" {{
+{call}
+  ret double %v
+}}
+"#
+        )
+    };
+    let direct = unit("  %v = call double @thrower(double %x)");
+    let found = unit(
+        "  %slot = alloca ptr\n  store ptr @thrower, ptr %slot\n  \
+         %f = load ptr, ptr %slot\n  %v = call double %f(double %x)",
+    );
+    let leaf = unit("  %v = call double @silent(double %x) \"gc-leaf-function\"");
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for level in ["-O2", "-O3"] {
+            for (what, ir) in [("direct", &direct), ("found", &found)] {
+                let text = caller_after_pipeline(ir, target, level);
+                assert!(
+                    text.contains("thrower") && !text.contains("make_error"),
+                    "{target} {level} {what}: the body was copied without its frame:\n{text}"
+                );
+            }
+            let text = caller_after_pipeline(&leaf, target, level);
+            assert!(
+                !text.contains("silent"),
+                "{target} {level}: a frame-silent body stays inlinable:\n{text}"
+            );
+        }
+    }
+}
+
+/// A body whose recording body was inlined early carries that body's chain;
+/// copied by LLVM's inliner into its own caller, the chain would lack it.
+#[test]
+fn a_body_with_a_chain_is_not_copied_after_the_stamp() {
+    let ir = r#"
+declare void @may_collect()
+define double @inner(double %x) alwaysinline "perry-js-frame" "perry-inline-carrier" {
+  call void @may_collect()
+  ret double %x
+}
+define internal double @outer(double %x) "perry-js-frame" "perry-inline-carrier" {
+  %v = call double @inner(double %x)
+  ret double %v
+}
+define double @caller(double %x) "perry-js-frame" "perry-inline-carrier" {
+  %v = call double @outer(double %x)
+  %w = fadd double %v, 1.0
+  ret double %w
+}
+"#;
+    let text = caller_after_pipeline(ir, "x86_64-unknown-linux-gnu", "-O2");
+    assert!(
+        text.contains("outer") && !text.contains("may_collect"),
+        "`outer` was copied after its chain was stamped:\n{text}"
+    );
+}
+
 /// `prepare`, `always-inline`, `stamp` over `ir` for `target_name`, then
 /// `then` on the stamped module.
 fn stamped<T>(
