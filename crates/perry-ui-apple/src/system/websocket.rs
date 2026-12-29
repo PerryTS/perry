@@ -16,8 +16,6 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 struct WsConn {
     /// Raw pointer to NSURLSessionWebSocketTask (retained via CFRetain)
     task: *const AnyObject,
-    /// Raw pointer to NSURLSession (retained via CFRetain)
-    session: *const AnyObject,
     is_open: bool,
     messages: Vec<String>,
 }
@@ -234,7 +232,6 @@ pub fn connect(url_ptr: *const u8) -> f64 {
                 conn_id,
                 WsConn {
                     task,
-                    session,
                     is_open: false,
                     messages: Vec::new(),
                 },

@@ -238,6 +238,10 @@ pub extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut Promise {
 /// Create a WebSocket connection (handle-based API).
 /// Returns a handle (ws_id) immediately.
 /// The connection happens in a background thread. Use `js_ws_is_open` to check.
+///
+/// # Safety
+/// `url_nanboxed` is a live value of the runtime, and the caller is on the thread of the
+/// program.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     ws_log("js_ws_connect_start called");

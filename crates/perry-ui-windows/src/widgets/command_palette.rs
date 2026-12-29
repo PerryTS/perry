@@ -105,7 +105,7 @@ pub fn show() {
                 w - 20,
                 28,
                 Some(popup),
-                Some(HMENU(1 as *mut _)),
+                Some(HMENU(std::ptr::dangling_mut())),
                 Some(HINSTANCE::from(hinstance)),
                 None,
             )

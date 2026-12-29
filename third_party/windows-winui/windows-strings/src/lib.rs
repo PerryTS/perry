@@ -61,7 +61,3 @@ pub use pstr::*;
 
 mod pwstr;
 pub use pwstr::*;
-
-unsafe extern "C" {
-    fn strlen(s: PCSTR) -> usize;
-}

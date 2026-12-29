@@ -452,7 +452,10 @@ pub fn app_run(_app_handle: i64) {
     }
 
     // Activate the app (bring to front)
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "macOS 13, which programs still target, has no `activate`"
+    )]
     app.activateIgnoringOtherApps(true);
 
     every(pump::INTERVAL.as_secs_f64(), || {

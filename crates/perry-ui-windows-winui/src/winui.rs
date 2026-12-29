@@ -203,7 +203,7 @@ pub mod bootstrap {
             // entry point resolves the DLL is not a usable bootstrapper, so we
             // free it and report the runtime missing.
             let hr = unsafe {
-                let init2 = GetProcAddress(module, b"MddBootstrapInitialize2\0".as_ptr());
+                let init2 = GetProcAddress(module, c"MddBootstrapInitialize2".as_ptr().cast());
                 if !init2.is_null() {
                     let f: PfnInitialize2 = core::mem::transmute(init2);
                     f(
@@ -213,7 +213,7 @@ pub mod bootstrap {
                         MDD_BOOTSTRAP_OPTIONS_NONE,
                     )
                 } else {
-                    let init1 = GetProcAddress(module, b"MddBootstrapInitialize\0".as_ptr());
+                    let init1 = GetProcAddress(module, c"MddBootstrapInitialize".as_ptr().cast());
                     if init1.is_null() {
                         FreeLibrary(module);
                         LAST_DETAIL.store(DETAIL_NO_ENTRYPOINT, Ordering::Relaxed);

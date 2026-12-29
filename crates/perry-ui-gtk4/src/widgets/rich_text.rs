@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use super::input::{OnChange, quietly};
 
 struct RichTextEntry {
-    text_view: gtk4::TextView,
     buffer: gtk4::TextBuffer,
     bold_tag: gtk4::TextTag,
     italic_tag: gtk4::TextTag,
@@ -68,7 +67,6 @@ pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
         m.borrow_mut().insert(
             handle,
             RichTextEntry {
-                text_view,
                 buffer,
                 bold_tag,
                 italic_tag,

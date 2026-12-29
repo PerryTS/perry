@@ -7,6 +7,7 @@
 //! NSAttributedString builder.
 
 use crate::wide::to_wide;
+use perry_ui::style::TextRun;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -116,18 +117,14 @@ pub fn create() -> i64 {
     }
 }
 
-pub fn append(
-    handle: i64,
-    text_ptr: *const u8,
-    bold: i64,
-    italic: i64,
-    underline: i64,
-    font_size: f64,
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-) {
+pub fn append(handle: i64, text_ptr: *const u8, run: TextRun) {
+    let TextRun {
+        bold,
+        italic,
+        underline,
+        font_size,
+        color,
+    } = run;
     let text = unsafe { str_from_header(text_ptr) };
     if text.is_empty() {
         return;
@@ -169,18 +166,20 @@ pub fn append(
             Some(LPARAM(&range as *const _ as isize)),
         );
 
-        let mut cf = CharFormat2W::default();
-        cf.cb_size = std::mem::size_of::<CharFormat2W>() as u32;
+        let mut cf = CharFormat2W {
+            cb_size: std::mem::size_of::<CharFormat2W>() as u32,
+            ..Default::default()
+        };
 
-        if bold != 0 {
+        if bold {
             cf.dw_mask |= CFM_BOLD;
             cf.dw_effects |= CFE_BOLD;
         }
-        if italic != 0 {
+        if italic {
             cf.dw_mask |= CFM_ITALIC;
             cf.dw_effects |= CFE_ITALIC;
         }
-        if underline != 0 {
+        if underline {
             cf.dw_mask |= CFM_UNDERLINE;
             cf.dw_effects |= CFE_UNDERLINE;
         }
@@ -189,9 +188,9 @@ pub fn append(
             // y_height is in twips: 20 twips per point.
             cf.y_height = (font_size * 20.0).round() as i32;
         }
-        if a > 0.0 {
+        if color[3] > 0.0 {
             cf.dw_mask |= CFM_COLOR;
-            cf.cr_text_color = perry_ui::color::colorref([r, g, b, a]);
+            cf.cr_text_color = perry_ui::color::colorref(color);
         }
 
         if cf.dw_mask != 0 {

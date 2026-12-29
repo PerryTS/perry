@@ -52,6 +52,9 @@ pub fn on_receive(callback: f64) {
 }
 
 /// Hex-format an APNs device token and invoke the stored closure.
+///
+/// # Safety
+/// `device_token` is null or a live `NSData`, and the caller is on the main thread.
 pub unsafe fn dispatch_device_token(device_token: *mut AnyObject) {
     if device_token.is_null() {
         return;
@@ -76,6 +79,9 @@ pub unsafe fn dispatch_device_token(device_token: *mut AnyObject) {
 }
 
 /// Log an APNs registration failure.
+///
+/// # Safety
+/// `error` is null or a live `NSError`.
 pub unsafe fn dispatch_registration_failure(error: *mut AnyObject) {
     let description: *const NSString = if error.is_null() {
         std::ptr::null()
@@ -90,6 +96,10 @@ pub unsafe fn dispatch_registration_failure(error: *mut AnyObject) {
 
 /// Convert an NSDictionary userInfo to a Perry object via
 /// NSJSONSerialization + js_json_parse. Returns None if any step fails.
+///
+/// # Safety
+/// `user_info` is null or a live `NSDictionary` of what JSON can hold, and the caller
+/// is on the thread of the program.
 pub unsafe fn payload_to_js(user_info: *mut AnyObject) -> Option<f64> {
     if user_info.is_null() {
         return None;
@@ -115,6 +125,10 @@ pub unsafe fn payload_to_js(user_info: *mut AnyObject) -> Option<f64> {
 }
 
 /// Call the `notificationOnReceive` callback with a payload.
+///
+/// # Safety
+/// `user_info` is null or a live `NSDictionary` of what JSON can hold, and the caller
+/// is on the main thread.
 pub unsafe fn dispatch_remote_payload(user_info: *mut AnyObject) {
     js::pump();
     let Some(callback) = ON_REMOTE_RECEIVE_CALLBACK.with_borrow(|callback| callback.clone()) else {

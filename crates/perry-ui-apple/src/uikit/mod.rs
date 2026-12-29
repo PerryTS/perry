@@ -61,6 +61,7 @@ pub use crate::widgets::{
     qrcode, rich_text,
 };
 use crate::widgets::{gradient, graphics, layer, size, view};
+use perry_ui::style::Gradient;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -323,19 +324,8 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 }
 
 /// Below 0.5 the gradient runs from top to bottom, otherwise from left to right.
-pub fn set_background_gradient(
-    handle: i64,
-    r1: f64,
-    g1: f64,
-    b1: f64,
-    a1: f64,
-    r2: f64,
-    g2: f64,
-    b2: f64,
-    a2: f64,
-    direction: f64,
-) {
-    gradient::set_background(handle, [r1, g1, b1, a1], [r2, g2, b2, a2], direction);
+pub fn set_background_gradient(handle: i64, gradient: Gradient) {
+    gradient::set_background(handle, gradient.from, gradient.to, gradient.direction);
 }
 
 /// Remove a child view from a parent view.
