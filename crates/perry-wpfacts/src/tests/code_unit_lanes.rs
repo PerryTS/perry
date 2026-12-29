@@ -63,6 +63,35 @@ fn a_charcode_that_may_be_past_the_end_is_no_code_unit() {
 }
 
 #[test]
+fn a_charcode_below_the_counter_is_no_code_unit() {
+    // `i - 1` is below the length as `i` is, and negative at 0: NaN. The
+    // same for a local derived below `i`.
+    for key in ["i - 1", "j", "k"] {
+        let src = format!(
+            r#"
+function h(a: string): number {{
+  let r = 0;
+  for (let i = 0; i < a.length; i++) {{
+    const j = i - 1;
+    let k = i;
+    k--;
+    const v = a.charCodeAt({key});
+    if (v !== v) r++;
+  }}
+  return r;
+}}
+console.log(h("abc"));
+"#
+        );
+        let ls = rep_lines(&src);
+        assert!(!holds_code_unit(&ls), "{key}: {ls:#?}");
+    }
+    let src = "function h(a: string): number { let r = 0; for (let i = 0; i < a.length; i++) { const v = a.charCodeAt(i); r ^= v; } return r; }\nconsole.log(h('abc'));\n";
+    let ls = rep_lines(src);
+    assert!(holds_code_unit(&ls), "the counter itself: {ls:#?}");
+}
+
+#[test]
 fn a_length_alias_of_a_written_receiver_is_no_bound() {
     let src = r#"
 function h(a: string): number {
