@@ -19,7 +19,7 @@ All built-in modules can be imported, see [Node.js modules](node-modules.md) for
 | Hashes, signatures, passwords, tokens | [Cryptography](crypto.md) |
 | Certificates | [TLS and certificates](tls.md) |
 | Workers | [Workers](worker-threads.md) |
-| Child processes, terminals, images, PDF files | [Other modules](other.md) |
+| Child processes, terminals, images | [Other modules](other.md) |
 
 ## Perry's modules
 

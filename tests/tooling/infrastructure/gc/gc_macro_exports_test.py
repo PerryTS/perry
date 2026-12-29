@@ -1,12 +1,33 @@
 #!/usr/bin/env python3
-"""Regression coverage for #10389 through the runtime symbol scanner itself."""
+"""Regression coverage for #10389 through the runtime symbol scanner itself, and
+for the evaluation of an `import()` target as a point where values move."""
 import tempfile
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/gc'))
 
-from gc_root_dominance_check import runtime_symbols, macro_generated_symbols
+from gc_root_dominance_check import _scan, runtime_symbols, macro_generated_symbols
+
+# The object is bound to its slot only after the call.
+LATE_BIND = """define double @perry_fn_import__late() {
+entry.0:
+  %slot = alloca i64
+  call void @js_shadow_frame_enter(i32 1)
+  %obj = call ptr @js_object_alloc(i32 4)
+  %ret = call double @CALLEE(i64 1, i64 2)
+  store ptr %obj, ptr %slot
+  call void @js_shadow_slot_bind(i32 0, ptr %slot)
+  ret double %ret
+}
+"""
+
+
+def moving_violations(callee):
+    with tempfile.TemporaryDirectory() as tmp:
+        module = Path(tmp) / "import.ll"
+        module.write_text(LATE_BIND.replace("CALLEE", callee))
+        return len(_scan([str(module)], True, "alloc")[0])
 
 
 def main():
@@ -37,6 +58,8 @@ fn body() {
         source.write_text(source.read_text().replace(
             "regex_value!(js_string_replace_regex_fn, false);", ""))
         assert "js_string_replace_regex_fn" not in runtime_symbols((tmp,))
+    assert moving_violations("js_module_dynamic_import_evaluate") == 1
+    assert moving_violations("js_module_no_such_helper") == 0
     print("GC macro export regression: inline, multiline and unwind symbols visible; indented assertions excluded")
 
 

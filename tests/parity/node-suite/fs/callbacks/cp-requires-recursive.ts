@@ -1,11 +1,12 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // Node rejects `cpSync(dir, dest)` without `recursive: true` with ERR_FS_EISDIR.
 // Perry surfaces this as a thrown error too — verify the call fails and the
 // dest is not created.
-const ROOT = "/tmp/perry_node_suite_fs_cp_requires_recursive";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_cp_requires_recursive-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const src = ROOT + "/src";
 const dest = ROOT + "/dest";
 fs.mkdirSync(src);

@@ -1,0 +1,1 @@
+`startsWith` and `endsWith` compare code units: a position between the two halves of a surrogate pair is no longer moved past the pair (`"😀ab".startsWith("ab", 1)` is `false`), and a search string that is one half of a pair matches.

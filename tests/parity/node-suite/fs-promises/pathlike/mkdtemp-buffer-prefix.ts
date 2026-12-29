@@ -1,8 +1,10 @@
 import * as fsp from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fsp_mkdtemp_buffer_prefix";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_mkdtemp_buffer_prefix-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 
 const made = await fsp.mkdtemp(Buffer.from(ROOT + "/tmp-"));
 console.log("promises prefix:", made.indexOf(ROOT + "/tmp-") === 0);

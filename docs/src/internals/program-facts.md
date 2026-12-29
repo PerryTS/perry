@@ -13,7 +13,7 @@ PERRY_FACTS_DUMP=facts.txt PERRY_FACTS_REPORT=1 perry compile main.ts
 ```
 
 This writes [what the analysis knows](program-facts-dump.md) and prints its statistics.
-`PERRY_PROGRAM_FACTS=0` compiles without facts, which tells you whether a fault comes from them.
+`--facts off` compiles without facts, which tells you whether a fault comes from them.
 
 ## What a fact says
 

@@ -106,6 +106,7 @@ pub(crate) mod assert;
 mod bigint_dispatch;
 pub(crate) mod buffer_dispatch;
 mod class_accessor_guard;
+pub(crate) mod class_changes;
 mod class_constructors;
 pub(crate) mod class_env;
 mod class_gc_roots;

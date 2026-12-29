@@ -1852,6 +1852,7 @@ pub(super) fn compile_method(
                 || class.native_extends.is_some()
                 || class.extends_expr.is_some(),
             family_run: None,
+            this_replaced: false,
             bind_watch: None,
         };
         ctx.inline_ctor_return.push(target.clone());

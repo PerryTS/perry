@@ -283,9 +283,7 @@ pub mod bcrypt;
 pub use bcrypt::*;
 
 #[cfg(feature = "bundled-argon2")]
-pub mod argon2;
-#[cfg(feature = "bundled-argon2")]
-pub use argon2::*;
+pub use perry_ext_argon2::*;
 
 // for the same reason as bcrypt/argon2 — well-known flip
 // independence. The `crypto` umbrella still pulls it in for

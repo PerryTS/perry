@@ -417,7 +417,7 @@ def self_test() -> int:
         failures.append("a not_tokio version change did not have to be re-recorded")
 
     # Cargo resolves custom target cfgs even on a host which cannot run them.
-    # This is how wasm-bindgen-futures 0.4.79 brought Tokio back through PDF.
+    # This is how wasm-bindgen-futures 0.4.79 brings Tokio in.
     emscripten = {"packages": [{"name": "bridge", "dependencies": [{
         "name": "tokio", "kind": None, "optional": False,
         "target": 'cfg(all(target_os = "emscripten", wasm_bindgen_unstable_tokio))',

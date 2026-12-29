@@ -54,8 +54,7 @@ setting:
 | `node-pty`, `bun-pty`, `@lydell/node-pty` | |
 | `@parcel/watcher` | |
 
-`node-fetch` uses Perry's `fetch`. The [API reference](../api/reference.md) shows which functions
-they have.
+The [API reference](../api/reference.md) shows which functions they have.
 
 ## Native addons
 
@@ -66,6 +65,8 @@ A package with `.node` files works if it uses **Node-API**. Name it exactly:
 ```
 
 - npm must have installed the file for the system that you build for.
+- The addon is loaded by a `require` with a literal name, in CommonJS or through
+  `createRequire(import.meta.url)`. An `import` of a `.node` file does not work.
 - Perry puts the addon into the directory `<program>.perry-native`. Ship it next to the program.
 - Addons for V8, NAN or libuv do not work, and on phones none do. The build says so.
 

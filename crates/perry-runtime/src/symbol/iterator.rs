@@ -236,19 +236,27 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// Consumers differ in how they describe a missing method. Probing for it
 /// before GetIterator would run a getter or Proxy trap twice.
 pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 {
-    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
-    if let Some(iterator) = crate::web_ffi::members::iterator(val_f64) {
-        return iterator;
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
     let val_h = scope.root_nanbox_f64(val_f64);
+    find_iterator(&val_h).unwrap_or_else(|| missing(val_h.get_nanbox_f64()))
+}
 
+/// [`js_get_iterator`], `None` for a value that has no iterator method.
+pub fn iterator_of(value: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    find_iterator(&scope.root_nanbox_f64(value))
+}
+
+fn find_iterator(val_h: &crate::gc::RuntimeHandle<'_>) -> Option<f64> {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(iterator) = crate::web_ffi::members::iterator(val_h.get_nanbox_f64()) {
+        return Some(iterator);
+    }
     // IsArray unwraps proxies. GetMethod must instead use [[Get]] on the
     // original receiver, before any target or backing-store classification.
     if crate::proxy_hooks::proxy_is_proxy(val_h.get_nanbox_f64()) != 0 {
-        return get_iterator_from_method(val_h.get_nanbox_f64())
-            .unwrap_or_else(|| missing(val_h.get_nanbox_f64()));
+        return get_iterator_from_method(val_h.get_nanbox_f64());
     }
     // `class X extends Array` — the instance is object-backed (a plain
     // `ObjectHeader` with indexed fields + `length`), but `array_values_iter`
@@ -261,12 +269,12 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     if crate::array::is_array_subclass_instance(val_h.get_nanbox_f64()) {
         if !crate::array::array_subclass_has_iterator_override(val_h.get_nanbox_f64()) {
             let snapshot = crate::array::array_subclass_dense_snapshot(val_h.get_nanbox_f64());
-            return crate::array::array_values_iter(snapshot);
+            return Some(crate::array::array_values_iter(snapshot));
         }
     } else if crate::array::js_array_is_array(val_h.get_nanbox_f64()).to_bits()
         == crate::value::TAG_TRUE
     {
-        return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
+        return Some(unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) });
     }
     // A URLSearchParams whose method is the builtin one: what it would return.
     {
@@ -274,10 +282,10 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
         if jsv.is_pointer() {
             let params = jsv.as_pointer::<crate::object::ObjectHeader>();
             if crate::url_hooks::url_search_params_iterates_by_default(params) {
-                return crate::url_hooks::url_search_params_iterator(
+                return Some(crate::url_hooks::url_search_params_iterator(
                     params as *mut crate::object::ObjectHeader,
                     crate::url_hooks::USP_ITER_ENTRIES,
-                );
+                ));
             }
         }
     }
@@ -291,10 +299,9 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
             let ptr = jsv.as_pointer::<crate::object::ObjectHeader>();
             if crate::object::is_arguments_object(ptr) {
                 if unsafe { crate::object::arguments_iterate_as_born(ptr) } {
-                    return crate::array::arguments_values_iter(ptr);
+                    return Some(crate::array::arguments_values_iter(ptr));
                 }
-                return get_iterator_from_method(val_h.get_nanbox_f64())
-                    .unwrap_or_else(|| missing(val_h.get_nanbox_f64()));
+                return get_iterator_from_method(val_h.get_nanbox_f64());
             }
         }
     }
@@ -308,7 +315,7 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
         if jsv.is_pointer() {
             let raw = jsv.as_pointer::<u8>() as usize;
             if crate::array::is_builtin_iterator_class_id(raw) {
-                return val_h.get_nanbox_f64();
+                return Some(val_h.get_nanbox_f64());
             }
         }
     }
@@ -321,14 +328,14 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
         val_h.get_nanbox_f64(),
     ) {
         Some(crate::object::map_set_subclass::CollectionBacking::Map(m)) => {
-            return crate::value::js_nanbox_pointer(
+            return Some(crate::value::js_nanbox_pointer(
                 crate::collection_iter_object::js_map_entries_iter_obj(m),
-            );
+            ));
         }
         Some(crate::object::map_set_subclass::CollectionBacking::Set(s)) => {
-            return crate::value::js_nanbox_pointer(
+            return Some(crate::value::js_nanbox_pointer(
                 crate::collection_iter_object::js_set_values_iter_obj(s),
-            );
+            ));
         }
         None => {}
     }
@@ -342,14 +349,14 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
         val_h.get_nanbox_f64(),
     ) {
         Some(crate::object::map_set_subclass::CollectionBacking::Map(m)) => {
-            return crate::value::js_nanbox_pointer(
+            return Some(crate::value::js_nanbox_pointer(
                 crate::collection_iter_object::js_map_entries_iter_obj(m),
-            );
+            ));
         }
         Some(crate::object::map_set_subclass::CollectionBacking::Set(s)) => {
-            return crate::value::js_nanbox_pointer(
+            return Some(crate::value::js_nanbox_pointer(
                 crate::collection_iter_object::js_set_values_iter_obj(s),
-            );
+            ));
         }
         None => {}
     }
@@ -385,7 +392,7 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
             && !jsv.is_any_string()
             && crate::object::class_ref_id(value).is_none()
         {
-            missing(value);
+            return None;
         }
     }
     // A string PRIMITIVE (heap STRING_TAG or inline SSO short string) iterates
@@ -405,15 +412,14 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
             if let Some(iterator) = crate::object::global_this::host_string_intrinsics::get_iterator(
                 val_h.get_nanbox_f64(),
             ) {
-                return iterator;
+                return Some(iterator);
             }
             let sptr = crate::value::js_get_string_pointer_unified(val_h.get_nanbox_f64())
                 as *const crate::StringHeader;
-            return crate::string::string_values_iter(sptr);
+            return Some(crate::string::string_values_iter(sptr));
         }
     }
     get_iterator_from_method(val_h.get_nanbox_f64())
-        .unwrap_or_else(|| missing(val_h.get_nanbox_f64()))
 }
 
 /// `ToPrimitive(value, hint)` step 1.b (§7.1.1) — if `value` is an object with

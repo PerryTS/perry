@@ -1,6 +1,7 @@
 // Every way to say which bytes a read or a write moves, and where: the offset,
 // the length and the position alone and together, the options object and the
 // string forms, over the callback, sync, promisified and FileHandle calls.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -8,7 +9,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fio-'));
+process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
 const file = path.join(dir, 'f');
+fs.writeFileSync(file, '');
+// NTFS writes 4 GB of zeros below position 2 ** 32, unless the file is sparse.
+if (process.platform === 'win32') execFileSync('fsutil', ['sparse', 'setflag', file]);
 const show = (value: any): string =>
   typeof value === 'bigint' ? value + 'n'
   : typeof value === 'function' ? 'fn'
@@ -66,7 +71,9 @@ const forms = (name: string): [string, Call][] => [
 
 // What the call did: its result, the file, the buffer, and the file position.
 const run = async (name: string, call: Call, make: () => any, args: any[]) => {
-  fs.writeFileSync(file, '0123456789');
+  // Opening with 'w' would make the file dense again.
+  fs.truncateSync(file);
+  fs.writeFileSync(file, '0123456789', { flag: 'r+' });
   const handle = await fsp.open(file, 'r+');
   const data = make();
   const result = await call(handle.fd, handle, data, args);
@@ -174,4 +181,3 @@ for (const [flags, name] of [['r', 'write'], ['w', 'read'], ['r', 'writev'], ['w
     if (!form.startsWith('handle')) console.log('fd "x"', form, await call('x' as any, handle, data, []));
   }
 }
-fs.rmSync(dir, { recursive: true });

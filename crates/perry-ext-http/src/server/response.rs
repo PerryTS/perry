@@ -1486,8 +1486,10 @@ pub(crate) fn finalize_buffered_end(
         ));
     }
 
-    if let Some(c) = final_chunk {
-        sr.buffered_body.extend_from_slice(&c);
+    match final_chunk {
+        Some(c) if sr.buffered_body.is_empty() => sr.buffered_body = c,
+        Some(c) => sr.buffered_body.extend_from_slice(&c),
+        None => {}
     }
     sr.headers_sent = true;
     sr.writable_ended = true;

@@ -38,6 +38,7 @@
 //! The id route (`super::dispatch`'s maps) stays as it is until each binding
 //! converts; [`owns`] is the transitional fork.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::net::SocketAddr;
@@ -1052,12 +1053,32 @@ pub unsafe fn read_stop(core: *mut TransportCore, link: OwnerLink) -> NetResult<
 ///
 /// # Safety
 /// See [`bind`].
-pub unsafe fn write(
+pub unsafe fn write<'a>(
     core: *mut TransportCore,
     link: OwnerLink,
-    bytes: Vec<u8>,
+    bytes: impl Into<Cow<'a, [u8]>>,
     user: u64,
 ) -> NetResult<usize> {
+    // SAFETY: the caller's.
+    unsafe { write_two(core, link, &[], bytes, user) }
+}
+
+/// [`write`] of `head` and `bytes` behind it as one write. Borrowed bytes are
+/// copied only when the kernel does not take them at once.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn write_two<'a>(
+    core: *mut TransportCore,
+    link: OwnerLink,
+    head: &'a [u8],
+    bytes: impl Into<Cow<'a, [u8]>>,
+    user: u64,
+) -> NetResult<usize> {
+    let bytes = write_queue::Bytes {
+        head,
+        body: bytes.into(),
+    };
     let (c, name) = bind(core, link, "write")?;
     with_driver(|driver| unsafe {
         let queued = accept_write(driver, c, name, link, bytes, user);
@@ -1382,7 +1403,7 @@ unsafe fn accept_write(
     c: &mut TransportCore,
     name: Name,
     link: OwnerLink,
-    bytes: Vec<u8>,
+    bytes: write_queue::Bytes<'_>,
     user: u64,
 ) -> NetResult<usize> {
     let retrying = c.plan.as_ref().is_some_and(|p| p.retrying);
@@ -1414,7 +1435,7 @@ unsafe fn accept_write(
                 if c.backlog.shutdown.is_some() {
                     return Err(bad("write"));
                 }
-                c.backlog.push(bytes, user);
+                c.backlog.push(bytes.into_rest(0), user);
             }
         }
         // Resolving, or between two attempts of a plan.
@@ -1422,7 +1443,7 @@ unsafe fn accept_write(
             if c.backlog.shutdown.is_some() {
                 return Err(bad("write"));
             }
-            c.backlog.push(bytes, user);
+            c.backlog.push(bytes.into_rest(0), user);
         }
         _ => return Err(not_found("write")),
     }
@@ -1478,6 +1499,10 @@ unsafe fn flush(
         }
         let bytes = std::mem::take(&mut backlog.bytes);
         let mut writes = std::mem::take(&mut backlog.writes);
+        let bytes = write_queue::Bytes {
+            head: &[],
+            body: bytes.into(),
+        };
         let submitted = write_queue::submit_bytes_eager(driver, name, entry, bytes).and_then(
             |eager| match eager {
                 Eager::Whole => Ok((usize::MAX, unsafe {

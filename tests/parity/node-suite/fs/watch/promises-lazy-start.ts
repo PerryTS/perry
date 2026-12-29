@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import { watch } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_watch_lazy";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_watch_lazy-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const filenameOf = (result) => result.done ? "done" : String(result.value?.filename);

@@ -144,7 +144,7 @@ for entry in "${PROGRAMS[@]}"; do
     # Explicitly checked rather than left to `set -e`: a compiler that cannot
     # run is the one failure that must never be mistaken for "nothing to
     # measure", and a subshell's status is easy to lose behind a pipe.
-    if ! ( cd "$OUT_DIR" && PERRY_DEBUG_SYMBOLS=1 "$PERRY_BIN" "$src" -o "$exe" >/dev/null ); then
+    if ! ( cd "$OUT_DIR" && "$PERRY_BIN" "$src" --debug-symbols -o "$exe" >/dev/null ); then
         echo "tls-budget: compiling $name failed" >&2
         rc=1
         continue

@@ -1,9 +1,10 @@
 import * as fsp from "node:fs/promises";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fsp_realpath_buffer_encoding";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_realpath_buffer_encoding-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 const canonical = fs.realpathSync(ROOT, "utf8");
 const expectedHex = Buffer.from(canonical).toString("hex");
 const expectedBase64 = Buffer.from(canonical).toString("base64");

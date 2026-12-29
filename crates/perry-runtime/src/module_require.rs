@@ -1800,6 +1800,29 @@ pub extern "C" fn js_module_dynamic_import_not_found(spec: f64) -> f64 {
 static KEEP_JS_MODULE_DYNAMIC_IMPORT_NOT_FOUND: extern "C" fn(f64) -> f64 =
     js_module_dynamic_import_not_found;
 
+/// Codegen entry for the match arm of an `import()` of a compiled module in a
+/// program without top-level await: runs the target's `__init` and settles the
+/// promise with its namespace, or rejects it with the evaluation error (the
+/// init guard caches that error, so a later import rejects with the same
+/// value). `import()` never throws synchronously.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_module_dynamic_import_evaluate(init: i64, namespace: i64) -> f64 {
+    // NOT-A-JS-BODY: the compiler's own `void ()` module initializer, which
+    // takes no callee and no receiver.
+    let init: extern "C" fn() = unsafe { std::mem::transmute(init as usize) };
+    let promise = match crate::exception::catch_thrown(init) {
+        Ok(()) => crate::promise::js_promise_resolved(unsafe { *(namespace as *const f64) }),
+        Err(caught) => crate::promise::js_promise_rejected(caught.value()),
+    };
+    js_nanbox_pointer(promise as i64)
+}
+
+/// Keepalive anchor (same pattern as the ambient-require anchors above).
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_MODULE_DYNAMIC_IMPORT_EVALUATE: extern "C" fn(i64, i64) -> f64 =
+    js_module_dynamic_import_evaluate;
+
 /// Codegen entry for #5230 *deferred* dynamic-import sites (runtime-computed
 /// specifier under the default non-strict policy). Same builtin-or-reject
 /// fallback, adding the compile-time deferral message (which names the site's

@@ -1,0 +1,1 @@
+**fix(runtime):** a class field is defined on an instance whose parent constructor deleted a property. When earlier instances had taught the field's place, the field read `undefined`, was missing from the keys, and an assignment to it was lost.
