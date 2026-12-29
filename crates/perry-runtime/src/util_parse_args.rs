@@ -36,10 +36,6 @@ struct OptionSpec<'s> {
     kind: OptionKind,
     multiple: bool,
     default_value: Option<RuntimeHandle<'s>>,
-    /// Sabotage twin of the default's root (tests only): the raw value read
-    /// before later descriptors ran, applied as if it were still current.
-    #[cfg(test)]
-    stale_default: Option<f64>,
 }
 
 /// The option specs in the order of `options`' own keys (Node's
@@ -561,9 +557,11 @@ fn specs_from_value<'s>(
             OptionSpec {
                 kind,
                 multiple,
-                #[cfg(test)]
-                stale_default: default_value.filter(|_| sabotage::stale_default()),
-                default_value: default_value.map(|value| scope.root_nanbox_f64(value)),
+                default_value: default_value.map(|value| {
+                    #[cfg(test)]
+                    let value = sabotage::default_to_root(value);
+                    scope.root_nanbox_f64(value)
+                }),
             },
         ));
     }
@@ -825,10 +823,6 @@ fn apply_defaults(values: &RuntimeHandle<'_>, specs: &ParseSpecs<'_>) {
         if has_own(|| Some(values.get_raw_const_ptr()), Name::User(name)) {
             continue;
         }
-        #[cfg(test)]
-        if let Some(stale) = spec.stale_default {
-            default_value.set_nanbox_f64(stale);
-        }
         set_prop(values, Name::User(name), default_value);
     }
 }
@@ -913,17 +907,21 @@ pub(crate) mod sabotage {
     use std::cell::Cell;
 
     thread_local! {
-        static STALE_DEFAULT: Cell<bool> = const { Cell::new(false) };
+        static UNROOTED_DEFAULTS: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Sabotage twin of the defaults' roots: apply each option's default
-    /// from the raw value read before later descriptors ran.
-    pub(crate) fn set_stale_default(on: bool) {
-        STALE_DEFAULT.with(|c| c.set(on));
+    /// Sabotage twin of the defaults' roots: no handle names a default while
+    /// later descriptors run.
+    pub(crate) fn set_unrooted_defaults(on: bool) {
+        UNROOTED_DEFAULTS.with(|c| c.set(on));
     }
 
-    pub(super) fn stale_default() -> bool {
-        STALE_DEFAULT.with(Cell::get)
+    pub(super) fn default_to_root(value: f64) -> f64 {
+        if UNROOTED_DEFAULTS.with(Cell::get) {
+            super::TAG_UNDEFINED_F64
+        } else {
+            value
+        }
     }
 }
 
