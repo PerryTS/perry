@@ -43,8 +43,8 @@ and only the two `*-static` crates write them. The sidecars tell the compiler wh
 functions can start the garbage collector; Perry refuses to link archives without them. Write them
 again after each build that changes an archive.
 
-On macOS and Linux, `scripts/dev_build.sh` does all of this and skips what did not change. Use it
-for the [daily round](build-tools.md#the-daily-round).
+`scripts/dev_build.sh` does all of this, skips what did not change and deletes what old builds left.
+On Windows, start it in Git Bash. Use it for the [daily round](build-tools.md#the-daily-round).
 
 > A program links the archives, not your source. When a change to the runtime seems to have no effect, look at the
 > time of the `.a` files, and set `PERRY_RUNTIME_DIR` to the directory you built.
