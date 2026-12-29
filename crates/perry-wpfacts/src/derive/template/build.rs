@@ -556,8 +556,7 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
             let k = m.atoms[a as usize].as_str();
             if m.is_internal_atom(a)
                 || m.is_private_atom(a)
-                || k.is_empty()
-                || k == "__proto__"
+                || !perry_hir::literal_layout_key(k)
                 || k == "constructor"
                 || k == crate::model::NUM_KEY
                 || k == crate::model::ELEM

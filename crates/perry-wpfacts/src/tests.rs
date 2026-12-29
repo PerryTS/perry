@@ -316,6 +316,7 @@ mod ledger;
 mod list_caps;
 mod lit_accessor;
 mod lit_pos;
+mod literal_layout;
 mod load_relay;
 mod locked_builtins;
 mod locked_delete;

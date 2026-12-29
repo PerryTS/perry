@@ -841,6 +841,7 @@ fn generate<'a>(
     g.m.late_symbol_sabotage = cfg.sabotage.as_deref() == Some("latesymbol");
     g.m.late_define_sabotage = cfg.sabotage.as_deref() == Some("latedefine");
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
+    g.m.literal_layout_sabotage = cfg.sabotage.as_deref() == Some("litlayout");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
     g.var_map_sabotage =
