@@ -191,11 +191,25 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 0,
                 server_handle as f64,
             );
-            // A callback can destroy its socket, which tells no `'error'`.
-            for event in ["error", "close"].into_iter().take(1 + usize::from(asks)) {
+            net::once(
+                socket.value(),
+                "error",
+                f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
+            );
+            if asks {
+                // A callback can destroy its socket, which tells no `'error'`.
+                let callback = scope.root_addr(perry_ffi::alloc_closure(
+                    perry_ffi::js_function_info!(handshake_closed, 1; with_flags(perry_ffi::FN_BUILTIN)),
+                    1,
+                ) as i64);
+                perry_ffi::set_closure_capture_f64(
+                    callback.get() as *mut RawClosureHeader,
+                    0,
+                    server_handle as f64,
+                );
                 net::once(
                     socket.value(),
-                    event,
+                    "close",
                     f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
                 );
             }
@@ -266,12 +280,29 @@ unsafe extern "C" fn handshake_error(
     let socket = scope.root_nanbox(this.as_f64());
     let error = scope.root_nanbox(error);
     let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
-    if let Some(error) = net::handshake_refusal(net::state(socket.get()), error.get()) {
-        let error = scope.root_nanbox(error);
+    if net::handshake_failed(net::state(socket.get())) {
         let args = [error.get(), socket.get()];
         crate::server::http_server::emit_to_listeners(server, "tlsClientError", &args);
     }
     undefined()
+}
+
+/// `'close'` with an error follows the `'error'` that told it.
+unsafe extern "C" fn handshake_closed(
+    closure: *const RawClosureHeader,
+    this: JsThis,
+    had_error: f64,
+) -> f64 {
+    if had_error.to_bits() == JsValue::TRUE.bits() {
+        return undefined();
+    }
+    let scope = TransientRootScope::enter();
+    let closure = scope.root_addr(closure as i64);
+    let socket = scope.root_nanbox(this.as_f64());
+    let error = net::hung_up();
+    let closure = closure.get() as *const RawClosureHeader;
+    // SAFETY: both closures capture the server; the values are live.
+    unsafe { handshake_error(closure, JsThis::from_f64(socket.get()), error) }
 }
 
 unsafe extern "C" fn secure_ready(closure: *const RawClosureHeader, _: JsThis) -> f64 {

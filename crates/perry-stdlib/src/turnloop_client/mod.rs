@@ -228,14 +228,6 @@ pub(crate) struct ResponseOut {
     pub(crate) status: u16,
     pub(crate) status_text: String,
     pub(crate) headers: Vec<(String, String)>,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "no production sink buffers the body; only the tests read it"
-        )
-    )]
-    pub(crate) body: Vec<u8>,
     pub(crate) body_present: bool,
     pub(crate) final_url: String,
     pub(crate) redirected: bool,
@@ -250,16 +242,11 @@ pub(crate) struct ResponseOut {
 }
 
 pub(crate) enum Outcome {
-    Ok(
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "no production sink buffers the body; only the tests read it"
-            )
-        )]
-        Box<ResponseOut>,
-    ),
+    /// A sink with no `on_chunk`, which only the tests have, gets the whole body.
+    Ok {
+        #[cfg(test)]
+        body: Vec<u8>,
+    },
     Err(ClientError),
 }
 
@@ -1023,7 +1010,7 @@ fn deliver(engine: &mut Engine, id: u64, outcome: Outcome) {
     }
     req.delivered = true;
     match &outcome {
-        Outcome::Ok(_) => COMPLETED.fetch_add(1, Ordering::Relaxed),
+        Outcome::Ok { .. } => COMPLETED.fetch_add(1, Ordering::Relaxed),
         Outcome::Err(_) => FAILED.fetch_add(1, Ordering::Relaxed),
     };
     let sink = req.sink;

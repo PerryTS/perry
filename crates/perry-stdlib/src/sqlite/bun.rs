@@ -13,15 +13,15 @@ use rusqlite::ffi;
 use std::sync::atomic::Ordering;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_call(
-    _path_value: f64,
-    _options_value: f64,
-) -> Handle {
+pub extern "C" fn js_bun_sqlite_database_call(_path_value: f64, _options_value: f64) -> Handle {
     throw_plain_type("Cannot call a class constructor Database without |new|")
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_new(path_value: f64, options_value: f64) -> Handle {
+pub(crate) unsafe extern "C" fn js_bun_sqlite_database_new(
+    path_value: f64,
+    options_value: f64,
+) -> Handle {
     let path = if value_from_f64(path_value).is_undefined() {
         ":memory:".to_string()
     } else {
@@ -64,7 +64,7 @@ pub unsafe extern "C" fn js_bun_sqlite_database_new(path_value: f64, options_val
 pub(crate) enum BunSqliteOpenMode {
     ReadOnly,
     ReadWrite,
-    ReadWriteCreate,
+    Create,
 }
 
 impl BunSqliteOpenMode {
@@ -72,7 +72,7 @@ impl BunSqliteOpenMode {
         match self {
             Self::ReadOnly => (true, false, false),
             Self::ReadWrite => (false, true, false),
-            Self::ReadWriteCreate => (false, true, true),
+            Self::Create => (false, true, true),
         }
     }
 }
@@ -131,7 +131,10 @@ pub(crate) unsafe fn open_bun_sqlite_database(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_query(db_handle: Handle, sql_value: f64) -> Handle {
+pub(crate) unsafe extern "C" fn js_bun_sqlite_database_query(
+    db_handle: Handle,
+    sql_value: f64,
+) -> Handle {
     bun_sqlite_database_prepare(db_handle, sql_value)
 }
 
@@ -150,7 +153,7 @@ pub(crate) unsafe fn with_temporary_bun_statement<R>(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_run(
+pub(crate) unsafe extern "C" fn js_bun_sqlite_database_run(
     db_handle: Handle,
     sql_value: f64,
     params: *const ArrayHeader,
@@ -161,14 +164,14 @@ pub unsafe extern "C" fn js_bun_sqlite_database_run(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_filename(db_handle: Handle) -> *mut StringHeader {
+pub extern "C" fn js_bun_sqlite_database_filename(db_handle: Handle) -> *mut StringHeader {
     let db = get_handle::<BunSqliteDbHandle>(db_handle)
         .unwrap_or_else(|| throw_invalid_state("database is not open"));
     js_string_from_bytes(db.path.as_ptr(), db.path.len() as u32)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_statement_values(
+pub(crate) unsafe extern "C" fn js_bun_sqlite_statement_values(
     stmt_handle: Handle,
     params: *const ArrayHeader,
 ) -> *mut ArrayHeader {
@@ -197,7 +200,7 @@ pub unsafe extern "C" fn js_bun_sqlite_statement_values(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_statement_safe_integers(
+pub(crate) unsafe extern "C" fn js_bun_sqlite_statement_safe_integers(
     stmt_handle: Handle,
     enabled_value: f64,
 ) -> f64 {
@@ -216,8 +219,10 @@ pub unsafe extern "C" fn js_bun_sqlite_statement_safe_integers(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_statement_finalize(stmt_handle: Handle) {
-    finalize_bun_sqlite_statement_handle(stmt_handle);
+pub extern "C" fn js_bun_sqlite_statement_finalize(stmt_handle: Handle) {
+    unsafe {
+        finalize_bun_sqlite_statement_handle(stmt_handle);
+    }
 }
 
 unsafe extern "C" fn bun_sqlite_transaction_wrapper(
@@ -284,7 +289,7 @@ unsafe extern "C" fn bun_sqlite_transaction_wrapper(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_database_transaction(
+pub(crate) unsafe extern "C" fn js_bun_sqlite_database_transaction(
     db_handle: Handle,
     callback_value: f64,
 ) -> *mut ClosureHeader {

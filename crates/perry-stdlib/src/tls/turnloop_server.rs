@@ -123,8 +123,6 @@ struct Conn {
     early_end: bool,
     accepted: Arc<Accepted>,
     allow_half_open: bool,
-    local_addr: Option<SocketAddr>,
-    peer_addr: Option<SocketAddr>,
     /// The peer sent its `close_notify`: `'end'` is queued.
     read_ended: bool,
     /// The listeners of `'end'` ran.
@@ -375,8 +373,6 @@ fn on_accept(server_id: i64, socket_id: i64) {
             handshake_failed_record(
                 server_id,
                 socket_id,
-                local_addr,
-                peer_addr,
                 allow_half_open,
                 Failure::handshake(error.to_string()),
             );
@@ -396,8 +392,6 @@ fn on_accept(server_id: i64, socket_id: i64) {
                 early_end: false,
                 accepted,
                 allow_half_open,
-                local_addr,
-                peer_addr,
                 read_ended: false,
                 end_heard: false,
                 taken: 0,
@@ -528,8 +522,6 @@ impl Failure {
 fn handshake_failed_record(
     server_id: i64,
     socket_id: i64,
-    local_addr: Option<SocketAddr>,
-    peer_addr: Option<SocketAddr>,
     allow_half_open: bool,
     failure: Failure,
 ) {
@@ -548,8 +540,6 @@ fn handshake_failed_record(
                 TlsSocketState {
                     owner: current_agent(),
                     live_transport: false,
-                    local_addr,
-                    peer_addr,
                     authorized: false,
                     server_side: true,
                     max_send_fragment: 16 * 1024,
@@ -621,14 +611,7 @@ fn close_soon(socket_id: i64) {
 /// Drops a client that never became secure. The caller closes the handle.
 fn refuse(socket_id: i64, conn: &mut Conn, failure: Failure) {
     conn.phase = Phase::Ended;
-    handshake_failed_record(
-        conn.server_id,
-        socket_id,
-        conn.local_addr,
-        conn.peer_addr,
-        conn.allow_half_open,
-        failure,
-    );
+    handshake_failed_record(conn.server_id, socket_id, conn.allow_half_open, failure);
 }
 
 /// A transport or TLS error: during the handshake it is `'tlsClientError'`,
@@ -728,8 +711,6 @@ fn established(socket_id: i64, conn: &mut Conn) {
             TlsSocketState {
                 owner: current_agent(),
                 live_transport: true,
-                local_addr: conn.local_addr,
-                peer_addr: conn.peer_addr,
                 authorized: client.authorized,
                 server_side: true,
                 max_send_fragment: 16 * 1024,
@@ -791,8 +772,6 @@ fn receive(socket_id: i64, conn: &mut Conn, bytes: &[u8]) {
 fn register_asked(socket_id: i64, conn: &Conn, name: &str) {
     let socket = TlsSocketState {
         live_transport: true,
-        local_addr: conn.local_addr,
-        peer_addr: conn.peer_addr,
         allow_half_open: conn.allow_half_open,
         flow: Flow::new(conn.allow_half_open),
         ..failed_server_socket(conn.server_id, Some(name.to_owned()))

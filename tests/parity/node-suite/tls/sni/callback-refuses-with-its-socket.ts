@@ -32,6 +32,7 @@ const actions: Record<string, (socket: any, answer: any) => void> = {
     answer(null, context);
   },
   "error.test": (_, answer) => answer(given),
+  "error-true.test": (_, answer) => answer(true),
   "throw.test": () => {
     throw thrown;
   },

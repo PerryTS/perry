@@ -1627,6 +1627,7 @@ pub use events::{
     js_readline_write,
 };
 mod pump;
+#[cfg(any(test, feature = "async-bridge"))]
 pub(crate) use pump::js_readline_next_wake_ms;
 pub use pump::{js_readline_has_active, js_readline_process_pending};
 

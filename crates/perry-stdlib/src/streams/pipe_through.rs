@@ -40,7 +40,7 @@ pub(super) fn pipe_through_signal_error(signal: f64) -> Option<&'static str> {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
+pub(crate) unsafe extern "C" fn js_readable_stream_pipe_through_validate(
     readable_handle: f64,
     transform_writable_handle: f64,
     transform_readable_handle: f64,
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through_validate(
 
 /// Legacy three-argument ABI shared with the external streams library.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_pipe_through(
+pub(crate) unsafe extern "C" fn js_readable_stream_pipe_through(
     readable_handle: f64,
     transform_writable_handle: f64,
     transform_readable_handle: f64,
@@ -85,7 +85,7 @@ pub unsafe extern "C" fn js_readable_stream_pipe_through(
 /// transforms and options live across arbitrary getter callbacks. Numeric
 /// TransformStream handles without options take no runtime handle slots.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_pipe_through_pair(
+pub(crate) unsafe extern "C" fn js_readable_stream_pipe_through_pair(
     readable_handle: f64,
     pair: f64,
     options: f64,

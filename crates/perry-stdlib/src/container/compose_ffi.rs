@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 ///
 /// FFI: `js_container_compose_start(handle: f64, services_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_start(
+pub(crate) unsafe extern "C" fn js_container_compose_start(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -53,7 +53,7 @@ pub unsafe extern "C" fn js_container_compose_start(
 ///
 /// FFI: `js_container_compose_stop(handle: f64, services_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_stop(
+pub(crate) unsafe extern "C" fn js_container_compose_stop(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -91,7 +91,7 @@ pub unsafe extern "C" fn js_container_compose_stop(
 ///
 /// FFI: `js_container_compose_restart(handle: f64, services_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_restart(
+pub(crate) unsafe extern "C" fn js_container_compose_restart(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn js_container_compose_restart(
 ///
 /// FFI: `js_container_compose_config(handle: f64) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_config(handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_compose_config(handle: f64) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let handle_id = handle_id_from_f64(handle);
 
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn js_container_compose_config(handle: f64) -> *mut Promis
 /// Bring up a Compose stack
 /// FFI: js_container_composeUp(spec_json: *const StringHeader) -> *mut Promise
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_composeUp(
+pub(crate) unsafe extern "C" fn js_container_composeUp(
     spec_ptr: *const perry_runtime::StringHeader,
 ) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
@@ -196,12 +196,12 @@ pub unsafe extern "C" fn js_container_composeUp(
 
 /// Alias for js_container_composeUp
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_up(spec_ptr: *const StringHeader) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_compose_up(spec_ptr: *const StringHeader) -> *mut Promise {
     js_container_composeUp(spec_ptr)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_down(
+pub(crate) unsafe extern "C" fn js_compose_down(
     handle: f64,
     opts_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -209,12 +209,12 @@ pub unsafe extern "C" fn js_compose_down(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_ps(handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_compose_ps(handle: f64) -> *mut Promise {
     js_container_compose_ps(handle)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_logs(
+pub(crate) unsafe extern "C" fn js_compose_logs(
     handle: f64,
     service_ptr: *const StringHeader,
     tail: f64,
@@ -223,7 +223,7 @@ pub unsafe extern "C" fn js_compose_logs(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_exec(
+pub(crate) unsafe extern "C" fn js_compose_exec(
     handle: f64,
     service_ptr: *const StringHeader,
     cmd_json_ptr: *const StringHeader,
@@ -232,12 +232,12 @@ pub unsafe extern "C" fn js_compose_exec(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_config(handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_compose_config(handle: f64) -> *mut Promise {
     js_container_compose_config(handle)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_start(
+pub(crate) unsafe extern "C" fn js_compose_start(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -245,7 +245,7 @@ pub unsafe extern "C" fn js_compose_start(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_stop(
+pub(crate) unsafe extern "C" fn js_compose_stop(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn js_compose_stop(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_compose_restart(
+pub(crate) unsafe extern "C" fn js_compose_restart(
     handle: f64,
     services_json_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -278,7 +278,7 @@ pub unsafe extern "C" fn js_compose_restart(
 ///   - `volumes: boolean`        remove named volumes (default `false`)
 ///   - `removeOrphans: boolean`  remove orphaned containers (default `false`)
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_down(
+pub(crate) unsafe extern "C" fn js_container_compose_down(
     handle: f64,
     opts_ptr: *const StringHeader,
 ) -> *mut Promise {
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn js_container_compose_down(
 ///
 /// FFI: `js_container_compose_ps(handle: f64) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_ps(handle: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_container_compose_ps(handle: f64) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
     let handle_id = handle_id_from_f64(handle);
 
@@ -370,7 +370,7 @@ pub unsafe extern "C" fn js_container_compose_ps(handle: f64) -> *mut Promise {
 ///
 /// `tail < 0.0` (or NaN / undefined sentinels) means "no limit".
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_logs(
+pub(crate) unsafe extern "C" fn js_container_compose_logs(
     handle: f64,
     service_ptr: *const StringHeader,
     tail: f64,
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn js_container_compose_logs(
 ///
 /// FFI: `js_container_compose_exec(handle: f64, service: *const StringHeader, cmd_json: *const StringHeader) -> *mut Promise`
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_container_compose_exec(
+pub(crate) unsafe extern "C" fn js_container_compose_exec(
     handle: f64,
     service_ptr: *const StringHeader,
     cmd_json_ptr: *const StringHeader,

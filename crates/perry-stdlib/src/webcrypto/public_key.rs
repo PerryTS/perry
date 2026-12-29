@@ -178,7 +178,7 @@ pub(super) unsafe fn key_usages_argument(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_get_public_key(
+pub(crate) unsafe extern "C" fn js_webcrypto_get_public_key(
     args_ptr: *const f64,
     args_len: usize,
 ) -> *mut Promise {

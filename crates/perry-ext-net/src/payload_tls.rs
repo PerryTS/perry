@@ -380,7 +380,7 @@ pub(crate) fn hang_up(owner: f64) {
 }
 
 /// Not rooted.
-pub(crate) fn hung_up() -> f64 {
+pub fn hung_up() -> f64 {
     socket::error("ECONNRESET", "socket hang up")
 }
 

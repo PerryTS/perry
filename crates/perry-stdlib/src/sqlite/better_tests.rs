@@ -133,9 +133,7 @@ impl Drop for Database {
         for stmt in self.statements.drain(..) {
             drop_handle(stmt);
         }
-        unsafe {
-            js_sqlite_close(self.db);
-        }
+        js_sqlite_close(self.db);
     }
 }
 

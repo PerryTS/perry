@@ -21,7 +21,7 @@ unsafe fn stream_digest(algorithm: f64) -> RsaDigestKind {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_sign(algorithm: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_crypto_create_sign(algorithm: f64) -> f64 {
     let alg = stream_digest(algorithm);
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(SignHandle {
@@ -33,7 +33,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_sign(algorithm: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_verify(algorithm: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_crypto_create_verify(algorithm: f64) -> f64 {
     let alg = stream_digest(algorithm);
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(VerifyHandle {
@@ -45,7 +45,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_verify(algorithm: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
+pub(crate) unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
     perry_runtime::validators::validate_string(curve, "curve");
     let name = string_from_jsvalue(curve.to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
@@ -56,7 +56,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_ecdh_convert_key(
+pub(crate) unsafe extern "C-unwind" fn js_crypto_ecdh_convert_key(
     key_val: f64,
     curve_val: f64,
     input_encoding_val: f64,
@@ -305,6 +305,8 @@ unsafe fn signed_bytes(method: &str, args: &[f64]) -> Option<Vec<u8>> {
     super::mac::buffer_source_bytes(chunk)
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
     let h = match get_handle_mut::<SignHandle>(handle) {
         Some(h) => h,
@@ -362,25 +364,29 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
     }
 }
 
-pub unsafe fn dispatch_sign_property(handle: i64, property: &str) -> f64 {
-    let name_bytes: &'static [u8] = match property {
-        "update" => b"update",
-        "write" => b"write",
-        "end" => b"end",
-        "sign" => b"sign",
-        _ => return nanbox_undefined(),
-    };
-    let this_f64 = nanbox_pointer_f64(handle as usize);
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
+pub fn dispatch_sign_property(handle: i64, property: &str) -> f64 {
+    unsafe {
+        let name_bytes: &'static [u8] = match property {
+            "update" => b"update",
+            "write" => b"write",
+            "end" => b"end",
+            "sign" => b"sign",
+            _ => return nanbox_undefined(),
+        };
+        let this_f64 = nanbox_pointer_f64(handle as usize);
+        unsafe extern "C" {
+            fn js_class_method_bind(
+                instance: f64,
+                method_name_ptr: *const u8,
+                method_name_len: usize,
+            ) -> f64;
+        }
+        js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
     }
-    js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
     ecdh_call(handle, method, args)
         .and_then(|result| result.into_value())
@@ -456,32 +462,36 @@ unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<EcdhResul
     }
 }
 
-pub unsafe fn dispatch_ecdh_property(handle: i64, property: &str) -> f64 {
-    let name_bytes: &'static [u8] = match property {
-        "generateKeys" => b"generateKeys",
-        "getPublicKey" => b"getPublicKey",
-        "getPrivateKey" => b"dhGetPrivateKey",
-        "setPrivateKey" => b"setPrivateKey",
-        // #1368: Node deprecated ECDH.setPublicKey (DEP0031) and exposes it
-        // via a `deprecate()` wrapper, so its `.name` is "deprecated".
-        // `dispatch_ecdh` accepts "deprecated" as a setPublicKey alias so a
-        // captured-then-called `const f = ecdh.setPublicKey; f(...)` still
-        // dispatches. (DH's setPublicKey is NOT deprecated — keeps its name.)
-        "setPublicKey" => b"deprecated",
-        "computeSecret" => b"dhComputeSecret",
-        _ => return nanbox_undefined(),
-    };
-    let this_f64 = nanbox_pointer_f64(handle as usize);
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
+pub fn dispatch_ecdh_property(handle: i64, property: &str) -> f64 {
+    unsafe {
+        let name_bytes: &'static [u8] = match property {
+            "generateKeys" => b"generateKeys",
+            "getPublicKey" => b"getPublicKey",
+            "getPrivateKey" => b"dhGetPrivateKey",
+            "setPrivateKey" => b"setPrivateKey",
+            // #1368: Node deprecated ECDH.setPublicKey (DEP0031) and exposes it
+            // via a `deprecate()` wrapper, so its `.name` is "deprecated".
+            // `dispatch_ecdh` accepts "deprecated" as a setPublicKey alias so a
+            // captured-then-called `const f = ecdh.setPublicKey; f(...)` still
+            // dispatches. (DH's setPublicKey is NOT deprecated — keeps its name.)
+            "setPublicKey" => b"deprecated",
+            "computeSecret" => b"dhComputeSecret",
+            _ => return nanbox_undefined(),
+        };
+        let this_f64 = nanbox_pointer_f64(handle as usize);
+        unsafe extern "C" {
+            fn js_class_method_bind(
+                instance: f64,
+                method_name_ptr: *const u8,
+                method_name_len: usize,
+            ) -> f64;
+        }
+        js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
     }
-    js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
     let h = match get_handle_mut::<VerifyHandle>(handle) {
         Some(h) => h,
@@ -547,23 +557,25 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
     }
 }
 
-pub unsafe fn dispatch_verify_property(handle: i64, property: &str) -> f64 {
-    let name_bytes: &'static [u8] = match property {
-        "update" => b"update",
-        "write" => b"write",
-        "end" => b"end",
-        "verify" => b"verify",
-        _ => return nanbox_undefined(),
-    };
-    let this_f64 = nanbox_pointer_f64(handle as usize);
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
+pub fn dispatch_verify_property(handle: i64, property: &str) -> f64 {
+    unsafe {
+        let name_bytes: &'static [u8] = match property {
+            "update" => b"update",
+            "write" => b"write",
+            "end" => b"end",
+            "verify" => b"verify",
+            _ => return nanbox_undefined(),
+        };
+        let this_f64 = nanbox_pointer_f64(handle as usize);
+        unsafe extern "C" {
+            fn js_class_method_bind(
+                instance: f64,
+                method_name_ptr: *const u8,
+                method_name_len: usize,
+            ) -> f64;
+        }
+        js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
     }
-    js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
 }
 
 #[cfg(test)]

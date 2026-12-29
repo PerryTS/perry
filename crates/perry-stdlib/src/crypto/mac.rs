@@ -555,7 +555,9 @@ pub(super) fn throw_openssl_error(fallback: (&'static str, &str)) -> ! {
 
 /// `crypto.getMacs()`: a fresh array on every call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_macs() -> *mut perry_runtime::array::ArrayHeader {
-    let names = mac_names();
-    string_array(&names.iter().map(String::as_str).collect::<Vec<_>>())
+pub extern "C" fn js_crypto_get_macs() -> *mut perry_runtime::array::ArrayHeader {
+    unsafe {
+        let names = mac_names();
+        string_array(&names.iter().map(String::as_str).collect::<Vec<_>>())
+    }
 }

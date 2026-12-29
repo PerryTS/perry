@@ -4,11 +4,11 @@
 use super::state::{RsRef, TsRef, WsRef, rs_exists, with_rs, with_ts, with_ws};
 use super::{ReadableState, WritableState, js_stream_handle_kind, stream_id, stream_value};
 use perry_runtime::JSValue;
-use perry_runtime::builtins::NativeInspect;
+use perry_runtime::builtins::{NativeInspect, NativeInspectFields};
 
 pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     let id = stream_id(value);
-    let (name, fields): (_, fn(f64, &mut dyn FnMut(&str, f64))) = if rs_exists(RsRef(id)) {
+    let (name, fields): (_, NativeInspectFields) = if rs_exists(RsRef(id)) {
         ("ReadableStream", readable_fields)
     } else {
         // The others are registry handles; a heap object is none of them.
