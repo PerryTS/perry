@@ -149,6 +149,7 @@ where.exe() { :; }
                 self.assertEqual(result.returncode == 0, error is None, result.stdout + result.stderr)
                 self.assertIn(error or 'ok: ', result.stdout)
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
         # A crt-static glibc host cannot build the analyzer's proc-macros.
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,6 +275,7 @@ where.exe() { :; }
                     self.assertEqual(values['assets-run'], '42')
                     self.assertEqual(json.loads(values['npm-artifact-ids']), [101, 102])
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_ancestor_comparison_is_complete_and_safe(self):
         source = step('await-tests', 'Wait for Tests')
         function = source[source.index('  plumbing_only() {'):source.index('  if gate_green "$SHA";')]
@@ -322,6 +324,7 @@ where.exe() { :; }
                 if reuse is not None:
                     self.assertIn('REUSE=' + reuse, result.stdout)
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_ancestor_test_gate_keeps_simulator_on_candidate(self):
         source = step('await-tests', 'Wait for Tests')
         with tempfile.TemporaryDirectory() as tmp:
@@ -444,6 +447,7 @@ npm() { printf '%s\n' "$*" >> "$CALLS"; }
                 if used.get('uses', '').endswith('/download-artifact') and 'name' not in used['with']:
                     self.assertRegex(used['with']['pattern'], r'^(!llvm23-macos-\*|(?!llvm|\*).+)$')
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_intel_llvm_is_unpacked_or_built_or_left_to_brew(self):
         build, pack, brew = (llvm_step(n) for n in (
             'Unpack or build LLVM 23', 'Pack LLVM 23', 'LLVM 23 (macOS, brew)'))
@@ -544,6 +548,7 @@ cp -R "$ROOT/llvm/." "$(cat "$ROOT/dest")"
                     prefix = root / 'llvm' if used == 'brew' else temp / 'llvm23'
                     self.assertEqual((root / 'env').read_text(), f'LLVM_SYS_231_PREFIX={prefix}\n')
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_intel_llvm_comes_only_from_a_release_run_of_main(self):
         download = llvm_step('Download LLVM 23 archive')
         gh = r'''#!/bin/bash
@@ -673,6 +678,7 @@ sleep() { :; }
                     if cached and install_rc and not warm:
                         self.assertIn('cache is cold', result.stdout)
 
+    @unittest.skipIf(os.name == 'nt', 'runs the shell steps of a Linux or macOS runner')
     def test_release_notes_cap_preserves_unicode_and_bounds(self):
         source = step('create-release', 'Create tag')
         fragment = source[source.index('LIMIT='):source.index('# Created with GITHUB_TOKEN:')]
