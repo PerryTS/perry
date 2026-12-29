@@ -47,17 +47,17 @@ pub unsafe extern "C" fn js_to_property_key(value: f64) -> f64 {
     // returning a Symbol yields that Symbol as the property key rather than
     // being stringified by `js_jsvalue_to_string` below (test262
     // hasOwnProperty/propertyIsEnumerable `symbol_property_{toString,valueOf}`).
-    if primitive.to_bits() == value.to_bits() {
-        if let Some(p) = ordinary_to_primitive_string_key(primitive) {
-            if crate::symbol::js_is_symbol(p) != 0 {
-                return p;
-            }
-            let key = crate::value::js_jsvalue_to_string(p);
-            if key.is_null() {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-            return crate::value::js_nanbox_string(key as i64);
+    if primitive.to_bits() == value.to_bits()
+        && let Some(p) = ordinary_to_primitive_string_key(primitive)
+    {
+        if crate::symbol::js_is_symbol(p) != 0 {
+            return p;
         }
+        let key = crate::value::js_jsvalue_to_string(p);
+        if key.is_null() {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+        return crate::value::js_nanbox_string(key as i64);
     }
     let key = crate::value::js_jsvalue_to_string(primitive);
     if key.is_null() {
@@ -401,10 +401,12 @@ pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver
     let host = crate::gc::host_active();
     #[cfg(not(feature = "native-host-objects"))]
     let host = false;
-    if !host && key.is_string() && crate::string::is_property_atom(key.as_string_ptr()) {
-        if let Some(value) = shaped_super_get(home, key_value.to_bits(), receiver) {
-            return value;
-        }
+    if !host
+        && key.is_string()
+        && crate::string::is_property_atom(key.as_string_ptr())
+        && let Some(value) = shaped_super_get(home, key_value.to_bits(), receiver)
+    {
+        return value;
     }
     // ToPropertyKey can call user code and collect. Keep the lexical home
     // object and dynamic receiver live while it runs, then look up the home
@@ -1064,17 +1066,17 @@ unsafe fn host_heap_to_property_key(value: f64) -> f64 {
     if crate::symbol::js_is_symbol(primitive.get_nanbox_f64()) != 0 {
         return primitive.get_nanbox_f64();
     }
-    if primitive.get_nanbox_u64() == value.get_nanbox_u64() {
-        if let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64()) {
-            if crate::symbol::js_is_symbol(p) != 0 {
-                return p;
-            }
-            let key = crate::value::js_jsvalue_to_string(p);
-            if key.is_null() {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-            return crate::value::js_nanbox_string(key as i64);
+    if primitive.get_nanbox_u64() == value.get_nanbox_u64()
+        && let Some(p) = ordinary_to_primitive_string_key(primitive.get_nanbox_f64())
+    {
+        if crate::symbol::js_is_symbol(p) != 0 {
+            return p;
         }
+        let key = crate::value::js_jsvalue_to_string(p);
+        if key.is_null() {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+        return crate::value::js_nanbox_string(key as i64);
     }
     let key = crate::value::js_jsvalue_to_string(primitive.get_nanbox_f64());
     if key.is_null() {

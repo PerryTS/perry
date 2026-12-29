@@ -121,10 +121,10 @@ fn forward_list(list: &mut Vec<Stmt>, avail: &mut Avail, cx: &Cx) {
             forward_owner(list, i, b, own, avail, cx);
         }
         forward_nested(&mut list[i], avail, cx);
-        if let Stmt::Let { id, ty, .. } = &list[i] {
-            if cx.census.unwritten(*id) {
-                avail.push((*id, ty.clone()));
-            }
+        if let Stmt::Let { id, ty, .. } = &list[i]
+            && cx.census.unwritten(*id)
+        {
+            avail.push((*id, ty.clone()));
         }
         i += 1;
     }
@@ -416,7 +416,7 @@ fn forward_expr(expr: &mut Expr, cx: &Cx) {
 /// (not inside closure bodies: the walker does not enter them).
 fn each_expr<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(&'a Expr)) {
     match stmt {
-        Stmt::Let { init, .. } | Stmt::Return(init, _) => init.iter().for_each(|e| f(e)),
+        Stmt::Let { init, .. } | Stmt::Return(init, _) => init.iter().for_each(&mut *f),
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
         Stmt::If {
             condition,
@@ -442,7 +442,7 @@ fn each_expr<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(&'a Expr)) {
             if let Some(s) = init {
                 each_expr(s, f);
             }
-            condition.iter().chain(update.iter()).for_each(|e| f(e));
+            condition.iter().chain(update.iter()).for_each(&mut *f);
             body.iter().for_each(|s| each_expr(s, f));
         }
         Stmt::Labeled { body, .. } => each_expr(body, f),
@@ -463,7 +463,7 @@ fn each_expr<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(&'a Expr)) {
         } => {
             f(discriminant);
             for case in cases {
-                case.test.iter().for_each(|e| f(e));
+                case.test.iter().for_each(&mut *f);
                 case.body.iter().for_each(|s| each_expr(s, f));
             }
         }
@@ -480,7 +480,7 @@ fn each_expr<'a>(stmt: &'a Stmt, f: &mut dyn FnMut(&'a Expr)) {
 /// [`each_expr`] for rewriting.
 fn each_expr_mut(stmt: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
     match stmt {
-        Stmt::Let { init, .. } | Stmt::Return(init, _) => init.iter_mut().for_each(|e| f(e)),
+        Stmt::Let { init, .. } | Stmt::Return(init, _) => init.iter_mut().for_each(&mut *f),
         Stmt::Expr(e) | Stmt::Throw(e) => f(e),
         Stmt::If {
             condition,
@@ -509,7 +509,7 @@ fn each_expr_mut(stmt: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
             condition
                 .iter_mut()
                 .chain(update.iter_mut())
-                .for_each(|e| f(e));
+                .for_each(&mut *f);
             body.iter_mut().for_each(|s| each_expr_mut(s, f));
         }
         Stmt::Labeled { body, .. } => each_expr_mut(body, f),
@@ -530,7 +530,7 @@ fn each_expr_mut(stmt: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         } => {
             f(discriminant);
             for case in cases {
-                case.test.iter_mut().for_each(|e| f(e));
+                case.test.iter_mut().for_each(&mut *f);
                 case.body.iter_mut().for_each(|s| each_expr_mut(s, f));
             }
         }

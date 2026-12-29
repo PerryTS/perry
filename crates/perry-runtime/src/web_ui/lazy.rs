@@ -7,7 +7,7 @@ use super::{Host, Kind, owners};
 use crate::ui_text_registry::{js_ui_owner_pop, js_ui_owner_push};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
-use perry_ui_model::scroll_end::ScrollEnd;
+use perry_dispatch::ui_model::scroll_end::ScrollEnd;
 use std::collections::BTreeSet;
 use std::ops::Range;
 

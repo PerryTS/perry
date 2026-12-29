@@ -83,7 +83,7 @@ pub(crate) unsafe fn new_session(db: f64, options_value: f64) -> f64 {
     let table_ptr = table_name_c
         .as_ref()
         .map(|name| name.as_ptr())
-        .unwrap_or(std::ptr::null());
+        .unwrap_or_default();
     let rc = ffi::sqlite3session_attach(raw_session, table_ptr);
     if rc != ffi::SQLITE_OK {
         let error = capture_error(raw);
@@ -199,21 +199,19 @@ fn install_session_prototype(proto: &mut PayloadPrototype) {
 
 pub(crate) unsafe fn changeset_bytes_from_value(value: f64) -> Vec<u8> {
     let addr = raw_addr_from_value(value);
-    if addr != 0 {
-        if (is_registered_buffer(addr) && !is_any_array_buffer(addr) && !is_data_view(addr))
+    if addr != 0
+        && ((is_registered_buffer(addr) && !is_any_array_buffer(addr) && !is_data_view(addr))
             || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr)
-                == Some(perry_runtime::typedarray_hook_slots::KIND_UINT8)
-        {
-            let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
-                let value =
-                    f64::from_bits(perry_runtime::JSValue::pointer(addr as *const u8).bits());
-                perry_runtime::buffer::bytes::bytes(value, scope)
-                    .ok()
-                    .map(<[u8]>::to_vec)
-            });
-            if let Some(bytes) = bytes {
-                return bytes;
-            }
+                == Some(perry_runtime::typedarray_hook_slots::KIND_UINT8))
+    {
+        let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
+            let value = f64::from_bits(perry_runtime::JSValue::pointer(addr as *const u8).bits());
+            perry_runtime::buffer::bytes::bytes(value, scope)
+                .ok()
+                .map(<[u8]>::to_vec)
+        });
+        if let Some(bytes) = bytes {
+            return bytes;
         }
     }
     throw_type("The \"changeset\" argument must be a Uint8Array.");

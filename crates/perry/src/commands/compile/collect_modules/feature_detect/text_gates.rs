@@ -123,6 +123,6 @@ pub(super) fn debug_hir_uses_url_engine(hir_debug: &str) -> bool {
 pub(super) fn module_hir_debug(hir_module: &perry_hir::Module) -> String {
     format!(
         "{:?}{:?}{:?}",
-        &hir_module.init, &hir_module.functions, &hir_module.classes
+        hir_module.init, hir_module.functions, hir_module.classes
     )
 }

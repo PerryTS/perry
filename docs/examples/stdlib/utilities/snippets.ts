@@ -1,6 +1,6 @@
 // demonstrates: per-API utility-package snippets shown in
-//   docs/src/stdlib/utilities.md
-// docs: docs/src/stdlib/utilities.md
+//   docs/src/stdlib/other.md
+// docs: docs/src/stdlib/other.md
 // platforms: macos, linux, windows
 
 // Each ANCHOR block below is the exact code that the utilities docs page

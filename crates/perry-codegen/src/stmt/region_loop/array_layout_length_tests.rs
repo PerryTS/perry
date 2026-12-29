@@ -193,7 +193,8 @@ fn ir(op: CompareOp, offset: Expr, other: bool, exposure: u8, recheck: bool) -> 
             construct_only: false,
         });
     }
-    let output = String::from_utf8(
+
+    String::from_utf8(
         crate::compile_module(
             &m,
             crate::CompileOptions {
@@ -205,8 +206,7 @@ fn ir(op: CompareOp, offset: Expr, other: bool, exposure: u8, recheck: bool) -> 
         )
         .expect("length region compiles"),
     )
-    .unwrap();
-    output
+    .unwrap()
 }
 
 fn check_view(ir: &str) {

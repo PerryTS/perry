@@ -101,7 +101,12 @@ fn a_file_is_compared_by_its_url_and_a_specifier_by_its_text() {
     const NAMES_FILE: &str = "@js_module_dynamic_import_names_file(";
     const EQUALS: &str = "@js_string_equals(";
     let source = "async function f(b: any) { const m: any = await import(new URL(\"./ui.ts\", b).href); return m.Ui; }\nf(process.argv[1]);\n";
-    let ir = ir_of(source, &["/app/ui.ts"], &[("/app/ui.ts", "ui_ts")], false);
+    let file = if cfg!(windows) {
+        "C:/app/ui.ts"
+    } else {
+        "/app/ui.ts"
+    };
+    let ir = ir_of(source, &[file], &[(file, "ui_ts")], false);
     assert!(calls(&ir, NAMES_FILE), "{ir}");
     assert!(!calls(&ir, EQUALS), "{ir}");
     let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);

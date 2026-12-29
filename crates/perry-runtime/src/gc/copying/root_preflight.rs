@@ -40,9 +40,9 @@ impl CopiedMinorEligibility {
                     })
                 } else {
                     (
-                        (|| {
+                        {
                             (entry.scanner)(&mut visitor);
-                        })(),
+                        },
                         0,
                     )
                 };

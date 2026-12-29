@@ -321,10 +321,10 @@ pub(crate) fn reference_to_string(
         // `temporal.toString()` produce the value's canonical ISO-8601 /
         // IXDTF string, not "[object Object]". Detected here for the same
         // reason as Date — the cell is smaller than an ObjectHeader.
-        if crate::temporal::is_temporal_cell_addr(ptr as usize) {
-            if let Some(s) = crate::temporal::hooked::iso_string(value) {
-                return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-            }
+        if crate::temporal::is_temporal_cell_addr(ptr as usize)
+            && let Some(s) = crate::temporal::hooked::iso_string(value)
+        {
+            return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
         }
         // A RegExp stringifies to `/source/flags` (RegExp.prototype.toString),
         // not "[object Object]" — covers `String(re)` and `` `${re}` ``.
@@ -399,10 +399,10 @@ pub(crate) fn reference_to_string(
         // `"[object Object]"`. (Built-in Error/Date prototype `toString`s
         // are not discoverable as object fields in Perry's model, so they
         // still hit the fallback — a separate, pre-existing gap.)
-        if let Some(primitive) = unsafe { ordinary_to_primitive_string(value) } {
-            if primitive.to_bits() != value.to_bits() {
-                return js_jsvalue_to_string_impl(primitive, reject_result);
-            }
+        if let Some(primitive) = unsafe { ordinary_to_primitive_string(value) }
+            && primitive.to_bits() != value.to_bits()
+        {
+            return js_jsvalue_to_string_impl(primitive, reject_result);
         }
         // #2135: a built-in Error with no user-overridden `toString`
         // resolves here. `Error.prototype.toString` is `name`/`message`/
@@ -422,7 +422,7 @@ pub(crate) fn reference_to_string(
             // `instanceof Error`); its registry lookup never dereferences
             // `class_id`, so it is safe even for non-class pointers.
             let obj = ptr as *const crate::object::ObjectHeader;
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::member_class_id((*obj).class_id);
             if class_id != 0 && crate::object::extends_builtin_error(class_id) {
                 let name = object_field_to_owned_string(obj, b"name")
                     .unwrap_or_else(|| "Error".to_string());

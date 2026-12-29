@@ -28,10 +28,13 @@
 // is preserved.
 // ====================================================
 
-// `x - x` is the C's NaN for an infinite or NaN `x`, kept as written.
-#![allow(clippy::excessive_precision, clippy::approx_constant, clippy::eq_op)]
-
 use crate::{from_words, hi, lo, madd, with_hi, with_lo};
+
+/// The NaN that the C writes `x - x`, for an infinite or NaN `x`.
+#[inline(always)]
+fn nan_of(x: f64) -> f64 {
+    x + -x
+}
 
 #[inline(always)]
 fn fabs(x: f64) -> f64 {
@@ -60,16 +63,16 @@ static NPIO2_HW: [i32; 32] = [
 ];
 
 fn ieee754_rem_pio2(x: f64, y: &mut [f64; 2]) -> i32 {
-    const ZERO: f64 = 0.00000000000000000000e+00;
-    const HALF: f64 = 5.00000000000000000000e-01;
-    const TWO24: f64 = 1.67772160000000000000e+07;
-    const INVPIO2: f64 = 6.36619772367581382433e-01;
-    const PIO2_1: f64 = 1.57079632673412561417e+00;
-    const PIO2_1T: f64 = 6.07710050650619224932e-11;
-    const PIO2_2: f64 = 6.07710050630396597660e-11;
-    const PIO2_2T: f64 = 2.02226624879595063154e-21;
-    const PIO2_3: f64 = 2.02226624871116645580e-21;
-    const PIO2_3T: f64 = 8.47842766036889956997e-32;
+    const ZERO: f64 = 0.0;
+    const HALF: f64 = 5.0e-01;
+    const TWO24: f64 = 16777216.0;
+    const INVPIO2: f64 = std::f64::consts::FRAC_2_PI;
+    const PIO2_1: f64 = 1.5707963267341256e+00;
+    const PIO2_1T: f64 = 6.077100506506192e-11;
+    const PIO2_2: f64 = 6.077100506303966e-11;
+    const PIO2_2T: f64 = 2.0222662487959506e-21;
+    const PIO2_3: f64 = 2.0222662487111665e-21;
+    const PIO2_3T: f64 = 8.4784276603689e-32;
 
     let mut z: f64 = 0.0;
     let mut tx = [0.0f64; 3];
@@ -151,7 +154,7 @@ fn ieee754_rem_pio2(x: f64, y: &mut [f64; 2]) -> i32 {
     // all other (large) arguments
     if ix >= 0x7FF0_0000 {
         // x is inf or NaN
-        y[0] = x - x;
+        y[0] = nan_of(x);
         y[1] = y[0];
         return 0;
     }
@@ -182,19 +185,19 @@ fn ieee754_rem_pio2(x: f64, y: &mut [f64; 2]) -> i32 {
 /// `__ieee754_rem_pio2` asks for: 53-bit double, `jk = init_jk[2] = 4`).
 fn kernel_rem_pio2(x: &[f64; 3], y: &mut [f64; 2], e0: i32, nx: i32, ipio2: &[i32; 66]) -> i32 {
     static PIO2: [f64; 8] = [
-        1.57079625129699707031e+00, // 0x3FF921FB, 0x40000000
-        7.54978941586159635335e-08, // 0x3E74442D, 0x00000000
-        5.39030252995776476554e-15, // 0x3CF84698, 0x80000000
-        3.28200341580791294123e-22, // 0x3B78CC51, 0x60000000
-        1.27065575308067607349e-29, // 0x39F01B83, 0x80000000
-        1.22933308981111328932e-36, // 0x387A2520, 0x40000000
-        2.73370053816464559624e-44, // 0x36E38222, 0x80000000
-        2.16741683877804819444e-51, // 0x3569F31D, 0x00000000
+        1.570796251296997e+00,  // 0x3FF921FB, 0x40000000
+        7.549789415861596e-08,  // 0x3E74442D, 0x00000000
+        5.390302529957765e-15,  // 0x3CF84698, 0x80000000
+        3.282003415807913e-22,  // 0x3B78CC51, 0x60000000
+        1.270655753080676e-29,  // 0x39F01B83, 0x80000000
+        1.2293330898111133e-36, // 0x387A2520, 0x40000000
+        2.7337005381646456e-44, // 0x36E38222, 0x80000000
+        2.1674168387780482e-51, // 0x3569F31D, 0x00000000
     ];
     const ZERO: f64 = 0.0;
     const ONE: f64 = 1.0;
-    const TWO24: f64 = 1.67772160000000000000e+07;
-    const TWON24: f64 = 5.96046447753906250000e-08;
+    const TWO24: f64 = 16777216.0;
+    const TWON24: f64 = 5.960464477539063e-8;
 
     let mut iq = [0i32; 20];
     let mut f = [0.0f64; 20];
@@ -395,13 +398,13 @@ fn kernel_rem_pio2(x: &[f64; 3], y: &mut [f64; 2], e0: i32, nx: i32, ipio2: &[i3
 }
 
 fn kernel_cos(x: f64, y: f64) -> f64 {
-    const ONE: f64 = 1.00000000000000000000e+00;
-    const C1: f64 = 4.16666666666666019037e-02;
-    const C2: f64 = -1.38888888888741095749e-03;
-    const C3: f64 = 2.48015872894767294178e-05;
-    const C4: f64 = -2.75573143513906633035e-07;
-    const C5: f64 = 2.08757232129817482790e-09;
-    const C6: f64 = -1.13596475577881948265e-11;
+    const ONE: f64 = 1.0;
+    const C1: f64 = 4.16666666666666e-02;
+    const C2: f64 = -1.388888888887411e-03;
+    const C3: f64 = 2.480158728947673e-05;
+    const C4: f64 = -2.7557314351390663e-07;
+    const C5: f64 = 2.087572321298175e-09;
+    const C6: f64 = -1.1359647557788195e-11;
 
     let ix = hi(x) & 0x7FFF_FFFF;
     if ix < 0x3E40_0000 {
@@ -432,13 +435,13 @@ fn kernel_cos(x: f64, y: f64) -> f64 {
 }
 
 fn kernel_sin(x: f64, y: f64, iy: i32) -> f64 {
-    const HALF: f64 = 5.00000000000000000000e-01;
-    const S1: f64 = -1.66666666666666324348e-01;
-    const S2: f64 = 8.33333333332248946124e-03;
-    const S3: f64 = -1.98412698298579493134e-04;
-    const S4: f64 = 2.75573137070700676789e-06;
-    const S5: f64 = -2.50507602534068634195e-08;
-    const S6: f64 = 1.58969099521155010221e-10;
+    const HALF: f64 = 5.0e-01;
+    const S1: f64 = -1.6666666666666632e-01;
+    const S2: f64 = 8.33333333332249e-03;
+    const S3: f64 = -1.984126982985795e-04;
+    const S4: f64 = 2.7557313707070068e-06;
+    const S5: f64 = -2.5050760253406863e-08;
+    const S6: f64 = 1.58969099521155e-10;
 
     let ix = hi(x) & 0x7FFF_FFFF;
     if ix < 0x3E40_0000 {
@@ -459,23 +462,23 @@ fn kernel_sin(x: f64, y: f64, iy: i32) -> f64 {
 
 fn kernel_tan(mut x: f64, mut y: f64, iy: i32) -> f64 {
     static T: [f64; 13] = [
-        3.33333333333334091986e-01,  // 3FD55555, 55555563
-        1.33333333333201242699e-01,  // 3FC11111, 1110FE7A
-        5.39682539762260521377e-02,  // 3FABA1BA, 1BB341FE
-        2.18694882948595424599e-02,  // 3F9664F4, 8406D637
-        8.86323982359930005737e-03,  // 3F8226E3, E96E8493
-        3.59207910759131235356e-03,  // 3F6D6D22, C9560328
-        1.45620945432529025516e-03,  // 3F57DBC8, FEE08315
-        5.88041240820264096874e-04,  // 3F4344D8, F2F26501
-        2.46463134818469906812e-04,  // 3F3026F7, 1A8D1068
-        7.81794442939557092300e-05,  // 3F147E88, A03792A6
-        7.14072491382608190305e-05,  // 3F12B80F, 32F0A7E9
-        -1.85586374855275456654e-05, // BEF375CB, DB605373
-        2.59073051863633712884e-05,  // 3EFB2A70, 74BF7AD4
+        3.333333333333341e-01,   // 3FD55555, 55555563
+        1.3333333333320124e-01,  // 3FC11111, 1110FE7A
+        5.396825397622605e-02,   // 3FABA1BA, 1BB341FE
+        2.1869488294859542e-02,  // 3F9664F4, 8406D637
+        8.8632398235993e-03,     // 3F8226E3, E96E8493
+        3.5920791075913124e-03,  // 3F6D6D22, C9560328
+        1.4562094543252903e-03,  // 3F57DBC8, FEE08315
+        5.880412408202641e-04,   // 3F4344D8, F2F26501
+        2.464631348184699e-04,   // 3F3026F7, 1A8D1068
+        7.817944429395571e-05,   // 3F147E88, A03792A6
+        7.140724913826082e-05,   // 3F12B80F, 32F0A7E9
+        -1.8558637485527546e-05, // BEF375CB, DB605373
+        2.590730518636337e-05,   // 3EFB2A70, 74BF7AD4
     ];
-    const ONE: f64 = 1.00000000000000000000e+00;
-    const PIO4: f64 = 7.85398163397448278999e-01;
-    const PIO4LO: f64 = 3.06161699786838301793e-17;
+    const ONE: f64 = 1.0;
+    const PIO4: f64 = std::f64::consts::FRAC_PI_4;
+    const PIO4LO: f64 = 3.061616997868383e-17;
 
     let hx = hi(x);
     let ix = hx & 0x7FFF_FFFF; // high word of |x|
@@ -552,20 +555,20 @@ fn kernel_tan(mut x: f64, mut y: f64, iy: i32) -> f64 {
 
 /// `Math.acos`.
 pub fn acos(x: f64) -> f64 {
-    const ONE: f64 = 1.00000000000000000000e+00;
-    const PI: f64 = 3.14159265358979311600e+00;
-    const PIO2_HI: f64 = 1.57079632679489655800e+00;
-    const PIO2_LO: f64 = 6.12323399573676603587e-17;
-    const PS0: f64 = 1.66666666666666657415e-01;
-    const PS1: f64 = -3.25565818622400915405e-01;
-    const PS2: f64 = 2.01212532134862925881e-01;
-    const PS3: f64 = -4.00555345006794114027e-02;
-    const PS4: f64 = 7.91534994289814532176e-04;
-    const PS5: f64 = 3.47933107596021167570e-05;
-    const QS1: f64 = -2.40339491173441421878e+00;
-    const QS2: f64 = 2.02094576023350569471e+00;
-    const QS3: f64 = -6.88283971605453293030e-01;
-    const QS4: f64 = 7.70381505559019352791e-02;
+    const ONE: f64 = 1.0;
+    const PI: f64 = std::f64::consts::PI;
+    const PIO2_HI: f64 = std::f64::consts::FRAC_PI_2;
+    const PIO2_LO: f64 = 6.123233995736766e-17;
+    const PS0: f64 = 1.6666666666666666e-01;
+    const PS1: f64 = -3.255658186224009e-01;
+    const PS2: f64 = 2.0121253213486293e-01;
+    const PS3: f64 = -4.005553450067941e-02;
+    const PS4: f64 = 7.915349942898145e-04;
+    const PS5: f64 = 3.479331075960212e-05;
+    const QS1: f64 = -2.403394911734414e+00;
+    const QS2: f64 = 2.0209457602335057e+00;
+    const QS3: f64 = -6.882839716054533e-01;
+    const QS4: f64 = 7.703815055590194e-02;
 
     let hx = hi(x);
     let ix = hx & 0x7FFF_FFFF;
@@ -630,7 +633,7 @@ pub fn acos(x: f64) -> f64 {
 /// `Math.acosh`.
 pub fn acosh(x: f64) -> f64 {
     const ONE: f64 = 1.0;
-    const LN2: f64 = 6.93147180559945286227e-01;
+    const LN2: f64 = std::f64::consts::LN_2;
     let hx = hi(x);
     let lx = lo(x);
     if hx < 0x3FF0_0000 {
@@ -659,21 +662,21 @@ pub fn acosh(x: f64) -> f64 {
 
 /// `Math.asin`.
 pub fn asin(x: f64) -> f64 {
-    const ONE: f64 = 1.00000000000000000000e+00;
+    const ONE: f64 = 1.0;
     const HUGE: f64 = 1.000e+300;
-    const PIO2_HI: f64 = 1.57079632679489655800e+00;
-    const PIO2_LO: f64 = 6.12323399573676603587e-17;
-    const PIO4_HI: f64 = 7.85398163397448278999e-01;
-    const PS0: f64 = 1.66666666666666657415e-01;
-    const PS1: f64 = -3.25565818622400915405e-01;
-    const PS2: f64 = 2.01212532134862925881e-01;
-    const PS3: f64 = -4.00555345006794114027e-02;
-    const PS4: f64 = 7.91534994289814532176e-04;
-    const PS5: f64 = 3.47933107596021167570e-05;
-    const QS1: f64 = -2.40339491173441421878e+00;
-    const QS2: f64 = 2.02094576023350569471e+00;
-    const QS3: f64 = -6.88283971605453293030e-01;
-    const QS4: f64 = 7.70381505559019352791e-02;
+    const PIO2_HI: f64 = std::f64::consts::FRAC_PI_2;
+    const PIO2_LO: f64 = 6.123233995736766e-17;
+    const PIO4_HI: f64 = std::f64::consts::FRAC_PI_4;
+    const PS0: f64 = 1.6666666666666666e-01;
+    const PS1: f64 = -3.255658186224009e-01;
+    const PS2: f64 = 2.0121253213486293e-01;
+    const PS3: f64 = -4.005553450067941e-02;
+    const PS4: f64 = 7.915349942898145e-04;
+    const PS5: f64 = 3.479331075960212e-05;
+    const QS1: f64 = -2.403394911734414e+00;
+    const QS2: f64 = 2.0209457602335057e+00;
+    const QS3: f64 = -6.882839716054533e-01;
+    const QS4: f64 = 7.703815055590194e-02;
 
     let mut t = 0.0;
     let hx = hi(x);
@@ -732,9 +735,9 @@ pub fn asin(x: f64) -> f64 {
 
 /// `Math.asinh`.
 pub fn asinh(x: f64) -> f64 {
-    const ONE: f64 = 1.00000000000000000000e+00;
-    const LN2: f64 = 6.93147180559945286227e-01;
-    const HUGE: f64 = 1.00000000000000000000e+300;
+    const ONE: f64 = 1.0;
+    const LN2: f64 = std::f64::consts::LN_2;
+    const HUGE: f64 = 1.0e+300;
     let hx = hi(x);
     let ix = hx & 0x7FFF_FFFF;
     if ix >= 0x7FF0_0000 {
@@ -764,29 +767,29 @@ pub fn asinh(x: f64) -> f64 {
 /// `Math.atan`.
 pub fn atan(mut x: f64) -> f64 {
     static ATANHI: [f64; 4] = [
-        4.63647609000806093515e-01, // atan(0.5)hi 0x3FDDAC67, 0x0561BB4F
-        7.85398163397448278999e-01, // atan(1.0)hi 0x3FE921FB, 0x54442D18
-        9.82793723247329054082e-01, // atan(1.5)hi 0x3FEF730B, 0xD281F69B
-        1.57079632679489655800e+00, // atan(inf)hi 0x3FF921FB, 0x54442D18
+        4.636476090008061e-01,       // atan(0.5)hi 0x3FDDAC67, 0x0561BB4F
+        std::f64::consts::FRAC_PI_4, // atan(1.0)hi 0x3FE921FB, 0x54442D18
+        9.82793723247329e-01,        // atan(1.5)hi 0x3FEF730B, 0xD281F69B
+        std::f64::consts::FRAC_PI_2, // atan(inf)hi 0x3FF921FB, 0x54442D18
     ];
     static ATANLO: [f64; 4] = [
-        2.26987774529616870924e-17, // atan(0.5)lo 0x3C7A2B7F, 0x222F65E2
-        3.06161699786838301793e-17, // atan(1.0)lo 0x3C81A626, 0x33145C07
-        1.39033110312309984516e-17, // atan(1.5)lo 0x3C700788, 0x7AF0CBBD
-        6.12323399573676603587e-17, // atan(inf)lo 0x3C91A626, 0x33145C07
+        2.2698777452961687e-17, // atan(0.5)lo 0x3C7A2B7F, 0x222F65E2
+        3.061616997868383e-17,  // atan(1.0)lo 0x3C81A626, 0x33145C07
+        1.3903311031230998e-17, // atan(1.5)lo 0x3C700788, 0x7AF0CBBD
+        6.123233995736766e-17,  // atan(inf)lo 0x3C91A626, 0x33145C07
     ];
     static AT: [f64; 11] = [
-        3.33333333333329318027e-01,  // 0x3FD55555, 0x5555550D
-        -1.99999999998764832476e-01, // 0xBFC99999, 0x9998EBC4
-        1.42857142725034663711e-01,  // 0x3FC24924, 0x920083FF
-        -1.11111104054623557880e-01, // 0xBFBC71C6, 0xFE231671
-        9.09088713343650656196e-02,  // 0x3FB745CD, 0xC54C206E
-        -7.69187620504482999495e-02, // 0xBFB3B0F2, 0xAF749A6D
-        6.66107313738753120669e-02,  // 0x3FB10D66, 0xA0D03D51
-        -5.83357013379057348645e-02, // 0xBFADDE2D, 0x52DEFD9A
-        4.97687799461593236017e-02,  // 0x3FA97B4B, 0x24760DEB
-        -3.65315727442169155270e-02, // 0xBFA2B444, 0x2C6A6C2F
-        1.62858201153657823623e-02,  // 0x3F90AD3A, 0xE322DA11
+        3.333333333333293e-01,   // 0x3FD55555, 0x5555550D
+        -1.9999999999876483e-01, // 0xBFC99999, 0x9998EBC4
+        1.4285714272503466e-01,  // 0x3FC24924, 0x920083FF
+        -1.1111110405462356e-01, // 0xBFBC71C6, 0xFE231671
+        9.090887133436507e-02,   // 0x3FB745CD, 0xC54C206E
+        -7.69187620504483e-02,   // 0xBFB3B0F2, 0xAF749A6D
+        6.661073137387531e-02,   // 0x3FB10D66, 0xA0D03D51
+        -5.8335701337905735e-02, // 0xBFADDE2D, 0x52DEFD9A
+        4.9768779946159324e-02,  // 0x3FA97B4B, 0x24760DEB
+        -3.6531572744216916e-02, // 0xBFA2B444, 0x2C6A6C2F
+        1.6285820115365782e-02,  // 0x3F90AD3A, 0xE322DA11
     ];
     const ONE: f64 = 1.0;
     const HUGE: f64 = 1.0e300;
@@ -868,10 +871,10 @@ pub fn atan(mut x: f64) -> f64 {
 pub fn atan2(y: f64, x: f64) -> f64 {
     const TINY: f64 = 1.0e-300;
     const ZERO: f64 = 0.0;
-    const PI_O_4: f64 = 7.8539816339744827900E-01; // 0x3FE921FB, 0x54442D18
-    const PI_O_2: f64 = 1.5707963267948965580E+00; // 0x3FF921FB, 0x54442D18
-    const PI: f64 = 3.1415926535897931160E+00; // 0x400921FB, 0x54442D18
-    const PI_LO: f64 = 1.2246467991473531772E-16; // 0x3CA1A626, 0x33145C07
+    const PI_O_4: f64 = std::f64::consts::FRAC_PI_4; // 0x3FE921FB, 0x54442D18
+    const PI_O_2: f64 = std::f64::consts::FRAC_PI_2; // 0x3FF921FB, 0x54442D18
+    const PI: f64 = std::f64::consts::PI; // 0x400921FB, 0x54442D18
+    const PI_LO: f64 = 1.2246467991473532e-16; // 0x3CA1A626, 0x33145C07
 
     let hx = hi(x);
     let lx = lo(x);
@@ -964,7 +967,7 @@ pub fn cos(x: f64) -> f64 {
         kernel_cos(x, z)
     } else if ix >= 0x7FF0_0000 {
         // cos(Inf or NaN) is NaN
-        x - x
+        nan_of(x)
     } else {
         // argument reduction needed
         let n = ieee754_rem_pio2(x, &mut y);
@@ -982,20 +985,20 @@ pub fn cos(x: f64) -> f64 {
 pub fn exp(x: f64) -> f64 {
     const ONE: f64 = 1.0;
     const HALF: [f64; 2] = [0.5, -0.5];
-    const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
-    const U_THRESHOLD: f64 = -7.45133219101941108420e+02; // 0xC0874910 D52D3051
-    const LN2_HI: [f64; 2] = [6.93147180369123816490e-01, -6.93147180369123816490e-01];
-    const LN2_LO: [f64; 2] = [1.90821492927058770002e-10, -1.90821492927058770002e-10];
-    const INV_LN2: f64 = 1.44269504088896338700e+00; // 0x3FF71547 652B82FE
-    const P1: f64 = 1.66666666666666019037e-01; // 0x3FC55555 5555553E
-    const P2: f64 = -2.77777777770155933842e-03; // 0xBF66C16C 16BEBD93
-    const P3: f64 = 6.61375632143793436117e-05; // 0x3F11566A AF25DE2C
-    const P4: f64 = -1.65339022054652515390e-06; // 0xBEBBBD41 C5D26BF1
-    const P5: f64 = 4.13813679705723846039e-08; // 0x3E663769 72BEA4D0
-    const E: f64 = 2.718281828459045; // 0x4005BF0A 8B145769
+    const O_THRESHOLD: f64 = 7.09782712893384e+02; // 0x40862E42 FEFA39EF
+    const U_THRESHOLD: f64 = -7.451332191019411e+02; // 0xC0874910 D52D3051
+    const LN2_HI: [f64; 2] = [6.931471803691238e-01, -6.931471803691238e-01];
+    const LN2_LO: [f64; 2] = [1.9082149292705877e-10, -1.9082149292705877e-10];
+    const INV_LN2: f64 = std::f64::consts::LOG2_E; // 0x3FF71547 652B82FE
+    const P1: f64 = 1.6666666666666602e-01; // 0x3FC55555 5555553E
+    const P2: f64 = -2.7777777777015593e-03; // 0xBF66C16C 16BEBD93
+    const P3: f64 = 6.613756321437934e-05; // 0x3F11566A AF25DE2C
+    const P4: f64 = -1.6533902205465252e-06; // 0xBEBBBD41 C5D26BF1
+    const P5: f64 = 4.1381367970572385e-08; // 0x3E663769 72BEA4D0
+    const E: f64 = std::f64::consts::E; // 0x4005BF0A 8B145769
     const HUGE: f64 = 1.0e+300;
-    const TWOM1000: f64 = 9.33263618503218878990e-302; // 2**-1000
-    const TWO1023: f64 = 8.988465674311579539e307; // 2**1023
+    const TWOM1000: f64 = 9.332636185032189e-302; // 2**-1000
+    const TWO1023: f64 = 8.98846567431158e+307; // 2**1023
 
     let mut x = x;
     let mut hi_ = 0.0;
@@ -1116,16 +1119,16 @@ pub fn atanh(x: f64) -> f64 {
 
 /// `Math.log`.
 pub fn log(x: f64) -> f64 {
-    const LN2_HI: f64 = 6.93147180369123816490e-01; // 3fe62e42 fee00000
-    const LN2_LO: f64 = 1.90821492927058770002e-10; // 3dea39ef 35793c76
-    const TWO54: f64 = 1.80143985094819840000e+16; // 43500000 00000000
-    const LG1: f64 = 6.666666666666735130e-01; // 3FE55555 55555593
-    const LG2: f64 = 3.999999999940941908e-01; // 3FD99999 9997FA04
-    const LG3: f64 = 2.857142874366239149e-01; // 3FD24924 94229359
-    const LG4: f64 = 2.222219843214978396e-01; // 3FCC71C5 1D8E78AF
-    const LG5: f64 = 1.818357216161805012e-01; // 3FC74664 96CB03DE
-    const LG6: f64 = 1.531383769920937332e-01; // 3FC39A09 D078C69F
-    const LG7: f64 = 1.479819860511658591e-01; // 3FC2F112 DF3E5244
+    const LN2_HI: f64 = 6.931471803691238e-01; // 3fe62e42 fee00000
+    const LN2_LO: f64 = 1.9082149292705877e-10; // 3dea39ef 35793c76
+    const TWO54: f64 = 1.8014398509481984e+16; // 43500000 00000000
+    const LG1: f64 = 6.666666666666735e-01; // 3FE55555 55555593
+    const LG2: f64 = 3.999999999940942e-01; // 3FD99999 9997FA04
+    const LG3: f64 = 2.857142874366239e-01; // 3FD24924 94229359
+    const LG4: f64 = 2.2222198432149784e-01; // 3FCC71C5 1D8E78AF
+    const LG5: f64 = 1.818357216161805e-01; // 3FC74664 96CB03DE
+    const LG6: f64 = 1.5313837699209373e-01; // 3FC39A09 D078C69F
+    const LG7: f64 = 1.4798198605116586e-01; // 3FC2F112 DF3E5244
     const ZERO: f64 = 0.0;
 
     let mut x = x;
@@ -1163,7 +1166,7 @@ pub fn log(x: f64) -> f64 {
                 return madd(dk, LN2_HI, dk * LN2_LO);
             }
         }
-        let r = (f * f) * madd(-0.33333333333333333, f, 0.5);
+        let r = (f * f) * madd(-0.3333333333333333, f, 0.5);
         if k == 0 {
             return f - r;
         } else {
@@ -1197,16 +1200,16 @@ pub fn log(x: f64) -> f64 {
 
 /// `Math.log1p`.
 pub fn log1p(x: f64) -> f64 {
-    const LN2_HI: f64 = 6.93147180369123816490e-01; // 3fe62e42 fee00000
-    const LN2_LO: f64 = 1.90821492927058770002e-10; // 3dea39ef 35793c76
-    const TWO54: f64 = 1.80143985094819840000e+16; // 43500000 00000000
-    const LP1: f64 = 6.666666666666735130e-01; // 3FE55555 55555593
-    const LP2: f64 = 3.999999999940941908e-01; // 3FD99999 9997FA04
-    const LP3: f64 = 2.857142874366239149e-01; // 3FD24924 94229359
-    const LP4: f64 = 2.222219843214978396e-01; // 3FCC71C5 1D8E78AF
-    const LP5: f64 = 1.818357216161805012e-01; // 3FC74664 96CB03DE
-    const LP6: f64 = 1.531383769920937332e-01; // 3FC39A09 D078C69F
-    const LP7: f64 = 1.479819860511658591e-01; // 3FC2F112 DF3E5244
+    const LN2_HI: f64 = 6.931471803691238e-01; // 3fe62e42 fee00000
+    const LN2_LO: f64 = 1.9082149292705877e-10; // 3dea39ef 35793c76
+    const TWO54: f64 = 1.8014398509481984e+16; // 43500000 00000000
+    const LP1: f64 = 6.666666666666735e-01; // 3FE55555 55555593
+    const LP2: f64 = 3.999999999940942e-01; // 3FD99999 9997FA04
+    const LP3: f64 = 2.857142874366239e-01; // 3FD24924 94229359
+    const LP4: f64 = 2.2222198432149784e-01; // 3FCC71C5 1D8E78AF
+    const LP5: f64 = 1.818357216161805e-01; // 3FC74664 96CB03DE
+    const LP6: f64 = 1.5313837699209373e-01; // 3FC39A09 D078C69F
+    const LP7: f64 = 1.4798198605116586e-01; // 3FC2F112 DF3E5244
     const ZERO: f64 = 0.0;
 
     let mut f = 0.0;
@@ -1287,7 +1290,7 @@ pub fn log1p(x: f64) -> f64 {
                 return madd(k as f64, LN2_HI, c);
             }
         }
-        let r = hfsq * madd(-0.66666666666666666, f, 1.0);
+        let r = hfsq * madd(-0.6666666666666666, f, 1.0);
         if k == 0 {
             return f - r;
         } else {
@@ -1317,13 +1320,13 @@ pub fn log1p(x: f64) -> f64 {
 }
 
 // k_log1p(f): the log1p(f) kernel shared by log2 and log10 in FreeBSD msun.
-const LG1: f64 = 6.666666666666735130e-01; // 3FE55555 55555593
-const LG2: f64 = 3.999999999940941908e-01; // 3FD99999 9997FA04
-const LG3: f64 = 2.857142874366239149e-01; // 3FD24924 94229359
-const LG4: f64 = 2.222219843214978396e-01; // 3FCC71C5 1D8E78AF
-const LG5: f64 = 1.818357216161805012e-01; // 3FC74664 96CB03DE
-const LG6: f64 = 1.531383769920937332e-01; // 3FC39A09 D078C69F
-const LG7: f64 = 1.479819860511658591e-01; // 3FC2F112 DF3E5244
+const LG1: f64 = 6.666666666666735e-01; // 3FE55555 55555593
+const LG2: f64 = 3.999999999940942e-01; // 3FD99999 9997FA04
+const LG3: f64 = 2.857142874366239e-01; // 3FD24924 94229359
+const LG4: f64 = 2.2222198432149784e-01; // 3FCC71C5 1D8E78AF
+const LG5: f64 = 1.818357216161805e-01; // 3FC74664 96CB03DE
+const LG6: f64 = 1.5313837699209373e-01; // 3FC39A09 D078C69F
+const LG7: f64 = 1.4798198605116586e-01; // 3FC2F112 DF3E5244
 
 #[inline(always)]
 fn k_log1p(f: f64) -> f64 {
@@ -1339,9 +1342,9 @@ fn k_log1p(f: f64) -> f64 {
 
 /// `Math.log2` (FreeBSD msun `e_log2.c`).
 pub fn log2(x: f64) -> f64 {
-    const TWO54: f64 = 1.80143985094819840000e+16; // 0x43500000, 0x00000000
-    const IVLN2HI: f64 = 1.44269504072144627571e+00; // 0x3ff71547, 0x65200000
-    const IVLN2LO: f64 = 1.67517131648865118353e-10; // 0x3de705fc, 0x2eefa200
+    const TWO54: f64 = 1.8014398509481984e+16; // 0x43500000, 0x00000000
+    const IVLN2HI: f64 = 1.4426950407214463e+00; // 0x3ff71547, 0x65200000
+    const IVLN2LO: f64 = 1.6751713164886512e-10; // 0x3de705fc, 0x2eefa200
 
     let mut x = x;
     let mut hx = hi(x);
@@ -1391,10 +1394,10 @@ pub fn log2(x: f64) -> f64 {
 
 /// `Math.log10` (FreeBSD msun `e_log10.c` as kept by V8).
 pub fn log10(x: f64) -> f64 {
-    const TWO54: f64 = 1.80143985094819840000e+16; // 0x43500000, 0x00000000
-    const IVLN10: f64 = 4.34294481903251816668e-01;
-    const LOG10_2HI: f64 = 3.01029995663611771306e-01; // 0x3FD34413509F6000
-    const LOG10_2LO: f64 = 3.69423907715893078616e-13; // 0x3D59FEF311F12B36
+    const TWO54: f64 = 1.8014398509481984e+16; // 0x43500000, 0x00000000
+    const IVLN10: f64 = std::f64::consts::LOG10_E;
+    const LOG10_2HI: f64 = 3.0102999566361177e-01; // 0x3FD34413509F6000
+    const LOG10_2LO: f64 = 3.694239077158931e-13; // 0x3D59FEF311F12B36
 
     let mut x = x;
     let mut hx = hi(x);
@@ -1435,16 +1438,16 @@ pub fn log10(x: f64) -> f64 {
 pub fn expm1(x: f64) -> f64 {
     const ONE: f64 = 1.0;
     const TINY: f64 = 1.0e-300;
-    const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
-    const LN2_HI: f64 = 6.93147180369123816490e-01; // 0x3fe62e42 fee00000
-    const LN2_LO: f64 = 1.90821492927058770002e-10; // 0x3dea39ef 35793c76
-    const INVLN2: f64 = 1.44269504088896338700e+00; // 0x3ff71547 652b82fe
+    const O_THRESHOLD: f64 = 7.09782712893384e+02; // 0x40862E42 FEFA39EF
+    const LN2_HI: f64 = 6.931471803691238e-01; // 0x3fe62e42 fee00000
+    const LN2_LO: f64 = 1.9082149292705877e-10; // 0x3dea39ef 35793c76
+    const INVLN2: f64 = std::f64::consts::LOG2_E; // 0x3ff71547 652b82fe
     // Scaled Q's: Qn_here = 2**n * Qn_above, for R(2*z) where z = hxs = x*x/2:
-    const Q1: f64 = -3.33333333333331316428e-02; // BFA11111 111110F4
-    const Q2: f64 = 1.58730158725481460165e-03; // 3F5A01A0 19FE5585
-    const Q3: f64 = -7.93650757867487942473e-05; // BF14CE19 9EAADBB7
-    const Q4: f64 = 4.00821782732936239552e-06; // 3ED0CFCA 86E65239
-    const Q5: f64 = -2.01099218183624371326e-07; // BE8AFDB7 6E09C32D
+    const Q1: f64 = -3.333333333333313e-02; // BFA11111 111110F4
+    const Q2: f64 = 1.5873015872548146e-03; // 3F5A01A0 19FE5585
+    const Q3: f64 = -7.93650757867488e-05; // BF14CE19 9EAADBB7
+    const Q4: f64 = 4.008217827329362e-06; // 3ED0CFCA 86E65239
+    const Q5: f64 = -2.0109921818362437e-07; // BE8AFDB7 6E09C32D
     const HUGE: f64 = 1.0e+300;
 
     let mut x = x;
@@ -1570,11 +1573,11 @@ pub fn cbrt(x: f64) -> f64 {
     const B1: u32 = 715094163; // B1 = (1023-1023/3-0.03306235651)*2**20
     const B2: u32 = 696219795; // B2 = (1023-1023/3-54/3-0.03306235651)*2**20
     // |1/cbrt(x) - p(x)| < 2**-23.5 (~[-7.93e-8, 7.929e-8]).
-    const P0: f64 = 1.87595182427177009643; // 0x3ffe03e6, 0x0f61e692
-    const P1: f64 = -1.88497979543377169875; // 0xbffe28e0, 0x92f02420
-    const P2: f64 = 1.621429720105354466140; // 0x3ff9f160, 0x4a49d6c2
-    const P3: f64 = -0.758397934778766047437; // 0xbfe844cb, 0xbee751d9
-    const P4: f64 = 0.145996192886612446982; // 0x3fc2b000, 0xd4e4edd7
+    const P0: f64 = 1.87595182427177; // 0x3ffe03e6, 0x0f61e692
+    const P1: f64 = -1.8849797954337717; // 0xbffe28e0, 0x92f02420
+    const P2: f64 = 1.6214297201053545; // 0x3ff9f160, 0x4a49d6c2
+    const P3: f64 = -0.758397934778766; // 0xbfe844cb, 0xbee751d9
+    const P4: f64 = 0.14599619288661245; // 0x3fc2b000, 0xd4e4edd7
 
     let mut hx = hi(x);
     let low = lo(x);
@@ -1625,7 +1628,7 @@ pub fn sin(x: f64) -> f64 {
         kernel_sin(x, z, 0)
     } else if ix >= 0x7FF0_0000 {
         // sin(Inf or NaN) is NaN
-        x - x
+        nan_of(x)
     } else {
         // argument reduction needed
         let n = ieee754_rem_pio2(x, &mut y);
@@ -1648,7 +1651,7 @@ pub fn tan(x: f64) -> f64 {
         kernel_tan(x, z, 1)
     } else if ix >= 0x7FF0_0000 {
         // tan(Inf or NaN) is NaN
-        x - x // NaN
+        nan_of(x) // NaN
     } else {
         // argument reduction needed
         let n = ieee754_rem_pio2(x, &mut y);
@@ -1706,7 +1709,7 @@ pub fn cosh(x: f64) -> f64 {
 /// `Math.sinh`.
 pub fn sinh(x: f64) -> f64 {
     const KSINH_OVERFLOW: f64 = 710.4758600739439;
-    const TWO_M28: f64 = 3.725290298461914e-9; // 2^-28, empty lower half
+    const TWO_M28: f64 = 3.725290298461914e-09; // 2^-28, empty lower half
     const LOG_MAXD: f64 = 709.7822265625; // 0x40862E42 00000000, empty lower half
     const SHUGE: f64 = 1.0e307;
 

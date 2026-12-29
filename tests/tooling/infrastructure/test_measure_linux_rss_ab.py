@@ -17,7 +17,7 @@ from unittest.mock import patch
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("taskset"), "Linux affinity required")
 class RssScopeTest(unittest.TestCase):
     def test_profiler_with_large_heap_does_not_inflate_tiny_workload(self):
-        source = Path(__file__).parents[3] / 'scripts/measure_linux_rss_ab.py'
+        source = Path(__file__).parents[3] / 'scripts/bench/measure_linux_rss_ab.py'
         spec = importlib.util.spec_from_file_location("rss_harness", source)
         harness = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(harness)

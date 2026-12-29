@@ -403,7 +403,7 @@ fn under_applied_captured_closure_with_erased_type_keeps_argument_padding() {
     );
 }
 
-fn named_block_body<'a>(function: &'a str, prefix: &str) -> String {
+fn named_block_body(function: &str, prefix: &str) -> String {
     let start = function
         .lines()
         .position(|line| line.starts_with(prefix) && line.ends_with(':'))

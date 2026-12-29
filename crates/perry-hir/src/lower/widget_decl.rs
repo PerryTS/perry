@@ -37,12 +37,12 @@ pub(crate) fn try_lower_widget_decl(
     }
 
     // First arg should be the config object literal
-    let config_obj = match call_expr.args.first() {
-        Some(arg) => match arg.expr.as_ref() {
+    let config_obj = {
+        let arg = call_expr.args.first()?;
+        match arg.expr.as_ref() {
             ast::Expr::Object(obj) => obj,
             _ => return None,
-        },
-        None => return None,
+        }
     };
 
     let mut kind = String::new();
@@ -87,12 +87,11 @@ pub(crate) fn try_lower_widget_decl(
                             family_param_name = Some(ident.id.sym.to_string());
                         }
                         // Extract type annotation for entry fields (only if not already specified via entryFields)
-                        if entry_fields.is_empty() {
-                            if let Some(param) =
+                        if entry_fields.is_empty()
+                            && let Some(param) =
                                 perry_parser::function_parameter_patterns(&method.function).next()
-                            {
-                                extract_entry_fields_from_param(&param, &mut entry_fields);
-                            }
+                        {
+                            extract_entry_fields_from_param(&param, &mut entry_fields);
                         }
                         // Parse render body — detect family switches
                         if let Some(body) = &method.function.body {
@@ -153,14 +152,14 @@ pub(crate) fn try_lower_widget_decl(
                 // Parse config object → Vec<WidgetConfigParam>
                 if let ast::Expr::Object(obj) = kv.value.as_ref() {
                     for field_prop in &obj.props {
-                        if let ast::PropOrSpread::Prop(p) = field_prop {
-                            if let ast::Prop::KeyValue(field_kv) = p.as_ref() {
-                                let param_name = prop_name_to_string(&field_kv.key);
-                                if let Some(param) =
-                                    parse_widget_config_param(&param_name, &field_kv.value)
-                                {
-                                    config_params.push(param);
-                                }
+                        if let ast::PropOrSpread::Prop(p) = field_prop
+                            && let ast::Prop::KeyValue(field_kv) = p.as_ref()
+                        {
+                            let param_name = prop_name_to_string(&field_kv.key);
+                            if let Some(param) =
+                                parse_widget_config_param(&param_name, &field_kv.value)
+                            {
+                                config_params.push(param);
                             }
                         }
                     }
@@ -198,12 +197,12 @@ pub(crate) fn try_lower_widget_decl(
                 if let ast::Expr::Object(obj) = kv.value.as_ref() {
                     let mut fields = Vec::new();
                     for field_prop in &obj.props {
-                        if let ast::PropOrSpread::Prop(p) = field_prop {
-                            if let ast::Prop::KeyValue(field_kv) = p.as_ref() {
-                                let field_name = prop_name_to_string(&field_kv.key);
-                                let val = parse_placeholder_value(&field_kv.value);
-                                fields.push((field_name, val));
-                            }
+                        if let ast::PropOrSpread::Prop(p) = field_prop
+                            && let ast::Prop::KeyValue(field_kv) = p.as_ref()
+                        {
+                            let field_name = prop_name_to_string(&field_kv.key);
+                            let val = parse_placeholder_value(&field_kv.value);
+                            fields.push((field_name, val));
                         }
                     }
                     placeholder = Some(fields);
@@ -218,13 +217,12 @@ pub(crate) fn try_lower_widget_decl(
                 // `String` and break SwiftUI `ForEach` over arrays of objects.
                 if let ast::Expr::Object(obj) = kv.value.as_ref() {
                     for field_prop in &obj.props {
-                        if let ast::PropOrSpread::Prop(p) = field_prop {
-                            if let ast::Prop::KeyValue(field_kv) = p.as_ref() {
-                                let field_name = prop_name_to_string(&field_kv.key);
-                                let field_type =
-                                    parse_entry_field_value_spec(field_kv.value.as_ref());
-                                entry_fields.push((field_name, field_type));
-                            }
+                        if let ast::PropOrSpread::Prop(p) = field_prop
+                            && let ast::Prop::KeyValue(field_kv) = p.as_ref()
+                        {
+                            let field_name = prop_name_to_string(&field_kv.key);
+                            let field_type = parse_entry_field_value_spec(field_kv.value.as_ref());
+                            entry_fields.push((field_name, field_type));
                         }
                     }
                 }
@@ -233,22 +231,22 @@ pub(crate) fn try_lower_widget_decl(
                 // Arrow function: render: (entry) => VStack(...)
                 if let ast::Expr::Arrow(arrow) = kv.value.as_ref() {
                     // Extract parameter name
-                    if let Some(param) = arrow.params.first() {
-                        if let ast::Pat::Ident(ident) = param {
-                            entry_param_name = ident.id.sym.to_string();
-                        }
+                    if let Some(param) = arrow.params.first()
+                        && let ast::Pat::Ident(ident) = param
+                    {
+                        entry_param_name = ident.id.sym.to_string();
                     }
                     // Check for 2nd parameter (family)
-                    if let Some(param) = arrow.params.get(1) {
-                        if let ast::Pat::Ident(ident) = param {
-                            family_param_name = Some(ident.id.sym.to_string());
-                        }
+                    if let Some(param) = arrow.params.get(1)
+                        && let ast::Pat::Ident(ident) = param
+                    {
+                        family_param_name = Some(ident.id.sym.to_string());
                     }
                     // Extract entry fields from type annotation (only if not already specified via entryFields)
-                    if entry_fields.is_empty() {
-                        if let Some(param) = arrow.params.first() {
-                            extract_entry_fields_from_param(param, &mut entry_fields);
-                        }
+                    if entry_fields.is_empty()
+                        && let Some(param) = arrow.params.first()
+                    {
+                        extract_entry_fields_from_param(param, &mut entry_fields);
                     }
                     // Parse body
                     match arrow.body.as_ref() {
@@ -273,11 +271,12 @@ pub(crate) fn try_lower_widget_decl(
     }
 
     // Fix provider func name if kind was set after provider was parsed
-    if let Some(ref mut pfn) = provider_func_name {
-        if pfn == "__widget_provider_widget" && kind != "com.perry.widget" {
-            let safe = kind.rsplit('.').next().unwrap_or(&kind);
-            *pfn = format!("__widget_provider_{}", safe);
-        }
+    if let Some(ref mut pfn) = provider_func_name
+        && pfn == "__widget_provider_widget"
+        && kind != "com.perry.widget"
+    {
+        let safe = kind.rsplit('.').next().unwrap_or(&kind);
+        *pfn = format!("__widget_provider_{}", safe);
     }
 
     // Resolve the compile-time reload policy. The refresh interval is a single
@@ -343,30 +342,30 @@ fn extract_entry_fields_from_param(pat: &ast::Pat, fields: &mut Vec<(String, Wid
         ast::Pat::Ident(ident) => ident.type_ann.as_ref(),
         _ => None,
     };
-    if let Some(ann) = type_ann {
-        if let ast::TsType::TsTypeLit(lit) = ann.type_ann.as_ref() {
-            for member in &lit.members {
-                if let ast::TsTypeElement::TsPropertySignature(prop) = member {
-                    if let ast::Expr::Ident(ident) = prop.key.as_ref() {
-                        let field_name = ident.sym.to_string();
-                        // Skip 'date' as it's always present in TimelineEntry
-                        if field_name == "date" {
-                            continue;
-                        }
-                        let is_optional = prop.optional;
-                        let field_type = if let Some(ann) = &prop.type_ann {
-                            parse_widget_field_type(ann.type_ann.as_ref())
-                        } else {
-                            WidgetFieldType::String
-                        };
-                        let field_type = if is_optional {
-                            WidgetFieldType::Optional(Box::new(field_type))
-                        } else {
-                            field_type
-                        };
-                        fields.push((field_name, field_type));
-                    }
+    if let Some(ann) = type_ann
+        && let ast::TsType::TsTypeLit(lit) = ann.type_ann.as_ref()
+    {
+        for member in &lit.members {
+            if let ast::TsTypeElement::TsPropertySignature(prop) = member
+                && let ast::Expr::Ident(ident) = prop.key.as_ref()
+            {
+                let field_name = ident.sym.to_string();
+                // Skip 'date' as it's always present in TimelineEntry
+                if field_name == "date" {
+                    continue;
                 }
+                let is_optional = prop.optional;
+                let field_type = if let Some(ann) = &prop.type_ann {
+                    parse_widget_field_type(ann.type_ann.as_ref())
+                } else {
+                    WidgetFieldType::String
+                };
+                let field_type = if is_optional {
+                    WidgetFieldType::Optional(Box::new(field_type))
+                } else {
+                    field_type
+                };
+                fields.push((field_name, field_type));
             }
         }
     }
@@ -403,12 +402,12 @@ fn parse_entry_field_value_spec(expr: &ast::Expr) -> WidgetFieldType {
         ast::Expr::Object(obj) => {
             let mut obj_fields = Vec::new();
             for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let field_name = prop_name_to_string(&kv.key);
-                        let field_type = parse_entry_field_value_spec(kv.value.as_ref());
-                        obj_fields.push((field_name, field_type));
-                    }
+                if let ast::PropOrSpread::Prop(p) = prop
+                    && let ast::Prop::KeyValue(kv) = p.as_ref()
+                {
+                    let field_name = prop_name_to_string(&kv.key);
+                    let field_type = parse_entry_field_value_spec(kv.value.as_ref());
+                    obj_fields.push((field_name, field_type));
                 }
             }
             WidgetFieldType::Object(obj_fields)
@@ -453,21 +452,21 @@ fn parse_widget_field_type(ts_type: &ast::TsType) -> WidgetFieldType {
             // Nested object type: { url: string, clicks: number }
             let mut obj_fields = Vec::new();
             for member in &lit.members {
-                if let ast::TsTypeElement::TsPropertySignature(prop) = member {
-                    if let ast::Expr::Ident(ident) = prop.key.as_ref() {
-                        let name = ident.sym.to_string();
-                        let inner = if let Some(ann) = &prop.type_ann {
-                            parse_widget_field_type(ann.type_ann.as_ref())
-                        } else {
-                            WidgetFieldType::String
-                        };
-                        let inner = if prop.optional {
-                            WidgetFieldType::Optional(Box::new(inner))
-                        } else {
-                            inner
-                        };
-                        obj_fields.push((name, inner));
-                    }
+                if let ast::TsTypeElement::TsPropertySignature(prop) = member
+                    && let ast::Expr::Ident(ident) = prop.key.as_ref()
+                {
+                    let name = ident.sym.to_string();
+                    let inner = if let Some(ann) = &prop.type_ann {
+                        parse_widget_field_type(ann.type_ann.as_ref())
+                    } else {
+                        WidgetFieldType::String
+                    };
+                    let inner = if prop.optional {
+                        WidgetFieldType::Optional(Box::new(inner))
+                    } else {
+                        inner
+                    };
+                    obj_fields.push((name, inner));
                 }
             }
             WidgetFieldType::Object(obj_fields)
@@ -647,20 +646,20 @@ fn try_parse_widget_format_expr(expr: &ast::Expr) -> Option<WidgetFormatExpr> {
                 _ => return None,
             };
             // Math.*
-            if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                if obj.sym.as_ref() == "Math" {
-                    let arg = call.args.first().and_then(|a| parse_format_arg(&a.expr))?;
-                    let call_kind = match prop_name {
-                        "round" => WidgetFormatCall::Round,
-                        "floor" => WidgetFormatCall::Floor,
-                        "ceil" => WidgetFormatCall::Ceil,
-                        _ => return None,
-                    };
-                    return Some(WidgetFormatExpr {
-                        call: call_kind,
-                        arg,
-                    });
-                }
+            if let ast::Expr::Ident(obj) = member.obj.as_ref()
+                && obj.sym.as_ref() == "Math"
+            {
+                let arg = call.args.first().and_then(|a| parse_format_arg(&a.expr))?;
+                let call_kind = match prop_name {
+                    "round" => WidgetFormatCall::Round,
+                    "floor" => WidgetFormatCall::Floor,
+                    "ceil" => WidgetFormatCall::Ceil,
+                    _ => return None,
+                };
+                return Some(WidgetFormatExpr {
+                    call: call_kind,
+                    arg,
+                });
             }
             // x.toFixed(n) / x.toString() — `x` must be a member access
             // (entry field) for us to handle it.
@@ -735,14 +734,14 @@ fn parse_stack_node(kind: WidgetStackKind, args: &[ast::ExprOrSpread]) -> Option
             ast::Expr::Object(obj) => {
                 // First arg is config: { spacing: 8 }
                 for prop in &obj.props {
-                    if let ast::PropOrSpread::Prop(p) = prop {
-                        if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                            let key = prop_name_to_string(&kv.key);
-                            if key == "spacing" {
-                                if let ast::Expr::Lit(ast::Lit::Num(n)) = kv.value.as_ref() {
-                                    spacing = Some(n.value);
-                                }
-                            }
+                    if let ast::PropOrSpread::Prop(p) = prop
+                        && let ast::Prop::KeyValue(kv) = p.as_ref()
+                    {
+                        let key = prop_name_to_string(&kv.key);
+                        if key == "spacing"
+                            && let ast::Expr::Lit(ast::Lit::Num(n)) = kv.value.as_ref()
+                        {
+                            spacing = Some(n.value);
                         }
                     }
                 }
@@ -757,12 +756,12 @@ fn parse_stack_node(kind: WidgetStackKind, args: &[ast::ExprOrSpread]) -> Option
     }
 
     // Parse children array
-    if let Some(arg) = args.get(children_arg_idx) {
-        if let ast::Expr::Array(arr) = arg.expr.as_ref() {
-            for ast::ExprOrSpread { expr, .. } in arr.elems.iter().flatten() {
-                if let Some(node) = parse_widget_node(expr) {
-                    children.push(node);
-                }
+    if let Some(arg) = args.get(children_arg_idx)
+        && let ast::Expr::Array(arr) = arg.expr.as_ref()
+    {
+        for ast::ExprOrSpread { expr, .. } in arr.elems.iter().flatten() {
+            if let Some(node) = parse_widget_node(expr) {
+                children.push(node);
             }
         }
     }
@@ -787,14 +786,14 @@ fn parse_image_node(args: &[ast::ExprOrSpread]) -> Option<WidgetNode> {
         ast::Expr::Object(obj) => {
             let mut name = String::new();
             for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let key = prop_name_to_string(&kv.key);
-                        if key == "systemName" {
-                            if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                name = s.value.as_str().unwrap_or("").to_string();
-                            }
-                        }
+                if let ast::PropOrSpread::Prop(p) = prop
+                    && let ast::Prop::KeyValue(kv) = p.as_ref()
+                {
+                    let key = prop_name_to_string(&kv.key);
+                    if key == "systemName"
+                        && let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref()
+                    {
+                        name = s.value.as_str().unwrap_or("").to_string();
                     }
                 }
             }
@@ -872,16 +871,16 @@ fn parse_condition(expr: &ast::Expr) -> Option<(String, WidgetConditionOp, Widge
 ///   Text("hello", { font: "title", fontWeight: "bold", foregroundColor: "blue" })
 fn parse_modifiers_from_args(args: &[ast::ExprOrSpread], start_idx: usize) -> Vec<WidgetModifier> {
     let mut modifiers = Vec::new();
-    if let Some(arg) = args.get(start_idx) {
-        if let ast::Expr::Object(obj) = arg.expr.as_ref() {
-            for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let key = prop_name_to_string(&kv.key);
-                        if let Some(m) = parse_single_modifier(&key, &kv.value) {
-                            modifiers.push(m);
-                        }
-                    }
+    if let Some(arg) = args.get(start_idx)
+        && let ast::Expr::Object(obj) = arg.expr.as_ref()
+    {
+        for prop in &obj.props {
+            if let ast::PropOrSpread::Prop(p) = prop
+                && let ast::Prop::KeyValue(kv) = p.as_ref()
+            {
+                let key = prop_name_to_string(&kv.key);
+                if let Some(m) = parse_single_modifier(&key, &kv.value) {
+                    modifiers.push(m);
                 }
             }
         }
@@ -1006,15 +1005,15 @@ fn parse_single_modifier(key: &str, value: &ast::Expr) -> Option<WidgetModifier>
                 let mut width = None;
                 let mut height = None;
                 for prop in &obj.props {
-                    if let ast::PropOrSpread::Prop(p) = prop {
-                        if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                            let k = prop_name_to_string(&kv.key);
-                            if let ast::Expr::Lit(ast::Lit::Num(n)) = kv.value.as_ref() {
-                                match k.as_str() {
-                                    "width" => width = Some(n.value),
-                                    "height" => height = Some(n.value),
-                                    _ => {}
-                                }
+                    if let ast::PropOrSpread::Prop(p) = prop
+                        && let ast::Prop::KeyValue(kv) = p.as_ref()
+                    {
+                        let k = prop_name_to_string(&kv.key);
+                        if let ast::Expr::Lit(ast::Lit::Num(n)) = kv.value.as_ref() {
+                            match k.as_str() {
+                                "width" => width = Some(n.value),
+                                "height" => height = Some(n.value),
+                                _ => {}
                             }
                         }
                     }
@@ -1091,16 +1090,15 @@ fn parse_foreach_node(args: &[ast::ExprOrSpread]) -> Option<WidgetNode> {
         ast::ArrowFunctionBody::Expr(expr) => parse_widget_node(expr)?,
         ast::ArrowFunctionBody::FunctionBody(block) => {
             for stmt in &block.stmts {
-                if let ast::Stmt::Return(ret) = stmt {
-                    if let Some(arg) = &ret.arg {
-                        if let Some(node) = parse_widget_node(arg) {
-                            return Some(WidgetNode::ForEach {
-                                collection_field,
-                                item_param,
-                                body: Box::new(node),
-                            });
-                        }
-                    }
+                if let ast::Stmt::Return(ret) = stmt
+                    && let Some(arg) = &ret.arg
+                    && let Some(node) = parse_widget_node(arg)
+                {
+                    return Some(WidgetNode::ForEach {
+                        collection_field,
+                        item_param,
+                        body: Box::new(node),
+                    });
                 }
             }
             return None;
@@ -1125,20 +1123,20 @@ fn parse_label_node(args: &[ast::ExprOrSpread]) -> Option<WidgetNode> {
     let mut modifiers = Vec::new();
 
     // Second arg: { systemImage: "star.fill", font: "caption" }
-    if let Some(arg) = args.get(1) {
-        if let ast::Expr::Object(obj) = arg.expr.as_ref() {
-            for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let key = prop_name_to_string(&kv.key);
-                        if key == "systemImage" {
-                            if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                system_image = s.value.as_str().unwrap_or("").to_string();
-                            }
-                        } else if let Some(m) = parse_single_modifier(&key, &kv.value) {
-                            modifiers.push(m);
-                        }
+    if let Some(arg) = args.get(1)
+        && let ast::Expr::Object(obj) = arg.expr.as_ref()
+    {
+        for prop in &obj.props {
+            if let ast::PropOrSpread::Prop(p) = prop
+                && let ast::Prop::KeyValue(kv) = p.as_ref()
+            {
+                let key = prop_name_to_string(&kv.key);
+                if key == "systemImage" {
+                    if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
+                        system_image = s.value.as_str().unwrap_or("").to_string();
                     }
+                } else if let Some(m) = parse_single_modifier(&key, &kv.value) {
+                    modifiers.push(m);
                 }
             }
         }
@@ -1202,31 +1200,31 @@ fn parse_gauge_node(args: &[ast::ExprOrSpread]) -> Option<WidgetNode> {
     let mut modifiers = Vec::new();
 
     // Second arg: config object
-    if let Some(arg) = args.get(1) {
-        if let ast::Expr::Object(obj) = arg.expr.as_ref() {
-            for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let key = prop_name_to_string(&kv.key);
-                        match key.as_str() {
-                            "label" => {
-                                if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                    label = s.value.as_str().unwrap_or("").to_string();
-                                }
-                            }
-                            "style" => {
-                                if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                    style = match s.value.as_str().unwrap_or("") {
-                                        "linear" | "linearCapacity" => GaugeStyle::LinearCapacity,
-                                        _ => GaugeStyle::Circular,
-                                    };
-                                }
-                            }
-                            _ => {
-                                if let Some(m) = parse_single_modifier(&key, &kv.value) {
-                                    modifiers.push(m);
-                                }
-                            }
+    if let Some(arg) = args.get(1)
+        && let ast::Expr::Object(obj) = arg.expr.as_ref()
+    {
+        for prop in &obj.props {
+            if let ast::PropOrSpread::Prop(p) = prop
+                && let ast::Prop::KeyValue(kv) = p.as_ref()
+            {
+                let key = prop_name_to_string(&kv.key);
+                match key.as_str() {
+                    "label" => {
+                        if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
+                            label = s.value.as_str().unwrap_or("").to_string();
+                        }
+                    }
+                    "style" => {
+                        if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
+                            style = match s.value.as_str().unwrap_or("") {
+                                "linear" | "linearCapacity" => GaugeStyle::LinearCapacity,
+                                _ => GaugeStyle::Circular,
+                            };
+                        }
+                    }
+                    _ => {
+                        if let Some(m) = parse_single_modifier(&key, &kv.value) {
+                            modifiers.push(m);
                         }
                     }
                 }
@@ -1247,21 +1245,20 @@ fn parse_render_body_stmts(stmts: &[ast::Stmt], family_param: &Option<String>) -
     let mut nodes = Vec::new();
 
     // Check for if (family === "systemSmall") { ... } else if ... pattern
-    if let Some(family_name) = family_param {
-        if let Some(family_switch) = try_parse_family_switch(stmts, family_name) {
-            nodes.push(family_switch);
-            return nodes;
-        }
+    if let Some(family_name) = family_param
+        && let Some(family_switch) = try_parse_family_switch(stmts, family_name)
+    {
+        nodes.push(family_switch);
+        return nodes;
     }
 
     // Fall back to regular return-based parsing
     for stmt in stmts {
-        if let ast::Stmt::Return(ret) = stmt {
-            if let Some(arg) = &ret.arg {
-                if let Some(node) = parse_widget_node(arg) {
-                    nodes.push(node);
-                }
-            }
+        if let ast::Stmt::Return(ret) = stmt
+            && let Some(arg) = &ret.arg
+            && let Some(node) = parse_widget_node(arg)
+        {
+            nodes.push(node);
         }
     }
     nodes
@@ -1287,12 +1284,11 @@ fn try_parse_family_switch(stmts: &[ast::Stmt], family_name: &str) -> Option<Wid
                         ast::Stmt::Block(block) => {
                             // else { return ... } — this is the default
                             for s in &block.stmts {
-                                if let ast::Stmt::Return(ret) = s {
-                                    if let Some(arg) = &ret.arg {
-                                        if let Some(node) = parse_widget_node(arg) {
-                                            default_node = Some(Box::new(node));
-                                        }
-                                    }
+                                if let ast::Stmt::Return(ret) = s
+                                    && let Some(arg) = &ret.arg
+                                    && let Some(node) = parse_widget_node(arg)
+                                {
+                                    default_node = Some(Box::new(node));
                                 }
                             }
                         }
@@ -1305,10 +1301,10 @@ fn try_parse_family_switch(stmts: &[ast::Stmt], family_name: &str) -> Option<Wid
                             }
                         }
                         ast::Stmt::Return(ret) => {
-                            if let Some(arg) = &ret.arg {
-                                if let Some(node) = parse_widget_node(arg) {
-                                    default_node = Some(Box::new(node));
-                                }
+                            if let Some(arg) = &ret.arg
+                                && let Some(node) = parse_widget_node(arg)
+                            {
+                                default_node = Some(Box::new(node));
                             }
                         }
                         _ => {}
@@ -1317,14 +1313,14 @@ fn try_parse_family_switch(stmts: &[ast::Stmt], family_name: &str) -> Option<Wid
             }
             ast::Stmt::Return(ret) => {
                 // Trailing return is the default case
-                if let Some(arg) = &ret.arg {
-                    if let Some(node) = parse_widget_node(arg) {
-                        if cases.is_empty() {
-                            // No family switch, just a regular return
-                            return None;
-                        }
-                        default_node = Some(Box::new(node));
+                if let Some(arg) = &ret.arg
+                    && let Some(node) = parse_widget_node(arg)
+                {
+                    if cases.is_empty() {
+                        // No family switch, just a regular return
+                        return None;
                     }
+                    default_node = Some(Box::new(node));
                 }
             }
             _ => {}
@@ -1370,10 +1366,10 @@ fn try_parse_family_case(
         ast::Stmt::Block(block) => {
             let mut result = None;
             for s in &block.stmts {
-                if let ast::Stmt::Return(ret) = s {
-                    if let Some(arg) = &ret.arg {
-                        result = parse_widget_node(arg);
-                    }
+                if let ast::Stmt::Return(ret) = s
+                    && let Some(arg) = &ret.arg
+                {
+                    result = parse_widget_node(arg);
                 }
             }
             result?
@@ -1401,40 +1397,40 @@ fn parse_widget_config_param(name: &str, value: &ast::Expr) -> Option<WidgetConf
         let mut default_bool = false;
 
         for prop in &obj.props {
-            if let ast::PropOrSpread::Prop(p) = prop {
-                if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                    let key = prop_name_to_string(&kv.key);
-                    match key.as_str() {
-                        "type" => {
-                            if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                param_type_str = s.value.as_str().unwrap_or("").to_string();
-                            }
+            if let ast::PropOrSpread::Prop(p) = prop
+                && let ast::Prop::KeyValue(kv) = p.as_ref()
+            {
+                let key = prop_name_to_string(&kv.key);
+                match key.as_str() {
+                    "type" => {
+                        if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
+                            param_type_str = s.value.as_str().unwrap_or("").to_string();
                         }
-                        "title" => {
-                            if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
-                                title = s.value.as_str().unwrap_or("").to_string();
-                            }
+                    }
+                    "title" => {
+                        if let ast::Expr::Lit(ast::Lit::Str(s)) = kv.value.as_ref() {
+                            title = s.value.as_str().unwrap_or("").to_string();
                         }
-                        "default" => match kv.value.as_ref() {
-                            ast::Expr::Lit(ast::Lit::Str(s)) => {
-                                default_str = s.value.as_str().unwrap_or("").to_string();
-                            }
-                            ast::Expr::Lit(ast::Lit::Bool(b)) => {
-                                default_bool = b.value;
-                            }
-                            _ => {}
-                        },
-                        "values" => {
-                            if let ast::Expr::Array(arr) = kv.value.as_ref() {
-                                for ast::ExprOrSpread { expr, .. } in arr.elems.iter().flatten() {
-                                    if let ast::Expr::Lit(ast::Lit::Str(s)) = expr.as_ref() {
-                                        values.push(s.value.as_str().unwrap_or("").to_string());
-                                    }
+                    }
+                    "default" => match kv.value.as_ref() {
+                        ast::Expr::Lit(ast::Lit::Str(s)) => {
+                            default_str = s.value.as_str().unwrap_or("").to_string();
+                        }
+                        ast::Expr::Lit(ast::Lit::Bool(b)) => {
+                            default_bool = b.value;
+                        }
+                        _ => {}
+                    },
+                    "values" => {
+                        if let ast::Expr::Array(arr) = kv.value.as_ref() {
+                            for ast::ExprOrSpread { expr, .. } in arr.elems.iter().flatten() {
+                                if let ast::Expr::Lit(ast::Lit::Str(s)) = expr.as_ref() {
+                                    values.push(s.value.as_str().unwrap_or("").to_string());
                                 }
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
             }
         }
@@ -1647,12 +1643,12 @@ fn parse_placeholder_value(expr: &ast::Expr) -> WidgetPlaceholderValue {
         ast::Expr::Object(obj) => {
             let mut fields = Vec::new();
             for prop in &obj.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                        let name = prop_name_to_string(&kv.key);
-                        let val = parse_placeholder_value(&kv.value);
-                        fields.push((name, val));
-                    }
+                if let ast::PropOrSpread::Prop(p) = prop
+                    && let ast::Prop::KeyValue(kv) = p.as_ref()
+                {
+                    let name = prop_name_to_string(&kv.key);
+                    let val = parse_placeholder_value(&kv.value);
+                    fields.push((name, val));
                 }
             }
             WidgetPlaceholderValue::Object(fields)

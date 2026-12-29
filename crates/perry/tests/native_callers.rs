@@ -2,6 +2,9 @@
 //! on one thread and on 16 threads at once. Every caller prints the lines
 //! that Node prints for the same TypeScript.
 
+#[path = "support/python.rs"]
+mod python;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -199,7 +202,7 @@ fn caller(dir: &Path, language: Language, kind: Kind) -> Command {
         Language::Python => {
             assert_eq!(kind, Kind::Shared, "ctypes loads shared libraries only");
             std::fs::write(dir.join("caller.py"), CALLER_PYTHON).expect("write the caller");
-            let mut python = Command::new("python3");
+            let mut python = python::command();
             python
                 .arg(dir.join("caller.py"))
                 .arg(dir.join(shared_library_name()))

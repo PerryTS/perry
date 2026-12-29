@@ -36,7 +36,7 @@ pub fn program_proto_exports_key() -> String {
 /// The export facts of every module (`modules`: path and HIR), to a fixed
 /// point: a module's facts may read another's (a literal spreading an
 /// imported one, a key imported from a third module).
-pub fn program_proto_exports<'a>(modules: &[(String, &'a Module)]) -> ProtoExports {
+pub fn program_proto_exports(modules: &[(String, &Module)]) -> ProtoExports {
     let mut facts = ProtoExports::new();
     for _ in 0..8 {
         let mut next = ProtoExports::new();

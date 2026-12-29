@@ -1,6 +1,6 @@
 // demonstrates: per-API tray-icon snippets shown in
-// docs/src/ui/tray.md
-// docs: docs/src/ui/tray.md
+// docs/src/ui/menus.md
+// docs: docs/src/ui/menus.md
 // platforms: macos, linux, windows
 // run: false
 //

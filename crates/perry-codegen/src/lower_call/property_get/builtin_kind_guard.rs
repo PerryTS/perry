@@ -412,7 +412,7 @@ fn guarded_call(
         ctx,
         kind,
         &recv,
-        &pristine,
+        pristine,
         heap_label,
         &builtin_label,
         &generic_label,

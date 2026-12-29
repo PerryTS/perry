@@ -115,10 +115,10 @@ fn sink() -> &'static Mutex<Vec<FunctionRecord>> {
 }
 
 pub(crate) fn record(record: FunctionRecord) {
-    if enabled() {
-        if let Ok(mut records) = sink().lock() {
-            records.push(record);
-        }
+    if enabled()
+        && let Ok(mut records) = sink().lock()
+    {
+        records.push(record);
     }
 }
 

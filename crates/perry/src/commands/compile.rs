@@ -9,6 +9,7 @@ use crate::OutputFormat;
 // `compile/` directory. The `compile.rs` orchestrator stays as the
 // public API surface; helpers move to focused modules so unrelated
 // changes don't churn this file.
+mod analysis_cache;
 pub(crate) mod android_target;
 mod app_intents_build;
 mod app_metadata;
@@ -27,6 +28,7 @@ mod class_numbering;
 mod compile_env;
 mod debug_facts_budget;
 mod defines;
+mod disk_space;
 mod lowered_program;
 mod module_aliases;
 mod module_prefixes;
@@ -138,6 +140,7 @@ use bootstrap::{
     run_post_collect_preflight,
 };
 pub(crate) use bootstrap::{debug_knob_env, detach_program, is_debug_build};
+pub(crate) use debug_facts_budget::use_dev_budget;
 // HarmonyOS ArkTS harvest only exists when the arkts backend is compiled in.
 #[cfg(feature = "backend-arkts")]
 use bootstrap::harvest_harmonyos_index_ets;
@@ -257,12 +260,12 @@ pub fn run(
     let result = run_with_parse_cache(args, Some(&mut parse_cache), format, use_color, verbose)?;
     // Batch builds retain a parse cache too. Report their object-cache
     // statistics here, as dev does for its separate long-lived parse cache.
-    if std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1") {
-        if let Some((hits, misses, _, _)) = result.codegen_cache_stats {
-            let total = hits + misses;
-            if total > 0 {
-                eprintln!("  • codegen cache: {hits}/{total} hit ({misses} miss)");
-            }
+    if std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1")
+        && let Some((hits, misses, _, _)) = result.codegen_cache_stats
+    {
+        let total = hits + misses;
+        if total > 0 {
+            eprintln!("  • codegen cache: {hits}/{total} hit ({misses} miss)");
         }
     }
     Ok(result)

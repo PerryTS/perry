@@ -95,15 +95,15 @@ impl Identity {
 /// Ends at the first pair that is not hexadecimal, as `Buffer.from` does.
 pub(crate) fn from_hex(text: &[u8]) -> Vec<u8> {
     let digit = |it: u8| (it as char).to_digit(16).map(|it| it as u8);
-    let pairs = text.chunks_exact(2);
+    let pairs = text.as_chunks::<2>().0.iter();
     pairs
         .map_while(|it| Some(digit(it[0])? << 4 | digit(it[1])?))
         .collect()
 }
 
 fn pem(label: &str, der: &[u8]) -> Vec<u8> {
-    use perry_base64::Engine;
-    let text = perry_base64::engine::general_purpose::STANDARD.encode(der);
+    use perry_codec::base64::Engine;
+    let text = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
     format!("-----BEGIN {label}-----\n{text}\n-----END {label}-----\n").into_bytes()
 }
 
@@ -128,14 +128,14 @@ fn decrypted(key: Vec<u8>, passphrase: &[u8]) -> Result<Vec<u8>, OptionError> {
             "error:1E08010C:DECODER routines::unsupported".to_owned(),
         )
     };
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
     let body: String = rest
         .split("-----")
         .next()
         .unwrap_or_default()
         .split_whitespace()
         .collect();
-    let der = perry_base64::engine::general_purpose::STANDARD.decode(body);
+    let der = perry_codec::base64::engine::general_purpose::STANDARD.decode(body);
     let der = der.map_err(|_| unsupported())?;
     // EncryptedPrivateKeyInfo: the algorithm and the encrypted octets.
     let parsed = SliceReader::new(&der).and_then(|mut reader| {
@@ -291,7 +291,7 @@ impl rustls::client::ResolvesClientCert for ClientKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
 
     macro_rules! fixture {
         ($name:literal) => {
@@ -304,7 +304,7 @@ mod tests {
 
     fn agent(text: &str) -> Vec<u8> {
         let compact: String = text.split_whitespace().collect();
-        let decoded = perry_base64::engine::general_purpose::STANDARD.decode(compact);
+        let decoded = perry_codec::base64::engine::general_purpose::STANDARD.decode(compact);
         decoded.unwrap()
     }
 
@@ -364,7 +364,7 @@ mod tests {
     #[test]
     fn a_pem_text_may_hold_other_blocks_and_words() {
         let block = |label: &str, der: &[u8]| {
-            let text = perry_base64::engine::general_purpose::STANDARD.encode(der);
+            let text = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
             format!("words\n-----BEGIN {label}-----\r\n{text}\n-----END {label}-----\n")
                 .into_bytes()
         };
@@ -381,7 +381,7 @@ mod tests {
 
         let chain = [&unknown, cert, b"words\n", pkcs8, cert].concat();
         for key in [pkcs8, &pkcs1, &[&unknown, cert, &pkcs1, &sec1].concat()] {
-            let (keys, _) = certified_keys(&[chain.clone()], &[key.to_vec()]).unwrap();
+            let (keys, _) = certified_keys(std::slice::from_ref(&chain), &[key.to_vec()]).unwrap();
             assert_eq!((keys.len(), keys[0].cert.len()), (1, 2));
         }
         // Read, and left out: no certificate is of its type.

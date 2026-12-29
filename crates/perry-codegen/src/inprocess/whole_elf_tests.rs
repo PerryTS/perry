@@ -149,7 +149,7 @@ fn read(file: &[u8]) -> Whole {
             .iter()
             .find(|h| h.kind == SYMTAB_SHNDX)
             .map(|h| h.data(file));
-        for (index, s) in table.data(file).chunks_exact(24).enumerate() {
+        for (index, s) in table.data(file).as_chunks::<24>().0.iter().enumerate() {
             let section = match u16_at(s, 6) {
                 0xffff => u32_at(wide.expect("extended section numbers"), 4 * index),
                 section => section,
@@ -199,7 +199,7 @@ fn read(file: &[u8]) -> Whole {
             continue;
         }
         let list = relocations.entry(h.info).or_default();
-        for r in h.data(file).chunks_exact(24) {
+        for r in h.data(file).as_chunks::<24>().0 {
             let info = u64_at(r, 8);
             let (name, at) = named((info >> 32) as usize, u64_at(r, 16) as i64);
             list.push((u64_at(r, 0), info as u32, name, at));
@@ -224,7 +224,7 @@ fn read(file: &[u8]) -> Whole {
         if h.kind == GROUP {
             group.push(symbols[h.info as usize].name.clone());
             group.push(u32_at(data, 0).to_string());
-            for member in data[4..].chunks_exact(4) {
+            for member in data[4..].as_chunks::<4>().0 {
                 let member = u32_at(member, 0) as usize;
                 if !numbering(&headers[member]) {
                     group.push(keys[member].clone());

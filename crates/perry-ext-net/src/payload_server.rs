@@ -218,6 +218,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
                 host,
                 port as u16,
                 listen_args::backlog(backlog),
+                tl::BindOptions::from_node_flags(flags),
             )
         };
         match result {
@@ -319,7 +320,8 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
     // The cluster registration already owns the worker's bound listener.
     let result = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
-        let result = if shared {
+
+        if shared {
             Ok(())
         } else if port == -1.0 {
             tl::link_pipe_listen(&mut *core, server, &address, backlog)
@@ -330,11 +332,10 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
                 &address,
                 port as u16,
                 backlog,
-                flags as i32 & 2 != 0,
+                tl::BindOptions::from_node_flags(flags as i32),
                 true,
             )
-        };
-        result
+        }
     };
     let on_path = port == -1.0;
     let result = result.and_then(|_| start_accepting(server, on_path.then_some(address.as_str())));
@@ -371,7 +372,7 @@ pub(crate) fn listen_tcp(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
     tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
@@ -384,9 +385,7 @@ pub(crate) fn listen_tcp(
     // field/core access ends before allocation or JS.
     let endpoint = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
-        tl::link_tcp_listen(
-            &mut *core, server, host, port, backlog, reuse_port, no_delay,
-        )?;
+        tl::link_tcp_listen(&mut *core, server, host, port, backlog, options, no_delay)?;
         start_accepting(server, None)?;
         tl::link_local_address(&mut *core, server).ok_or_else(|| tl::NetError {
             code: "EBADF".into(),
@@ -939,12 +938,12 @@ pub(crate) fn accepted(owner: f64, completion: *const tl::NetCompletion) {
     // and lowered the count, so add this socket to the current value.
     let current = JsValue::from_bits(p::own_get(owner.get(), "_connections").to_bits()).to_number();
     p::own_set(owner.get(), "_connections", current + 1.0);
-    if let Some(acceptor) = tls_config {
-        if let Err(message) = acceptor.install(child.get()) {
-            let error = socket::error("ERR_TLS_HANDSHAKE_FAILED", &message);
-            socket::destroy(child.get(), error);
-            return;
-        }
+    if let Some(acceptor) = tls_config
+        && let Err(message) = acceptor.install(child.get())
+    {
+        let error = socket::error("ERR_TLS_HANDSHAKE_FAILED", &message);
+        socket::destroy(child.get(), error);
+        return;
     }
     // Node's constructor `read(0)`: the accepted socket reads before its
     // `connection` listeners run, so pausing there keeps the read going.

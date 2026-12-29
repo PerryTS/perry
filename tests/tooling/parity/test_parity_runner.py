@@ -24,12 +24,17 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FIXTURES = ROOT / "tests/fixtures/parity_runner"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/test"))
+sys.path.insert(0, str(ROOT / "scripts/wasi"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "tests/tooling"))
 
 import parity  # noqa: E402  (needs the sys.path entry above)
 import parity_normalize  # noqa: E402
 import wasi_run  # noqa: E402
 import ci_plan  # noqa: E402
 import test_owners  # noqa: E402
+from fake_program import write_program, write_script  # noqa: E402
 
 LIB_SUFFIX = ".lib" if os.name == "nt" else ".a"
 LIB_PREFIX = "" if os.name == "nt" else "lib"
@@ -60,9 +65,9 @@ class Repo(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="parity-runner-test-"))
         self.root = make_repo(self.tmp)
         env = {
-            "PERRY_BIN": str(FIXTURES / "fake_perry.py"),
+            "PERRY_BIN": str(write_script(self.root / "bin/perry", FIXTURES / "fake_perry.py")),
             "PERRY_RUNTIME_DIR": str(self.root / "rt"),
-            "NODE_BIN": str(FIXTURES / "fake_node.py"),
+            "NODE_BIN": str(write_script(self.root / "bin/node", FIXTURES / "fake_node.py")),
             "PERRY_HOST_PLATFORM": "linux",
         }
         patcher = mock.patch.dict(os.environ, env)
@@ -428,8 +433,7 @@ class WebMode(Repo):
     def test_web_runtime_runs_the_generated_host_and_gates_without_a_baseline(self):
         # Adapt the replay fixtures at the executable boundary: unlike legacy
         # web, the compiler supplies the host and Node runs it directly.
-        compiler = write(self.root / "compiler", f"""#!{sys.executable}
-import subprocess, sys
+        compiler = write_program(self.root / "compiler", f"""import subprocess, sys
 from pathlib import Path
 source, target, mode, output, directory = sys.argv[-5:]
 if (target, mode, output) != ("--target", "web", "-o"):
@@ -442,15 +446,11 @@ subprocess.run([sys.executable, {str(FIXTURES / 'fake_perry.py')!r},
                 source, "-o", host], check=True)
 host.chmod(0o644)
 """)
-        node = write(self.root / "node", f"""#!{sys.executable}
-import os, sys
+        node = write_program(self.root / "node", f"""import subprocess, sys
 from pathlib import Path
-if Path(sys.argv[1]).name == "perry-host.js":
-    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
-os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *sys.argv[1:]])
+stand_in = [] if Path(sys.argv[1]).name == "perry-host.js" else [{str(FIXTURES / 'fake_node.py')!r}]
+sys.exit(subprocess.run([sys.executable, *stand_in, *sys.argv[1:]]).returncode)
 """)
-        compiler.chmod(0o755)
-        node.chmod(0o755)
         cases = self.root / "tests/fixtures/programs"
         oracle = "// node-out: hi\n// node-exit: 7\n"
         write(cases / "test_pass.ts", oracle + "// perry-out: hi\n// perry-exit: 7\n")
@@ -587,7 +587,7 @@ class WasiGapSamples(unittest.TestCase):
         for suite, flavour in (("smoke", "p2"), ("acceptance", "p2"), ("acceptance", "p1")):
             with self.subTest(suite=suite, flavour=flavour):
                 result = subprocess.run([
-                    sys.executable, str(ROOT / "scripts/wasi_run.py"), str(compiler),
+                    sys.executable, str(ROOT / "scripts/wasi/wasi_run.py"), str(compiler),
                     "--suite", suite, "--flavour", flavour,
                 ], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 2)
@@ -598,7 +598,7 @@ class WasiGapSamples(unittest.TestCase):
 class GcWitnesses(Repo):
     def source_cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ROOT / "scripts/gc_corpus_sources.py"),
+            [sys.executable, str(ROOT / "scripts/gc/gc_corpus_sources.py"),
              "--root", str(self.root), *args], capture_output=True, text=True, timeout=10)
 
     def test_the_folder_registers_a_witness(self):
@@ -622,11 +622,12 @@ class GcWitnesses(Repo):
 
 class ArchivePreflight(Repo):
     def test_a_missing_archive_is_named(self):
-        (self.root / "rt/libperry_stdlib.a").unlink()
+        archive = f"{LIB_PREFIX}perry_stdlib{LIB_SUFFIX}"
+        (self.root / "rt" / archive).unlink()
         path = write(self.root / "tests/parity/test_gap_x.ts", 'import * as http from "node:http";\n')
         with self.assertRaises(parity.HarnessError) as error:
             parity.check_toolchain(self.root, "fast", [("test_gap_x", path)])
-        self.assertIn("libperry_stdlib.a", str(error.exception))
+        self.assertIn(archive, str(error.exception))
         self.assertIn("-p perry-stdlib-static", str(error.exception))
 
     def test_every_subject_needs_only_the_runtime_and_stdlib_archives(self):

@@ -203,7 +203,6 @@ pub(super) fn zlib_const_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn zlib_const_reference(prop: &str) -> Option<f64> {
     let v: i64 = match prop {
         // Compression levels
@@ -439,67 +438,61 @@ mod zlib_const_table_tests {
 /// platforms). The verbatim reference + literal-universe oracle below runs
 /// on EVERY platform in CI, covering the sides not testable locally.
 static CRYPTO_CONST_TABLE: &[(&str, f64)] = &[
-    ("DH_CHECK_P_NOT_PRIME", (1.0) as f64),
-    ("DH_CHECK_P_NOT_SAFE_PRIME", (2.0) as f64),
-    ("DH_NOT_SUITABLE_GENERATOR", (8.0) as f64),
-    ("DH_UNABLE_TO_CHECK_GENERATOR", (4.0) as f64),
-    ("ENGINE_METHOD_ALL", (65535.0) as f64),
-    ("ENGINE_METHOD_CIPHERS", (64.0) as f64),
-    ("ENGINE_METHOD_DH", (4.0) as f64),
-    ("ENGINE_METHOD_DIGESTS", (128.0) as f64),
-    ("ENGINE_METHOD_DSA", (2.0) as f64),
-    ("ENGINE_METHOD_EC", (2048.0) as f64),
-    ("ENGINE_METHOD_NONE", (0.0) as f64),
-    ("ENGINE_METHOD_PKEY_ASN1_METHS", (1024.0) as f64),
-    ("ENGINE_METHOD_PKEY_METHS", (512.0) as f64),
-    ("ENGINE_METHOD_RAND", (8.0) as f64),
-    ("ENGINE_METHOD_RSA", (1.0) as f64),
-    ("OPENSSL_VERSION_NUMBER", (811597840.0) as f64),
-    ("POINT_CONVERSION_COMPRESSED", (2.0) as f64),
-    ("POINT_CONVERSION_HYBRID", (6.0) as f64),
-    ("POINT_CONVERSION_UNCOMPRESSED", (4.0) as f64),
-    ("RSA_NO_PADDING", (3.0) as f64),
-    ("RSA_PKCS1_OAEP_PADDING", (4.0) as f64),
-    ("RSA_PKCS1_PADDING", (1.0) as f64),
-    ("RSA_PKCS1_PSS_PADDING", (6.0) as f64),
-    ("RSA_PSS_SALTLEN_AUTO", (-2.0) as f64),
-    ("RSA_PSS_SALTLEN_DIGEST", (-1.0) as f64),
-    ("RSA_PSS_SALTLEN_MAX_SIGN", (-2.0) as f64),
-    ("RSA_SSLV23_PADDING", (2.0) as f64),
-    ("RSA_X931_PADDING", (5.0) as f64),
-    ("SSL_OP_ALL", (2147485776.0) as f64),
-    ("SSL_OP_ALLOW_NO_DHE_KEX", (1024.0) as f64),
-    (
-        "SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION",
-        (262144.0) as f64,
-    ),
-    ("SSL_OP_CIPHER_SERVER_PREFERENCE", (4194304.0) as f64),
-    ("SSL_OP_CISCO_ANYCONNECT", (32768.0) as f64),
-    ("SSL_OP_COOKIE_EXCHANGE", (8192.0) as f64),
-    ("SSL_OP_CRYPTOPRO_TLSEXT_BUG", (2147483648.0) as f64),
-    ("SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS", (2048.0) as f64),
-    ("SSL_OP_LEGACY_SERVER_CONNECT", (4.0) as f64),
-    ("SSL_OP_NO_COMPRESSION", (131072.0) as f64),
-    ("SSL_OP_NO_ENCRYPT_THEN_MAC", (524288.0) as f64),
-    ("SSL_OP_NO_QUERY_MTU", (4096.0) as f64),
-    ("SSL_OP_NO_RENEGOTIATION", (1073741824.0) as f64),
-    (
-        "SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION",
-        (65536.0) as f64,
-    ),
-    ("SSL_OP_NO_SSLv2", (0.0) as f64),
-    ("SSL_OP_NO_SSLv3", (33554432.0) as f64),
-    ("SSL_OP_NO_TICKET", (16384.0) as f64),
-    ("SSL_OP_NO_TLSv1", (67108864.0) as f64),
-    ("SSL_OP_NO_TLSv1_1", (268435456.0) as f64),
-    ("SSL_OP_NO_TLSv1_2", (134217728.0) as f64),
-    ("SSL_OP_NO_TLSv1_3", (536870912.0) as f64),
-    ("SSL_OP_PRIORITIZE_CHACHA", (2097152.0) as f64),
-    ("SSL_OP_TLS_ROLLBACK_BUG", (8388608.0) as f64),
-    ("TLS1_1_VERSION", (770.0) as f64),
-    ("TLS1_2_VERSION", (771.0) as f64),
-    ("TLS1_3_VERSION", (772.0) as f64),
-    ("TLS1_VERSION", (769.0) as f64),
+    ("DH_CHECK_P_NOT_PRIME", 1.0_f64),
+    ("DH_CHECK_P_NOT_SAFE_PRIME", 2.0_f64),
+    ("DH_NOT_SUITABLE_GENERATOR", 8.0_f64),
+    ("DH_UNABLE_TO_CHECK_GENERATOR", 4.0_f64),
+    ("ENGINE_METHOD_ALL", 65535.0_f64),
+    ("ENGINE_METHOD_CIPHERS", 64.0_f64),
+    ("ENGINE_METHOD_DH", 4.0_f64),
+    ("ENGINE_METHOD_DIGESTS", 128.0_f64),
+    ("ENGINE_METHOD_DSA", 2.0_f64),
+    ("ENGINE_METHOD_EC", 2048.0_f64),
+    ("ENGINE_METHOD_NONE", 0.0_f64),
+    ("ENGINE_METHOD_PKEY_ASN1_METHS", 1024.0_f64),
+    ("ENGINE_METHOD_PKEY_METHS", 512.0_f64),
+    ("ENGINE_METHOD_RAND", 8.0_f64),
+    ("ENGINE_METHOD_RSA", 1.0_f64),
+    ("OPENSSL_VERSION_NUMBER", 811597840.0_f64),
+    ("POINT_CONVERSION_COMPRESSED", 2.0_f64),
+    ("POINT_CONVERSION_HYBRID", 6.0_f64),
+    ("POINT_CONVERSION_UNCOMPRESSED", 4.0_f64),
+    ("RSA_NO_PADDING", 3.0_f64),
+    ("RSA_PKCS1_OAEP_PADDING", 4.0_f64),
+    ("RSA_PKCS1_PADDING", 1.0_f64),
+    ("RSA_PKCS1_PSS_PADDING", 6.0_f64),
+    ("RSA_PSS_SALTLEN_AUTO", -2.0_f64),
+    ("RSA_PSS_SALTLEN_DIGEST", -1.0_f64),
+    ("RSA_PSS_SALTLEN_MAX_SIGN", -2.0_f64),
+    ("RSA_SSLV23_PADDING", 2.0_f64),
+    ("RSA_X931_PADDING", 5.0_f64),
+    ("SSL_OP_ALL", 2147485776.0_f64),
+    ("SSL_OP_ALLOW_NO_DHE_KEX", 1024.0_f64),
+    ("SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION", 262144.0_f64),
+    ("SSL_OP_CIPHER_SERVER_PREFERENCE", 4194304.0_f64),
+    ("SSL_OP_CISCO_ANYCONNECT", 32768.0_f64),
+    ("SSL_OP_COOKIE_EXCHANGE", 8192.0_f64),
+    ("SSL_OP_CRYPTOPRO_TLSEXT_BUG", 2147483648.0_f64),
+    ("SSL_OP_DONT_INSERT_EMPTY_FRAGMENTS", 2048.0_f64),
+    ("SSL_OP_LEGACY_SERVER_CONNECT", 4.0_f64),
+    ("SSL_OP_NO_COMPRESSION", 131072.0_f64),
+    ("SSL_OP_NO_ENCRYPT_THEN_MAC", 524288.0_f64),
+    ("SSL_OP_NO_QUERY_MTU", 4096.0_f64),
+    ("SSL_OP_NO_RENEGOTIATION", 1073741824.0_f64),
+    ("SSL_OP_NO_SESSION_RESUMPTION_ON_RENEGOTIATION", 65536.0_f64),
+    ("SSL_OP_NO_SSLv2", 0.0_f64),
+    ("SSL_OP_NO_SSLv3", 33554432.0_f64),
+    ("SSL_OP_NO_TICKET", 16384.0_f64),
+    ("SSL_OP_NO_TLSv1", 67108864.0_f64),
+    ("SSL_OP_NO_TLSv1_1", 268435456.0_f64),
+    ("SSL_OP_NO_TLSv1_2", 134217728.0_f64),
+    ("SSL_OP_NO_TLSv1_3", 536870912.0_f64),
+    ("SSL_OP_PRIORITIZE_CHACHA", 2097152.0_f64),
+    ("SSL_OP_TLS_ROLLBACK_BUG", 8388608.0_f64),
+    ("TLS1_1_VERSION", 770.0_f64),
+    ("TLS1_2_VERSION", 771.0_f64),
+    ("TLS1_3_VERSION", 772.0_f64),
+    ("TLS1_VERSION", 769.0_f64),
 ];
 
 pub(super) fn crypto_const_lookup(prop: &str) -> Option<f64> {
@@ -510,7 +503,6 @@ pub(super) fn crypto_const_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn crypto_const_reference(prop: &str) -> Option<f64> {
     match prop {
         "OPENSSL_VERSION_NUMBER" => Some(811597840.0),
@@ -694,28 +686,28 @@ static OS_ERRNO_CONST_TABLE: &[(&str, f64)] = &[
 ];
 #[cfg(not(any(unix, windows)))]
 static OS_ERRNO_CONST_TABLE: &[(&str, f64)] = &[
-    ("EACCES", (13.0) as f64),
-    ("EAGAIN", (11.0) as f64),
-    ("EBADF", (9.0) as f64),
-    ("EBUSY", (16.0) as f64),
-    ("EEXIST", (17.0) as f64),
-    ("EFAULT", (14.0) as f64),
-    ("EINTR", (4.0) as f64),
-    ("EINVAL", (22.0) as f64),
-    ("EIO", (5.0) as f64),
-    ("EISDIR", (21.0) as f64),
-    ("EMFILE", (24.0) as f64),
-    ("ENFILE", (23.0) as f64),
-    ("ENODEV", (19.0) as f64),
-    ("ENOENT", (2.0) as f64),
-    ("ENOMEM", (12.0) as f64),
-    ("ENOSPC", (28.0) as f64),
-    ("ENOTDIR", (20.0) as f64),
-    ("ENOTEMPTY", (41.0) as f64),
-    ("EPERM", (1.0) as f64),
-    ("EPIPE", (32.0) as f64),
-    ("ERANGE", (34.0) as f64),
-    ("EROFS", (30.0) as f64),
+    ("EACCES", 13.0_f64),
+    ("EAGAIN", 11.0_f64),
+    ("EBADF", 9.0_f64),
+    ("EBUSY", 16.0_f64),
+    ("EEXIST", 17.0_f64),
+    ("EFAULT", 14.0_f64),
+    ("EINTR", 4.0_f64),
+    ("EINVAL", 22.0_f64),
+    ("EIO", 5.0_f64),
+    ("EISDIR", 21.0_f64),
+    ("EMFILE", 24.0_f64),
+    ("ENFILE", 23.0_f64),
+    ("ENODEV", 19.0_f64),
+    ("ENOENT", 2.0_f64),
+    ("ENOMEM", 12.0_f64),
+    ("ENOSPC", 28.0_f64),
+    ("ENOTDIR", 20.0_f64),
+    ("ENOTEMPTY", 41.0_f64),
+    ("EPERM", 1.0_f64),
+    ("EPIPE", 32.0_f64),
+    ("ERANGE", 34.0_f64),
+    ("EROFS", 30.0_f64),
 ];
 #[cfg(windows)]
 static OS_ERRNO_CONST_TABLE: &[(&str, f64)] = &[
@@ -863,7 +855,6 @@ pub(super) fn os_errno_const_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn os_errno_const_reference(prop: &str) -> Option<f64> {
     #[cfg(unix)]
     {
@@ -1071,15 +1062,15 @@ static OS_SIGNAL_CONST_TABLE: &[(&str, f64)] = &[
 ];
 #[cfg(not(unix))]
 static OS_SIGNAL_CONST_TABLE: &[(&str, f64)] = &[
-    ("SIGABRT", (22.0) as f64),
-    ("SIGBREAK", (21.0) as f64),
-    ("SIGFPE", (8.0) as f64),
-    ("SIGHUP", (1.0) as f64),
-    ("SIGILL", (4.0) as f64),
-    ("SIGINT", (2.0) as f64),
-    ("SIGKILL", (9.0) as f64),
-    ("SIGSEGV", (11.0) as f64),
-    ("SIGTERM", (15.0) as f64),
+    ("SIGABRT", 22.0_f64),
+    ("SIGBREAK", 21.0_f64),
+    ("SIGFPE", 8.0_f64),
+    ("SIGHUP", 1.0_f64),
+    ("SIGILL", 4.0_f64),
+    ("SIGINT", 2.0_f64),
+    ("SIGKILL", 9.0_f64),
+    ("SIGSEGV", 11.0_f64),
+    ("SIGTERM", 15.0_f64),
 ];
 
 pub(super) fn os_signal_const_lookup(prop: &str) -> Option<f64> {
@@ -1090,7 +1081,6 @@ pub(super) fn os_signal_const_lookup(prop: &str) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unnecessary_cast)]
 fn os_signal_const_reference(prop: &str) -> Option<f64> {
     #[cfg(unix)]
     {

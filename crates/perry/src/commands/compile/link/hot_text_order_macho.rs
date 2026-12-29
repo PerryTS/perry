@@ -267,7 +267,7 @@ mod tests {
             u32le(&mut out, v);
         }
         assert_eq!(out.len() as u64, text_off);
-        out.extend(std::iter::repeat(0xd5).take(text_size as usize));
+        out.extend(std::iter::repeat_n(0xd5, text_size as usize));
         out.extend_from_slice(&nlist);
         out.extend_from_slice(&strtab);
         out

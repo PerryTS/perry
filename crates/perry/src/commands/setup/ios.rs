@@ -421,14 +421,13 @@ pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
                     if !line.starts_with(|c: char| c.is_ascii_digit()) {
                         continue;
                     }
-                    if let Some(quote_start) = line.find('"') {
-                        if let Some(quote_end) = line.rfind('"') {
-                            if quote_end > quote_start {
-                                let name = line[quote_start + 1..quote_end].to_string();
-                                if name.contains("Distribution") || name.contains("Developer ID") {
-                                    identities.push(name);
-                                }
-                            }
+                    if let Some(quote_start) = line.find('"')
+                        && let Some(quote_end) = line.rfind('"')
+                        && quote_end > quote_start
+                    {
+                        let name = line[quote_start + 1..quote_end].to_string();
+                        if name.contains("Distribution") || name.contains("Developer ID") {
+                            identities.push(name);
                         }
                     }
                 }
@@ -541,14 +540,14 @@ pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
         );
 
         // Decode cert and write as PEM
-        use perry_base64::Engine;
-        let cert_der = perry_base64::engine::general_purpose::STANDARD
+        use perry_codec::base64::Engine;
+        let cert_der = perry_codec::base64::engine::general_purpose::STANDARD
             .decode(cert_content_b64)
             .context("Failed to decode certificate from Apple")?;
         let cert_pem_path = perry_dir.join("distribution.cer.pem");
         let cert_pem = format!(
             "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-            perry_base64::engine::general_purpose::STANDARD
+            perry_codec::base64::engine::general_purpose::STANDARD
                 .encode(&cert_der)
                 .as_bytes()
                 .chunks(76)
@@ -596,7 +595,7 @@ pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
             cert_name
                 .strip_prefix("Apple Distribution: ")
                 .unwrap_or(cert_name),
-            &team_id
+            team_id
         );
         println!(
             "  {} Identity: {}",
@@ -654,7 +653,7 @@ pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
             std::io::Write::flush(&mut std::io::stdout()).ok();
             let jwt = generate_asc_jwt(&key_id, &issuer_id, &p8_content)?;
             let _ = client.execute(
-                Request::delete(&format!(
+                Request::delete(format!(
                     "https://api.appstoreconnect.apple.com/v1/profiles/{profile_id}"
                 ))
                 .bearer(&jwt),
@@ -710,8 +709,8 @@ pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
     };
 
     // Decode and save the provisioning profile
-    use perry_base64::Engine;
-    let profile_data = perry_base64::engine::general_purpose::STANDARD
+    use perry_codec::base64::Engine;
+    let profile_data = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(&profile_b64)
         .context("Failed to decode provisioning profile")?;
     let profile_filename = format!("{}.mobileprovision", bundle_id.replace('.', "_"));

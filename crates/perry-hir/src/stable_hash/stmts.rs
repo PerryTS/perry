@@ -92,7 +92,7 @@ impl SH for Stmt {
                 body,
                 catch,
                 finally,
-                forof_completion: _,
+                forof_completion,
                 byte_offset,
             } => {
                 tag(h, 13);
@@ -100,6 +100,7 @@ impl SH for Stmt {
                 body.hash(h);
                 catch.hash(h);
                 finally.hash(h);
+                forof_completion.hash(h);
             }
             Stmt::Switch {
                 discriminant,

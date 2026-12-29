@@ -549,19 +549,17 @@ thread_local! {
 /// arm64 macOS triples opt in — every Apple Silicon Mac (M1+) is ≥ ARMv8.4,
 /// while iOS/tvOS device targets can still cover A7–A11 chips (ARMv8.0–8.2,
 /// no JSCVT — `fjcvtzs` would be an illegal instruction) and generic aarch64
-/// (Graviton2/Neoverse-N1) lacks it too. `PERRY_JSCVT=0/off/false` reverts
-/// `toint32_wrap` to the portable guarded `fptosi` + shift/select tower (A/B
-/// bisection; keyed into the object cache). Same thread-local per-module
-/// discipline as `FULL_OUTLINE_IC` above.
+/// (Graviton2/Neoverse-N1) lacks it too: there
+/// `toint32_wrap` emits the portable guarded `fptosi` + shift/select tower.
+/// Same thread-local per-module discipline as `FULL_OUTLINE_IC` above.
 pub(crate) fn jscvt_enabled() -> bool {
     JSCVT.with(|c| c.get())
 }
 
 pub(crate) fn set_jscvt_for_target(triple: &str) {
-    let env_off = !perry_hir::fact_flags::switch_on("PERRY_JSCVT");
     let target_has_jscvt = (triple.starts_with("arm64") || triple.starts_with("aarch64"))
         && target_os_of(triple) == Some("macos");
-    JSCVT.with(|c| c.set(target_has_jscvt && !env_off));
+    JSCVT.with(|c| c.set(target_has_jscvt));
 }
 
 /// Lever B (#5334) full-outline gate for class-field IC diamonds. Set ONCE per
@@ -654,10 +652,10 @@ pub(crate) fn decide_codegen_units(
     estimated_ir_bytes: usize,
     debug: bool,
 ) -> usize {
-    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS") {
-        if let Ok(n) = v.parse::<usize>() {
-            return n.max(1);
-        }
+    if let Ok(v) = std::env::var("PERRY_CODEGEN_UNITS")
+        && let Ok(n) = v.parse::<usize>()
+    {
+        return n.max(1);
     }
     const MIN_CALLABLES_TO_SPLIT: usize = 8_000;
     // Real-app calibration (OpenCode's split CLI): the estimator reports only
@@ -1366,12 +1364,8 @@ pub(super) fn emit_namespace_populator(
     let buf_len = n.max(1);
     // The namespace's compiler-owned layout, when it has one: the object is
     // born in its final shape and only the values are passed.
-    let layout_keys = crate::layout_desc::namespace_layout(
-        entries,
-        permanent_image,
-        ctx.target_triple,
-        adopt_cjs_exports,
-    );
+    let layout_keys =
+        crate::layout_desc::namespace_layout(entries, permanent_image, adopt_cjs_exports);
     let layout = layout_keys.is_some();
 
     // Alloca the four parallel buffers — in the entry block, like every
@@ -1454,7 +1448,7 @@ pub(super) fn emit_namespace_populator(
                     // for every user function; hand that wrapper to the same
                     // singleton allocator used by local function exports.
                     let wrapper_name =
-                        crate::symbol_names::function_wrapper(&source_prefix, &source_local);
+                        crate::symbol_names::function_wrapper(source_prefix, source_local);
                     let arity = *param_count;
                     let wrapper_params = crate::expr::body_call::js_body_param_types(arity);
                     ctx.pending_declares
@@ -1717,15 +1711,6 @@ mod native_roots_target_tests {
     }
 }
 
-/// `PERRY_CALLEE_BINDING_RESOLUTION` gate (default on): resolve loop-called
-/// immutable callee bindings once at body entry. `=0`/`off`/`false` restores
-/// per-call `js_closure_callN` dispatch for A/B bisection.
-pub(super) fn callee_binding_resolution_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CALLEE_BINDING_RESOLUTION"))
-}
-
 /// Populate `resolved_plain_callback_targets` for loop-called immutable callee
 /// bindings — the generalization of `codegen/method.rs`'s callback-parameter
 /// resolution to plain function and closure bodies, and to captured bindings
@@ -1756,9 +1741,6 @@ pub(super) fn emit_callee_binding_resolutions(
     this_closure_available: bool,
 ) -> anyhow::Result<()> {
     use crate::types::{DOUBLE, I32, I64, PTR};
-    if !callee_binding_resolution_enabled() {
-        return Ok(());
-    }
     // Captures and module globals are admitted only with a module-wide
     // reassignment oracle. The maps are passed as they are: collecting the
     // module's global ids into a fresh set here, once per function, made this

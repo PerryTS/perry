@@ -101,11 +101,8 @@ pub(super) fn read_widget_entries(input: &Path) -> Vec<WidgetEntry> {
 fn project_root_for(input: &Path) -> Option<PathBuf> {
     let mut dir = input.canonicalize().ok()?;
     for _ in 0..8 {
-        if let Some(parent) = dir.parent() {
-            dir = parent.to_path_buf();
-        } else {
-            return None;
-        }
+        let parent = dir.parent()?;
+        dir = parent.to_path_buf();
         if dir.join("perry.toml").exists() {
             return Some(dir);
         }
@@ -122,7 +119,7 @@ fn project_root_for(input: &Path) -> Option<PathBuf> {
 /// `app_dir` is the `.app` bundle Perry has already written to. `is_simulator`
 /// controls the SDK + target triple selection (`iphonesimulator` vs.
 /// `iphoneos`). `app_bundle_id` is used to derive each widget extension's
-/// bundle ID (`<app>.<name>` — same convention `perry-codegen-swiftui`
+/// bundle ID (`<app>.<name>` — same convention `perry-codegen-widget`
 /// uses for native-IR widgets).
 pub(super) fn build_declared_widgets_ios(
     input: &Path,
@@ -328,10 +325,10 @@ pub(super) fn build_declared_widgets_ios(
         // Echo intents list in text mode so the user can sanity-check the
         // manifest entry was parsed. Intents themselves are app-side
         // concerns; this is informational.
-        if !entry.intents.is_empty() {
-            if let OutputFormat::Text = format {
-                println!("  Intents: {}", entry.intents.join(", "));
-            }
+        if !entry.intents.is_empty()
+            && let OutputFormat::Text = format
+        {
+            println!("  Intents: {}", entry.intents.join(", "));
         }
     }
 
@@ -697,12 +694,11 @@ pub(crate) fn build_declared_widgets_android(
             fs::copy(src, &dest).with_context(|| {
                 format!("Failed to copy `{}` → `{}`", src.display(), dest.display())
             })?;
-            if receiver_class.is_none() {
-                if let Ok(body) = fs::read_to_string(&dest) {
-                    if let Some(c) = find_receiver_class(&body) {
-                        receiver_class = Some(c);
-                    }
-                }
+            if receiver_class.is_none()
+                && let Ok(body) = fs::read_to_string(&dest)
+                && let Some(c) = find_receiver_class(&body)
+            {
+                receiver_class = Some(c);
             }
         }
         let receiver_class = receiver_class.unwrap_or_else(|| format!("{}Receiver", entry.name));

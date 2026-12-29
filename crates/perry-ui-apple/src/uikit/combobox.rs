@@ -123,7 +123,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*text_field, setBorderStyle: 3i64]; // RoundedRect
         let _: () = msg_send![&*text_field, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let initial = unsafe { str_from_header(initial_ptr) };
+        let initial = str_from_header(initial_ptr);
         if !initial.is_empty() {
             let ns = NSString::from_str(&initial);
             let _: () = msg_send![&*text_field, setText: &*ns];
@@ -149,7 +149,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*field_view, setInputView: &*picker];
 
         on_event(&field_view, event::EDITING_CHANGED, move |field| {
-            delegate.changed(&unsafe { text_input::read(field) });
+            delegate.changed(&text_input::read(field));
         });
 
         handle

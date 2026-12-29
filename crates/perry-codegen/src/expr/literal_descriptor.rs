@@ -16,7 +16,7 @@ use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 const MIN_NODES: usize = 256;
 const MAX_DEPTH: usize = 128;
 // Must match runtime::array::literal_descriptor::LiteralShape (repr(C)).
-const SHAPE_TYPE: &str = "{ i32, i32, ptr, ptr, ptr, i32, ptr, i32, i32, i64 }";
+const SHAPE_TYPE: &str = "{ i32, i32, ptr, ptr, ptr, i32, ptr, i32, i32, i64, ptr }";
 
 /// One `LiteralShape` record. `keys` and `shape_id` name the class's keys and
 /// ShapeId slot globals; the masks are constants (or `null`).
@@ -31,12 +31,16 @@ struct ShapeRecord {
     pointer_mask_len: usize,
     width: u32,
     rep: u64,
+    /// The class's layout descriptor when its instances are born on a fixed
+    /// layout (`new_alloc::class_born_on_family`), else `null`: a record of
+    /// the table is born as any other instance of its class.
+    layout: String,
 }
 
 impl ShapeRecord {
     fn constant(&self) -> String {
         format!(
-            "{SHAPE_TYPE} {{ i32 {}, i32 {}, ptr @{}, ptr @{}, ptr {}, i32 {}, ptr {}, i32 {}, i32 {}, i64 {} }}",
+            "{SHAPE_TYPE} {{ i32 {}, i32 {}, ptr @{}, ptr @{}, ptr {}, i32 {}, ptr {}, i32 {}, i32 {}, i64 {}, ptr {} }}",
             self.class_id,
             self.field_count,
             self.keys,
@@ -47,6 +51,7 @@ impl ShapeRecord {
             self.pointer_mask_len,
             self.width,
             self.rep,
+            self.layout,
         )
     }
 }
@@ -110,6 +115,11 @@ impl Descriptor {
                 &|name| ctx.classes.get(name).copied(),
                 ctx.anon_key_adds,
             );
+        let desc = if crate::lower_call::new_alloc::class_born_on_family(ctx, class, *class_id) {
+            crate::layout_desc::note_family_desc_use(*class_id)
+        } else {
+            "null".to_string()
+        };
         self.shapes.push(ShapeRecord {
             class_id: *class_id,
             field_count: argc,
@@ -121,6 +131,7 @@ impl Descriptor {
             pointer_mask_len: layout.pointer_mask_words.len(),
             width,
             rep,
+            layout: desc,
         });
         self.shape_indices.insert(name.to_string(), index);
         Some(index)
@@ -208,12 +219,11 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> anyhow::Result<Opti
     // a literal whose layout has a slot for an added key stores into that
     // slot (`expr/family_slot.rs`), so the literal itself is born on the
     // layout; the records inside it keep the table.
-    if let Expr::New { class_name, .. } = expr {
-        if crate::layout_desc::family_add_of(class_name)
+    if let Expr::New { class_name, .. } = expr
+        && crate::layout_desc::family_add_of(class_name)
             .is_some_and(|add| matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. }))
-        {
-            return Ok(None);
-        }
+    {
+        return Ok(None);
     }
     let mut descriptor = Descriptor::default();
     if descriptor.value(ctx, expr, 0).is_none() {
@@ -420,7 +430,7 @@ fn lower_enum_image(
 /// (`runtime::array::literal_descriptor::LiteralShape`), its two slot fields
 /// holding this agent's addresses.
 fn frame_shapes(ctx: &mut FnCtx<'_>, descriptor: &Descriptor) -> String {
-    const RECORD_WORDS: usize = 8;
+    const RECORD_WORDS: usize = 9;
     let table = ctx
         .func
         .alloca_entry_array(I64, RECORD_WORDS * descriptor.shapes.len());
@@ -428,7 +438,7 @@ fn frame_shapes(ctx: &mut FnCtx<'_>, descriptor: &Descriptor) -> String {
         let keys = ctx.func.entry_tls_address(&record.keys);
         let shape_id = format!("@{}", record.shape_id);
         let base = 8 * RECORD_WORDS * i;
-        let fields: [(LlvmType, usize, String); 10] = [
+        let fields: [(LlvmType, usize, String); 11] = [
             (I32, 0, record.class_id.to_string()),
             (I32, 4, record.field_count.to_string()),
             (PTR, 8, keys),
@@ -439,6 +449,7 @@ fn frame_shapes(ctx: &mut FnCtx<'_>, descriptor: &Descriptor) -> String {
             (I32, 48, record.pointer_mask_len.to_string()),
             (I32, 52, record.width.to_string()),
             (I64, 56, record.rep.to_string()),
+            (PTR, 64, record.layout.clone()),
         ];
         let blk = ctx.block();
         for (ty, offset, value) in &fields {

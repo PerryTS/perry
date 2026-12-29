@@ -643,10 +643,11 @@ impl<'a> Gen<'a> {
         };
         let mut ids: Vec<u32> = Vec::new();
         stmt_has(s, &mut |e| {
-            if let Expr::LocalSet(l, _) = e {
-                if scope.contains(l) && !ids.contains(l) {
-                    ids.push(*l);
-                }
+            if let Expr::LocalSet(l, _) = e
+                && scope.contains(l)
+                && !ids.contains(l)
+            {
+                ids.push(*l);
             }
             false
         });

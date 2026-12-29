@@ -199,11 +199,7 @@ unsafe fn chain(obj: *const ObjectHeader, key_bits: u64) -> String {
         // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
         let meta = crate::meta_read!(crate::meta_obj_runtime_born!(cur as *mut _));
         let mproto = if meta.is_null() { 0 } else { (*meta).prototype };
-        let mflags = if meta.is_null() {
-            0
-        } else {
-            (*meta).flags as u64
-        };
+        let mflags = if meta.is_null() { 0 } else { (*meta).flags };
         out.push_str(&format!(
                 "[obj={:#x} gctype={:?} class={} word={word:#x} objproto={} meta.proto={mproto:#x} meta.flags={mflags:#x} ",
                 cur as usize,

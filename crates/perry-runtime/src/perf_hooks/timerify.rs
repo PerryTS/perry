@@ -192,10 +192,10 @@ pub extern "C" fn js_perf_timerify(fn_value: f64, options: f64) -> f64 {
         crate::closure::js_closure_set_capture_f64(closure, 1, f64::from_bits(name_value.bits()));
         crate::closure::js_closure_set_capture_f64(closure, 2, histogram);
 
-        if let Some(target) = closure_ptr_from_value(fn_value) {
-            if let Some(length) = crate::closure::closure_length(target) {
-                crate::object::set_builtin_closure_length(closure as usize, length);
-            }
+        if let Some(target) = closure_ptr_from_value(fn_value)
+            && let Some(length) = crate::closure::closure_length(target)
+        {
+            crate::object::set_builtin_closure_length(closure as usize, length);
         }
 
         let wrapper_name = if name.is_empty() {

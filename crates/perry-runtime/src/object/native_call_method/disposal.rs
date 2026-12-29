@@ -133,7 +133,7 @@ unsafe fn has_dispose_method(object: f64, want_async: bool) -> bool {
         let Some(obj) = object_ptr_from_value(object_handle.get_nanbox_f64()) else {
             return false;
         };
-        let class_id = (*obj).class_id;
+        let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
         if !key.is_null() {
             let v = js_object_get_field_by_name(obj as *const ObjectHeader, key);
             if !v.is_undefined() && !v.is_null() {
@@ -159,7 +159,7 @@ pub(super) unsafe fn try_disposable_stack_method_dispatch(
 ) -> Option<f64> {
     use crate::disposable::{CLASS_ID_ASYNC_DISPOSABLE_STACK, CLASS_ID_DISPOSABLE_STACK};
     let obj = object_ptr_from_value(object)?;
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     let is_async = class_id == CLASS_ID_ASYNC_DISPOSABLE_STACK;
     if class_id != CLASS_ID_DISPOSABLE_STACK && !is_async {
         return None;

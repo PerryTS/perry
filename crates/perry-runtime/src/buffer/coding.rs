@@ -114,9 +114,9 @@ pub fn hex_encode_into_string(input: &[u8]) -> *mut StringHeader {
 /// parallel (no serial accum/bits state). On a 4 KB sample this drops
 /// per-iteration cost from ~7 dependent ops down to 4 independent loads
 /// + 1 OR + 3 writes. Falls back to the permissive byte-at-a-time loop
-/// when we encounter `=`, an invalid byte, or a whitespace character —
-/// matches Node's `Buffer.from(s, 'base64')` semantics for those cases
-/// (skip invalid, stop at first `=`).
+///   when we encounter `=`, an invalid byte, or a whitespace character —
+///   matches Node's `Buffer.from(s, 'base64')` semantics for those cases
+///   (skip invalid, stop at first `=`).
 #[inline]
 pub fn base64_decode_into_buffer(input: &[u8]) -> *mut BufferHeader {
     let max_out = input.len().saturating_mul(3) / 4 + 3;

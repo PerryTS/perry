@@ -142,10 +142,9 @@ pub(crate) fn native_stems(root: &Path) -> Result<HashSet<String>> {
                 && p.path()
                     .extension()
                     .is_some_and(|x| ["c", "cc", "cpp", "S"].iter().any(|y| x == *y))
+                && let Some(stem) = p.path().file_stem()
             {
-                if let Some(stem) = p.path().file_stem() {
-                    stems.insert(stem.to_string_lossy().into_owned());
-                }
+                stems.insert(stem.to_string_lossy().into_owned());
             }
         }
     }

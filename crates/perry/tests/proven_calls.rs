@@ -153,7 +153,8 @@ console.log("fields5", s);
 #[test]
 fn a_member_call_through_a_field_of_five_bodies_is_one_indirect_call() {
     let d = tmp("fields5");
-    for whole in [true] {
+    {
+        let whole = true;
         let (ll, out) = compile_and_run(&d, FIELDS5, whole);
         assert_eq!(out, "fields5 106\n", "whole={whole}");
         if whole {
@@ -216,7 +217,8 @@ console.log("values", s);
 #[test]
 fn a_call_through_a_local_holding_two_closures_is_one_indirect_call() {
     let d = tmp("values");
-    for whole in [true] {
+    {
+        let whole = true;
         let (ll, out) = compile_and_run(&d, VALUES, whole);
         assert_eq!(out, "values 13\n", "whole={whole}");
         if whole {
@@ -246,7 +248,8 @@ fn a_proven_static_is_called_without_its_guard() {
     // (`Body.sun`, `Pk.of` through a value) is its body's direct call; one
     // replaced after its definition (`C.k`) keeps the guarded call.
     let d = tmp("statics");
-    for whole in [true] {
+    {
+        let whole = true;
         let (ll, out) = compile_and_run(&d, STATICS, whole);
         assert_eq!(
             out, "statics 1,2 33 3\nreplaced 1\nreplaced 2\n",
@@ -280,7 +283,8 @@ fn a_getter_on_a_new_key_keeps_the_layout() {
     // the literal's layout (not E5), and a getter over an existing data key
     // (`m.tag`) stays E5. Output pinned to node in both modes.
     let d = tmp("accessors");
-    for whole in [true] {
+    {
+        let whole = true;
         let (_, out) = compile_and_run(&d, ACCESSORS, whole);
         assert_eq!(out, "accessors 10 tag,k\nredefined 7 3\n", "whole={whole}");
     }

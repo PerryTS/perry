@@ -91,7 +91,7 @@ fn test_evacuation_rewrite_releases_malloc_registry_before_validation() {
         // A later parent whose child moved: the walk must still reach it.
         let from = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
         let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-        let from_header = header_from_user_ptr(from) as *mut GcHeader;
+        let from_header = header_from_user_ptr(from);
         let keeps_moved = gc_malloc(closure_bytes + 8, GC_TYPE_CLOSURE);
         init_test_closure_with_one_capture(keeps_moved, ptr_bits(from as usize));
         set_forwarding_address(from_header, to);

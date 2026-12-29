@@ -49,10 +49,10 @@
 //! bounded by the cap: a reserving birth holds at most `C` slots, `(C - 4)
 //! * 8` bytes more than the four-slot birth (224 bytes at 32) and `(C - 16)
 //! * 8` more than the sixteen-slot birth codegen's own collector gives a
-//! local pushed in a loop of its body (128 bytes at 32), and that only for
-//! an Array that stays short: one that reaches 17 elements has 32 slots
-//! after its first growth anyway. Codegen rounds the count up to a multiple
-//! of four (its birth stores the holes four at a time).
+//!   local pushed in a loop of its body (128 bytes at 32), and that only for
+//!   an Array that stays short: one that reaches 17 elements has 32 slots
+//!   after its first growth anyway. Codegen rounds the count up to a multiple
+//!   of four (its birth stores the holes four at a time).
 //!
 //! `C` itself is a growth-policy constant, as the runtime's "at least 16
 //! more slots" is: for an unbounded list the facts give the class, not a
@@ -176,10 +176,11 @@ pub(crate) fn reaches(g: &Gen<'_>) -> Vec<(Birth, Reach)> {
                 if t == crate::model::TOP {
                     continue;
                 }
-                if let Some(tm) = m.tmpl_of(t) {
-                    if by_tmpl.contains_key(&tm) && !seen.contains(&tm) {
-                        seen.push(tm);
-                    }
+                if let Some(tm) = m.tmpl_of(t)
+                    && by_tmpl.contains_key(&tm)
+                    && !seen.contains(&tm)
+                {
+                    seen.push(tm);
                 }
             }
         }

@@ -14,8 +14,10 @@ pub static PARENTS: &str = include_str!("../cldr/parents.txt");
 pub mod full;
 
 #[cfg(feature = "collation")]
-// Generated ICU baked data: it builds its tries and data refs with unchecked constructors.
-#[allow(unsafe_code)]
+#[expect(
+    unsafe_code,
+    reason = "generated ICU data builds its tries and data refs with unchecked constructors"
+)]
 mod search_data;
 #[cfg(feature = "collation")]
 pub use search_data::SearchBaked;

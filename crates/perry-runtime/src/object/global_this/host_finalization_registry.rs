@@ -25,7 +25,7 @@ use crate::{
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };
 
-/// Reserved class ids (scripts/class_id_collisions.py).
+/// Reserved class ids (scripts/check/class_id_collisions.py).
 pub(crate) const FINALIZATION_REGISTRY_CLASS_ID: u32 = 0xFFFF_00E2;
 const TOKEN_TABLE_CLASS_ID: u32 = 0xFFFF_00E3;
 
@@ -121,22 +121,22 @@ fn storage_append(owner: f64, key: f64, index: f64) {
     unsafe {
         let object = (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader;
         let storage = crate::weakref::storage::owned_storage(object);
-        if !storage.is_null() {
-            if let Some((_, entry)) = (*storage).find(key.get_nanbox_u64()) {
-                let list = scope.root_raw_mut_ptr(array_raw(f64::from_bits((*entry).value)));
-                push_f64(&list, index);
-                // The push may have reallocated the list: store it back.
-                let object = (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader;
-                let storage = crate::weakref::storage::owned_storage(object);
-                let (_, entry) = (*storage)
-                    .find(key.get_nanbox_u64())
-                    .expect("entry survives push");
-                let bits = list.with_mut_ptr(array_value).to_bits();
-                crate::weakref::read_barrier::weak_read_barrier(bits);
-                (*entry).value = bits;
-                (*storage).remember(entry);
-                return;
-            }
+        if !storage.is_null()
+            && let Some((_, entry)) = (*storage).find(key.get_nanbox_u64())
+        {
+            let list = scope.root_raw_mut_ptr(array_raw(f64::from_bits((*entry).value)));
+            push_f64(&list, index);
+            // The push may have reallocated the list: store it back.
+            let object = (owner.get_nanbox_u64() & POINTER_MASK) as *mut ObjectHeader;
+            let storage = crate::weakref::storage::owned_storage(object);
+            let (_, entry) = (*storage)
+                .find(key.get_nanbox_u64())
+                .expect("entry survives push");
+            let bits = list.with_mut_ptr(array_value).to_bits();
+            crate::weakref::read_barrier::weak_read_barrier(bits);
+            (*entry).value = bits;
+            (*storage).remember(entry);
+            return;
         }
         let list = scope.root_raw_mut_ptr(crate::array::js_array_alloc(1));
         push_f64(&list, index);

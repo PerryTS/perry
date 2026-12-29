@@ -1,6 +1,6 @@
 # perry/ui styling matrix
 
-Auto-generated from `crates/perry-ui/src/styling_matrix.rs` by `scripts/run_ui_styling_matrix.sh`. Do not edit by hand — CI fails if this file drifts from the source-of-truth.
+Auto-generated from `crates/perry-ui/src/styling_matrix.rs` by `scripts/test/run_ui_styling_matrix.sh`. Do not edit by hand — CI fails if this file drifts from the source-of-truth.
 
 Legend: `✓` Wired (real native impl), `~` Stub (symbol exists, no-op), `✗` Missing (FFI symbol not exported), `—` Not applicable to this platform.
 

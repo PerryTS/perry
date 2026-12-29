@@ -26,7 +26,7 @@ pub(crate) fn class_evaluation_method_value_for_name(
 fn evaluation_method_home(owner_class_id: u32, evaluation_brand: f64) -> f64 {
     if class_registry::is_class_object_value(evaluation_brand) {
         let class = JSValue::from_bits(evaluation_brand.to_bits()).as_pointer::<ObjectHeader>();
-        if !class.is_null() && crate::object::js_object_get_class_id(class) == owner_class_id {
+        if !class.is_null() && crate::object::object_member_class_id(class) == owner_class_id {
             // SAFETY: a live class object of `owner_class_id`.
             let proto =
                 unsafe { crate::object::field_get_set::class_object_prototype_value(class) };
@@ -226,10 +226,10 @@ pub(super) fn intern_class_method_name_bytes(class_id: u32, method_name: &[u8]) 
     let interner =
         crate::once_init::get_or_init(&CLASS_METHOD_NAME_INTERNER, || RwLock::new(HashMap::new()));
     let key = (class_id, method_name.to_vec());
-    if let Ok(guard) = interner.read() {
-        if let Some(bytes) = guard.get(&key).copied() {
-            return bytes;
-        }
+    if let Ok(guard) = interner.read()
+        && let Some(bytes) = guard.get(&key).copied()
+    {
+        return bytes;
     }
     let mut guard = interner
         .write()
@@ -265,7 +265,7 @@ fn evaluation_prototype_method_value_bytes(
         return None;
     }
     let class = JSValue::from_bits(brand.to_bits()).as_pointer::<ObjectHeader>();
-    if class.is_null() || crate::object::js_object_get_class_id(class) != owner_class_id {
+    if class.is_null() || crate::object::object_member_class_id(class) != owner_class_id {
         return None;
     }
     // This also runs while the prototype's members are being filled. Read

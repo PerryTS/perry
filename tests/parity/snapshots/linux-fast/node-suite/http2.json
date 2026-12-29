@@ -48,7 +48,7 @@
       "issue": "10327",
       "added": "2026-09-16",
       "category": "module-inventory",
-      "reason": "node:http2 real transport (#10327). Every goaway() form writes nothing to the wire. Node also drops a client goaway() whose lastStreamID is ODD, silently — see docs/src/testing/http2-conformance.md. TIMEOUT: full output, then no exit."
+      "reason": "node:http2 real transport (#10327). Every goaway() form writes nothing to the wire. Node also drops a client goaway() whose lastStreamID is ODD, silently — see tests/parity/node-suite/http2/README.md. TIMEOUT: full output, then no exit."
     },
     "node-suite/http2/http2-wire-goaway-server": {
       "status": "parity_fail",

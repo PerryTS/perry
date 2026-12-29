@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #481 — `Calendar(year, month, onChange)` → ArkUI

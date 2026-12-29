@@ -408,7 +408,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         if bit_len == 0 {
             return reject_with_dom_exception("OperationError", "The operation failed");
         }
-        let byte_len = ((bit_len + 7) / 8) as usize;
+        let byte_len = bit_len.div_ceil(8) as usize;
         let mut key_bytes = vec![0u8; byte_len];
         getrandom::fill(&mut key_bytes).expect("OS RNG");
         let key = make_crypto_key(
@@ -508,10 +508,10 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         }
         let mut key_bytes = vec![0u8; bit_len.div_ceil(8) as usize];
         getrandom::fill(&mut key_bytes).expect("OS RNG");
-        if bit_len % 8 != 0 {
-            if let Some(last) = key_bytes.last_mut() {
-                *last &= 0xFF << (8 - bit_len % 8);
-            }
+        if bit_len % 8 != 0
+            && let Some(last) = key_bytes.last_mut()
+        {
+            *last &= 0xFF << (8 - bit_len % 8);
         }
         let key = make_crypto_key_with_bit_length(
             key_bytes,

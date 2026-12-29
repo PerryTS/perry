@@ -9,7 +9,7 @@ from unittest.mock import patch
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/ci'))
 
 import delete_retired_workflow_runs as cleanup
 

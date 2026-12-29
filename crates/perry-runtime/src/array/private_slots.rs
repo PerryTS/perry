@@ -11,10 +11,8 @@ use super::header::*;
 /// Whether `arr` is what this module's accessors require.
 #[cfg(debug_assertions)]
 unsafe fn is_private(arr: *const ArrayHeader, index: u32) -> bool {
-    let header =
-        &*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader);
-    crate::gc_type_is_array!(header.obj_type)
-        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+    array_gc_header(arr)
+        .is_some_and(|header| (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED == 0)
         && index < (*arr).length.min((*arr).capacity)
 }
 
@@ -76,9 +74,10 @@ pub(crate) fn undefined_array(len: u32) -> *mut ArrayHeader {
 /// `arr` is a live array address read after the last call that could collect.
 #[inline(always)]
 pub(crate) unsafe fn listed_element(arr: *const ArrayHeader, index: u32) -> f64 {
-    let header =
-        &*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader);
-    if header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0 && index < (*arr).ek_prefix {
+    if array_gc_header(arr)
+        .is_some_and(|header| (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED == 0)
+        && index < (*arr).ek_prefix
+    {
         return *array_elements_ptr(arr).add(index as usize).cast::<f64>();
     }
     super::js_array_get_f64(arr, index)
@@ -92,20 +91,18 @@ pub(crate) unsafe fn listed_element(arr: *const ArrayHeader, index: u32) -> f64 
 /// As [`listed_element`].
 #[inline]
 pub(crate) unsafe fn set_collected(arr: *mut ArrayHeader, index: u32, value: f64) {
-    let header =
-        &*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader);
-    if crate::gc_type_is_array!(header.obj_type)
-        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-        && header._reserved & crate::gc::OBJ_FLAG_FROZEN == 0
-        && index < (*arr).length.min((*arr).capacity)
-    {
+    let plain = array_gc_header(arr).filter(|&header| {
+        (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+            && (*header)._reserved & crate::gc::OBJ_FLAG_FROZEN == 0
+    });
+    if let Some(header) = plain.filter(|_| index < (*arr).length.min((*arr).capacity)) {
         // GC_STORE_AUDIT(BARRIERED): the resolved store notes the layout and
         // emits the slot barrier.
         super::header_gc_slots::store_array_slot_resolved(
             arr,
             index as usize,
             value,
-            header._reserved,
+            (*header)._reserved,
         );
         return;
     }

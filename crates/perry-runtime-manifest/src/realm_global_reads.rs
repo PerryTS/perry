@@ -144,8 +144,8 @@ fn close(ts: &[Token<'_>], open: usize) -> Option<usize> {
 /// The first token in `a..b` at bracket depth 0 that satisfies `p`.
 fn find0(ts: &[Token<'_>], a: usize, b: usize, p: impl Fn(&str) -> bool) -> Option<usize> {
     let mut depth = 0i32;
-    for j in a..b {
-        let t = ts[j].text;
+    for (j, token) in ts.iter().enumerate().take(b).skip(a) {
+        let t = token.text;
         if depth == 0 && p(t) {
             return Some(j);
         }
@@ -664,7 +664,7 @@ impl<'s> Cx<'s> {
             if !path_ok || (open - a) % 2 == 0 {
                 return None;
             }
-            let lits = self.returns(&ts[open - 1].text.to_string(), seen)?;
+            let lits = self.returns(ts[open - 1].text, seen)?;
             return Some(Val {
                 lits,
                 deps: self.deps(f, open + 1, b - 1),
@@ -747,10 +747,10 @@ impl<'s> Cx<'s> {
                 if !self.fs[f].params[p].value {
                     out.insert(p);
                 }
-            } else if depth < 4 {
-                if let Some((x, y)) = self.binding(f, j, ts[j].text) {
-                    out.extend(self.deps_deep(f, x, y, depth + 1));
-                }
+            } else if depth < 4
+                && let Some((x, y)) = self.binding(f, j, ts[j].text)
+            {
+                out.extend(self.deps_deep(f, x, y, depth + 1));
             }
         }
         out
@@ -766,10 +766,10 @@ impl<'s> Cx<'s> {
             }
             if let Some(p) = self.param(f, ts[j].text) {
                 out.insert(p);
-            } else if depth < 4 {
-                if let Some((x, y)) = self.binding(f, j, ts[j].text) {
-                    out.extend(self.params_deep(f, x, y, depth + 1));
-                }
+            } else if depth < 4
+                && let Some((x, y)) = self.binding(f, j, ts[j].text)
+            {
+                out.extend(self.params_deep(f, x, y, depth + 1));
             }
         }
         out

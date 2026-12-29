@@ -191,12 +191,11 @@ pub(super) fn collect_this_field_assigns(expr: &ast::Expr, out: &mut Vec<String>
             // `this.a`, so collect the RHS first to keep Object.keys in
             // the same insertion order Node produces (`b` then `a`).
             collect_this_field_assigns(&assign.right, out);
-            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(mem)) = &assign.left {
-                if let ast::Expr::This(_) = &*mem.obj {
-                    if let ast::MemberProp::Ident(prop_ident) = &mem.prop {
-                        out.push(prop_ident.sym.to_string());
-                    }
-                }
+            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(mem)) = &assign.left
+                && let ast::Expr::This(_) = &*mem.obj
+                && let ast::MemberProp::Ident(prop_ident) = &mem.prop
+            {
+                out.push(prop_ident.sym.to_string());
             }
         }
         ast::Expr::Seq(seq) => {
@@ -444,29 +443,27 @@ fn lower_class_decl_strict(
     const CJS_ANONYMOUS_DEFAULT: &str = "__perry_cjs_default__";
     if class_decl.ident.sym.as_ref() == CJS_ANONYMOUS_DEFAULT {
         ctx.class_display_names.insert(class_id, String::new());
-        if let Some(source) = ctx.class_source_text.get_mut(&class_id) {
-            if let Some(after_class) = source.strip_prefix("class") {
-                let trimmed = after_class.trim_start();
-                if let Some(after_name) = trimmed.strip_prefix(CJS_ANONYMOUS_DEFAULT) {
-                    let name_is_complete = after_name.as_bytes().first().is_none_or(|byte| {
-                        !byte.is_ascii_alphanumeric() && *byte != b'_' && *byte != b'$'
-                    });
-                    if name_is_complete {
-                        *source = format!("class{after_name}").into();
-                    }
+        if let Some(source) = ctx.class_source_text.get_mut(&class_id)
+            && let Some(after_class) = source.strip_prefix("class")
+        {
+            let trimmed = after_class.trim_start();
+            if let Some(after_name) = trimmed.strip_prefix(CJS_ANONYMOUS_DEFAULT) {
+                let name_is_complete = after_name.as_bytes().first().is_none_or(|byte| {
+                    !byte.is_ascii_alphanumeric() && *byte != b'_' && *byte != b'$'
+                });
+                if name_is_complete {
+                    *source = format!("class{after_name}").into();
                 }
             }
         }
     }
-    if let Some(ast::Expr::Ident(parent)) = class_decl.class.super_class.as_deref() {
-        if let Some(crate::lower::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
+    if let Some(ast::Expr::Ident(parent)) = class_decl.class.super_class.as_deref()
+        && let Some(crate::lower::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
             ctx.fn_ctor_env.entries.get(parent.sym.as_ref()).cloned()
-        {
-            if let Some(forward_args) = dynamic_function_forwarding_mode(&class_decl.class) {
-                ctx.dynamic_function_subclasses
-                    .insert(name.clone(), (kind, forward_args));
-            }
-        }
+        && let Some(forward_args) = dynamic_function_forwarding_mode(&class_decl.class)
+    {
+        ctx.dynamic_function_subclasses
+            .insert(name.clone(), (kind, forward_args));
     }
 
     // Set current class for arrow function `this` capture tracking
@@ -1001,7 +998,9 @@ fn lower_class_decl_strict(
     for (member_index, member) in class_decl.class.body.iter().enumerate() {
         match member {
             ast::ClassMember::Constructor(ctor) => {
-                constructor = Some(lower_constructor(ctx, &name, ctor, &field_inits)?);
+                constructor = Some(with_static_member_context(ctx, false, |ctx| {
+                    lower_constructor(ctx, &name, ctor, &field_inits)
+                })?);
             }
             ast::ClassMember::Method(method) => {
                 // Skip TypeScript overload declarations (no body)
@@ -1182,7 +1181,9 @@ fn lower_class_decl_strict(
                 // static-computed-key pattern; codegen's `init_static_fields`
                 // detects `key_expr.is_some()` and emits a runtime
                 // registration into the class-static-symbol side table.
-                let field = lower_class_prop(ctx, prop)?;
+                let field = with_static_member_context(ctx, prop.is_static, |ctx| {
+                    lower_class_prop(ctx, prop)
+                })?;
                 if prop.is_static {
                     static_fields.push(field);
                 } else {
@@ -1190,7 +1191,9 @@ fn lower_class_decl_strict(
                 }
             }
             ast::ClassMember::PrivateProp(prop) => {
-                let field = lower_private_prop(ctx, prop)?;
+                let field = with_static_member_context(ctx, prop.is_static, |ctx| {
+                    lower_private_prop(ctx, prop)
+                })?;
                 if prop.is_static {
                     static_fields.push(field);
                 } else {

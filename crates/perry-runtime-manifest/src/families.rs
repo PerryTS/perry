@@ -836,7 +836,6 @@ pub const OPEN_MODULES: &[&str] = &[
     "ffi",
     "lodash",
     "nodemailer",
-    "perry/ads",
     "perry/audio",
     "perry/background",
     "perry/component",
@@ -881,11 +880,11 @@ pub fn install_symbol(family: &RuntimeFamily) -> String {
 /// rooted at `%TypedArray%`, `node:fs.readFileSync` at `node:fs`,
 /// `Buffer["@@species"].<get>` at `Buffer`.
 pub fn entry_root(name: &str) -> &str {
-    if let Some(rest) = name.strip_prefix('%') {
-        if let Some(end) = rest.find('%') {
-            // `%NativeNamespace:buffer.Buffer%` names module `buffer`.
-            return &name[..end + 2];
-        }
+    if let Some(rest) = name.strip_prefix('%')
+        && let Some(end) = rest.find('%')
+    {
+        // `%NativeNamespace:buffer.Buffer%` names module `buffer`.
+        return &name[..end + 2];
     }
     let end = name.find(['.', '[']).unwrap_or(name.len());
     &name[..end]

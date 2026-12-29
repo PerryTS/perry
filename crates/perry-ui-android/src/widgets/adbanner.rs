@@ -4,9 +4,8 @@
 //! banner slot so the banner reserves the right space in the layout.
 //! Swapping in a live `com.google.android.gms.ads.AdView` (set
 //! `adUnitId` + `AdSize`, then `loadAd(AdRequest)`) is a follow-up that
-//! depends on the `play-services-ads` Gradle artifact — see the JNI
-//! bridge notes in `perry-ext-ads/src/lib.rs`. `unitId` is accepted for
-//! API parity but unused by the placeholder.
+//! depends on the `play-services-ads` Gradle artifact. `unitId` is accepted
+//! for API parity but unused by the placeholder.
 
 use crate::jni_bridge;
 use jni::JValue;

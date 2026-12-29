@@ -22,9 +22,10 @@ fn configured_runtime_plugin_reports_once_and_startup_continues() {
     // Match the outer cargo invocation's profile, including --release and
     // --profile perry-dev; never silently link archives from another build.
     let profile = runtime_dir.file_name().unwrap().to_str().unwrap();
-    if profile != "debug" {
-        build.args(["--profile", profile]);
-    }
+    build.args([
+        "--profile",
+        if profile == "debug" { "dev" } else { profile },
+    ]);
     let build = build.output().expect("build compiler and static archives");
     assert!(
         build.status.success(),
@@ -39,7 +40,7 @@ fn configured_runtime_plugin_reports_once_and_startup_continues() {
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../scripts/gc_call_effects/sidecars.sh"
             ))
-            .args(["--cargo-profile", "debug"])
+            .args(["--cargo-profile", profile])
             .status()
             .is_ok_and(|status| status.success()),
         "scripts/gc_call_effects/sidecars.sh failed"

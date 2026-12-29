@@ -116,7 +116,7 @@ fn keep_skinroot10_program_proto_member_with_infix_is_read() {
         "'x:' + index",
         "",
     )));
-    assert!(v.contains(&"F".to_string()), "{v:?}");
+    assert!(v.iter().any(|i| i == "F"), "{v:?}");
 }
 
 #[test]

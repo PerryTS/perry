@@ -34,6 +34,7 @@ pub mod builtin_records;
 pub mod facts;
 pub mod layouts;
 pub mod shape_record;
+pub mod source_path;
 pub mod spread_table;
 pub use layouts::*;
 pub mod realm_header;
@@ -569,6 +570,11 @@ pub const JS_BODY_FIXED_PARAMS: usize = 2;
 pub const HANDLE_TAG: u64 = 0xFFF9_0000_0000_0000;
 
 pub const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
+
+/// What a perry/thread worker finds in a slot whose value stays with the thread
+/// that started it. A compiled read of the slot throws on it, so no other code
+/// meets the word.
+pub const TAG_OTHER_AGENT: u64 = 0x7FFC_0000_0000_0014;
 
 /// The receiver a JS body takes as its second native parameter
 /// ([`JS_BODY_THIS_PARAM`]): the NaN-boxed `this` bits, in an integer
@@ -1192,7 +1198,7 @@ pub const JS_CLOSURE_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1] = [
 ];
 /// Every runtime entry point native code (emitted or Rust) calls to run a JS
 /// function. Each takes the receiver after the function, can run arbitrary JS
-/// and therefore collect: `scripts/gc_root_dominance_check.py` reads its
+/// and therefore collect: `scripts/gc/gc_root_dominance_check.py` reads its
 /// poll-capable set from THIS list.
 pub const JS_CALL_ENTRIES: [&str; 2 * (JS_CLOSURE_CALL_MAX_ARGS + 1) + 6] = [
     "js_closure_call0",

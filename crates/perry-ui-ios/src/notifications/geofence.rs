@@ -65,7 +65,7 @@ pub fn schedule_location(
             triggerWithRegion: region_raw,
             repeats: false
         ];
-        submit_request(&id, &*content, &*trigger);
+        submit_request(&id, &content, &trigger);
     }
 }
 

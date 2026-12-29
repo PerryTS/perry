@@ -1089,8 +1089,8 @@ fn components(edges: &[(u32, u32)]) -> HashMap<u32, (u32, bool)> {
             if i < s.len() {
                 let w = s[i];
                 work.last_mut().unwrap().1 += 1;
-                if !index.contains_key(&w) {
-                    index.insert(w, next);
+                if let std::collections::hash_map::Entry::Vacant(e) = index.entry(w) {
+                    e.insert(next);
                     low.insert(w, next);
                     next += 1;
                     stack.push(w);
@@ -1176,12 +1176,12 @@ fn price(
                 e.lp
             };
             while l != 0 && !found {
-                if let Some(c) = comps.get(&l) {
-                    if let Some(&(comp, true)) = c.get(&e.target) {
-                        found = w.gets[e.gets.0..e.gets.1]
-                            .iter()
-                            .any(|x| c.get(x).is_some_and(|y| y.0 == comp));
-                    }
+                if let Some(c) = comps.get(&l)
+                    && let Some(&(comp, true)) = c.get(&e.target)
+                {
+                    found = w.gets[e.gets.0..e.gets.1]
+                        .iter()
+                        .any(|x| c.get(x).is_some_and(|y| y.0 == comp));
                 }
                 l = w.loops[l as usize - 1].0;
             }
@@ -1245,11 +1245,11 @@ fn price(
     for ((web, saving, _, local), uses) in conversions {
         let mut total: i64 = uses.iter().map(|(w, c)| w * c).sum();
         // A local is converted once per definition at most.
-        if w.eligible.contains(&local) {
-            if let Some(&d) = defs.get(&local) {
-                let dearest = uses.iter().map(|u| u.1).max().unwrap_or(0);
-                total = total.min(d * dearest);
-            }
+        if w.eligible.contains(&local)
+            && let Some(&d) = defs.get(&local)
+        {
+            let dearest = uses.iter().map(|u| u.1).max().unwrap_or(0);
+            total = total.min(d * dearest);
         }
         let entry = out.entry(web).or_default();
         if saving {

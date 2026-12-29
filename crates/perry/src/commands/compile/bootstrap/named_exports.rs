@@ -568,10 +568,9 @@ fn visit_expr(expr: &Expr, out: &mut Refs) {
     if let Expr::Call { callee, .. }
     | Expr::RegionCall { callee, .. }
     | Expr::NewDynamicSpread { callee, .. } = expr
+        && let Expr::ExternFuncRef { name, .. } = callee.as_ref()
     {
-        if let Expr::ExternFuncRef { name, .. } = callee.as_ref() {
-            out.called_or_constructed.insert(name.clone());
-        }
+        out.called_or_constructed.insert(name.clone());
     }
     match expr {
         Expr::ExternFuncRef { name, .. } | Expr::ClassRef(name) => {

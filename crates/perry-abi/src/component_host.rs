@@ -34,19 +34,10 @@ pub const HTTP_FAILURE: i32 = 7;
 pub type WakeCallback = unsafe extern "C" fn(agent: u64);
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Buffer {
     pub data: *mut u8,
     pub len: usize,
-}
-
-impl Default for Buffer {
-    fn default() -> Self {
-        Self {
-            data: core::ptr::null_mut(),
-            len: 0,
-        }
-    }
 }
 
 /// Return OK and JSON for a result, or ERROR and a UTF-8 error message.

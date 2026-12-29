@@ -188,10 +188,10 @@ fn side(ctx: &FnCtx<'_>, e: &Expr) -> Option<Side> {
         right,
         ..
     } = e
+        && is_read(ctx, left)
+        && pure_number(ctx, right)
     {
-        if is_read(ctx, left) && pure_number(ctx, right) {
-            return Some(Side::OrRead);
-        }
+        return Some(Side::OrRead);
     }
     (crate::type_analysis::is_numeric_expr(ctx, e)
         && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, e)
@@ -441,10 +441,10 @@ pub(crate) fn arith_operand(
     ) = (matches!(op, BinaryOp::Add), e)
     {
         let offset = ta_element_read::element_offset_of(e);
-        if ta_element_read::applies(ctx, object, index, offset) {
-            if let Some(v) = ta_element_read::try_lower(ctx, object, index, offset, true)? {
-                return Ok((v, true));
-            }
+        if ta_element_read::applies(ctx, object, index, offset)
+            && let Some(v) = ta_element_read::try_lower(ctx, object, index, offset, true)?
+        {
+            return Ok((v, true));
         }
     }
     otherwise(ctx, e)

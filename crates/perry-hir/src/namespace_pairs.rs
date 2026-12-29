@@ -135,12 +135,12 @@ fn pick(e: &mut Expr, proven: Arms<'_>) {
     } = e
     {
         // `aliases` names value calls, and only their offsets.
-        if *byte_offset != 0 && is_value_callee(callee) {
-            if let Some(member) = proven.aliases.get(byte_offset) {
-                if let Some(rewritten) = alias_call(member, callee, args) {
-                    *e = rewritten;
-                }
-            }
+        if *byte_offset != 0
+            && is_value_callee(callee)
+            && let Some(member) = proven.aliases.get(byte_offset)
+            && let Some(rewritten) = alias_call(member, callee, args)
+        {
+            *e = rewritten;
         }
     }
     if let Expr::Conditional {
@@ -149,33 +149,31 @@ fn pick(e: &mut Expr, proven: Arms<'_>) {
         else_expr,
         ..
     } = e
+        && let Expr::NamespacePatched(ns) = condition.as_ref()
+        && let Some(offset) = pair_offset(ns, then_expr)
     {
-        if let Expr::NamespacePatched(ns) = condition.as_ref() {
-            if let Some(offset) = pair_offset(ns, then_expr) {
-                let form = match (proven.unsolved, pair_callee(ns, then_expr)) {
-                    (Some(Unsolved::Scan(set)), Some(Expr::PropertyGet { property, .. })) => {
-                        namespace_call_form(set, ns, property)
-                    }
-                    (Some(Unsolved::Intrinsic), _) => NamespaceCallForm::Direct,
-                    _ if proven.dead || intrinsic_selected(offset, proven.proven) => {
-                        NamespaceCallForm::Direct
-                    }
-                    _ => NamespaceCallForm::Generic,
-                };
-                if form != NamespaceCallForm::Direct {
-                    proven.kept.set(proven.kept.get() + 1);
-                }
-                let arm = match form {
-                    NamespaceCallForm::Direct => Some(else_expr),
-                    NamespaceCallForm::Generic => Some(then_expr),
-                    // The pair stays, guarded by its shadow bit.
-                    NamespaceCallForm::Guarded => None,
-                };
-                if let Some(arm) = arm {
-                    *e = std::mem::replace(arm.as_mut(), Expr::Undefined);
-                    return pick(e, proven);
-                }
+        let form = match (proven.unsolved, pair_callee(ns, then_expr)) {
+            (Some(Unsolved::Scan(set)), Some(Expr::PropertyGet { property, .. })) => {
+                namespace_call_form(set, ns, property)
             }
+            (Some(Unsolved::Intrinsic), _) => NamespaceCallForm::Direct,
+            _ if proven.dead || intrinsic_selected(offset, proven.proven) => {
+                NamespaceCallForm::Direct
+            }
+            _ => NamespaceCallForm::Generic,
+        };
+        if form != NamespaceCallForm::Direct {
+            proven.kept.set(proven.kept.get() + 1);
+        }
+        let arm = match form {
+            NamespaceCallForm::Direct => Some(else_expr),
+            NamespaceCallForm::Generic => Some(then_expr),
+            // The pair stays, guarded by its shadow bit.
+            NamespaceCallForm::Guarded => None,
+        };
+        if let Some(arm) = arm {
+            *e = std::mem::replace(arm.as_mut(), Expr::Undefined);
+            return pick(e, proven);
         }
     }
     if let Expr::Closure { func_id, body, .. } = e {

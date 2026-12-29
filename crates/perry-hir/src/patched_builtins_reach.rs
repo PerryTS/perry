@@ -104,10 +104,11 @@ impl ReachScan {
     /// `e` where its value is only read from.
     fn read_only(&mut self, e: &ast::Expr) {
         match self.holder(e) {
-            Some(_) => match member_of(e) {
-                Some(m) => m.visit_with(self),
-                None => {}
-            },
+            Some(_) => {
+                if let Some(m) = member_of(e) {
+                    m.visit_with(self)
+                }
+            }
             None => e.visit_with(self),
         }
     }
@@ -301,10 +302,10 @@ impl Visit for ReachScan {
     }
 
     fn visit_prop(&mut self, p: &ast::Prop) {
-        if let ast::Prop::Shorthand(id) = p {
-            if GLOBAL_OBJECT_NAMES.contains(&id.sym.as_ref()) {
-                self.out.insert(GLOBAL);
-            }
+        if let ast::Prop::Shorthand(id) = p
+            && GLOBAL_OBJECT_NAMES.contains(&id.sym.as_ref())
+        {
+            self.out.insert(GLOBAL);
         }
         p.visit_children_with(self);
     }

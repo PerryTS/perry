@@ -80,7 +80,7 @@ fn array_layout_id_alias_lives_with_its_descriptor_in_a_split_module() {
         let aliasee = line
             .split("ptr @")
             .nth(1)
-            .and_then(|tail| tail.split(|c: char| c == ',' || c == ')').next())
+            .and_then(|tail| tail.split([',', ')']).next())
             .expect("alias names its descriptor");
         let defines = units[unit].lines().any(|l| {
             l.strip_prefix(&format!("@{aliasee} = "))

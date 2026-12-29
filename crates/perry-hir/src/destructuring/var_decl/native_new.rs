@@ -22,12 +22,11 @@ pub(crate) fn register_native_from_new_and_calls(
     // `lower::expr_assign`) so a binding declared without an initializer and
     // assigned later is tagged exactly like one initialized in its
     // declaration (#11322).
-    if let Some(init_expr) = &decl.init {
-        if let ast::Expr::New(new_expr) = init_expr.as_ref() {
-            if let Some((module, class_name)) = native_instance_for_new(ctx, new_expr) {
-                ctx.register_native_instance(name.to_string(), module, class_name);
-            }
-        }
+    if let Some(init_expr) = &decl.init
+        && let ast::Expr::New(new_expr) = init_expr.as_ref()
+        && let Some((module, class_name)) = native_instance_for_new(ctx, new_expr)
+    {
+        ctx.register_native_instance(name.to_string(), module, class_name);
     }
 
     // #1645/#10568: `const rs = ReadableStream.from(iterable)` — including
@@ -52,174 +51,160 @@ pub(crate) fn register_native_from_new_and_calls(
 
     // Awaited native class instantiation (e.g. `await new Redis()`): same
     // classification as the non-awaited arm above.
-    if let Some(init_expr) = &decl.init {
-        if let ast::Expr::Await(await_expr) = init_expr.as_ref() {
-            if let ast::Expr::New(new_expr) = await_expr.arg.as_ref() {
-                if let Some((module, class_name)) = native_instance_for_new(ctx, new_expr) {
-                    ctx.register_native_instance(name.to_string(), module, class_name);
-                }
-            }
-        }
+    if let Some(init_expr) = &decl.init
+        && let ast::Expr::Await(await_expr) = init_expr.as_ref()
+        && let ast::Expr::New(new_expr) = await_expr.arg.as_ref()
+        && let Some((module, class_name)) = native_instance_for_new(ctx, new_expr)
+    {
+        ctx.register_native_instance(name.to_string(), module, class_name);
     }
 
     // Check if this is a native module factory function call (e.g., mysql.createPool())
-    if let Some(init_expr) = &decl.init {
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        let obj_name = obj_ident.sym.as_ref();
-                        // Check if it's a known native module
-                        if let Some((module_name, _)) = ctx.lookup_native_module(obj_name) {
-                            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                                let method_name = method_ident.sym.as_ref();
-                                // Map factory functions to their class names. One
-                                // table shared with the chained-receiver form
-                                // (`createHook(...).enable()`, #11568).
-                                if let Some((class_module, class_name)) =
-                                    crate::lower::native_factory::native_factory_result_class(
-                                        module_name,
-                                        method_name,
-                                    )
-                                {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        class_module.to_string(),
-                                        class_name.to_string(),
-                                    );
-                                }
-                            }
-                        }
-                    }
+    if let Some(init_expr) = &decl.init
+        && let ast::Expr::Call(call_expr) = init_expr.as_ref()
+        && let ast::Callee::Expr(callee) = &call_expr.callee
+    {
+        if let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        {
+            let obj_name = obj_ident.sym.as_ref();
+            // Check if it's a known native module
+            if let Some((module_name, _)) = ctx.lookup_native_module(obj_name)
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.as_ref();
+                // Map factory functions to their class names. One
+                // table shared with the chained-receiver form
+                // (`createHook(...).enable()`, #11568).
+                if let Some((class_module, class_name)) =
+                    crate::lower::native_factory::native_factory_result_class(
+                        module_name,
+                        method_name,
+                    )
+                {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        class_module.to_string(),
+                        class_name.to_string(),
+                    );
                 }
+            }
+        }
 
-                // Check if this is a direct call to a default import from a native module
-                // e.g., Fastify() where Fastify is imported from 'fastify'
-                if let ast::Expr::Ident(func_ident) = callee.as_ref() {
-                    let func_name = func_ident.sym.as_ref();
-                    // Check if this is a default import from a native module
-                    if let Some((module_name, None)) = ctx.lookup_native_module(func_name) {
-                        // Register as native instance - the "class" is "App" for default exports
+        // Check if this is a direct call to a default import from a native module
+        // e.g., Fastify() where Fastify is imported from 'fastify'
+        if let ast::Expr::Ident(func_ident) = callee.as_ref() {
+            let func_name = func_ident.sym.as_ref();
+            // Check if this is a default import from a native module
+            if let Some((module_name, None)) = ctx.lookup_native_module(func_name) {
+                // Register as native instance - the "class" is "App" for default exports
+                ctx.register_native_instance(
+                    name.to_string(),
+                    module_name.to_string(),
+                    "App".to_string(),
+                );
+            }
+            // Check if this is a named import that returns a handle (e.g., State from perry/ui)
+            // Clone module_name + method_name to owned String first
+            // so the immutable borrow of ctx ends before we call
+            // register_native_instance (mutable borrow).
+            let mod_method: Option<(String, String)> = ctx
+                .lookup_native_module(func_name)
+                .and_then(|(m, mm)| mm.map(|x| (m.to_string(), x.to_string())));
+            if let Some((module_name, method_name)) = mod_method {
+                if module_name == "perry/ui"
+                    && crate::lower::perry_ui_factory_returns_handle(&method_name)
+                {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        module_name.clone(),
+                        method_name.clone(),
+                    );
+                }
+                // perry/tui state(initial) — register the receiver as a
+                // "State" native instance so subsequent .get()/.set()
+                // calls dispatch via the perry/tui NativeModSig table
+                // (class_filter: Some("State")). (#358 Phase 2.)
+                if module_name == "perry/tui" && method_name == "state" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        module_name.clone(),
+                        "State".to_string(),
+                    );
+                }
+                // perry/tui ink-shape hooks (#679 Phase 1).
+                // useApp/useStdout/useRef each return a
+                // singleton handle whose receiver-methods
+                // dispatch through the class_filter rows
+                // ("TuiApp"/"TuiStdout"/"RefBox") added in
+                // lower_call.rs. Without these registrations
+                // a call like `app.exit()` falls back to
+                // dynamic dispatch and the matching FFI
+                // (js_perry_tui_app_exit) is never invoked.
+                if module_name == "perry/tui" {
+                    let class = match method_name.as_str() {
+                        "useApp" => Some("TuiApp"),
+                        "useStdout" => Some("TuiStdout"),
+                        "useRef" => Some("RefBox"),
+                        "useFocusManager" => Some("FocusManager"),
+                        _ => None,
+                    };
+                    if let Some(cn) = class {
                         ctx.register_native_instance(
                             name.to_string(),
-                            module_name.to_string(),
-                            "App".to_string(),
+                            module_name.clone(),
+                            cn.to_string(),
                         );
                     }
-                    // Check if this is a named import that returns a handle (e.g., State from perry/ui)
-                    // Clone module_name + method_name to owned String first
-                    // so the immutable borrow of ctx ends before we call
-                    // register_native_instance (mutable borrow).
-                    let mod_method: Option<(String, String)> = ctx
-                        .lookup_native_module(func_name)
-                        .and_then(|(m, mm)| mm.map(|x| (m.to_string(), x.to_string())));
-                    if let Some((module_name, method_name)) = mod_method {
-                        if module_name == "perry/ui"
-                            && crate::lower::perry_ui_factory_returns_handle(&method_name)
-                        {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                module_name.clone(),
-                                method_name.clone(),
-                            );
-                        }
-                        // perry/tui state(initial) — register the receiver as a
-                        // "State" native instance so subsequent .get()/.set()
-                        // calls dispatch via the perry/tui NativeModSig table
-                        // (class_filter: Some("State")). (#358 Phase 2.)
-                        if module_name == "perry/tui" && method_name == "state" {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                module_name.clone(),
-                                "State".to_string(),
-                            );
-                        }
-                        // perry/tui ink-shape hooks (#679 Phase 1).
-                        // useApp/useStdout/useRef each return a
-                        // singleton handle whose receiver-methods
-                        // dispatch through the class_filter rows
-                        // ("TuiApp"/"TuiStdout"/"RefBox") added in
-                        // lower_call.rs. Without these registrations
-                        // a call like `app.exit()` falls back to
-                        // dynamic dispatch and the matching FFI
-                        // (js_perry_tui_app_exit) is never invoked.
-                        if module_name == "perry/tui" {
-                            let class = match method_name.as_str() {
-                                "useApp" => Some("TuiApp"),
-                                "useStdout" => Some("TuiStdout"),
-                                "useRef" => Some("RefBox"),
-                                "useFocusManager" => Some("FocusManager"),
-                                _ => None,
-                            };
-                            if let Some(cn) = class {
-                                ctx.register_native_instance(
-                                    name.to_string(),
-                                    module_name.clone(),
-                                    cn.to_string(),
-                                );
-                            }
-                        }
-                        // node:http / node:https / node:http2 — issue #604
-                        // followup to #577. The module-level decl path
-                        // (lower.rs:5530) already handles `const s =
-                        // createServer(...)` at top level; this arm
-                        // covers the inside-function case where the
-                        // factory call lives in a body. Without this,
-                        // `async function main() { const server =
-                        // createServer(handler); server.listen(...); }`
-                        // had `server` unregistered, so the listen
-                        // dispatch fell through the class_filter
-                        // gate and never invoked the cb closure.
-                        let http_class = match (module_name.as_str(), method_name.as_str()) {
-                            ("http2", "createSecureServer") => Some("Http2SecureServer"),
-                            ("async_hooks", "createHook") => Some("AsyncHook"),
-                            ("dns" | "dns/promises", "Resolver") => Some("Resolver"),
-                            _ => None,
-                        };
-                        if let Some(cn) = http_class {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                module_name,
-                                cn.to_string(),
-                            );
-                        }
-                    }
+                }
+                // node:http / node:https / node:http2 — issue #604
+                // followup to #577. The module-level decl path
+                // (lower.rs:5530) already handles `const s =
+                // createServer(...)` at top level; this arm
+                // covers the inside-function case where the
+                // factory call lives in a body. Without this,
+                // `async function main() { const server =
+                // createServer(handler); server.listen(...); }`
+                // had `server` unregistered, so the listen
+                // dispatch fell through the class_filter
+                // gate and never invoked the cb closure.
+                let http_class = match (module_name.as_str(), method_name.as_str()) {
+                    ("http2", "createSecureServer") => Some("Http2SecureServer"),
+                    ("async_hooks", "createHook") => Some("AsyncHook"),
+                    ("dns" | "dns/promises", "Resolver") => Some("Resolver"),
+                    _ => None,
+                };
+                if let Some(cn) = http_class {
+                    ctx.register_native_instance(name.to_string(), module_name, cn.to_string());
                 }
             }
         }
     }
 
     // Check if this is an awaited factory call (e.g., const client = await MongoClient.connect(uri))
-    if let Some(init_expr) = &decl.init {
-        if let ast::Expr::Await(await_expr) = init_expr.as_ref() {
-            if let ast::Expr::Call(call_expr) = await_expr.arg.as_ref() {
-                if let ast::Callee::Expr(callee) = &call_expr.callee {
-                    if let ast::Expr::Member(member) = callee.as_ref() {
-                        if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                            let obj_name = obj_ident.sym.as_ref();
-                            if let Some((module_name, _)) = ctx.lookup_native_module(obj_name) {
-                                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                                    let class_name = match (module_name, method_ident.sym.as_ref())
-                                    {
-                                        ("mysql2" | "mysql2/promise", "createPool") => Some("Pool"),
-                                        ("mysql2" | "mysql2/promise", "createConnection") => {
-                                            Some("Connection")
-                                        }
-                                        ("pg", "connect") => Some("Client"),
-                                        _ => None,
-                                    };
-                                    if let Some(class_name) = class_name {
-                                        ctx.register_native_instance(
-                                            name.to_string(),
-                                            module_name.to_string(),
-                                            class_name.to_string(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    if let Some(init_expr) = &decl.init
+        && let ast::Expr::Await(await_expr) = init_expr.as_ref()
+        && let ast::Expr::Call(call_expr) = await_expr.arg.as_ref()
+        && let ast::Callee::Expr(callee) = &call_expr.callee
+        && let ast::Expr::Member(member) = callee.as_ref()
+        && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+    {
+        let obj_name = obj_ident.sym.as_ref();
+        if let Some((module_name, _)) = ctx.lookup_native_module(obj_name)
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let class_name = match (module_name, method_ident.sym.as_ref()) {
+                ("mysql2" | "mysql2/promise", "createPool") => Some("Pool"),
+                ("mysql2" | "mysql2/promise", "createConnection") => Some("Connection"),
+                ("pg", "connect") => Some("Client"),
+                _ => None,
+            };
+            if let Some(class_name) = class_name {
+                ctx.register_native_instance(
+                    name.to_string(),
+                    module_name.to_string(),
+                    class_name.to_string(),
+                );
             }
         }
     }
@@ -233,37 +218,30 @@ pub(crate) fn register_native_from_new_and_calls(
         } else {
             init_expr.as_ref()
         };
-        if let ast::Expr::Call(call_expr) = actual_init {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        let obj_name = obj_ident.sym.to_string();
-                        if let Some((module_name, _class)) = ctx
-                            .lookup_native_instance(&obj_name)
-                            .map(|(m, c)| (m.to_string(), c.to_string()))
-                        {
-                            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                                let method_name = method_ident.sym.as_ref();
-                                // Determine if the method returns a handle (another native instance)
-                                let returns_handle = match (module_name.as_str(), method_name) {
-                                    ("mysql2" | "mysql2/promise", "getConnection") => {
-                                        Some("PoolConnection")
-                                    }
-                                    ("better-sqlite3", "prepare") if !crate::bs3_owner() => {
-                                        Some("Statement")
-                                    }
-                                    _ => None,
-                                };
-                                if let Some(class_name) = returns_handle {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        module_name,
-                                        class_name.to_string(),
-                                    );
-                                }
-                            }
-                        }
-                    }
+        if let ast::Expr::Call(call_expr) = actual_init
+            && let ast::Callee::Expr(callee) = &call_expr.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        {
+            let obj_name = obj_ident.sym.to_string();
+            if let Some((module_name, _class)) = ctx
+                .lookup_native_instance(&obj_name)
+                .map(|(m, c)| (m.to_string(), c.to_string()))
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.as_ref();
+                // Determine if the method returns a handle (another native instance)
+                let returns_handle = match (module_name.as_str(), method_name) {
+                    ("mysql2" | "mysql2/promise", "getConnection") => Some("PoolConnection"),
+                    ("better-sqlite3", "prepare") if !crate::bs3_owner() => Some("Statement"),
+                    _ => None,
+                };
+                if let Some(class_name) = returns_handle {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        module_name,
+                        class_name.to_string(),
+                    );
                 }
             }
         }

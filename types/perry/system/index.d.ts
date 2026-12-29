@@ -86,10 +86,10 @@ export function openURL(url: string): void;
 /**
  * Present the platform share sheet for plain text.
  *
- * Maps to `UIActivityViewController` on iOS, `NSSharingServicePicker`
- * on macOS, and `Intent.ACTION_SEND` on Android. The optional `title`
- * is the suggested subject/heading; pass `""` to omit. No-op on
- * platforms without a system share UI.
+ * Maps to `UIActivityViewController` on iOS and `NSSharingServicePicker`
+ * on macOS. The optional `title` is the suggested subject/heading; pass
+ * `""` to omit. Not implemented on Android, Windows, GTK4, tvOS, visionOS,
+ * watchOS and the web, where `shareUrl` is available.
  */
 export function shareText(text: string, title?: string): void;
 
@@ -257,9 +257,9 @@ export function notificationOnBackgroundReceive(
  * can route to the right native trigger constructor:
  * - `"interval"` — fires after `seconds`; a repeating trigger waits at least
  *    60 seconds, the minimum the system accepts. Backed by `UNTimeIntervalNotificationTrigger` on
- *    Apple, `AlarmManager` on Android (not yet wired).
+ *    Apple, `AlarmManager` on Android.
  * - `"calendar"` — fires once when wall-clock reaches `date`. Backed by
- *    `UNCalendarNotificationTrigger` on Apple.
+ *    `UNCalendarNotificationTrigger` on Apple, `AlarmManager` on Android.
  * - `"location"` — fires when the device enters the circular region. iOS-
  *    only via `UNLocationNotificationTrigger`; logged + skipped on macOS
  *    (no `CLLocationManager` notification trigger on the desktop OS).
@@ -295,8 +295,9 @@ export function notificationCancel(id: string): void;
  * isn't wired yet; until it is, `action` is always `undefined`.
  *
  * Backed by `UNUserNotificationCenterDelegate.didReceiveNotificationResponse`
- * on Apple. No-op on tvOS/visionOS/Android/GTK4/Windows/Web until
- * the equivalent native pipeline is wired.
+ * on Apple; on Android it fires while the app is alive. No-op on
+ * tvOS/visionOS/GTK4/Windows/Web until the equivalent native pipeline
+ * is wired.
  */
 export function notificationOnTap(cb: (id: string, action?: string) => void): void;
 

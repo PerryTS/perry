@@ -281,10 +281,8 @@ pub fn compile_ll_to_object_inprocess(
     // rewrite-statepoints-for-gc crashes on WinEH funclet pads, and here the
     // pass runs inside THIS process — the crash would take the compiler down
     // with it, not just a child.
-    if native_roots {
-        if let Some(refusal) = crate::linker::rs4gc_funclet_refusal(ll_text.as_ref()) {
-            return Err(anyhow!(refusal));
-        }
+    if native_roots && let Some(refusal) = crate::linker::rs4gc_funclet_refusal(ll_text.as_ref()) {
+        return Err(anyhow!(refusal));
     }
     let context = Context::create();
     let module = parse_ir_text(&context, ll_text.as_ref(), module_name)?;
@@ -361,7 +359,6 @@ fn default_cpu_for_triple(triple: &str) -> &'static str {
 /// Interpret the plan argv. Unknown dash-flags are an error on purpose:
 /// silently ignoring a flag clang would have honored is how the two
 /// backends drift apart without anyone noticing.
-#[allow(clippy::type_complexity)]
 fn interpret_plan_args(
     clang_style_args: &[String],
 ) -> Result<(

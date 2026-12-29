@@ -59,6 +59,6 @@ const fn concat_node_core_rows() -> [NativeModSig; NODE_CORE_ROWS_LEN] {
     out
 }
 
-const NODE_CORE_ROWS_ARR: [NativeModSig; NODE_CORE_ROWS_LEN] = concat_node_core_rows();
+static NODE_CORE_ROWS_ARR: [NativeModSig; NODE_CORE_ROWS_LEN] = concat_node_core_rows();
 
 pub(super) const NODE_CORE_ROWS: &[NativeModSig] = &NODE_CORE_ROWS_ARR;

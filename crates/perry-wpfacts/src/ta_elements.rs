@@ -210,10 +210,10 @@ fn elem_kind(
     if let Some(&k) = m.ta_elem.get(&tm) {
         return Some(k);
     }
-    if let Some(&k) = m.ta_site_kind.get(&tm) {
-        if k != crate::ta_slice::TA_SITE_KIND_MIXED {
-            return Some(k);
-        }
+    if let Some(&k) = m.ta_site_kind.get(&tm)
+        && k != crate::ta_slice::TA_SITE_KIND_MIXED
+    {
+        return Some(k);
     }
     if let Some(&k) = slices.get(&tm) {
         return Some(k);
@@ -283,11 +283,11 @@ impl Views {
         // R-DV-READONLY: the sources of an open watch are seen.
         seen.extend(crate::dv_watch::seen(m, probe));
         for t in 0..m.toks.len() as u32 {
-            if let TokKind::Obj(tm, _) = m.toks[t as usize] {
-                if m.is_escaped(t) && (m.ta_views.contains_key(&tm) || m.ta_elem.contains_key(&tm))
-                {
-                    seen.insert(tm);
-                }
+            if let TokKind::Obj(tm, _) = m.toks[t as usize]
+                && m.is_escaped(t)
+                && (m.ta_views.contains_key(&tm) || m.ta_elem.contains_key(&tm))
+            {
+                seen.insert(tm);
             }
         }
         for tm in seen {
@@ -428,10 +428,8 @@ pub(crate) fn collect(
         let mut nullish_copy = false;
         for n in m.dead_copies_dropped(copies) {
             let here = node_kind(m, &views, n);
-            if sabotage {
-                if let Some(k) = any_kind(m, n) {
-                    seen.entry(key).or_insert(k);
-                }
+            if sabotage && let Some(k) = any_kind(m, n) {
+                seen.entry(key).or_insert(k);
             }
             if here == Err(NULLISH_ONLY) {
                 nullish_copy = true;
@@ -444,11 +442,8 @@ pub(crate) fn collect(
                 (Ok(_), Ok(_)) => Err("receiver:mixed-kinds"),
             };
         }
-        if nullish_copy {
-            match sites.entry(key).or_insert(Err(NULLISH_ONLY)) {
-                Ok((_, nullish, _)) => *nullish = true,
-                Err(_) => {}
-            }
+        if nullish_copy && let Ok((_, nullish, _)) = sites.entry(key).or_insert(Err(NULLISH_ONLY)) {
+            *nullish = true
         }
     }
     for ((mi, offset), verdict) in sites {

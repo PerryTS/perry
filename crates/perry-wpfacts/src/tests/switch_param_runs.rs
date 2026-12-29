@@ -76,7 +76,7 @@ fn two_constants_keep_both_cases() {
     )));
     assert!(
         v.iter()
-            .any(|r| r.contains(&"A".to_string()) && r.contains(&"B".to_string())),
+            .any(|r| r.iter().any(|i: &String| i == "A") && r.iter().any(|i: &String| i == "B")),
         "{v:?}"
     );
 }
@@ -179,7 +179,7 @@ fn passed_unknown_code_value_keeps_every_case() {
     let v = per_read(&facts(&passed("new Function(process.argv[2])()")));
     assert!(
         v.iter()
-            .any(|r| r.contains(&"C".to_string()) && r.contains(&"D".to_string())),
+            .any(|r| r.iter().any(|i: &String| i == "C") && r.iter().any(|i: &String| i == "D")),
         "{v:?}"
     );
 }

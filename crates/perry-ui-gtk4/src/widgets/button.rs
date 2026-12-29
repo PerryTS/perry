@@ -23,13 +23,13 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
 /// Set whether a button has a visible border/frame.
 pub fn set_bordered(handle: i64, bordered: bool) {
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(button) = widget.downcast_ref::<Button>() {
-            if bordered {
-                button.remove_css_class("flat");
-            } else {
-                button.add_css_class("flat");
-            }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(button) = widget.downcast_ref::<Button>()
+    {
+        if bordered {
+            button.remove_css_class("flat");
+        } else {
+            button.add_css_class("flat");
         }
     }
 }
@@ -37,10 +37,10 @@ pub fn set_bordered(handle: i64, bordered: bool) {
 /// Set the title text of a button.
 pub fn set_title(handle: i64, title_ptr: *const u8) {
     let title = unsafe { str_from_header(title_ptr) };
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(button) = widget.downcast_ref::<Button>() {
-            button.set_label(&title);
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(button) = widget.downcast_ref::<Button>()
+    {
+        button.set_label(&title);
     }
 }
 
@@ -71,10 +71,10 @@ pub fn set_image(handle: i64, name_ptr: *const u8, _point_size: f64) {
     if name.is_empty() {
         return;
     }
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(button) = widget.downcast_ref::<Button>() {
-            button.set_icon_name(&name);
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(button) = widget.downcast_ref::<Button>()
+    {
+        button.set_icon_name(&name);
     }
 }
 

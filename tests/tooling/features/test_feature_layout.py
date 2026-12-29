@@ -11,15 +11,19 @@ import unittest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+TOOLING = REPO_ROOT / "tests/tooling"
+sys.path.insert(0, str(TOOLING))
+
+from fake_program import write_program  # noqa: E402
 
 
 class FeatureLayoutTests(unittest.TestCase):
     def test_default_layout_preserves_reports_and_check(self):
         with tempfile.TemporaryDirectory(prefix="perry-feature-layout-") as tmp:
             root = Path(tmp)
-            scripts = root / "scripts"
-            scripts.mkdir()
-            shutil.copy2(REPO_ROOT / "scripts/gen_feature_matrix.py", scripts)
+            scripts = root / "scripts/generate"
+            scripts.mkdir(parents=True)
+            shutil.copy2(REPO_ROOT / "scripts/generate/gen_feature_matrix.py", scripts)
             features = root / "tests/features"
             probes = features / "probes"
             probes.mkdir(parents=True)
@@ -32,31 +36,27 @@ class FeatureLayoutTests(unittest.TestCase):
                     f'path = "probes/{name}.ts"',
                 ])
             (features / "feature_matrix.toml").write_text("\n".join(manifest), encoding="utf-8")
-            node = root / "node"
-            node.write_text(
-                f"#!{sys.executable}\n"
+            node = write_program(
+                root / "node",
                 "from pathlib import Path\nimport sys\n"
                 "assert sys.argv[1] == '--experimental-strip-types'\n"
                 "if Path(sys.argv[-1]).stem == 'node-fail':\n"
                 "    print('oracle failed'); sys.exit(3)\n"
-                "print('oracle')\n", encoding="utf-8",
+                "print('oracle')\n",
             )
-            compiler = root / "compiler"
-            compiler.write_text(
-                f"#!{sys.executable}\n"
+            compiler = write_program(
+                root / "compiler",
                 "from pathlib import Path\nimport sys\n"
+                f"sys.path.insert(0, {str(TOOLING)!r})\n"
+                "from fake_program import write_program\n"
                 "assert sys.argv[2] == '-o'\n"
                 "name = Path(sys.argv[1]).stem\n"
                 "if name == 'compile-fail':\n"
                 "    print('compiler failed'); sys.exit(4)\n"
                 "output = 'different' if name == 'diff' else 'oracle'\n"
                 "exit_code = 5 if name == 'runtime-fail' else 0\n"
-                "binary = Path(sys.argv[3])\n"
-                "binary.write_text(f'#!{sys.executable}\\nprint({output!r})\\nraise SystemExit({exit_code})\\n')\n"
-                "binary.chmod(0o755)\n", encoding="utf-8",
+                "write_program(Path(sys.argv[3]), f'print({output!r})\\nraise SystemExit({exit_code})\\n')\n",
             )
-            node.chmod(0o755)
-            compiler.chmod(0o755)
             command = [
                 sys.executable, str(scripts / "gen_feature_matrix.py"),
                 "--node-bin", str(node), "--perry-bin", str(compiler),

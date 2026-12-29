@@ -134,11 +134,9 @@ pub(super) fn func_returns_class_map(hir: &HirModule) -> std::collections::HashM
                 &mut disqualified,
                 &func_returns_class_map,
             );
-            if !disqualified {
-                if let Some(class_name) = produced {
-                    func_returns_class_map.insert(f.id, class_name);
-                    changed = true;
-                }
+            if !disqualified && let Some(class_name) = produced {
+                func_returns_class_map.insert(f.id, class_name);
+                changed = true;
             }
         }
         if !changed {

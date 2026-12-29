@@ -1,0 +1,1 @@
+Performance: the whole-program analysis holds a large points-to set as words of bits instead of a hash set. The result is the same; a program with zod takes about 9 % less CPU time to analyze on Windows.

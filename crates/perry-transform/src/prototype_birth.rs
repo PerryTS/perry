@@ -8,10 +8,10 @@ use std::collections::HashSet;
 pub(crate) fn run(module: &mut Module) {
     let mut prototypes = HashSet::new();
     fn inspect(expr: &Expr, prototypes: &mut HashSet<u32>) {
-        if let Expr::ObjectCreate(proto, _) = expr {
-            if let Expr::LocalGet(id) = proto.as_ref() {
-                prototypes.insert(*id);
-            }
+        if let Expr::ObjectCreate(proto, _) = expr
+            && let Expr::LocalGet(id) = proto.as_ref()
+        {
+            prototypes.insert(*id);
         }
         walk_expr_children(expr, &mut |e| inspect(e, prototypes));
         if let Expr::Closure { body, .. } = expr {
@@ -41,10 +41,9 @@ pub(crate) fn run(module: &mut Module) {
                 init: Some(Expr::LocalGet(source)),
                 ..
             } = stmt
+                && prototypes.contains(id)
             {
-                if prototypes.contains(id) {
-                    prototypes.insert(*source);
-                }
+                prototypes.insert(*source);
             }
         }
         if before == prototypes.len() {
@@ -58,10 +57,9 @@ pub(crate) fn run(module: &mut Module) {
             init: Some(init),
             ..
         } = stmt
+            && prototypes.contains(id)
         {
-            if prototypes.contains(id) {
-                pretenure_literal_seed(init);
-            }
+            pretenure_literal_seed(init);
         }
     }
 }
@@ -87,13 +85,12 @@ fn pretenure_literal_seed(expr: &mut Expr) {
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if args.len() == 1 =>
         {
-            if let Expr::Closure { params, body, .. } = callee.as_ref() {
-                if params.len() == 1
-                    && matches!(body.last(), Some(Stmt::Return(Some(Expr::LocalGet(id)), _))
+            if let Expr::Closure { params, body, .. } = callee.as_ref()
+                && params.len() == 1
+                && matches!(body.last(), Some(Stmt::Return(Some(Expr::LocalGet(id)), _))
                         if *id == params[0].id)
-                {
-                    pretenure_literal_seed(&mut args[0]);
-                }
+            {
+                pretenure_literal_seed(&mut args[0]);
             }
         }
         _ => {}

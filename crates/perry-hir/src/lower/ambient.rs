@@ -22,6 +22,7 @@
 use swc_ecma_ast as ast;
 
 use crate::ir::Stmt;
+use crate::types::{REST_PARAMETER, Type};
 
 /// A compile-time constant whose ambient declaration keeps its binding.
 fn is_compile_time_constant(name: &str) -> bool {
@@ -53,6 +54,27 @@ pub(crate) fn fn_decl_types_the_loader(f: &ast::FnDecl) -> bool {
     f.function.body.is_none() && &*f.ident.sym == "require"
 }
 
+/// The types a body-less `declare function` gives the arguments of a call. A
+/// `this` parameter takes none, and a rest parameter's type is that of all its
+/// arguments together ([`REST_PARAMETER`]).
+pub(crate) fn declared_parameter_types(function: &ast::Function) -> Vec<Type> {
+    let params = function.params.iter().map(|param| {
+        let ty = crate::lower_types::extract_param_type_with_ctx(&param.pat, None);
+        if !matches!(param.pat, ast::Pat::Rest(_)) {
+            return ty;
+        }
+        let each = match ty {
+            Type::Array(each) => *each,
+            _ => Type::Any,
+        };
+        Type::Generic {
+            base: REST_PARAMETER.to_string(),
+            type_args: vec![each],
+        }
+    });
+    params.collect()
+}
+
 /// Record the names of a declarator that [`declarator_binds_nothing`] as known
 /// globals, so a reference to them does not print the unknown-identifier
 /// warning. They use the same by-name runtime lookup as any other global.
@@ -68,10 +90,10 @@ pub(crate) fn note_ambient_globals(ctx: &mut super::LoweringContext, decl: &ast:
 /// declaration from constant folding, so `__platform__` read `undefined`.
 pub(crate) fn restore_compile_time_constant_shape(stmts: &mut [Stmt]) {
     for stmt in stmts {
-        if let Stmt::Let { init, .. } = stmt {
-            if matches!(init, Some(crate::ir::Expr::Undefined)) {
-                *init = None;
-            }
+        if let Stmt::Let { init, .. } = stmt
+            && matches!(init, Some(crate::ir::Expr::Undefined))
+        {
+            *init = None;
         }
     }
 }

@@ -4,13 +4,6 @@
 //! `nm_general_closures!` macro is supplied by the parent module.
 use super::*;
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_module(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -74,13 +67,6 @@ pub(crate) unsafe fn nm_dispatch_module(ctx: &NmCtx, module_name: &str, method_n
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_net(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -153,12 +139,12 @@ fn net_export_routes_to_provider(name: &str) -> bool {
     )
 }
 
-/// Forward a node:net export to perry-ext-net's registered dispatcher, or
-/// `undefined` when no net provider is linked.
+/// Forward a node:net export to perry-ext-net's registered dispatcher. The
+/// call throws when no net provider is linked.
 unsafe fn net_provider_dispatch(ctx: &NmCtx, name: &str) -> f64 {
     let ptr = crate::value::JS_NATIVE_NET_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(JSValue::undefined().bits());
+        return missing_provider("net", name);
     }
     let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
     dispatch(name.as_ptr(), name.len(), ctx.args_ptr, ctx.args_len)
@@ -280,13 +266,6 @@ pub(crate) unsafe fn nm_ctor_net(
 /// base name in `dispatch_native_module_method`). Only `spawn` is a module
 /// export; every other operation is a method on the returned IPty object,
 /// dispatched through the generic closure-field path.
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_node_pty(
     ctx: &NmCtx,
@@ -326,13 +305,6 @@ pub(crate) unsafe fn nm_dispatch_node_pty(
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_os(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -584,13 +556,6 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_perf(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -709,13 +674,6 @@ pub(crate) unsafe fn nm_dispatch_perf(ctx: &NmCtx, module_name: &str, method_nam
     }
 }
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {
@@ -993,10 +951,12 @@ mod net_provider_dispatch_tests {
         assert_eq!(got.to_bits(), crate::value::TAG_FALSE);
         assert_eq!(take_last_call(), None);
 
-        // No provider linked: the value forms stay `undefined`.
+        // No provider linked: the call throws.
         crate::value::JS_NATIVE_NET_DISPATCH.store(std::ptr::null_mut(), Ordering::SeqCst);
-        let got = unsafe { dispatch_native_module_method(ns, "connect", args.as_ptr(), 1) };
-        assert_eq!(got.to_bits(), crate::value::TAG_UNDEFINED);
+        let got = crate::exception::catch_thrown(|| unsafe {
+            dispatch_native_module_method(ns, "connect", args.as_ptr(), 1)
+        });
+        assert!(got.is_err());
         assert_eq!(take_last_call(), None);
     }
 

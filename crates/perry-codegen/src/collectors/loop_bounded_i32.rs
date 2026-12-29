@@ -63,7 +63,7 @@
 //! ## Bounded accumulators (#7123)
 //!
 //! A bare **accumulator** — `let sum = 0; for (…) sum = sum + x;` — still is
-//! not enough. `benchmarks/suite/13_factorial.ts` is the live counterexample:
+//! not enough. `benchmarks/language/modulo-sum.ts` is the live counterexample:
 //! `sum = sum + (i % 1000)` over 1e8 iterations reaches 49,950,000,000,
 //! twenty-three times `INT32_MAX`. Node prints it exactly; an i32 slot would
 //! print a wrapped negative.
@@ -387,10 +387,10 @@ fn collect_const_ints(stmts: &[Stmt], st: &mut State) {
         if mutable {
             return;
         }
-        if let Some(v) = init.and_then(integer_literal) {
-            if fits_i32(v) {
-                candidates.insert(id, v);
-            }
+        if let Some(v) = init.and_then(integer_literal)
+            && fits_i32(v)
+        {
+            candidates.insert(id, v);
         }
     });
     if candidates.is_empty() {

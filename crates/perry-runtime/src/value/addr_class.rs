@@ -9,7 +9,7 @@
 //! #4665, #4800). Runtime code therefore classifies a payload by MAGNITUDE
 //! before any dereference. This module is the single owner of the band
 //! boundaries and the classification predicates; do not re-type the literals
-//! at call sites (the `scripts/addr_class_inventory.py` lint gate enforces
+//! at call sites (the `scripts/check/addr_class_inventory.py` lint gate enforces
 //! this).
 //!
 //! ## Band map (who owns which id range)
@@ -113,7 +113,7 @@ pub fn is_above_handle_band(addr: usize) -> bool {
 #[inline(always)]
 pub fn is_proxy_cell(addr: usize) -> bool {
     is_above_handle_band(addr)
-        && addr % std::mem::align_of::<GcHeader>() == 0
+        && addr.is_multiple_of(std::mem::align_of::<GcHeader>())
         && addr as u64 <= crate::value::POINTER_MASK
         // SAFETY: the honest-pointer invariant above.
         && crate::proxy_hooks::is_proxy_header(unsafe { &*((addr - GC_HEADER_SIZE) as *const GcHeader) })
@@ -168,7 +168,7 @@ const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 /// (`0x1000`) is BELOW the handle band, so this predicate alone does NOT
 /// reject small handles there — pair it with [`is_handle_band`] (or use
 /// [`try_read_gc_header`], which does both) when the input can carry a
-/// handle id. `scripts/addr_class_inventory.py` ratchets this: the
+/// handle id. `scripts/check/addr_class_inventory.py` ratchets this: the
 /// `lone-valid-obj-ptr` rule fails the build on any NEW unpaired call site.
 ///
 /// #6279 — DO NOT "fix" this by raising `HEAP_MIN` to [`HANDLE_BAND_MAX`].

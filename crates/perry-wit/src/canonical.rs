@@ -379,10 +379,10 @@ impl Describer<'_> {
 
     fn value(&mut self, ty: Wit, depth: usize) -> Result<Arc<Layout>> {
         ensure!(depth < 128, "canonical layout nesting exceeds 128");
-        if let Wit::Id(id) = ty {
-            if let Some(layout) = self.cache.get(&id) {
-                return Ok(Arc::clone(layout));
-            }
+        if let Wit::Id(id) = ty
+            && let Some(layout) = self.cache.get(&id)
+        {
+            return Ok(Arc::clone(layout));
         }
         // Reject oversized inline aggregates before descending into them. A
         // small alias DAG can describe more than four gigabytes of values.

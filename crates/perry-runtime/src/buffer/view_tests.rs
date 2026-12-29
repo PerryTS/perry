@@ -287,7 +287,7 @@ fn byte_view_admission_does_not_depend_on_thread_local_metadata() {
     let expected = unsafe { pin.as_ptr().add(7) } as usize;
     let owner = owner as usize;
     std::thread::spawn(move || {
-        assert_eq!(view::lookup(address).unwrap().backing, owner as usize);
+        assert_eq!(view::lookup(address).unwrap().backing, owner);
         assert_eq!(
             bytes::no_gc(
                 |_| bytes::span(value(address as *const BufferHeader), false)

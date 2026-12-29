@@ -66,8 +66,8 @@ fn receiver_identity_after_a_collecting_call_uses_the_relocated_root() {
         .unwrap()
         .parent()
         .unwrap();
-    let output = std::process::Command::new("python3")
-        .arg(workspace.join("scripts/gc_root_dominance_check.py"))
+    let output = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .arg(workspace.join("scripts/gc/gc_root_dominance_check.py"))
         .args([
             "--statepoints",
             "--moving-only",

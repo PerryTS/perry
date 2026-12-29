@@ -115,103 +115,79 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 ))));
             }
         }
-        // #1395: `typeof process.memoryUsage.rss` is a nested member
-        // (`(process.memoryUsage).rss`) so it bypasses the
-        // ident-receiver fold below. Node exposes `rss` as a fast-path
-        // function hung off `process.memoryUsage`; fold to "function".
-        if let ast::Expr::Member(outer) = typeof_arg {
-            if let ast::MemberProp::Ident(outer_prop) = &outer.prop {
-                if outer_prop.sym.as_ref() == "rss" {
-                    if let ast::Expr::Member(inner) = outer.obj.as_ref() {
-                        if let (ast::Expr::Ident(root), ast::MemberProp::Ident(mid)) =
-                            (inner.obj.as_ref(), &inner.prop)
-                        {
-                            if root.sym.as_ref() == "process"
-                                && mid.sym.as_ref() == "memoryUsage"
-                                && ctx.lookup_local("process").is_none()
-                            {
-                                return Ok(Expr::String("function".to_string()));
-                            }
-                        }
-                    }
+        if let ast::Expr::Member(member) = typeof_arg
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            let obj_name = obj_ident.sym.as_ref();
+            let prop_name = prop_ident.sym.as_ref();
+            // `readline.Interface` is a native handle whose
+            // value-read members lower as zero-arg native
+            // calls. For shape probes, fold `typeof` at the
+            // AST layer so we report Node's public surface
+            // without invoking those methods.
+            if matches!(
+                ctx.lookup_native_instance(obj_name),
+                Some(("readline", "Interface"))
+            ) {
+                if matches!(
+                    prop_name,
+                    "close"
+                        | "pause"
+                        | "resume"
+                        | "prompt"
+                        | "setPrompt"
+                        | "getPrompt"
+                        | "question"
+                        | "write"
+                        | "getCursorPos"
+                        | "on"
+                        | "addListener"
+                        | "once"
+                        | "prependListener"
+                        | "prependOnceListener"
+                        | "off"
+                        | "removeListener"
+                        | "removeAllListeners"
+                        | "listenerCount"
+                ) {
+                    return Ok(Expr::String("function".to_string()));
+                }
+                if prop_name == "line" {
+                    return Ok(Expr::String("string".to_string()));
+                }
+                if prop_name == "terminal" {
+                    return Ok(Expr::String("boolean".to_string()));
                 }
             }
-        }
-        if let ast::Expr::Member(member) = typeof_arg {
-            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                    let obj_name = obj_ident.sym.as_ref();
-                    let prop_name = prop_ident.sym.as_ref();
-                    // `readline.Interface` is a native handle whose
-                    // value-read members lower as zero-arg native
-                    // calls. For shape probes, fold `typeof` at the
-                    // AST layer so we report Node's public surface
-                    // without invoking those methods.
-                    if matches!(
-                        ctx.lookup_native_instance(obj_name),
-                        Some(("readline", "Interface"))
-                    ) {
-                        if matches!(
-                            prop_name,
-                            "close"
-                                | "pause"
-                                | "resume"
-                                | "prompt"
-                                | "setPrompt"
-                                | "getPrompt"
-                                | "question"
-                                | "write"
-                                | "getCursorPos"
-                                | "on"
-                                | "addListener"
-                                | "once"
-                                | "prependListener"
-                                | "prependOnceListener"
-                                | "off"
-                                | "removeListener"
-                                | "removeAllListeners"
-                                | "listenerCount"
-                        ) {
-                            return Ok(Expr::String("function".to_string()));
-                        }
-                        if prop_name == "line" {
-                            return Ok(Expr::String("string".to_string()));
-                        }
-                        if prop_name == "terminal" {
-                            return Ok(Expr::String("boolean".to_string()));
-                        }
-                    }
-                    // A dotted read of a native instance's method takes a
-                    // direct-call path (`req.json` calls the body method,
-                    // `obs.observe` is a zero-argument native call), while the
-                    // computed form `req["json"]` reads the live property: an
-                    // own override, else the prototype's method. `typeof` is
-                    // the type of that value.
-                    let native_instance = ctx.lookup_native_instance(obj_name);
-                    if matches!(
-                        native_instance,
-                        Some(("Request", "Request")) | Some(("fetch", "Response"))
-                    ) && matches!(
-                        prop_name,
-                        "json" | "text" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
-                    ) || native_instance == Some(("fetch", "Response"))
-                        && prop_name == "textStream"
-                        || matches!(
-                            native_instance,
-                            Some(("async_hooks", "AsyncHook" | "AsyncResource"))
-                        )
-                        || matches!(native_instance, Some(("perf_hooks", _)))
-                            && matches!(prop_name, "observe" | "disconnect" | "takeRecords")
-                    {
-                        return Ok(Expr::TypeOf(Box::new(Expr::IndexGet {
-                            object: Box::new(lower_expr(ctx, member.obj.as_ref())?),
-                            index: Box::new(Expr::String(prop_name.to_string())),
-                            byte_offset: 0,
-                            byte_end: 0,
-                            element_offset: 0,
-                        })));
-                    }
-                }
+            // A dotted read of a native instance's method takes a
+            // direct-call path (`req.json` calls the body method,
+            // `obs.observe` is a zero-argument native call), while the
+            // computed form `req["json"]` reads the live property: an
+            // own override, else the prototype's method. `typeof` is
+            // the type of that value.
+            let native_instance = ctx.lookup_native_instance(obj_name);
+            if matches!(
+                native_instance,
+                Some(("Request", "Request")) | Some(("fetch", "Response"))
+            ) && matches!(
+                prop_name,
+                "json" | "text" | "arrayBuffer" | "blob" | "bytes" | "formData" | "clone"
+            ) || native_instance == Some(("fetch", "Response")) && prop_name == "textStream"
+                || matches!(
+                    native_instance,
+                    Some(("async_hooks", "AsyncHook" | "AsyncResource"))
+                )
+                || matches!(native_instance, Some(("perf_hooks", _)))
+                    && matches!(prop_name, "observe" | "disconnect" | "takeRecords")
+            {
+                return Ok(Expr::TypeOf(Box::new(Expr::IndexGet {
+                    object: Box::new(lower_expr(ctx, member.obj.as_ref())?),
+                    index: Box::new(Expr::String(prop_name.to_string())),
+                    byte_offset: 0,
+                    byte_end: 0,
+                    element_offset: 0,
+                })));
             }
         }
     }
@@ -225,69 +201,68 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
         while let ast::Expr::Paren(p) = bare {
             bare = p.expr.as_ref();
         }
-        if let ast::Expr::Member(member) = bare {
-            if let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
+        if let ast::Expr::Member(member) = bare
+            && let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
                 (member.obj.as_ref(), &member.prop)
+        {
+            let obj_name = obj.sym.as_ref();
+            let prop_name = prop.sym.as_ref();
+            let is_global =
+                ctx.lookup_local(obj_name).is_none() && ctx.lookup_func(obj_name).is_none();
+            // Global helper `.length` reads normally fold to a numeric
+            // constant. Under `delete`, preserve the reference so the
+            // configurable synthesized closure slot is actually removed.
+            if is_global
+                && prop_name == "length"
+                && matches!(
+                    obj_name,
+                    "decodeURI"
+                        | "decodeURIComponent"
+                        | "encodeURI"
+                        | "encodeURIComponent"
+                        | "eval"
+                        | "isFinite"
+                        | "isNaN"
+                        | "parseFloat"
+                        | "parseInt"
+                )
             {
-                let obj_name = obj.sym.as_ref();
-                let prop_name = prop.sym.as_ref();
-                let is_global =
-                    ctx.lookup_local(obj_name).is_none() && ctx.lookup_func(obj_name).is_none();
-                // Global helper `.length` reads normally fold to a numeric
-                // constant. Under `delete`, preserve the reference so the
-                // configurable synthesized closure slot is actually removed.
-                if is_global
-                    && prop_name == "length"
-                    && matches!(
-                        obj_name,
-                        "decodeURI"
-                            | "decodeURIComponent"
-                            | "encodeURI"
-                            | "encodeURIComponent"
-                            | "eval"
-                            | "isFinite"
-                            | "isNaN"
-                            | "parseFloat"
-                            | "parseInt"
-                    )
-                {
-                    let object = lower_expr(ctx, member.obj.as_ref())?;
-                    return Ok(Expr::Delete(Box::new(Expr::PropertyGet {
-                        byte_end: 0,
-                        object: Box::new(object),
-                        property: "length".to_string(),
-                        byte_offset: crate::lower::member_token(member),
-                    })));
-                }
-                if is_global
-                    && obj_name == "Number"
-                    && matches!(
-                        prop_name,
-                        "NaN"
-                            | "POSITIVE_INFINITY"
-                            | "NEGATIVE_INFINITY"
-                            | "MAX_VALUE"
-                            | "MIN_VALUE"
-                            | "EPSILON"
-                            | "MAX_SAFE_INTEGER"
-                            | "MIN_SAFE_INTEGER"
-                    )
-                {
-                    return Ok(Expr::Bool(false));
-                }
-                // `Math`'s numeric constants are non-configurable, so
-                // `delete Math.PI` is `false` (Math's *methods* stay
-                // configurable, hence `delete Math.abs` is `true` and
-                // is left to the generic path). Test262 S8.12.7_A1.
-                if is_global
-                    && obj_name == "Math"
-                    && matches!(
-                        prop_name,
-                        "E" | "LN10" | "LN2" | "LOG10E" | "LOG2E" | "PI" | "SQRT1_2" | "SQRT2"
-                    )
-                {
-                    return Ok(Expr::Bool(false));
-                }
+                let object = lower_expr(ctx, member.obj.as_ref())?;
+                return Ok(Expr::Delete(Box::new(Expr::PropertyGet {
+                    byte_end: 0,
+                    object: Box::new(object),
+                    property: "length".to_string(),
+                    byte_offset: crate::lower::member_token(member),
+                })));
+            }
+            if is_global
+                && obj_name == "Number"
+                && matches!(
+                    prop_name,
+                    "NaN"
+                        | "POSITIVE_INFINITY"
+                        | "NEGATIVE_INFINITY"
+                        | "MAX_VALUE"
+                        | "MIN_VALUE"
+                        | "EPSILON"
+                        | "MAX_SAFE_INTEGER"
+                        | "MIN_SAFE_INTEGER"
+                )
+            {
+                return Ok(Expr::Bool(false));
+            }
+            // `Math`'s numeric constants are non-configurable, so
+            // `delete Math.PI` is `false` (Math's *methods* stay
+            // configurable, hence `delete Math.abs` is `true` and
+            // is left to the generic path). Test262 S8.12.7_A1.
+            if is_global
+                && obj_name == "Math"
+                && matches!(
+                    prop_name,
+                    "E" | "LN10" | "LN2" | "LOG10E" | "LOG2E" | "PI" | "SQRT1_2" | "SQRT2"
+                )
+            {
+                return Ok(Expr::Bool(false));
             }
         }
         // `delete <BindingIdentifier>` — deleting a reference to a
@@ -347,10 +322,10 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
         {
             crate::lower_bail!(unary.span, "Private fields can not be deleted");
         }
-        if let ast::Expr::OptChain(chain) = crate::patched_builtins::peel(&unary.arg) {
-            if matches!(&*chain.base, ast::OptChainBase::Member(_)) {
-                return lower_optional_delete(ctx, chain);
-            }
+        if let ast::Expr::OptChain(chain) = crate::patched_builtins::peel(&unary.arg)
+            && matches!(&*chain.base, ast::OptChainBase::Member(_))
+        {
+            return lower_optional_delete(ctx, chain);
         }
     }
     let uses_fetch = ctx.uses_fetch;

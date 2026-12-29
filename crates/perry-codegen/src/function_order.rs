@@ -14,7 +14,7 @@
 //!   record `{flag byte, name}`; the runtime appends the name to
 //!   `$PERRY_FUNCTION_ORDER_OUT` the first time the flag flips. A normal build
 //!   never references the hook, so it costs nothing when unused.
-//! * **Runtime recording** on Linux uses scripts/record_function_order.py:
+//! * **Runtime recording** on Linux uses scripts/build/record_function_order.py:
 //!   perf samples a symbol-preserving representative executable and emits
 //!   raw ELF symbols for hot generated, runtime and stdlib functions.
 //! * **Consuming** places listed functions together, in list order. Linux

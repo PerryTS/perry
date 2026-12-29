@@ -11,7 +11,7 @@ import sys
 import unittest
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/wasi'))
 
 import wasi_release as release
 
@@ -117,7 +117,7 @@ class BundleTests:
 
     def test_cli_cannot_stamp_a_different_version_onto_the_release_checkout(self):
         output = self.root / "wrong-version"
-        result = subprocess.run([sys.executable, str(release.ROOT / "scripts/wasi_release.py"),
+        result = subprocess.run([sys.executable, str(release.ROOT / "scripts/wasi/wasi_release.py"),
             "package", "--target", self.TARGET, "--runtime", str(self.runtime),
             "--output", str(output), "--revision", REVISION, "--version", "0.0.0-invalid"], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)

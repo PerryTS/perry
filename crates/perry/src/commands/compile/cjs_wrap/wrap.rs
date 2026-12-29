@@ -221,10 +221,10 @@ fn identifier_declared_at_top_level(source: &str, name: &str) -> bool {
                         continue;
                     };
                     let after = after.trim_start_matches(|c: char| c.is_whitespace() || c == '*');
-                    if let Some(tail) = after.strip_prefix(name) {
-                        if !tail.bytes().next().is_some_and(is_ident) {
-                            return true;
-                        }
+                    if let Some(tail) = after.strip_prefix(name)
+                        && !tail.bytes().next().is_some_and(is_ident)
+                    {
+                        return true;
                     }
                 }
             }
@@ -334,7 +334,6 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_body_offset(
 /// The graph collector and generated loader calls must use the same logical id.
 /// `closed_program`: the program is CommonJS-closed (R-CJS-FLAT, `flat`):
 /// the module is emitted flat when it is eligible, else as a factory.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     source: &str,
     source_path: &Path,
@@ -462,7 +461,6 @@ fn first_free_import_number(source: &str, names: &[String], count: usize) -> usi
 /// [`wrap_commonjs_with_addon_paths`] in one form: flat when
 /// `closed_program` and the module is eligible (E1, E2), else the factory.
 /// `None`: the flat form's body collides with its module scope (E3).
-#[allow(clippy::too_many_arguments)]
 fn wrap_form(
     source: &str,
     source_path: &Path,
@@ -498,25 +496,25 @@ fn wrap_form(
         source_cow = Cow::Owned(owned);
     }
 
-    if is_depd_index_path(source_path) {
-        if let Some(rewritten) = rewrite_depd_dynamic_wrapper(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_depd_index_path(source_path)
+        && let Some(rewritten) = rewrite_depd_dynamic_wrapper(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_function_bind_implementation_path(source_path) {
-        if let Some(rewritten) = rewrite_function_bind_dynamic_wrapper(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_function_bind_implementation_path(source_path)
+        && let Some(rewritten) = rewrite_function_bind_dynamic_wrapper(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_safer_buffer_path(source_path) {
-        if let Some(rewritten) = rewrite_safer_buffer_private_binding(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_safer_buffer_path(source_path)
+        && let Some(rewritten) = rewrite_safer_buffer_private_binding(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
-    if is_safe_buffer_path(source_path) {
-        if let Some(rewritten) = rewrite_safe_buffer_slow_buffer_fallback(source_cow.as_ref()) {
-            source_cow = Cow::Owned(rewritten);
-        }
+    if is_safe_buffer_path(source_path)
+        && let Some(rewritten) = rewrite_safe_buffer_slow_buffer_fallback(source_cow.as_ref())
+    {
+        source_cow = Cow::Owned(rewritten);
     }
     if let Some(rewritten) = fold_parcel_watcher_template_require(source_cow.as_ref(), target) {
         source_cow = Cow::Owned(rewritten);
@@ -676,9 +674,17 @@ fn wrap_form(
     let (kept_aliases, raw_aliases): (Vec<_>, Vec<_>) = extract_require_aliases_with_ranges(source)
         .into_iter()
         .partition(|(alias, _, _)| require_sites.redeclared.contains(alias));
+    // So does a class that mentions `this` when a class here has a key or
+    // parent that reads the module's own.
     let kept_aliases: Vec<String> = kept_aliases
         .into_iter()
         .map(|(alias, _, _)| alias)
+        .chain(
+            require_sites
+                .top_level_this
+                .in_class
+                .then(|| "this".to_string()),
+        )
         .collect();
     // Issue #665 (third pass): for each spec that has a unique CJS-side alias
     // `var/const/let X = require('Y')`, use X as the import local name instead
@@ -729,8 +735,8 @@ fn wrap_form(
         }
         plain_exports
             .iter()
+            .filter(|&n| !reexport_names.contains(n))
             .cloned()
-            .filter(|n| !reexport_names.contains(n))
             .collect()
     };
 
@@ -2137,6 +2143,17 @@ function __perry_require_static_{i}() {{
         "{cjs_preamble}\n    module.require = function moduleRequire(specifier) {{ return require(specifier); }};"
     );
 
+    // Node calls the module function on `module.exports`. A file that reads
+    // that `this` gets it as a binding (`perry_hir::lower::CJS_THIS`).
+    let cjs_preamble = if require_sites.top_level_this.read {
+        format!(
+            "{cjs_preamble}\n    const {} = __cjs_module.exports;",
+            perry_hir::lower::CJS_THIS
+        )
+    } else {
+        cjs_preamble
+    };
+
     // Wall 54: self-register this compiled module's exports under its absolute
     // source path so a runtime `require(absolutePath.js)` (turbopack/Next.js
     // page+chunk loading) resolves to it. Reuse the exact literal used for the
@@ -2348,10 +2365,10 @@ fn cyclic_missing_property_names(
         ))
         .expect("CJS cyclic alias access regex");
         for capture in access.captures_iter(&masked_source) {
-            if let Some(property) = capture.get(1).map(|name| name.as_str()) {
-                if !assigned_before.contains(property) {
-                    candidate_sites.push((capture.get(0).unwrap().start(), property.to_string()));
-                }
+            if let Some(property) = capture.get(1).map(|name| name.as_str())
+                && !assigned_before.contains(property)
+            {
+                candidate_sites.push((capture.get(0).unwrap().start(), property.to_string()));
             }
         }
     }

@@ -1,5 +1,5 @@
-//! Representation-selection Phase 2 (RFC `docs/representation-selection-rfc.md`
-//! §5.4): whole-module, ctx-free pre-pass that derives **call-site
+//! Representation-selection Phase 2 (`internals/representation.md`
+//! §4): whole-module, ctx-free pre-pass that derives **call-site
 //! representation judgments** for direct user-function calls, so codegen can
 //! emit one bounded specialized entry per function and route statically-proven
 //! sites to it with **no per-call guard**.
@@ -747,15 +747,13 @@ fn classify_store_key(index: &Expr) -> StoreKey {
 }
 
 fn record_expr_use(e: &Expr, depth: u32, scan: &mut ModuleScan) {
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if let (Expr::LocalGet(id), "charCodeAt") = (object.as_ref(), property.as_str()) {
-                scan.cca_receivers.insert(*id);
-            }
-        }
+        && let (Expr::LocalGet(id), "charCodeAt") = (object.as_ref(), property.as_str())
+    {
+        scan.cca_receivers.insert(*id);
     }
     match e {
         Expr::LocalGet(id) => {
@@ -1258,10 +1256,10 @@ fn judge_sites_in_body(
     let mut ready: HashSet<u32> = ta_ready_at_entry(env.ta, env.definite, body);
     for s in stmts {
         judge_stmt(s, env, env.number_arrays, &integer_locals, &ready, out);
-        if let Stmt::Let { id, .. } = s {
-            if env.ta.contains_key(id) || env.number_arrays.contains(id) {
-                ready.insert(*id);
-            }
+        if let Stmt::Let { id, .. } = s
+            && (env.ta.contains_key(id) || env.number_arrays.contains(id))
+        {
+            ready.insert(*id);
         }
     }
 }
@@ -1447,14 +1445,14 @@ fn judge_expr(
     ready: &HashSet<u32>,
     out: &mut HashMap<u32, Vec<Vec<SpecParamRep>>>,
 ) {
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-        if let Expr::FuncRef(fid) = callee.as_ref() {
-            let judged: Vec<SpecParamRep> = args
-                .iter()
-                .map(|a| judge_arg(a, env, number_arrays, integer_locals, ready))
-                .collect();
-            out.entry(*fid).or_default().push(judged);
-        }
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+        && let Expr::FuncRef(fid) = callee.as_ref()
+    {
+        let judged: Vec<SpecParamRep> = args
+            .iter()
+            .map(|a| judge_arg(a, env, number_arrays, integer_locals, ready))
+            .collect();
+        out.entry(*fid).or_default().push(judged);
     }
     // A closure body runs at an unknown time relative to this body's
     // bindings: it is judged as its own body, ready with only the bindings
@@ -1528,18 +1526,15 @@ pub fn collect_spec_abi_facts_with(
             if let Stmt::Let {
                 id, init: Some(e), ..
             } = s
+                && scan.let_counts.get(id).copied() == Some(1)
+                && !scan.writes.contains(id)
+                && !scan.closure_refs.contains(id)
+                && let Some(len) = array_literal_len(e)
             {
-                if scan.let_counts.get(id).copied() == Some(1)
-                    && !scan.writes.contains(id)
-                    && !scan.closure_refs.contains(id)
-                {
-                    if let Some(len) = array_literal_len(e) {
-                        let exact = !scan.len_unsafe_uses.contains(id);
-                        array_literal_locals.insert(*id, exact.then_some(len));
-                        if is_number_array_literal(e) {
-                            number_array_bindings.insert(*id);
-                        }
-                    }
+                let exact = !scan.len_unsafe_uses.contains(id);
+                array_literal_locals.insert(*id, exact.then_some(len));
+                if is_number_array_literal(e) {
+                    number_array_bindings.insert(*id);
                 }
             }
         }
@@ -1563,18 +1558,16 @@ pub fn collect_spec_abi_facts_with(
                 init: Some(e),
                 ..
             } = s
+                && scan.let_counts.get(id).copied() == Some(1)
+                && !scan.writes.contains(id)
+                && !scan.closure_refs.contains(id)
+                && !scan.boxed_prealloc.contains(id)
+                && !scan.other_bindings.contains(id)
             {
-                if scan.let_counts.get(id).copied() == Some(1)
-                    && !scan.writes.contains(id)
-                    && !scan.closure_refs.contains(id)
-                    && !scan.boxed_prealloc.contains(id)
-                    && !scan.other_bindings.contains(id)
-                {
-                    if let Some(len) = typed_array_length_literal(e) {
-                        length_locals.insert(*id, Some(len));
-                    } else if operator_result_is_never_object(e) {
-                        length_locals.insert(*id, None);
-                    }
+                if let Some(len) = typed_array_length_literal(e) {
+                    length_locals.insert(*id, Some(len));
+                } else if operator_result_is_never_object(e) {
+                    length_locals.insert(*id, None);
                 }
             }
         }

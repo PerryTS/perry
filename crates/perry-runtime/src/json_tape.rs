@@ -821,10 +821,9 @@ unsafe fn materialize_string_value(source: &TapeSource<'_, '_>, offset: usize) -
             // / v0.5.215.
             if slice.len() <= crate::value::SHORT_STRING_MAX_LEN
                 && !crate::string::bytes_have_lone_surrogate(slice)
+                && let Some(sso) = JSValue::try_short_string(slice)
             {
-                if let Some(sso) = JSValue::try_short_string(slice) {
-                    return sso;
-                }
+                return sso;
             }
             let ptr = if source.is_lazy() {
                 let owned = slice.to_vec();
@@ -837,10 +836,9 @@ unsafe fn materialize_string_value(source: &TapeSource<'_, '_>, offset: usize) -
         Some(ParsedStr::Owned(vec)) => {
             if vec.len() <= crate::value::SHORT_STRING_MAX_LEN
                 && !crate::string::bytes_have_lone_surrogate(&vec)
+                && let Some(sso) = JSValue::try_short_string(&vec)
             {
-                if let Some(sso) = JSValue::try_short_string(&vec) {
-                    return sso;
-                }
+                return sso;
             }
             let ptr = crate::string::js_string_from_builder_bytes(&vec);
             JSValue::string_ptr(ptr)
@@ -1673,10 +1671,10 @@ pub(crate) fn reparse_materializations() -> u64 {
 ///   * `array_push_parse_fast` fills fresh arrays through
 ///     `note_array_slot_layout_only`, which deliberately skips the
 ///     generational barrier on the strength of that same suppression.
-/// `js_json_parse` buys all three with `gc_suppress()`; so must this. The
-/// window here is a nesting-safe `GcSuppressScope`, because
-/// `force_materialize_lazy` is reachable from inside stringify and the flat
-/// `gc_unsuppress()` would end an outer window early.
+///     `js_json_parse` buys all three with `gc_suppress()`; so must this. The
+///     window here is a nesting-safe `GcSuppressScope`, because
+///     `force_materialize_lazy` is reachable from inside stringify and the flat
+///     `gc_unsuppress()` would end an outer window early.
 ///
 /// Returns the refreshed header alongside the result: this function
 /// allocates, so the caller's `hdr` is stale on EVERY exit, including the
@@ -1829,34 +1827,34 @@ pub(crate) unsafe fn force_materialize_lazy_impl(
     // own slot. Cached slots are kept (identity).
     let source = TapeSource::Lazy { hdr_handle };
     let root = (*hdr).root_idx as usize;
-    if let Some(root_entry) = source.entry(root) {
-        if root_entry.kind == KIND_ARR_START {
-            let end = root_entry.link as usize;
-            let mut idx = root + 1;
-            for i in 0..cached_length {
-                if idx >= end {
-                    break;
-                }
+    if let Some(root_entry) = source.entry(root)
+        && root_entry.kind == KIND_ARR_START
+    {
+        let end = root_entry.link as usize;
+        let mut idx = root + 1;
+        for i in 0..cached_length {
+            if idx >= end {
+                break;
+            }
+            let hdr = hdr_handle.get_raw_mut_ptr::<LazyArrayHeader>();
+            if lazy_cached_element(hdr, i).is_none() {
+                let elem_scope = crate::gc::RuntimeHandleScope::new();
+                let mut walk_idx = idx;
+                let value = materialize_value_source(&source, &elem_scope, &mut walk_idx);
+                let value_handle = elem_scope.root_nanbox_u64(value.bits());
                 let hdr = hdr_handle.get_raw_mut_ptr::<LazyArrayHeader>();
                 if lazy_cached_element(hdr, i).is_none() {
-                    let elem_scope = crate::gc::RuntimeHandleScope::new();
-                    let mut walk_idx = idx;
-                    let value = materialize_value_source(&source, &elem_scope, &mut walk_idx);
-                    let value_handle = elem_scope.root_nanbox_u64(value.bits());
-                    let hdr = hdr_handle.get_raw_mut_ptr::<LazyArrayHeader>();
-                    if lazy_cached_element(hdr, i).is_none() {
-                        store_lazy_slot(hdr, i as usize, value_handle.get_nanbox_u64());
-                    }
+                    store_lazy_slot(hdr, i as usize, value_handle.get_nanbox_u64());
                 }
-                let Some(entry) = source.entry(idx) else {
-                    break;
-                };
-                let k = entry.kind;
-                if k == KIND_OBJ_START || k == KIND_ARR_START {
-                    idx = entry.link as usize + 1;
-                } else {
-                    idx += 1;
-                }
+            }
+            let Some(entry) = source.entry(idx) else {
+                break;
+            };
+            let k = entry.kind;
+            if k == KIND_OBJ_START || k == KIND_ARR_START {
+                idx = entry.link as usize + 1;
+            } else {
+                idx += 1;
             }
         }
     }

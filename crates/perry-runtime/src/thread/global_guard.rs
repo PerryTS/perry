@@ -19,13 +19,17 @@ unsafe fn refuse(verb: &str, name: *const u8, len: u32) -> ! {
     crate::exception::throw_core(error)
 }
 
-/// A worker is about to store into the file-level variable `name`.
+/// An agent other than the main one is about to store into the file-level
+/// variable `name`. Returns for a Worker, which has its own.
 ///
 /// # Safety
 /// `name` points to `len` bytes.
 #[unsafe(no_mangle)]
 #[cold]
 pub unsafe extern "C" fn js_thread_global_write_refused(name: *const u8, len: u32) {
+    if !super::agent_slots::is_thread_worker() {
+        return;
+    }
     refuse("write", name, len)
 }
 
@@ -42,4 +46,16 @@ pub unsafe extern "C" fn js_thread_global_read_refused(value: f64, name: *const 
         return;
     }
     refuse("read the object or string held by", name, len)
+}
+
+/// `value`, a variable that a class captured, unless this worker was not given
+/// it (`agent_slots`): then a TypeError.
+#[inline]
+pub(crate) fn refuse_other_agent_capture(value: f64) -> f64 {
+    if value.to_bits() == crate::codegen_abi::TAG_OTHER_AGENT {
+        let name = b"a variable that a class captured";
+        // SAFETY: a live slice.
+        unsafe { refuse("read the value of", name.as_ptr(), name.len() as u32) }
+    }
+    value
 }

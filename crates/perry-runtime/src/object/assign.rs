@@ -335,16 +335,15 @@ unsafe fn positional_assign_target_is_safe(
             return false;
         };
 
-        if !target_keys.is_null() {
-            if let Some(pos) =
+        if !target_keys.is_null()
+            && let Some(pos) =
                 crate::object::keys_find_slot_by_bytes(target_keys, target_keys.count(), key_bytes)
-            {
-                let entry = super::key_attrs::keys_entry(target_keys.arr(), pos as u32);
-                if !super::key_attrs::entry_is_plain_overwrite(entry) {
-                    return false;
-                }
-                continue;
+        {
+            let entry = super::key_attrs::keys_entry(target_keys.arr(), pos);
+            if !super::key_attrs::entry_is_plain_overwrite(entry) {
+                return false;
             }
+            continue;
         }
         for keys in &prototype_keys[..prototype_count] {
             let keys = *keys.assume_init_ref();
@@ -353,7 +352,7 @@ unsafe fn positional_assign_target_is_safe(
             }
             if let Some(pos) = crate::object::keys_find_slot_by_bytes(keys, keys.count(), key_bytes)
             {
-                let entry = super::key_attrs::keys_entry(keys.arr(), pos as u32);
+                let entry = super::key_attrs::keys_entry(keys.arr(), pos);
                 if !super::key_attrs::entry_is_plain_writable_data(entry) {
                     return false;
                 }
@@ -1469,8 +1468,8 @@ pub(super) unsafe fn copy_symbol_keys(
     let Some(symbols_h) = symbols else {
         return;
     };
-    let count = symbols_h
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    let count =
+        symbols_h.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..count {
         let sym = symbols_h
             .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
@@ -1547,10 +1546,9 @@ pub(super) unsafe fn own_enumerable_value_by_name(
     let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     if let Some(name_bytes) =
         crate::string::js_string_key_bytes(JSValue::from_bits(key_bits), &mut sso_buf)
+        && get_property_attrs_bytes(src as usize, name_bytes).is_some_and(|a| !a.enumerable())
     {
-        if get_property_attrs_bytes(src as usize, name_bytes).is_some_and(|a| !a.enumerable()) {
-            return None;
-        }
+        return None;
     }
     let key_ptr =
         crate::value::js_get_string_pointer_unified(key_f64) as *const crate::StringHeader;
@@ -1574,7 +1572,6 @@ pub(super) unsafe fn own_enumerable_value_by_name(
 /// # Safety
 /// The handles root a live target, source and source keys array.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn copy_string_key<const RECHECK: bool>(
     define: bool,
     target_is_array: bool,
@@ -1635,10 +1632,10 @@ unsafe fn copy_string_key<const RECHECK: bool>(
         return false;
     }
     let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    if let Some(name_bytes) = crate::string::js_string_key_bytes(key_val, &mut sso_buf) {
-        if get_property_attrs_bytes(src_raw, name_bytes).is_some_and(|a| !a.enumerable()) {
-            return false;
-        }
+    if let Some(name_bytes) = crate::string::js_string_key_bytes(key_val, &mut sso_buf)
+        && get_property_attrs_bytes(src_raw, name_bytes).is_some_and(|a| !a.enumerable())
+    {
+        return false;
     }
     // Per-iteration scope so the key/value roots are cut each time
     // round rather than growing the handle stack by 2 per key.

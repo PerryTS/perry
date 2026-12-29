@@ -73,6 +73,27 @@ try { f(process.argv.length); } catch (e) { console.log((e as any).b); }
     );
 }
 
+/// Unknown code that publishes on a channel or traces a function runs the
+/// native itself: what that throws completes in the unknown code, not in a
+/// catch of the program around known code.
+#[test]
+fn a_native_unknown_code_calls_throws_into_that_code() {
+    let pf = facts(&unseen(
+        r#"
+import * as dc from "node:diagnostics_channel";
+declare const ext: any;
+class Q { b = 2; }
+function f(n: number) { if (n > 0) throw new Q(); return n; }
+ext(dc);
+ext(dc.tracingChannel("t").traceSync);
+dc.subscribe("a", (m: any) => { throw m; });
+try { f(process.argv.length); } catch (e) { console.log((e as any).b); }
+"#,
+    ));
+    let (top, rs) = recv(&pf, "b");
+    assert!(!top && has(&rs, "Q"), "{rs:?}\n{}", pf.dump_text());
+}
+
 /// A program throw reaches the catch through the call that runs it (the bind
 /// edge, callee region -> call region), also two calls deep.
 #[test]

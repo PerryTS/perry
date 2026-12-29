@@ -565,7 +565,6 @@ pub(crate) fn find_near<'mem, S: ImmutableSubject<Error = OwnerError>>(
 /// [`find_near`] answering the full match and position, with the captures (under
 /// `All`, on a match) written to the caller's slot instead of moved out.
 /// `follows` says a later search will continue from the returned position.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn find_near_into<'mem, S: ImmutableSubject<Error = OwnerError>>(
     program: &BoundProgram<GcProgram<'_>>,
     subject: &BoundSubject<S>,
@@ -604,7 +603,6 @@ pub(crate) fn find_near_into<'mem, S: ImmutableSubject<Error = OwnerError>>(
 /// why every poll is safe. `hint` asks for the cross-call position hint of a
 /// non-ASCII subject (#10164), which only g/y searches can use. Returns the
 /// RegExp's address after the search, which moved only if the search polled.
-#[allow(clippy::too_many_arguments)]
 #[inline]
 pub(crate) fn find_in_place<'mem>(
     re: *const super::RegExpHeader,
@@ -720,7 +718,6 @@ fn count_search(quantum: usize) -> Result<(), EngineError> {
 /// in [`resume_lent`] and one the lent cell cannot serve in [`search_owned`],
 /// both outlined, so the decided search carries neither their state nor
 /// their frame.
-#[allow(clippy::too_many_arguments)]
 #[inline]
 fn find_near_lent<'mem, R, RP, RS, H>(
     resources: &R,
@@ -825,7 +822,6 @@ enum Resumed {
 /// poll between quanta, or report the frames or undo entries it needs.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn resume_lent<'mem, R, RP, RS, H>(
     mut search: Search<'_, R, Scratch<'_>>,
     hooks: &H,
@@ -1042,11 +1038,11 @@ where
         }
         let found = loop {
             let found = dfa::find(program, input, start, &mut *cache, budget);
-            if let Ok(dfa::Found::Declined(why)) = found {
-                if let Some(storage) = storage_for(program, cache, why) {
-                    cache = storage;
-                    continue;
-                }
+            if let Ok(dfa::Found::Declined(why)) = found
+                && let Some(storage) = storage_for(program, cache, why)
+            {
+                cache = storage;
+                continue;
             }
             break found;
         };
@@ -1120,11 +1116,11 @@ fn capture_pass<'mem>(
     let output = Slots::put(captures, memory, program.capture_count())?;
     let found = loop {
         let found = dfa::captures(program, input, start, &mut *cache, budget, output);
-        if let Ok(dfa::Found::Declined(why)) = found {
-            if let Some(storage) = storage_for(program, cache, why) {
-                cache = storage;
-                continue;
-            }
+        if let Ok(dfa::Found::Declined(why)) = found
+            && let Some(storage) = storage_for(program, cache, why)
+        {
+            cache = storage;
+            continue;
         }
         break found;
     };
@@ -1150,7 +1146,6 @@ fn capture_pass<'mem>(
 /// owned buffers when the lent cell cannot serve it. Every poll it runs goes
 /// through `hooks` ([`PollRoots`]). The position is `None` when the automaton
 /// answered alone.
-#[allow(clippy::too_many_arguments)]
 fn search<'mem, P, S, H>(
     resources: &BoundResources<'_, P, S>,
     hooks: &H,
@@ -1243,7 +1238,6 @@ where
 
 /// The evaluator's search: lent scratch first, owned buffers when the lent
 /// cell cannot serve it.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn evaluate<'mem, R, RP, RS, H>(
     resources: &R,
@@ -1284,7 +1278,6 @@ where
 /// [`search`] over buffers this search owns.
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn search_owned<'mem, R, RP, RS, H>(
     resources: &R,
     hooks: &H,

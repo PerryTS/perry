@@ -14,7 +14,7 @@
 //! and, on a descriptor whose fields are accessors, run USER JS. A raw Rust
 //! local is neither a shadow slot nor a temp root nor reachable from any
 //! registered scanner, so an evacuating minor could neither keep it alive nor
-//! rewrite it — and `scripts/gc_root_dominance_check.py` reads emitted LLVM IR,
+//! rewrite it — and `scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR,
 //! so it is structurally blind to the whole class.
 //!
 //! The receiver is the worse half: `obj as usize` is the OWNER KEY of the
@@ -686,8 +686,10 @@ fn descriptor_snapshot_public_raw_and_tagged_operands_move_during_key_conversion
     register_descriptor_cache_scanners();
     unsafe {
         for reflect in [false, true] {
-            for raw_receiver in [false] {
-                for raw_bag in [false] {
+            {
+                let raw_receiver = false;
+                {
+                    let raw_bag = false;
                     let scope = RuntimeHandleScope::new();
                     let receiver =
                         scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
@@ -768,8 +770,10 @@ fn descriptor_snapshot_collection_raw_and_tagged_operands_move_during_decode() {
     register_handle_scanner();
     register_descriptor_cache_scanners();
     unsafe {
-        for raw_target in [false] {
-            for raw_properties in [false] {
+        {
+            let raw_target = false;
+            {
+                let raw_properties = false;
                 let scope = RuntimeHandleScope::new();
                 let target =
                     scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));

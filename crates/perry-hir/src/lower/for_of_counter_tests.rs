@@ -37,10 +37,9 @@ fn synthetic_counter_inits(stmts: &[Stmt]) -> Vec<Expr> {
                 init: Some(init),
                 ..
             } = s
+                && name.starts_with("__idx_")
             {
-                if name.starts_with("__idx_") {
-                    out.push(init.clone());
-                }
+                out.push(init.clone());
             }
             match s {
                 Stmt::If {

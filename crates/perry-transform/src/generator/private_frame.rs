@@ -103,25 +103,24 @@ fn closed_effects(module: &Module) -> bool {
     let mut targets = HashSet::new();
     let mut unknown = HashSet::new();
     let mut calls = |e: &Expr| {
-        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-            if let Expr::FuncRef(fid) = callee.as_ref() {
-                if let Some(f) = functions.get(fid) {
-                    for (index, p) in f.params.iter().enumerate() {
-                        match args.get(index) {
-                            Some(Expr::Closure {
-                                is_async: false,
-                                is_generator: false,
-                                ..
-                            }) => {
-                                targets.insert(p.id);
-                            }
-                            Some(Expr::FuncRef(fid)) if functions.contains_key(fid) => {
-                                targets.insert(p.id);
-                            }
-                            _ => {
-                                unknown.insert(p.id);
-                            }
-                        }
+        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+            && let Expr::FuncRef(fid) = callee.as_ref()
+            && let Some(f) = functions.get(fid)
+        {
+            for (index, p) in f.params.iter().enumerate() {
+                match args.get(index) {
+                    Some(Expr::Closure {
+                        is_async: false,
+                        is_generator: false,
+                        ..
+                    }) => {
+                        targets.insert(p.id);
+                    }
+                    Some(Expr::FuncRef(fid)) if functions.contains_key(fid) => {
+                        targets.insert(p.id);
+                    }
+                    _ => {
+                        unknown.insert(p.id);
                     }
                 }
             }
@@ -630,17 +629,16 @@ fn lower_list(
         let resume_id = *func_id;
         fn catch_binders(stmts: &mut [Stmt], map: &HashMap<u32, u32>) {
             for s in stmts {
-                if let Stmt::Let { id, .. } = s {
-                    if let Some(fresh) = map.get(id) {
-                        *id = *fresh;
-                    }
+                if let Stmt::Let { id, .. } = s
+                    && let Some(fresh) = map.get(id)
+                {
+                    *id = *fresh;
                 }
-                if let Stmt::Try { catch: Some(c), .. } = s {
-                    if let Some((id, _)) = &mut c.param {
-                        if let Some(fresh) = map.get(id) {
-                            *id = *fresh;
-                        }
-                    }
+                if let Stmt::Try { catch: Some(c), .. } = s
+                    && let Some((id, _)) = &mut c.param
+                    && let Some(fresh) = map.get(id)
+                {
+                    *id = *fresh;
                 }
                 if let Stmt::For {
                     init: Some(init), ..
@@ -785,44 +783,42 @@ fn rewrite_uses(stmts: &mut [Stmt], id: LocalId, fid: FuncId) {
             byte_offset,
             ..
         } = e
+            && module == "__perry_runtime"
+            && matches!(args.first(),Some(Expr::LocalGet(other)) if *other==id)
         {
-            if module == "__perry_runtime"
-                && matches!(args.first(),Some(Expr::LocalGet(other)) if *other==id)
-            {
-                match method.as_str() {
-                    "iteratorNextMethod" => {
-                        *e = Expr::Undefined;
-                        return;
-                    }
-                    "iteratorStep" => {
-                        *e = runtime(
-                            "privateResumeFrameStep",
-                            vec![
-                                args[0].clone(),
-                                Expr::Integer(i64::from(fid)),
-                                args[2].clone(),
-                            ],
-                            *byte_offset,
-                        );
-                        return;
-                    }
-                    "iteratorCloseIfNotDone" | "iteratorCloseOnThrow" => {
-                        let on_throw = method == "iteratorCloseOnThrow";
-                        let mut a = vec![args[0].clone(), Expr::Integer(i64::from(fid))];
-                        a.extend(args.iter().skip(1).cloned());
-                        *e = runtime(
-                            if on_throw {
-                                "privateResumeFrameCloseOnThrow"
-                            } else {
-                                "privateResumeFrameClose"
-                            },
-                            a,
-                            *byte_offset,
-                        );
-                        return;
-                    }
-                    _ => {}
+            match method.as_str() {
+                "iteratorNextMethod" => {
+                    *e = Expr::Undefined;
+                    return;
                 }
+                "iteratorStep" => {
+                    *e = runtime(
+                        "privateResumeFrameStep",
+                        vec![
+                            args[0].clone(),
+                            Expr::Integer(i64::from(fid)),
+                            args[2].clone(),
+                        ],
+                        *byte_offset,
+                    );
+                    return;
+                }
+                "iteratorCloseIfNotDone" | "iteratorCloseOnThrow" => {
+                    let on_throw = method == "iteratorCloseOnThrow";
+                    let mut a = vec![args[0].clone(), Expr::Integer(i64::from(fid))];
+                    a.extend(args.iter().skip(1).cloned());
+                    *e = runtime(
+                        if on_throw {
+                            "privateResumeFrameCloseOnThrow"
+                        } else {
+                            "privateResumeFrameClose"
+                        },
+                        a,
+                        *byte_offset,
+                    );
+                    return;
+                }
+                _ => {}
             }
         }
         if let Expr::NativeMethodCall {
@@ -831,15 +827,13 @@ fn rewrite_uses(stmts: &mut [Stmt], id: LocalId, fid: FuncId) {
             args,
             ..
         } = e
+            && module == "__perry_runtime"
+            && method == "privateResumeFrame"
+            && let Some(Expr::LinkGeneratorPrototype { obj, .. }) = args.first_mut()
+            && let Expr::Closure { body, .. } = obj.as_mut()
         {
-            if module == "__perry_runtime" && method == "privateResumeFrame" {
-                if let Some(Expr::LinkGeneratorPrototype { obj, .. }) = args.first_mut() {
-                    if let Expr::Closure { body, .. } = obj.as_mut() {
-                        *body = super::private_frame_records::normalize(body, id);
-                        rewrite_uses(body, id, fid);
-                    }
-                }
-            }
+            *body = super::private_frame_records::normalize(body, id);
+            rewrite_uses(body, id, fid);
         }
         perry_hir::walker::walk_expr_children_mut(e, &mut |e| expr(e, id, fid));
     }
@@ -924,23 +918,23 @@ fn lower_owned_resume(
                 init: Some(value),
                 ..
             } = s
+                && Some(*id) == step
             {
-                if Some(*id) == step {
-                    if let Expr::NativeMethodCall {
-                        module,
-                        method,
-                        args,
-                        ..
-                    } = value
+                if let Expr::NativeMethodCall {
+                    module,
+                    method,
+                    args,
+                    ..
+                } = value
+                {
+                    if module == "__perry_runtime"
+                        && method == "privateAsyncResumeFrame"
+                        && let Some(closure) = args.first_mut()
                     {
-                        if module == "__perry_runtime" && method == "privateAsyncResumeFrame" {
-                            if let Some(closure) = args.first_mut() {
-                                body(closure, templates, uses, next_local, next_func);
-                            }
-                        }
-                    } else {
-                        body(value, templates, uses, next_local, next_func);
+                        body(closure, templates, uses, next_local, next_func);
                     }
+                } else {
+                    body(value, templates, uses, next_local, next_func);
                 }
             }
         }

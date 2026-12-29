@@ -1,0 +1,1 @@
+Program facts: a call of the Function constructor, `eval` or a `node:vm` function is recognized as running code from text where the callee may also be an unknown value, whatever order the analysis works in. Nothing else is taken from such a function there: the unknown value already covers it.

@@ -939,6 +939,12 @@ fn nm_register_const(b: NmBucket, f: NmConstFn) {
     NM_CONST_REGISTRY[b as usize].store(f as *mut (), Ordering::Relaxed);
 }
 
+/// The legacy aggregate constants module has no method-dispatch bucket.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_nm_install_constants() {
+    super::native_module::constant_getters::constants();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -989,8 +995,8 @@ mod tests {
     /// - the `cfg(test)` lazy install-all (RAII-suppressed), else the
     ///   `nm_attach_lookup` the mint performs self-heals the whole registry
     ///   and the test cannot fail.
-    /// The brief null window on the process-global slot is unobservable under
-    /// CI's serial `RUST_TEST_THREADS=1` mode.
+    ///   The brief null window on the process-global slot is unobservable under
+    ///   CI's serial `RUST_TEST_THREADS=1` mode.
     #[test]
     fn buffer_constructor_mint_arms_the_buffer_dispatch_bucket() {
         struct LazyInstallGuard;
@@ -1102,10 +1108,4 @@ mod tests {
              node:test emits no js_nm_install_stream of its own"
         );
     }
-}
-
-/// The legacy aggregate constants module has no method-dispatch bucket.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_nm_install_constants() {
-    super::native_module::constant_getters::constants();
 }

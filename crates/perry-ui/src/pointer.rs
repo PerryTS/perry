@@ -183,10 +183,8 @@ pub fn hover(widget: i64, inside: bool) {
             .get_mut(&widget)
             .is_some_and(|listeners| std::mem::replace(&mut listeners.inside, inside) != inside)
     });
-    if changed {
-        if let Some(callback) = callback(widget, Event::Hover) {
-            callback.call(|| js::boolean(inside));
-        }
+    if changed && let Some(callback) = callback(widget, Event::Hover) {
+        callback.call(|| js::boolean(inside));
     }
 }
 

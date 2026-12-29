@@ -12,8 +12,8 @@
 //!     message;
 //!   * libuv-internal codes (`EAI_*`, `UNKNOWN`, `EOF`, …) have no system
 //!     errno, so they use libuv's fixed negative key.
-//! Both message-set and the entry list were taken verbatim from Node's
-//! `util.getSystemErrorMap()`.
+//!     Both message-set and the entry list were taken verbatim from Node's
+//!     `util.getSystemErrorMap()`.
 
 use crate::value::JSValue;
 use crate::value::boxed_text::create_string_f64;

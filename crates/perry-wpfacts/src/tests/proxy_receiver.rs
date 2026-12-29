@@ -83,7 +83,7 @@ fn a_get_traps_symbol_arm_answers_only_symbol_keys() {
     let by_name = site(&facts, "lengthRead");
     assert_eq!(by_name.receiver_values.len(), 1, "{by_name:?}");
     let by_symbol = site(&facts, "symbolRead");
-    assert!(by_symbol.receiver_values.len() >= 1, "{by_symbol:?}");
+    assert!(!by_symbol.receiver_values.is_empty(), "{by_symbol:?}");
     for s in &facts.sites {
         assert!(!s.top, "{s:?}");
     }

@@ -189,11 +189,13 @@ fn diagnostic_solver_call_reports_its_program_call() {
         v.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
     };
     // A runtime protocol step (`"protocol":true`, a ToPrimitive of a value
-    // the callback may return) is made for no program call.
+    // the callback may return) is made for no program call, nor is a call
+    // of a native the unseen module runs itself (`"unseen":true`).
     let calls: Vec<(u32, Option<u32>)> = lines
         .iter()
         .filter(|l| l.contains("\"record\":\"unknown-call\""))
         .filter(|l| !l.contains("\"protocol\":true"))
+        .filter(|l| !l.contains("\"unseen\":true"))
         .map(|l| (num(l, "call").unwrap(), num(l, "source")))
         .collect();
     let program_calls: Vec<u32> = lines

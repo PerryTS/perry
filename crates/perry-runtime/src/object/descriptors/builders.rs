@@ -140,18 +140,18 @@ pub(super) unsafe fn string_primitive_descriptor(str_value: f64, key_value: f64)
         return build_data_descriptor(utf16_len as f64, false, false, false);
     }
 
-    if let Some(index) = super::canonical_array_index(name) {
-        if index < utf16_len {
-            // String exotic indices are UTF-16 code units, including lone
-            // surrogate halves. Use the same read path as s[index]; `.chars()`
-            // counts Unicode scalars and returned the wrong descriptors.
-            let string = crate::value::js_get_string_pointer_unified(f64::from_bits(
-                str_handle.get_nanbox_u64(),
-            )) as *const crate::StringHeader;
-            let cstr = crate::string::js_string_char_at(string, index as i32);
-            let char_val = f64::from_bits(JSValue::string_ptr(cstr).bits());
-            return build_data_descriptor(char_val, false, true, false);
-        }
+    if let Some(index) = super::canonical_array_index(name)
+        && index < utf16_len
+    {
+        // String exotic indices are UTF-16 code units, including lone
+        // surrogate halves. Use the same read path as s[index]; `.chars()`
+        // counts Unicode scalars and returned the wrong descriptors.
+        let string = crate::value::js_get_string_pointer_unified(f64::from_bits(
+            str_handle.get_nanbox_u64(),
+        )) as *const crate::StringHeader;
+        let cstr = crate::string::js_string_char_at(string, index as i32);
+        let char_val = f64::from_bits(JSValue::string_ptr(cstr).bits());
+        return build_data_descriptor(char_val, false, true, false);
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }

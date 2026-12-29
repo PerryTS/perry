@@ -2,7 +2,7 @@
 //! a by-name method call.
 
 use crate::FactsConfig;
-use perry_hir::folded_call::{SITE_TYPED_ARRAY, Site};
+use perry_hir::folded_call::{SITE_TYPED_ARRAY, SITE_TYPED_ARRAY_MEMBER_OR_NULLISH, Site};
 
 const SRC: &str = r#"
 class Sub extends Float64Array { tag(): string { return "s"; } }
@@ -71,11 +71,10 @@ fn callee(pf: &crate::ProgramFacts, text: &str, key: &str) -> Option<u16> {
 #[test]
 fn a_typed_array_receiver_has_the_fact() {
     let pf = solve(None);
-    assert_eq!(callee(&pf, "a.fill(1)", "fill"), Some(SITE_TYPED_ARRAY));
-    assert_eq!(
-        callee(&pf, "this.k.fill(1)", "fill"),
-        Some(SITE_TYPED_ARRAY)
-    );
+    // The member is the built-in too (R-TA-MEMBER).
+    let both = SITE_TYPED_ARRAY | SITE_TYPED_ARRAY_MEMBER_OR_NULLISH;
+    assert_eq!(callee(&pf, "a.fill(1)", "fill"), Some(both));
+    assert_eq!(callee(&pf, "this.k.fill(1)", "fill"), Some(both));
 }
 
 /// A folded node (`b.at(0)` is `Expr::ArrayAt`) has a site of its own, named

@@ -34,7 +34,7 @@ unsafe fn validate_callback(callback: f64) -> *const ClosureHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let msg = scope.root_string_ptr(msg);
-    crate::exception::throw_core(msg.with_mut_ptr(|msg| crate::error::CoreError::type_error(msg)))
+    crate::exception::throw_core(msg.with_mut_ptr(crate::error::CoreError::type_error))
 }
 
 /// #3093 — invoke a validated callback with the forwarded rest arguments.
@@ -57,7 +57,7 @@ unsafe fn call_with_forwarded_args(cb: *const ClosureHeader, args_array: i64) ->
     let data = if arr.is_null() || len == 0 {
         std::ptr::null()
     } else {
-        crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
+        crate::array::array_elements_ptr(arr) as *const f64
     };
     js_closure_call_array(
         closure_env,
@@ -144,7 +144,7 @@ fn throw_invalid_receiver() -> ! {
     let scope = crate::gc::RuntimeHandleScope::new();
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let msg = scope.root_string_ptr(msg);
-    crate::exception::throw_core(msg.with_mut_ptr(|msg| crate::error::CoreError::type_error(msg)))
+    crate::exception::throw_core(msg.with_mut_ptr(crate::error::CoreError::type_error))
 }
 
 pub(crate) fn resolve_async_local_storage_token(receiver: i64) -> Option<i64> {

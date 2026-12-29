@@ -1,9 +1,0 @@
-[package]
-name = "perry-codegen-js"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "JavaScript minifier of Perry's web output"
-
-[lints]
-workspace = true

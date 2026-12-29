@@ -169,27 +169,27 @@ pub(crate) fn collect_literal_finals(
         if let Expr::Closure { body, .. } = e {
             stmts(body, module, prefix, reps, widths, out);
         }
-        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-            if let Expr::Closure { params, body, .. } = callee.as_ref() {
-                // An IIFE binds its parameters to its arguments and runs its
-                // body once: walk that body once, with the bindings, then the
-                // arguments and parameter defaults. Visiting the callee as a
-                // child would walk the body (and the arguments) a second
-                // time, which doubles per nesting level.
-                let seeds: Vec<(u32, &Expr)> = params
-                    .iter()
-                    .zip(args)
-                    .map(|(param, arg)| (param.id, arg))
-                    .collect();
-                block(&seeds, body, module, prefix, reps, widths, out);
-                for default in params.iter().filter_map(|param| param.default.as_ref()) {
-                    expr(default, module, prefix, reps, widths, out);
-                }
-                for arg in args {
-                    expr(arg, module, prefix, reps, widths, out);
-                }
-                return;
+        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+            && let Expr::Closure { params, body, .. } = callee.as_ref()
+        {
+            // An IIFE binds its parameters to its arguments and runs its
+            // body once: walk that body once, with the bindings, then the
+            // arguments and parameter defaults. Visiting the callee as a
+            // child would walk the body (and the arguments) a second
+            // time, which doubles per nesting level.
+            let seeds: Vec<(u32, &Expr)> = params
+                .iter()
+                .zip(args)
+                .map(|(param, arg)| (param.id, arg))
+                .collect();
+            block(&seeds, body, module, prefix, reps, widths, out);
+            for default in params.iter().filter_map(|param| param.default.as_ref()) {
+                expr(default, module, prefix, reps, widths, out);
             }
+            for arg in args {
+                expr(arg, module, prefix, reps, widths, out);
+            }
+            return;
         }
         perry_hir::walker::walk_expr_children(e, &mut |child| {
             expr(child, module, prefix, reps, widths, out)
@@ -257,10 +257,9 @@ pub(crate) fn collect_literal_finals(
         if let Expr::PropertyGet {
             object, property, ..
         } = seed
+            && let Expr::LocalGet(owner) = object.as_ref()
         {
-            if let Expr::LocalGet(owner) = object.as_ref() {
-                out.properties.insert((*owner, property.clone()), id);
-            }
+            out.properties.insert((*owner, property.clone()), id);
         }
         if let Some(props) = props {
             let capacity = (props.len() as u32).max(crate::target_layout::INLINE_SLOT_FLOOR as u32);
@@ -320,24 +319,26 @@ pub(crate) fn collect_literal_finals(
                     },
                     _ => None,
                 };
-                if let Some((Expr::ExternFuncRef { name, .. }, key, _)) = store {
-                    if !key.is_empty() && !key.contains('\0') && key != "__proto__" {
-                        out.imported_writes.push((name.clone(), key.to_string()));
-                    }
+                if let Some((Expr::ExternFuncRef { name, .. }, key, _)) = store
+                    && !key.is_empty()
+                    && !key.contains('\0')
+                    && key != "__proto__"
+                {
+                    out.imported_writes.push((name.clone(), key.to_string()));
                 }
-                if let Some((Expr::LocalGet(id), key, value)) = store {
-                    if let Some((props, _, _, changed)) = builders.get_mut(id) {
-                        *changed = true;
-                        if let Some((_, old)) = props.iter_mut().find(|(name, _)| name == key) {
-                            // A declared candidate survives reassignment. The
-                            // runtime compares the selected value with this
-                            // body; later unknown/different values miss safely.
-                            if !matches!(old, Expr::FuncRef(_) | Expr::Closure { .. }) {
-                                *old = value.clone();
-                            }
-                        } else {
-                            props.push((key.into(), value.clone()));
+                if let Some((Expr::LocalGet(id), key, value)) = store
+                    && let Some((props, _, _, changed)) = builders.get_mut(id)
+                {
+                    *changed = true;
+                    if let Some((_, old)) = props.iter_mut().find(|(name, _)| name == key) {
+                        // A declared candidate survives reassignment. The
+                        // runtime compares the selected value with this
+                        // body; later unknown/different values miss safely.
+                        if !matches!(old, Expr::FuncRef(_) | Expr::Closure { .. }) {
+                            *old = value.clone();
                         }
+                    } else {
+                        props.push((key.into(), value.clone()));
                     }
                 }
             }
@@ -986,7 +987,6 @@ pub(crate) fn birth_literal(
     class_id: u32,
 ) -> Option<anyhow::Result<String>> {
     if !super::static_shape_ids::has_static_final_shapes()
-        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
         // I32 at rest (PR C): this birth stores raw value words; a class with
         // I32 lanes takes its constructor birth, whose stores encode.
         || crate::expr::rest_fields::lanes_of_rep(base_rep) != 0
@@ -1158,7 +1158,7 @@ pub(crate) fn finalize_class(ctx: &mut crate::expr::FnCtx<'_>, name: &str, boxed
 }
 
 fn finalize_shape(ctx: &mut crate::expr::FnCtx<'_>, shape: &BirthShape, object: &str) -> String {
-    let Some(id) = super::static_shape_ids::static_final_shape_identity(&shape) else {
+    let Some(id) = super::static_shape_ids::static_final_shape_identity(shape) else {
         return object.to_string();
     };
     let entries = format!("@{}", entries_symbol(ctx.strings.module_prefix(), id));

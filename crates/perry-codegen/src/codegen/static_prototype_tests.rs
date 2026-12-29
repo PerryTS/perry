@@ -35,11 +35,7 @@ fn fixture() -> (Module, ProgramLayouts, u32) {
         "import {Base} from '/base'; class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }",
         200,
     );
-    let layouts = compute(
-        [("/base", &base), ("/leaf", &leaf)].into_iter(),
-        true,
-        &BTreeMap::new(),
-    );
+    let layouts = compute([("/base", &base), ("/leaf", &leaf)], true, &BTreeMap::new());
     (leaf, layouts, base.classes[0].id)
 }
 fn births(hir: &Module, layouts: &ProgramLayouts) -> Vec<ModuleBirth> {
@@ -287,11 +283,7 @@ fn methods_past_slot_31_get_constfn_births() {
         ),
         200,
     );
-    let layouts = compute(
-        [("/base", &base), ("/leaf", &leaf)].into_iter(),
-        true,
-        &BTreeMap::new(),
-    );
+    let layouts = compute([("/base", &base), ("/leaf", &leaf)], true, &BTreeMap::new());
     let result = births(&leaf, &layouts);
     assert_eq!(result.len(), 1);
     let shape = &result[0].shape;

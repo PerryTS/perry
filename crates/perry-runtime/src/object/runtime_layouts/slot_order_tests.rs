@@ -348,21 +348,21 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
             slot: 2,
             attrs: 0,
             _pad: 0,
-            off: crate::object::layout_desc::layout_key_off(2 as u32),
+            off: crate::object::layout_desc::layout_key_off(2_u32),
         },
         PerryLayoutKey {
             atom: std::ptr::addr_of!(SECOND),
             slot: 0,
             attrs: 0,
             _pad: 0,
-            off: crate::object::layout_desc::layout_key_off(0 as u32),
+            off: crate::object::layout_desc::layout_key_off(0_u32),
         },
         PerryLayoutKey {
             atom: std::ptr::addr_of!(THIRD),
             slot: 4,
             attrs: 0,
             _pad: 0,
-            off: crate::object::layout_desc::layout_key_off(4 as u32),
+            off: crate::object::layout_desc::layout_key_off(4_u32),
         },
     ];
     let mut desc = PerryLayoutDesc {

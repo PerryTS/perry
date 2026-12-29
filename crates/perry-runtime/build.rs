@@ -66,14 +66,18 @@ const RUNTIME_BUILD_INPUTS: &[&str] = &[
     "crates/perry-abi/src",
     "crates/perry-api-manifest/Cargo.toml",
     "crates/perry-api-manifest/src",
-    "crates/perry-base64/Cargo.toml",
-    "crates/perry-base64/src",
+    "crates/perry-codec/Cargo.toml",
+    "crates/perry-codec/src",
+    "crates/perry-component-io/Cargo.toml",
+    "crates/perry-component-io/src",
     "crates/perry-diagnostics/Cargo.toml",
     "crates/perry-diagnostics/src",
     "crates/perry-dispatch/Cargo.toml",
     "crates/perry-dispatch/src",
-    "crates/perry-hex/Cargo.toml",
-    "crates/perry-hex/src",
+    "crates/perry-intl-data/Cargo.toml",
+    "crates/perry-intl-data/src",
+    "crates/perry-math/Cargo.toml",
+    "crates/perry-math/src",
     "crates/perry-parser/Cargo.toml",
     "crates/perry-parser/src",
     "crates/perry-runtime-manifest/Cargo.toml",
@@ -499,7 +503,7 @@ fn generate_single_byte_encodings(out_dir: &str) {
 /// `perry_diagnostics` / `perry_gc_instruments` / `perry_hot_diag` cfgs.
 /// They are OFF in a release or production build and ON when
 /// `PERRY_RUNTIME_INSTRUMENTS=1` (the instrumented prebuilt variant,
-/// `scripts/build_instr_runtime.sh`) or when the build is a debug-profile one
+/// `scripts/build/instr_runtime.sh`) or when the build is a debug-profile one
 /// (`cargo build` / `cargo test`, whose unit tests exercise them).
 ///
 /// An env var rather than a feature: a feature can only be added by Cargo's
@@ -533,7 +537,7 @@ fn emit_instrument_cfgs() -> bool {
     variant
 }
 
-/// The CTEVAL runner's runtime (`scripts/build_cteval_runtime.sh`, archives
+/// The CTEVAL runner's runtime (`scripts/build/cteval_runtime.sh`, archives
 /// `libperry_runtime_cteval.a` / `libperry_stdlib_cteval.a`) compiles under
 /// `cfg(perry_cteval_runner)`: every runtime funnel that enters a callee's
 /// body checks the callee while a candidate init runs (`cteval_callee!`).

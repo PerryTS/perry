@@ -28,14 +28,13 @@ pub fn native_parent_summarized(name: &str) -> bool {
 /// summary (`native_skips`, `event_emitter_method`) however the program
 /// reached it.
 pub fn canonical_native_proto(name: &str) -> &str {
-    if let Some((module, n)) = name.rsplit_once('.') {
-        if native_parent_summarized(n)
-            && node_module_ns(module).is_some()
-            && members::static_realm_entry(name)
-                .is_some_and(|e| e.kind == perry_hir::realm_manifest::RealmKind::Constructor)
-        {
-            return n;
-        }
+    if let Some((module, n)) = name.rsplit_once('.')
+        && native_parent_summarized(n)
+        && node_module_ns(module).is_some()
+        && members::static_realm_entry(name)
+            .is_some_and(|e| e.kind == perry_hir::realm_manifest::RealmKind::Constructor)
+    {
+        return n;
     }
     name
 }
@@ -121,7 +120,7 @@ fn declared_parent_ctor(m: &mut Model, module: &str, name: &str) -> Option<Tok> 
     let ns = if module == "builtin" {
         BuiltinNs::GlobalThis
     } else {
-        let ns = node_module_ns(&module)?;
+        let ns = node_module_ns(module)?;
         m.tok(TokKind::Builtin(ns));
         ns
     };
@@ -172,11 +171,10 @@ pub fn native_parent_ctor_named(
 ) {
     if let Some(TokKind::BuiltinFn(Native::Member { identity, .. })) =
         parent.map(|t| &m.toks[t as usize])
+        && let Some(body) = super::effects::declared_initializer(identity)
     {
-        if let Some(body) = super::effects::declared_initializer(identity) {
-            super::effects::run_initializer(m, body, call, inst);
-            return;
-        }
+        super::effects::run_initializer(m, body, call, inst);
+        return;
     }
     if !native_parent_summarized(name) {
         let r = m.reason(&format!("E21 native parent {name} without a summary"));
@@ -301,8 +299,8 @@ fn error_family_parent(name: &str) -> bool {
 ///   [[Get]] of it (an accessor or a Proxy `get` trap runs), stored on the
 ///   instance under `cause`;
 /// - later arguments: never read.
-/// A call the spread view did not reach (`reach_spread_args` off) still
-/// holds its spread arrays: each element may stand at either position.
+///   A call the spread view did not reach (`reach_spread_args` off) still
+///   holds its spread arrays: each element may stand at either position.
 fn error_parent_args(m: &mut Model, call: CallId, inst: Tok, site: SiteId) {
     let c = m.calls[call as usize].clone();
     let mut message: Vec<NodeId> = c.arg(0).copied().into_iter().collect();
@@ -977,10 +975,10 @@ fn written_entries(
     on(np);
     if is_global {
         for ns in [BuiltinNs::GlobalThis, BuiltinNs::Other] {
-            if let Some(&g) = m.tok_index.get(&TokKind::Builtin(ns)) {
-                if g != np {
-                    on(g);
-                }
+            if let Some(&g) = m.tok_index.get(&TokKind::Builtin(ns))
+                && g != np
+            {
+                on(g);
             }
         }
     }
@@ -1032,10 +1030,10 @@ fn reached<V>(
         }
     };
     key(b, &mut out);
-    if let Some(&s) = m.atom_index.get(crate::STAR_KEY) {
-        if s != b {
-            key(s, &mut out);
-        }
+    if let Some(&s) = m.atom_index.get(crate::STAR_KEY)
+        && s != b
+    {
+        key(s, &mut out);
     }
     if let Some(&n) = m.atom_index.get(crate::model::NUM_KEY) {
         if n == b {
@@ -1128,7 +1126,7 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
     let Key::Named(a) = key else {
         return false;
     };
-    m.census_native_read(np, a, miss.clone());
+    m.census_native_read(np, a, miss);
     let TokKind::NativeProto(native, ..) = &m.toks[np as usize] else {
         return false;
     };
@@ -1153,12 +1151,11 @@ pub(super) fn native_skips(m: &mut Model, np: Tok, key: Key, miss: NativeMiss) -
     // wrapper's [[Prototype]], `members::wrapper_protos`) owns exactly the
     // keys the realm declares for it: any other key goes on up its chain
     // (10.1.8.1) to `Object.prototype`.
-    if let Some(entry) = prim {
-        if matches!(members::realm_chain_find(entry, name),
+    if let Some(entry) = prim
+        && matches!(members::realm_chain_find(entry, name),
             members::RealmFind::Own(_, at) if std::ptr::eq(at, entry))
-        {
-            return false;
-        }
+    {
+        return false;
     }
     if iter {
         let (native, name) = (native.clone(), name.to_string());
@@ -1344,10 +1341,8 @@ fn note_write(
     m.census_native_write(t, k);
     // A writer other than a named [[Set]] may replace an accessor, also
     // when its value is already covered below.
-    if !set {
-        if let Some(w) = m.native_writes.get_mut(&(t, k)) {
-            w.sets_only = false;
-        }
+    if !set && let Some(w) = m.native_writes.get_mut(&(t, k)) {
+        w.sets_only = false;
     }
     let new_fn = known.is_some_and(|(f, setter)| {
         !m.native_writes
@@ -1756,10 +1751,10 @@ fn global_field_read_by_unknown(m: &mut Model, n: NodeId) {
             .tok_index
             .get(&TokKind::Builtin(BuiltinNs::GlobalThis))
             .copied();
-        if let (Some(a), Some(g)) = (a, g) {
-            if !super::undeclared::global_store_escapes(m, g, Key::Named(a)) {
-                return;
-            }
+        if let (Some(a), Some(g)) = (a, g)
+            && !super::undeclared::global_store_escapes(m, g, Key::Named(a))
+        {
+            return;
         }
     }
     if crate::unksrc::on() {
@@ -1833,7 +1828,7 @@ fn replay_native_by(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
             .cloned()
             .collect();
         for (np, a, miss) in gone {
-            m.native_answered.remove(&(np, a, miss.clone()));
+            m.native_answered.remove(&(np, a, miss));
             answer_opaque(m, np, a, miss);
         }
     });
@@ -1891,7 +1886,7 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>, plain: bool) {
             if m.stopped() {
                 break;
             }
-            m.census_native_read(np, a, miss.clone());
+            m.census_native_read(np, a, miss);
             let written = match miss {
                 NativeMiss::Global(dst, _) => {
                     let stored = global_value_stored(m, np, a);
@@ -2143,7 +2138,7 @@ fn answer_opaque(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) {
                     .lock()
                     .unwrap()
                     .get_or_insert_with(Default::default)
-                    .insert((np as u32, a as u32));
+                    .insert((np, a));
                 if first {
                     eprintln!(
                         "WHY CLIFFC opaque n{} {}.{} writers={:?}",
@@ -2285,7 +2280,7 @@ pub(super) fn navigator_object(m: &mut Model) -> Tok {
 /// - the parent's `children`: when it is no Array, a fresh Array it stores
 ///   as `parent.children`; it then pushes the record onto that Array and
 ///   stores the same Array back (a no-op for the model).
-/// The runtime touches no other key of the records or the parent.
+///   The runtime touches no other key of the records or the parent.
 pub fn cjs_linked(m: &mut Model) -> NodeId {
     if let Some(n) = m.cjs_linked {
         return n;

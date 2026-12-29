@@ -25,8 +25,7 @@ use crate::graph::Graph;
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-#[path = "../../perry-runtime-manifest/src/realm_effect.rs"]
-pub mod realm_effect;
+pub use perry_runtime_manifest::realm::realm_effect;
 use realm_effect::{RealmEffect, RealmOperand};
 
 /// Per graph node: the next hop toward a seed (`Some(i)` on the seed itself).
@@ -50,9 +49,9 @@ fn backward(
     let nn = g.nodes.len();
     let mut next = vec![None; nn];
     let mut work = VecDeque::new();
-    for i in 0..nn {
+    for (i, slot) in next.iter_mut().enumerate() {
         if seed(i) && !cut(i) {
-            next[i] = Some(i);
+            *slot = Some(i);
             work.push_back(i);
         }
     }

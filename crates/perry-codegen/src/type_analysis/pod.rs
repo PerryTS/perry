@@ -612,25 +612,22 @@ pub(crate) fn numeric_proof_is_declared_only(ctx: &FnCtx<'_>, expr: &Expr) -> bo
             // Scalar replacement, reached through the local and through `this`
             // inside an inlined constructor — the same two spellings
             // `is_numeric_expr` handles.
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if ctx
+            if let Expr::LocalGet(id) = object.as_ref()
+                && ctx
                     .scalar_replaced
                     .get(id)
                     .is_some_and(|fields| fields.contains_key(property.as_str()))
-                {
-                    return false;
-                }
+            {
+                return false;
             }
-            if matches!(object.as_ref(), Expr::This) {
-                if let Some(target_id) = ctx.scalar_ctor_target.last().copied() {
-                    if ctx
-                        .scalar_replaced
-                        .get(&target_id)
-                        .is_some_and(|fields| fields.contains_key(property.as_str()))
-                    {
-                        return false;
-                    }
-                }
+            if matches!(object.as_ref(), Expr::This)
+                && let Some(target_id) = ctx.scalar_ctor_target.last().copied()
+                && ctx
+                    .scalar_replaced
+                    .get(&target_id)
+                    .is_some_and(|fields| fields.contains_key(property.as_str()))
+            {
+                return false;
             }
             let Some(class_name) = receiver_class_name(ctx, object) else {
                 return false;

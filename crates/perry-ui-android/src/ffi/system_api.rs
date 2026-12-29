@@ -10,16 +10,15 @@ pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
 }
 
 /// Real impl (#95): kick off FCM token fetch + register the JS closure that
-/// fires when FCM hands us a registration token. Requires a real
-/// `google-services.json` to actually work — the placeholder bundled with
-/// the template lets the build succeed but the SDK rejects it at runtime.
+/// fires when FCM hands us a registration token. The template ships without
+/// Firebase: the app adds it, see `system::notification_register_remote`.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_register_remote(callback: f64) {
     system::notification_register_remote(callback);
 }
 
 /// Real impl (#95): register the JS closure that fires for foreground FCM
-/// payloads. `PerryFirebaseMessagingService.onMessageReceived` forwards
+/// payloads. The app's `FirebaseMessagingService.onMessageReceived` forwards
 /// the JSON-serialized RemoteMessage to native via JNI.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
@@ -27,7 +26,7 @@ pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
 }
 
 /// Real impl (#98): register the JS closure that fires for background FCM
-/// payloads. Routes through the same `PerryFirebaseMessagingService`
+/// payloads. Routes through the same `FirebaseMessagingService`
 /// pipeline as foreground delivery — Android doesn't split the two at the
 /// service layer — so the callback fires for every payload that reaches
 /// `nativeNotificationBackgroundReceive`. See system.rs for the v1

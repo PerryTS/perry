@@ -90,10 +90,9 @@ pub(in crate::derive) fn indexed_length(
                 _ => ("not an object".to_string(), None),
             };
             eprintln!(
-                "WHY_INDEXED length @{} refused {} marker={} kind={kind} species={species:?}",
+                "WHY_INDEXED length @{} refused {} marker=false kind={kind} species={species:?}",
                 s.byte_offset,
-                m.tok_name(t),
-                false
+                m.tok_name(t)
             );
         }
     };
@@ -118,9 +117,8 @@ pub(in crate::derive) fn indexed_length(
                 if is_typed && why_indexed() {
                     let a = s.key;
                     eprintln!(
-                        "WHY_INDEXED {} marker={} escaped={:?} hard={:?} writers={} relink={} acc={}",
+                        "WHY_INDEXED {} marker=false escaped={:?} hard={:?} writers={} relink={} acc={}",
                         m.tok_name(t),
-                        false,
                         m.escaped.get(&t).map(|r| m.reasons[*r as usize].clone()),
                         m.hard.get(&t).map(|(k, r)| format!(
                             "{} {}",

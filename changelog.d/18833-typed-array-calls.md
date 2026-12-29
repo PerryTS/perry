@@ -1,0 +1,4 @@
+- A call of `set`, `subarray`, `slice`, `fill`, `copyWithin` or `sort` on a typed array whose method cannot have been replaced calls the built-in directly.
+- `set` past the end of a Uint8Array throws Node's RangeError.
+- `Object.defineProperties` and `Object.create` with a descriptor map held in a `var` get more direct property reads and method calls.
+- A wrong value is fixed for the bound of a `for-of` loop over an array.

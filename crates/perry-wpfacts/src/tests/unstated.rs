@@ -67,10 +67,26 @@ fn a_function_member_the_runtime_attaches_is_not_claimed_absent() {
     assert!(!l.contains("verdict=dead"), "{l}");
 }
 
+/// The same for `process.memoryUsage.rss` and `native` of `fs.realpath` and
+/// `fs.realpathSync` (`nm_attach_process`, `nm_attach_fs`).
+#[test]
+fn members_of_memory_usage_and_realpath_are_not_claimed_absent() {
+    for read in [
+        "const f: any = process.memoryUsage; const read: any = f.rss;",
+        "import * as fs from 'node:fs'; const f: any = fs.realpath; const read: any = f.native;",
+        "import * as fs from 'node:fs'; const f: any = fs.realpathSync; const read: any = f.native;",
+    ] {
+        let src =
+            format!("{read} const plain: any = {{ yes: 1 }}; if (read) console.log(plain.yes);");
+        let l = site(&src, "yes");
+        assert!(!l.contains("verdict=dead"), "{read}: {l}");
+    }
+}
+
 /// Mechanism C: the reviver's third argument (the parse context, Node
 /// >= 21's JSON.parse source text access, json/reviver.rs
-/// `create_reviver_context`) is a fresh object, not `undefined`: a read of
-/// it is no dead site.
+/// > `create_reviver_context`) is a fresh object, not `undefined`: a read of
+/// > it is no dead site.
 #[test]
 fn a_json_reviver_third_parameter_is_the_parse_context() {
     let src = r#"

@@ -1,5 +1,5 @@
 use super::*;
-use perry_base64::Engine;
+use perry_codec::base64::Engine;
 
 #[test]
 fn secure_context_factory_and_constructor_share_registered_prototype() {
@@ -96,7 +96,7 @@ fn certificate_raw_output_preserves_der() {
         .lines()
         .filter(|line| !line.starts_with("-----"))
         .collect();
-    let der = perry_base64::engine::general_purpose::STANDARD
+    let der = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .unwrap();
     let cert = certificate::certificate_object(&der);

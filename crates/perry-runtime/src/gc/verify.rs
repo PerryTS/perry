@@ -203,17 +203,17 @@ pub(super) unsafe fn old_parent_has_remembered_metadata(
 ) -> bool {
     let header_addr = header as usize;
     let total_size = (*header).size as usize;
-    if total_size != 0 {
-        if let Some(bits) = crate::arena::remembered_bits_for_old(header_addr + GC_HEADER_SIZE) {
-            let mut recorded = false;
-            let mut slot = header_addr + GC_HEADER_SIZE;
-            while !recorded && slot < header_addr + total_size && slot < bits.end() {
-                recorded = bits.test(slot);
-                slot += 8;
-            }
-            if recorded {
-                return true;
-            }
+    if total_size != 0
+        && let Some(bits) = crate::arena::remembered_bits_for_old(header_addr + GC_HEADER_SIZE)
+    {
+        let mut recorded = false;
+        let mut slot = header_addr + GC_HEADER_SIZE;
+        while !recorded && slot < header_addr + total_size && slot < bits.end() {
+            recorded = bits.test(slot);
+            slot += 8;
+        }
+        if recorded {
+            return true;
         }
     }
     snapshot
@@ -488,6 +488,11 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
             if super::barrier::slot_takes_remembered_bit(header, word) {
                 slots.insert(word, hp as usize);
             }
+            return;
+        }
+        if crate::gc_type_is_object!((*header).obj_type)
+            && super::remembered::object_shape_row_faults(hp.add(GC_HEADER_SIZE).cast())
+        {
             return;
         }
         visit_gc_rewrite_slots::<false>(header, |slot| {

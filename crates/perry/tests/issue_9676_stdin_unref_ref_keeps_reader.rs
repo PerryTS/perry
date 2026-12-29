@@ -231,11 +231,11 @@ impl PtyChild {
                 }
                 match self.recv_line(remaining) {
                     Ok(line) => {
-                        if let Some(rest) = line.strip_prefix("RX:") {
-                            if let Some((_, c)) = rest.split_once(':') {
-                                got.push_str(c);
-                                break;
-                            }
+                        if let Some(rest) = line.strip_prefix("RX:")
+                            && let Some((_, c)) = rest.split_once(':')
+                        {
+                            got.push_str(c);
+                            break;
                         }
                     }
                     Err(_) => return got,

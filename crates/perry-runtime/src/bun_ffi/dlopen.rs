@@ -193,16 +193,16 @@ unsafe fn invoke_from_closure(closure: *const ClosureHeader, js_args: &[f64]) ->
             }
         }
     };
-    if let Some(lib) = sym.lib {
-        if let Some(path) = lib_is_closed(lib) {
-            crate::fs::validate::throw_error_with_code(
-                &format!(
-                    "bun:ffi: symbol \"{}\" was called after close() on \"{path}\"",
-                    sym.name
-                ),
-                "ERR_INVALID_STATE",
-            );
-        }
+    if let Some(lib) = sym.lib
+        && let Some(path) = lib_is_closed(lib)
+    {
+        crate::fs::validate::throw_error_with_code(
+            &format!(
+                "bun:ffi: symbol \"{}\" was called after close() on \"{path}\"",
+                sym.name
+            ),
+            "ERR_INVALID_STATE",
+        );
     }
     let image = call::marshal_args(&sym.args[..sym.argc as usize], js_args);
     if sym.pointer_bigint {
@@ -353,14 +353,14 @@ extern "C" fn close_thunk(closure: *const ClosureHeader, _this: crate::closure::
 
 pub(crate) fn close_library_index(lib_index: usize) {
     let mut libs = LIBS.lock().unwrap();
-    if let Some(rec) = libs.get_mut(lib_index) {
-        if !rec.closed {
-            rec.closed = true;
-            let handle = rec.handle;
-            drop(libs);
-            super::callback::close_callbacks_for_library(lib_index);
-            unsafe { close_library(handle) };
-        }
+    if let Some(rec) = libs.get_mut(lib_index)
+        && !rec.closed
+    {
+        rec.closed = true;
+        let handle = rec.handle;
+        drop(libs);
+        super::callback::close_callbacks_for_library(lib_index);
+        unsafe { close_library(handle) };
     }
 }
 
@@ -572,7 +572,7 @@ unsafe fn prepare_symbols(
 }
 
 /// `dlopen(path, symbolTable)` → `{ symbols: { <name>: fn }, close(): void }`.
-
+///
 /// #10293 follow-up: `dlopen` on an embedded asset path.
 ///
 /// `import lib from "./libfoo.so" with { type: "file" }` lowers to a
@@ -1301,10 +1301,10 @@ pub(crate) unsafe fn cstring_value(ptr_arg: f64, offset_arg: f64, length_arg: f6
     let start = (base as i64 + offset.max(0)) as usize;
     // Clamp the start into the managed storage (a start past the end yields an
     // empty read rather than an OOB scan).
-    if let Some(end) = managed_end {
-        if start > end {
-            return super::string_value("");
-        }
+    if let Some(end) = managed_end
+        && start > end
+    {
+        return super::string_value("");
     }
     let length_jv = JSValue::from_bits(length_arg.to_bits());
     let explicit_len = if length_jv.is_number() {

@@ -67,10 +67,9 @@ pub(super) fn instrument(
                             Kind::Func => {
                                 if let Some(index) =
                                     field(&fields, instance_index, name, Kind::Func)
+                                    && let Some(lift) = lifts.get(&index).cloned()
                                 {
-                                    if let Some(lift) = lifts.get(&index).cloned() {
-                                        lifts.insert(functions, lift);
-                                    }
+                                    lifts.insert(functions, lift);
                                 }
                                 functions += 1;
                             }

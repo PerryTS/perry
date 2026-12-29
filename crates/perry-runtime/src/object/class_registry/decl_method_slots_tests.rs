@@ -54,8 +54,8 @@ unsafe fn slot_holding(proto: *const ObjectHeader, bits: u64) -> u32 {
 fn decl_prototype_method_slot_is_a_constfn_lane_of_its_body() {
     let cid = 0x6E31;
     register(cid, b"Decl");
-    let info = crate::fn_info!(entry_body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-        as *const crate::closure::JsFunctionInfo as usize;
+    let info =
+        crate::fn_info!(entry_body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE)) as usize;
     unsafe { register_method(cid, b"m", Some(info)) };
 
     let proto = class_decl_prototype_value(cid);
@@ -358,4 +358,38 @@ fn s7b_empty_anonymous_declaration_publishes_surface_and_inherits_methods() {
     assert_eq!(class_method_slot_owner(child, "m"), Some(parent));
     assert!(class_method_slot_value(child, "m").is_some());
     assert!(!crate::object::class_holder_prototype(child).is_null());
+}
+
+#[test]
+fn a_class_prototype_object_carries_the_holder_id_and_an_instance_the_class_id() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let parent = 0x6E61;
+    let child = 0x6E62;
+    register(parent, b"HolderParent");
+    unsafe { register_method(parent, b"m", None) };
+    register(child, b"HolderChild");
+    unsafe { register_method(child, b"n", None) };
+    crate::object::js_register_class_parent(child, parent);
+    for cid in [parent, child] {
+        let proto = super::state::class_decl_prototype_value(cid);
+        let ptr = crate::value::js_nanbox_get_pointer(proto) as usize;
+        assert_ne!(ptr, 0);
+        // SAFETY: the class's live prototype object; nothing moves.
+        let word = unsafe { (*(ptr as *const ObjectHeader)).class_id };
+        assert_ne!(word, cid);
+        assert_eq!(word, super::state::holder_id(cid));
+        assert_eq!(
+            super::state::class_id_for_decl_prototype_object(ptr),
+            Some(cid)
+        );
+        let instance = crate::object::js_object_alloc(cid, 0);
+        // SAFETY: a live object just allocated.
+        assert_eq!(unsafe { (*instance).class_id }, cid);
+        assert_eq!(
+            super::state::class_id_for_decl_prototype_object(instance as usize),
+            None
+        );
+    }
+    // The owner of an inherited method is the class of the holder object.
+    assert_eq!(class_method_slot_owner(child, "m"), Some(parent));
 }

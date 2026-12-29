@@ -554,7 +554,7 @@ pub(crate) fn build_from(
             (format::WORD_TLS, &b.tls, &b.pre_tls),
         ];
         for (region, (lo, old), pre) in regions {
-            for (i, o) in old.chunks_exact(8).enumerate() {
+            for (i, o) in old.as_chunks::<8>().0.iter().enumerate() {
                 let a = lo + i * 8;
                 if a >= own && a < own + 8 {
                     continue;
@@ -684,10 +684,10 @@ fn parse_maps(text: &[u8]) -> Vec<(usize, usize)> {
     for line in text.split(|&c| c == b'\n') {
         let range = line.split(|&c| c == b' ').next().unwrap_or_default();
         let mut it = range.split(|&c| c == b'-');
-        if let (Some(lo), Some(hi)) = (it.next().and_then(hex), it.next().and_then(hex)) {
-            if lo < hi {
-                v.push((lo, hi));
-            }
+        if let (Some(lo), Some(hi)) = (it.next().and_then(hex), it.next().and_then(hex))
+            && lo < hi
+        {
+            v.push((lo, hi));
         }
     }
     v
@@ -738,11 +738,10 @@ pub(crate) fn mark_live(
         for bits in found.drain(..) {
             if let Some((i, m)) =
                 cell_of(&headers, bits).and_then(|i| Some((i, marked.get_mut(i)?)))
+                && !*m
             {
-                if !*m {
-                    *m = true;
-                    work.push(i);
-                }
+                *m = true;
+                work.push(i);
             }
         }
         let Some(&h) = work.pop().and_then(|i| headers.get(i)) else {
@@ -1197,7 +1196,6 @@ fn completeness(
 /// (`cteval`: the image is linked into another binary than the one that ran) an
 /// untraced word that holds an address in the binary stops it too: only a slot is
 /// relocated, a raw word keeps the runner's address.
-#[allow(clippy::too_many_arguments)]
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn cell_forms(
     w: &Where,

@@ -1,6 +1,5 @@
 //! Representation-selection Phase 4a.3: guard-free `Ptr<NumArray>` element
-//! access lowering (RFC `docs/representation-selection-rfc.md` §4
-//! `Array<number>` row, §5.7).
+//! access lowering (`internals/representation.md` §14).
 //!
 //! The eligibility proof lives in `collectors/ptr_numarray.rs`; this module
 //! holds the per-site consumers: the in-bounds site proof and the guard-free
@@ -137,21 +136,20 @@ pub(crate) fn try_lower_num_array_guard_free_get(
             },
         );
     }
-    if let Expr::LocalGet(idx_id) = index {
-        if ctx.receiver_descriptors.has_bounded_index(*arr_id, *idx_id) {
-            if let Some(i32_slot) = ctx.i32_counter_slots.get(idx_id).cloned() {
-                let arr_box = lower_expr(ctx, &Expr::LocalGet(*arr_id))?;
-                let idx_i32 = ctx.block().load(I32, &i32_slot);
-                return Ok(Some(lower_num_array_guard_free_get(
-                    ctx,
-                    *arr_id,
-                    &arr_box,
-                    &idx_i32,
-                    &fact,
-                    BoundsProof::LoopGuard,
-                )));
-            }
-        }
+    if let Expr::LocalGet(idx_id) = index
+        && ctx.receiver_descriptors.has_bounded_index(*arr_id, *idx_id)
+        && let Some(i32_slot) = ctx.i32_counter_slots.get(idx_id).cloned()
+    {
+        let arr_box = lower_expr(ctx, &Expr::LocalGet(*arr_id))?;
+        let idx_i32 = ctx.block().load(I32, &i32_slot);
+        return Ok(Some(lower_num_array_guard_free_get(
+            ctx,
+            *arr_id,
+            &arr_box,
+            &idx_i32,
+            &fact,
+            BoundsProof::LoopGuard,
+        )));
     }
     Ok(None)
 }

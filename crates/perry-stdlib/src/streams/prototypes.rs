@@ -30,7 +30,6 @@ const TRANSFORM_CONTROLLER: u8 = Family::TransformStreamDefaultController as u8;
 // The runtime's generic define primitives, through the stable C ABI: this
 // archive carries its own copy of the runtime's Rust items, so a direct call
 // would set that copy's hook and allocate in that copy (see `streams.rs`).
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     fn js_runtime_provide_external_families(
         birth: extern "C" fn(u8, *mut ObjectHeader),

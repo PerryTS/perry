@@ -507,8 +507,8 @@ pub fn inline_calls_in_stmts(
                     }
                     _ => None,
                 };
-                if let Some(direct_call) = direct_call {
-                    if let Some((mut inlined_stmts, _)) = try_inline_call(
+                if let Some(direct_call) = direct_call
+                    && let Some((mut inlined_stmts, _)) = try_inline_call(
                         &direct_call,
                         func_candidates,
                         method_candidates,
@@ -519,58 +519,58 @@ pub fn inline_calls_in_stmts(
                         enclosing_class,
                         class_field_types,
                         preserve_loop_closures,
-                    ) {
-                        let has_nested_return = inlined_stmts
-                            .iter()
-                            .take(inlined_stmts.len().saturating_sub(1))
-                            .any(stmt_contains_return);
-                        let trailing_is_return =
-                            matches!(inlined_stmts.last(), Some(Stmt::Return(Some(_), _)));
-                        if !has_nested_return && trailing_is_return {
-                            // Collapse: convert the trailing Return into the
-                            // original Let-binding.
-                            if let Some(last) = inlined_stmts.last_mut() {
-                                if let Stmt::Return(Some(ret_expr), _) = last {
-                                    let e = std::mem::replace(ret_expr, Expr::Undefined);
-                                    *last = Stmt::Let {
-                                        lexical: false,
-                                        byte_offset: 0, /*HPOS*/
-                                        id: let_id,
-                                        name: let_name.clone(),
-                                        ty: let_ty.clone(),
-                                        mutable: let_mutable,
-                                        init: Some(e),
-                                    };
-                                }
-                            }
-                            new_stmts = Some(inlined_stmts);
-                            handled = true;
-                        } else if inlined_stmts.iter().any(stmt_contains_return) {
-                            // Nested-return case: wrap in `do { ... } while (false)`,
-                            // converting every Return(Some(e)) to LocalSet+Break and
-                            // every Return(None) to Break. The original Let becomes
-                            // a mutable seed initialized to undefined; the wrapper
-                            // body then writes the result via LocalSet.
-                            convert_returns_in_stmts(&mut inlined_stmts, let_id);
-                            let mut wrapped: Vec<Stmt> = Vec::with_capacity(2);
-                            wrapped.push(Stmt::Let {
+                    )
+                {
+                    let has_nested_return = inlined_stmts
+                        .iter()
+                        .take(inlined_stmts.len().saturating_sub(1))
+                        .any(stmt_contains_return);
+                    let trailing_is_return =
+                        matches!(inlined_stmts.last(), Some(Stmt::Return(Some(_), _)));
+                    if !has_nested_return && trailing_is_return {
+                        // Collapse: convert the trailing Return into the
+                        // original Let-binding.
+                        if let Some(last) = inlined_stmts.last_mut()
+                            && let Stmt::Return(Some(ret_expr), _) = last
+                        {
+                            let e = std::mem::replace(ret_expr, Expr::Undefined);
+                            *last = Stmt::Let {
                                 lexical: false,
                                 byte_offset: 0, /*HPOS*/
                                 id: let_id,
                                 name: let_name.clone(),
                                 ty: let_ty.clone(),
-                                // Force mutable — even though the source was a
-                                // const, we now write to it via LocalSet.
-                                mutable: true,
-                                init: Some(Expr::Undefined),
-                            });
-                            wrapped.push(Stmt::DoWhile {
-                                body: inlined_stmts,
-                                condition: Expr::Bool(false),
-                            });
-                            new_stmts = Some(wrapped);
-                            handled = true;
+                                mutable: let_mutable,
+                                init: Some(e),
+                            };
                         }
+                        new_stmts = Some(inlined_stmts);
+                        handled = true;
+                    } else if inlined_stmts.iter().any(stmt_contains_return) {
+                        // Nested-return case: wrap in `do { ... } while (false)`,
+                        // converting every Return(Some(e)) to LocalSet+Break and
+                        // every Return(None) to Break. The original Let becomes
+                        // a mutable seed initialized to undefined; the wrapper
+                        // body then writes the result via LocalSet.
+                        convert_returns_in_stmts(&mut inlined_stmts, let_id);
+                        let mut wrapped: Vec<Stmt> = Vec::with_capacity(2);
+                        wrapped.push(Stmt::Let {
+                            lexical: false,
+                            byte_offset: 0, /*HPOS*/
+                            id: let_id,
+                            name: let_name.clone(),
+                            ty: let_ty.clone(),
+                            // Force mutable — even though the source was a
+                            // const, we now write to it via LocalSet.
+                            mutable: true,
+                            init: Some(Expr::Undefined),
+                        });
+                        wrapped.push(Stmt::DoWhile {
+                            body: inlined_stmts,
+                            condition: Expr::Bool(false),
+                        });
+                        new_stmts = Some(wrapped);
+                        handled = true;
                     }
                 }
                 if !handled {
@@ -1431,7 +1431,6 @@ pub fn inline_calls_in_expr(
 /// of them; otherwise the operand keeps its original calls (always correct,
 /// just not inlined), mirroring the clone-and-revert guard of the
 /// short-circuit `Logical` / `Conditional` arms.
-#[allow(clippy::too_many_arguments)]
 fn inline_calls_in_ordered_operand(
     operand: &mut Expr,
     earlier: &mut EarlierOperands,
@@ -1641,27 +1640,27 @@ fn splice_loop_helper(
         *next_local_id - 1
     };
     let mut result = None;
-    if matches!(body.last(), Some(Stmt::Return(Some(_), _))) {
-        if let Some(Stmt::Return(Some(value), byte_offset)) = body.pop() {
-            // Anything but a binding or a literal can throw, or run code that
-            // reads the stack: that is still the helper's.
-            result = Some(match value {
-                Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) => value,
-                value => {
-                    let id = fresh();
-                    body.push(Stmt::Let {
-                        id,
-                        name: "%copied.result".to_owned(),
-                        ty: func.return_type.clone(),
-                        mutable: false,
-                        init: Some(value),
-                        byte_offset,
-                        lexical: false,
-                    });
-                    Expr::LocalGet(id)
-                }
-            });
-        }
+    if matches!(body.last(), Some(Stmt::Return(Some(_), _)))
+        && let Some(Stmt::Return(Some(value), byte_offset)) = body.pop()
+    {
+        // Anything but a binding or a literal can throw, or run code that
+        // reads the stack: that is still the helper's.
+        result = Some(match value {
+            Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) => value,
+            value => {
+                let id = fresh();
+                body.push(Stmt::Let {
+                    id,
+                    name: "%copied.result".to_owned(),
+                    ty: func.return_type.clone(),
+                    mutable: false,
+                    init: Some(value),
+                    byte_offset,
+                    lexical: false,
+                });
+                Expr::LocalGet(id)
+            }
+        });
     }
     setup.extend(body);
     setup.push(CopiedFrame::End.stmt(fresh()));
@@ -1686,31 +1685,78 @@ pub fn try_inline_simple_call(
 ) -> Option<(Vec<Stmt>, Expr)> {
     if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
         // Check for regular function call
-        if let Expr::FuncRef(func_id) = callee.as_ref() {
-            if let Some(func) = func_candidates.get(func_id) {
-                if preserve_loop_closures && super::numeric_loop::introduces_closure(func) {
-                    return None;
-                }
-                // Loop-bearing candidates are admitted only for the dedicated
-                // fixed-aggregate path in `try_inline_call`. Expression-level
-                // inlining has nowhere to place their control flow.
-                if !has_simple_control_flow(&func.body) {
-                    let (setup, result) = splice_loop_helper(func, expr, next_local_id, census)?;
-                    return Some((setup, result?));
-                }
-                // Pattern 1: single Return(expr)
-                if func.body.len() == 1 {
-                    if let Stmt::Return(Some(return_expr), _) = &func.body[0] {
-                        // Issue #858: params that are captured by some
-                        // closure inside the body MUST be materialized as a
-                        // fresh `Let` rather than substituted in place with
-                        // the (possibly-literal) call argument. Otherwise
-                        // the literal silently rewrites the closure body's
-                        // `LocalGet(param) -> Integer(N)`, the captures list
-                        // empties out at the call site, and the compiled
-                        // closure body (which still reads slot 0 from the
-                        // original `func_id`-keyed occurrence) reads
-                        // garbage / 0. See `collect_closure_captured_local_ids`.
+        if let Expr::FuncRef(func_id) = callee.as_ref()
+            && let Some(func) = func_candidates.get(func_id)
+        {
+            if preserve_loop_closures && super::numeric_loop::introduces_closure(func) {
+                return None;
+            }
+            // Loop-bearing candidates are admitted only for the dedicated
+            // fixed-aggregate path in `try_inline_call`. Expression-level
+            // inlining has nowhere to place their control flow.
+            if !has_simple_control_flow(&func.body) {
+                let (setup, result) = splice_loop_helper(func, expr, next_local_id, census)?;
+                return Some((setup, result?));
+            }
+            // Pattern 1: single Return(expr)
+            if func.body.len() == 1
+                && let Stmt::Return(Some(return_expr), _) = &func.body[0]
+            {
+                // Issue #858: params that are captured by some
+                // closure inside the body MUST be materialized as a
+                // fresh `Let` rather than substituted in place with
+                // the (possibly-literal) call argument. Otherwise
+                // the literal silently rewrites the closure body's
+                // `LocalGet(param) -> Integer(N)`, the captures list
+                // empties out at the call site, and the compiled
+                // closure body (which still reads slot 0 from the
+                // original `func_id`-keyed occurrence) reads
+                // garbage / 0. See `collect_closure_captured_local_ids`.
+                let mut closure_capt: std::collections::HashSet<LocalId> =
+                    std::collections::HashSet::new();
+                collect_closure_captured_local_ids(&func.body, &mut closure_capt);
+
+                let mut mutated: std::collections::HashSet<LocalId> =
+                    std::collections::HashSet::new();
+                collect_mutated_local_ids(&func.body, &mut mutated);
+                let (setup_stmts, param_map) = build_inline_arg_bindings(
+                    &func.params,
+                    &func.body,
+                    args,
+                    &closure_capt,
+                    &mutated,
+                    next_local_id,
+                    census,
+                )?;
+                let mut result = return_expr.clone();
+                substitute_locals(&mut result, &param_map, next_local_id);
+                return Some((setup_stmts, result));
+            }
+
+            // Pattern 2: [Let (const)*, Return(expr)] — e.g. imul32 polyfill
+            // All statements except the last must be immutable Let declarations,
+            // and the last must be Return(Some(expr)).
+            if func.body.len() > 1 {
+                let last = func.body.last().unwrap();
+                if let Stmt::Return(Some(return_expr), _) = last {
+                    let all_lets = func.body[..func.body.len() - 1].iter().all(|s| {
+                        matches!(
+                            s,
+                            Stmt::Let {
+                                mutable: false,
+                                init: Some(_),
+                                ..
+                            }
+                        )
+                    });
+                    if all_lets {
+                        // Issue #858: params closure-captured anywhere in
+                        // the body MUST be materialized as a Let even if
+                        // the arg is a literal (Integer/Number/...).
+                        // Substituting a literal in place inside a
+                        // closure body silently empties the closure's
+                        // captures list, breaking the func_id <->
+                        // capture-shape contract codegen relies on.
                         let mut closure_capt: std::collections::HashSet<LocalId> =
                             std::collections::HashSet::new();
                         collect_closure_captured_local_ids(&func.body, &mut closure_capt);
@@ -1718,7 +1764,7 @@ pub fn try_inline_simple_call(
                         let mut mutated: std::collections::HashSet<LocalId> =
                             std::collections::HashSet::new();
                         collect_mutated_local_ids(&func.body, &mut mutated);
-                        let (setup_stmts, param_map) = build_inline_arg_bindings(
+                        let (mut setup, mut param_map) = build_inline_arg_bindings(
                             &func.params,
                             &func.body,
                             args,
@@ -1727,100 +1773,53 @@ pub fn try_inline_simple_call(
                             next_local_id,
                             census,
                         )?;
+
+                        // Remap body-local IDs
+                        let body_ids = collect_body_local_ids(&func.body);
+                        for old_id in &body_ids {
+                            if !param_map.contains_key(old_id) {
+                                let fresh = *next_local_id;
+                                *next_local_id += 1;
+                                param_map.insert(*old_id, Expr::LocalGet(fresh));
+                            }
+                        }
+
+                        // Then clone the body Let stmts with substituted inits
+                        for stmt in &func.body[..func.body.len() - 1] {
+                            if let Stmt::Let {
+                                id,
+                                name,
+                                ty,
+                                mutable,
+                                init: Some(init_expr),
+                                ..
+                            } = stmt
+                            {
+                                let new_id = if let Some(Expr::LocalGet(fresh)) = param_map.get(id)
+                                {
+                                    *fresh
+                                } else {
+                                    *id
+                                };
+                                let mut new_init = init_expr.clone();
+                                substitute_locals(&mut new_init, &param_map, next_local_id);
+                                setup.push(Stmt::Let {
+                                    lexical: false,
+                                    byte_offset: 0, /*HPOS*/
+                                    id: new_id,
+                                    name: name.clone(),
+                                    ty: ty.clone(),
+                                    mutable: *mutable,
+                                    init: Some(new_init),
+                                });
+                            }
+                        }
+
+                        // Build result expression from the Return
                         let mut result = return_expr.clone();
                         substitute_locals(&mut result, &param_map, next_local_id);
-                        return Some((setup_stmts, result));
-                    }
-                }
 
-                // Pattern 2: [Let (const)*, Return(expr)] — e.g. imul32 polyfill
-                // All statements except the last must be immutable Let declarations,
-                // and the last must be Return(Some(expr)).
-                if func.body.len() > 1 {
-                    let last = func.body.last().unwrap();
-                    if let Stmt::Return(Some(return_expr), _) = last {
-                        let all_lets = func.body[..func.body.len() - 1].iter().all(|s| {
-                            matches!(
-                                s,
-                                Stmt::Let {
-                                    mutable: false,
-                                    init: Some(_),
-                                    ..
-                                }
-                            )
-                        });
-                        if all_lets {
-                            // Issue #858: params closure-captured anywhere in
-                            // the body MUST be materialized as a Let even if
-                            // the arg is a literal (Integer/Number/...).
-                            // Substituting a literal in place inside a
-                            // closure body silently empties the closure's
-                            // captures list, breaking the func_id <->
-                            // capture-shape contract codegen relies on.
-                            let mut closure_capt: std::collections::HashSet<LocalId> =
-                                std::collections::HashSet::new();
-                            collect_closure_captured_local_ids(&func.body, &mut closure_capt);
-
-                            let mut mutated: std::collections::HashSet<LocalId> =
-                                std::collections::HashSet::new();
-                            collect_mutated_local_ids(&func.body, &mut mutated);
-                            let (mut setup, mut param_map) = build_inline_arg_bindings(
-                                &func.params,
-                                &func.body,
-                                args,
-                                &closure_capt,
-                                &mutated,
-                                next_local_id,
-                                census,
-                            )?;
-
-                            // Remap body-local IDs
-                            let body_ids = collect_body_local_ids(&func.body);
-                            for old_id in &body_ids {
-                                if !param_map.contains_key(old_id) {
-                                    let fresh = *next_local_id;
-                                    *next_local_id += 1;
-                                    param_map.insert(*old_id, Expr::LocalGet(fresh));
-                                }
-                            }
-
-                            // Then clone the body Let stmts with substituted inits
-                            for stmt in &func.body[..func.body.len() - 1] {
-                                if let Stmt::Let {
-                                    id,
-                                    name,
-                                    ty,
-                                    mutable,
-                                    init: Some(init_expr),
-                                    ..
-                                } = stmt
-                                {
-                                    let new_id =
-                                        if let Some(Expr::LocalGet(fresh)) = param_map.get(id) {
-                                            *fresh
-                                        } else {
-                                            *id
-                                        };
-                                    let mut new_init = init_expr.clone();
-                                    substitute_locals(&mut new_init, &param_map, next_local_id);
-                                    setup.push(Stmt::Let {
-                                        lexical: false,
-                                        byte_offset: 0, /*HPOS*/
-                                        id: new_id,
-                                        name: name.clone(),
-                                        ty: ty.clone(),
-                                        mutable: *mutable,
-                                        init: Some(new_init),
-                                    });
-                                }
-                            }
-
-                            // Build result expression from the Return
-                            let mut result = return_expr.clone();
-                            substitute_locals(&mut result, &param_map, next_local_id);
-
-                            return Some((setup, result));
-                        }
+                        return Some((setup, result));
                     }
                 }
             }
@@ -1868,59 +1867,59 @@ pub fn try_inline_simple_call(
                     }
 
                     // Check for single return statement
-                    if method_candidate.func.body.len() == 1 {
-                        if let Stmt::Return(Some(return_expr), _) = &method_candidate.func.body[0] {
-                            // Issue #858: see fn-call branch above. Same
-                            // closure-captured-param materialization rule
-                            // applies to method-call inlining.
-                            let mut closure_capt: std::collections::HashSet<LocalId> =
-                                std::collections::HashSet::new();
-                            collect_closure_captured_local_ids(
-                                &method_candidate.func.body,
-                                &mut closure_capt,
-                            );
+                    if method_candidate.func.body.len() == 1
+                        && let Stmt::Return(Some(return_expr), _) = &method_candidate.func.body[0]
+                    {
+                        // Issue #858: see fn-call branch above. Same
+                        // closure-captured-param materialization rule
+                        // applies to method-call inlining.
+                        let mut closure_capt: std::collections::HashSet<LocalId> =
+                            std::collections::HashSet::new();
+                        collect_closure_captured_local_ids(
+                            &method_candidate.func.body,
+                            &mut closure_capt,
+                        );
 
-                            let mut mutated: std::collections::HashSet<LocalId> =
-                                std::collections::HashSet::new();
-                            collect_mutated_local_ids(&method_candidate.func.body, &mut mutated);
-                            let (setup_stmts, mut param_map) = build_inline_arg_bindings(
-                                &method_candidate.func.params,
-                                &method_candidate.func.body,
-                                args,
-                                &closure_capt,
-                                &mutated,
-                                next_local_id,
-                                census,
-                            )?;
+                        let mut mutated: std::collections::HashSet<LocalId> =
+                            std::collections::HashSet::new();
+                        collect_mutated_local_ids(&method_candidate.func.body, &mut mutated);
+                        let (setup_stmts, mut param_map) = build_inline_arg_bindings(
+                            &method_candidate.func.params,
+                            &method_candidate.func.body,
+                            args,
+                            &closure_capt,
+                            &mutated,
+                            next_local_id,
+                            census,
+                        )?;
 
-                            // Map 'this' parameter to the receiver object (only
-                            // when the receiver is a LocalGet — for an
-                            // `Expr::This` receiver the body's `Expr::This`
-                            // already references the same `this` as the
-                            // caller, so we leave it alone).
-                            if let (Some(this_id), Some(obj_id)) =
-                                (method_candidate.this_param_id, obj_id_opt)
-                            {
-                                param_map.insert(this_id, Expr::LocalGet(obj_id));
-                            }
-
-                            let mut result = return_expr.clone();
-                            substitute_locals(&mut result, &param_map, next_local_id);
-
-                            // Also substitute Expr::This with the receiver
-                            // (only when the receiver was a LocalGet).
-                            if let Some(obj_id) = obj_id_opt {
-                                substitute_this(&mut result, obj_id);
-                            }
-
-                            // Caller only consumes `(setup, result)` —
-                            // returning a non-empty setup is fine; the
-                            // setup_stmts are hoisted before the call site.
-                            if setup_stmts.is_empty() {
-                                return Some((vec![], result));
-                            }
-                            return Some((setup_stmts, result));
+                        // Map 'this' parameter to the receiver object (only
+                        // when the receiver is a LocalGet — for an
+                        // `Expr::This` receiver the body's `Expr::This`
+                        // already references the same `this` as the
+                        // caller, so we leave it alone).
+                        if let (Some(this_id), Some(obj_id)) =
+                            (method_candidate.this_param_id, obj_id_opt)
+                        {
+                            param_map.insert(this_id, Expr::LocalGet(obj_id));
                         }
+
+                        let mut result = return_expr.clone();
+                        substitute_locals(&mut result, &param_map, next_local_id);
+
+                        // Also substitute Expr::This with the receiver
+                        // (only when the receiver was a LocalGet).
+                        if let Some(obj_id) = obj_id_opt {
+                            substitute_this(&mut result, obj_id);
+                        }
+
+                        // Caller only consumes `(setup, result)` —
+                        // returning a non-empty setup is fine; the
+                        // setup_stmts are hoisted before the call site.
+                        if setup_stmts.is_empty() {
+                            return Some((vec![], result));
+                        }
+                        return Some((setup_stmts, result));
                     }
 
                     // Handle void methods (no return or empty return)
@@ -2156,67 +2155,66 @@ pub fn try_inline_call(
 ) -> Option<(Vec<Stmt>, Option<Expr>)> {
     if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
         // Handle regular function calls
-        if let Expr::FuncRef(func_id) = callee.as_ref() {
-            if let Some(func) = func_candidates.get(func_id) {
-                if preserve_loop_closures && super::numeric_loop::introduces_closure(func) {
-                    return None;
-                }
-                if census.is_helper(func.id) {
-                    let (mut setup, result) =
-                        splice_loop_helper(func, expr, next_local_id, census)?;
-                    setup.extend(result.map(|e| Stmt::Return(Some(e), 0)));
-                    return Some((setup, None));
-                }
-                let scalar_aggregate = if has_simple_control_flow(&func.body) {
-                    None
-                } else {
-                    Some(scalar_aggregate_call_len(func, args)?)
-                };
-                // Extra actual args are evaluated before a JS call even when
-                // the callee declares fewer params. The current inliner maps
-                // params with zip(), so it cannot preserve those trailing
-                // side effects. Keep the call intact instead.
-                if args.len() > func.params.len() {
-                    return None;
-                }
-
-                // Closure-captured params (#858) and body-written params
-                // (S13.2.1_A6) get a `let`; see build_inline_arg_bindings.
-                let mut closure_capt = HashSet::new();
-                collect_closure_captured_local_ids(&func.body, &mut closure_capt);
-                let mut mutated = HashSet::new();
-                collect_mutated_local_ids(&func.body, &mut mutated);
-                let (mut setup_stmts, mut param_map) = build_inline_arg_bindings(
-                    &func.params,
-                    &func.body,
-                    args,
-                    &closure_capt,
-                    &mutated,
-                    next_local_id,
-                    census,
-                )?;
-
-                let mut inlined_body = func.body.clone();
-
-                if let Some((param_id, len)) = scalar_aggregate {
-                    fold_scalar_aggregate_param_length(&mut inlined_body, param_id, len);
-                }
-
-                // Collect all LocalIds from Let statements in the body and remap them
-                let body_local_ids = collect_body_local_ids(&inlined_body);
-                for old_id in body_local_ids {
-                    param_map.entry(old_id).or_insert_with(|| {
-                        let new_id = *next_local_id;
-                        *next_local_id += 1;
-                        Expr::LocalGet(new_id)
-                    });
-                }
-
-                substitute_locals_in_stmts(&mut inlined_body, &param_map, next_local_id);
-
-                setup_stmts.extend(inlined_body);
-                return Some((setup_stmts, None));
+        if let Expr::FuncRef(func_id) = callee.as_ref()
+            && let Some(func) = func_candidates.get(func_id)
+        {
+            if preserve_loop_closures && super::numeric_loop::introduces_closure(func) {
+                return None;
             }
+            if census.is_helper(func.id) {
+                let (mut setup, result) = splice_loop_helper(func, expr, next_local_id, census)?;
+                setup.extend(result.map(|e| Stmt::Return(Some(e), 0)));
+                return Some((setup, None));
+            }
+            let scalar_aggregate = if has_simple_control_flow(&func.body) {
+                None
+            } else {
+                Some(scalar_aggregate_call_len(func, args)?)
+            };
+            // Extra actual args are evaluated before a JS call even when
+            // the callee declares fewer params. The current inliner maps
+            // params with zip(), so it cannot preserve those trailing
+            // side effects. Keep the call intact instead.
+            if args.len() > func.params.len() {
+                return None;
+            }
+
+            // Closure-captured params (#858) and body-written params
+            // (S13.2.1_A6) get a `let`; see build_inline_arg_bindings.
+            let mut closure_capt = HashSet::new();
+            collect_closure_captured_local_ids(&func.body, &mut closure_capt);
+            let mut mutated = HashSet::new();
+            collect_mutated_local_ids(&func.body, &mut mutated);
+            let (mut setup_stmts, mut param_map) = build_inline_arg_bindings(
+                &func.params,
+                &func.body,
+                args,
+                &closure_capt,
+                &mutated,
+                next_local_id,
+                census,
+            )?;
+
+            let mut inlined_body = func.body.clone();
+
+            if let Some((param_id, len)) = scalar_aggregate {
+                fold_scalar_aggregate_param_length(&mut inlined_body, param_id, len);
+            }
+
+            // Collect all LocalIds from Let statements in the body and remap them
+            let body_local_ids = collect_body_local_ids(&inlined_body);
+            for old_id in body_local_ids {
+                param_map.entry(old_id).or_insert_with(|| {
+                    let new_id = *next_local_id;
+                    *next_local_id += 1;
+                    Expr::LocalGet(new_id)
+                });
+            }
+
+            substitute_locals_in_stmts(&mut inlined_body, &param_map, next_local_id);
+
+            setup_stmts.extend(inlined_body);
+            return Some((setup_stmts, None));
         }
 
         // Handle method calls
@@ -2253,81 +2251,76 @@ pub fn try_inline_call(
                     .map(|fact| (fact.class_name.clone(), Some(*obj_id))),
                 _ => None,
             };
-            if let Some((class_name, obj_id_opt)) = receiver {
-                if let Some(method_candidate) =
+            if let Some((class_name, obj_id_opt)) = receiver
+                && let Some(method_candidate) =
                     method_candidates.get(&(class_name, method_name.clone()))
+            {
+                if preserve_loop_closures
+                    && super::numeric_loop::introduces_closure(&method_candidate.func)
                 {
-                    if preserve_loop_closures
-                        && super::numeric_loop::introduces_closure(&method_candidate.func)
-                    {
-                        return None;
-                    }
-                    // Preserve normal `obj.method` lookup and argument
-                    // evaluation. Direct substitution would bypass
-                    // own-property/accessor shadows and zip() would drop
-                    // extra actual args plus their side effects.
-                    if !method_candidate.method_lookup_safe
-                        || args.len() > method_candidate.func.params.len()
-                        || method_contains_lexical_super(&method_candidate.func)
-                    {
-                        return None;
-                    }
-
-                    let mut param_map: HashMap<LocalId, Expr> = HashMap::new();
-
-                    // Map 'this' parameter to the receiver object (if present
-                    // as a param AND we have a concrete obj_id). For
-                    // `Expr::This` receivers there's nothing to map — the
-                    // body's `Expr::This` stays as-is.
-                    if let (Some(this_id), Some(obj_id)) =
-                        (method_candidate.this_param_id, obj_id_opt)
-                    {
-                        param_map.insert(this_id, Expr::LocalGet(obj_id));
-                    }
-
-                    // The same argument rule as for functions: closure-captured
-                    // params (#858) and body-written params get a `let`.
-                    let mut closure_capt = HashSet::new();
-                    collect_closure_captured_local_ids(
-                        &method_candidate.func.body,
-                        &mut closure_capt,
-                    );
-                    let mut mutated = HashSet::new();
-                    collect_mutated_local_ids(&method_candidate.func.body, &mut mutated);
-                    let (arg_setup, arg_map) = build_inline_arg_bindings(
-                        &method_candidate.func.params,
-                        &method_candidate.func.body,
-                        args,
-                        &closure_capt,
-                        &mutated,
-                        next_local_id,
-                        census,
-                    )?;
-                    setup_stmts.extend(arg_setup);
-                    param_map.extend(arg_map);
-
-                    // Clone and substitute the method body
-                    let mut inlined_body = method_candidate.func.body.clone();
-
-                    // Collect all LocalIds from Let statements in the body and remap them
-                    let body_local_ids = collect_body_local_ids(&inlined_body);
-                    for old_id in body_local_ids {
-                        param_map.entry(old_id).or_insert_with(|| {
-                            let new_id = *next_local_id;
-                            *next_local_id += 1;
-                            Expr::LocalGet(new_id)
-                        });
-                    }
-
-                    substitute_locals_in_stmts(&mut inlined_body, &param_map, next_local_id);
-                    if let Some(obj_id) = obj_id_opt {
-                        substitute_this_in_stmts(&mut inlined_body, obj_id);
-                    }
-
-                    setup_stmts.extend(inlined_body);
-
-                    return Some((setup_stmts, None));
+                    return None;
                 }
+                // Preserve normal `obj.method` lookup and argument
+                // evaluation. Direct substitution would bypass
+                // own-property/accessor shadows and zip() would drop
+                // extra actual args plus their side effects.
+                if !method_candidate.method_lookup_safe
+                    || args.len() > method_candidate.func.params.len()
+                    || method_contains_lexical_super(&method_candidate.func)
+                {
+                    return None;
+                }
+
+                let mut param_map: HashMap<LocalId, Expr> = HashMap::new();
+
+                // Map 'this' parameter to the receiver object (if present
+                // as a param AND we have a concrete obj_id). For
+                // `Expr::This` receivers there's nothing to map — the
+                // body's `Expr::This` stays as-is.
+                if let (Some(this_id), Some(obj_id)) = (method_candidate.this_param_id, obj_id_opt)
+                {
+                    param_map.insert(this_id, Expr::LocalGet(obj_id));
+                }
+
+                // The same argument rule as for functions: closure-captured
+                // params (#858) and body-written params get a `let`.
+                let mut closure_capt = HashSet::new();
+                collect_closure_captured_local_ids(&method_candidate.func.body, &mut closure_capt);
+                let mut mutated = HashSet::new();
+                collect_mutated_local_ids(&method_candidate.func.body, &mut mutated);
+                let (arg_setup, arg_map) = build_inline_arg_bindings(
+                    &method_candidate.func.params,
+                    &method_candidate.func.body,
+                    args,
+                    &closure_capt,
+                    &mutated,
+                    next_local_id,
+                    census,
+                )?;
+                setup_stmts.extend(arg_setup);
+                param_map.extend(arg_map);
+
+                // Clone and substitute the method body
+                let mut inlined_body = method_candidate.func.body.clone();
+
+                // Collect all LocalIds from Let statements in the body and remap them
+                let body_local_ids = collect_body_local_ids(&inlined_body);
+                for old_id in body_local_ids {
+                    param_map.entry(old_id).or_insert_with(|| {
+                        let new_id = *next_local_id;
+                        *next_local_id += 1;
+                        Expr::LocalGet(new_id)
+                    });
+                }
+
+                substitute_locals_in_stmts(&mut inlined_body, &param_map, next_local_id);
+                if let Some(obj_id) = obj_id_opt {
+                    substitute_this_in_stmts(&mut inlined_body, obj_id);
+                }
+
+                setup_stmts.extend(inlined_body);
+
+                return Some((setup_stmts, None));
             }
         }
     }

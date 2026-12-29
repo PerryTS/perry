@@ -1,0 +1,261 @@
+{
+  "_readme": [
+    "Regression bands for the GC ratchet, one set per profile. Every band states",
+    "the run-to-run variance it was derived from. The measurements behind these",
+    "numbers are 3 independent sessions x 7 repeats (21 runs) per probe on the",
+    "pinned quiet host, plus 5 traced runs per probe for the GC counters; the",
+    "observed spreads are recorded in the artifact next to every number.",
+    "",
+    "allowance = max(|baseline| * pct/100, abs). direction 'increase' means only",
+    "growth is a regression; 'either' means any drift beyond the band is, which",
+    "is correct for the evacuation counters because they are a behavioural",
+    "fingerprint of the collector rather than a score.",
+    "",
+    "Profiles exist because the metric families do not share noise floors.",
+    "'shared_ci' runs on a GitHub-hosted runner, which is a different machine",
+    "class from the host the baseline was captured on: retention and GC counters",
+    "transfer because they are semantic, memory and time do not. 'pinned_host' is",
+    "for a maintainer re-running the suite on the same quiet box, where memory and",
+    "time are comparable and are gated.",
+    "",
+    "'probe_overrides' takes ONE (probe, metric) cell out of the gating family.",
+    "A profile band answers 'what is this machine class's noise floor'; whether a",
+    "metric is deterministic enough to gate at all is a property of the WORKLOAD,",
+    "and those two questions were conflated until #7554. It may only ever set",
+    "gating to false, never true, and never touches the band: an excluded cell is",
+    "still measured, still compared, and still printed, it just cannot turn the",
+    "job red. Every entry carries evidence that is checked, not merely stored --",
+    "at least 21 runs (the same number every band above is justified by) and a",
+    "spread that is actually non-zero, so a cell cannot be excluded on a hunch.",
+    "The former 12_large_live_set.heap_used_bytes exclusion was removed by #7558.",
+    "#9790 excludes only 07_array_grow_evacuate.copied_bytes and freed_bytes:",
+    "promotion order changes block packing and when nursery pressure is checked.",
+    "The receipt records 21 runs and an allocation-level accounting cross-check.",
+    "Both cells remain measured and reported. All other cells retain their bands.",
+    "Deleting the placement dependency means deleting these exclusions.",
+    "",
+    "#7559 -- A heap_used_bytes band used to NOT be a statement about how much",
+    "the collector retained. The reading is taken after the probe's own gc(),",
+    "which until #7558 was the one site that forced the conservative",
+    "native-stack scan, and js_arena_stats sums arena block OFFSETS, so one",
+    "stale stack word pinned a whole 1 MiB block. Across the 74 commits from the",
+    "2026-08-05 pin to v0.5.1321 this metric moved on five probes, always by",
+    "whole blocks, while the same probes' scan-off retention was byte-identical",
+    "on ten of twelve and fell on the other two. #7558 removed that term: on the",
+    "2026-08-08 re-pin every probe's conservative reading equals its precise one",
+    "(gc_ratchet.py classify, excess 0.00% on all twelve), so heap_used_bytes now",
+    "means what it says. `classify` is still the first step on a breach -- it is",
+    "now also the check that the term has not come back.",
+    "#9829 excludes only 13_large_eden_survivors.heap_total_bytes after 21 executions",
+    "of one binary varied by 2 MiB of reserved capacity with identical live bytes",
+    "and all seven GC counters. This is not a wider band or a retention exemption."
+  ],
+  "shared_ci": {
+    "heap_used_bytes": {
+      "pct": 2.0,
+      "abs": 65536,
+      "direction": "increase",
+      "gating": true,
+      "rationale": "Observed spread 0.000% over 21 runs on all 8 probes: bit-identical. The band is therefore pure anti-brittleness margin for incidental churn (a new runtime global, an extra interned string), not a noise allowance. The 64 KiB floor keeps the smallest probe (457,872 B retained) from being gated on sub-kilobyte drift while staying 16x below the smallest interesting regression, which is one falsely retained 1 MiB nursery block."
+    },
+    "heap_total_bytes": {
+      "pct": 2.0,
+      "abs": 1048576,
+      "direction": "increase",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Arena capacity moves in 1 MiB block quanta, so any floor below one block turns this into a strict equality gate that a single extra block would trip. The floor tolerates exactly one extra block and fails at two."
+    },
+    "minor_cycles": {
+      "pct": 5.0,
+      "abs": 1,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% over 5 traced runs per probe (baselines 14-104 cycles). One extra or missing collection is churn; two is a change in when the collector fires."
+    },
+    "step_cycles": {
+      "pct": 5.0,
+      "abs": 1,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Same reasoning as minor_cycles; tracked separately because a change that splits or merges collection phases moves one without the other."
+    },
+    "copied_objects": {
+      "pct": 5.0,
+      "abs": 16,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 18k-43k). This is the metric that collapses if objects start being pinned instead of evacuated, which is the primary predicted effect of replacing precise roots with a conservative scan plus per-object pinning."
+    },
+    "copied_bytes": {
+      "pct": 5.0,
+      "abs": 65536,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 1.1 MB-24.4 MB). Pairs with copied_objects: a change in mean evacuated object size moves this without moving the count."
+    },
+    "promoted_objects": {
+      "pct": 5.0,
+      "abs": 16,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Baselines range from 15 to 4,796, so on the smallest probe the 16-object floor dominates and this cell is effectively ungated; the other seven probes carry the signal. Stated rather than hidden."
+    },
+    "promoted_bytes": {
+      "pct": 5.0,
+      "abs": 65536,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000%. Rises when the collector starts tenuring garbage, which is how false retention from a conservative scan reaches old-gen and stops being reclaimable by a minor collection at all."
+    },
+    "freed_bytes": {
+      "pct": 5.0,
+      "abs": 1048576,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Observed spread 0.000% (baselines 29 MB-124 MB). A drop means the collector reclaimed less from the same allocation sequence, which is the definition of the regression this campaign risks. Floor is one arena block."
+    },
+    "rss_bytes": {
+      "pct": 15.0,
+      "abs": 8388608,
+      "direction": "increase",
+      "gating": false,
+      "rationale": "NOT GATED HERE. Observed spread on the pinned host is 0.408%, but a GitHub-hosted runner is a different machine class with a different allocator arena layout and a different baseline RSS, so a band tight enough to catch a real regression would fire on the host difference alone. Recorded and reported so a large shift is still visible; gated in the pinned_host profile instead."
+    },
+    "peak_rss_bytes": {
+      "pct": 15.0,
+      "abs": 8388608,
+      "direction": "increase",
+      "gating": false,
+      "rationale": "NOT GATED HERE, for the same reason as rss_bytes. Observed spread on the pinned host is 0.113%."
+    },
+    "wall_ms": {
+      "pct": 30.0,
+      "abs": 100,
+      "direction": "increase",
+      "gating": false,
+      "rationale": "EXCLUDED FROM THE SHARED-CI GATE. Wall time on a shared runner is dominated by neighbour noise; no band both survives that and catches a real GC slowdown. Rather than widen it until it cannot fire, it is marked non-gating and reported. The GC-work dimension is covered on this runner by the deterministic counters (minor_cycles, copied_objects, freed_bytes), which measure how much work the collector did without measuring how fast the machine was."
+    }
+  },
+  "pinned_host": {
+    "heap_used_bytes": {
+      "pct": 2.0,
+      "abs": 65536,
+      "direction": "increase",
+      "gating": true,
+      "rationale": "Same band as shared_ci; observed spread 0.000%."
+    },
+    "heap_total_bytes": {
+      "pct": 2.0,
+      "abs": 1048576,
+      "direction": "increase",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "minor_cycles": {
+      "pct": 5.0,
+      "abs": 1,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "step_cycles": {
+      "pct": 5.0,
+      "abs": 1,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "copied_objects": {
+      "pct": 5.0,
+      "abs": 16,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "copied_bytes": {
+      "pct": 5.0,
+      "abs": 65536,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "promoted_objects": {
+      "pct": 5.0,
+      "abs": 16,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "promoted_bytes": {
+      "pct": 5.0,
+      "abs": 65536,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "freed_bytes": {
+      "pct": 5.0,
+      "abs": 1048576,
+      "direction": "either",
+      "gating": false,
+      "rationale": "NOT GATED (#17253). The nursery cap's fixed-cost dial (retune_fixed_cost_scale in crates/perry-runtime/src/gc/tenuring.rs) sizes Eden from thread CPU time, so one binary collects at different points from run to run, and the arena reserves capacity to match (probe 04 on a quiet macOS host: 22 vs 11 minors; in CI heap_total varied by 1-2 MiB within the repeats of 7 of 14 probes). Still measured and printed as drift (informational); heap_used_bytes, correctness and the Node diff stay gated. Original band: Same band as shared_ci; observed spread 0.000%."
+    },
+    "rss_bytes": {
+      "pct": 3.0,
+      "abs": 524288,
+      "direction": "increase",
+      "gating": true,
+      "rationale": "GATED HERE. Worst cross-session spread of medians was 0.408% and worst within-session spread was 0.73%, so 3% is roughly 7x the observed noise and 4x the worst single-session spread. On the 23-38 MB baselines the percentage dominates the 512 KiB floor, which exists only so a future smaller probe is not gated on page-granularity jitter."
+    },
+    "peak_rss_bytes": {
+      "pct": 3.0,
+      "abs": 524288,
+      "direction": "increase",
+      "gating": true,
+      "rationale": "GATED HERE. Worst cross-session spread of medians was 0.113%, worst within-session 0.72%. Same band as rss_bytes; peak is the number that decides whether a workload fits in memory."
+    },
+    "wall_ms": {
+      "pct": 10.0,
+      "abs": 15,
+      "direction": "increase",
+      "gating": true,
+      "rationale": "GATED HERE ONLY. Worst cross-session spread of medians-of-7 was 0.751% on an idle box (load 1.7-2.0); worst raw within-session spread was 5.3%, which the median-of-7 damps out. 10% is ~13x the cross-session figure and ~2x the worst raw spread, so it will not fire on scheduler jitter but will catch the tens-of-percent slowdown a whole-stack conservative scan would introduce. The 15 ms floor covers the fastest probe (126 ms)."
+    }
+  },
+  "probe_overrides": {
+    "07_array_grow_evacuate": {
+      "copied_bytes": {
+        "gating": false,
+        "rationale": "NOT GATED ON THIS PROBE (#9790). Address-dependent promotion order changes old-block packing and the allocation boundary where nursery pressure is checked. The fifth minor observes a different live cohort: a completed 8,208-byte array or a new 144-byte array. Header-size sums and from-space reclamation account for the byte deltas; this is placement-dependent pacing, not an accounting discrepancy. Keep this cell visible; correctness, retention, cycle counts, object counts and promoted bytes remain gated. See evidence/9790-array-growth-pacing.json and the README investigation.",
+        "evidence": {
+          "observed_runs": 21,
+          "observed_spread": 8064,
+          "measured_on": "2026-09-05, macOS arm64, Perry 0.5.1520; 21 executions of one unchanged binary. Compiler/runtime hashes and raw counters: benchmarks/gates/gc_ratchet/evidence/9790-array-growth-pacing.json.",
+          "issue": "https://github.com/PerryTS/perry/issues/9790"
+        }
+      },
+      "freed_bytes": {
+        "gating": false,
+        "rationale": "NOT GATED ON THIS PROBE (#9790). Address-dependent promotion order changes old-block packing and the allocation boundary where nursery pressure is checked. The fifth minor observes a different live cohort: a completed 8,208-byte array or a new 144-byte array. Header-size sums and from-space reclamation account for the byte deltas; this is placement-dependent pacing, not an accounting discrepancy. Keep this cell visible; correctness, retention, cycle counts, object counts and promoted bytes remain gated. See evidence/9790-array-growth-pacing.json and the README investigation.",
+        "evidence": {
+          "observed_runs": 21,
+          "observed_spread": 8208,
+          "measured_on": "2026-09-05, macOS arm64, Perry 0.5.1520; 21 executions of one unchanged binary. Compiler/runtime hashes and raw counters: benchmarks/gates/gc_ratchet/evidence/9790-array-growth-pacing.json.",
+          "issue": "https://github.com/PerryTS/perry/issues/9790"
+        }
+      }
+    },
+    "13_large_eden_survivors": {
+      "heap_total_bytes": {
+        "gating": false,
+        "rationale": "NOT GATED ON THIS PROBE (#9829). Total reserved arena capacity varies by 2 MiB across executions of one unchanged binary: 18/21 runs reserve 61865984 bytes and 3/21 reserve 63963136. All 21 report the same 227048 live bytes and identical seven GC counters (including three minors and 377569 copied objects), with Node-equivalent output. js_arena_stats sums reserved block sizes for heapTotal, separately from its exact live-object census for heapUsed. This is spare-capacity/placement variation, not changing live retention or GC work; the precise allocating block/order is not isolated. CI run 33989581881 independently contains the same two capacities. Keep the cell visible, while heapUsed, liveness, copying/promotion/reclamation, and all other probes remain gated. Raw 21-run evidence and binary/source hashes: evidence/9829-recovery.json.",
+        "evidence": {
+          "observed_runs": 21,
+          "observed_spread": 2097152,
+          "measured_on": "2026-09-06, linux-x86_64, clean main d36a1af0c compiler and matching runtime/stdlib archives. One unchanged probe binary, 21 traced executions with PERRY_GC_SCAVENGE_NURSERY_MB=64. See evidence/9829-recovery.json capacity_variance.",
+          "issue": "https://github.com/PerryTS/perry/issues/9829"
+        }
+      }
+    }
+  }
+}

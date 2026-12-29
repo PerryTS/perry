@@ -411,10 +411,10 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
             if entry == "__esModule" {
                 continue;
             }
-            if let Some(spec) = alias_to_spec.get(entry) {
-                if seen.insert(entry.to_string()) {
-                    out.push((entry.to_string(), spec.clone()));
-                }
+            if let Some(spec) = alias_to_spec.get(entry)
+                && seen.insert(entry.to_string())
+            {
+                out.push((entry.to_string(), spec.clone()));
             }
         } else if let Some(cap) = longhand_re.captures(entry) {
             let key = cap.get(1).unwrap().as_str();
@@ -422,10 +422,10 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
             if key == "__esModule" {
                 continue;
             }
-            if let Some(spec) = alias_to_spec.get(val) {
-                if seen.insert(key.to_string()) {
-                    out.push((key.to_string(), spec.clone()));
-                }
+            if let Some(spec) = alias_to_spec.get(val)
+                && seen.insert(key.to_string())
+            {
+                out.push((key.to_string(), spec.clone()));
             }
         }
         // Anything else (computed keys, spreads, methods, expressions) is
@@ -618,10 +618,10 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
         .into_iter()
         .flatten()
     {
-        if let (Some(write), Some(m)) = (cap.get(0), cap.get(1)) {
-            if code.holds(write.range()) {
-                out(m.as_str(), Some(&source[write.end()..]));
-            }
+        if let (Some(write), Some(m)) = (cap.get(0), cap.get(1))
+            && code.holds(write.range())
+        {
+            out(m.as_str(), Some(&source[write.end()..]));
         }
     }
 
@@ -643,10 +643,10 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
         .into_iter()
         .flatten()
     {
-        if let (Some(write), Some(m)) = (cap.get(0), cap.get(1)) {
-            if code.holds(write.range()) {
-                out(m.as_str(), Some(&source[write.end()..]));
-            }
+        if let (Some(write), Some(m)) = (cap.get(0), cap.get(1))
+            && code.holds(write.range())
+        {
+            out(m.as_str(), Some(&source[write.end()..]));
         }
     }
 

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-WRAPPER="$ROOT/scripts/cargo_cached.sh"
+WRAPPER="$ROOT/scripts/build/cargo_cached.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -76,27 +76,33 @@ assert_line "$OVERRIDE_CAPTURE" "SCCACHE_DIR=$OVERRIDE_CACHE"
 assert_line "$OVERRIDE_CAPTURE" 'SCCACHE_CACHE_SIZE=3G'
 test -d "$OVERRIDE_CACHE"
 
-CARGO_ONLY="$TMP_DIR/cargo-only"
-mkdir -p "$CARGO_ONLY"
-cp "$FAKE_BIN/cargo" "$CARGO_ONLY/cargo"
-ln -s "$(command -v bash)" "$CARGO_ONLY/bash"
-set +e
-MISSING_OUTPUT="$(PATH="$CARGO_ONLY" "$WRAPPER" check 2>&1)"
-MISSING_STATUS=$?
-set -e
-test "$MISSING_STATUS" -eq 127
-test "$MISSING_OUTPUT" = 'cargo_cached: sccache not found in PATH'
+missing_tools() {
+  CARGO_ONLY="$TMP_DIR/cargo-only"
+  mkdir -p "$CARGO_ONLY"
+  cp "$FAKE_BIN/cargo" "$CARGO_ONLY/cargo"
+  ln -s "$(command -v bash)" "$CARGO_ONLY/bash"
+  set +e
+  MISSING_OUTPUT="$(PATH="$CARGO_ONLY" "$WRAPPER" check 2>&1)"
+  MISSING_STATUS=$?
+  set -e
+  test "$MISSING_STATUS" -eq 127
+  test "$MISSING_OUTPUT" = 'cargo_cached: sccache not found in PATH'
 
-CACHE_ONLY="$TMP_DIR/cache-only"
-mkdir -p "$CACHE_ONLY"
-cp "$FAKE_BIN/sccache" "$CACHE_ONLY/sccache"
-ln -s "$(command -v bash)" "$CACHE_ONLY/bash"
-set +e
-MISSING_OUTPUT="$(PATH="$CACHE_ONLY" "$WRAPPER" check 2>&1)"
-MISSING_STATUS=$?
-set -e
-test "$MISSING_STATUS" -eq 127
-test "$MISSING_OUTPUT" = 'cargo_cached: cargo not found in PATH'
+  CACHE_ONLY="$TMP_DIR/cache-only"
+  mkdir -p "$CACHE_ONLY"
+  cp "$FAKE_BIN/sccache" "$CACHE_ONLY/sccache"
+  ln -s "$(command -v bash)" "$CACHE_ONLY/bash"
+  set +e
+  MISSING_OUTPUT="$(PATH="$CACHE_ONLY" "$WRAPPER" check 2>&1)"
+  MISSING_STATUS=$?
+  set -e
+  test "$MISSING_STATUS" -eq 127
+  test "$MISSING_OUTPUT" = 'cargo_cached: cargo not found in PATH'
+}
+case "$(uname -s)" in
+  MINGW* | MSYS*) echo 'cargo cached wrapper: the missing-tool checks need Unix, bash does not start alone on PATH here; skipped' ;;
+  *) missing_tools ;;
+esac
 
 set +e
 MISSING_OUTPUT="$(

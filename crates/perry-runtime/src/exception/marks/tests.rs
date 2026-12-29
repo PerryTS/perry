@@ -125,6 +125,43 @@ fn new_target_restores_the_oldest_abandoned_save() {
     js_new_target_set(original);
 }
 
+/// The receiver an abandoned prototype read armed is gone after the pad, and
+/// the one a read below the handler scope armed stays.
+#[test]
+fn accessor_receiver_of_an_abandoned_read_is_disarmed() {
+    use crate::object::field_get_set::{
+        accessor_receiver_override_armed as armed, accessor_receiver_override_begin as begin,
+        accessor_receiver_override_end as end, accessor_receiver_override_take as take,
+    };
+    let _lock = crate::gc::global_side_table_test_lock();
+    assert!(!armed());
+    let outcome: Result<(), f64> = catch_js_throw(|| {
+        assert_eq!(begin(2.0), None);
+        assert_eq!(begin(3.0), Some(2.0), "the outermost receiver stays");
+        test_throw(31.0)
+    });
+    assert_eq!(outcome, Err(31.0));
+    assert!(!armed(), "the pad disarms the abandoned read");
+
+    let previous = begin(4.0);
+    let outcome: Result<(), f64> = catch_js_throw(|| test_throw(32.0));
+    assert_eq!(outcome, Err(32.0));
+    assert!(armed(), "the read around the catch goes on");
+    let outcome: Result<(), f64> = catch_js_throw(|| {
+        assert_eq!(take(), Some(4.0));
+        begin(5.0);
+        test_throw(33.0)
+    });
+    assert_eq!(outcome, Err(33.0));
+    assert_eq!(
+        take(),
+        Some(4.0),
+        "the catch puts back the receiver it was entered with"
+    );
+    end(previous);
+    assert!(!armed());
+}
+
 /// The runtime-handle stack restores by height (module docs): handles that
 /// abandoned scopes left behind are dropped by the trap shim's pad, at both
 /// nesting levels, and the handles of the frames still live survive.

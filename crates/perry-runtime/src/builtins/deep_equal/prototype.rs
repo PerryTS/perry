@@ -40,10 +40,10 @@ const WELL_KNOWN: &[&str] = &[
 ];
 
 pub(super) fn differs(a: &RuntimeHandle<'_>, b: &RuntimeHandle<'_>) -> bool {
-    if let (Some(left), Some(right)) = (token(a.get_nanbox_f64()), token(b.get_nanbox_f64())) {
-        if left == right {
-            return false;
-        }
+    if let (Some(left), Some(right)) = (token(a.get_nanbox_f64()), token(b.get_nanbox_f64()))
+        && left == right
+    {
+        return false;
     }
     let scope = RuntimeHandleScope::new();
     let constructor = scope.root_nanbox_f64(get(a, "constructor"));

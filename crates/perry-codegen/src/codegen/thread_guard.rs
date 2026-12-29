@@ -12,6 +12,12 @@
 //! forget the guard, and a module without guards emits nothing. A store is
 //! guarded before it happens, a load on the very word the code goes on to use.
 //!
+//! In a program that also starts Workers a file-level slot is a thread-local, and
+//! so is, in every program with thread agents, the slot of a variable that a class
+//! captured and of a namespace object. A worker starts with copies there
+//! (`perry-runtime/src/thread/agent_slots.rs`), and its load refuses only the
+//! word that stands for a value it was not given.
+//!
 //! The guard is a small module-local body inlined before statepoints: is the
 //! word a heap value (loads), is the current agent
 //! (`perry-runtime/src/agent.rs`) a worker, and only then a cold call that
@@ -30,6 +36,7 @@ pub(crate) const PREFIX: &str = "perry_thread_guard_";
 const WRITE: &str = "perry_thread_guard_write";
 const READ: &str = "perry_thread_guard_read";
 const READ_OBJECT: &str = "perry_thread_guard_read_object";
+const READ_COPY: &str = "perry_thread_guard_read_copy";
 const AGENT: &str = "PERRY_CURRENT_AGENT";
 
 /// What a load of a slot must refuse on a worker.
@@ -43,11 +50,15 @@ pub(crate) enum ReadGuard {
     /// Objects. Class static fields: a String/BigInt there has no transfer
     /// plan (`global_transfer`), and most are constants.
     Object,
+    /// The word of a value the worker was not given (`agent_slots`).
+    Copy,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct SlotGuard {
     read: ReadGuard,
+    /// May a worker store into its instance of the slot?
+    own: bool,
     /// The string constant with the variable's name, and its length.
     name: String,
     len: usize,
@@ -56,20 +67,26 @@ pub(crate) struct SlotGuard {
 /// The guarded slots of one module by symbol (with `@`). Compile-time data.
 pub(crate) type ThreadGuards = Rc<RefCell<HashMap<String, SlotGuard>>>;
 
-/// Guards apply where slots are shared between agents: perry/thread agents
-/// exist, no Worker makes the slots thread-local, and the target has threads.
-pub(crate) fn enabled(thread_agents: bool, workers: bool, triple: &str) -> bool {
-    super::global_transfer::enabled(thread_agents, workers) && !triple.starts_with("wasm32")
+/// Guards apply where perry/thread agents exist and the target has threads.
+pub(crate) fn enabled(thread_agents: bool, triple: &str) -> bool {
+    thread_agents && !triple.starts_with("wasm32")
 }
 
 impl SlotGuard {
-    pub(crate) fn new(llmod: &mut LlModule, what: &str, read: ReadGuard) -> Self {
+    pub(crate) fn new(llmod: &mut LlModule, what: &str, read: ReadGuard, own: bool) -> Self {
         let (name, len) = llmod.add_string_constant(what);
-        Self { read, name, len }
+        Self {
+            read,
+            own,
+            name,
+            len,
+        }
     }
 
-    pub(crate) fn before_store(&self) -> (&'static str, Vec<(crate::types::LlvmType, String)>) {
-        (WRITE, self.name_args())
+    pub(crate) fn before_store(
+        &self,
+    ) -> Option<(&'static str, Vec<(crate::types::LlvmType, String)>)> {
+        (!self.own).then(|| (WRITE, self.name_args()))
     }
 
     pub(crate) fn after_load(
@@ -80,6 +97,7 @@ impl SlotGuard {
             ReadGuard::Free => return None,
             ReadGuard::Heap => READ,
             ReadGuard::Object => READ_OBJECT,
+            ReadGuard::Copy => READ_COPY,
         };
         let mut args = vec![(DOUBLE, value.to_string())];
         args.extend(self.name_args());
@@ -112,6 +130,7 @@ pub(crate) fn install(llmod: &mut LlModule, executable: bool) {
     ] {
         llmod.add_outlined_helper(body(name, tags, executable));
     }
+    llmod.add_outlined_helper(copy_body());
     llmod.enable_thread_guards();
 }
 
@@ -162,4 +181,84 @@ fn body(name: &str, tags: &[&str], executable: bool) -> LlFunction {
     b.br("pass.3");
     f.create_block("pass").ret_void();
     f
+}
+
+fn copy_body() -> LlFunction {
+    let params = vec![
+        (DOUBLE, "%value".to_string()),
+        (PTR, "%name".to_string()),
+        (I32, "%len".to_string()),
+    ];
+    let mut f = LlFunction::new(READ_COPY, VOID, params);
+    f.linkage = "linkonce_odr".into();
+    f.pre_statepoint_inline = true;
+    let b = f.create_block("entry");
+    let bits = b.bitcast_double_to_i64("%value");
+    let other = b.icmp_eq(I64, &bits, &perry_abi::TAG_OTHER_AGENT.to_string());
+    b.cond_br(&other, "refuse.1", "pass.2");
+    let b = f.create_cold_block("refuse");
+    b.emit_raw(
+        "call void @js_thread_global_read_refused(double %value, ptr %name, i32 %len) cold \
+         \"gc-leaf-function\"",
+    );
+    b.br("pass.2");
+    f.create_block("pass").ret_void();
+    f
+}
+
+/// A slot of which every agent has its own (`LlModule::agent_slots`).
+#[derive(Clone, Debug)]
+pub(crate) struct AgentSlot {
+    pub(crate) symbol: String,
+    /// The class whose captured variable `index` it holds, or 0. Index -1 is
+    /// the class's state, which stands before its other slots; -2 with no
+    /// symbol says that the class captures.
+    pub(crate) class_id: u32,
+    pub(crate) index: i32,
+}
+
+/// The function that lists `prefix`'s slots.
+pub(crate) fn walker(prefix: &str) -> String {
+    format!("__perry_thread_slots_{prefix}")
+}
+
+/// The function a launch hands to the runtime: every module's walker.
+pub(crate) fn program_walker(owner: &str) -> String {
+    format!("__perry_thread_program_slots_{owner}")
+}
+
+/// Define `prefix`'s walker: one `js_thread_agent_slot` per slot.
+pub(crate) fn emit_walker(llmod: &mut LlModule, prefix: &str) {
+    let slots = std::mem::take(&mut llmod.agent_slots);
+    llmod.declare_function("js_thread_agent_slot", VOID, &[PTR, I32, I32]);
+    let f = llmod.define_function(walker(prefix), VOID, vec![]);
+    let b = f.create_block("entry");
+    for slot in &slots {
+        let address = match slot.symbol.as_str() {
+            "" => "null".to_string(),
+            symbol => format!("@{symbol}"),
+        };
+        b.call_void(
+            "js_thread_agent_slot",
+            &[
+                (PTR, &address),
+                (I32, &slot.class_id.to_string()),
+                (I32, &slot.index.to_string()),
+            ],
+        );
+    }
+    b.ret_void();
+}
+
+/// Define `owner`'s [`program_walker`] over `prefixes`.
+pub(crate) fn emit_program_walker(llmod: &mut LlModule, owner: &str, prefixes: &[String]) {
+    for prefix in prefixes.iter().filter(|prefix| *prefix != owner) {
+        llmod.declare_function(&walker(prefix), VOID, &[]);
+    }
+    let f = llmod.define_function(program_walker(owner), VOID, vec![]);
+    let b = f.create_block("entry");
+    for prefix in prefixes {
+        b.call_void(&walker(prefix), &[]);
+    }
+    b.ret_void();
 }

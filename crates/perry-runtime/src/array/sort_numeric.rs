@@ -96,7 +96,7 @@ unsafe fn try_sort_numeric(arr: *mut ArrayHeader, descending: bool) -> bool {
 /// Negative zero retains the original stable comparator protocol.
 unsafe fn sort_f64(arr: *mut ArrayHeader, descending: bool) -> bool {
     let n = (*arr).length as usize;
-    let ptr = array_elements_ptr(arr) as *mut u64;
+    let ptr = array_elements_ptr(arr);
     let mut counts = [[0usize; 256]; 8];
     for i in 0..n {
         let Some(value) = header::value_bits_to_number(*ptr.add(i)) else {

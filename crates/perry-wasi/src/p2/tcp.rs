@@ -174,10 +174,10 @@ fn noop() -> Context<'static> {
     Context::from_waker(futures_util::task::noop_waker_ref())
 }
 fn readiness_error<T>(result: Option<&SocketResult<T>>) -> wasmtime::Result<()> {
-    if let Some(Err(error)) = result {
-        if error.downcast_ref().is_none() {
-            return Err(wasmtime::format_err!("TCP native driver failed: {error}"));
-        }
+    if let Some(Err(error)) = result
+        && error.downcast_ref().is_none()
+    {
+        return Err(wasmtime::format_err!("TCP native driver failed: {error}"));
     }
     Ok(())
 }

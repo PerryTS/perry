@@ -163,10 +163,10 @@ impl Declarations {
                     if exact {
                         canonical.entry(identity).or_insert((owner, key));
                     }
-                    if owner == "%Global%" {
-                        if let Some(ns) = ns_by_name(identity) {
-                            global_values.entry(ns).or_default().insert(identity);
-                        }
+                    if owner == "%Global%"
+                        && let Some(ns) = ns_by_name(identity)
+                    {
+                        global_values.entry(ns).or_default().insert(identity);
                     }
                 }
                 "getter-this" => property.getter_this = true,
@@ -245,12 +245,11 @@ impl Declarations {
             .collect();
         let named = shapes.len();
         for entry in crate::native_effects::realm() {
-            if crate::native_effects::constructible(entry) {
-                if let Ok(i) = shapes.binary_search_by_key(&entry.name, |s| s.name) {
-                    if let Some(native) = shapes[i].native.as_mut() {
-                        native.constructible = true;
-                    }
-                }
+            if crate::native_effects::constructible(entry)
+                && let Ok(i) = shapes.binary_search_by_key(&entry.name, |s| s.name)
+                && let Some(native) = shapes[i].native.as_mut()
+            {
+                native.constructible = true;
             }
         }
         for (ns, (name, properties)) in namespaces {
@@ -271,7 +270,7 @@ impl Declarations {
                 prototype,
                 global_identity: match global_values.remove(&ns) {
                     Some(values) if values.len() == 1 => {
-                        GlobalIdentity::One(*values.first().unwrap())
+                        GlobalIdentity::One(values.first().unwrap())
                     }
                     Some(values) if !values.is_empty() => GlobalIdentity::Many,
                     _ => GlobalIdentity::None,
@@ -404,6 +403,16 @@ impl Model {
     }
 }
 
+/// A `prim` row's type name as the solver's primitive kind set.
+fn prim_kind(name: &str) -> u16 {
+    match name {
+        "string" => prim::STR,
+        "number" => prim::NUM,
+        "boolean" => prim::BOOL,
+        _ => panic!("bad prim row type {name:?}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,15 +483,5 @@ mod tests {
                 );
             }
         }
-    }
-}
-
-/// A `prim` row's type name as the solver's primitive kind set.
-fn prim_kind(name: &str) -> u16 {
-    match name {
-        "string" => prim::STR,
-        "number" => prim::NUM,
-        "boolean" => prim::BOOL,
-        _ => panic!("bad prim row type {name:?}"),
     }
 }

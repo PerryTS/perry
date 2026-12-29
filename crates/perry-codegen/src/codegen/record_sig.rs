@@ -820,7 +820,6 @@ pub(crate) fn try_lower_value_call(
 /// The boxed entry's lanes for argument `arg` of a record slot (module
 /// docs): `undefined` is the absent record; anything else is a false proof.
 /// Returns the block to continue in and the lanes.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn entry_lanes(
     wf: &mut crate::function::LlFunction,
     cur: usize,

@@ -97,7 +97,7 @@ pub(crate) fn is_shadow_name(bytes: &[u8], prototype: bool) -> bool {
 #[inline(always)]
 fn mask_admits(names: Names, bytes: &[u8], prototype: bool) -> bool {
     let row = bytes.len() & 63;
-    let prefix = u64::from(bytes.first().copied().unwrap_or(0)) * 33
+    let prefix = (u64::from(bytes.first().copied().unwrap_or(0)) * 33)
         ^ u64::from(bytes.get(1).copied().unwrap_or(0));
     let bit = 1u64 << (prefix & 63);
     names.masks[usize::from(prototype)][row] & bit != 0

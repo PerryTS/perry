@@ -68,8 +68,8 @@ fn constructor_return_overrides_this(value: f64) -> bool {
 ///   - returned value is any other primitive → for a derived constructor
 ///     (`class X extends Y`) this is a TypeError; for a base constructor the
 ///     primitive is ignored and the result is `this`.
-/// `is_derived` is 1 for a class with an `extends` clause, 0 otherwise.
-/// Refs class/subclass/derived-class-return-override-*.
+///     `is_derived` is 1 for a class with an `extends` clause, 0 otherwise.
+///     Refs class/subclass/derived-class-return-override-*.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ctor_return_override(this_val: f64, return_val: f64, is_derived: i32) -> f64 {
     use crate::value::JSValue;

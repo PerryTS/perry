@@ -291,7 +291,7 @@ pub(crate) fn heritage_is_unrelinked(ctx: &crate::expr::FnCtx<'_>, class_id: u32
     // it receives even when no compiled module names setPrototypeOf.
     #[cfg(test)]
     {
-        return with_census(|c| !c.relink && !c.dynamic_write && !c.dynamic_code).unwrap_or(false);
+        with_census(|c| !c.relink && !c.dynamic_write && !c.dynamic_code).unwrap_or(false)
     }
     #[cfg(not(test))]
     false
@@ -993,7 +993,6 @@ pub(crate) fn lower_class_holder_read(
     if (crate::target_layout::target_is_ilp32(ctx.target_triple)
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
         || property == "__proto__"
-        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1214,7 +1213,6 @@ pub(crate) fn iterator_member_site(
 ) -> Option<IteratorMemberSite> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }
@@ -1660,7 +1658,6 @@ pub(crate) fn emit_family_run_proof(
 ) -> Option<(usize, usize)> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
     {
         return None;
     }

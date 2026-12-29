@@ -86,23 +86,21 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
         String::new()
     };
     let finish = kind.finish();
-    if present {
-        if let Some(stream) = stream {
-            FETCH_RESPONSES
-                .lock()
-                .unwrap()
-                .get_mut(&id)
-                .unwrap()
-                .body_used = true;
-            crate::streams::collect_body(
-                stream,
-                promise,
-                metadata,
-                crate::streams::uint8_chunk,
-                finish,
-            );
-            return promise;
-        }
+    if present && let Some(stream) = stream {
+        FETCH_RESPONSES
+            .lock()
+            .unwrap()
+            .get_mut(&id)
+            .unwrap()
+            .body_used = true;
+        crate::streams::collect_body(
+            stream,
+            promise,
+            metadata,
+            crate::streams::uint8_chunk,
+            finish,
+        );
+        return promise;
     }
     // Bun's `blob()` is lazy and its Blob rejects later; a Blob here holds its
     // bytes, so `blob()` rejects like every other reader.
@@ -164,8 +162,7 @@ mod tests {
     use super::*;
     #[test]
     fn array_buffer_adopts_the_body_allocation() {
-        let mut body = Vec::with_capacity(1024 * 1024);
-        body.resize(1024 * 1024, 0);
+        let mut body = vec![0; 1024 * 1024];
         body[..3].copy_from_slice(&[37, 91, 7]);
         let original = body.as_ptr();
         let value = array_buffer(body, String::new()).unwrap();

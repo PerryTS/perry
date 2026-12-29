@@ -1,0 +1,1 @@
+- The unused second Android Gradle project, `android-build/` in the root, is gone. `perry run android` still uses the one built into Perry.

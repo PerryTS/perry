@@ -364,15 +364,15 @@ impl Census {
             visit_stmt(
                 s,
                 &mut |st| {
-                    if let Stmt::Return(Some(e), _) = st {
-                        if factory_form(e) {
-                            self.factories
-                                .borrow_mut()
-                                .returns
-                                .entry(func)
-                                .or_default()
-                                .push(e.clone());
-                        }
+                    if let Stmt::Return(Some(e), _) = st
+                        && factory_form(e)
+                    {
+                        self.factories
+                            .borrow_mut()
+                            .returns
+                            .entry(func)
+                            .or_default()
+                            .push(e.clone());
                     }
                     if let Stmt::Return(Some(Expr::LocalGet(id)), _) = st {
                         self.returns
@@ -791,10 +791,10 @@ pub(super) fn module_groups(hir: &HirModule) -> Vec<(Option<u32>, Group)> {
         }
     }
     for (id, lits) in init_literals {
-        if let Some(g) = locals.get_mut(&id) {
-            if g.creation {
-                g.init_literals = lits;
-            }
+        if let Some(g) = locals.get_mut(&id)
+            && g.creation
+        {
+            g.init_literals = lits;
         }
     }
     let mut out: Vec<(Option<u32>, Group)> = locals
@@ -991,11 +991,6 @@ const MAX_VARIANTS: usize = 256;
 /// Keys a variant takes from its creation sites, at most.
 const VARIANT_CREATION_BUDGET: usize = 32;
 
-/// Is the creation split off (`PERRY_LAYOUT_VARIANTS=0`, measurement)?
-fn variants_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_VARIANTS").as_deref() == Ok("0")
-}
-
 /// The creation split (§3.2: a family is a creation point). A root family
 /// whose constructor stores parameter `p` into a constructor key (tsc's
 /// `NodeObject(kind, pos, end)`: `this.kind = kind`) is created through
@@ -1011,7 +1006,7 @@ fn variants_disabled() -> bool {
 /// stored): the split decides width and slots, never semantics.
 pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[&(Option<u32>, Group)]) {
     let budget = late_budget();
-    if budget == 0 || variants_disabled() {
+    if budget == 0 {
         return;
     }
     let owners = KeyOwners::of_raw(raw);
@@ -1253,6 +1248,34 @@ pub(super) fn add_late_keys(raw: &mut [RawFamily], groups: &[&(Option<u32>, Grou
     }
 }
 
+/// The locals of a module that can have a literal family as their candidate
+/// (`expr::class_family_read`): each with what is known of its objects.
+#[derive(Debug, Default)]
+pub(crate) struct ReceiverGroups(pub(super) BTreeMap<u32, (BTreeSet<String>, BTreeSet<u32>)>);
+
+impl ReceiverGroups {
+    pub(super) fn of(hir: &HirModule, layouts: &super::ProgramLayouts) -> Self {
+        if layouts.literal_families.is_empty() {
+            return Self::default();
+        }
+        Self(
+            module_groups(hir)
+                .into_iter()
+                .filter(|(this_class, _)| this_class.is_none())
+                .filter_map(|(_, group)| Some((group.local?, (group.keys, group.classes))))
+                .collect(),
+        )
+    }
+
+    /// Select one unambiguous literal family by the existing creation/use
+    /// census. This is not a lifetime proof: the read always checks the
+    /// current ShapeId.
+    pub(crate) fn candidate(&self, layouts: &super::ProgramLayouts, local: u32) -> Option<u32> {
+        let (keys, classes) = self.0.get(&local)?;
+        layouts.literal_family_of(keys, classes)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1284,33 +1307,5 @@ mod tests {
         assert_eq!(fams(&["kind", "original", "flowNode"]), [0].into());
         // No constructor key: no family.
         assert!(fams(&["symbol", "flowNode"]).is_empty());
-    }
-}
-
-/// The locals of a module that can have a literal family as their candidate
-/// (`expr::class_family_read`): each with what is known of its objects.
-#[derive(Debug, Default)]
-pub(crate) struct ReceiverGroups(pub(super) BTreeMap<u32, (BTreeSet<String>, BTreeSet<u32>)>);
-
-impl ReceiverGroups {
-    pub(super) fn of(hir: &HirModule, layouts: &super::ProgramLayouts) -> Self {
-        if layouts.literal_families.is_empty() {
-            return Self::default();
-        }
-        Self(
-            module_groups(hir)
-                .into_iter()
-                .filter(|(this_class, _)| this_class.is_none())
-                .filter_map(|(_, group)| Some((group.local?, (group.keys, group.classes))))
-                .collect(),
-        )
-    }
-
-    /// Select one unambiguous literal family by the existing creation/use
-    /// census. This is not a lifetime proof: the read always checks the
-    /// current ShapeId.
-    pub(crate) fn candidate(&self, layouts: &super::ProgramLayouts, local: u32) -> Option<u32> {
-        let (keys, classes) = self.0.get(&local)?;
-        layouts.literal_family_of(keys, classes)
     }
 }

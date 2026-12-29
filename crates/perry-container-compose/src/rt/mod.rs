@@ -234,12 +234,11 @@ pub(crate) fn try_with_reactor(id: u64, f: impl FnOnce(&mut Reactor)) {
         let Ok(current) = current.try_borrow() else {
             return;
         };
-        if let Some(reactor) = current.as_ref() {
-            if let Ok(mut reactor) = reactor.try_borrow_mut() {
-                if reactor.id == id {
-                    f(&mut reactor);
-                }
-            }
+        if let Some(reactor) = current.as_ref()
+            && let Ok(mut reactor) = reactor.try_borrow_mut()
+            && reactor.id == id
+        {
+            f(&mut reactor);
         }
     });
 }
@@ -303,10 +302,10 @@ pub fn try_block_on<F: Future>(future: F) -> io::Result<F::Output> {
     let mut future = std::pin::pin!(future);
     let mut completions = Completions::with_capacity(64);
     loop {
-        if flag.woken.swap(false, Ordering::AcqRel) {
-            if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
-                return Ok(output);
-            }
+        if flag.woken.swap(false, Ordering::AcqRel)
+            && let Poll::Ready(output) = future.as_mut().poll(&mut cx)
+        {
+            return Ok(output);
         }
         let timeout = if flag.woken.load(Ordering::Acquire) {
             Timeout::Now

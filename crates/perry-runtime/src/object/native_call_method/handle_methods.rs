@@ -189,10 +189,9 @@ pub(in crate::object) unsafe fn dispatch_handle_native_method(
             let lacks = not_run
                 && key.is_some()
                 && crate::object::class_handles::handle_lacks_method(raw_ptr as i64, method_name);
-            if lacks {
-                if let Some(v) = call_inherited_method(object, method_name, args_ptr, args_len) {
-                    return v;
-                }
+            if lacks && let Some(v) = call_inherited_method(object, method_name, args_ptr, args_len)
+            {
+                return v;
             }
             if lacks || is_missing_ui_method(raw_ptr, method_name) {
                 if let Some(key) = key.filter(|key| !key.callee_text.is_null()) {
@@ -437,15 +436,14 @@ pub(super) unsafe fn dispatch_handle(
                             | "findLastIndex"
                             | "flatMap"
                     )
-                {
-                    if let Some(result) = crate::array::dispatch_arraylike_read_method(
+                    && let Some(result) = crate::array::dispatch_arraylike_read_method(
                         object,
                         method_name,
                         args_ptr,
                         args_len,
-                    ) {
-                        return Some(result);
-                    }
+                    )
+                {
+                    return Some(result);
                 }
                 match method_name {
                     "toString" => {
@@ -983,15 +981,15 @@ pub(super) unsafe fn dispatch_handle(
             // methods through Iterator.prototype. Their class-id dispatchers
             // only implement protocol methods (`next`, `return`, ...), so route
             // helper names through the wrapper before those early-return arms.
-            if crate::array::is_builtin_iterator_class_id(obj as usize) {
-                if let Some(result) = crate::iterator_helpers::hooks::on_builtin(
+            if crate::array::is_builtin_iterator_class_id(obj as usize)
+                && let Some(result) = crate::iterator_helpers::hooks::on_builtin(
                     obj as *mut ObjectHeader,
                     method_name,
                     args_ptr,
                     args_len,
-                ) {
-                    return Some(result);
-                }
+                )
+            {
+                return Some(result);
             }
             // Issue #1206: Buffer iterators returned from `buf.values()` etc.
             // have a dedicated class id so `.next()` lands here and dispatches
@@ -1084,31 +1082,31 @@ pub(super) unsafe fn dispatch_handle(
                 let keys_ptr = keys as usize;
                 if (keys_ptr as u64) >> 48 == 0 && keys_ptr >= 0x10000 {
                     let key_count = keys_view.count() as usize;
-                    if key_count <= 65536 {
-                        if let Some(slot) = super::own_slot::find_method_slot(
+                    if key_count <= 65536
+                        && let Some(slot) = super::own_slot::find_method_slot(
                             keys_view,
                             key_count as u32,
                             method_name.as_bytes(),
-                        ) {
-                            let field_val = crate::object::field_get_set::js_object_get_key_field(
-                                obj as *const _,
-                                slot,
-                            );
-                            // A hole falls through to the prototype. For a present
-                            // field, preserve the caller's name on the same error
-                            // path as a computed key. Rebox legacy bare closures
-                            // before testing callability.
-                            if field_val.bits() != crate::value::TAG_HOLE {
-                                let field =
-                                    canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
-                                return Some(call_field_this(
-                                    field,
-                                    object_handle.get_nanbox_f64(),
-                                    args_ptr,
-                                    args_len,
-                                    key.callee_text,
-                                ));
-                            }
+                        )
+                    {
+                        let field_val = crate::object::field_get_set::js_object_get_key_field(
+                            obj as *const _,
+                            slot,
+                        );
+                        // A hole falls through to the prototype. For a present
+                        // field, preserve the caller's name on the same error
+                        // path as a computed key. Rebox legacy bare closures
+                        // before testing callability.
+                        if field_val.bits() != crate::value::TAG_HOLE {
+                            let field =
+                                canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
+                            return Some(call_field_this(
+                                field,
+                                object_handle.get_nanbox_f64(),
+                                args_ptr,
+                                args_len,
+                                key.callee_text,
+                            ));
                         }
                     }
                 }
@@ -1119,7 +1117,7 @@ pub(super) unsafe fn dispatch_handle(
             // first if no read has built it yet. A runtime assignment
             // (`C.prototype.m = f`) or delete is a property write on that
             // object, so the chain sees it like any other key.
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
             // #11919 P0: a native-payload family's prototype method, for a
             // call that did not come through a method site (the site miss
             // answers those before the tower).

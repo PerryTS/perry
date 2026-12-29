@@ -220,10 +220,10 @@ pub fn collect_anon_refs(stmts: &[Stmt], out: &mut BTreeSet<String>) {
 }
 
 fn collect_anon_refs_in_expr(e: &Expr, out: &mut BTreeSet<String>) {
-    if let Expr::New { class_name, .. } = e {
-        if class_name.starts_with("__AnonShape_") {
-            out.insert(class_name.clone());
-        }
+    if let Expr::New { class_name, .. } = e
+        && class_name.starts_with("__AnonShape_")
+    {
+        out.insert(class_name.clone());
     }
     walk_expr_children(e, &mut |c| collect_anon_refs_in_expr(c, out));
 }

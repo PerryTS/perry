@@ -67,7 +67,6 @@ impl FsReadFailure {
     /// A read failure carries the opened path as Rust-owned metadata, so an
     /// async error never decodes a possibly moved JS input after allocation.
     /// Sync reads and numeric descriptors keep a pathless read diagnostic.
-
     pub(crate) unsafe fn async_core_error(&self) -> crate::error::CoreError {
         match self.path.as_ref().or(self.read_path.as_ref()) {
             Some(path) => fs_error(&self.err, self.syscall, path),
@@ -135,6 +134,11 @@ pub(crate) unsafe fn fs_callback_write_parent_error(
     }
 }
 
+pub(crate) use crate::io_error::{
+    build_fs_error_value, build_fs_error_value_no_path, build_fs_error_value_with_dest, fs_error,
+    fs_error_no_path, fs_error_with_dest,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,8 +180,7 @@ mod tests {
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
 
         let failure = read_file_bytes_with_options(path_value(&missing), undefined)
-            .err()
-            .expect("a missing file must fail");
+            .expect_err("a missing file must fail");
         assert_eq!(failure.err.raw_os_error(), Some(libc::ENOENT));
         assert_eq!(
             (failure.syscall, failure.path.as_deref()),
@@ -185,8 +188,7 @@ mod tests {
         );
 
         let failure = read_file_bytes_with_options(path_value(&dir), undefined)
-            .err()
-            .expect("a directory must fail");
+            .expect_err("a directory must fail");
         assert_eq!(failure.err.raw_os_error(), Some(libc::EISDIR));
         assert_eq!((failure.syscall, failure.path.as_deref()), ("read", None));
 
@@ -197,8 +199,3 @@ mod tests {
         let _ = crate::agent_state::fs::remove_dir_all(&dir);
     }
 }
-
-pub(crate) use crate::io_error::{
-    build_fs_error_value, build_fs_error_value_no_path, build_fs_error_value_with_dest, fs_error,
-    fs_error_no_path, fs_error_with_dest,
-};

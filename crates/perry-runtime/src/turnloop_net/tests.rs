@@ -970,8 +970,7 @@ fn a_write_burst_larger_than_the_operation_table_is_delivered_whole() {
     );
     let last = events()
         .into_iter()
-        .filter(|e| e.kind == NET_WROTE && e.id == client)
-        .last()
+        .rfind(|e| e.kind == NET_WROTE && e.id == client)
         .expect("a final write completion");
     assert_eq!(last.queued, 0, "the queue drained to zero");
     assert!(

@@ -18,10 +18,10 @@ fn infer_expr_type(expr: &Expr, module: &Module, idx: &ModuleIndex) -> Option<Ty
 
         // Array literals - infer element type from first element
         Expr::Array(elems, _) => {
-            if let Some(first) = elems.first() {
-                if let Some(elem_ty) = infer_expr_type(first, module, idx) {
-                    return Some(Type::Array(Box::new(elem_ty)));
-                }
+            if let Some(first) = elems.first()
+                && let Some(elem_ty) = infer_expr_type(first, module, idx)
+            {
+                return Some(Type::Array(Box::new(elem_ty)));
             }
             // Empty array or unknown element type
             Some(Type::Array(Box::new(Type::Any)))
@@ -34,22 +34,22 @@ fn infer_expr_type(expr: &Expr, module: &Module, idx: &ModuleIndex) -> Option<Ty
         Expr::Call {
             callee, type_args, ..
         } => {
-            if let Expr::FuncRef(func_id) = callee.as_ref() {
-                if let Some(&fi) = idx.func_by_id.get(func_id) {
-                    let func = &module.functions[fi];
-                    // If explicit type args provided, substitute them
-                    if !type_args.is_empty() && !func.type_params.is_empty() {
-                        let subs: HashMap<String, Type> = func
-                            .type_params
-                            .iter()
-                            .zip(type_args.iter())
-                            .map(|(p, t)| (p.name.clone(), t.clone()))
-                            .collect();
-                        return Some(substitute_type(&func.return_type, &subs));
-                    }
-                    // Otherwise return the declared return type (may contain type vars)
-                    return Some(func.return_type.clone());
+            if let Expr::FuncRef(func_id) = callee.as_ref()
+                && let Some(&fi) = idx.func_by_id.get(func_id)
+            {
+                let func = &module.functions[fi];
+                // If explicit type args provided, substitute them
+                if !type_args.is_empty() && !func.type_params.is_empty() {
+                    let subs: HashMap<String, Type> = func
+                        .type_params
+                        .iter()
+                        .zip(type_args.iter())
+                        .map(|(p, t)| (p.name.clone(), t.clone()))
+                        .collect();
+                    return Some(substitute_type(&func.return_type, &subs));
                 }
+                // Otherwise return the declared return type (may contain type vars)
+                return Some(func.return_type.clone());
             }
             None
         }
@@ -274,10 +274,10 @@ pub(crate) fn infer_type_args(
                 .skip(param_idx)
                 .map(|arg| infer_expr_type(arg, module, idx))
                 .collect();
-            if let Some(arg_tys) = arg_tys {
-                if !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_tys) = arg_tys
+                && !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings)
+            {
+                return None;
             }
             break;
         }
@@ -301,12 +301,9 @@ pub(crate) fn infer_type_args(
     for type_param in &func.type_params {
         if let Some(ty) = bindings.get(&type_param.name) {
             inferred_args.push(ty.clone());
-        } else if let Some(ref default) = type_param.default {
-            // Use default type if available
-            inferred_args.push((**default).clone());
         } else {
-            // Could not infer this type parameter
-            return None;
+            // Without a default type the parameter cannot be inferred
+            inferred_args.push((**type_param.default.as_ref()?).clone());
         }
     }
 
@@ -383,10 +380,10 @@ pub(crate) fn infer_type_args_for_class(
                 .skip(param_idx)
                 .map(|arg| infer_expr_type(arg, module, idx))
                 .collect();
-            if let Some(arg_tys) = arg_tys {
-                if !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_tys) = arg_tys
+                && !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings)
+            {
+                return None;
             }
             break;
         }
@@ -410,12 +407,9 @@ pub(crate) fn infer_type_args_for_class(
     for type_param in &class.type_params {
         if let Some(ty) = bindings.get(&type_param.name) {
             inferred_args.push(ty.clone());
-        } else if let Some(ref default) = type_param.default {
-            // Use default type if available
-            inferred_args.push((**default).clone());
         } else {
-            // Could not infer this type parameter
-            return None;
+            // Without a default type the parameter cannot be inferred
+            inferred_args.push((**type_param.default.as_ref()?).clone());
         }
     }
 

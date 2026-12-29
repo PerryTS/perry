@@ -26,8 +26,8 @@ fn undefined() -> f64 {
 
 fn error_value(message: &str) -> crate::error::CoreError {
     let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    let error = crate::error::CoreError::error(message);
-    error
+
+    crate::error::CoreError::error(message)
 }
 use crate::builtin_value_support::syntax_error;
 

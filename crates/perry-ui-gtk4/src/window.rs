@@ -47,10 +47,10 @@ pub(crate) fn get(window_handle: i64) -> Option<gtk4::Window> {
 /// Set the body (root widget) of a window.
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {
-        if let Some(window) = w.borrow().get(&window_handle) {
-            if let Some(widget) = crate::widgets::get_widget(widget_handle) {
-                window.set_child(Some(&widget));
-            }
+        if let Some(window) = w.borrow().get(&window_handle)
+            && let Some(widget) = crate::widgets::get_widget(widget_handle)
+        {
+            window.set_child(Some(&widget));
         }
     });
 }

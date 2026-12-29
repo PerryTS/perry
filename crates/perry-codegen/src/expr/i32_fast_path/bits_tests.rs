@@ -233,7 +233,7 @@ fn shifted_operands_stay_exact() {
 /// `+ - *`, but 0 under a ToInt32 operator, which is what its i32 lowering
 /// reads. So it is an 8-bit leaf only as the direct operand of `& | ^ << >>
 /// >>>`, `~` or `Math.imul`; under arithmetic (or alone) it needs the region's
-/// bounds proof.
+/// > > > bounds proof.
 #[test]
 fn unproven_byte_reads_are_leaves_only_under_toint32() {
     assert_eq!(bits(&byte()), None);

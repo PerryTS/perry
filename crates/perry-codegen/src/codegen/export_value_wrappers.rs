@@ -65,7 +65,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
         let Some((source, imported)) = native_origin else {
             continue;
         };
-        let getter_name = crate::symbol_names::function(&module_prefix, &exported);
+        let getter_name = crate::symbol_names::function(module_prefix, exported);
         if llmod.has_function(&getter_name) {
             continue;
         }
@@ -170,7 +170,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
                 continue;
             };
             let target_wrap = format!("__perry_wrap_{}", target_name);
-            let alias_wrap = crate::symbol_names::function_wrapper(&module_prefix, &exported_name);
+            let alias_wrap = crate::symbol_names::function_wrapper(module_prefix, exported_name);
             if alias_wrap == target_wrap
                 || llmod.has_function(&alias_wrap)
                 || !emitted_aliases.insert(alias_wrap.clone())
@@ -240,7 +240,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
             if local == exported {
                 continue;
             }
-            let exported_wrap = crate::symbol_names::function_wrapper(&module_prefix, &exported);
+            let exported_wrap = crate::symbol_names::function_wrapper(module_prefix, exported);
             // Skip if a wrapper with this exact name already exists — the
             // regular wrapper loop above may have produced it when the
             // *local* HIR name happens to sanitize to the same symbol.
@@ -306,8 +306,8 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
             // getter name. Forward that name to the public getter when this is
             // not a real function alias.
             if local != exported && !func_by_local_name.contains_key(local.as_str()) {
-                let local_target = crate::symbol_names::function(&module_prefix, &local);
-                let exported_target = crate::symbol_names::function(&module_prefix, &exported);
+                let local_target = crate::symbol_names::function(module_prefix, local);
+                let exported_target = crate::symbol_names::function(module_prefix, exported);
                 if local_target != exported_target
                     && !llmod.has_function(&local_target)
                     && llmod.has_function(&exported_target)
@@ -345,8 +345,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
             // emit a forwarding wrapper to that function's body (mirrors
             // the `local != exported` branch at L2792 above).
             if local == exported && !func_by_local_name.contains_key(local.as_str()) {
-                let exported_wrap =
-                    crate::symbol_names::function_wrapper(&module_prefix, &exported);
+                let exported_wrap = crate::symbol_names::function_wrapper(module_prefix, exported);
                 if !llmod.has_function(&exported_wrap)
                     && emitted_aliases.insert(exported_wrap.clone())
                 {

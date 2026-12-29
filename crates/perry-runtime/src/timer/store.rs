@@ -129,7 +129,6 @@ unsafe impl Send for Entry {}
 
 impl Entry {
     /// A callback entry with everything but the scheduling fields filled in.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn callback(
         id: i64,
         class: Class,
@@ -993,7 +992,7 @@ fn take_primary_entries_from_store(
     store: &Mutex<Store>,
     freed: &crate::arena::thread_exit::FreedRanges,
 ) -> Vec<Entry> {
-    let dead = {
+    {
         let mut store = store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1005,8 +1004,7 @@ fn take_primary_entries_from_store(
             publish_primary(timers);
         }
         dead
-    };
-    dead
+    }
 }
 
 fn entry_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges, entry: &Entry) -> bool {
