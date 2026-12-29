@@ -246,16 +246,14 @@ fn tokenize(source: &str, lexical: bool) -> Result<Vec<Token<'_>>, String> {
                 || source[i..].starts_with("0b");
             i += 1;
             while i < bytes.len() {
-                if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-                    i += 1;
-                } else if !nondecimal
-                    && bytes[i] == b'.'
-                    && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
-                {
-                    i += 1;
-                } else if !nondecimal
-                    && matches!(bytes[i], b'+' | b'-')
-                    && matches!(bytes[i - 1], b'e' | b'E')
+                if bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || (!nondecimal
+                        && bytes[i] == b'.'
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+                    || (!nondecimal
+                        && matches!(bytes[i], b'+' | b'-')
+                        && matches!(bytes[i - 1], b'e' | b'E'))
                 {
                     i += 1;
                 } else {

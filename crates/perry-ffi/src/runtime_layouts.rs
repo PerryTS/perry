@@ -1,102 +1,56 @@
 //! Static runtime-record allocation through the shared descriptor ABI.
 use crate::{JsValue, ObjectHeader, TransientRootScope, TransientRootedAddr};
 
-/// Opaque address of a runtime-owned layout declaration.
-#[repr(C)]
-pub struct RuntimeLayout {
-    _opaque: [u8; 0],
-}
-
 unsafe extern "C" {
     fn perry_runtime_image_result(handle: i64, width: f64, height: f64) -> i64;
 }
 
-/// A runtime layout's descriptor, emitted by the compiler into each program
-/// whose realm reaches it (`perry_runtime_layout_<NAME>`). The reference is
-/// weak: a wrapper linked into a program whose realm lacks the layout links,
-/// and a birth there aborts naming the layout.
+/// The birth of one runtime layout. The runtime's constructor reads the
+/// descriptor the compiler emitted, and aborts naming the layout when the
+/// program's realm does not reach it.
+pub struct RecordLayout {
+    allocate: fn() -> *mut ObjectHeader,
+}
+
+impl RecordLayout {
+    /// This constructor exists only while the layout permits raw record initialization.
+    #[inline]
+    pub fn alloc_record(&self) -> *mut ObjectHeader {
+        (self.allocate)()
+    }
+
+    /// Keep the record live while its field expressions allocate.
+    pub fn rooted_record<'scope>(
+        &self,
+        roots: &'scope TransientRootScope,
+    ) -> UntypedRecord<'scope> {
+        UntypedRecord {
+            object: roots.root_addr(self.alloc_record() as i64),
+            _scope: std::marker::PhantomData,
+        }
+    }
+}
+
 macro_rules! runtime_layout_refs {
     ($($name:ident),* $(,)?) => {$(
         #[doc = concat!("The runtime layout `", stringify!($name), "`.")]
-        #[allow(non_snake_case)]
-        pub mod $name {
-            #[cfg(not(target_os = "windows"))]
-            unsafe extern "C" {
-                #[linkage = "extern_weak"]
-                #[link_name = concat!("perry_runtime_layout_", stringify!($name))]
-                static DEFINITION: *const super::RuntimeLayout;
+        pub const $name: RecordLayout = {
+            #[cfg(feature = "runtime-link")]
+            fn allocate() -> *mut ObjectHeader {
+                crate::_perry_runtime_link::object::runtime_layouts::$name::alloc_record().cast()
             }
-            // COFF: the runtime is the one object that reads the weak
-            // symbol (perry-runtime `runtime_layout!`): a second weak
-            // external of it with another default fails the MSVC link
-            // (LNK1227). A wrapper calls the runtime's reader instead.
-            #[cfg(target_os = "windows")]
-            unsafe extern "C" {
-                #[link_name = concat!("perry_layout_reader_", stringify!($name))]
-                fn definition() -> *const super::RuntimeLayout;
-            }
-            // ELF: the reference is program-internal. A hidden undefined weak
-            // symbol resolves at link time, to the program's descriptor or to
-            // null: no dynamic symbol, no load-time lookup in ld.so, and no
-            // shared object can interpose a descriptor. (Default visibility
-            // made each unresolved reference an R_X86_64_GLOB_DAT relocation
-            // that ld.so looked up by name at every startup.)
-            #[cfg(all(unix, not(target_vendor = "apple")))]
-            core::arch::global_asm!(concat!(
-                ".weak perry_runtime_layout_", stringify!($name),
-                "\n.hidden perry_runtime_layout_", stringify!($name)
-            ));
-            /// This constructor exists only while the layout permits raw record initialization.
-            #[inline]
-            pub fn alloc_record() -> *mut crate::ObjectHeader {
-                #[cfg(feature = "runtime-link")]
-                {
-                    crate::_perry_runtime_link::object::runtime_layouts::$name::alloc_record().cast()
+            #[cfg(not(feature = "runtime-link"))]
+            fn allocate() -> *mut ObjectHeader {
+                unsafe extern "C" {
+                    #[link_name = concat!("perry_alloc_record_", stringify!($name))]
+                    fn allocate() -> *mut ObjectHeader;
                 }
-                #[cfg(not(feature = "runtime-link"))]
-                unsafe {
-                    unsafe extern "C" {
-                        #[link_name = concat!("perry_alloc_record_", stringify!($name))]
-                        fn allocate() -> *mut crate::ObjectHeader;
-                    }
-                    allocate()
-                }
+                // SAFETY: the constructor takes nothing.
+                unsafe { allocate() }
             }
-
-            /// Keep the record live while its field expressions allocate.
-            pub fn rooted_record(roots: &crate::TransientRootScope) -> super::UntypedRecord<'_> {
-                super::UntypedRecord {
-                    object: roots.root_addr(alloc_record() as i64),
-                    _scope: std::marker::PhantomData,
-                }
-            }
-
-            /// The descriptor of this layout for a birth.
-            #[inline(always)]
-            pub fn desc() -> *const super::RuntimeLayout {
-                // SAFETY: an extern_weak static reads as the symbol's
-                // address, or null when the program does not define it.
-                #[cfg(not(target_os = "windows"))]
-                let desc = unsafe { DEFINITION };
-                // SAFETY: the runtime's reader returns the same address.
-                #[cfg(target_os = "windows")]
-                let desc = unsafe { definition() };
-                if desc.is_null() {
-                    super::undefined_runtime_layout(stringify!($name));
-                }
-                desc
-            }
-        }
+            RecordLayout { allocate }
+        };
     )*};
-}
-
-#[cold]
-#[inline(never)]
-fn undefined_runtime_layout(name: &'static str) -> ! {
-    eprintln!(
-        "Perry internal error: runtime layout {name} is born, but the program's realm does not reach it"
-    );
-    std::process::abort()
 }
 
 runtime_layout_refs!(
@@ -192,7 +146,7 @@ mod tests {
     fn static_layout_ffi_record_imports_have_present_undefined_slots() {
         crate::_perry_runtime_link::gc::initialize_runtime_fixture();
         let roots = crate::TransientRootScope::enter();
-        let object = RECORD_F17_0::rooted_record(&roots);
+        let object = RECORD_F17_0.rooted_record(&roots);
         for slot in 0..5 {
             assert_eq!(
                 unsafe { crate::js_object_get_field(object.get() as *const ObjectHeader, slot) }

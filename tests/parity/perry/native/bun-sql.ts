@@ -1,6 +1,8 @@
 // Bun.SQL SQLite tagged-template compatibility (#9604).
 import { SQL } from "bun";
 import { unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 declare function gc(): void;
 
@@ -105,7 +107,7 @@ async function main(): Promise<void> {
     console.log("after-close:", error instanceof Error);
   }
 
-  const filename = `/tmp/perry-bun-sql-${process.pid}.db`;
+  const filename = join(tmpdir(), `perry-bun-sql-${process.pid}.db`);
   const writable = new SQL(`sqlite://${filename}?mode=rwc`);
   await writable`CREATE TABLE mode_check (value TEXT)`;
   await writable`INSERT INTO mode_check (value) VALUES (${"persisted"})`;

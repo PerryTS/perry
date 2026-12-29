@@ -330,7 +330,7 @@ fn compile_target(
             .values()
             .map(module_codegen_callable_count)
             .sum(),
-        analysed: perry_wpfacts::enabled_from_env(),
+        analysed: perry_wpfacts::enabled(),
     });
 
     if let Some(result) =
@@ -994,9 +994,11 @@ fn compile_target(
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
     let static_shape_ids_by_module = static_shapes::by_module(
+        &ctx,
         &module_options,
         module_births,
         &static_shape_ids,
+        &program_layouts,
         static_shape_started,
     )?;
     // Design step 4: the program's static shape seed set — every seedable

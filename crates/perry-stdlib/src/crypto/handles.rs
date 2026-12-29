@@ -49,12 +49,12 @@ pub(super) struct DhKeys {
 /// The prototype a program reads from the node:crypto class `export`.
 fn class_prototype(export: extern "C" fn(i32) -> f64) -> f64 {
     unsafe extern "C" {
-        safe fn js_nm_install_crypto();
+        fn js_nm_install_crypto();
     }
     // A named import can create an object without installing the module's
     // constructors, which give a prototype its parent.
     static INSTALLED: std::sync::Once = std::sync::Once::new();
-    INSTALLED.call_once(|| js_nm_install_crypto());
+    INSTALLED.call_once(|| unsafe { js_nm_install_crypto() });
     perry_runtime::object::constructor_prototype_value(export(0))
 }
 

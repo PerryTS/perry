@@ -436,16 +436,7 @@ pub unsafe fn ask_protocol(
         return Ok(Some(offered[at].clone()));
     }
     perry_ffi::catch_throw(|| {
-        unsafe extern "C-unwind" {
-            fn js_jsvalue_to_string(value: f64) -> *const perry_ffi::StringHeader;
-        }
-        // SAFETY: the value is live, and its text is copied at once.
-        let text = unsafe {
-            let text = js_jsvalue_to_string(selected.get());
-            perry_ffi::read_string(perry_ffi::JsString::from_raw(text.cast_mut()))
-                .unwrap_or_default()
-                .to_owned()
-        };
+        let text = crate::payload_lookup::display(selected.get());
         perry_ffi::throw_with_code(
             &format!(
                 "ALPN callback returned a value ({text}) that did not match any of the client's offered protocols ({})",

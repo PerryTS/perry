@@ -359,6 +359,11 @@ pub(super) fn optimize_and_emit(
             super::loop_interrupt::polls_enabled_for(effective_target),
         )?;
     }
+    // A debug build optimizes nothing, and `-Oz` asks for the smallest code.
+    let hold = !matches!(opt, '0' | 'z');
+    if hold {
+        super::never_runs::hold(module, &tm)?;
+    }
     let opt = if super::loop_speed::applies(opt, effective_target) {
         super::loop_speed::apply(module);
         '2'
@@ -381,6 +386,9 @@ pub(super) fn optimize_and_emit(
     module
         .run_passes(pipeline, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("pass pipeline `{pipeline}` failed:\n{}", e.to_string()))?;
+    if hold {
+        super::never_runs::release(module);
+    }
     if let Some(stats) = stats.as_deref_mut() {
         stats.optimize_secs = optimize_started.elapsed().as_secs_f64();
     }

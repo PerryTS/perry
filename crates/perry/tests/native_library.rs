@@ -1,6 +1,9 @@
 //! `--output-type cdylib`: a shared C library made of native files only. A C
 //! program declares its functions by hand and calls them.
 
+// `--output-type cdylib` is refused on Windows.
+#![cfg(not(windows))]
+
 use object::{Object, ObjectSymbol};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

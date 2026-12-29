@@ -132,20 +132,20 @@ impl EcSigningKey {
     pub(crate) fn to_private_key_pem(&self) -> Option<String> {
         use p256::pkcs8::EncodePrivateKey;
         let pem = match self {
-            EcSigningKey::P256(k) => k.to_pkcs8_pem(Default::default()),
-            EcSigningKey::P384(k) => k.to_pkcs8_pem(Default::default()),
-            EcSigningKey::P521(k) => k.to_pkcs8_pem(Default::default()),
-            EcSigningKey::K256(k) => k.to_pkcs8_pem(Default::default()),
+            EcSigningKey::P256(k) => k.to_pkcs8_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::P384(k) => k.to_pkcs8_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::P521(k) => k.to_pkcs8_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::K256(k) => k.to_pkcs8_pem(pkcs8::LineEnding::LF),
         };
         Some(pem.ok()?.to_string())
     }
 
     pub(crate) fn to_sec1_pem(&self) -> Option<String> {
         let pem = match self {
-            EcSigningKey::P256(k) => k.to_sec1_pem(Default::default()),
-            EcSigningKey::P384(k) => k.to_sec1_pem(Default::default()),
-            EcSigningKey::P521(k) => k.to_sec1_pem(Default::default()),
-            EcSigningKey::K256(k) => k.to_sec1_pem(Default::default()),
+            EcSigningKey::P256(k) => k.to_sec1_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::P384(k) => k.to_sec1_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::P521(k) => k.to_sec1_pem(pkcs8::LineEnding::LF),
+            EcSigningKey::K256(k) => k.to_sec1_pem(pkcs8::LineEnding::LF),
         };
         Some(pem.ok()?.to_string())
     }
@@ -254,10 +254,10 @@ impl EcPublicKey {
 
     pub(crate) fn to_public_key_pem(&self) -> Option<String> {
         let pem = match self {
-            EcPublicKey::P256(k) => k.to_public_key_pem(Default::default()),
-            EcPublicKey::P384(k) => k.to_public_key_pem(Default::default()),
-            EcPublicKey::P521(k) => k.to_public_key_pem(Default::default()),
-            EcPublicKey::K256(k) => k.to_public_key_pem(Default::default()),
+            EcPublicKey::P256(k) => k.to_public_key_pem(pkcs8::LineEnding::LF),
+            EcPublicKey::P384(k) => k.to_public_key_pem(pkcs8::LineEnding::LF),
+            EcPublicKey::P521(k) => k.to_public_key_pem(pkcs8::LineEnding::LF),
+            EcPublicKey::K256(k) => k.to_public_key_pem(pkcs8::LineEnding::LF),
         };
         pem.ok()
     }

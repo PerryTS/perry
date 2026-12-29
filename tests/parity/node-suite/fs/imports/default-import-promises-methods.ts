@@ -2,10 +2,11 @@
 // import: every method runs and settles like Node's, not only the handful
 // with dedicated lowering (readFile/writeFile/appendFile/mkdir/rmdir).
 import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_default_import_promises_methods";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_default_import_promises_methods-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.writeFileSync(ROOT + "/a.txt", "abc");
 
 async function main() {

@@ -2388,6 +2388,7 @@ pub(crate) use store::family_own_data_slot;
 pub(crate) use store::family_own_key;
 pub(crate) use store::family_own_key_hashed;
 pub(crate) use store::family_store;
+pub(in crate::object) use store::family_store_admits;
 pub(crate) use store::family_store_chain_clear;
 pub(crate) use store::family_store_str;
 pub(crate) use store::family_store_value;

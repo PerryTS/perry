@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2183 entries across 104 modules
+// Coverage: 2175 entries across 102 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -119,24 +119,19 @@ declare module "@parcel/watcher-win32-x64" {
   export function subscribe(...args: any[]): any;
 }
 
-declare module "@perryts/pdf" {
-  /** stdlib */
-  export function createPdf(opts: any): number;
-  /** stdlib */
-  export function pdfAddLine(...args: any[]): any;
-  /** stdlib */
-  export function pdfAddText(...args: any[]): any;
-  /** stdlib */
-  export function pdfNewPage(...args: any[]): any;
-  /** stdlib */
-  export function pdfSave(...args: any[]): any;
-}
-
 declare module "argon2" {
   /** stdlib */
-  export function hash(password: string): any;
+  export const argon2d: any;
   /** stdlib */
-  export function verify(hash: string, password: string): any;
+  export const argon2i: any;
+  /** stdlib */
+  export const argon2id: any;
+  /** stdlib */
+  export function hash(password: any, options?: any): any;
+  /** stdlib */
+  export function needsRehash(digest: string, options?: any): boolean;
+  /** stdlib */
+  export function verify(digest: string, password: any, options?: any): any;
 }
 
 declare module "assert" {
@@ -2115,21 +2110,6 @@ declare module "net" {
   export function setDefaultAutoSelectFamilyAttemptTimeout(...args: any[]): any;
 }
 
-declare module "node-fetch" {
-  /** stdlib */
-  export class Blob { [key: string]: any; }
-  /** stdlib */
-  export class FormData { [key: string]: any; }
-  /** stdlib */
-  export class Headers { [key: string]: any; }
-  /** stdlib */
-  export class Request { [key: string]: any; }
-  /** stdlib */
-  export class Response { [key: string]: any; }
-  /** stdlib */
-  export default function (...args: any[]): any;
-}
-
 declare module "node-pty" {
   /** stdlib */
   const _default: any;
@@ -2902,8 +2882,6 @@ declare module "perry/tui" {
 }
 
 declare module "perry/ui" {
-  /** stdlib */
-  export function AdBanner(...args: any[]): any;
   /** stdlib */
   export function App(...args: any[]): any;
   /** stdlib */

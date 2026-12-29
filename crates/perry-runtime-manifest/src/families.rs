@@ -626,7 +626,7 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
             "fetch",
         ],
         members: &[],
-        modules: &["node-fetch", "undici"],
+        modules: &["undici"],
     },
     RuntimeFamily {
         id: "proc_ipc",
@@ -828,7 +828,6 @@ pub const OPEN_MODULES: &[&str] = &[
     "@parcel/watcher-linux-x64-musl",
     "@parcel/watcher-win32-arm64",
     "@parcel/watcher-win32-x64",
-    "@perryts/pdf",
     "argon2",
     "bcrypt",
     "cheerio",

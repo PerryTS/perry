@@ -734,8 +734,8 @@ mod view_mode_tests {
     /// allocates the cursor while holding the input, so a collection landing in
     /// that window must not leave a dead value in the traced slot. Force a
     /// collection immediately before each `open` and then READ the input back
-    /// through the cursor: with the handle removed (`PERRY_SABOTAGE_SEGVIEW=
-    /// norooting`) this is the test that fails.
+    /// through the cursor: with the handle removed
+    /// this is the test that fails.
     #[test]
     fn open_survives_a_collection_between_its_two_allocations() {
         // The window collects before any realm bootstrap: install the runtime's

@@ -164,7 +164,6 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
         "fs" | "fs/promises" => fs_permissions(member),
         "child_process" | "cluster" | "node-pty" | "bun-pty" | "@lydell/node-pty" => EXEC,
         "crypto" | "bcrypt" | "argon2" => &["crypto"],
-        "node-fetch" => &["net:fetch"],
         "http" | "https" | "http2" => match member {
             "createServer" | "createSecureServer" | "Server" | "performServerHandshake" => LISTEN,
             "get"
@@ -225,7 +224,6 @@ fn permissions_of(module: &str, member: &str) -> &'static [&'static str] {
             _ => CONNECT,
         },
         "sqlite" | "better-sqlite3" | "bun:sqlite" | "sharp" => FS,
-        "@perryts/pdf" => FS_WRITE,
         "process" => match member {
             "env" => &["proc:env"],
             "argv" | "argv0" | "execArgv" => &["proc:argv"],

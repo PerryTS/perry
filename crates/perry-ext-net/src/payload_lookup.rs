@@ -923,7 +923,7 @@ fn family_number(family: f64) -> Option<u8> {
     }
 }
 
-fn display(value: f64) -> String {
+pub(crate) fn display(value: f64) -> String {
     // SAFETY: ToString runs on this agent and returns a live string header.
     unsafe { crate::string_from_header_i64(js_jsvalue_to_string(value)) }.unwrap_or_default()
 }

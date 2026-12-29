@@ -596,15 +596,12 @@ fn the_seed_image_links_each_prefix_once_in_first_use_order() {
     // The row's facts key is the shared fold of its born node (ordinal
     // 1 is node 2), two keys, two live slots.
     let want = perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_scalars(
-        perry_abi::facts::LIST_NODE_DOMAIN | 2,
-        2,
-        2,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
+        perry_abi::facts::ScalarFacts {
+            list: perry_abi::facts::LIST_NODE_DOMAIN | 2,
+            logical_key_count: 2,
+            live_inline_slot_count: 2,
+            ..Default::default()
+        },
     ));
     assert!(
         entries.contains(&format!("i32 1, i32 3, i64 {}, ", want as i64)),

@@ -1271,7 +1271,8 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     if !corked {
         // SAFETY: The freshly projected window is current; plain I/O is callback-free and TLS ends
         // the native borrow before JS. Its generation is rechecked before using results.
-        let result = unsafe { super::payload_tls::write_proven(owner.get(), window, &bytes, user) };
+        let result =
+            unsafe { super::payload_tls::write_proven(owner.get(), window, &[], &bytes, user) };
         match result {
             // SAFETY: The retained link belongs to this agent; projection checks family/open
             // lifecycle, and field/core access ends before allocation or JS.

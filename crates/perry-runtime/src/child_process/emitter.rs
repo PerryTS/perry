@@ -735,7 +735,7 @@ fn cp_defer_stdin_finish(stream: f64) {
         js_closure_set_capture_ptr(deferred, 0, stream.get_nanbox_f64().to_bits() as i64);
     });
     deferred.with_mut_ptr(|deferred: *mut ClosureHeader| {
-        crate::timer::js_set_immediate_callback(deferred as i64);
+        crate::timer::schedule_native_immediate(deferred as i64, &[], "PIPEWRAP");
     });
 }
 

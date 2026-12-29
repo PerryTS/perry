@@ -47,10 +47,10 @@ fn check(main: &str, expected: &str) {
         return;
     }
     std::fs::write(root.join("main.ts"), main).unwrap();
-    let (code, out) = compile_run(root, &[], "on");
+    let (code, out) = compile_run(root, &[], &[], "on");
     assert_eq!(code, Some(0), "facts on: {out}");
     assert_eq!(out, expected, "facts on print what facts off print");
-    let (code, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "vf");
+    let (code, out) = compile_run(root, &[], &[("PERRY_VERIFY_FACTS", "1")], "vf");
     assert_eq!(code, Some(0), "verify-facts finds no false fact: {out}");
     assert_eq!(out, expected);
 }
@@ -92,7 +92,7 @@ console.log(text.length, text === "piece".repeat(600));
     )
     .unwrap();
     // `STRING_TAG >> 47`, with the bit that marks a growing word clear.
-    let (code, out) = compile_run(root, &[], "grow");
+    let (code, out) = compile_run(root, &[], &[], "grow");
     assert_eq!(code, Some(0), "{out}");
     assert_eq!(out, "fffe fffe\n3000 true\n");
 }
@@ -124,6 +124,7 @@ console.log(read());
     .unwrap();
     let (rc, _) = compile_run(
         root,
+        &[],
         &[
             ("PERRY_VERIFY_FACTS", "1"),
             ("PERRY_FACTS_SABOTAGE", "nativeabi"),
@@ -164,6 +165,7 @@ console.log(encode({ n: 17 }));
     .unwrap();
     let (rc, _) = compile_run(
         root,
+        &[],
         &[
             ("PERRY_VERIFY_FACTS", "1"),
             ("PERRY_FACTS_SABOTAGE", "nativeabi"),
@@ -214,6 +216,7 @@ fn sabotage(main: &str, kind: &str) -> Option<i32> {
     std::fs::write(root.join("main.ts"), main).unwrap();
     compile_run(
         root,
+        &[],
         &[("PERRY_VERIFY_FACTS", "1"), ("PERRY_FACTS_SABOTAGE", kind)],
         "sab",
     )
@@ -364,7 +367,7 @@ fn a_lookup_in_an_unreached_unit_is_not_reached() {
         "import { same } from \"natdead\";\nconsole.log(same(7));\n",
     )
     .unwrap();
-    let (code, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "dead");
+    let (code, out) = compile_run(root, &[], &[("PERRY_VERIFY_FACTS", "1")], "dead");
     assert_eq!((code, out.as_str()), (Some(0), "7\n"));
 }
 
@@ -387,7 +390,7 @@ fn lying_promise(main: &str, declared: &str) {
         return;
     }
     std::fs::write(root.join("main.ts"), main).unwrap();
-    let (rc, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "lie");
+    let (rc, out) = compile_run(root, &[], &[("PERRY_VERIFY_FACTS", "1")], "lie");
     assert_eq!(rc, Some(86), "{out}");
     assert!(!out.contains("never"), "no reaction ran: {out}");
     let run = std::process::Command::new(root.join("lie"))
@@ -469,8 +472,8 @@ fn an_undeclared_rejection_is_a_type_error_in_a_normal_build() {
         include_str!("fixtures/native_library_call_flows/rejectslie.ts"),
     )
     .unwrap();
-    for facts in ["1", "0"] {
-        let (code, out) = compile_run(root, &[("PERRY_PROGRAM_FACTS", facts)], "lie");
+    for facts in ["production", "off"] {
+        let (code, out) = compile_run(root, &["--facts", facts], &[], "lie");
         assert_eq!(code, Some(0), "facts {facts}: {out}");
         assert_eq!(
             out,

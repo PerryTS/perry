@@ -754,7 +754,7 @@ pub fn gen_gc_enabled() -> bool {
     })
 }
 
-// ★ There is no `PERRY_GEN_GC_EVACUATE` knob (#7611). Do not add an "escape hatch"
+// ★ No variable switches evacuation off (#7611). Do not add an "escape hatch"
 // back: a veto on `gc_force_evacuate_enabled()` lets an ambient setting silently
 // disarm the #7154 stress instrument (`PERRY_GC_SCHEDULE_SEED`), so a stress run
 // could report "clean" having moved nothing.

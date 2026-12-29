@@ -119,3 +119,11 @@ pub extern "C" fn perry_ffi_native_async_attach_handle(
 ) -> i32 {
     0
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_cancel(_job: u64) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_turn(_budget_ms: u64) {}

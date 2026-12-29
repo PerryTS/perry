@@ -16,8 +16,8 @@
 //! the band does not enter them a second time.
 use crate::ShapeObjectKind;
 use crate::facts::{
-    PROTO_ID_CLASS, PROTO_ID_DEFAULT, ROOT_NODE, facts_finish, facts_fold_scalars, fold,
-    list_identity,
+    PROTO_ID_CLASS, PROTO_ID_DEFAULT, ROOT_NODE, ScalarFacts, facts_finish, facts_fold_scalars,
+    fold, list_identity,
 };
 use crate::intrinsic_serials::{
     INTRINSIC_SERIAL_ASYNC_FUNCTION, INTRINSIC_SERIAL_ASYNC_GENERATOR_FUNCTION,
@@ -102,17 +102,17 @@ pub const fn builtin_facts(
     summary: u8,
     brand: u32,
 ) -> u64 {
-    let mut h = facts_fold_scalars(
-        list_identity(node, list),
-        count,
-        0,
-        0,
-        kind_code as u64,
-        0,
+    let mut h = facts_fold_scalars(ScalarFacts {
+        list: list_identity(node, list),
+        logical_key_count: count,
+        live_inline_slot_count: 0,
+        semantic_generation: 0,
+        kind_code: kind_code as u64,
+        hole_count: 0,
         proto_id,
         summary,
-        BUILTIN_REP,
-    );
+        rep: BUILTIN_REP,
+    });
     if brand != 0 {
         h = fold_brands(h, &[brand as u64]);
     }

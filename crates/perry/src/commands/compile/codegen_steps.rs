@@ -13,7 +13,7 @@
 //! disk for the normal native compile path to pick up. Steps are read only
 //! from the host package.json — never a dependency's — the same trust
 //! boundary as `perry.compilePackages` (a transitive dep can't smuggle in a
-//! build command). `--no-codegen` / `PERRY_SKIP_CODEGEN=1` skips the steps
+//! build command). `--no-codegen` skips the steps
 //! for reproducible / sandboxed builds whose generated output is committed.
 
 use std::process::Command;
@@ -25,8 +25,7 @@ use crate::OutputFormat;
 
 /// Run every `perry.codegen` step declared in the host package.json, in
 /// declaration order, in `ctx.codegen_dir` (falling back to the project
-/// root). `skip` short-circuits the whole pass (driven by `--no-codegen` /
-/// `PERRY_SKIP_CODEGEN`). Bails on the first command that fails to spawn or
+/// root). `skip` short-circuits the whole pass (driven by `--no-codegen`). Bails on the first command that fails to spawn or
 /// exits non-zero, surfacing its captured stdout/stderr so the failure is
 /// actionable.
 pub(super) fn run_codegen_steps(
@@ -40,7 +39,7 @@ pub(super) fn run_codegen_steps(
     if skip {
         if matches!(format, OutputFormat::Text) {
             println!(
-                "  Skipping {} perry.codegen step(s) (--no-codegen / PERRY_SKIP_CODEGEN)",
+                "  Skipping {} perry.codegen step(s) (--no-codegen)",
                 ctx.codegen_steps.len()
             );
         }
@@ -82,17 +81,6 @@ pub(super) fn run_codegen_steps(
         }
     }
     Ok(())
-}
-
-/// Whether `PERRY_SKIP_CODEGEN` is set to a truthy value.
-pub(super) fn skip_from_env() -> bool {
-    match std::env::var("PERRY_SKIP_CODEGEN") {
-        Ok(v) => {
-            let v = v.trim().to_ascii_lowercase();
-            !matches!(v.as_str(), "" | "0" | "off" | "false" | "no")
-        }
-        Err(_) => false,
-    }
 }
 
 /// Build a shell command so full command strings (`node gen.mjs && …`)

@@ -1,5 +1,4 @@
 //! Target-dependent runtime descriptor facts carried by the realm manifest.
-use perry_runtime_manifest::abi as perry_abi;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]

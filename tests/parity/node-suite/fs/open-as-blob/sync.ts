@@ -1,11 +1,10 @@
 import * as fs from "node:fs";
 import { Buffer } from "node:buffer";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_open_as_blob_sync";
-try {
-  fs.rmSync(ROOT, { recursive: true, force: true });
-} catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_open_as_blob_sync-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const file = ROOT + "/file.txt";
 fs.writeFileSync(file, "hello sync blob");
@@ -42,7 +41,7 @@ function reportThrow(label: string, fn: () => unknown) {
     const value: any = fn();
     console.log(label, "ok", value instanceof Blob);
   } catch (e: any) {
-    console.log(label, "throw", e.name, e.code, e.message);
+    console.log(label, "throw", e.name, e.code, e.message.replace(ROOT, "<root>"));
   }
 }
 

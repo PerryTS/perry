@@ -14,8 +14,7 @@ fn compile_and_run(facts: &str) -> String {
     std::fs::write(&entry, source).expect("write entry");
     let compile = Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir.path())
-        .env("PERRY_PROGRAM_FACTS", facts)
-        .arg("compile")
+        .args(["compile", "--facts", facts])
         .arg(&entry)
         .arg("-o")
         .arg(&output)
@@ -32,10 +31,10 @@ fn compile_and_run(facts: &str) -> String {
 
 #[test]
 fn a_certified_call_with_a_numeric_receiver_compiles_without_facts() {
-    assert_eq!(compile_and_run("0"), "258\n");
+    assert_eq!(compile_and_run("off"), "258\n");
 }
 
 #[test]
 fn a_certified_call_with_a_numeric_receiver_compiles_with_facts() {
-    assert_eq!(compile_and_run("1"), "258\n");
+    assert_eq!(compile_and_run("production"), "258\n");
 }
