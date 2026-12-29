@@ -246,6 +246,25 @@ fn a_call_of_a_native_function_value_runs_owed_foreign_releases_first() {
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
 }
 
+/// The same for a runtime builtin with fixed parameters, whose body the
+/// per-arity entry enters without its ladder (`enters_builtin_body`).
+#[test]
+fn a_call_of_a_builtin_function_value_runs_owed_foreign_releases_first() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let info = crate::fn_info!(native_body, 1; with_flags(crate::closure::FN_BUILTIN));
+    let closure = crate::closure::js_closure_alloc(info, 0);
+    let call =
+        || crate::closure::js_closure_call1(closure, crate::closure::plain_call_receiver(), 4.0);
+    owe_one_release(&DROPS);
+    test_sabotage_scan_service(true);
+    assert_eq!(call(), 41.0);
+    test_sabotage_scan_service(false);
+    assert_eq!(call(), 40.0, "the builtin ran before the owed release");
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+}
+
 unsafe extern "C" fn collect_and_churn(resource: *mut c_void, _hint: *mut c_void) {
     (*(resource as *const AtomicUsize)).fetch_add(1, Ordering::SeqCst);
     crate::gc::js_gc_collect();

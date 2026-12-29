@@ -192,8 +192,8 @@ pub(in crate::gc) use safepoint::{
 pub(crate) use safepoint::{
     arm_precise_safepoint, compiled_allocation_point, evaluate_at_external_birth,
     external_birth_point, foreign_release_point_is_free, gc_safepoint_moving_minor,
-    gc_safepoint_moving_minor_nothing_due, runtime_loop_safepoint, set_safepoint_pending,
-    value_call_point,
+    gc_safepoint_moving_minor_nothing_due, old_birth_point, runtime_loop_safepoint,
+    set_safepoint_pending, value_call_point,
 };
 #[cfg(test)]
 pub(crate) use safepoint::{

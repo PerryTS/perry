@@ -74,6 +74,7 @@ mod lazy_intrinsic_towers;
 mod lazy_tape_side_alloc;
 mod leaf_marks;
 mod literal_accessor_birth_satb;
+mod loop_births;
 mod malloc_parent_remembering;
 mod map_store;
 mod mark_bits;

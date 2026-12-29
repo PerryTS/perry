@@ -74,11 +74,20 @@ pub fn refill_quiet(id: usize) -> bool {
 
 /// A cell that is old from birth: its mark and age bits are set here; the
 /// caller writes the header with `GC_FLAG_TENURED`. Legal during a collection.
+///
+/// It never collects, so new memory (a large cell, a new run) owes the
+/// trigger: the next collecting birth asks it ([`super::needs_refill`]), or
+/// the creator does once the cell is complete (`gc::old_birth_point`).
 pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
     if total > MAX_SMALL_BYTES {
+        heap().trigger_owed = true;
         return alloc_large(total, true, finalize);
     }
-    let c = alloc_small(state_of(total, finalize));
+    let id = state_of(total, finalize);
+    if super::needs_refill(id) {
+        heap().trigger_owed = true;
+    }
+    let c = alloc_small(id);
     let pg = Page::of(c as usize);
     let i = pg.slot_of(c as usize);
     unsafe {

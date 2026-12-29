@@ -74,7 +74,9 @@ pub(crate) use policy::{
 };
 /// Scan targets: the runtime's own service points for work owed to the precise
 /// safepoint. See `gc/policy/safepoint.rs`.
-pub(crate) use policy::{evaluate_at_external_birth, external_birth_point, runtime_loop_safepoint};
+pub(crate) use policy::{
+    evaluate_at_external_birth, external_birth_point, old_birth_point, runtime_loop_safepoint,
+};
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{
@@ -493,6 +495,11 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
 pub fn gen_gc_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
+    // The program was compiled without write barriers: its stores record no
+    // old-to-young edge, whatever this process's environment says.
+    if !barrier::generated_write_barriers_emitted() {
+        return false;
+    }
     *crate::once_init::get_or_init(&CACHED, || {
         // Generational minors are only sound with runtime write barriers:
         // minors black-leaf old parents and trust the remembered set for
