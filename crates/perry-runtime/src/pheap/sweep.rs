@@ -88,12 +88,14 @@ fn small(h: &mut Heap, r: Region, p: usize, hook: Option<Hook<'_>>) -> (usize, u
         }
         occupied += live.count_ones() as usize;
     }
+    // Read before the page is freed: under `PHEAP_POISON` it is inaccessible then.
+    let cell_bytes = pg.cell_words() * 8;
     if occupied == 0 {
         h.free_page(pg.0);
     } else {
         super::pass::keep_page(h, pg, occupied);
     }
-    (new, new * pg.cell_words() * 8)
+    (new, new * cell_bytes)
 }
 
 /// A large run: false when it is dead and owes a hook that cannot run here.
