@@ -623,9 +623,17 @@ fn a_dead_weak_keys_entry_is_dropped_before_its_storage_is_reused() {
     // The storage really is reused -- otherwise the ordering above was never
     // at stake -- and the reused array is not served under the old entries.
     let mut reused = false;
-    for _ in 0..64 {
+    // The page heap refills a freed slot when its run comes round, not at once.
+    assert!(
+        super::cell_generation(addr).is_none(),
+        "premise: the full freed the dead list"
+    );
+    for _ in 0..200_000 {
         let next = crate::array::js_array_alloc_canonical_keys(capacity, false, false);
         reused |= next as usize == addr;
+        if reused {
+            break;
+        }
     }
     assert!(
         reused,
