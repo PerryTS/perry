@@ -6636,7 +6636,7 @@ fn retire_shape_keys_entries(inner: &mut ShapeTableInner, keys: u64) {
 /// re-publishes the word) naming a from-space prototype after evacuation
 /// (#12313).
 pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    if crate::pheap::cmark::start_scans_whole_tables() && !visitor.is_metadata_rewrite_phase() {
+    if crate::pheap::cmark::start_scans_whole_tables() {
         cmark_row_roots();
     }
     scan_shape_table_keys_mut(visitor);

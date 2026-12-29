@@ -515,7 +515,7 @@ pub(crate) fn cmark_identity_word_roots() {
     let table = &crate::state::state().shapes;
     // SAFETY: the collector runs on the owning agent with the mutator stopped.
     let words = unsafe { &mut table.slab_mut().protos };
-    words.for_each_word(|slot| unsafe { crate::pheap::cmark::start_row_word(*slot) });
+    words.for_each_word_keyed(|_, _, slot| unsafe { crate::pheap::cmark::start_row_word(*slot) });
     unsafe {
         crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
             crate::pheap::cmark::start_row_word(*slot);
