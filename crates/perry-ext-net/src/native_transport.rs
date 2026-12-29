@@ -182,10 +182,22 @@ impl RootedSocket {
     /// Submit with one proof when the physical transport cannot drive TLS JS.
     /// Drop the native view and recheck the expected generation on fallback.
     pub fn write(&self, bytes: &[u8], user: u64) -> Option<Result<usize, tl::NetError>> {
+        self.write_two(&[], bytes, user)
+    }
+    /// [`Self::write`] of `head` and `bytes` behind it as one write.
+    pub fn write_two(
+        &self,
+        head: &[u8],
+        bytes: &[u8],
+        user: u64,
+    ) -> Option<Result<usize, tl::NetError>> {
         // SAFETY: the closure submits only callback-free native I/O; it retains
         // no payload/state, and TLS driver work occurs after the view ends.
         let native = unsafe {
-            self.with_native_io(|io| io.can_write_without_js().then(|| io.write(bytes, user)))
+            self.with_native_io(|io| {
+                io.can_write_without_js()
+                    .then(|| io.write_two(head, bytes, user))
+            })
         }?;
         if let Some(result) = native {
             if user != 0 && matches!(result, Ok(1..)) {
@@ -193,6 +205,13 @@ impl RootedSocket {
             }
             Some(result)
         } else if self.is_current() {
+            let joined;
+            let bytes = if head.is_empty() {
+                bytes
+            } else {
+                joined = [head, bytes].concat();
+                &joined
+            };
             Some(write(self.value(), bytes, user))
         } else {
             None
@@ -228,6 +247,9 @@ impl NativeIo<'_> {
         self.payload.ext.bytes_written
     }
     pub fn write(&mut self, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
+        self.write_two(&[], bytes, user)
+    }
+    fn write_two(&mut self, head: &[u8], bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
         assert!(self.can_write_without_js());
         // This is the same submission routine used by Socket.write and TLS.
         unsafe {
@@ -238,6 +260,7 @@ impl NativeIo<'_> {
                     link: self.link,
                     state: self.state,
                 },
+                head,
                 bytes,
                 user,
             )
@@ -327,11 +350,11 @@ pub fn listen_tcp(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
     tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
-    crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
+    crate::payload_server::listen_tcp(owner, host, port, backlog, options, no_delay, tls_config)
 }
 
 /// Listen on a Unix socket or a Windows named pipe.

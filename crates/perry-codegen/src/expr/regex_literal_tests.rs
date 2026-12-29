@@ -103,7 +103,7 @@ fn direct_literal_test_constructs_data_site_and_uses_generic_method_call() {
         Type::Boolean,
     )]);
     assert!(ir.contains("call i64 @js_regexp_literal("), "{ir}");
-    assert!(ir.contains("private global { ptr, ptr, i64 }"), "{ir}");
+    assert!(ir.contains("private global { ptr, ptr, i64, i64 }"), "{ir}");
     assert_generic(&ir);
 }
 

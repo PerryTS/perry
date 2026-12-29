@@ -195,6 +195,19 @@ pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate:
     (object, [H_A.string, H_B.string])
 }
 
+/// An object whose keys a, b, c, d live in slots 3, 2, 0, 1, holding the
+/// positions set in `present`.
+pub(crate) unsafe fn permuted_object(present: u32) -> *mut ObjectHeader {
+    crate::gc::initialize_runtime_fixture();
+    let obj = crate::object::layout_desc::perry_alloc_layout(HOLEY_PERMUTED::desc());
+    for (position, key) in [&H_A, &H_B, &H_C, &H_D].into_iter().enumerate() {
+        if present & (1 << position) != 0 {
+            js_object_set_field_by_name(obj, key.string, position as f64);
+        }
+    }
+    obj
+}
+
 const TRUE: u64 = crate::value::TAG_TRUE;
 
 unsafe fn string(value: crate::JSValue) -> String {
@@ -484,22 +497,16 @@ fn layout_hole_reads_answer_per_object() {
             soft_eq!(read(obj, b"holes_a").to_bits(), crate::value::TAG_UNDEFINED)
         });
         // The entry a site's declined probe calls.
-        full.with_mut_ptr(|obj| {
+        full.with_mut_ptr(|obj: *mut ObjectHeader| {
             soft_eq!(
-                crate::object::field_get_set::js_object_get_field_slow(
-                    obj as *mut ObjectHeader as i64,
-                    H_A.string
-                ),
+                crate::object::field_get_set::js_object_get_field_slow(obj as i64, H_A.string),
                 1.0
             )
         });
-        holey.with_mut_ptr(|obj| {
+        holey.with_mut_ptr(|obj: *mut ObjectHeader| {
             soft_eq!(
-                crate::object::field_get_set::js_object_get_field_slow(
-                    obj as *mut ObjectHeader as i64,
-                    H_A.string
-                )
-                .to_bits(),
+                crate::object::field_get_set::js_object_get_field_slow(obj as i64, H_A.string)
+                    .to_bits(),
                 crate::value::TAG_UNDEFINED
             )
         });
@@ -671,7 +678,7 @@ fn absent_layout_methods_throw_or_resolve_an_inherited_method() {
         let own_method = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
             crate::fn_info!(return_receiver, 0),
             0,
-        ) as *mut crate::closure::ClosureHeader);
+        ));
         object.with_mut_ptr(|obj| {
             js_object_set_field_by_name(
                 obj,
@@ -705,7 +712,7 @@ fn absent_layout_methods_throw_or_resolve_an_inherited_method() {
         let method = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
             crate::fn_info!(return_receiver, 0),
             0,
-        ) as *mut crate::closure::ClosureHeader);
+        ));
         prototype.with_mut_ptr(|ptr| {
             js_object_set_field_by_name(
                 ptr,

@@ -133,11 +133,7 @@ pub(super) fn try_define_new_class_field(receiver: f64, key: f64, value: f64) ->
                 return false;
             }
         }
-        crate::object::object_ops::define_property_force_store_value(
-            obj,
-            key_str as *const crate::StringHeader,
-            value,
-        );
+        crate::object::object_ops::define_property_force_store_value(obj, key_str, value);
         true
     }
 }

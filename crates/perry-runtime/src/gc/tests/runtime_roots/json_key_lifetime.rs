@@ -187,7 +187,7 @@ fn json_typed_hint_reads_cached_keys_after_the_entry_collection() {
             let value = input.with_const_ptr(|input| {
                 crate::json::js_json_parse_typed_array(
                     input,
-                    b"moving_property\0".as_ptr(),
+                    c"moving_property".as_ptr().cast(),
                     16,
                     field_count,
                 )

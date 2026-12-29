@@ -45,6 +45,7 @@ pub(crate) fn same_named_import(name: &str) -> ImportedClass {
         has_own_constructor: false,
         constructor_has_rest: false,
         constructor_has_synthetic_arguments: false,
+        constructor_reads_new_target: true,
         has_instance_fields: false,
         method_names: Vec::new(),
         proven_this_method_names: Vec::new(),

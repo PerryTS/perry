@@ -426,6 +426,20 @@ fn throw_regexp_search_type_error(method_id: i32) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
+/// Whether `needle` can match one half of a pair: such a match is no match of
+/// the payload bytes.
+fn splits_pairs(needle: *const StringHeader) -> bool {
+    let flags = unsafe { (*needle).flags };
+    flags & STRING_FLAG_HAS_LONE_SURROGATES != 0
+}
+
+/// Whether the code units of `needle` are those of `s` from index `at` on.
+fn units_match_at(s: *const StringHeader, needle: *const StringHeader, at: usize) -> bool {
+    (0..unsafe { (*needle).utf16_len } as usize).all(|i| {
+        js_string_char_code_at(s, (at + i) as i32) == js_string_char_code_at(needle, i as i32)
+    })
+}
+
 /// Check if a string starts with a prefix
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_starts_with(
@@ -436,6 +450,9 @@ pub extern "C" fn js_string_starts_with(
         return 0;
     }
 
+    if splits_pairs(prefix) {
+        return js_string_starts_with_at(s, prefix, 0);
+    }
     let blen = unsafe { (*s).byte_len };
     let prefix_blen = unsafe { (*prefix).byte_len };
 
@@ -464,6 +481,9 @@ pub extern "C" fn js_string_ends_with(s: *const StringHeader, suffix: *const Str
         return 0;
     }
 
+    if splits_pairs(suffix) {
+        return js_string_ends_with_at(s, suffix, unsafe { (*s).utf16_len } as i32);
+    }
     let blen = unsafe { (*s).byte_len };
     let suffix_blen = unsafe { (*suffix).byte_len };
 
@@ -509,7 +529,11 @@ pub extern "C" fn js_string_starts_with_at(
         pos
     } else {
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        super::slice_range::boundary_at(s, bytes, pos).past_split(bytes)
+        let at = super::slice_range::boundary_at(s, bytes, pos);
+        if at.low || splits_pairs(prefix) {
+            return i32::from(units_match_at(s, prefix, pos));
+        }
+        at.byte
     };
 
     if byte_start + prefix_blen > blen {
@@ -550,7 +574,12 @@ pub extern "C" fn js_string_ends_with_at(
     } else {
         let blen = unsafe { (*s).byte_len } as usize;
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        super::slice_range::boundary_at(s, bytes, end_u16).past_split(bytes)
+        let end = super::slice_range::boundary_at(s, bytes, end_u16);
+        if end.low || splits_pairs(suffix) {
+            let units = unsafe { (*suffix).utf16_len } as usize;
+            return i32::from(units <= end_u16 && units_match_at(s, suffix, end_u16 - units));
+        }
+        end.byte
     };
 
     let suffix_blen = unsafe { (*suffix).byte_len } as usize;
@@ -934,7 +963,6 @@ pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const Str
     {
         return crate::intl::locale_compare_with_config(0, a.bytes(), b.bytes());
     }
-    #[allow(unreachable_code)]
     locale_compare_canonical(a, b, locale_compare_default)
 }
 

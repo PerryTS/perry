@@ -398,14 +398,7 @@ unsafe fn read_closure_field(obj_f64: f64, field: &str) -> i64 {
             Some(b) => b,
             None => return 0,
         };
-        let upper = bits >> 48;
-        if upper == 0x7FFD {
-            (bits & PTR_MASK) as i64
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as i64
-        } else {
-            0
-        }
+        crate::client_outgoing::callback_from_bits(bits as i64)
     }
 }
 

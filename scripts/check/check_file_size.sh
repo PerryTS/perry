@@ -20,9 +20,9 @@ THRESHOLD="${PERRY_FILE_SIZE_THRESHOLD:-2000}"
 # comments OK; `--update` rewrites it).
 ALLOWLIST=$(cat <<'EOF'
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
-crates/perry-codegen/src/collectors/hir_facts.rs	2673
+crates/perry-codegen/src/collectors/hir_facts.rs	2666
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
-crates/perry-codegen/src/expr/mod.rs	3262
+crates/perry-codegen/src/expr/mod.rs	3256
 # Representation-aware map core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/map.rs	2953
 # Representation feedback core; further decomposition is tracked in #1435.
@@ -35,7 +35,7 @@ crates/perry-codegen/tests/native_proof_regressions.rs	16366
 crates/perry/src/commands/compile/lowering_report.rs	2329
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	5059
+crates/perry-runtime/src/object/shapes.rs	5049
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
 # Generated upstream WinUI bindings; preserve the vendor snapshot.

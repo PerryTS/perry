@@ -27,7 +27,7 @@ unsafe impl Send for WsConn {}
 
 thread_local! {
     static CONNECTIONS: RefCell<HashMap<u32, WsConn>> = RefCell::new(HashMap::new());
-    static NEXT_ID: RefCell<u32> = RefCell::new(1);
+    static NEXT_ID: RefCell<u32> = const { RefCell::new(1) };
 }
 
 unsafe extern "C" {
@@ -287,21 +287,22 @@ pub fn send(handle: f64, msg_ptr: *const u8) {
         return;
     }
     CONNECTIONS.with(|conns| {
-        if let Some(conn) = conns.borrow().get(&conn_id) {
-            if conn.is_open && !conn.task.is_null() {
-                unsafe {
-                    let ns_string = NSString::from_str(&msg_str);
-                    let msg_cls = AnyClass::get(c"NSURLSessionWebSocketMessage").unwrap();
-                    let ws_msg: *const AnyObject = msg_send![msg_cls, alloc];
-                    let ws_msg: *const AnyObject = msg_send![ws_msg, initWithString: &*ns_string];
+        if let Some(conn) = conns.borrow().get(&conn_id)
+            && conn.is_open
+            && !conn.task.is_null()
+        {
+            unsafe {
+                let ns_string = NSString::from_str(&msg_str);
+                let msg_cls = AnyClass::get(c"NSURLSessionWebSocketMessage").unwrap();
+                let ws_msg: *const AnyObject = msg_send![msg_cls, alloc];
+                let ws_msg: *const AnyObject = msg_send![ws_msg, initWithString: &*ns_string];
 
-                    let block = block2::RcBlock::new(|_error: *const AnyObject| {});
-                    let _: () = msg_send![
-                        conn.task,
-                        sendMessage: ws_msg,
-                        completionHandler: &*block
-                    ];
-                }
+                let block = block2::RcBlock::new(|_error: *const AnyObject| {});
+                let _: () = msg_send![
+                    conn.task,
+                    sendMessage: ws_msg,
+                    completionHandler: &*block
+                ];
             }
         }
     });

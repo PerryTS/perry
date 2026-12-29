@@ -4,13 +4,6 @@
 //! `nm_general_closures!` macro is supplied by the parent module.
 use super::*;
 
-#[allow(
-    unused_variables,
-    unused_mut,
-    unused_unsafe,
-    clippy::let_and_return,
-    clippy::all
-)]
 #[inline(always)]
 pub(crate) unsafe fn nm_dispatch_util(ctx: &NmCtx, module_name: &str, method_name: &str) -> f64 {
     let NmCtx {

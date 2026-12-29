@@ -815,6 +815,9 @@ fn emit_holder_contract(ctx: &mut crate::expr::FnCtx<'_>, recv: &str, held: &str
 /// The most classes one class-holder read dispatches over: a constructor
 /// of a class with more descendants reads through the ordinary read.
 const MAX_HOLDER_CLASSES: usize = 64;
+/// The most classes declared in other modules a constructor's run check
+/// compares its receiver with.
+pub const MAX_OTHER_MODULE_CLASSES: usize = 8;
 
 /// The classes `o` may be an instance of when `o.m` reads through a class
 /// family's layout ([`lower_class_holder_read`]): the leaf class `C` for
@@ -1579,6 +1582,20 @@ fn run_class(
     order_known: bool,
     class_id: u32,
 ) -> Option<RunClass> {
+    run_class_with(ctx, pick, property, pos, order_known, class_id, |keys| {
+        crate::codegen::static_prototype::add_chain(ctx, name, keys)
+    })
+}
+
+fn run_class_with(
+    ctx: &crate::expr::FnCtx<'_>,
+    pick: Pick,
+    property: &str,
+    pos: u32,
+    order_known: bool,
+    class_id: u32,
+    add_chain: impl FnOnce(&[&str]) -> Option<Vec<(u32, StaticWord)>>,
+) -> Option<RunClass> {
     let families = &ctx.program_layouts.families;
     let family = families.get(&pick.cid)?;
     // A family of the run's class or of one descending from it.
@@ -1600,7 +1617,7 @@ fn run_class(
     }
     // The properties the run may add (a private element is never one).
     let keys: Vec<&str> = family.keys.iter().filter_map(|(k, _)| k.name()).collect();
-    let chain = crate::codegen::static_prototype::add_chain(ctx, name, &keys)?;
+    let chain = add_chain(&keys)?;
     let (prev, later) = if order_known {
         (None, Vec::new())
     } else {
@@ -1623,6 +1640,28 @@ fn run_class(
         later,
         chain,
     })
+}
+
+/// The classes below `class_id` that this module does not declare (`names` are
+/// those it does), none when there are more than [`MAX_OTHER_MODULE_CLASSES`].
+/// The driver gives the module the prototype layouts of the same classes.
+fn classes_of_other_modules(
+    ctx: &crate::expr::FnCtx<'_>,
+    class_id: u32,
+    names: &[String],
+) -> Vec<u32> {
+    let mut other: Vec<u32> = ctx
+        .program_layouts
+        .descending_from(class_id)
+        .iter()
+        .map(|family| family.class_id)
+        .filter(|cid| !names.iter().any(|n| ctx.class_ids.get(n) == Some(cid)))
+        .collect();
+    other.sort_unstable();
+    if other.len() > MAX_OTHER_MODULE_CLASSES {
+        other.clear();
+    }
+    other
 }
 
 /// Object model step 2c, the run check (PLAN 3c) proved at the site: a
@@ -1662,7 +1701,7 @@ pub(crate) fn emit_family_run_proof(
         return None;
     }
     let names = holder_read_classes(ctx, &perry_hir::Expr::This)?;
-    let classes: Vec<RunClass> = names
+    let mut classes: Vec<RunClass> = names
         .iter()
         .enumerate()
         .filter_map(|(position, name)| {
@@ -1678,6 +1717,28 @@ pub(crate) fn emit_family_run_proof(
             )
         })
         .collect();
+    // The receiver may also be an instance of a subclass another module
+    // declares, whose `super(...)` runs this constructor.
+    if names.first().and_then(|n| ctx.class_ids.get(n)) == Some(&class_id) {
+        for (i, cid) in classes_of_other_modules(ctx, class_id, &names)
+            .into_iter()
+            .enumerate()
+        {
+            let pick = Pick {
+                position: names.len() + i,
+                cid,
+            };
+            classes.extend(run_class_with(
+                ctx,
+                pick,
+                property,
+                pos,
+                order_known,
+                class_id,
+                |keys| crate::codegen::static_prototype::program_add_chain(cid, keys),
+            ));
+        }
+    }
     if classes.is_empty() {
         return None;
     }

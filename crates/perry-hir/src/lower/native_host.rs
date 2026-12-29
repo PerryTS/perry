@@ -345,16 +345,16 @@ pub(super) fn lower_new(
         // Preserve the actual callee, including a shadowed identifier or
         // getter, and evaluate it exactly once before all arguments.
         let callee = Box::new(lower_expr(ctx, callee_expr)?);
-        if let Some(args) = new_expr.args.as_deref() {
-            if args.iter().any(|arg| arg.spread.is_some()) {
-                return Ok(Some(Expr::NewDynamicSpread {
-                    callee,
-                    args: lower_new_spread_args(ctx, args)?,
-                    byte_offset: new_byte_offset,
-                    byte_end: new_expr.span.hi.0,
-                    callee_text: None,
-                }));
-            }
+        if let Some(args) = new_expr.args.as_deref()
+            && args.iter().any(|arg| arg.spread.is_some())
+        {
+            return Ok(Some(Expr::NewDynamicSpread {
+                callee,
+                args: lower_new_spread_args(ctx, args)?,
+                byte_offset: new_byte_offset,
+                byte_end: new_expr.span.hi.0,
+                callee_text: None,
+            }));
         }
         return Ok(Some(Expr::NewDynamic {
             callee,
@@ -381,46 +381,46 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
                 ast::Expr::Member(member) if matches!(static_member_prop_name(&member.prop).as_deref(),
                     Some("values" | "keys" | "entries")))
         {
-            if let ast::Expr::Member(member) = unwrap_transparent(callee) {
-                if !matches!(&member.prop, ast::MemberProp::PrivateName(_)) {
-                    let object = Box::new(lower_expr(ctx, &member.obj)?);
-                    let key = match &member.prop {
-                        ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
-                        ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
-                        ast::MemberProp::PrivateName(_) => unreachable!(),
-                    };
-                    // Compiler-private operation, not a JS namespace. Codegen
-                    // captures GetValue before arguments and preserves receiver.
-                    // `call` passes the arguments themselves; only a spread
-                    // argument needs the `apply` form's argument array.
-                    let (method, args) = if call.args.iter().any(|arg| arg.spread.is_some()) {
-                        let mut arguments = Vec::with_capacity(call.args.len());
-                        for argument in &call.args {
-                            let value = lower_expr(ctx, &argument.expr)?;
-                            arguments.push(if argument.spread.is_some() {
-                                crate::ir::ArrayElement::Spread(value)
-                            } else {
-                                crate::ir::ArrayElement::Expr(value)
-                            });
-                        }
-                        ("apply", vec![key, Expr::ArraySpread(arguments)])
-                    } else {
-                        let mut args = Vec::with_capacity(call.args.len() + 1);
-                        args.push(key);
-                        for argument in &call.args {
-                            args.push(lower_expr(ctx, &argument.expr)?);
-                        }
-                        ("call", args)
-                    };
-                    return Ok(Some(Expr::NativeMethodCall {
-                        module: "__perry_native_language".to_string(),
-                        class_name: None,
-                        object: Some(object),
-                        method: method.to_string(),
-                        args,
-                        byte_offset: crate::lower::member_token(member),
-                    }));
-                }
+            if let ast::Expr::Member(member) = unwrap_transparent(callee)
+                && !matches!(&member.prop, ast::MemberProp::PrivateName(_))
+            {
+                let object = Box::new(lower_expr(ctx, &member.obj)?);
+                let key = match &member.prop {
+                    ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
+                    ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
+                    ast::MemberProp::PrivateName(_) => unreachable!(),
+                };
+                // Compiler-private operation, not a JS namespace. Codegen
+                // captures GetValue before arguments and preserves receiver.
+                // `call` passes the arguments themselves; only a spread
+                // argument needs the `apply` form's argument array.
+                let (method, args) = if call.args.iter().any(|arg| arg.spread.is_some()) {
+                    let mut arguments = Vec::with_capacity(call.args.len());
+                    for argument in &call.args {
+                        let value = lower_expr(ctx, &argument.expr)?;
+                        arguments.push(if argument.spread.is_some() {
+                            crate::ir::ArrayElement::Spread(value)
+                        } else {
+                            crate::ir::ArrayElement::Expr(value)
+                        });
+                    }
+                    ("apply", vec![key, Expr::ArraySpread(arguments)])
+                } else {
+                    let mut args = Vec::with_capacity(call.args.len() + 1);
+                    args.push(key);
+                    for argument in &call.args {
+                        args.push(lower_expr(ctx, &argument.expr)?);
+                    }
+                    ("call", args)
+                };
+                return Ok(Some(Expr::NativeMethodCall {
+                    module: "__perry_native_language".to_string(),
+                    class_name: None,
+                    object: Some(object),
+                    method: method.to_string(),
+                    args,
+                    byte_offset: crate::lower::member_token(member),
+                }));
             }
             // Lower the real callee before arguments; no named builtin or
             // namespace rewrites may replace a reassigned/shadowed function.

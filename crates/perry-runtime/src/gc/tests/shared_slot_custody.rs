@@ -155,7 +155,7 @@ fn old_same_shape_graph_survives_copying_minors_and_full_cycles_without_external
             }
             if round == 0 {
                 let root = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ArrayHeader;
-                let elements = crate::array::array_elements_ptr(root) as *mut u64;
+                let elements = crate::array::array_elements_ptr(root);
                 *elements = crate::value::TAG_UNDEFINED;
             }
             let full = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(

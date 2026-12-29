@@ -162,7 +162,7 @@ impl Model {
     }
 
     /// The (birth site, maker) of maker context `c`, if it is one.
-    pub(super) fn made_entry(&self, c: CallId) -> Option<(CallId, Maker)> {
+    pub(crate) fn made_entry(&self, c: CallId) -> Option<(CallId, Maker)> {
         if c >= BORN {
             return None;
         }

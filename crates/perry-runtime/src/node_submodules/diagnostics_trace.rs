@@ -92,10 +92,12 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
         crate::closure::throw_not_callable();
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    // The rebind clone allocates, so the receiver is re-read from a root.
+    // The rebind clone allocates, so the operands are re-read from roots.
     let this_arg_handle = scope.root_nanbox_f64(this_arg);
+    let args = scope.root_nanbox_f64_slice(args);
     let rebound = crate::closure::clone_closure_rebind_this(fn_value.to_bits(), this_arg);
     let cb = (rebound & crate::value::POINTER_MASK) as *const ClosureHeader;
+    let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     unsafe {
         crate::closure::js_closure_call_array(
             cb as i64,
@@ -106,18 +108,77 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
     }
 }
 
-/// `traceSync(fn, context, thisArg, ...args)` and `tracePromise(fn, context,
-/// thisArg, ...args)` take a synthetic-arguments rest array: `fn`, `context`,
-/// `thisArg`, then every argument `fn` is called with (Node's
-/// `ReflectApply(fn, thisArg, args)`).
-fn trace_operands(all_args: f64) -> (f64, f64, f64, Vec<f64>) {
-    let all = unbox_arg_array(all_args);
-    let undef = undefined();
-    let fn_value = all.first().copied().unwrap_or(undef);
-    let context = all.get(1).copied().unwrap_or(undef);
-    let this_arg = all.get(2).copied().unwrap_or(undef);
-    let args = all.get(3..).map(<[f64]>::to_vec).unwrap_or_default();
-    (fn_value, context, this_arg, args)
+/// A call that publishes events around itself: `fn`, the context, `thisArg`
+/// and the arguments, each in a root, because a subscriber can collect.
+pub(crate) struct TracedCall<'scope> {
+    fn_value: crate::gc::RuntimeHandle<'scope>,
+    context: crate::gc::RuntimeHandle<'scope>,
+    this_arg: crate::gc::RuntimeHandle<'scope>,
+    args: Vec<crate::gc::RuntimeHandle<'scope>>,
+}
+
+impl<'scope> TracedCall<'scope> {
+    pub(crate) fn new(
+        scope: &'scope crate::gc::RuntimeHandleScope,
+        fn_value: f64,
+        context: f64,
+        this_arg: f64,
+        args: &[f64],
+    ) -> Self {
+        Self {
+            fn_value: scope.root_nanbox_f64(fn_value),
+            context: scope.root_nanbox_f64(context),
+            this_arg: scope.root_nanbox_f64(this_arg),
+            args: scope.root_nanbox_f64_slice(args),
+        }
+    }
+
+    /// `traceSync(fn, context, thisArg, ...args)` and `tracePromise(fn,
+    /// context, thisArg, ...args)` take a synthetic-arguments rest array:
+    /// `fn`, `context`, `thisArg`, then every argument `fn` is called with
+    /// (Node's `ReflectApply(fn, thisArg, args)`).
+    fn from_rest(scope: &'scope crate::gc::RuntimeHandleScope, all_args: f64) -> Self {
+        let all = unbox_arg_array(all_args);
+        let at = |i: usize| all.get(i).copied().unwrap_or_else(undefined);
+        Self::new(scope, at(0), at(1), at(2), all.get(3..).unwrap_or_default())
+    }
+
+    pub(crate) fn call(&self) -> f64 {
+        call_fn_value(
+            self.fn_value.get_nanbox_f64(),
+            self.this_arg.get_nanbox_f64(),
+            &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&self.args),
+        )
+    }
+
+    pub(crate) fn publish(&self, channel: i64) {
+        publish_channel(channel, self.context.get_nanbox_f64());
+    }
+
+    fn set_context(&self, key: &str, value: f64) {
+        set_context_field(self.context.get_nanbox_f64(), key, value);
+    }
+}
+
+fn set_context_field(context: f64, key: &str, value: f64) {
+    let context = crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader;
+    set_field_value(context, key, value);
+}
+
+/// The event channels of a tracing channel, and whether one has a subscriber.
+fn trace_events(closure: *const ClosureHeader) -> ([i64; 5], bool) {
+    let trace = DIAG_TRACES.with(|m| {
+        m.borrow()
+            .get(&method_id(closure))
+            .map(|t| (t.events, t.obj))
+    });
+    let Some((events, obj)) = trace else {
+        return ([0; 5], false);
+    };
+    (
+        events,
+        get_field_value(obj, "hasSubscribers").to_bits() == TAG_TRUE,
+    )
 }
 
 pub(crate) extern "C" fn diag_trace_sync(
@@ -125,74 +186,54 @@ pub(crate) extern "C" fn diag_trace_sync(
     _this: crate::closure::JsThis,
     all_args: f64,
 ) -> f64 {
-    let (fn_value, context, this_arg, args) = trace_operands(all_args);
-    let events = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| t.events)
-            .unwrap_or([0; 5])
-    });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let traced = TracedCall::from_rest(&scope, all_args);
+    let (events, active) = trace_events(closure);
     if !active {
-        return call_fn_value(fn_value, this_arg, &args);
+        return traced.call();
     }
     // Node: `start.runStores(context, () => { ... })`: the stores bound to
     // `start` are entered around the start publish and the call, and the
     // end / error publishes run inside them too.
     if channel_has_stores(events[0]) {
-        let args_arr = unsafe { build_arg_array(&args) };
+        let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&traced.args);
+        let args_arr = scope.root_nanbox_f64(unsafe { build_arg_array(&args) });
         let body = js_closure_alloc(
             crate::fn_info!(diag_trace_sync_body, 0; with_declared(0)),
             6,
         );
         crate::closure::closure_set_capture_word(body, 0, events[1]);
         crate::closure::closure_set_capture_word(body, 1, events[4]);
-        js_closure_set_capture_ptr(body, 2, context.to_bits() as i64);
-        js_closure_set_capture_ptr(body, 3, fn_value.to_bits() as i64);
-        js_closure_set_capture_ptr(body, 4, this_arg.to_bits() as i64);
-        js_closure_set_capture_ptr(body, 5, args_arr.to_bits() as i64);
+        js_closure_set_capture_ptr(body, 2, traced.context.get_nanbox_u64() as i64);
+        js_closure_set_capture_ptr(body, 3, traced.fn_value.get_nanbox_u64() as i64);
+        js_closure_set_capture_ptr(body, 4, traced.this_arg.get_nanbox_u64() as i64);
+        js_closure_set_capture_ptr(body, 5, args_arr.get_nanbox_u64() as i64);
+        let context = traced.context.get_nanbox_f64();
         return run_stores(events[0], context, boxed_ptr(body), undefined(), &[]);
     }
-    publish_channel(events[0], context);
-    trace_sync_call(events[1], events[4], context, fn_value, this_arg, &args)
+    traced.publish(events[0]);
+    trace_sync_call(events[1], events[4], &traced)
 }
 
 /// The traced call of `traceSync` once `start` is published: `fn` with
 /// `thisArg` and `args`; its result goes to `context.result` and `end` is
 /// published, or what it threw to `context.error`, `error` and `end` are
 /// published and the throw goes on.
-fn trace_sync_call(
-    end: i64,
-    error: i64,
-    context: f64,
-    fn_value: f64,
-    this_arg: f64,
-    args: &[f64],
-) -> f64 {
-    match catch_js(|| call_fn_value(fn_value, this_arg, args)) {
+fn trace_sync_call(end: i64, error: i64, traced: &TracedCall<'_>) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    match catch_js(|| traced.call()) {
         Ok(result) => {
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "result",
-                result,
-            );
-            publish_channel(end, context);
-            result
+            let result = scope.root_nanbox_f64(result);
+            traced.set_context("result", result.get_nanbox_f64());
+            traced.publish(end);
+            result.get_nanbox_f64()
         }
         Err(err) => {
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "error",
-                err.value(),
-            );
-            publish_channel(error, context);
-            publish_channel(end, context);
-            crate::exception::rethrow_caught(err)
+            let err = err.root(&scope);
+            traced.set_context("error", err.value());
+            traced.publish(error);
+            traced.publish(end);
+            crate::exception::rethrow_caught(err.caught())
         }
     }
 }
@@ -206,11 +247,11 @@ pub(crate) extern "C" fn diag_trace_sync_body(
 ) -> f64 {
     let end = js_closure_get_capture_ptr(closure, 0);
     let error = js_closure_get_capture_ptr(closure, 1);
-    let context = f64::from_bits(js_closure_get_capture_ptr(closure, 2) as u64);
-    let fn_value = f64::from_bits(js_closure_get_capture_ptr(closure, 3) as u64);
-    let this_arg = f64::from_bits(js_closure_get_capture_ptr(closure, 4) as u64);
-    let args = unbox_arg_array(f64::from_bits(js_closure_get_capture_ptr(closure, 5) as u64));
-    trace_sync_call(end, error, context, fn_value, this_arg, &args)
+    let captured = |i: u32| f64::from_bits(js_closure_get_capture_ptr(closure, i) as u64);
+    let args = unbox_arg_array(captured(5));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let traced = TracedCall::new(&scope, captured(3), captured(2), captured(4), &args);
+    trace_sync_call(end, error, &traced)
 }
 
 pub(crate) extern "C" fn diag_trace_promise(
@@ -218,84 +259,46 @@ pub(crate) extern "C" fn diag_trace_promise(
     _this: crate::closure::JsThis,
     all_args: f64,
 ) -> f64 {
-    let (fn_value, context, this_arg, args) = trace_operands(all_args);
-    let events = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| t.events)
-            .unwrap_or([0; 5])
-    });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let traced = TracedCall::from_rest(&scope, all_args);
+    let (events, active) = trace_events(closure);
     if !active {
         // Node: `if (!this.hasSubscribers) return ReflectApply(fn, thisArg,
         // args)`: no event, the context untouched.
-        return call_fn_value(fn_value, this_arg, &args);
+        return traced.call();
     }
-    publish_channel(events[0], context);
-    let result = call_fn_value(fn_value, this_arg, &args);
-    let result_ptr = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
-    if !result_ptr.is_null()
-        && (result.to_bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
+    traced.publish(events[0]);
+    let result = scope.root_nanbox_f64(traced.call());
+    let promise = || {
+        crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut crate::promise::Promise
+    };
+    if !promise().is_null()
+        && (result.get_nanbox_u64() & crate::value::TAG_MASK) == crate::value::POINTER_TAG
     {
         let _ = crate::promise::js_promise_run_microtasks();
-        let state = crate::promise::js_promise_state(result_ptr);
-        if state == 1 {
-            publish_channel(events[1], context);
-            let value = crate::promise::js_promise_value(result_ptr);
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "result",
-                value,
-            );
-            publish_channel(events[2], context);
-            publish_channel(events[3], context);
-            result
-        } else if state == 2 {
-            // Node's TracingChannel#tracePromise rejection order is
-            // start, end, error, asyncStart, asyncEnd — confirmed
-            // against `node --experimental-strip-types` 24.x. The
-            // earlier handwritten ordering shipped here matches that
-            // sequence after the `end` publish.
-            publish_channel(events[1], context);
-            let reason = crate::promise::js_promise_reason(result_ptr);
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "error",
-                reason,
-            );
-            publish_channel(events[4], context);
-            publish_channel(events[2], context);
-            publish_channel(events[3], context);
-            result
+        let state = crate::promise::js_promise_state(promise());
+        traced.publish(events[1]);
+        if state == 2 {
+            // Node's order for a rejection is start, end, error, asyncStart,
+            // asyncEnd.
+            traced.set_context("error", crate::promise::js_promise_reason(promise()));
+            traced.publish(events[4]);
+        } else if state == 1 {
+            traced.set_context("result", crate::promise::js_promise_value(promise()));
         } else {
-            publish_channel(events[1], context);
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "result",
-                result,
-            );
-            publish_channel(events[2], context);
-            publish_channel(events[3], context);
-            result
+            traced.set_context("result", result.get_nanbox_f64());
         }
+        traced.publish(events[2]);
+        traced.publish(events[3]);
     } else {
         // Node publishes only start/end for non-thenable returns, sets
         // context.result, returns the plain value, and emits a process warning.
         // The parity runner normalizes the warning away, so preserve the
         // observable channel ordering and return/context shape here.
-        set_field_value(
-            crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-            "result",
-            result,
-        );
-        publish_channel(events[1], context);
-        result
+        traced.set_context("result", result.get_nanbox_f64());
+        traced.publish(events[1]);
     }
+    result.get_nanbox_f64()
 }
 
 /// The callback installed in place of the user's callback by
@@ -313,29 +316,34 @@ pub(crate) extern "C" fn diag_trace_wrapped_callback(
     let async_start = js_closure_get_capture_ptr(closure, 2);
     let async_end = js_closure_get_capture_ptr(closure, 3);
     let error = js_closure_get_capture_ptr(closure, 4);
-    let context_obj = crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader;
-
     let cb_args = unbox_arg_array(all_args);
-    let err = cb_args.first().copied().unwrap_or_else(undefined);
-    let res = cb_args.get(1).copied().unwrap_or_else(undefined);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let traced = TracedCall::new(&scope, callback, context, undefined(), &cb_args);
+    let argument = |i: usize| {
+        let argument = traced.args.get(i);
+        argument.map_or_else(undefined, |value| value.get_nanbox_f64())
+    };
 
-    if crate::value::js_is_truthy(err) != 0 {
-        set_field_value(context_obj, "error", err);
-        publish_channel(error, context);
+    if crate::value::js_is_truthy(argument(0)) != 0 {
+        traced.set_context("error", argument(0));
+        traced.publish(error);
     } else {
-        set_field_value(context_obj, "result", res);
+        traced.set_context("result", argument(1));
     }
 
-    publish_channel(async_start, context);
-    let result = match catch_js(|| call_fn_value(callback, undefined(), &cb_args)) {
-        Ok(result) => result,
-        Err(callback_err) => {
-            publish_channel(async_end, context);
-            crate::exception::rethrow_caught(callback_err)
+    traced.publish(async_start);
+    match catch_js(|| traced.call()) {
+        Ok(result) => {
+            let result = scope.root_nanbox_f64(result);
+            traced.publish(async_end);
+            result.get_nanbox_f64()
         }
-    };
-    publish_channel(async_end, context);
-    result
+        Err(err) => {
+            let err = err.root(&scope);
+            traced.publish(async_end);
+            crate::exception::rethrow_caught(err.caught())
+        }
+    }
 }
 
 /// Throw the Node `ERR_INVALID_ARG_TYPE` for a non-function callback at the
@@ -363,7 +371,7 @@ pub(crate) extern "C" fn diag_trace_callback(
     let position_value = all.get(1).copied().unwrap_or(undef);
     let context = all.get(2).copied().unwrap_or(undef);
     let this_arg = all.get(3).copied().unwrap_or(undef);
-    let mut args: Vec<f64> = if all.len() > 4 {
+    let args: Vec<f64> = if all.len() > 4 {
         all[4..].to_vec()
     } else {
         Vec::new()
@@ -387,66 +395,49 @@ pub(crate) extern "C" fn diag_trace_callback(
     } else {
         None
     };
-    let callback = cb_index.map(|i| args[i]).unwrap_or(undef);
-
-    let events = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| t.events)
-            .unwrap_or([0; 5])
-    });
-    let active = DIAG_TRACES.with(|m| {
-        m.borrow()
-            .get(&method_id(closure))
-            .map(|t| get_field_value(t.obj, "hasSubscribers").to_bits() == TAG_TRUE)
-            .unwrap_or(false)
-    });
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let mut traced = TracedCall::new(&scope, fn_value, context, this_arg, &args);
+    let (events, active) = trace_events(closure);
     if !active {
         // Inactive fast path: forward every argument verbatim, no callback
         // validation and no wrapping (matches Node's `ReflectApply(fn,
         // thisArg, args)`).
-        return call_fn_value(fn_value, this_arg, &args);
+        return traced.call();
     }
 
     // Active path validates the resolved callback (Node's
     // `validateFunction(callback, 'callback')`).
-    if !valid_closure_value(callback) {
+    let Some(i) = cb_index.filter(|&i| valid_closure_value(traced.args[i].get_nanbox_f64())) else {
         throw_trace_callback_not_function();
-    }
+    };
 
     let wrapped = js_closure_alloc(
         crate::fn_info!(diag_trace_wrapped_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
         5,
     );
-    js_closure_set_capture_f64(wrapped, 0, callback);
-    js_closure_set_capture_f64(wrapped, 1, context);
+    js_closure_set_capture_f64(wrapped, 0, traced.args[i].get_nanbox_f64());
+    js_closure_set_capture_f64(wrapped, 1, traced.context.get_nanbox_f64());
     crate::closure::closure_set_capture_word(wrapped, 2, events[2]);
     crate::closure::closure_set_capture_word(wrapped, 3, events[3]);
     crate::closure::closure_set_capture_word(wrapped, 4, events[4]);
 
-    let wrapped_value = boxed_ptr(wrapped);
-
     // Splice the wrapped callback in at the resolved position, preserving all
     // surrounding arguments (#3086).
-    if let Some(i) = cb_index {
-        args[i] = wrapped_value;
-    }
+    traced.args[i] = scope.root_nanbox_f64(boxed_ptr(wrapped));
 
-    publish_channel(events[0], context);
-    match catch_js(|| call_fn_value(fn_value, this_arg, &args)) {
-        Ok(ret) => {
-            publish_channel(events[1], context);
-            ret
+    traced.publish(events[0]);
+    match catch_js(|| traced.call()) {
+        Ok(result) => {
+            let result = scope.root_nanbox_f64(result);
+            traced.publish(events[1]);
+            result.get_nanbox_f64()
         }
         Err(err) => {
-            set_field_value(
-                crate::value::js_nanbox_get_pointer(context) as *mut ObjectHeader,
-                "error",
-                err.value(),
-            );
-            publish_channel(events[4], context);
-            publish_channel(events[1], context);
-            crate::exception::rethrow_caught(err)
+            let err = err.root(&scope);
+            traced.set_context("error", err.value());
+            traced.publish(events[4]);
+            traced.publish(events[1]);
+            crate::exception::rethrow_caught(err.caught())
         }
     }
 }

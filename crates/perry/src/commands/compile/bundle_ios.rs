@@ -18,8 +18,8 @@ use crate::OutputFormat;
 
 use super::CompilationContext;
 use super::apple_info_plist::{
-    inject_ads_info_plist, inject_app_group_entitlement, inject_google_auth_info_plist,
-    inject_ios_deeplinks, inject_ios_push_entitlement,
+    inject_app_group_entitlement, inject_google_auth_info_plist, inject_ios_deeplinks,
+    inject_ios_push_entitlement,
 };
 use super::resources::stage_native_library_artifacts;
 use super::targets::compile_metallib_for_bundle;
@@ -30,7 +30,6 @@ use super::widget_build;
 /// `args.output` by this point — see the feedback note in the file
 /// header. The call site picks out exactly the fields the bundle code
 /// touches.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_ios_app_bundle(
     input: &Path,
     app_bundle_id: Option<&str>,
@@ -450,12 +449,6 @@ pub(super) fn build_ios_app_bundle(
     // `@perryts/google-auth` reads at runtime.
     let info_plist =
         inject_google_auth_info_plist(&info_plist, input, format).unwrap_or(info_plist);
-
-    // #867 — `[ads]` block in perry.toml feeds the Google Mobile Ads SDK
-    // via `GADApplicationIdentifier` (+ ATT purpose string) the runtime
-    // reads from `Bundle.main.infoDictionary` at launch. Idempotent with
-    // the passes above — only adds our keys.
-    let info_plist = inject_ads_info_plist(&info_plist, input, format).unwrap_or(info_plist);
 
     fs::write(app_dir.join("Info.plist"), info_plist)?;
 

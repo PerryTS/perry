@@ -427,7 +427,7 @@ pub(crate) fn bigint_as_n_dispatch(bits_arg: f64, value_arg: f64, signed: bool) 
     let value_bigint = bigint_to_bigint_arg(value_arg);
     let jv = JSValue::from_bits(value_bigint.to_bits());
     let bits = bits_int as u32;
-    let ptr = jv.as_bigint_ptr() as *const crate::bigint::BigIntHeader;
+    let ptr = jv.as_bigint_ptr();
     let r = if signed {
         crate::bigint_hooks::js_bigint_as_int_n(bits, ptr)
     } else {

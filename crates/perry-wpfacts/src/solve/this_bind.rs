@@ -79,7 +79,8 @@ impl Model {
                 if self.past_work_bound() {
                     break;
                 }
-                if self.per_receiver_callee(t) {
+                // R-SITE-TOKEN: the relay's `CallArgs` states the site.
+                if self.per_receiver_callee(t) && !self.site_only(callee, t) {
                     self.call_tok(call, t, Some(origin));
                 }
             }

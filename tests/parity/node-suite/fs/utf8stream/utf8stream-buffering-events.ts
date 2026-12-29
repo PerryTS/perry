@@ -1,11 +1,10 @@
 import { Utf8Stream } from "node:fs";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_utf8stream_buffering_events";
-try {
-  fs.rmSync(ROOT, { recursive: true, force: true });
-} catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_utf8stream_buffering_events-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 function waitClose(stream: any) {
   return new Promise<void>((resolve) => {

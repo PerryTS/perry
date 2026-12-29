@@ -188,11 +188,9 @@ build-perry = [
     "-p", "perry-runtime-static",
     "-p", "perry-stdlib-static",
     "-p", "perry-wasm-host",
-    "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
     "-p", "perry-ext-better-sqlite3",
     "-p", "perry-ext-parcel-watcher",
-    "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
 ]
@@ -205,11 +203,9 @@ build-perry-instr = [
     "build",
     "-p", "perry-runtime-static",
     "-p", "perry-stdlib-static",
-    "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
     "-p", "perry-ext-better-sqlite3",
     "-p", "perry-ext-parcel-watcher",
-    "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
 ]

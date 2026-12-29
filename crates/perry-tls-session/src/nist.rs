@@ -5,12 +5,15 @@ use turnloop_tls::rustls::pki_types::{
     AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm, alg_id,
 };
 
+/// Checks (key, digest, signature); `None` refuses.
+type Verify = fn(&[u8], &[u8], &[u8]) -> Option<()>;
+
 #[derive(Debug)]
 pub(crate) struct Ecdsa {
     key: AlgorithmIdentifier,
     signature: AlgorithmIdentifier,
     hash: &'static ring::digest::Algorithm,
-    verify: fn(&[u8], &[u8], &[u8]) -> Option<()>,
+    verify: Verify,
 }
 
 macro_rules! curve {

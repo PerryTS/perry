@@ -1525,7 +1525,7 @@ unsafe fn interp_object_name(obj: *const ObjectHeader, family: usize) -> String 
         return locked_object_name(family);
     }
     let prototype = super::builtin_namespace::own_data(obj, b"prototype")
-        .map(|bits| crate::JSValue::from_bits(bits))
+        .map(crate::JSValue::from_bits)
         .filter(|value| value.is_pointer());
     match prototype {
         Some(prototype) => {
@@ -2150,7 +2150,6 @@ pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 
 /// the static NUL-terminated string a not-a-function TypeError prints.
 #[inline(never)]
 #[optimize(size)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn select_and_call(
     holder: f64,
     this: f64,

@@ -39,7 +39,7 @@ fn collect(sabotaged: bool) -> (usize, usize, usize, usize) {
             crate::arena::mark_sabotage::arm(0);
             let headers: Vec<*mut GcHeader> = held
                 .iter()
-                .map(|&u| header_from_user_ptr(u as *const u8) as *mut GcHeader)
+                .map(|&u| header_from_user_ptr(u as *const u8))
                 .collect();
             let survived = headers
                 .iter()

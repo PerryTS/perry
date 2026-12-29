@@ -26,9 +26,9 @@
 //!    - a class's members exist from its definition on (reading a class
 //!      before its definition is itself a dead-zone access), so its bodies
 //!      take the class's position.
-//!    Only a body with `p <= d(X)` can observe `X` uninitialized, and only
-//!    its reads of `X` get the check (`crate::tdz_check`). Every other read is
-//!    left exactly as it was.
+//!      Only a body with `p <= d(X)` can observe `X` uninitialized, and only
+//!      its reads of `X` get the check (`crate::tdz_check`). Every other read is
+//!      left exactly as it was.
 //!
 //! The check reads the binding's slot, which a backend seeds with the TDZ
 //! sentinel; nothing else changes for a binding no check names.

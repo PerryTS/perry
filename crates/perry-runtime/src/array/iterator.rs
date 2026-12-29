@@ -9,19 +9,19 @@ use super::*;
 /// elements are exactly what `for...of` would yield in JS:
 ///
 ///   * Array / lazy-array  → returned unchanged (no copy; the index
-///                           loop reads it directly).
+///     loop reads it directly).
 ///   * Map                 → array of `[key, value]` pair arrays
-///                           (matches `map[Symbol.iterator]()` ===
-///                           `map.entries()`), so `for (const [k,v] of
+///     (matches `map[Symbol.iterator]()` ===
+///     `map.entries()`), so `for (const [k,v] of
 ///                           m)` destructures correctly.
 ///   * Set                 → array of values.
 ///   * String              → array of code-point substrings (JS spreads
-///                           a string by code point, not UTF-16 unit).
+///     a string by code point, not UTF-16 unit).
 ///   * anything else        → drive the iterator protocol: obtain the
-///                           default iterator via `js_get_iterator`
-///                           (custom `[Symbol.iterator]`, perry
-///                           generator objects, …) and collect `.value`s
-///                           with [`js_iterator_to_array`].
+///     default iterator via `js_get_iterator`
+///     (custom `[Symbol.iterator]`, perry
+///     generator objects, …) and collect `.value`s
+///     with [`js_iterator_to_array`].
 ///
 /// Returns a NaN-boxed (POINTER_TAG) Array JSValue. Returning the boxed
 /// f64 (rather than a raw pointer) keeps the HIR `Stmt::Let` holder typed

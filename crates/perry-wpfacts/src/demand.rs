@@ -197,6 +197,10 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                         f(src, *dst)
                     }
                     Cons::Guard { from, dst, .. } if filters => f(*from, *dst),
+                    Cons::Meet { arg, part, dst } if filters => {
+                        f(*arg, *dst);
+                        f(*part, *dst)
+                    }
                     _ => {}
                 }
             }

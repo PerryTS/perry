@@ -454,11 +454,7 @@ mod tests {
             ],
             vec![matmul_fn(Vec::new())],
         );
-        assert!(
-            collect_param_int_ranges(&hir, &constants())
-                .get(&PARAM_SIZE)
-                .is_none()
-        );
+        assert!(!collect_param_int_ranges(&hir, &constants()).contains_key(&PARAM_SIZE));
     }
 
     /// The function escaping as a value means unseen call sites.
@@ -525,7 +521,7 @@ mod tests {
             vec![matmul_fn(body)],
         );
         let ranges = collect_param_int_ranges(&hir, &constants());
-        assert!(ranges.get(&PARAM_SIZE).is_none());
+        assert!(!ranges.contains_key(&PARAM_SIZE));
         // The untouched sibling parameter keeps its summary.
         assert_eq!(ranges.get(&PARAM_A), Some(&IntRange::exact(0)));
     }
@@ -546,11 +542,7 @@ mod tests {
             vec![call(vec![Expr::Integer(0), Expr::Integer(4)])],
             vec![matmul_fn(body)],
         );
-        assert!(
-            collect_param_int_ranges(&hir, &constants())
-                .get(&PARAM_SIZE)
-                .is_none()
-        );
+        assert!(!collect_param_int_ranges(&hir, &constants()).contains_key(&PARAM_SIZE));
     }
 
     /// A never-called function gets no summary (an empty meet is not `[⊥, ⊤]`).
@@ -604,10 +596,6 @@ mod tests {
             vec![call(vec![Expr::Integer(0), Expr::Number(1.5)])],
             vec![matmul_fn(Vec::new())],
         );
-        assert!(
-            collect_param_int_ranges(&hir, &constants())
-                .get(&PARAM_SIZE)
-                .is_none()
-        );
+        assert!(!collect_param_int_ranges(&hir, &constants()).contains_key(&PARAM_SIZE));
     }
 }

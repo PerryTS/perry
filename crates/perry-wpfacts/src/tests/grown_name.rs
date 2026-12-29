@@ -49,6 +49,7 @@ fn call_site(m: &mut Model, callee: NodeId, arg: Tok) {
         site: 0,
         region: m.thrown,
         fwd_of: None,
+        own_to: None,
     });
     m.cons(callee, Cons::Call { call });
 }

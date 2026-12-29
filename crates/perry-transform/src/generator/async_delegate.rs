@@ -29,7 +29,6 @@ pub(crate) struct AsyncDelegation {
 
 /// Emit the delegation into the state list. Returns the local holding the
 /// value of the `yield*` expression, read once from the last inner result.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
     inner: &Expr,
     byte_offset: u32,

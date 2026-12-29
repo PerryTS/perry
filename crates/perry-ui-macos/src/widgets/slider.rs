@@ -32,7 +32,7 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
 
         let changed = Callback::new(on_change);
         on_action(&slider, move |slider| {
-            let value: f64 = unsafe { msg_send![slider, doubleValue] };
+            let value: f64 = msg_send![slider, doubleValue];
             changed.call(|| value);
         });
 

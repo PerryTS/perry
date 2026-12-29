@@ -173,7 +173,6 @@ pub unsafe extern "C" fn js_register_class_method(
 
 /// [`js_register_class_method`] with the method's closure-convention entry.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn js_register_class_method_with_entry(
     class_id: i64,
     name_ptr: *const u8,
@@ -341,7 +340,7 @@ extern "C" fn class_accessor_home_getter_thunk(
     let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
     let home = crate::closure::js_closure_get_capture_f64(closure, 1);
     let f = unsafe { crate::closure::body_call::js_method_body_fn!(raw as *const u8;) };
-    super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this))
+    super::borrowed_method::call_at_home(home, raw, this.as_f64(), f)
 }
 
 extern "C" fn class_accessor_home_setter_thunk(

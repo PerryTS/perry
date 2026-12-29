@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,38 @@ class Cases(unittest.TestCase):
             source.write_text("// sizes: 5 5\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 bench.header(source)
+
+
+class TemporaryFiles(unittest.TestCase):
+    def test_what_a_program_leaves_goes_with_its_run(self):
+        folders = []
+
+        def program(outcome):
+            def measured(cmd, cwd, env):
+                folder = Path(env["TMPDIR"])
+                self.assertEqual({env["TEMP"], env["TMP"]}, {str(folder)})
+                (folder / "perry-bench-1.in").write_text("x", encoding="utf-8")
+                folders.append(folder)
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+            return mock.patch.object(bench, "measure", measured)
+
+        for outcome in ({"exit": 0}, {"exit": "timeout"}):
+            with program(outcome):
+                self.assertEqual(bench.once(["x"], 1, None, "."), outcome)
+        with program(KeyboardInterrupt()), self.assertRaises(KeyboardInterrupt):
+            bench.once(["x"], 1, None, ".")
+        self.assertEqual(len(set(folders)), 3)
+        self.assertFalse(any(folder.exists() for folder in folders))
+
+    @unittest.skipIf(os.name == "nt", "bench.py measures on macOS and Linux")
+    def test_the_file_benchmark_leaves_nothing(self):
+        source = bench.HERE / "async/file-copy.ts"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "tempdir", tmp):
+            sample = bench.once(["node", "--experimental-strip-types", "--no-warnings", str(source)], 1, None, tmp)
+            self.assertEqual(sample["exit"], 0, sample)
+            self.assertEqual(os.listdir(tmp), [])
 
 
 class Limits(unittest.TestCase):
@@ -140,6 +173,7 @@ class BrokenRuns(unittest.TestCase):
             with quiet, mock.patch.object(sys, "argv", ["bench.py", "check", str(out), "--baseline", str(baseline)]):
                 self.assertEqual(bench.main(), 1)
 
+    @unittest.skipIf(os.name == "nt", "the watchdog of bench.py stops a Unix process group")
     def test_a_server_that_hangs_is_a_failed_run(self):
         silent = "import time; time.sleep(60)"
         no_answer = "import socket,sys,time; s=socket.create_server(('127.0.0.1',int(sys.argv[2]))); print('up',flush=True); time.sleep(60)"

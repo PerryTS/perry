@@ -1,9 +1,10 @@
 import * as fsp from "node:fs/promises";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_advanced";
-try { await fsp.rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await fsp.mkdir(ROOT);
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_advanced-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const p = ROOT + "/file.txt";
 await fsp.writeFile(p, "abcdef");

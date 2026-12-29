@@ -124,10 +124,8 @@ pub(super) fn collect_locals(
                 }
             }
             Stmt::Expr(expr) | Stmt::Throw(expr) => collect_expr_locals(expr, map, count, offset),
-            Stmt::Return(expr, _) => {
-                if let Some(expr) = expr {
-                    collect_expr_locals(expr, map, count, offset);
-                }
+            Stmt::Return(Some(expr), _) => {
+                collect_expr_locals(expr, map, count, offset);
             }
             Stmt::If {
                 condition,

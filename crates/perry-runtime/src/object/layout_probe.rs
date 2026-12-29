@@ -860,20 +860,20 @@ unsafe fn colour_masks(rec: &ShapeRecord) -> ([u64; 2], [u64; 2]) {
         };
         // The per-position rule the driver's seed image rows share
         // (`perry_abi::facts::colour_position`).
-        let (read, write) = perry_abi::facts::colour_position(
+        let (read, write) = perry_abi::facts::colour_position(perry_abi::facts::KeyPosition {
             bit,
             slot,
             storage,
             inline,
-            rec.lane(storage),
-            rec.lane_is_constfn(storage),
-            entry
+            lane: rec.lane(storage),
+            lane_constfn: rec.lane_is_constfn(storage),
+            data: entry
                 & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
                     | crate::object::key_attrs::ENTRY_PRIVATE)
                 == 0,
-            entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
+            writable: entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
             store_layout,
-        );
+        });
         if read {
             mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
@@ -1321,7 +1321,7 @@ pub unsafe extern "C" fn perry_probe_get_length(
     if (*r).kind_is(super::ShapeObjectKind::Arguments)
         || (*r).kind_is(super::ShapeObjectKind::ArgumentsStrict)
     {
-        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(|| hole());
+        return crate::object::arguments::arguments_born_length(obj).unwrap_or_else(hole);
     }
     // A1_UNPROVEN: record-first: probe receiver before its record (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));

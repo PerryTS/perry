@@ -289,7 +289,6 @@ impl WasmModuleEmitter {
         let temp_i32_idx = temp_local_idx + 3;
         let locals = vec![(extra_locals + 3, ValType::I64), (1, ValType::I32)];
         let mut func = Function::new(locals);
-        let _rt = self.rt.as_ref().unwrap();
 
         // Field initializers: class_init_field(this, field_name, value) via mem_call
         let emit_field_inits = |func: &mut Function| {

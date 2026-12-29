@@ -60,7 +60,6 @@ pub(super) enum ParamEnv<'x> {
 /// push site, and a constructor parameter is numeric only when EVERY list
 /// proves it — the meet. An empty slice means the provenance is unresolved
 /// and every parameter stays unproven.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prove_numeric_fields(
     chain: &[&Class],
     members: &HashSet<u32>,
@@ -289,7 +288,6 @@ pub(super) fn prove_numeric_fields(
 /// member failing rule 2 drops every member's fact, claim included. Returns
 /// no entry (never a partial one) whenever any obligation fails — the
 /// members then simply claim nothing.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn prove_group_numeric_fields<'a>(
     classes: &HashMap<String, &'a Class>,
     module_dispatch: &ModuleDispatchFacts,
@@ -742,7 +740,6 @@ pub(crate) fn region_store_value_is_number(
 
 /// Number-by-construction: the expression's runtime value is a JS Number for
 /// every input, per spec — never a string/BigInt/bool/undefined/pointer.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn expr_numeric_by_construction(
     e: &Expr,
     param_env: &ParamEnv<'_>,
@@ -776,7 +773,6 @@ pub(super) fn expr_numeric_by_construction(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn expr_numeric_by_construction_with_region(
     e: &Expr,
     param_env: &ParamEnv<'_>,

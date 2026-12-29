@@ -521,8 +521,8 @@ mod tests {
 
     #[test]
     fn module_lacks_member_only_on_covered_modules() {
-        assert!(module_lacks_member("node-fetch", "fetchText"));
-        assert!(!module_lacks_member("node-fetch", "Headers"));
+        assert!(module_lacks_member("argon2", "derive"));
+        assert!(!module_lacks_member("argon2", "verify"));
         assert!(!module_lacks_member("no-such-package", "anything"));
     }
 

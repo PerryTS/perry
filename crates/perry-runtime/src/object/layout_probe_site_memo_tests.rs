@@ -123,8 +123,8 @@ fn accessor_hits_reload_the_holder_pair() {
             .add(std::mem::size_of::<ObjectHeader>() + slot as usize * 8)
             as *const u64);
         let array = (bits & POINTER_MASK) as *mut crate::array::ArrayHeader;
-        *(crate::array::array_elements_ptr(array) as *mut u64)
-            .add(crate::object::accessor_pair::PAIR_RAW_GET) = second as *const () as u64;
+        *crate::array::array_elements_ptr(array).add(crate::object::accessor_pair::PAIR_RAW_GET) =
+            second as *const () as u64;
         assert_eq!(
             raw_getter(lookup(dir, recv, &memo)),
             second as *const () as usize

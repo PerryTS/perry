@@ -359,11 +359,6 @@ pub(in crate::commands::compile) fn resolve_static_require(
             if let Some(subpath) = subpath.as_deref() {
                 return resolve_require_path(&package_dir.join(subpath));
             }
-            if let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str)
-                && let Some(path) = resolve_require_path(&package_dir.join(main))
-            {
-                return Some(path);
-            }
         }
         return resolve_require_path(&package_dir);
     }
@@ -399,10 +394,33 @@ fn package_subpath_is_blocked(module_dir: &Path, specifier: &str) -> bool {
 }
 
 fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
+    if let Some(file) = require_file(path) {
+        return Some(file);
+    }
+    if !path.ask_is_dir() {
+        return None;
+    }
+    let main = reads::read_to_string(path.join("package.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<PackageManifest>(&text).ok())
+        .and_then(|manifest| manifest.main?.as_str().map(str::to_string));
+    // Node reads no second `package.json` for what "main" names, so a "main"
+    // that leads back to this directory ends.
+    main.filter(|main| !main.is_empty())
+        .and_then(|main| {
+            let target: std::path::PathBuf = path.join(main).components().collect();
+            require_file(&target).or_else(|| require_index(&target))
+        })
+        .or_else(|| require_index(path))
+}
+
+const REQUIRE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"];
+
+fn require_file(path: &Path) -> Option<std::path::PathBuf> {
     if path.ask_is_file() {
         return path.ask_canonicalize().ok();
     }
-    for ext in ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"] {
+    for ext in REQUIRE_EXTENSIONS {
         let mut candidate = path.as_os_str().to_os_string();
         candidate.push(".");
         candidate.push(ext);
@@ -411,22 +429,15 @@ fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
             return candidate.ask_canonicalize().ok();
         }
     }
-    if path.ask_is_dir() {
-        if let Ok(text) = reads::read_to_string(path.join("package.json"))
-            && let Ok(manifest) = serde_json::from_str::<PackageManifest>(&text)
-            && let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str)
-            && let Some(found) = resolve_require_path(&path.join(main))
-        {
-            return Some(found);
-        }
-        for ext in ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"] {
-            let candidate = path.join(format!("index.{ext}"));
-            if candidate.ask_is_file() {
-                return candidate.ask_canonicalize().ok();
-            }
-        }
-    }
     None
+}
+
+fn require_index(dir: &Path) -> Option<std::path::PathBuf> {
+    REQUIRE_EXTENSIONS
+        .iter()
+        .map(|ext| dir.join(format!("index.{ext}")))
+        .find(|candidate| candidate.ask_is_file())
+        .and_then(|index| index.ask_canonicalize().ok())
 }
 
 #[derive(Deserialize)]
@@ -904,6 +915,68 @@ fn is_identifier(value: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// Both resolvers follow "main" as node does: what it names is a file or a
+    /// directory's index, never a second `package.json`.
+    #[test]
+    fn a_main_that_leads_back_ends_at_an_index_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let manifest = |name: &str, main: &str| {
+            write(
+                &format!("node_modules/{name}/package.json"),
+                &format!(r#"{{"name":"{name}","main":"{main}"}}"#),
+            );
+        };
+        let check = |specifier: &str, expected: Option<&str>| {
+            let expected = expected.map(|path| root.join("node_modules").join(path));
+            assert_eq!(
+                resolve_static_require(&root, specifier, None),
+                expected,
+                "require({specifier:?})"
+            );
+            let package = root.join("node_modules").join(specifier);
+            assert_eq!(
+                crate::commands::compile::resolve::resolve_package_entry(&package, None)
+                    .map(|path| path.canonicalize().unwrap()),
+                expected,
+                "import {specifier:?}"
+            );
+        };
+        for (name, main) in [("empty", ""), ("dot", "."), ("slash", "./")] {
+            manifest(name, main);
+            check(name, None);
+            write(&format!("node_modules/{name}/index.js"), "");
+            check(name, Some(&format!("{name}/index.js")));
+        }
+
+        manifest("there", "../back");
+        manifest("back", "../there");
+        check("there", None);
+        check("back", None);
+        write("node_modules/there/index.js", "");
+        // `back` has no index, so `there` falls back to its own, which is also
+        // what the "main" of `back` names.
+        check("there", Some("there/index.js"));
+        check("back", Some("there/index.js"));
+        write("node_modules/back/index.js", "");
+        check("there", Some("back/index.js"));
+        check("back", Some("there/index.js"));
+
+        manifest("nested", "./lib");
+        write(
+            "node_modules/nested/lib/package.json",
+            r#"{"main":"other.js"}"#,
+        );
+        write("node_modules/nested/lib/other.js", "");
+        write("node_modules/nested/lib/index.js", "");
+        check("nested", Some("nested/lib/index.js"));
+    }
+
     #[test]
     fn member_calls_with_whitespace_are_not_bare_requires() {
         let dir = tempfile::tempdir().unwrap();
@@ -1212,6 +1285,11 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
         );
     }
 
+    /// `source` with the escaped separators of a Windows path as `/`.
+    fn with_slashes(source: &str) -> String {
+        source.replace(r"\\", "/")
+    }
+
     /// Every way a module obtains `createRequire` from `"module"`, and every
     /// argument that names the module itself, makes a literal require through
     /// it resolve like the module's own literal `require`: the package joins
@@ -1257,7 +1335,7 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
         for source in forms {
             let got = transform_static_literal_requires(source, &HashSet::new(), dir.path());
             assert!(
-                got.contains("plain-cjs/lib/index.js"),
+                with_slashes(&got).contains("plain-cjs/lib/index.js"),
                 "the package must join the program for:\n{source}\ngot:\n{got}"
             );
         }
@@ -1405,7 +1483,7 @@ const pty = req("node-pty");
             "a compiled package is not the native module, got:\n{got}"
         );
         assert!(
-            got.contains("node_modules/node-pty/index.js"),
+            with_slashes(&got).contains("node_modules/node-pty/index.js"),
             "the compiled package's entry joins the program, got:\n{got}"
         );
     }

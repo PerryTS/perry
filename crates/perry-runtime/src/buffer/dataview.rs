@@ -605,8 +605,7 @@ fn to_bigint_raw_or_throw(value: f64) -> u64 {
     // particular, object values must run @@toPrimitive/valueOf/toString and
     // propagate abrupt completion before the DataView bounds check.
     let coerced = crate::typedarray_hook_slots::bigint::to_bigint_for_store(value);
-    let bi = crate::value::JSValue::from_bits(coerced.to_bits()).as_bigint_ptr()
-        as *const crate::bigint::BigIntHeader;
+    let bi = crate::value::JSValue::from_bits(coerced.to_bits()).as_bigint_ptr();
     let bi = crate::bigint::clean_bigint_ptr(bi);
     if bi.is_null() {
         return 0;

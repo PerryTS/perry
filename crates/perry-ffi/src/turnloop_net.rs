@@ -278,7 +278,7 @@ unsafe extern "C" {
         host_len: usize,
         port: u16,
         backlog: u32,
-        reuse_port: i32,
+        options: i32,
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
@@ -308,6 +308,7 @@ unsafe extern "C" {
         err: *mut RawNetError,
     ) -> i32;
     fn js_perry_net_read_start(id: i64, err: *mut RawNetError) -> i32;
+    #[cfg(any(unix, windows))]
     fn js_perry_net_adopt_stream(
         id: i64,
         subsystem: i32,
@@ -488,6 +489,40 @@ fn unavailable() -> NetError {
     }
 }
 
+/// Who may use the address a listener binds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BindOptions {
+    /// Another socket may bind the address too (`SO_REUSEPORT`).
+    pub reuse_port: bool,
+    /// An IPv6 listener takes no IPv4 client.
+    pub ipv6_only: bool,
+}
+
+impl BindOptions {
+    /// Node's listen flags: 1 for `ipv6Only`, 2 for `reusePort`.
+    pub fn from_node_flags(flags: i32) -> Self {
+        BindOptions {
+            reuse_port: flags & 2 != 0,
+            ipv6_only: flags & 1 != 0,
+        }
+    }
+
+    /// The runtime's `options` argument.
+    fn bits(self) -> i32 {
+        i32::from(self.reuse_port) | i32::from(self.ipv6_only) << 1
+    }
+}
+
+/// The value of `reuse_port`.
+impl From<bool> for BindOptions {
+    fn from(reuse_port: bool) -> Self {
+        BindOptions {
+            reuse_port,
+            ipv6_only: false,
+        }
+    }
+}
+
 /// Bind and listen on `host:port`. Synchronous: a bind failure is reported
 /// here, not as a completion.
 /// `nodelay` is applied by the accepting loop to **every** connection this
@@ -499,9 +534,10 @@ pub fn tcp_listen(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> Result<(), NetError> {
+    let options = options.into().bits();
     runtime_call!(
         {
             let mut raw = RawNetError::blank();
@@ -514,7 +550,7 @@ pub fn tcp_listen(
                     host.len(),
                     port,
                     backlog,
-                    i32::from(reuse_port),
+                    options,
                     i32::from(nodelay),
                     &mut raw,
                 )
@@ -522,7 +558,7 @@ pub fn tcp_listen(
             check(rc, raw)
         },
         {
-            let _ = (id, subsystem, host, port, backlog, reuse_port, nodelay);
+            let _ = (id, subsystem, host, port, backlog, options, nodelay);
             Err(unavailable())
         }
     )
@@ -1114,7 +1150,7 @@ unsafe extern "C" {
         host_len: usize,
         port: u16,
         backlog: u32,
-        reuse_port: i32,
+        options: i32,
         nodelay: i32,
         err: *mut RawNetError,
     ) -> i32;
@@ -1126,6 +1162,7 @@ unsafe extern "C" {
         host_len: usize,
         port: u16,
         backlog: u32,
+        options: i32,
         token: *mut *mut std::ffi::c_void,
         bytes: *mut usize,
         err: *mut RawNetError,
@@ -1184,6 +1221,7 @@ unsafe extern "C" {
         path_len: usize,
         err: *mut RawNetError,
     ) -> i32;
+    #[cfg(any(unix, windows))]
     fn js_perry_net_link_adopt_stream(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1209,6 +1247,8 @@ unsafe extern "C" {
     fn js_perry_net_link_write(
         core: *mut std::ffi::c_void,
         link: usize,
+        head: *const u8,
+        head_len: usize,
         bytes: *const u8,
         len: usize,
         user: u64,
@@ -1346,9 +1386,10 @@ pub fn link_tcp_listen(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> Result<(), NetError> {
+    let options = options.into().bits();
     runtime_call!(
         {
             link_call(|err| unsafe {
@@ -1359,14 +1400,14 @@ pub fn link_tcp_listen(
                     host.len(),
                     port,
                     backlog,
-                    i32::from(reuse_port),
+                    options,
                     i32::from(nodelay),
                     err,
                 )
             })
         },
         {
-            let _ = (core, link, host, port, backlog, reuse_port, nodelay);
+            let _ = (core, link, host, port, backlog, options, nodelay);
             Err(unavailable())
         }
     )
@@ -1415,6 +1456,7 @@ pub fn link_cluster_listen(
     host: &str,
     port: u16,
     backlog: u32,
+    options: BindOptions,
 ) -> Result<ClusterRegistration, NetError> {
     runtime_call!(
         {
@@ -1428,6 +1470,7 @@ pub fn link_cluster_listen(
                     host.len(),
                     port,
                     backlog,
+                    options.bits(),
                     &mut token,
                     &mut retained_bytes,
                     err,
@@ -1440,7 +1483,7 @@ pub fn link_cluster_listen(
             })
         },
         {
-            let _ = (core, link, host, port, backlog);
+            let _ = (core, link, host, port, backlog, options);
             Err(unavailable())
         }
     )
@@ -1711,10 +1754,12 @@ pub fn link_read_stop(core: &mut TransportCore, link: OwnerLink) -> Result<(), N
     )
 }
 
-/// Queue bytes (copied); returns the socket's total queued bytes.
+/// Write `head` and `bytes` behind it as one write; what the kernel does not
+/// take at once is copied. Returns the socket's total queued bytes.
 pub fn link_write(
     core: &mut TransportCore,
     link: OwnerLink,
+    head: &[u8],
     bytes: &[u8],
     user: u64,
 ) -> Result<usize, NetError> {
@@ -1725,6 +1770,8 @@ pub fn link_write(
                 js_perry_net_link_write(
                     core.raw(),
                     link.raw(),
+                    head.as_ptr(),
+                    head.len(),
                     bytes.as_ptr(),
                     bytes.len(),
                     user,
@@ -1735,7 +1782,7 @@ pub fn link_write(
             .map(|()| queued)
         },
         {
-            let _ = (core, link, bytes, user);
+            let _ = (core, link, head, bytes, user);
             Err(unavailable())
         }
     )

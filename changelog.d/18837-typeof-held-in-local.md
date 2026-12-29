@@ -1,0 +1,1 @@
+Performance: the whole-program analysis narrows a value through a local that holds its type (`const t = typeof v; if (t === "string")`, `switch (t)`), where neither is written between. The analysis of a program with decimal.js takes about 20 to 25 % less time.

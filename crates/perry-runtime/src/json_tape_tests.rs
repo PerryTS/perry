@@ -400,8 +400,7 @@ fn force_materialize_lazy_array_cache_downgrades_for_pointer_values() {
 
     unsafe {
         let cached = crate::string::js_string_from_bytes(b"cached".as_ptr(), 6);
-        crate::json_tape::lazy_slot(lazy, 1)
-            .write(JSValue::string_ptr(cached as *mut crate::StringHeader).bits());
+        crate::json_tape::lazy_slot(lazy, 1).write(JSValue::string_ptr(cached).bits());
         (*lazy).cached_count += 1;
     }
 

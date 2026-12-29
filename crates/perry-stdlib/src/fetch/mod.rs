@@ -1,7 +1,6 @@
-//! HTTP Fetch module (node-fetch compatible)
+//! HTTP Fetch module (the Web Fetch API)
 //!
-//! Native implementation of the 'node-fetch' npm package on the turnloop
-//! client engine (`crate::turnloop_client`).
+//! Runs on the turnloop client engine (`crate::turnloop_client`).
 //! Provides fetch() function for making HTTP requests.
 
 use perry_runtime::{JSValue, StringHeader, js_string_from_bytes};
@@ -71,7 +70,7 @@ mod gc;
 mod native_properties;
 pub(crate) mod prototypes;
 pub(crate) use native_properties::{native_property_bag, set_native_property_bag};
-mod lifecycle;
+pub(crate) mod lifecycle;
 
 // Web Fetch `Request` constructors (`js_request_new` /
 // `js_request_new_from_init`) — split out to keep this file under the
@@ -1398,7 +1397,7 @@ pub extern "C" fn js_request_input_to_url(value: f64) -> *mut StringHeader {
     if let Some(url) = url {
         return js_string_from_bytes(url.as_ptr(), url.len() as u32);
     }
-    perry_runtime::value::js_jsvalue_to_string(value) as *mut StringHeader
+    perry_runtime::value::js_jsvalue_to_string(value)
 }
 
 #[unsafe(no_mangle)]

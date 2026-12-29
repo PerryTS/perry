@@ -585,7 +585,6 @@ mod override_probe_premise_tests {
 }
 
 /// Lazily build the prototypes (idempotent). Cheap after the first call.
-
 pub(crate) fn ensure_iterator_prototypes() {
     if ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) == 0 {
         // A realm intrinsic is the runtime's, whichever init first asks (SNAP census).
@@ -744,8 +743,7 @@ pub(crate) unsafe fn call_overridden_iterator_next(
         let keys_view = super::object_keys(obj);
         let keys = keys_view.arr();
         !keys.is_null()
-            && super::keys_find_slot_by_bytes(keys_view, keys_view.count() as u32, b"next")
-                .is_some()
+            && super::keys_find_slot_by_bytes(keys_view, { keys_view.count() }, b"next").is_some()
     };
     if own_present {
         if !JSValue::from_bits(own.to_bits()).is_pointer() {

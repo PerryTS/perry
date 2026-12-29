@@ -1926,6 +1926,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // module, in a program that cannot register loader hooks: rejects with
     // `ERR_MODULE_NOT_FOUND`, names no builtin.
     module.declare_function("js_module_dynamic_import_not_found", DOUBLE, &[DOUBLE]);
+    // The match arm of a resolved `import()` without top-level await: the
+    // target's `__init` and namespace global, as addresses.
+    module.declare_function("js_module_dynamic_import_evaluate", DOUBLE, &[I64, I64]);
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);

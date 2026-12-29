@@ -57,6 +57,16 @@ pub(crate) unsafe fn call_on_native_backing(
     super::super::native_this_alias::alias_forward_method_call(object, method_name, args)
 }
 
+/// Is `method_name` no method of the native object behind `object`, the one
+/// [`call_on_native_backing`] calls?
+pub(crate) unsafe fn native_backing_lacks_method(object: f64, method_name: &str) -> bool {
+    let raw = crate::value::js_nanbox_get_pointer(object) as usize;
+    match crate::object::fetch_subclass_handle_id(raw) {
+        Some(id) => super::super::class_handles::handle_lacks_method(id, method_name),
+        None => super::super::native_this_alias::alias_lacks_method(object, method_name),
+    }
+}
+
 /// #3662: classify a `Function.prototype.{apply,call,bind}` receiver. Returns
 /// `true` when the receiver is *definitively not callable* — any primitive
 /// (`undefined`/`null`/number/bool/string/bigint/symbol) or a recognized
@@ -72,6 +82,9 @@ pub(crate) unsafe fn fn_proto_receiver_not_callable(object: f64) -> bool {
     let raw = (object.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
     if crate::closure::is_closure_ptr(raw) {
         return false; // a real closure is callable
+    }
+    if crate::object::is_function_prototype_object_value(object) {
+        return false; // an ordinary object to the runtime, but it has a [[Call]]
     }
     // A recognized ordinary object (plain object, array, Map, …) is not
     // callable. Unrecognized pointers stay ambiguous (return false).

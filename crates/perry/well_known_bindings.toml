@@ -103,27 +103,10 @@ repo = "https://github.com/lovell/sharp"
 ref = "1018449164723ba0203c1beffaba0e21f7829c18"
 ported-at = "0.35.3"
 date = "2026-07-30"
-# `node-fetch` and the bare `fetch` alias deliberately have NO row here (P11).
-#
-# perry-ext-fetch defined the SAME 74 `js_fetch_*` / `js_headers_*` /
-# `js_response_*` / `js_request_*` / `js_blob_*` / `js_form_data_*` symbols
-# perry-stdlib owns, as a strict subset of them, and the two archives disagreed
-# on how a handle is encoded: perry-stdlib NaN-boxes it with POINTER_TAG out of
-# the fetch band, the wrapper returned a bare double counting from 1. A program
-# that imported `node-fetch` AND called the global `fetch()` linked both (the
-# flip strips `http-client`, but `compute_required_features` re-inserts
-# `web-fetch`, which is the feature that actually gates the stdlib symbols), and
-# whichever archive won the link decided whether the program SIGSEGV'd on
-# `await fetch(...)` — `segfault at 5`, a handle id dereferenced as an object
-# pointer. P8 measured it on `main` as well as on the turnloop branch.
-#
-# So `node-fetch` now routes to perry-stdlib's WHATWG fetch, which is a superset
-# of what the wrapper implemented and which also gives node-fetch the things the
-# wrapper never had: `AbortSignal` (#10325), `Content-Encoding` decoding,
-# connection pooling, and P6's turnloop transport. `module_to_features` still
-# maps `node-fetch` to `http-client`, which implies `web-fetch` — and with no
-# row here nothing strips it, so the stdlib copy is required rather than
-# optional. Restoring the two rows is all it takes to put the wrapper back.
+# `fetch` has no row: its `js_fetch_*`, `js_headers_*`, `js_response_*`,
+# `js_request_*`, `js_blob_*` and `js_form_data_*` symbols belong to
+# perry-stdlib. A second archive with the same names and another encoding of the
+# handles makes the winner of the link decide whether `await fetch(...)` crashes.
 
 # perry-ext-ws is Perry's own WebSocket engine, not an npm-package binding:
 # it serves the global `WebSocket` client and the WebSocket hand-off of
@@ -176,30 +159,6 @@ node-builtin = true
 # real GoogleSignIn iOS bridge + CredentialManager Android bridge.
 # Users now `npm install @perryts/google-auth`; perry resolves the
 # native lib through the standard `perry.nativeLibrary` lookup.
-# `@perryts/pdf` — official PDF creation package (issue #516).
-# Companion to the existing PdfView widget (rendering/viewing side
-# already shipped in perry-ui-{ios,visionos,macos}). The producer
-# side here wraps the pure-Rust `printpdf` crate behind a five-
-# function FFI: createPdf / pdfAddText / pdfAddLine / pdfNewPage /
-# pdfSave. Page units = PDF points (1/72"), origin = bottom-left
-# per the PDF standard.
-[bindings."@perryts/pdf"]
-crate = "perry-ext-pdf"
-lib = "perry_ext_pdf"
-tracking = "#516"
-
-# `perry/ads` — official in-app advertising package (issue #867).
-# Interstitial + rewarded + banner FFI over Google Mobile Ads
-# (iOS via SwiftPM, Android via play-services-ads). MVP scaffold:
-# every FFI entry point resolves a structured
-# `{ error: "no-sdk-linked" }` placeholder. Real SDK integration,
-# GDPR/ATT consent flow, and Info.plist / AndroidManifest auto-
-# injection are tracked as follow-ups under the same issue.
-[bindings."perry/ads"]
-crate = "perry-ext-ads"
-lib = "perry_ext_ads"
-tracking = "#867"
-
 # `@parcel/watcher` 2.5.1 ships a pure-JS option wrapper plus one platform
 # package whose `main` is a Node-API `.node` file. Perry serves the binding
 # object natively from one notify-backed static archive; all published sidecar

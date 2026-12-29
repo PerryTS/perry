@@ -370,27 +370,57 @@ impl JsClosure {
         unsafe { js_closure_call0(self.0, this) }
     }
 
-    /// Invoke with one argument. See [`Self::call0`].
+    /// Invoke with one argument.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`Self::call0`], and `arg0` is the NaN-boxed bits of
+    /// a live value: the callee may collect, so a heap value among them must
+    /// also be rooted by the caller if it is read after the call.
     pub unsafe fn call1(self, this: JsThis, arg0: f64) -> f64 {
         unsafe { js_closure_call1(self.0, this, arg0) }
     }
 
-    /// Invoke with two arguments. See [`Self::call0`].
+    /// Invoke with two arguments.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`Self::call0`], and every argument is the NaN-boxed bits of
+    /// a live value: the callee may collect, so a heap value among them must
+    /// also be rooted by the caller if it is read after the call.
     pub unsafe fn call2(self, this: JsThis, arg0: f64, arg1: f64) -> f64 {
         unsafe { js_closure_call2(self.0, this, arg0, arg1) }
     }
 
-    /// Invoke with three arguments. See [`Self::call0`].
+    /// Invoke with three arguments.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`Self::call0`], and every argument is the NaN-boxed bits of
+    /// a live value: the callee may collect, so a heap value among them must
+    /// also be rooted by the caller if it is read after the call.
     pub unsafe fn call3(self, this: JsThis, arg0: f64, arg1: f64, arg2: f64) -> f64 {
         unsafe { js_closure_call3(self.0, this, arg0, arg1, arg2) }
     }
 
-    /// Invoke with four arguments. See [`Self::call0`].
+    /// Invoke with four arguments.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`Self::call0`], and every argument is the NaN-boxed bits of
+    /// a live value: the callee may collect, so a heap value among them must
+    /// also be rooted by the caller if it is read after the call.
     pub unsafe fn call4(self, this: JsThis, arg0: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         unsafe { js_closure_call4(self.0, this, arg0, arg1, arg2, arg3) }
     }
 
-    /// Invoke with any number of arguments. See [`Self::call0`].
+    /// Invoke with any number of arguments.
+    ///
+    /// # Safety
+    ///
+    /// The contract of [`Self::call0`], and every value of `args` is the NaN-boxed bits of
+    /// a live value: the callee may collect, so a heap value among them must
+    /// also be rooted by the caller if it is read after the call.
     pub unsafe fn call_slice(self, this: JsThis, args: &[f64]) -> f64 {
         unsafe { js_closure_call_array(self.0 as i64, this, args.as_ptr(), args.len() as i64) }
     }

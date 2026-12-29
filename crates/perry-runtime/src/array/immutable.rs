@@ -148,7 +148,7 @@ pub extern "C" fn js_array_to_sorted_default(arr: *const ArrayHeader) -> *mut Ar
         let source = scope.root_raw_const_ptr(arr);
         let (new_arr, arr) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(len as u32));
         (*new_arr).length = len as u32;
-        let src = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let src = crate::array::array_elements_ptr(arr) as *const f64;
         let dst = crate::array::array_elements_ptr(new_arr as *const ArrayHeader) as *mut f64;
         // GC_STORE_AUDIT(BARRIERED): sorted clone copy initializes a fresh array rebuilt below.
         // toSorted reads via Get (no HasProperty skip): holes become present
@@ -221,7 +221,7 @@ pub extern "C" fn js_array_to_sorted_with_comparator(
         let comparator = scope.root_raw_const_ptr(comparator);
         let (new_arr, arr) = source.across_const::<ArrayHeader, _>(|| js_array_alloc(len as u32));
         (*new_arr).length = len as u32;
-        let src = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let src = crate::array::array_elements_ptr(arr) as *const f64;
         let dst = crate::array::array_elements_ptr(new_arr as *const ArrayHeader) as *mut f64;
         // GC_STORE_AUDIT(BARRIERED): comparator sorted clone copy initializes a fresh array rebuilt below.
         // toSorted reads via Get (no HasProperty skip): holes become present

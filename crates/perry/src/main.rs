@@ -6,6 +6,7 @@ mod apple_jwt;
 mod cli;
 mod commands;
 mod compat_reports;
+mod deprecated_env;
 mod embedded_wasm_ld;
 mod install_channel;
 #[cfg(test)]
@@ -467,6 +468,8 @@ fn main_inner() -> Result<()> {
         help::prepare(Cli::command(), &["-h".to_string()]).print_help()?;
         return Ok(());
     }
+
+    deprecated_env::warn(&matches, cli.quiet);
 
     // Check telemetry consent (prompts once on first interactive run)
     let telemetry_active = if !cli.quiet {

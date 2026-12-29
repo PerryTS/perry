@@ -36,12 +36,6 @@ pub fn module_to_features(module: &str) -> &'static [&'static str] {
         // spellings need the same feature for auto-optimized stdlib builds.
         "streams" | "stream/web" | "stream_web" => &["bundled-streams"],
 
-        // ── Web Fetch compatibility surface ───────────────────────────
-        // Node HTTP/HTTPS/HTTP2 are provided by perry-ext-http and need
-        // no perry-stdlib feature. node-fetch still uses the legacy
-        // umbrella for compatibility.
-        "node-fetch" => &["http-client"],
-
         // ── WebSocket ─────────────────────────────────────────────────
         // perry-ext-ws, Perry's own WebSocket engine (the global
         // `WebSocket` client), under its Perry-owned well-known key. npm
@@ -174,7 +168,7 @@ pub fn compute_required_features(
             features.insert(*feat);
         }
     }
-    // Built-in `fetch()` / `node-fetch` and the WHATWG data types
+    // Built-in `fetch()` and the WHATWG data types
     // (`Headers` / `Request` / `Response` / `Blob`) use the Web Fetch
     // feature directly, without enabling Axios.
     if uses_fetch {
@@ -259,7 +253,6 @@ mod tests {
         assert!(module_to_features("http").is_empty());
         assert!(module_to_features("node:https").is_empty());
         assert!(module_to_features("http2").is_empty());
-        assert_eq!(module_to_features("node-fetch"), &["http-client"]);
     }
 
     #[test]

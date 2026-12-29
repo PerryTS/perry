@@ -29,6 +29,7 @@
 use crate::derive::{SiteFacts, TemplateFacts};
 use crate::r#gen::Gen;
 use crate::model::*;
+use crate::owner_writes::OwnerWrites;
 use crate::pts::{FxHashMap, FxHashSet};
 use std::fmt;
 
@@ -284,6 +285,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
@@ -421,6 +423,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
         | Cons::MemberOf { .. }
+        | Cons::Meet { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -484,6 +487,7 @@ fn node_at(m: &Model, n: NodeId) -> String {
 /// that is no object literal (it gets no ledger line).
 fn static_rules(
     g: &Gen,
+    w: &OwnerWrites<'_>,
     tf: &TemplateFacts,
     ignore_r2: bool,
 ) -> Option<Result<RecordLayout, Rejected>> {
@@ -553,7 +557,7 @@ fn static_rules(
         let rep = toks
             .iter()
             .filter_map(|&t| m.fields.get(&(t, atom)).copied())
-            .map(|n| crate::bindings::rep_of_node(g, n))
+            .map(|n| crate::bindings::rep_of_node(g, w, n))
             .reduce(crate::bindings::Rep::join);
         let rep = match rep {
             Some(crate::bindings::Rep::F64) => FieldRep::F64,
@@ -601,8 +605,9 @@ pub(crate) fn derive(
     // S0 negative control `vrwrite` (§10.3): R2 ignored.
     let ignore_r2 = sabotage == Some("vrwrite");
     let mut verdict: FxHashMap<TmplId, Result<RecordLayout, Rejected>> = FxHashMap::default();
+    let writes = OwnerWrites::new(&g.m);
     for tf in templates.iter() {
-        if let Some(v) = static_rules(g, tf, ignore_r2) {
+        if let Some(v) = static_rules(g, &writes, tf, ignore_r2) {
             verdict.insert(tf.id, v);
         }
     }
@@ -1349,6 +1354,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::NotObjectProto { .. }
                                     | Cons::NotInstance { .. }
                                     | Cons::MemberOf { .. }
+                                    | Cons::Meet { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
@@ -1906,6 +1912,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }

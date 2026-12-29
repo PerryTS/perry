@@ -1,4 +1,3 @@
-#![allow(clippy::missing_safety_doc)]
 //! Node-API host core (#8523).
 //!
 //! Addons see opaque `napi_value` tokens, never Perry heap addresses. A token
@@ -728,6 +727,8 @@ pub(crate) fn reset_env_for_test() {
     NODE_API_ENV.with(|cell| *cell.borrow_mut() = None);
 }
 
+#[cfg(test)]
+mod null_argument_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

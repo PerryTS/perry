@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2979 entries across 108 modules.
+Total: 2965 entries across 105 modules.
 
 ## Modules
 
@@ -16,7 +16,6 @@ Total: 2979 entries across 108 modules.
 - [`@parcel/watcher-linux-x64-musl`](#parcelwatcher-linux-x64-musl)
 - [`@parcel/watcher-win32-arm64`](#parcelwatcher-win32-arm64)
 - [`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)
-- [`@perryts/pdf`](#perrytspdf)
 - [`__disposable__`](#__disposable__)
 - [`__websocket__`](#__websocket__)
 - [`argon2`](#argon2)
@@ -53,7 +52,6 @@ Total: 2979 entries across 108 modules.
 - [`inspector/promises`](#inspectorpromises)
 - [`module`](#module)
 - [`net`](#net)
-- [`node-fetch`](#node-fetch)
 - [`node-pty`](#node-pty)
 - [`os`](#os)
 - [`path`](#path)
@@ -61,7 +59,6 @@ Total: 2979 entries across 108 modules.
 - [`path/win32`](#pathwin32)
 - [`perf_hooks`](#perf_hooks)
 - [`perry`](#perry)
-- [`perry/ads`](#perryads)
 - [`perry/audio`](#perryaudio)
 - [`perry/background`](#perrybackground)
 - [`perry/component`](#perrycomponent)
@@ -185,16 +182,6 @@ Total: 2979 entries across 108 modules.
 
 - `subscribe` — module
 
-## `@perryts/pdf`
-
-### Methods
-
-- `createPdf` — module
-- `pdfAddLine` — module
-- `pdfAddText` — module
-- `pdfNewPage` — module
-- `pdfSave` — module
-
 ## `__disposable__`
 
 ### Methods
@@ -224,7 +211,14 @@ Total: 2979 entries across 108 modules.
 ### Methods
 
 - `hash` — module
+- `needsRehash` — module
 - `verify` — module
+
+### Properties
+
+- `argon2d`
+- `argon2i`
+- `argon2id`
 
 ## `assert`
 
@@ -1960,20 +1954,6 @@ Total: 2979 entries across 108 modules.
 - `writableEnded` — instance
 - `write` — instance *(class: `Socket`)*
 
-## `node-fetch`
-
-### Classes
-
-- `Blob`
-- `FormData`
-- `Headers`
-- `Request`
-- `Response`
-
-### Methods
-
-- `default` — module
-
 ## `node-pty`
 
 ### Methods
@@ -2132,18 +2112,6 @@ Total: 2979 entries across 108 modules.
 ### Properties
 
 - `isStandaloneExecutable`
-
-## `perry/ads`
-
-### Methods
-
-- `js_ads_banner_create` — module
-- `js_ads_banner_destroy` — module
-- `js_ads_interstitial_load` — module
-- `js_ads_interstitial_show` — module
-- `js_ads_request_consent` — module
-- `js_ads_rewarded_load` — module
-- `js_ads_rewarded_show` — module
 
 ## `perry/audio`
 
@@ -2498,7 +2466,6 @@ Total: 2979 entries across 108 modules.
 
 ### Methods
 
-- `AdBanner` — module
 - `App` — module
 - `AttributedText` — module
 - `BloomView` — module
@@ -3025,6 +2992,10 @@ Total: 2979 entries across 108 modules.
 - `default`
 
 ## `readline`
+
+### Classes
+
+- `Interface`
 
 ### Methods
 

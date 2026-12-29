@@ -101,10 +101,40 @@ fn a_file_is_compared_by_its_url_and_a_specifier_by_its_text() {
     const NAMES_FILE: &str = "@js_module_dynamic_import_names_file(";
     const EQUALS: &str = "@js_string_equals(";
     let source = "async function f(b: any) { const m: any = await import(new URL(\"./ui.ts\", b).href); return m.Ui; }\nf(process.argv[1]);\n";
-    let ir = ir_of(source, &["/app/ui.ts"], &[("/app/ui.ts", "ui_ts")], false);
+    let file = if cfg!(windows) {
+        "C:/app/ui.ts"
+    } else {
+        "/app/ui.ts"
+    };
+    let ir = ir_of(source, &[file], &[(file, "ui_ts")], false);
     assert!(calls(&ir, NAMES_FILE), "{ir}");
     assert!(!calls(&ir, EQUALS), "{ir}");
     let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
     assert!(calls(&ir, EQUALS), "{ir}");
     assert!(!calls(&ir, NAMES_FILE), "{ir}");
+}
+
+/// The match arm evaluates its target through the runtime, which turns a
+/// throwing module body into a rejected promise: `import()` never throws.
+#[test]
+fn the_match_arm_evaluates_its_target_inside_the_promise() {
+    let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
+    // The lines that name the target, so a failure stays readable.
+    let target: Vec<&str> = ir
+        .lines()
+        .filter(|l| l.contains("ui_ts") || l.contains("dynamic_import"))
+        .collect();
+    let arm = target
+        .iter()
+        .find(|l| {
+            (l.contains("call ") || l.contains("invoke "))
+                && l.contains("@js_module_dynamic_import_evaluate(")
+        })
+        .unwrap_or_else(|| panic!("no evaluate call in {target:#?}"));
+    assert!(arm.contains("ptr @ui_ts__init to i64"), "{arm}");
+    assert!(
+        ir.contains("ptrtoint ptr @__perry_ns_ui_ts to i64"),
+        "{target:#?}"
+    );
+    assert!(!calls(&ir, "@ui_ts__init()"), "{target:#?}");
 }

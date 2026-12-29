@@ -21,7 +21,9 @@ use crate::telemetry::{
     self, CompatibilityReports, TelemetryConfig, generate_client_id, load_telemetry_config,
     save_telemetry_config,
 };
-use perry_diagnostics::compat_report::{CompatibilityReport, PendingReport, ReportSink};
+use perry_diagnostics::compat_report::{
+    CompatibilityReport, PendingReport, ReportClient, ReportSink,
+};
 use serde::{Deserialize, Serialize};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -162,25 +164,11 @@ pub(crate) fn flush() {
     }
 
     let mut cache = ReportCache::load();
-    let client_id = ensure_client_id();
-    let perry_version = env!("CARGO_PKG_VERSION").to_string();
-    let os = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    let node_target = std::env::var("PERRY_NODE_TARGET").unwrap_or_else(|_| "unknown".to_string());
+    let client = report_client();
 
     let mut to_send: Vec<CompatibilityReport> = Vec::new();
     for p in pending {
-        let report = match CompatibilityReport::build(
-            p.code,
-            p.category,
-            p.stage,
-            &p.raw_snippet,
-            client_id.clone(),
-            perry_version.clone(),
-            os.clone(),
-            node_target.clone(),
-            p.ts_feature.clone(),
-            p.node_api.clone(),
-        ) {
+        let report = match CompatibilityReport::build(p, &client) {
             Ok(r) => r,
             Err(_e) => {
                 // Refused by redaction — drop, never fall back. (We
@@ -211,6 +199,15 @@ pub(crate) fn flush() {
     }
 }
 
+fn report_client() -> ReportClient {
+    ReportClient {
+        client_id: ensure_client_id(),
+        perry_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        node_target: std::env::var("PERRY_NODE_TARGET").unwrap_or_else(|_| "unknown".to_string()),
+    }
+}
+
 /// Render a single compatibility-report payload to stderr in the format
 /// `perry doctor --show-pending-reports` expects. Returns the redacted
 /// reports (drains the queue) so the doctor command can list them.
@@ -219,25 +216,11 @@ pub(crate) fn drain_for_display() -> Vec<CompatibilityReport> {
         .lock()
         .map(|mut q| std::mem::take(&mut *q))
         .unwrap_or_default();
-    let client_id = ensure_client_id();
-    let perry_version = env!("CARGO_PKG_VERSION").to_string();
-    let os = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-    let node_target = std::env::var("PERRY_NODE_TARGET").unwrap_or_else(|_| "unknown".to_string());
+    let client = report_client();
 
     let mut out = Vec::new();
     for p in pending {
-        if let Ok(r) = CompatibilityReport::build(
-            p.code,
-            p.category,
-            p.stage,
-            &p.raw_snippet,
-            client_id.clone(),
-            perry_version.clone(),
-            os.clone(),
-            node_target.clone(),
-            p.ts_feature,
-            p.node_api,
-        ) {
+        if let Ok(r) = CompatibilityReport::build(p, &client) {
             out.push(r);
         }
     }

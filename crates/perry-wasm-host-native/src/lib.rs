@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{
     Arc,
     atomic::{AtomicI32, AtomicU64, Ordering},
@@ -52,9 +53,9 @@ impl WasmVal {
     }
 }
 
-/// Opaque compiled module. Cheap to clone (Arc).
+/// Opaque compiled module. Cheap to clone.
 #[derive(Clone)]
-pub struct WasmModuleHandle(Arc<ModuleInner>);
+pub struct WasmModuleHandle(Rc<ModuleInner>);
 
 struct ModuleInner {
     /// The store generation whose engine compiled the module: its instances
@@ -350,9 +351,16 @@ pub fn validate(bytes: &[u8]) -> bool {
     with_host_runtime(|runtime| Module::new(runtime.engine, bytes).is_ok()).unwrap_or(false)
 }
 
+/// The external indices and the names of the export section, in its order.
+#[derive(Default)]
+struct ExportOrder {
+    indices: Box<[usize]>,
+    names: Box<[Box<str>]>,
+}
+
 /// The export section's external indices. wasmi's `ExportType` carries only
 /// the name and type, and an external's identity is its index.
-fn export_order(bytes: &[u8]) -> Result<(Box<[usize]>, Box<[Box<str>]>), WasmHostError> {
+fn export_order(bytes: &[u8]) -> Result<ExportOrder, WasmHostError> {
     let compile_error =
         |error: wasmparser::BinaryReaderError| WasmHostError::Compile(error.to_string());
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {
@@ -364,10 +372,13 @@ fn export_order(bytes: &[u8]) -> Result<(Box<[usize]>, Box<[Box<str>]>), WasmHos
                 indices.push(export.index as usize);
                 names.push(Box::<str>::from(export.name));
             }
-            return Ok((indices.into(), names.into()));
+            return Ok(ExportOrder {
+                indices: indices.into(),
+                names: names.into(),
+            });
         }
     }
-    Ok((Box::default(), Box::default()))
+    Ok(ExportOrder::default())
 }
 
 /// Compile bytes to a module. No imports resolved at this stage.
@@ -376,15 +387,15 @@ pub fn compile(bytes: &[u8]) -> Result<WasmModuleHandle, WasmHostError> {
         let engine = runtime.engine.clone();
         let module =
             Module::new(&engine, bytes).map_err(|e| WasmHostError::Compile(e.to_string()))?;
-        let (export_indices, export_names) = export_order(bytes)?;
-        let inner = Arc::new(ModuleInner {
+        let exports = export_order(bytes)?;
+        let inner = Rc::new(ModuleInner {
             generation: host_runtime::current(),
             engine,
             module,
             diagnostic_id: NEXT_MODULE_ID.fetch_add(1, Ordering::Relaxed),
             byte_len: bytes.len(),
-            export_indices,
-            export_names,
+            export_indices: exports.indices,
+            export_names: exports.names,
         });
         trace_module(&inner, "compiled");
         Ok(WasmModuleHandle(inner))
@@ -404,7 +415,7 @@ pub fn instantiate(module: &WasmModuleHandle) -> Result<WasmInstanceHandle, Wasm
     instantiate_with_import_callbacks(module, None, None, 0)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 fn instantiate_with_import_callback(
     module: &WasmModuleHandle,
     import_callback: Option<WasmImportCallback>,
@@ -788,6 +799,10 @@ fn capture_err(out_err: *mut *mut c_char, e: WasmHostError) {
 // facility; a browser realm has no WASI, so the native host refuses to create
 // a context. The entry points exist because the shared host-ops table lists
 // them.
+/// Refuses: this host has no WASI. The other parameters are not read.
+///
+/// # Safety
+/// `out_err` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_new(
     _config: *const u8,
@@ -803,8 +818,12 @@ pub unsafe extern "C" fn perry_wasm_host_wasi_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_wasm_host_wasi_drop(_context: *mut c_void) {}
+pub extern "C" fn perry_wasm_host_wasi_drop(_context: *mut c_void) {}
 
+/// Refuses: no WASI context exists here. The other parameters are not read.
+///
+/// # Safety
+/// `out_err` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_wasi_call(
     _context: *mut c_void,
@@ -1209,23 +1228,40 @@ use tables::*;
 
 const JS_NULL_BITS: u64 = 0x7FFC_0000_0000_0002;
 
+/// The arguments of a C call: parallel arrays of `count` kinds and values.
+struct CallArgs {
+    kinds: *const u8,
+    bits: *const u64,
+    count: usize,
+}
+
+/// Where a C call writes its results: parallel arrays of `capacity` kinds and
+/// values, and how many it wrote.
+struct CallResults {
+    kinds: *mut u8,
+    bits: *mut u64,
+    capacity: usize,
+    count: *mut usize,
+}
+
 /// Shared marshalling for both C call paths: decode the argument arrays, run
 /// the export, and encode the results into the caller's output arrays.
-#[allow(clippy::too_many_arguments)]
 fn call_export_c_abi(
     inst: &mut WasmInstanceHandle,
     index: usize,
-    arg_kinds: *const u8,
-    arg_bits: *const u64,
-    arg_count: usize,
-    out_kinds: *mut u8,
-    out_bits: *mut u64,
-    out_capacity: usize,
-    out_count: *mut usize,
+    call_args: CallArgs,
+    results: CallResults,
     out_err: *mut *mut c_char,
 ) -> i32 {
-    let kinds = unsafe { slice::from_raw_parts(arg_kinds, arg_count) };
-    let bits = unsafe { slice::from_raw_parts(arg_bits, arg_count) };
+    let arg_count = call_args.count;
+    let kinds = unsafe { slice::from_raw_parts(call_args.kinds, arg_count) };
+    let bits = unsafe { slice::from_raw_parts(call_args.bits, arg_count) };
+    let CallResults {
+        kinds: out_kinds,
+        bits: out_bits,
+        capacity: out_capacity,
+        count: out_count,
+    } = results;
     let mut args: Vec<WasmVal> = Vec::with_capacity(arg_count);
     for i in 0..arg_count {
         let v = match kinds[i] {
@@ -1284,7 +1320,6 @@ fn call_export_c_abi(
 /// Call an export previously resolved by
 /// [`perry_wasm_host_instance_export_handle`].
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export_by_handle(
     inst: *mut WasmInstanceHandle,
     handle: usize,
@@ -1310,19 +1345,22 @@ pub extern "C" fn perry_wasm_host_call_export_by_handle(
     call_export_c_abi(
         inst,
         handle - 1,
-        arg_kinds,
-        arg_bits,
-        arg_count,
-        out_kinds,
-        out_bits,
-        out_capacity,
-        out_count,
+        CallArgs {
+            kinds: arg_kinds,
+            bits: arg_bits,
+            count: arg_count,
+        },
+        CallResults {
+            kinds: out_kinds,
+            bits: out_bits,
+            capacity: out_capacity,
+            count: out_count,
+        },
         out_err,
     )
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,
@@ -1364,13 +1402,17 @@ pub extern "C" fn perry_wasm_host_call_export(
     call_export_c_abi(
         inst,
         index,
-        arg_kinds,
-        arg_bits,
-        arg_count,
-        out_kinds,
-        out_bits,
-        out_capacity,
-        out_count,
+        CallArgs {
+            kinds: arg_kinds,
+            bits: arg_bits,
+            count: arg_count,
+        },
+        CallResults {
+            kinds: out_kinds,
+            bits: out_bits,
+            capacity: out_capacity,
+            count: out_count,
+        },
         out_err,
     )
 }

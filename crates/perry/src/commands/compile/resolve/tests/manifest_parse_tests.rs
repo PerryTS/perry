@@ -625,6 +625,11 @@ fn native_abi_handle_finalizer_requires_owned_return() {
 fn lib_dirs_relative_paths_anchored_to_package_dir() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pkg_dir = dir.path();
+    let absolute = if cfg!(windows) {
+        "C:/abs/path"
+    } else {
+        "/abs/path"
+    };
     let manifest = serde_json::json!({
         "perry": {
             "nativeLibrary": {
@@ -633,7 +638,7 @@ fn lib_dirs_relative_paths_anchored_to_package_dir() {
                     "macos": {
                         "crate": "rust",
                         "lib": "demo",
-                        "libDirs": ["vendor/lib", "/abs/path"]
+                        "libDirs": ["vendor/lib", absolute]
                     }
                 }
             }
@@ -651,7 +656,7 @@ fn lib_dirs_relative_paths_anchored_to_package_dir() {
     let tc = parsed.target_config.expect("target_config");
     assert_eq!(tc.lib_dirs.len(), 2);
     assert_eq!(tc.lib_dirs[0], pkg_dir.join("vendor/lib"));
-    assert_eq!(tc.lib_dirs[1], PathBuf::from("/abs/path"));
+    assert_eq!(tc.lib_dirs[1], PathBuf::from(absolute));
 }
 
 /// Omitted `libDirs` must default to an empty list, not error —

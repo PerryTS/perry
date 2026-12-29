@@ -263,7 +263,9 @@ pub(crate) extern "C" fn object_prototype_is_prototype_of_thunk(
     // `Object.prototype.isPrototypeOf.call(undefined, 1)` is `false`, not a
     // TypeError. Symbols are POINTER_TAG'd in Perry but are primitives.
     let value_jsv = JSValue::from_bits(value.to_bits());
-    if !value_jsv.is_pointer() || unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+    if !(value_jsv.is_pointer() || value_jsv.is_handle())
+        || unsafe { crate::symbol::js_is_symbol(value) } != 0
+    {
         return f64::from_bits(JSValue::bool(false).bits());
     }
     // Step 2, ToObject(this): `.call(null, obj)` / `.call(undefined, obj)`

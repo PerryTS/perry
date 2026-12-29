@@ -384,23 +384,21 @@ pub(crate) fn build_and_run_link(
     } else {
         // MSVC link.exe / lld-link equivalents:
         //   /OPT:REF — drop unreferenced functions/data (= --gc-sections)
-        //   /OPT:ICF — fold identical COMDATs (= --icf=safe)
-        // These are documented as defaults under /RELEASE, but Perry doesn't
+        //   /OPT:NOICF — keep every COMDAT. The table of a function's landing pads is
+        //     its own `.xdata` section, found only because it follows the unwind info.
+        //     Folding two equal unwind infos gives both functions one table, and a
+        //     `catch` then resumes in the middle of an instruction.
+        // /OPT:REF is documented as a default under /RELEASE, but Perry does not
         // pass /RELEASE so the linker falls back to /OPT:NOREF, pulling in the
         // entire perry-stdlib archive even when only a fraction is used.
-        cmd.arg("/OPT:REF");
+        cmd.args(["/OPT:REF", "/OPT:NOICF"]);
         if debug_symbols {
             // `/DEBUG` makes lld-link emit a PDB next to the .exe from the
             // debug info already present in the input objects/libs. Without
             // it, perry binaries have no symbol table and a RUST_BACKTRACE
             // panic is an unreadable list of `<unknown>` — there is no other
             // way to diagnose a runtime crash in a compiled Windows app.
-            // Skip /OPT:ICF here: COMDAT folding collapses distinct
-            // identical-bodied functions to one symbol, which would make the
-            // very backtrace this flag exists to produce ambiguous.
             cmd.arg("/DEBUG");
-        } else {
-            cmd.arg("/OPT:ICF");
         }
     }
 
@@ -1992,6 +1990,12 @@ pub(crate) fn build_and_run_link(
         {
             return Err(anyhow!("Linking failed: {missing}"));
         }
+        if output_in_use(exe_path) {
+            return Err(anyhow!(
+                "Linking failed: the output file {} is in use. Close the program that uses it and build again",
+                exe_path.display()
+            ));
+        }
         return Err(anyhow!("Linking failed"));
     }
 
@@ -2006,6 +2010,17 @@ pub(crate) fn build_and_run_link(
 /// The optional device check of a native library, which `perry-ui-android`'s
 /// `device_check` finds with `dlsym`.
 const ANDROID_DEVICE_CHECK_HOOK: &str = "perry_device_unsupported_reason";
+
+fn output_in_use(exe_path: &Path) -> bool {
+    // ERROR_SHARING_VIOLATION. The text of the linker is in the language of the
+    // system, and its LNK1104 names a missing library just as well. Windows lets
+    // a running program be opened for appending, so it is opened for writing.
+    cfg!(windows)
+        && fs::OpenOptions::new()
+            .write(true)
+            .open(exe_path)
+            .is_err_and(|e| e.raw_os_error() == Some(32))
+}
 
 /// The Android version script: the JNI entry points and the device check hook
 /// (patterns: lld rejects a named global the program doesn't define) plus, by
@@ -2124,5 +2139,37 @@ mod workspace_build_std_tests {
                 "-Zbuild-std-features=".to_string(),
             ]
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod output_in_use_tests {
+    use super::output_in_use;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn only_a_held_output_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("app.exe");
+        assert!(!output_in_use(&exe), "a missing output");
+        std::fs::write(&exe, b"MZ").unwrap();
+        assert!(!output_in_use(&exe), "a free output");
+        let running = dir.path().join("running.exe");
+        std::fs::copy(std::env::var_os("ComSpec").unwrap(), &running).unwrap();
+        let mut child = std::process::Command::new(&running)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let in_use = output_in_use(&running);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(in_use, "a running output");
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&exe)
+            .unwrap();
+        assert!(output_in_use(&exe), "an output held for reading only");
     }
 }

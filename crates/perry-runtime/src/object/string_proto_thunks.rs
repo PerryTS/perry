@@ -219,7 +219,7 @@ pub(super) unsafe extern "C" fn string_proto_generic_thunk(
 /// value (`{ writable: true, enumerable: false, configurable: true }`, `name`
 /// `"[Symbol.iterator]"`, `length` 0). The thunk applies RequireObjectCoercible
 /// + ToString to `this` and returns a codepoint-aware String iterator. Mirrors
-/// the Map/Set iterator exposure (#4576).
+///   the Map/Set iterator exposure (#4576).
 fn install_string_iterator_symbol(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;

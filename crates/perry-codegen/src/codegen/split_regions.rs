@@ -1578,7 +1578,6 @@ fn sink_hoisted_functions(body: &mut Vec<Stmt>, facts: &ModuleFacts) {
 }
 
 /// Split one body (a function's or a closure's) when it is large enough.
-#[allow(clippy::too_many_arguments)]
 fn split_body(
     body: &mut Vec<Stmt>,
     params: &[Param],

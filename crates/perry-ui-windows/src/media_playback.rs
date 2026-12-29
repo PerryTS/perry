@@ -208,11 +208,10 @@ pub fn set_now_playing(
 
             if !artwork.is_empty() {
                 if artwork.starts_with("https://") || artwork.starts_with("http://") {
-                    if let Ok(uri) = Uri::CreateUri(&HSTRING::from(artwork)) {
-                        if let Ok(stream) = RandomAccessStreamReference::CreateFromUri(&uri) {
+                    if let Ok(uri) = Uri::CreateUri(&HSTRING::from(artwork))
+                        && let Ok(stream) = RandomAccessStreamReference::CreateFromUri(&uri) {
                             let _ = updater.SetThumbnail(&stream);
                         }
-                    }
                 } else if artwork.starts_with("file://") {
                     // file:// requires StorageFile::GetFileFromPathAsync —
                     // skipped in v1 (see fn doc). Silently ignored.
@@ -237,11 +236,10 @@ pub fn set_now_playing(
                       args: windows::core::Ref<
                     windows::Media::SystemMediaTransportControlsButtonPressedEventArgs,
                 >| {
-                    if let Some(args) = args.as_ref() {
-                        if let Ok(button) = args.Button() {
+                    if let Some(args) = args.as_ref()
+                        && let Ok(button) = args.Button() {
                             enqueue_button(player_handle, button);
                         }
-                    }
                     Ok(())
                 },
             ));

@@ -10,6 +10,7 @@
 //! how many operations it costs the loop.
 
 use super::*;
+use std::borrow::Cow;
 
 /// Caller writes the driver refused while a backlog was being flushed. Built
 /// under the `NET` borrow and reported once it has been released, because the
@@ -64,19 +65,50 @@ pub(super) fn submit_bytes_eager(
     driver: &mut turnloop::Loop,
     name: Name,
     entry: &mut Entry,
-    mut bytes: Vec<u8>,
+    bytes: Bytes<'_>,
 ) -> Result<Eager, Error> {
     if entry.inflight != 0 {
-        submit_bytes(driver, name, entry, bytes)?;
+        submit_bytes(driver, name, entry, bytes.into_rest(0))?;
         return Ok(Eager::Part(0));
     }
-    let sent = try_send(driver, entry.handle, &bytes);
+    let sent = match bytes.head {
+        [] => try_send(driver, entry.handle, &bytes.body),
+        head => try_send_two(driver, entry.handle, head, &bytes.body),
+    };
     if sent == bytes.len() {
         return Ok(Eager::Whole);
     }
-    bytes.drain(..sent);
-    submit_bytes(driver, name, entry, bytes)?;
+    submit_bytes(driver, name, entry, bytes.into_rest(sent))?;
     Ok(Eager::Part(sent))
+}
+
+/// The bytes of one write: `head`, then `body`. They are copied only when they
+/// have to outlive the call: what the kernel does not take at once.
+pub(super) struct Bytes<'a> {
+    pub(super) head: &'a [u8],
+    pub(super) body: Cow<'a, [u8]>,
+}
+
+impl Bytes<'_> {
+    pub(super) fn len(&self) -> usize {
+        self.head.len() + self.body.len()
+    }
+
+    /// All but the first `sent` bytes, as one buffer.
+    pub(super) fn into_rest(self, sent: usize) -> Vec<u8> {
+        let head = self.head.get(sent..).unwrap_or_default();
+        let from = sent.saturating_sub(self.head.len());
+        if !head.is_empty() {
+            return [head, &self.body].concat();
+        }
+        match self.body {
+            Cow::Borrowed(body) => body[from..].to_vec(),
+            Cow::Owned(mut body) => {
+                body.drain(..from);
+                body
+            }
+        }
+    }
 }
 
 /// [`submit_bytes`] of the id route after a try at once, so that a `close()`
@@ -176,6 +208,48 @@ fn try_send(driver: &turnloop::Loop, handle: Handle, bytes: &[u8]) -> usize {
 
 #[cfg(not(unix))]
 fn try_send(_driver: &turnloop::Loop, _handle: Handle, _bytes: &[u8]) -> usize {
+    0
+}
+
+/// [`try_send`] of `head` and `body` with one call for both.
+#[cfg(unix)]
+fn try_send_two(driver: &turnloop::Loop, handle: Handle, head: &[u8], body: &[u8]) -> usize {
+    let Ok(turnloop::RawTransport::Fd(fd)) = driver.raw_transport(handle) else {
+        return 0;
+    };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let flags = libc::MSG_DONTWAIT;
+    let mut parts = [head, body].map(|part| libc::iovec {
+        iov_base: part.as_ptr().cast_mut().cast(),
+        iov_len: part.len(),
+    });
+    // SAFETY: all zeros is a message without address, parts or control data.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = parts.as_mut_ptr();
+    message.msg_iovlen = parts.len() as _;
+    loop {
+        // SAFETY: `fd` is the loop's live socket; `message` names two initialized
+        // ranges, which the call only reads.
+        let n = unsafe { libc::sendmsg(fd, &message, flags) };
+        if n >= 0 {
+            let sent = n as usize;
+            // The kernel stops early when its buffer is full, or for a signal:
+            // one more try for the body tells which.
+            return match sent.checked_sub(head.len()) {
+                Some(from) if from < body.len() => sent + try_send(driver, handle, &body[from..]),
+                _ => sent,
+            };
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return 0;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn try_send_two(_driver: &turnloop::Loop, _handle: Handle, _head: &[u8], _body: &[u8]) -> usize {
     0
 }
 
@@ -463,5 +537,27 @@ pub(super) fn report_error(
             subsystem,
             NetCompletion::error(id, 0, queued, error, terminal),
         );
+    }
+}
+
+#[cfg(test)]
+mod bytes_tests {
+    use super::*;
+
+    /// Whatever the kernel took, the rest is what follows it, from the head or
+    /// from the body, borrowed or owned.
+    #[test]
+    fn the_rest_of_a_write_starts_where_the_kernel_stopped() {
+        let whole = b"headbody";
+        for split in 0..=whole.len() {
+            let (head, body) = whole.split_at(split);
+            for sent in 0..=whole.len() {
+                for body in [Cow::Borrowed(body), Cow::Owned(body.to_vec())] {
+                    let bytes = Bytes { head, body };
+                    assert_eq!(bytes.len(), whole.len());
+                    assert_eq!(bytes.into_rest(sent), &whole[sent..], "{split} {sent}");
+                }
+            }
+        }
     }
 }

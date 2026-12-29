@@ -479,7 +479,6 @@ pub fn analyze_closure(params: &[perry_hir::Param], body: &[Stmt], pairs: bool) 
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn analyze_body<'a>(
     shapes: &'a BTreeMap<String, Vec<String>>,
     fields: &[(&Option<Expr>, Option<&str>)],
@@ -498,7 +497,6 @@ fn analyze_body<'a>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn analyze_body_i<'a>(
     shapes: &'a BTreeMap<String, Vec<String>>,
     fields: &[(&Option<Expr>, Option<&str>)],

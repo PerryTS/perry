@@ -17,12 +17,12 @@ fn check(lib: &str, main: &str, expected: &str) {
     )
     .unwrap();
     std::fs::write(root.join("main.ts"), main).unwrap();
-    for (mode, env) in [
-        ("off", &[("PERRY_PROGRAM_FACTS", "0")][..]),
-        ("on", &[][..]),
-        ("verify", &[("PERRY_VERIFY_FACTS", "1")][..]),
+    for (mode, args, env) in [
+        ("off", &["--facts", "off"][..], &[][..]),
+        ("on", &[][..], &[][..]),
+        ("verify", &[][..], &[("PERRY_VERIFY_FACTS", "1")][..]),
     ] {
-        let (code, out) = natfix::compile_run(root, env, mode);
+        let (code, out) = natfix::compile_run(root, args, env, mode);
         assert_eq!(code, Some(0), "{mode}: {out}");
         assert_eq!(out, expected, "{mode}");
     }

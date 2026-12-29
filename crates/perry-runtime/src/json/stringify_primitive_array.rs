@@ -23,7 +23,7 @@ pub(super) unsafe fn try_emit(arr: *const crate::ArrayHeader, buf: &mut String) 
     if (*arr).length > (*arr).capacity || !(*arr).named.is_null() {
         return false;
     }
-    let data = crate::array::array_elements_ptr(arr as *const crate::ArrayHeader) as *const f64;
+    let data = crate::array::array_elements_ptr(arr) as *const f64;
     let len = (*arr).length as usize;
     let elements = std::slice::from_raw_parts(data, len);
     // The existing layout flag proves every live slot is an unboxed number,
@@ -52,7 +52,7 @@ pub(super) unsafe fn try_emit(arr: *const crate::ArrayHeader, buf: &mut String) 
 pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut String) {
     let header = crate::gc::header_from_trusted_user_ptr(arr.cast());
     let flags = (*header)._reserved;
-    let data = crate::array::array_elements_ptr(arr as *const crate::ArrayHeader) as *const f64;
+    let data = crate::array::array_elements_ptr(arr) as *const f64;
     let elements = std::slice::from_raw_parts(data, (*arr).length as usize);
     if flags & crate::gc::GC_ARRAY_RAW_F64_LAYOUT != 0 {
         buf.push('[');
@@ -149,7 +149,7 @@ mod tests {
             let text = b"[null,true,false,1,2.5,\"a\",\"longer string\",\"\\ud800\"]";
             let source = js_string_from_bytes(text.as_ptr(), text.len() as u32);
             let value = super::super::test_json_parse_direct(source);
-            let arr = value.as_pointer() as *const crate::ArrayHeader;
+            let arr = value.as_pointer();
             let mut output = String::from("prefix");
             let stack_len = STRINGIFY_STACK.with(|s| s.borrow().len());
             assert!(try_emit(arr, &mut output));

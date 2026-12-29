@@ -148,11 +148,15 @@ pub(crate) unsafe fn object_define_string_key(
 /// prototype object, a string wrapper, a dictionary, a URL view, an object
 /// with descriptors or non-default attributes.
 ///
+/// `held` is what the preflight of an assignment found
+/// ([`positional_assign_target_is_safe`]); a definition does not read it.
+///
 /// # Safety
 /// `tgt_h` roots the target object and `src_h` the source object.
 unsafe fn copy_positional_source(
     define: bool,
     plan: PositionalPlan,
+    held: u64,
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     target_is_array: bool,
@@ -168,6 +172,17 @@ unsafe fn copy_positional_source(
     let target_keyless = define
         && !target_is_array
         && tgt_h.with_const_ptr::<ObjectHeader, _>(|t| target_holds_no_key(t));
+    // An assignment asks the target's layout only for a key it adds.
+    let mut by_layout = if define {
+        !target_is_array
+    } else {
+        let first_added = held.trailing_ones() as usize;
+        first_added < key_count.min(64)
+            && tgt_h.with_const_ptr::<ObjectHeader, _>(|t| {
+                let keys = crate::object::ObjectKeys::new(keys, key_count as u32);
+                stores_by_layout(t, keys.get(first_added as u32).bits())
+            })
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let keys_h = scope.root_raw_mut_ptr(keys);
     for i in 0..key_count {
@@ -184,19 +199,34 @@ unsafe fn copy_positional_source(
         // The definition roots its own operands before it can allocate and
         // a refusal is Leaf. Avoid a second handle scope around that store;
         // only the fallback's key materialization needs the value rooted here.
-        if define
-            && !target_is_array
-            && tgt_h.with_mut_ptr::<ObjectHeader, _>(|target| {
+        // An assignment that adds a key is this definition too: the preflight
+        // proved that no prototype intercepts it, no code of the program runs
+        // before the last store, and a source names a key once. A key the
+        // target holds keeps the general store, which finds its slot at once,
+        // and so does `__proto__`, which has a check of its own there.
+        if by_layout
+            && (define
+                || i < 64 && held >> i & 1 == 0 && !crate::proto_key_guard::key_is_proto(key_f64))
+        {
+            let stored = tgt_h.with_mut_ptr::<ObjectHeader, _>(|target| {
                 let target = crate::value::js_nanbox_pointer(target as i64);
+                if !define {
+                    return super::layout_desc::family_store_chain_clear(target, key_f64, value)
+                        || super::define_own_data::append_by_edge(target, key_f64, value)
+                            .is_some();
+                }
                 if target_keyless {
                     super::define_own_data::define_own_data_absent(target, key_f64, value)
                 } else {
                     super::define_own_data::define_own_data_from_shape(target, key_f64, value)
                 }
                 .is_some()
-            })
-        {
-            continue;
+            });
+            if stored {
+                continue;
+            }
+            // The target's layout does not answer: do not ask for each key.
+            by_layout = define;
         }
         let iter_scope = crate::gc::RuntimeHandleScope::new();
         let val_h = iter_scope.root_nanbox_f64(value);
@@ -220,6 +250,47 @@ unsafe fn copy_positional_source(
         });
     }
     true
+}
+
+/// Can an assignment that no prototype intercepts go to `target` as a
+/// definition? A plain record without an overflow table: no class instance, no
+/// object the program or the runtime uses as a prototype, no built-in object
+/// and not process.env, whose stores all have work of their own.
+///
+/// Asked first is whether the target's layout has an answer for `first_added`,
+/// the first key the assignment adds: most targets that hold keys have none.
+unsafe fn stores_by_layout(target: *const ObjectHeader, first_added: u64) -> bool {
+    let Some(header) = crate::value::addr_class::try_read_gc_header(target as usize) else {
+        return false;
+    };
+    if !super::layout_desc::family_store_admits(target)
+        && !super::store_key::interned_key_for_store(f64::from_bits(first_added)).is_some_and(
+            |key| {
+                super::transition_cache_lookup(super::shapes::object_shape_stamp(target), key)
+                    .is_some()
+            },
+        )
+    {
+        return false;
+    }
+    if crate::gc_type_is_not_object!(header.obj_type)
+        || !super::shapes::object_is_plain_record(target)
+        || super::overflow::has_overflow(target)
+        || crate::process::is_process_env_ptr(target as usize)
+        || crate::builtin_write_guard::guards(crate::value::js_nanbox_pointer(target as i64))
+    {
+        return false;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_from_type!(
+        target as *mut _,
+        header.obj_type
+    ));
+    meta.is_null()
+        || (*meta).flags
+            & (super::OBJECT_META_FLAG_IS_PROTOTYPE
+                | super::OBJECT_META_FLAG_EXOTIC_READ_RECEIVER
+                | super::OBJECT_META_FLAG_NATIVE_ALIAS)
+            == 0
 }
 
 /// Does `target`, an ordinary object, hold no own key: a shape with an empty
@@ -287,19 +358,26 @@ unsafe fn plain_bag_keys(source: f64) -> Option<(*mut crate::array::ArrayHeader,
 /// or read-only data property refuses the fast path). An unshaped/exotic/proxy
 /// hop is uncertainty and therefore a refusal. No store occurs until all keys
 /// pass, so falling back cannot observe a partially copied target.
+///
+/// `None` refuses. The answer has a bit for each of the first 64 source keys
+/// that the target holds.
 unsafe fn positional_assign_target_is_safe(
     target: *mut ObjectHeader,
     target_is_array: bool,
     plan: PositionalPlan,
-) -> bool {
-    if target_is_array || super::overflow::has_overflow(target) {
-        return false;
+) -> Option<u64> {
+    // A table with an entry decides by itself. An object that keeps index keys
+    // as elements is `OrdinaryIndexed`, which the check of the kind below
+    // refuses. In any other target the layout names every key.
+    let table = super::overflow::table(target);
+    if target_is_array || !table.is_null() && (*table).length != 0 {
+        return None;
     }
     let Some(header) = crate::value::addr_class::try_read_gc_header(target as usize) else {
-        return false;
+        return None;
     };
     let Some(target_shape) = super::shapes::object_shape_descriptor(target) else {
-        return false;
+        return None;
     };
     const BLOCKING: u16 = crate::gc::OBJ_FLAG_FROZEN
         | crate::gc::OBJ_FLAG_SEALED
@@ -310,40 +388,67 @@ unsafe fn positional_assign_target_is_safe(
         || header._reserved & BLOCKING != 0
         || target_shape.object_kind != super::shapes::ShapeObjectKind::Ordinary
     {
-        return false;
+        return None;
     }
 
     let (source_keys, key_count) = match plan {
-        PositionalPlan::Refused => return false,
-        PositionalPlan::NoKeys => return true,
+        PositionalPlan::Refused => return None,
+        PositionalPlan::NoKeys => return Some(0),
         PositionalPlan::Keys(keys, count, _) => (keys, count),
     };
-    let target_keys = super::object_keys(target);
+    // `Object.prototype` as it was born intercepts one key, `__proto__`.
+    let default_chain = target_shape.proto_id == super::shapes::PROTO_ID_DEFAULT
+        && !super::descriptor_state::object_proto_may_intercept_any();
     let mut prototype_keys = [std::mem::MaybeUninit::uninit(); 64];
-    let Some(prototype_count) =
-        positional_prototype_shape_keys(target as usize, &mut prototype_keys)
-    else {
-        return false;
+    let prototype_count = if default_chain {
+        0
+    } else {
+        let Some(count) = positional_prototype_shape_keys(target as usize, &mut prototype_keys)
+        else {
+            return None;
+        };
+        count
     };
+    // A key a layout lists ahead of its first store is absent while its slot
+    // holds the hole. Without a present key no source key is looked up here.
+    let target_keys = super::object_keys(target);
+    let view = super::key_view::KeyView::with_keys(target, target_keys);
+    let holds_keys = table.is_null() && (0..target_keys.count()).any(|at| view.present(at));
+    let mut held = 0u64;
     for i in 0..key_count {
         let key = crate::object::ObjectKeys::new(source_keys, key_count as u32).get(i as u32);
         if !key.is_any_string() {
-            return false;
+            return None;
+        }
+        let intercepted =
+            || default_chain && crate::proto_key_guard::key_is_proto(f64::from_bits(key.bits()));
+        if !holds_keys && prototype_count == 0 {
+            if intercepted() {
+                return None;
+            }
+            continue;
         }
         let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let Some(key_bytes) = crate::string::js_string_key_bytes(key, &mut sso) else {
-            return false;
+            return None;
         };
 
-        if !target_keys.is_null()
+        if holds_keys
             && let Some(pos) =
                 crate::object::keys_find_slot_by_bytes(target_keys, target_keys.count(), key_bytes)
+            && view.present(pos)
         {
-            let entry = super::key_attrs::keys_entry(target_keys.arr(), pos as u32);
-            if !super::key_attrs::entry_is_plain_overwrite(entry) {
-                return false;
+            let entry = super::key_attrs::keys_entry(target_keys.arr(), pos);
+            if !super::key_attrs::entry_is_plain_writable_data(entry) {
+                return None;
+            }
+            if i < 64 {
+                held |= 1 << i;
             }
             continue;
+        }
+        if intercepted() {
+            return None;
         }
         for keys in &prototype_keys[..prototype_count] {
             let keys = *keys.assume_init_ref();
@@ -352,15 +457,15 @@ unsafe fn positional_assign_target_is_safe(
             }
             if let Some(pos) = crate::object::keys_find_slot_by_bytes(keys, keys.count(), key_bytes)
             {
-                let entry = super::key_attrs::keys_entry(keys.arr(), pos as u32);
+                let entry = super::key_attrs::keys_entry(keys.arr(), pos);
                 if !super::key_attrs::entry_is_plain_writable_data(entry) {
-                    return false;
+                    return None;
                 }
                 break;
             }
         }
     }
-    true
+    Some(held)
 }
 
 /// Snapshot the receiver's ordinary prototype chain as shape-owned key lists.
@@ -954,6 +1059,13 @@ pub unsafe extern "C" fn js_object_assign_one_named(target_f64: f64, source_f64:
 /// `Object.assign` of one source.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_fresh(source_f64: f64) -> f64 {
+    // With nothing in the way of a store, the copy is the copy of a spread.
+    if !super::descriptor_state::object_proto_may_intercept_any()
+        && super::spread::assigns_as_spread(source_f64)
+    {
+        let no_prefix = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return super::spread::js_object_spread_fresh_leading(no_prefix, source_f64, 0);
+    }
     let width = super::spread::plain_data_key_count(source_f64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source_f64);
@@ -1234,9 +1346,12 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             || crate::array::array_has_element_descriptors(src.cast())
             || (crate::array::array_has_named_layout(src.cast())
                 && !super::accessor_descriptor_keys_for_obj(src as usize).is_empty()));
-    let strict_set_is_shape_equivalent = !define
-        && !elements_backed
-        && positional_assign_target_is_safe(target, target_is_array, positional_plan);
+    let held = if define || elements_backed {
+        None
+    } else {
+        positional_assign_target_is_safe(target, target_is_array, positional_plan)
+    };
+    let strict_set_is_shape_equivalent = held.is_some();
     if (!define
         || elements_backed
         || array_with_attributes
@@ -1354,7 +1469,14 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             });
         }
     } else if crate::gc_type_is_object!(source_obj_type)
-        && copy_positional_source(define, positional_plan, &tgt_h, &src_h, target_is_array)
+        && copy_positional_source(
+            define,
+            positional_plan,
+            held.unwrap_or(0),
+            &tgt_h,
+            &src_h,
+            target_is_array,
+        )
     {
         // Every own string key was an enumerable data property of the
         // source shape, copied by position (`copy_positional_source`).
@@ -1468,8 +1590,8 @@ pub(super) unsafe fn copy_symbol_keys(
     let Some(symbols_h) = symbols else {
         return;
     };
-    let count = symbols_h
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    let count =
+        symbols_h.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..count {
         let sym = symbols_h
             .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
@@ -1572,7 +1694,6 @@ pub(super) unsafe fn own_enumerable_value_by_name(
 /// # Safety
 /// The handles root a live target, source and source keys array.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn copy_string_key<const RECHECK: bool>(
     define: bool,
     target_is_array: bool,

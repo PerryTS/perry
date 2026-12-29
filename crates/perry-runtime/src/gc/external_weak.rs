@@ -232,7 +232,7 @@ pub unsafe extern "C" fn perry_gc_clear_dead_weak_collection_v2(
     query: Option<LivenessQuery>,
     removed: *mut u32,
 ) -> u32 {
-    if removed.is_null() || (removed as usize) % std::mem::align_of::<u32>() != 0 {
+    if removed.is_null() || !(removed as usize).is_multiple_of(std::mem::align_of::<u32>()) {
         return 2;
     }
     removed.write(0);

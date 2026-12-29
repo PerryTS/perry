@@ -125,7 +125,7 @@ unsafe fn run_body(m: *mut AsyncModule) -> Result<f64, crate::exception::Caught>
     // continuation is a job row.
     #[cfg(perry_gc_instruments)]
     crate::snap_census::record_enter(m as usize, (*m).body, (*m).reserved as u8);
-    let result = crate::exception::catch_thrown(|| body());
+    let result = crate::exception::catch_thrown(body);
     #[cfg(perry_gc_instruments)]
     crate::snap_census::init_exit(result.is_err());
     result

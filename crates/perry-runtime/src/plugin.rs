@@ -783,7 +783,7 @@ pub extern "C" fn perry_plugin_load(path_val: f64) -> i64 {
         reg.plugins.push(PluginEntry {
             id: plugin_id,
             path_name: name.clone(),
-            lib_handle: LibHandle(handle as *mut libc::c_void),
+            lib_handle: LibHandle(handle),
             activate_called: false,
             metadata: None,
         });
@@ -1358,7 +1358,7 @@ mod unregister_tests {
         let _ = perry_plugin_unregister_hook(handle, hook_name, other_handler);
         let reg = REGISTRY.lock().unwrap();
         assert!(
-            reg.hooks.get("beforeSave").is_none(),
+            !reg.hooks.contains_key("beforeSave"),
             "empty hook bucket should be removed"
         );
         drop(reg);
@@ -1480,7 +1480,7 @@ mod unregister_tests {
 
         let reg = REGISTRY.lock().unwrap();
         assert!(
-            reg.events.get("dataUpdated").is_none(),
+            !reg.events.contains_key("dataUpdated"),
             "empty event bucket should be removed"
         );
         drop(reg);

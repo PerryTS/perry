@@ -155,7 +155,6 @@ fn index(n: usize) -> Result<u32, EngineError> {
     u32::try_from(n).map_err(|_| StorageError::Limit.into())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn replace(
     scope: &RuntimeHandleScope,
     receiver: &RuntimeHandle<'_>,

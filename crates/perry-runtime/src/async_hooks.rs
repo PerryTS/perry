@@ -1182,10 +1182,7 @@ fn swap_resource_value(async_id: u64, value: f64) -> f64 {
     resource_state::swap_resource(async_id, value)
 }
 
-fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, resource: u64) {
-    if async_id == 0 {
-        return;
-    }
+fn push_execution_scope(async_id: u64, resource: u64) {
     EXECUTION_STACK.with(|stack| {
         stack.borrow_mut().push((
             execution_async_id_u64(),
@@ -1195,6 +1192,20 @@ fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, reso
     });
     CURRENT_EXECUTION_ID.with(|c| c.set(async_id));
     CURRENT_EXECUTION_RESOURCE.with(|c| c.set(resource));
+}
+
+/// Enter async id 0, which has no resource of its own and fires no hook.
+/// [`unwind_execution_scope`] leaves it.
+pub(crate) fn enter_id_zero(resource: f64) {
+    push_execution_scope(0, resource.to_bits());
+    CURRENT_TRIGGER_ID.with(|c| c.set(0));
+}
+
+fn before_with_kind(async_id: u64, trigger_async_id: u64, is_promise: bool, resource: u64) {
+    if async_id == 0 {
+        return;
+    }
+    push_execution_scope(async_id, resource);
     CURRENT_TRIGGER_ID.with(|c| c.set(trigger_async_id));
     // The public id is fixed now: a hook may collect, and the id it reports
     // must not be re-derived from the token afterwards.
@@ -1642,9 +1653,7 @@ pub extern "C" fn js_async_resource_run_in_async_scope(
                     }
                 } else {
                     let len = js_array_length(arr) as i64;
-                    let data = unsafe {
-                        crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-                    };
+                    let data = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };
                     unsafe {
                         crate::closure::js_closure_call_array(
                             callback as i64,

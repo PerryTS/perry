@@ -76,7 +76,7 @@ console.log(typeof realPath === 'string'); // true
 console.log(realPath.length > 0); // true
 
 // --- fs.mkdtempSync ---
-const tempDir = fs.mkdtempSync(path.join('/tmp', 'perry-mkdtemp-'));
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'perry-mkdtemp-'));
 console.log(fs.existsSync(tempDir)); // true
 console.log(tempDir.includes('perry-mkdtemp-')); // true
 fs.rmdirSync(tempDir);

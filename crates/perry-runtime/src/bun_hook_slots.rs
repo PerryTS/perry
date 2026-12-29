@@ -2,15 +2,15 @@
 use crate::feature_hooks::Hook;
 static JS_BUN_STDIN: Hook<extern "C" fn() -> f64> = Hook::empty();
 pub(crate) fn js_bun_stdin() -> f64 {
-    JS_BUN_STDIN.get().map_or_else(|| undefined(), |run| run())
+    JS_BUN_STDIN.get().map_or_else(undefined, |run| run())
 }
 static JS_BUN_STDOUT: Hook<extern "C" fn() -> f64> = Hook::empty();
 pub(crate) fn js_bun_stdout() -> f64 {
-    JS_BUN_STDOUT.get().map_or_else(|| undefined(), |run| run())
+    JS_BUN_STDOUT.get().map_or_else(undefined, |run| run())
 }
 static JS_BUN_STDERR: Hook<extern "C" fn() -> f64> = Hook::empty();
 pub(crate) fn js_bun_stderr() -> f64 {
-    JS_BUN_STDERR.get().map_or_else(|| undefined(), |run| run())
+    JS_BUN_STDERR.get().map_or_else(undefined, |run| run())
 }
 static DECORATE_BUN_PLUGIN: Hook<fn(f64) -> f64> = Hook::empty();
 pub(crate) fn decorate_bun_plugin(value: f64) -> f64 {

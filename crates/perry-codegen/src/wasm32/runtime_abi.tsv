@@ -35,13 +35,6 @@ js_abort_signal_throw_if_aborted	f64	ptr
 js_abort_signal_timeout	ptr	f64
 js_add	i64	i64,i64
 js_add_throw_if_symbol	void	f64
-js_ads_banner_create	f64	ptr,ptr
-js_ads_banner_destroy	void	f64
-js_ads_interstitial_load	ptr	ptr
-js_ads_interstitial_show	ptr	
-js_ads_request_consent	ptr	
-js_ads_rewarded_load	ptr	ptr
-js_ads_rewarded_show	ptr	
 js_aggregateerror_new	ptr	ptr,ptr
 js_aggregateerror_new_full	ptr	f64,f64,f64
 js_apply_member0	f64	ptr,f64,ptr,i64,ptr
@@ -54,12 +47,9 @@ js_apply_value2	f64	f64,f64,f64,f64,ptr
 js_apply_value_n	f64	f64,f64,ptr,usize,ptr
 js_arena_alloc	ptr	i32u
 js_arena_stats	void	ptr,ptr
-js_argon2_hash	ptr	ptr
-js_argon2_hash_options	i64	
-js_argon2_hash_sync	ptr	ptr
-js_argon2_needs_rehash	i32s	ptr
-js_argon2_verify	ptr	ptr,ptr
-js_argon2_verify_sync	i32s	ptr,ptr
+js_argon2_hash	ptr	i64,i64
+js_argon2_needs_rehash	f64	i64,i64
+js_argon2_verify	ptr	i64,i64,i64
 js_arguments_bundle_call_spread	f64	f64,f64,i64,f64,f64
 js_arguments_bundle_get_slow	f64	f64,f64,f64,ptr,i32s
 js_arguments_bundle_index_get	f64	f64,f64
@@ -1826,7 +1816,7 @@ js_handle_method_dispatch	f64	i64,ptr,usize,ptr,usize
 js_handle_own_property_names_dispatch	f64	i64
 js_handle_property_dispatch	f64	i64,ptr,usize
 js_handle_property_set_dispatch	void	i64,ptr,usize,f64
-js_handle_prototype_dispatch	f64	i64
+js_handle_prototype_dispatch	f64	i64,bool
 js_has_exception	i32s	
 js_has_own_in	f64	ptr,f64,f64
 js_has_path_module	f64	f64
@@ -2141,6 +2131,7 @@ js_module_create_require_devirt	f64	f64
 js_module_dynamic_import_apply_hooks	f64	f64
 js_module_dynamic_import_check_options	i64	f64
 js_module_dynamic_import_deferred	f64	f64,f64,f64
+js_module_dynamic_import_evaluate	f64	i64,i64
 js_module_dynamic_import_fallback	f64	f64,f64
 js_module_dynamic_import_names_file	i32s	f64,f64
 js_module_dynamic_import_not_found	f64	f64
@@ -2974,11 +2965,6 @@ js_path_win32_relative	ptr	ptr,ptr
 js_path_win32_relative_checked	ptr	f64,f64
 js_path_win32_resolve_values	ptr	ptr,i32u
 js_path_win32_to_namespaced_path_value	f64	f64
-js_pdf_add_line	void	i64,f64,f64,f64,f64
-js_pdf_add_text	void	i64,ptr,f64,f64,f64
-js_pdf_create_pdf	i64	f64
-js_pdf_new_page	void	i64
-js_pdf_save	void	i64
 js_perf_clear_marks	f64	f64
 js_perf_clear_measures	f64	f64
 js_perf_clear_resource_timings	f64	
@@ -3063,7 +3049,7 @@ js_perry_net_link_accept_start	i32s	ptr,usize,ptr
 js_perry_net_link_adopt_descriptor	i32s	ptr,usize,i32s,ptr
 js_perry_net_link_adopt_stream	i32s	ptr,usize,i64,ptr
 js_perry_net_link_close	i32s	ptr,usize,ptr,ptr
-js_perry_net_link_cluster_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,ptr,ptr,ptr
+js_perry_net_link_cluster_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,ptr,ptr,ptr
 js_perry_net_link_deadline_arm	i32s	ptr,usize,i64,ptr
 js_perry_net_link_deadline_cancel	i32s	ptr,usize,ptr
 js_perry_net_link_deadline_park	i32s	ptr,usize,ptr
@@ -3089,7 +3075,7 @@ js_perry_net_link_tcp_connect	i32s	ptr,usize,ptr,usize,i16u,i32s,ptr
 js_perry_net_link_tcp_connect_addrs	i32s	ptr,usize,ptr,usize,i32s,i32u,ptr
 js_perry_net_link_tcp_connect_pending	i32s	ptr,usize,ptr
 js_perry_net_link_tcp_listen	i32s	ptr,usize,ptr,usize,i16u,i32u,i32s,i32s,ptr
-js_perry_net_link_write	i32s	ptr,usize,ptr,usize,i64,ptr,ptr
+js_perry_net_link_write	i32s	ptr,usize,ptr,usize,ptr,usize,i64,ptr,ptr
 js_perry_net_live_handles	usize	
 js_perry_net_local_address	i32s	i64,ptr,usize,ptr,ptr,ptr
 js_perry_net_peer_address	i32s	i64,ptr,usize,ptr,ptr,ptr
@@ -3981,6 +3967,7 @@ js_stdlib_install_external_net_pump	void
 js_stdlib_install_external_net_tls	void	
 js_stdlib_install_external_tls_server	void	
 js_stdlib_install_external_zlib_pump	void	
+js_stdlib_install_readline	void	
 js_stdlib_install_streams_compression	void	
 js_stdlib_install_tls_runtime	void	
 js_stdlib_install_turnloop_http_client	void	
@@ -4312,6 +4299,8 @@ js_text_encoder_encode_llvm	i64	f64
 js_text_encoder_new	i64	
 js_text_encoder_stream_new	f64	
 js_this_coerce_sloppy	f64	f64
+js_thread_agent_slot	void	ptr,i32u,i32s
+js_thread_agent_slots	void	i64,i64
 js_thread_global_materialize	f64	i64,i64,i64
 js_thread_global_publish	void	i64,i64,i64
 js_thread_global_read_refused	void	f64,ptr,i32u
@@ -4483,6 +4472,7 @@ js_typed_array_set	void	ptr,i32s,f64
 js_typed_array_set_call	f64	f64,f64,f64,i32s
 js_typed_array_set_from	f64	ptr,f64,f64
 js_typed_array_slice	ptr	ptr,i32s,i32s
+js_typed_array_slice_value	ptr	ptr,f64,f64
 js_typed_array_some	f64	ptr,ptr
 js_typed_array_sort_default	ptr	ptr
 js_typed_array_sort_with_comparator	ptr	ptr,ptr
@@ -5316,7 +5306,7 @@ perry_enqueue_host_microtask_v1	bool	usize,ptr,ptr
 perry_family_run_admits	i32s	ptr,i64,i64,i32u,i32u,i32u
 perry_family_slot_verify	void	i64,i64,i32u
 perry_ffi_callback_dispatch	i64	usize,ptr,ptr
-perry_ffi_gc_register_fetch_trace	void	ptr,ptr
+perry_ffi_gc_register_fetch_trace	void	ptr,ptr,ptr
 perry_ffi_gc_register_mutable_root_scanner	void	ptr
 perry_ffi_gc_register_mutable_root_scanner_named	void	ptr,usize,usize,ptr
 perry_ffi_gc_register_pool_handle_liveness	void	ptr

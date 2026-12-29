@@ -33,7 +33,7 @@ fn mark_existing_malloc_and_arena_objects_except(excluded: &[usize]) {
         }
     });
     crate::arena::arena_walk_objects(|arena_header| unsafe {
-        crate::gc::mark_state::set_marked((arena_header as *mut GcHeader) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(arena_header as *mut GcHeader);
     });
 }
 
@@ -108,7 +108,7 @@ fn test_sweep_removes_unmarked_malloc_object() {
         }
     });
     crate::arena::arena_walk_objects(|arena_header| unsafe {
-        crate::gc::mark_state::set_marked((arena_header as *mut GcHeader) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(arena_header as *mut GcHeader);
     });
 
     let freed = sweep();

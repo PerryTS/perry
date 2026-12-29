@@ -377,7 +377,7 @@ fn method_info(name: &str) -> *const crate::closure::JsFunctionInfo {
                 crate::object::MetaReason::HttpPrototypes,
             );
             if !meta.is_null() {
-                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+                crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
                 (*meta).native_state = nop.get_nanbox_u64();
                 crate::gc::runtime_write_barrier_slot(
                     meta as usize,

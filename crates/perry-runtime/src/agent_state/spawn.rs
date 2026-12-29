@@ -283,7 +283,7 @@ pub(crate) fn kill_by_handle(handle: isize, signo: i32) -> Option<bool> {
         if module.is_null() {
             return None;
         }
-        GetProcAddress(module, b"CompareObjectHandles\0".as_ptr())
+        GetProcAddress(module, c"CompareObjectHandles".as_ptr().cast())
             .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Compare>(f))
     });
     let same = |a: isize, b: isize| {

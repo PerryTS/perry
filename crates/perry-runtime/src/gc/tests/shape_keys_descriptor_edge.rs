@@ -509,7 +509,7 @@ fn metadata_rewrite_validates_the_post_visit_non_array_address() {
     let from = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_CLOSURE) as usize;
     let valid_ptrs = build_valid_pointer_set();
     let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_CLOSURE) as usize;
-    let from_header = unsafe { header_from_user_ptr(from as *const u8) as *mut GcHeader };
+    let from_header = unsafe { header_from_user_ptr(from as *const u8) };
     unsafe { set_forwarding_address(from_header, to as *mut u8) };
     shapes::test_seed_shape_entry(from);
 
@@ -781,11 +781,8 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
         first_before, first_after,
         "GC must actually rewrite the element pointer"
     );
-    assert_eq!(
-        prefix.with_const_ptr(|a| crate::array::js_array_length(a)),
-        2
-    );
-    assert_eq!(full.with_const_ptr(|a| crate::array::js_array_length(a)), 3);
+    assert_eq!(prefix.with_const_ptr(crate::array::js_array_length), 2);
+    assert_eq!(full.with_const_ptr(crate::array::js_array_length), 3);
     for (i, expected) in ["moving_prefix_first", "moving_prefix_second"]
         .iter()
         .enumerate()

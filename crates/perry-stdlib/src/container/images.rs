@@ -32,9 +32,9 @@ pub unsafe extern "C" fn js_container_pullImage(
     };
 
     crate::container::executor::spawn_for_promise(promise as *mut u8, async move {
-        if let Err(e) = maybe_verify_image(&reference).await {
-            return Err::<u64, String>(e);
-        }
+        let reference = verification::checked_image(&reference)
+            .await
+            .map_err(|e| e.to_string())?;
         let backend = match get_global_backend().await {
             Ok(b) => Arc::clone(b),
             Err(e) => return Err::<u64, String>(e.to_string()),
@@ -86,6 +86,7 @@ pub unsafe extern "C" fn js_container_build(
     crate::container::executor::spawn_for_promise(promise as *mut u8, async move {
         let spec: perry_container_compose::types::ComposeServiceBuild =
             serde_json::from_str(&spec_json).map_err(|e| format!("Invalid build spec: {}", e))?;
+        verification::check_build(&image_name).map_err(|e| e.to_string())?;
 
         let backend = match get_global_backend().await {
             Ok(b) => Arc::clone(b),

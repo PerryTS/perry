@@ -21,6 +21,7 @@ mod store;
 mod template;
 pub(crate) use absence::chain_absent;
 pub(crate) use absence::ta_key_miss;
+use absence::typed_chain_kept;
 use absence::{
     absent_key, array_absent, beside_prims, builtin_protos_unwritten, builtin_protos_unwritten_for,
     class_absent, instance_absent, json_chain_array, json_own_or_absent, json_relink_closed,
@@ -74,15 +75,25 @@ pub(crate) fn derive(
         .hard
         .get(&objproto)
         .map(|(k, r)| format!("{} {}", k.code(), m.reasons[*r as usize]));
+    let star = m.atom(crate::STAR_KEY);
+    // Every fact unit has its own token (`template_facts` reads its layout off
+    // it), made before the model is only read.
+    for tm in 0..m.tmpls.len() as TmplId {
+        if m.tmpls[tm as usize].kind.is_fact_unit() {
+            m.tok(TokKind::Obj(tm, NO_CTX));
+        }
+    }
+    let m = &g.m;
+    let writes = crate::owner_writes::OwnerWrites::new(m);
     let mut out = Vec::new();
     for tm in 0..m.tmpls.len() as TmplId {
         if !m.tmpls[tm as usize].kind.is_fact_unit() {
             continue;
         }
-        if m.stopped() {
-            break;
+        if m.derive_over() {
+            return (Vec::new(), Vec::new());
         }
-        let tf = template_facts(m, tm, &global, &objproto_hard);
+        let tf = template_facts(&writes, tm, &global, &objproto_hard, star);
         out.push(tf);
     }
     laps.lap("templates");

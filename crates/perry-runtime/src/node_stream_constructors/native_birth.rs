@@ -196,7 +196,7 @@ mod tests {
             JSValue::string_ptr(crate::string::property_atom_from_bytes(name).cast_mut())
         };
         let own = |value, name| unsafe { js_node_stream_is_own_instance(value, atom(name).bits()) };
-        let object = |value| object_ptr_from_value(value).unwrap() as *mut ObjectHeader;
+        let object = |value| object_ptr_from_value(value).unwrap();
         let set = |value, name| {
             let key = atom(name).as_string_ptr();
             crate::object::js_object_set_field_by_name(object(value), key, 1.0);

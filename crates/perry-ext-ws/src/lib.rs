@@ -1130,8 +1130,6 @@ fn close_args(code: f64, reason: f64) -> (Option<u16>, String) {
     };
     (code, reason)
 }
-
-/// # Safety
 // `js_ws_send_to_client_i64` / `js_ws_close_client_i64` /
 // `js_ws_on_client_i64` are the Phase 4 receiver-method variants.
 // Receivers from NATIVE_MODULE_TABLE dispatch arrive as raw i64
@@ -1140,7 +1138,6 @@ fn close_args(code: f64, reason: f64) -> (Option<u16>, String) {
 // / `js_ws_on` but they exist as separate symbols so the codegen
 // dispatch table can pin Client-class entries without colliding
 // with the existing receiver-less / module-method-call entries.
-
 /// Issue #577 Phase 4 — `wsId.send(msg)` on an upgrade-path Client.
 ///
 /// # Safety
@@ -1962,7 +1959,7 @@ mod static_record_layout_tests {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F37_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F37_0.alloc_record() as i64);
         for slot in 0..3 {
             assert_eq!(
                 unsafe {

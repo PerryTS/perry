@@ -7,8 +7,8 @@
 //!   - `handle_id` / `handle_to_f64` (handle <-> NaN-boxed f64)
 //!   - `string_from_header` (`*StringHeader` → `Option<String>`)
 //!   - `TAG_UNDEFINED` constant
-//! All exposed as `pub(crate)` in fetch.rs so this module can build on
-//! the same registry without re-implementing the ABI.
+//!     All exposed as `pub(crate)` in fetch.rs so this module can build on
+//!     the same registry without re-implementing the ABI.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -44,6 +44,12 @@ pub(crate) fn object_url_blob_ids() -> std::collections::HashSet<usize> {
         .values()
         .copied()
         .collect()
+}
+
+/// Does an unrevoked object URL name blob `id`?
+pub(crate) fn object_url_names_blob(id: usize) -> bool {
+    let urls = OBJECT_URL_REGISTRY.lock().unwrap();
+    urls.values().any(|&blob| blob == id)
 }
 
 fn throw_invalid_object_url_blob(value: f64) -> ! {

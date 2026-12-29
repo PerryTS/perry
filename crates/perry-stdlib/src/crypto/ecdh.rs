@@ -337,7 +337,7 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
             if method == "write" {
                 js_bool(true)
             } else {
-                perry_runtime::value::js_nanbox_pointer(handle as i64)
+                perry_runtime::value::js_nanbox_pointer(handle)
             }
         }
         "sign" => {
@@ -511,7 +511,7 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
             if method == "write" {
                 js_bool(true)
             } else {
-                perry_runtime::value::js_nanbox_pointer(handle as i64)
+                perry_runtime::value::js_nanbox_pointer(handle)
             }
         }
         "verify" if args.len() >= 2 => {

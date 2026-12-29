@@ -65,8 +65,8 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"app_set_body: root_handle=%lld\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"app_set_body: root_handle=%lld".as_ptr().cast(),
             root_handle,
         );
     }
@@ -113,8 +113,8 @@ fn attach_root_to_activity() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"attach_root_to_activity: called\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"attach_root_to_activity: called".as_ptr().cast(),
         );
     }
     // Get root handle: prefer PENDING_BODY, fall back to GLOBAL_BODY
@@ -126,8 +126,10 @@ fn attach_root_to_activity() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"attach_root_to_activity: final root_handle=%lld\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"attach_root_to_activity: final root_handle=%lld"
+                .as_ptr()
+                .cast(),
             root_handle,
         );
     }
@@ -148,8 +150,10 @@ fn attach_root_to_activity() {
             unsafe {
                 __android_log_print(
                     3,
-                    b"PerryApp\0".as_ptr(),
-                    b"attach_root_to_activity: setContentView called\0".as_ptr(),
+                    c"PerryApp".as_ptr().cast(),
+                    c"attach_root_to_activity: setContentView called"
+                        .as_ptr()
+                        .cast(),
                 );
             }
         })
@@ -168,8 +172,8 @@ fn start_timer_pump() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"start_timer_pump: setting up 8ms pump\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"start_timer_pump: setting up 8ms pump".as_ptr().cast(),
         );
     }
 
@@ -210,8 +214,8 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
         unsafe {
             __android_log_print(
                 3,
-                b"PerryPump\0".as_ptr(),
-                b"nativePumpTick count=%llu\0".as_ptr(),
+                c"PerryPump".as_ptr().cast(),
+                c"nativePumpTick count=%llu".as_ptr().cast(),
                 count,
             );
         }
@@ -234,7 +238,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
 /// Unlike macOS/iOS, this does NOT block — the Activity keeps running.
 pub fn app_run(_app_handle: i64) {
     unsafe {
-        __android_log_print(3, b"PerryApp\0".as_ptr(), b"app_run: called\0".as_ptr());
+        __android_log_print(
+            3,
+            c"PerryApp".as_ptr().cast(),
+            c"app_run: called".as_ptr().cast(),
+        );
     }
 
     // The Activity owns the run loop and the pump (nativePumpTick) turns the

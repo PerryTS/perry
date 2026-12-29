@@ -490,7 +490,7 @@ unsafe fn builtin_proto_user_value(
 ///
 /// NOTE: This function is named js_native_call_method to avoid symbol collision
 /// with js_call_method in perry-jsruntime which handles V8 JavaScript values.
-
+///
 /// Apply form for method calls with spread arguments on dynamically-typed
 /// receivers (refs #421). Reads `args_array_handle` (a JS array containing
 /// v0.5.754: dispatch `obj[strKey](args)` — computed-key method call.
@@ -842,9 +842,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     // is `SYMBOL_MAGIC` in its own first four bytes — so screen on the object's
     // content, not on the header. `may_be_symbol_header` is exact in the
     // `false` direction, and a false `true` merely pays the registry probe.
-    if crate::symbol::may_be_symbol_header(ptr as *const u8)
-        && crate::symbol::is_registered_symbol(addr)
-    {
+    if crate::symbol::may_be_symbol_header(ptr) && crate::symbol::is_registered_symbol(addr) {
         return None;
     }
     let obj_type = crate::value::addr_class::try_read_gc_header_known_plausible(addr)?.obj_type;
@@ -1558,7 +1556,7 @@ unsafe fn native_call_method_tower_keyed(
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
             let result = crate::object::native_module_dispatch::run_native_module_method(
-                ns_ptr as *const ObjectHeader,
+                ns_ptr,
                 method_name,
                 ns_args.as_ptr(),
                 ns_args.len(),
@@ -2518,7 +2516,7 @@ unsafe fn native_call_method_tower_keyed(
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
             if super::class_handles::is_handle_method_not_run(result)
                 && !key.callee_text.is_null()
-                && super::native_this_alias::alias_lacks_method(object(), method_name)
+                && proto_dispatch::native_backing_lacks_method(object(), method_name)
             {
                 if let Some(result) =
                     handle_methods::call_inherited_method(object(), method_name, args_ptr, args_len)

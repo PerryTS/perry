@@ -84,8 +84,7 @@ pub(crate) unsafe fn try_construct(
     receiver.set_nanbox_f64(result);
     // The entry takes the already bound derived this. It neither forwards a
     // fixed parameter band nor replays any superclass field initializer.
-    let initialize =
-        crate::closure::body_call::js_bare_body_fn_unwind!(initializer as *const u8; a0);
+    let initialize = crate::closure::body_call::js_bare_body_fn_unwind!(initializer; a0);
     super::private_lexical_brand_push_for(
         crate::exception::frame_mark(),
         owner.get_nanbox_f64(),

@@ -23,3 +23,4 @@ pub(super) use own_data::{
     beside_prims, native_arm, not_unit_why, own_data_or_absent, own_data_or_absent_tok,
 };
 pub(crate) use ta_key::ta_key_miss;
+pub(super) use ta_key::typed_chain_kept;
