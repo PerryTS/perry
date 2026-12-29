@@ -778,6 +778,16 @@ unsafe fn certificate_instance() -> f64 {
     crate::object::js_object_create(prototype)
 }
 
+/// The export that makes the objects of node's internal `Hash` / `Hmac`.
+#[inline(always)]
+fn internal_hash_constructor(method: &str) -> Option<&'static str> {
+    match method {
+        "#Hash" => Some("Hash"),
+        "#Hmac" => Some("Hmac"),
+        _ => None,
+    }
+}
+
 #[inline(always)]
 pub(crate) unsafe fn nm_ctor_crypto(
     module: &str,
@@ -788,6 +798,7 @@ pub(crate) unsafe fn nm_ctor_crypto(
     if module != "crypto" {
         return None;
     }
+    let method = internal_hash_constructor(method).unwrap_or(method);
     match method {
         "Certificate" => Some(certificate_instance()),
         _ if method == "X509Certificate"
@@ -866,6 +877,11 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
         ("crypto", "createHmac") => {
             super::native_module_crypto_random::create_hmac_call(args_ptr, args_len)
         }
+        ("crypto", "#Hash" | "#Hmac") => super::native_module_crypto_random::stdlib_crypto_call(
+            internal_hash_constructor(method_name).unwrap_or(method_name),
+            args_ptr,
+            args_len,
+        ),
         // node:vm (createContext via #4050; rest #4079/#4087)
         ("crypto" | "crypto.webcrypto", _) => forwarded(
             super::native_module_crypto_random::stdlib_crypto_call(method_name, args_ptr, args_len),

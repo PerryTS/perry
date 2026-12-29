@@ -319,52 +319,84 @@ pub extern "C" fn js_array_concat_variadic(
             }
         }
     }
+    let recv_value = f64::from_bits(JSValue::pointer(recv as *const u8).bits());
+    let args = if args_ptr.is_null() || count <= 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(args_ptr, count as usize) }
+    };
+    if is_unbuilt_array(recv_value) || args.iter().copied().any(is_unbuilt_array) {
+        return concat_unbuilt(recv_value, args);
+    }
     // ECMA-262 §23.1.3.5 step 2: ArraySpeciesCreate(O, 0) runs BEFORE any
     // element is read — it fires the receiver's `constructor` / `@@species`
     // accessors (propagating a poisoned-getter throw) and throws TypeError on
     // a non-constructor species (test262 concat/create-ctor-poisoned,
     // create-ctor-non-object, create-non-array).
-    let recv_value = f64::from_bits(JSValue::pointer(recv as *const u8).bits());
     // #6386: size the result once. The hint is pure header peeks
     // (unobservable), so it runs before the observable species resolution
     // without reordering anything the spec sequences.
-    let cap_hint = unsafe { concat_capacity_hint(recv, args_ptr, count) };
+    let cap_hint = || unsafe { concat_capacity_hint(recv, args_ptr, count) };
     if !unsafe { crate::array::species::default_species_is_certain(recv_value) } {
         // The full resolution can run user code (a `constructor` getter, the
         // species constructor): the receiver and the arguments are rooted
         // there, and the result may be any object.
-        return unsafe { concat_with_species(recv, args_ptr, count, cap_hint) };
+        return unsafe { concat_with_species(recv, args_ptr, count, cap_hint()) };
     }
-    // The default species: ArrayCreate(0), sized once (#6386).
-    let result = unsafe { crate::array::species::default_species_array(0, cap_hint) };
-    // #6386 all-dense bulk path: the DEFAULT species ran (so the result is
-    // fresh, empty, and unfrozen — a custom `@@species` ctor can return a
-    // plain-typed array that is none of those; that is `concat_with_species`).
-    // When the spreadable gate is closed, and every source is a plain dense
-    // hole-free array (or a non-pointer single value), fill the pre-sized
-    // result with one copy pass and ONE layout/barrier rebuild — no
-    // per-source rebuild, no spreadable reads, no growth. Falls through
-    // (result still empty) when anything exotic shows up.
+    // #6386 all-dense bulk path: with the default species, the spreadable gate
+    // closed and every source a plain dense array (or a non-pointer single
+    // value), nothing the program can see runs: the result is born with its
+    // size and takes each source in one run. Anything else falls through.
     if !crate::symbol::concat_spreadable_symbol_ever_set()
-        && let Some(out) = unsafe { try_concat_all_dense(result, recv, args_ptr, count) }
+        && let Some(out) = unsafe { try_concat_all_dense(recv, args_ptr, count) }
     {
         return out;
     }
-    // Spreading can run getters that collect: root the arguments before the
-    // first append and read them back from the roots.
+    // The birth of the result and a getter of a source can collect: the
+    // receiver and the arguments are read from roots after each.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let arg_handles = if args_ptr.is_null() || count <= 0 {
-        Vec::new()
-    } else {
-        scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(args_ptr, count as usize) })
-    };
+    let recv = scope.root_raw_const_ptr(recv);
+    let arg_handles = scope.root_nanbox_f64_slice(args);
+    // The default species: ArrayCreate(0), sized once (#6386).
+    let (result, recv) = recv.across_const::<ArrayHeader, _>(|| unsafe {
+        crate::array::species::default_species_array(0, cap_hint())
+    });
     // The receiver itself is always spread (it's the array on which `.concat`
-    // was invoked). Materialize a clone to read its elements safely.
-    let mut result = append_spread_array(result, recv as *const ArrayHeader);
+    // was invoked).
+    let mut result = append_spread_array(result, recv);
     for handle in &arg_handles {
         result = append_concat_arg(result, handle.get_nanbox_f64());
     }
     result
+}
+
+/// Is `value` an array of `JSON.parse` whose elements are not all built?
+#[inline]
+fn is_unbuilt_array(value: f64) -> bool {
+    crate::value::addr_class::pointer_value_header(value.to_bits())
+        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY)
+}
+
+/// `concat` with a source that [`is_unbuilt_array`]. Building one can collect,
+/// so all of them are built first, with every source rooted; the program
+/// cannot see when that happens.
+#[cold]
+#[inline(never)]
+fn concat_unbuilt(recv: f64, args: &[f64]) -> *mut ArrayHeader {
+    let scope = RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let args = scope.root_nanbox_f64_slice(args);
+    for source in std::iter::once(&recv).chain(&args) {
+        let value = source.get_nanbox_f64();
+        if is_unbuilt_array(value) {
+            clean_arr_ptr(value.to_bits() as *const ArrayHeader);
+        }
+    }
+    // The caller's buffer, borrowed by `args` for the whole call, keeps the
+    // values alive where a scope is a no-op.
+    let built: Vec<f64> = args.iter().map(RuntimeHandle::get_nanbox_f64).collect();
+    let recv = crate::value::js_nanbox_get_pointer(recv.get_nanbox_f64()) as *const ArrayHeader;
+    js_array_concat_variadic(recv, built.as_ptr(), built.len() as i32)
 }
 
 /// `concat` for a receiver whose species needs the full resolution
@@ -1234,24 +1266,22 @@ unsafe fn dense_concat_array_source(src: *const ArrayHeader) -> Option<(*const A
 }
 
 /// #6386 all-dense bulk concat. Preconditions established by the caller: the
-/// result is a freshly allocated plain array (length 0) and the
-/// `isConcatSpreadable` gate is closed (so skipping the per-argument
-/// spreadable reads is unobservable). Validates every source in a first
-/// pass (pure reads), then — only if the pre-sized result can hold the total
-/// WITHOUT growing, so no allocation and hence no GC can occur mid-copy —
-/// copies everything and performs a single exact layout/barrier rebuild.
-/// Returns `None` with the result untouched (length still 0) when any
-/// precondition fails; the caller's spec-shaped per-source flow takes over.
+/// default species and a closed `isConcatSpreadable` gate (so skipping the
+/// per-argument spreadable reads is unobservable). Validates every source in a
+/// first pass (pure reads), then appends each to a result born with the total
+/// size: what the headers of the sources say about their elements settles the
+/// layout, the dense prefix and the barrier of the result
+/// ([`super::dense_append`]). Returns `None` with nothing done when any source
+/// is not plain; the caller's spec-shaped per-source flow takes over.
 unsafe fn try_concat_all_dense(
-    array: *mut ArrayHeader,
     recv: *const ArrayHeader,
     args_ptr: *const f64,
     count: i32,
 ) -> Option<*mut ArrayHeader> {
-    // Small fixed classification buffer: pass 1's validated (ptr, len) pairs
-    // feed pass 2 directly, so pass 2 has NO bail-out point — no side effect
-    // (string shared-demote) can be applied and then re-applied by the
-    // fallback path. Wider argument lists take the per-source flow.
+    use super::dense_append::{append_part, append_value, try_copy_birth};
+    // The checked sources: the receiver, then the arguments. An argument that
+    // is no array is one element, marked by a null source. Wider argument
+    // lists take the per-source flow.
     const MAX_DENSE_ARGS: usize = 8;
     let count = count.max(0) as usize;
     if count > MAX_DENSE_ARGS {
@@ -1262,18 +1292,18 @@ unsafe fn try_concat_all_dense(
     } else {
         std::slice::from_raw_parts(args_ptr, count)
     };
-    // Pass 1: validate every source and total the lengths. `None` in a slot
-    // marks a single-value (non-pointer) argument occupying one result slot.
     let (recv_src, recv_len) = dense_concat_array_source(recv)?;
-    let mut arg_sources: [Option<(*const ArrayHeader, u32)>; MAX_DENSE_ARGS] =
-        [None; MAX_DENSE_ARGS];
+    let mut sources = [std::ptr::null::<ArrayHeader>(); MAX_DENSE_ARGS];
     let mut total: u64 = recv_len as u64;
-    for (i, &arg) in args.iter().enumerate() {
+    for (source, &arg) in sources.iter_mut().zip(args) {
         let bits = arg.to_bits();
         if bits >> 48 == 0x7FFD {
             let (src, len) =
                 dense_concat_array_source((bits & 0x0000_FFFF_FFFF_FFFF) as *const ArrayHeader)?;
-            arg_sources[i] = Some((src, len));
+            if src.is_null() {
+                return None;
+            }
+            *source = src;
             total += len as u64;
         } else {
             // Non-pointer value (number / string-by-tag / bool / undefined /
@@ -1285,39 +1315,39 @@ unsafe fn try_concat_all_dense(
         return None;
     }
     let total = total as u32;
-    if total > (*array).capacity {
-        return None;
-    }
-    // Pass 2: copy. Nothing below allocates or bails, so no GC can move a
-    // source or the result mid-copy and no shared-demote runs twice — which
-    // is what makes the single deferred rebuild sound.
-    let dst = crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
-    let mut off: usize = 0;
-    let copy_array = |src: *const ArrayHeader, len: u32, off: &mut usize| {
-        if len == 0 {
-            return;
+    // Nothing below the birth allocates, and nothing the program can see ran
+    // since the sources were checked.
+    let fill = |array: *mut ArrayHeader, recv: *const ArrayHeader, args: &[f64], sources: &[_]| {
+        if !recv.is_null() {
+            append_part(array, recv, 0, (*recv).length);
         }
-        let elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
-        // GC_STORE_AUDIT(BARRIERED): all-dense concat bulk copy; one exact
-        // layout/barrier rebuild follows after all sources are copied.
-        std::ptr::copy_nonoverlapping(elems, dst.add(*off), len as usize);
-        *off += len as usize;
+        for (&arg, &source) in args.iter().zip(sources) {
+            let source: *const ArrayHeader = source;
+            if source.is_null() {
+                append_value(array, arg);
+            } else {
+                append_part(array, source, 0, (*source).length);
+            }
+        }
+        array
     };
-    copy_array(recv_src, recv_len, &mut off);
-    for (i, &arg) in args.iter().enumerate() {
-        if let Some((src, len)) = arg_sources[i] {
-            copy_array(src, len, &mut off);
-        } else {
-            // GC_STORE_AUDIT(BARRIERED): scalar concat arg into the result;
-            // same single exact layout/barrier rebuild as the bulk copy above
-            // runs after all elements are in place.
-            std::ptr::write(dst.add(off), arg);
-            off += 1;
+    let young = try_copy_birth(total);
+    if !young.is_null() {
+        return Some(fill(young, recv_src, args, &sources));
+    }
+    // This birth can collect: every source is read again from its root.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_raw_const_ptr(recv_src);
+    let handles = scope.root_nanbox_f64_slice(args);
+    let (array, recv) = recv.across_const::<ArrayHeader, _>(|| js_array_alloc(total));
+    let mut values = [0f64; MAX_DENSE_ARGS];
+    for ((value, source), handle) in values.iter_mut().zip(&mut sources).zip(&handles) {
+        *value = handle.get_nanbox_f64();
+        if !source.is_null() {
+            *source = clean_arr_ptr((value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const _);
         }
     }
-    (*array).length = total;
-    crate::array::rebuild_array_layout_exact(array);
-    Some(array)
+    Some(fill(array, clean_arr_ptr(recv), &values[..count], &sources))
 }
 
 /// Bulk fast path for `append_spread_array` (#6386): a plain, dense,

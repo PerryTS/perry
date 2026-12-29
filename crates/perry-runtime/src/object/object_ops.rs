@@ -60,7 +60,9 @@ pub(crate) use descriptor_helpers::{
 // The rooted-decode tests prove the fast path itself runs.
 #[cfg(test)]
 pub(crate) use descriptor_helpers::try_decode_descriptor;
+pub use prototype::constructor_prototype_value;
 pub(crate) use prototype::get_prototype_of_resolved;
+pub(crate) use prototype::handle_prototype;
 pub(crate) use prototype::native_export_prototype_value;
 // Module-private `unsafe fn value_is_callable` (descriptor_helpers): used by the
 // object_ops children (`accessors.rs`, `descriptor_helpers.rs`) but NOT
