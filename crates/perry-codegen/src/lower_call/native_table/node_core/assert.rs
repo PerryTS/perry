@@ -69,7 +69,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "equal",
         class_filter: None,
         runtime: "js_assert_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -78,7 +78,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notEqual",
         class_filter: None,
         runtime: "js_assert_not_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -87,7 +87,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "strictEqual",
         class_filter: None,
         runtime: "js_assert_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -96,7 +96,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notStrictEqual",
         class_filter: None,
         runtime: "js_assert_not_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -105,7 +105,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "deepEqual",
         class_filter: None,
         runtime: "js_assert_deep_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -114,7 +114,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notDeepEqual",
         class_filter: None,
         runtime: "js_assert_not_deep_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -123,7 +123,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "deepStrictEqual",
         class_filter: None,
         runtime: "js_assert_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -132,7 +132,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "partialDeepStrictEqual",
         class_filter: None,
         runtime: "js_assert_partial_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -141,7 +141,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notDeepStrictEqual",
         class_filter: None,
         runtime: "js_assert_not_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -150,7 +150,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "match",
         class_filter: None,
         runtime: "js_assert_match",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -159,7 +159,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "doesNotMatch",
         class_filter: None,
         runtime: "js_assert_does_not_match",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -231,7 +231,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "equal",
         class_filter: None,
         runtime: "js_assert_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -240,7 +240,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notEqual",
         class_filter: None,
         runtime: "js_assert_not_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -249,7 +249,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "deepEqual",
         class_filter: None,
         runtime: "js_assert_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -258,7 +258,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notDeepEqual",
         class_filter: None,
         runtime: "js_assert_not_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -267,7 +267,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "strictEqual",
         class_filter: None,
         runtime: "js_assert_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -276,7 +276,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notStrictEqual",
         class_filter: None,
         runtime: "js_assert_not_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -285,7 +285,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "deepStrictEqual",
         class_filter: None,
         runtime: "js_assert_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -294,7 +294,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "partialDeepStrictEqual",
         class_filter: None,
         runtime: "js_assert_partial_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -303,7 +303,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "notDeepStrictEqual",
         class_filter: None,
         runtime: "js_assert_not_deep_strict_equal",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -312,7 +312,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "match",
         class_filter: None,
         runtime: "js_assert_match",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
@@ -321,7 +321,7 @@ pub(crate) const NODE_CORE_ASSERT_ROWS: &[NativeModSig] = &[
         method: "doesNotMatch",
         class_filter: None,
         runtime: "js_assert_does_not_match",
-        args: &[NA_F64, NA_F64, NA_F64],
+        args: &[NA_F64, NA_F64, NA_F64_OR_HOLE],
         ret: NR_F64,
     },
     NativeModSig {
