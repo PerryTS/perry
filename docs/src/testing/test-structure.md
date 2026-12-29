@@ -77,7 +77,7 @@ never, without an error:
 | List | Files |
 |---|---|
 | `tests/features/feature_matrix.toml` | `tests/features/probes/**/*.ts` |
-| `benchmarks/compiler_output/workloads.toml` | `benchmarks/compiler_output/fixtures/**/*.ts` |
+| `benchmarks/gates/compiler_output/workloads.toml` | `benchmarks/gates/compiler_output/fixtures/**/*.ts` |
 | `tests/integration/wasi/p1-host/cases.txt` | `tests/integration/wasi/p1-host/cases/*.ts` |
 | A `mod` line in the parent module | Rust test files below the first level of `tests/` |
 

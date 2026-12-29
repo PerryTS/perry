@@ -73,7 +73,7 @@ depends on the code: Perry wins some benchmarks against Node.js and Bun and lose
 <summary><b>Results of the published suite</b></summary>
 
 <!-- public-node-bun:start -->
-Generated from [`benchmarks/results/public-node-bun-v1.json`](benchmarks/results/public-node-bun-v1.json) at Perry commit `b77aba63433b`.
+Generated from [`public-node-bun-v1.json`](https://github.com/PerryTS/perry/blob/8c2476b936/benchmarks/results/public-node-bun-v1.json) at Perry commit `b77aba63433b`.
 Lower wall-clock median is better; every row includes complete raw samples and passed correctness checks. Medians within 5% of a peer count as a tie with it.
 
 | Benchmark | Perry | Node.js | Bun | Result | What it tests |

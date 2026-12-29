@@ -432,14 +432,10 @@ pub(crate) extern "C" fn timers_promises_set_interval(
 
 // ── node:timers namespace (`import * as timers from "node:timers"`) ──────────
 // Route to the SAME global timer runtime fns the bare globals use, so
-// `timers.setTimeout(...)` matches `setTimeout(...)`. NOTE: named imports
-// (`import { setTimeout } from "node:timers"`) deliberately bypass this and
-// keep the codegen global fast-path (which handles `setTimeout(fn, delay,
-// ...args)` varargs) — compile.rs skips registering node:timers named imports
-// as submodule exports. Refs #1213.
-fn callback_arg_to_i64(v: f64) -> i64 {
-    (v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64
-}
+// `timers.setTimeout(...)` matches `setTimeout(...)`. NOTE: a named import that
+// keeps its name (`import { setTimeout } from "node:timers"`) bypasses this for
+// the codegen global fast-path; an aliased one (`setTimeout as st`) lands here
+// (`timers_named_route` in the compile driver). Refs #1213.
 
 fn rest_array_values(rest: f64) -> Vec<f64> {
     let value = JSValue::from_bits(rest.to_bits());
@@ -466,7 +462,7 @@ pub(crate) extern "C" fn timers_ns_set_timeout(
     let args = rest_array_values(rest);
     crate::value::js_nanbox_pointer(unsafe {
         crate::timer::js_set_timeout_callback_args(
-            callback_arg_to_i64(cb),
+            crate::timer::js_timer_validate_callback(cb, 0),
             ms,
             args.as_ptr(),
             args.len() as i32,
@@ -483,7 +479,7 @@ pub(crate) extern "C" fn timers_ns_set_interval(
     let args = rest_array_values(rest);
     crate::value::js_nanbox_pointer(unsafe {
         crate::timer::js_set_interval_callback_args(
-            callback_arg_to_i64(cb),
+            crate::timer::js_timer_validate_callback(cb, 1),
             ms,
             args.as_ptr(),
             args.len() as i32,
@@ -499,7 +495,7 @@ pub(crate) extern "C" fn timers_ns_set_immediate(
     let args = rest_array_values(rest);
     crate::value::js_nanbox_pointer(unsafe {
         crate::timer::js_set_immediate_callback_args(
-            callback_arg_to_i64(cb),
+            crate::timer::js_timer_validate_callback(cb, 2),
             args.as_ptr(),
             args.len() as i32,
         )

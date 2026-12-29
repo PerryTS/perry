@@ -18,7 +18,7 @@ cd "$ROOT"
 
 PERRY_BIN="${PERRY_BIN:-$ROOT/target/release/perry}"
 NODE_BIN="${NODE_BIN:-node}"
-KERNEL_DIR="$ROOT/benchmarks/app-patterns/kernels"
+KERNEL_DIR="$ROOT/benchmarks/apps"
 
 # `PERRY_NO_AUTO_OPTIMIZE` would defeat the entire point of this gate, and it is
 # set by several sibling scripts and CI jobs. Refuse rather than inherit it.

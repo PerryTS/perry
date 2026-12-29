@@ -183,7 +183,7 @@ jobs:
             exit 0
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files"             --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/app-patterns/kernels/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
+          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/apps/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -361,7 +361,7 @@ jobs:
 
           echo "::group::batch.ts — diff mode across 3 codegen units"
           run batch_diff -- env PERRY_LLVM_INPROCESS=diff PERRY_CODEGEN_UNITS=3 \
-            "$BIN" benchmarks/app-patterns/kernels/batch.ts -o "${W}/batch_diff"
+            "$BIN" benchmarks/apps/batch.ts -o "${W}/batch_diff"
           assert_grep "ir-diff. OK.*3 units" "${W}/batch_diff.err" \
             "The multi-unit split must be exercised; a single-unit verdict here would be a narrower test wearing the same name."
           echo "::endgroup::"
@@ -2498,7 +2498,7 @@ jobs:
           # `.github/actions/setup-llvm23/` is in the list because it configures
           # the LLVM the gate's compiler is built against — a change there can
           # move the generated code without touching a single line under crates/.
-          if grep -qE '^(crates/|benchmarks/app-patterns/|scripts/test/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/apps/|scripts/test/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change can affect a compiled app; running the kernels."
           else
@@ -2678,172 +2678,28 @@ jobs:
         uses: ./.github/actions/perry/oven-sh/setup-bun
         with:
           bun-version: '1.3.14'
-      - name: Install pinned HTTP load generator
-        run: cargo install oha --version 1.15.0 --locked
       - name: Build release perry
         run: cargo build --release
       - name: Run benchmarks (median of 5 runs)
+        run: |
+          mkdir -p .bench-results
+          # A wrong output or a failed case is in the result, and the next step refuses it.
+          python3 benchmarks/bench.py run language arrays strings json classes gc async http \
+            --against node,bun --runs 5 --out .bench-results/current.json \
+            | tee .bench-results/output.txt || true
+      - name: Compare with the limits of benchmarks/baseline.json
         id: compare
         run: |
-          # The default runner shell is `bash -e` WITHOUT pipefail, so the
-          # `compare.sh | tee` pipeline below would otherwise report tee's
-          # exit status and swallow a hard-fail regression exit.
           set -o pipefail
-
-          # Release tags: hard-fail. Everything else: warn-only.
-          if [[ "$IS_RELEASE" == "true" ]]; then
-            WARN_FLAG=""
-            echo "Mode: RELEASE GATE (hard-fail on regressions)"
-          else
-            WARN_FLAG="--warn-only"
-            echo "Mode: warn-only (non-blocking)"
-          fi
-
-          mkdir -p .bench-results
-
-          # Run full suite (15 base benchmarks + 9 regression-probe benchmarks)
-          ./benchmarks/compare.sh \
-            --full \
-            --runs 5 \
-            --json-out .bench-results/current.json \
-            --speed-threshold 20 \
-            --memory-threshold 30 \
-            $WARN_FLAG \
-            | tee .bench-results/output.txt
-
-          # Capture status for the summary job
-          if python3 - <<'PY'
-          import json
-          cur = json.load(open(".bench-results/current.json"))
-          raise SystemExit(0 if any(
-              entry.get("correctness", {}).get("status") == "fail"
-              for entry in cur.get("benchmarks", {}).values()
-          ) else 1)
-          PY
-          then
-            echo "status=invalid" >> "$GITHUB_OUTPUT"
-          elif grep -q "REGRESSION" .bench-results/output.txt; then
-            echo "status=regression" >> "$GITHUB_OUTPUT"
-          elif grep -q "improvement" .bench-results/output.txt; then
-            echo "status=improved" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=ok" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Track deterministic Fastify HTTP signals
-        if: always()
-        env:
-          HONEST_BENCH_ONLY: '4'
-          HONEST_BENCH_WARMUP: '1'
-          HONEST_BENCH_MEASURED: '5'
-          HONEST_BENCH_HTTP_WARMUP_DUR: '5s'
-          HONEST_BENCH_HTTP_DURATION: '15s'
-          HONEST_BENCH_HTTP_CONC: '10'
-        run: |
-          test -x target/release/perry
-          export HONEST_BENCH_OHA="$(command -v oha)"
-          ./benchmarks/honest_bench/run.sh
-          cp benchmarks/honest_bench/results/results.json .bench-results/http-fastify-raw.json
-          cp benchmarks/honest_bench/results/metadata.json .bench-results/http-fastify-metadata.json
-          python3 benchmarks/benchmark_gate.py http-summary \
-            --input .bench-results/http-fastify-raw.json \
-            --metadata .bench-results/http-fastify-metadata.json \
-            --samples 5 \
-            --output .bench-results/http-fastify.json
-      - name: Generate GitHub Actions summary
-        if: always()
-        run: |
-          python3 <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os
-          cur_path = ".bench-results/current.json"
-          base_path = "benchmarks/baseline.json"
-          if not os.path.exists(cur_path):
-              print("## Benchmark run failed")
-              print("No current results JSON produced.")
-              exit(0)
-          from benchmarks.benchmark_gate import evaluate_regressions, load_artifact
-
-          cur = load_artifact(cur_path)
-          base = load_artifact(base_path) if os.path.exists(base_path) else {"benchmarks": {}}
-          gate = evaluate_regressions(base, cur, speed_threshold_pct=20, memory_threshold_pct=30)
-          gate_rows = {row.name: row for row in gate.rows}
-          mode = "RELEASE GATE" if os.environ.get("IS_RELEASE") == "true" else "tracking (warn-only)"
-
-          print(f"## Performance Regression Check — {mode}")
-          print()
-          print(f"- Baseline commit: `{base.get('commit','?')}`")
-          print(f"- Current commit:  `{cur.get('commit','?')}`")
-          print(f"- Runner: macos-15 / median of 5 runs")
-          for runtime, metadata in cur.get("runtimes", {}).items():
-              availability = metadata.get("version") if metadata.get("available") else "unavailable"
-              command = " ".join(metadata.get("command", []))
-              print(f"- {runtime.title()}: `{availability}` via `{command}`")
-          print()
-          def md(value):
-              return str(value).replace("|", "\\|")
-
-          def evidence(correctness):
-              status = correctness.get("status", "unchecked")
-              if status == "fail":
-                  parts = []
-                  expected = correctness.get("expected_lines") or []
-                  actual = correctness.get("actual_lines") or []
-                  if expected:
-                      parts.append("expected " + ", ".join(f"`{md(line)}`" for line in expected))
-                  if actual:
-                      parts.append("actual " + ", ".join(f"`{md(line)}`" for line in actual))
-                  reason = correctness.get("reason")
-                  if reason:
-                      parts.append(md(reason))
-                  return "<br>".join(parts)
-              lines = correctness.get("expected_lines") or correctness.get("actual_lines") or []
-              if lines:
-                  return "<br>".join(f"`{md(line)}`" for line in lines)
-              return md(correctness.get("reason", ""))
-
-          def dist(entry, runtime, metric="wall_ms"):
-              values = entry.get("runtimes", {}).get(runtime, {}).get(metric)
-              if not values:
-                  return "-"
-              return f"{values['median']} [{values['min']}–{values['p95']}]"
-
-          def ratio(entry, peer):
-              values = entry.get("ratios", {}).get(f"perry_to_{peer}")
-              return "-" if not values else values.get("wall_time", "-")
-
-          print("| Benchmark | Correctness | Evidence | Perry ms med [min–p95] | Node | Bun | P/Node | P/Bun | Noise | Δ Speed | Perry RAM KB |")
-          print("|-----------|-------------|----------|------------------------:|-----:|----:|-------:|------:|------:|--------:|-------------:|")
-          for name, c in cur["benchmarks"].items():
-              correctness = c.get("correctness", {
-                  "status": "unchecked",
-                  "reference": "none",
-                  "actual_lines": [],
-                  "expected_lines": [],
-                  "reason": "no correctness report",
-              })
-              correctness_status = correctness.get("status", "unchecked")
-              correctness_evidence = evidence(correctness)
-              row = gate_rows[name]
-              d_speed = "-" if row.speed_delta_pct is None else f"{row.speed_delta_pct:+.1f}% ({row.status})"
-              if correctness_status == "fail":
-                  d_speed = "invalid"
-              print(f"| `{name}` | {correctness_status} | {correctness_evidence} | {dist(c, 'perry')} | {dist(c, 'node')} | {dist(c, 'bun')} | {ratio(c, 'node')} | {ratio(c, 'bun')} | {row.speed_noise_ms:.1f} ms | {d_speed} | {dist(c, 'perry', 'rss_kb')} |")
-
-          http_path = ".bench-results/http-fastify.json"
-          if os.path.exists(http_path):
-              http = json.load(open(http_path))
-              print()
-              print("## Fastify HTTP tracking")
-              print()
-              print("Fixed loopback load: 1 warmup, 5 × 15s samples, concurrency 10. No HTTP performance threshold is applied; missing or unhealthy samples still fail collection.")
-              print()
-              print("| Kernel | Runtime | RPS med [min–p95] | p50 ms | p95 ms | p99 ms |")
-              print("|--------|---------|------------------:|-------:|-------:|-------:|")
-              for workload, workload_data in http["workloads"].items():
-                  kernel = workload.removeprefix("http_fastify_")
-                  for runtime, runtime_data in workload_data["runtimes"].items():
-                      rps = runtime_data["rps"]
-                      print(f"| `{kernel}` | {runtime} | {rps['median']} [{rps['min']}–{rps['p95']}] | {runtime_data['p50_ms']['median']} | {runtime_data['p95_ms']['median']} | {runtime_data['p99_ms']['median']} |")
-          PY
+          # Release tags fail on a regression; every other run only reports it.
+          warn=(--warn-only)
+          [[ "$IS_RELEASE" != "true" ]] || warn=()
+          code=0
+          python3 benchmarks/bench.py check .bench-results/current.json ${warn[@]+"${warn[@]}"} \
+            | tee .bench-results/check.txt || code=$?
+          sed -n 's/^status: /status=/p' .bench-results/check.txt >> "$GITHUB_OUTPUT"
+          { cat .bench-results/check.txt; echo; cat .bench-results/output.txt; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
       - name: Upload benchmark results
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -2852,9 +2708,7 @@ jobs:
           path: |
             .bench-results/current.json
             .bench-results/output.txt
-            .bench-results/http-fastify.json
-            .bench-results/http-fastify-raw.json
-            .bench-results/http-fastify-metadata.json
+            .bench-results/check.txt
             benchmarks/baseline.json
           retention-days: 90
     needs:
@@ -2929,7 +2783,7 @@ jobs:
           with open(".bench-results/binary-sizes.json", "w") as f:
               json.dump(current, f, indent=2)
 
-          baseline_path = "benchmarks/binary-size-baseline.json"
+          baseline_path = "benchmarks/size/archive-baseline.json"
           baseline = json.load(open(baseline_path)) if os.path.exists(baseline_path) else {"sizes": {}}
 
           is_release = os.environ.get("IS_RELEASE") == "true"
@@ -3113,7 +2967,7 @@ jobs:
             echo "No improvements to commit"
             exit 0
           fi
-          cp .bench-results/current.json benchmarks/baseline.json
+          python3 benchmarks/bench.py check .bench-results/current.json --update
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add benchmarks/baseline.json
@@ -3432,7 +3286,7 @@ jobs:
           # hot path, and the whole point of this gate is that such a change
           # does not announce itself. The filter exists only to spare docs-only
           # PRs a compiler build.
-          if grep -qE '^(crates/|benchmarks/tls-budget/|scripts/test/tls_budget_(gate\.sh|check\.py)$|scripts/check/check_thread_locals\.py$|Cargo\.(toml|lock)$|\.github/workflows/(tls-budget|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/gates/tls-budget/|scripts/test/tls_budget_(gate\.sh|check\.py)$|scripts/check/check_thread_locals\.py$|Cargo\.(toml|lock)$|\.github/workflows/(tls-budget|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches a path that can move thread-local access cost."
           else

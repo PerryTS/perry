@@ -421,7 +421,9 @@ pub(crate) unsafe fn nm_attach_domain(name: &str, value: f64, _addr: usize) -> f
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_fs(name: &str, value: f64, _addr: usize) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let ctor = scope.root_nanbox_f64(attach("fs", name, value));
+    let ctor = scope.root_nanbox_f64(value);
+    callable_exports::attach_fs_members(name, ctor.get_nanbox_f64());
+    attach("fs", name, ctor.get_nanbox_f64());
     if name.ends_with("Stream") {
         crate::fs::install_stream_methods(name, prototype(ctor.get_nanbox_f64()));
     }
@@ -496,7 +498,12 @@ extern "C" fn own_static_thunk(
     };
     let ptr = provider.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        let (module, method) = if kind == 3 {
+            ("crypto", "ECDH.convertKey")
+        } else {
+            ("net", method)
+        };
+        return crate::object::native_module_dispatch::missing_provider(module, method);
     }
     // The provider reads these slots across allocations; expose rewriteable
     // argument cells to the collector rather than copying unrooted doubles.

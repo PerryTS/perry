@@ -24,7 +24,7 @@ Each script describes its options in its first lines or with `--help`.
 | `gc/` | Checks of the moving collector | `gc_repsel_matrix.sh`, `gc_schedule_fuzz.sh`, `gc_root_dominance_corpus.sh` |
 | `gc_call_effects/` | The sidecars Perry needs beside its archives | `sidecars.sh target/<profile>` |
 | `wasi/` | WASI toolchain, runtime, checks and packages | `wasi_toolchain.sh`, `wasi_build_runtime.py`, `wasi_run.py` |
-| `bench/` | Speed, memory and size comparisons | `package_bench.py`, `measure_linux_rss_ab.py`, `web_runtime_size.py` |
+| `bench/` | Speed, memory and size comparisons | `measure_linux_rss_ab.py`, `web_runtime_size.py` |
 | `generate/` | Files made from Node or from the sources | `gen_feature_matrix.py`, `gen_parity_gaps.py` |
 | `debug/` | Tools for one investigation | `capture_linux_incident.py`, `typed_feedback_profile.py`, `top_births/` |
 | `deps/` | Dependency and tool updates, with their waiting period | `npm run update`, `npm run soak`, `npm run actions:update` |

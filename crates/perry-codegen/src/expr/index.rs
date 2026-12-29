@@ -236,7 +236,7 @@ pub(crate) fn lower_index_set_fast(
     // they are now applied only when it is the one being emitted, so a
     // `boolean[]` store reaches the same inline guard instead of paying
     // `js_typed_feedback_plain_array_index_set_guard` per element: ~41% of such
-    // a loop, and the reason `benchmarks/suite/11_prime_sieve.ts` sits on the
+    // a loop, and the reason `benchmarks/arrays/prime-sieve.ts` sits on the
     // call tier for its whole run.
     let inline_write_tier = !super::typed_feedback_emission_enabled();
     let cold_guard_idx = if inline_write_tier {

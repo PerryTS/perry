@@ -879,6 +879,12 @@ extern "C" fn cluster_worker_kill(
         let _ = crate::os_hook_slots::js_process_kill(crate::os::js_process_pid(), signal);
         return TAG_UNDEFINED_F64;
     }
+    // Node's primary sends `signo || "SIGTERM"`: 0 is no liveness check here.
+    let signal = if crate::value::js_is_truthy(signal) == 0 {
+        TAG_UNDEFINED_F64
+    } else {
+        signal
+    };
     let _ = crate::child_process::cp_method_kill(std::ptr::null(), this, signal);
     TAG_UNDEFINED_F64
 }

@@ -402,3 +402,35 @@ fn a_top_level_return_is_commonjs_unless_declared_esm() {
         );
     }
 }
+
+/// A file that is CommonJS only because of its top-level `this`.
+#[test]
+fn a_top_level_this_is_commonjs_in_a_declared_or_installed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let installed = dir.path().join("node_modules/old/index.js");
+    let source = "(function () { this.lib = 1; }).call(this);";
+    assert!(is_commonjs_file(source, &dir.path().join("a.cjs")));
+    assert!(is_commonjs_file(source, &installed));
+    assert!(!is_commonjs_file(source, &dir.path().join("a.js")));
+    assert!(!is_commonjs_file(source, &dir.path().join("a.mjs")));
+    assert!(!is_commonjs_file(
+        "(function () { this.lib = 1; })();",
+        &installed
+    ));
+    // The text searches lose the `export` behind this regular expression.
+    let helpers = "var __assign = (this && this.__assign) || Object.assign;\n\
+                   export function quoted(s) { return s; }\n";
+    let hidden = helpers.replace("export", "if (__assign) /'/.test('x');\nexport");
+    for esm in [helpers, &hidden] {
+        assert!(!is_commonjs_file(esm, &installed), "{esm}");
+    }
+    assert!(!is_commonjs_file("/'/.test(this); await 1;", &installed));
+    assert!(!is_commonjs_file(
+        "/'/.test(this); import.meta.url;",
+        &installed
+    ));
+    assert!(!is_commonjs_file(
+        "export const a = 1; (() => this)();",
+        &installed
+    ));
+}

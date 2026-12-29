@@ -23,9 +23,9 @@
 #     traced workloads emit a copied-minor fallback evidence report.
 #   - targeted low-pressure benchmarks are compiled into $TMPDIR and run
 #     under /usr/bin/time:
-#       $PERRY compile --no-cache benchmarks/suite/07_object_create.ts -o $TMPDIR/07_object_create
-#       $PERRY compile --no-cache benchmarks/suite/12_binary_trees.ts -o $TMPDIR/12_binary_trees
-#       $PERRY compile --no-cache benchmarks/suite/bench_gc_pressure.ts -o $TMPDIR/bench_gc_pressure
+#       $PERRY compile --no-cache benchmarks/classes/create.ts -o $TMPDIR/07_object_create
+#       $PERRY compile --no-cache benchmarks/gc/binary-trees.ts -o $TMPDIR/12_binary_trees
+#       $PERRY compile --no-cache benchmarks/gc/short-lived.ts -o $TMPDIR/bench_gc_pressure
 #     Gates: 07_object_create <= 10 ms / 64 MB RSS,
 #            12_binary_trees <= 10 ms / 64 MB RSS,
 #            bench_gc_pressure <= 80 ms / 128 MB RSS.
@@ -1573,7 +1573,7 @@ run_target_collector_architecture_gates() {
         "closure_heavy|243150|$workloads_dir/closure_heavy.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
         "async_promise_closures|18540|$workloads_dir/async_promise_closures.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
         "large_object_barriers|36052|$workloads_dir/large_object_barriers.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
-        "raw_numeric_layouts|71|benchmarks/compiler_output/fixtures/raw_numeric_layout_smoke.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
+        "raw_numeric_layouts|71|benchmarks/gates/compiler_output/fixtures/raw_numeric_layout_smoke.ts|PERRY_GC_FORCE_EVACUATE=1 PERRY_GC_VERIFY_EVACUATION=1"
     )
 
     local report_args=()
@@ -1880,9 +1880,9 @@ echo ""
 echo "=== Targeted low-pressure benchmark gates ==="
 echo "  Commands: $PERRY compile --no-cache <benchmark.ts> -o \$TMPDIR/<name>; /usr/bin/time <binary>"
 echo "  Thresholds: 07_object_create <= 10ms/64MB, 12_binary_trees <= 10ms/64MB, bench_gc_pressure <= 80ms/128MB"
-run_benchmark_gate benchmarks/suite/07_object_create.ts 10 64
-run_benchmark_gate benchmarks/suite/12_binary_trees.ts 10 64
-run_benchmark_gate benchmarks/suite/bench_gc_pressure.ts 80 128
+run_benchmark_gate benchmarks/classes/create.ts 10 64
+run_benchmark_gate benchmarks/gc/binary-trees.ts 10 64
+run_benchmark_gate benchmarks/gc/short-lived.ts 80 128
 
 echo ""
 echo "=== Summary ==="

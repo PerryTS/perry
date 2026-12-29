@@ -1,0 +1,1 @@
+`execFile` and `execFileSync` honor the `shell` option, also promisified. They ran the file directly, so a command line such as `execFile("echo a | cat", { shell: true })` failed. A child that `exec` starts has the name of the shell as the caller gave it. `exec`, `execFile` and their sync forms check `killSignal` as Node does.

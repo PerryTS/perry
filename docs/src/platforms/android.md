@@ -20,6 +20,10 @@ perry compile app.ts -o app --target android   # only the library with your prog
 makes that directory again each time, so do not edit it. For an emulator on an Intel or AMD computer, compile with
 `--target android-x86_64`.
 
+Android needs a Gradle project because the app holds more than your program: Kotlin code, resources and Google
+libraries, which Gradle compiles, packs and signs. An iOS `.app` is a folder with the program, an `Info.plist` and
+resources, so Perry writes it without an Xcode project.
+
 `perry setup android` saves the signing key and `perry publish android` uploads the app to Google Play. The settings
 are in [`[android]`](../cli/perry-toml.md#android) of `perry.toml`.
 
