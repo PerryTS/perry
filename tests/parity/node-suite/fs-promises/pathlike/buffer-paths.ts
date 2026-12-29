@@ -1,7 +1,10 @@
 import * as fsp from "node:fs/promises";
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fsp_buffer_paths";
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fsp_buffer_paths-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 try { await fsp.rm(Buffer.from(ROOT), { recursive: true, force: true }); } catch (_e) {}
 await fsp.mkdir(Buffer.from(ROOT), { recursive: true });
 const p = Buffer.from(ROOT + "/file.txt");

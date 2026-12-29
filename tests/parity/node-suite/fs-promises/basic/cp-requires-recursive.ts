@@ -1,9 +1,11 @@
 import { cp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_cp_requires_recursive";
-try { await rm(ROOT, { recursive: true, force: true }); } catch (_e) {}
-await mkdir(ROOT, { recursive: true });
+const ROOT = mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_cp_requires_recursive-"));
+process.on("exit", () => rmSync(ROOT, { recursive: true, force: true }));
 const src = ROOT + "/src";
 const dest = ROOT + "/dest";
 await mkdir(src);

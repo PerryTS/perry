@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_mkdtemp_encoding_buffer";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_mkdtemp_encoding_buffer-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const syncDir = fs.mkdtempSync(ROOT + "/sync-", { encoding: "buffer" });
 console.log("mkdtempSync buffer encoding is buffer:", Buffer.isBuffer(syncDir));

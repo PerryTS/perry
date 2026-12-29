@@ -82,7 +82,12 @@ correctness input, so regenerate the snapshot on the pinned Node, on Linux
 
 `scripts/parity.py` reads `// parity-<key>: <value>` comment lines from a case:
 `argv`, `node-argv`, `compile-argv` (options of `perry compile`), `env`
-(space-separated `KEY=VALUE`), `skip` and `rlimit-as-mb`.
+(space-separated `KEY=VALUE`), `skip` and `rlimit-as-mb`. `$TMPDIR` in `node-argv` is the
+temporary folder of the case.
+
+A case writes only below `os.tmpdir()`, in a folder of its own from `mkdtempSync` that it
+deletes in the end. The runner gives each program an empty temporary folder and deletes it,
+also after a failure, a time limit or an interrupted run.
 
 The full sweep executes a source file only when it is a self-contained,
 terminating program whose output can be compared with Node (or with a committed

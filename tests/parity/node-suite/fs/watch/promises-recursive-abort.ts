@@ -1,8 +1,10 @@
 import * as fs from "node:fs";
 import { watch } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_promises_watch_recursive";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_promises_watch_recursive-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(ROOT + "/sub", { recursive: true });
 
 const normalize = (name) => String(name).replaceAll("\\", "/");

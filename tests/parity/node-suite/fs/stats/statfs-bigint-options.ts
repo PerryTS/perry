@@ -1,8 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_statfs_bigint_options";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-fs.mkdirSync(ROOT, { recursive: true });
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_statfs_bigint_options-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const fields = ["type", "bsize", "blocks", "bfree", "bavail", "files", "ffree"];
 

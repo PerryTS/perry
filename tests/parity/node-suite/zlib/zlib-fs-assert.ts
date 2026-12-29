@@ -8,6 +8,9 @@
 import zlib from "node:zlib";
 import { writeFile, open } from "node:fs/promises";
 import assert from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 async function main() {
   // ── #2935 zlib level option ───────────────────────────────────────────
@@ -37,8 +40,11 @@ async function main() {
   }
 
   // ── #2752 closed FileHandle truncate -> EBADF ─────────────────────────
-  await writeFile("/tmp/perry_zfa_test.txt", "abc");
-  const fh = await open("/tmp/perry_zfa_test.txt", "r+");
+  const dir = mkdtempSync(join(tmpdir(), "perry_zfa-"));
+  process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const file = dir + "/test.txt";
+  await writeFile(file, "abc");
+  const fh = await open(file, "r+");
   await fh.close();
   try {
     await fh.truncate(1);

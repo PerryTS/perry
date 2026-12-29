@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
 import { spawn } from "perry/thread";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 async function run() {
-  const ROOT = "/tmp/perry_node_suite_fs_threaded_fd_semantics_spawn_captured";
-  try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-  fs.mkdirSync(ROOT, { recursive: true });
+  const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_threaded_fd_semantics_spawn_captured-"));
+  process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 
   const path = ROOT + "/input.txt";
   fs.writeFileSync(path, "alpha");
