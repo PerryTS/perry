@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow};
 use clap::Args;
 use perry_diagnostics::{
-    Diagnostic, DiagnosticCode, DiagnosticEmitter, Diagnostics, JsonEmitter, SourceCache,
+    Diagnostic, DiagnosticCode, DiagnosticEmitter, Diagnostics, JsonEmitter, SourceCache, Span,
     TerminalEmitter,
 };
 use std::collections::HashSet;
@@ -181,7 +181,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
         }
         visited.insert(canonical.clone());
 
-        let source = match fs::read_to_string(&canonical) {
+        let raw = match fs::read_to_string(&canonical) {
             Ok(s) => s,
             Err(e) => {
                 if verbose > 0 {
@@ -191,6 +191,8 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             }
         };
 
+        // SWC counts its bytes from after the byte order mark.
+        let source = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
         let filename = canonical.to_string_lossy().to_string();
 
         // Parse with diagnostics
@@ -201,36 +203,37 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             total: Some(files.len()),
             ..Default::default()
         });
-        let parse_result = match perry_parser::parse_typescript_with_cache(
-            &source,
-            &filename,
-            &mut source_cache,
-        ) {
-            Ok(result) => result,
-            Err(e) => {
-                checked_files += 1;
-                // A file that does not parse is a check FAILURE, not a file to
-                // skip. Before this, the error was printed only under `-v` and
-                // the file was dropped without touching `all_diagnostics`, so
-                // `error_count()` stayed 0 and `perry check` reported "All
-                // checks passed!" with exit 0 on syntactically invalid code —
-                // while `perry compile` correctly rejected the same file.
-                // Record it as a real diagnostic so the text summary, the JSON
-                // `success` field and the exit code all agree.
-                let file_id = source_cache.add_file(&filename, source);
-                all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
-                continue;
-            }
-        };
+        let parse_result =
+            match perry_parser::parse_typescript_with_cache(source, &filename, &mut source_cache) {
+                Ok(result) => result,
+                Err(e) => {
+                    checked_files += 1;
+                    // A file that does not parse is a check FAILURE, not a file to
+                    // skip. Before this, the error was printed only under `-v` and
+                    // the file was dropped without touching `all_diagnostics`, so
+                    // `error_count()` stayed 0 and `perry check` reported "All
+                    // checks passed!" with exit 0 on syntactically invalid code —
+                    // while `perry compile` correctly rejected the same file.
+                    // Record it as a real diagnostic so the text summary, the JSON
+                    // `success` field and the exit code all agree.
+                    let file_id = source_cache.add_file(&filename, source.to_string());
+                    all_diagnostics.push(lower_error_to_diagnostic(&e, file_id, &filename));
+                    continue;
+                }
+            };
 
         all_diagnostics.extend(parse_result.diagnostics);
 
         // Run fixer analysis if --fix or --fix-dry-run is enabled
         if args.fix || args.fix_dry_run {
-            let fixable_issues =
-                Fixer::analyze(&parse_result.module, parse_result.file_id, &source);
+            let fixable_issues = Fixer::analyze(&parse_result.module, parse_result.file_id, source);
             for issue in &fixable_issues {
-                fix_applier.add_issue(issue, &canonical, &source, min_confidence);
+                fix_applier.add_issue(issue, &canonical, &raw, min_confidence);
+                let span = Span::new(
+                    issue.span.file_id,
+                    issue.span.start.saturating_sub(1),
+                    issue.span.end.saturating_sub(1),
+                );
 
                 // Add a diagnostic for each fixable issue so it shows in output
                 let diag = match &issue.kind {
@@ -238,13 +241,13 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
                         DiagnosticCode::AnyTypeUsage,
                         format!("{} (--fix to apply)", issue.message),
                     )
-                    .with_span(issue.span)
+                    .with_span(span)
                     .build(),
                     super::fixer::FixableKind::TemplateLiteral => Diagnostic::warning(
                         DiagnosticCode::UnsupportedFeature,
                         format!("{} (--fix to apply)", issue.message),
                     )
-                    .with_span(issue.span)
+                    .with_span(span)
                     .build(),
                 };
                 all_diagnostics.push(diag);
@@ -277,7 +280,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
 
         // Scan source for dynamic patterns (eval, new Function, etc.)
         if args.check_deps {
-            let issues = scan_project_file_for_issues(&canonical, &source);
+            let issues = scan_project_file_for_issues(&canonical, source);
             for issue in issues {
                 let diag = issue_to_diagnostic(&issue);
                 all_diagnostics.push(diag);
@@ -296,7 +299,7 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             total: Some(files.len()),
             ..Default::default()
         });
-        perry_hir::set_current_module_source(source.clone());
+        perry_hir::set_current_module_source(source.to_string());
         let lower_outcome = perry_hir::lower_module(&parse_result.module, &filename, &filename);
         perry_hir::clear_current_module_source();
         match lower_outcome {

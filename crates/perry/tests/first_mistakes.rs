@@ -24,7 +24,9 @@ fn a_mistake_is_named() {
     std::fs::write(folder.join("ok.ts"), "console.log(1);\n").unwrap();
     let broken = "const a = 1;\nconst b = ;\n";
     std::fs::write(folder.join("broken.ts"), broken).unwrap();
-    let cases: [(&[&str], &[&str]); 7] = [
+    let marked = "\u{feff}const a = 1;\n) + 2;\n";
+    std::fs::write(folder.join("marked.ts"), marked).unwrap();
+    let cases: [(&[&str], &[&str]); 9] = [
         (&["compile", "gone.ts"], &["File not found: gone.ts"]),
         (&["check", "gone.ts"], &["File not found: gone.ts"]),
         (&["compile", "."], &["No main.ts found", "Name the file"]),
@@ -36,6 +38,8 @@ fn a_mistake_is_named() {
             &["check", "broken.ts"],
             &["Expression expected", "broken.ts:2:11", "const b = ;"],
         ),
+        (&["compile", "marked.ts"], &["marked.ts:2:1", ") + 2;"]),
+        (&["check", "marked.ts"], &["marked.ts:2:1", ") + 2;"]),
         (
             &["compile", "ok.ts", "--target", "linus", "-o", "new/app"],
             &["Did you mean `linux`?"],
