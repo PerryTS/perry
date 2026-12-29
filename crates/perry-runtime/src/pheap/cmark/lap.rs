@@ -9,7 +9,7 @@ pub fn lap(name: &str) {
     if !BUILT || !heap().cm.log {
         return;
     }
-    thread_local! { static L: RefCell<(i32, u64, String)> = const { RefCell::new((-2, 0, String::new())) }; }
+    crate::perry_thread_local! { static L: RefCell<(i32, u64, String)> = const { RefCell::new((-2, 0, String::new())) }; }
     L.with(|l| {
         let mut l = l.borrow_mut();
         if l.0 == -2 {
