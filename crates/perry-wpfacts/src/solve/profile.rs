@@ -178,7 +178,7 @@ impl Model {
             .unwrap_or(0);
         let succ_cap: usize = self.nodes.iter().map(|n| n.succ.capacity()).sum();
         let delta_cap = self.pending.retained_bytes() / std::mem::size_of::<u32>();
-        let big: usize = self.nodes.iter().filter(|n| n.pts.is_hashed()).count();
+        let big: usize = self.nodes.iter().filter(|n| n.pts.is_large()).count();
         let mut hubs: Vec<(usize, usize)> = self
             .nodes
             .iter()
