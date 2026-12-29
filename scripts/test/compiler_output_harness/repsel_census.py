@@ -74,7 +74,7 @@ from .capture import resolve_perry
 from .common import HarnessError, REPO_ROOT, run_command, utc_now
 
 
-DEFAULT_BASELINE = REPO_ROOT / "benchmarks/repsel_census/baseline.json"
+DEFAULT_BASELINE = REPO_ROOT / "benchmarks/gates/repsel_census/baseline.json"
 
 BASELINE_SCHEMA_VERSION = 1
 
@@ -255,7 +255,7 @@ LIVENESS_FLOORS: dict[str, dict[str, int]] = {
 #:
 #: Every other number in this census is a promotion count, and every gate on it
 #: is a floor — which can only catch a promotion that STOPPED happening. #7128
-#: is the opposite failure: `benchmarks/suite/15_mandelbrot.ts` promoted three
+#: is the opposite failure: `benchmarks/language/mandelbrot.ts` promoted three
 #: counters it should not have, and paid **+14.87% instructions retired** for
 #: them on a quiet Raspberry Pi 5 at a 0.02% noise floor. No floor anywhere in
 #: this file can go red for that, because more promotions always reads as an
@@ -710,7 +710,7 @@ def compile_and_census(
         # identical" (#7121). An arm that produces no object is a harness
         # error, not a silent pass.
         census["objects"] = _written_objects(result.stdout)
-    census["source"] = str(source.relative_to(REPO_ROOT))
+    census["source"] = source.relative_to(REPO_ROOT).as_posix()
     return census
 
 

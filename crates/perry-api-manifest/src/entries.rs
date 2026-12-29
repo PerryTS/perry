@@ -118,7 +118,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     // surface like `perry/thread` (doesn't resolve under Node/Bun).
     "perry/gc",
     "perry/component",         // typed WIT components; optional native host archive
-    "perry/updater",           // auto-update client (@perry/updater signer side)
+    "perry/updater",           // updates of compiled apps
     "perry/container",         // container runtime surface
     "perry/container-compose", // docker-compose-style orchestration
     "perry/compose",           // compose helpers
@@ -132,12 +132,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     // side companion to the existing PdfView widget. d.ts at
     // `types/perry/pdf/index.d.ts`.
     "@perryts/pdf",
-    // `perry/ads` — official in-app advertising package (#867).
-    // MVP scaffold: bundled wrapper at `crates/perry-ext-ads`
-    // returns structured `{ error: "no-sdk-linked" }` placeholders
-    // until real Google Mobile Ads SDK integration lands. d.ts at
-    // `types/perry/ads/index.d.ts`.
-    "perry/ads",
     // #2513: deprecated Punycode/IDNA conversion module.
     "punycode",
     // #6560 — Bun compatibility: the `"bun"` module specifier (named

@@ -132,7 +132,7 @@ fn max_input(mut safe: impl FnMut(u32) -> bool) -> u32 {
     let mut lo = 0;
     let mut hi = i32::MAX as u32;
     while lo < hi {
-        let mid = lo + (hi - lo + 1) / 2;
+        let mid = lo + (hi - lo).div_ceil(2);
         if safe(mid) {
             lo = mid;
         } else {

@@ -169,9 +169,8 @@ fn a_native_that_receives_it_makes_it_mutable() {
     let src = "const K = [1, 2, 3];\nconsole.log(K);\n";
     assert!(im(src, "K"));
     assert_eq!(elems(src, "K"), Some(vec![1.0, 2.0, 3.0]));
-    for use_ in [
-        "const t = JSON.stringify(K, (k: any, v: any) => { if (k === '') v[0] = 9; return v; });\nconsole.log(t);",
-    ] {
+    {
+        let use_ = "const t = JSON.stringify(K, (k: any, v: any) => { if (k === '') v[0] = 9; return v; });\nconsole.log(t);";
         let src = format!("const K = [1, 2, 3];\n{use_}\n");
         assert!(!im(&src, "K"), "{use_}");
         assert_eq!(elems(&src, "K"), None, "{use_}");

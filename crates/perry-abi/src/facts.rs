@@ -120,7 +120,6 @@ pub const fn identity_with_special(rep: u64) -> u64 {
 /// The scalar half of the exact-facts fold: every fact but the ConstFn body
 /// list and the brands, which the runtime folds after it (out of line) before
 /// [`facts_finish`]. `kind_code` is `ShapeObjectKind::code()`.
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub const fn facts_fold_scalars(
     list: u64,
@@ -165,7 +164,7 @@ pub fn info_shape_key(symbol: &str) -> u32 {
 
 /// Nonempty body list in ascending slot order.
 pub fn facts_fold_constfn(h: u64, bodies: impl Iterator<Item = (u32, u64)>) -> u64 {
-    bodies.fold(fold(h, 0x7_4346_4e), |h, (slot, key)| {
+    bodies.fold(fold(h, 0x0743_464e), |h, (slot, key)| {
         fold(fold(h, u64::from(slot)), key)
     })
 }
@@ -196,7 +195,6 @@ pub const fn integrity_facts_key(facts: u64, flags: u16) -> u64 {
 /// key is no accessor and not private; `writable`: not non-writable;
 /// `store_layout`: the record admits stores by shape (an ordinary layout with
 /// no integrity level).
-#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub const fn colour_position(
     bit: u32,

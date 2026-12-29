@@ -1,526 +1,200 @@
-# Garbage collector: current architecture and operations
+# Garbage collector
 
-> **Reviewed against the code on 2026-11-01.** Historical plans record earlier designs. Source paths, `gc-fact` constants and `gc-symbol` checks below bind the operational description to the implementation.
+How the collector of a compiled program works: what a collection does, how it finds roots, and which
+switches change it. Read this before you change `crates/perry-runtime/src/gc/` or
+`crates/perry-runtime/src/arena/`. The values and the heap it works on are in [Memory
+model](memory-model.md).
 
-Perry uses a per-thread, tracing generational collector. JavaScript values are
-NaN-boxed, allocations carry an 8-byte `GcHeader`, and each runtime thread owns
-a nursery plus an old-generation arena. The implementation is the
-`crates/perry-runtime/src/gc/` and `crates/perry-runtime/src/arena/` module
-trees; code generation's root lowering lives in
-`crates/perry-codegen/src/codegen/` and `native_root_coverage/`.
+- [When the collector runs](gc-pacing.md): triggers, sizes, memory pressure, idle time.
+- [The GC rooting invariant](gc-rooting-invariant.md): what emitted code and runtime code owe it.
+- [Finding a rooting bug](gc-rooting-checks.md): the checker and the instruments.
+- [How long one step can take](gc-step-bounds.md): what a time budget bounds.
 
-## Collection paths
+Each thread has its own heap and its own collector, with a nursery for new objects and an old
+generation. An allocation carries an 8-byte `GcHeader`.
 
-New GC-managed allocations normally enter nursery blocks of one aligned
-region (2 MiB on Linux, 1 MiB elsewhere)
-<!-- gc-fact: ALIGN = 2 * 1024 * 1024 in crates/perry-runtime/src/arena/region.rs -->.
-A collection can take one of three paths:
+## The three collections
 
-1. **Copying minor.** At a precise safepoint, live young objects are copied,
-   roots and heap slots are rewritten, and whole from-space blocks are reset.
-   Survivors that have aged out are promoted into `OLD_ARENA`. This is the fast
-   nursery path, and it has a whole-block variant described below.
-2. **Non-moving minor/fallback.** When collection begins somewhere that cannot
-   safely relocate every live reference, the nursery is marked and swept in
-   place. Budgeted low-pause cycles also use a non-moving path. This is the path
-   the flat `HAS_SURVIVED` → `TENURED` flag pair ages objects on.
-3. **Full mark-sweep.** Major pacing, critical host pressure, explicit full
-   work, or `PERRY_GEN_GC=0` trace both generations and reclaim dead old objects
-   as well as nursery garbage.
+New objects enter nursery blocks of one aligned region (2 MiB on Linux, 1 MiB elsewhere).
 
-**Block-granular reclamation in the full sweep.** A synchronous full sweep
-reclaims an arena block without entering it when the block's in-band mark
-bitmap is clear (the trace reached no object in it) and its block word says no
-object in it owes per-object sweep work: no type with a finalize hook was born
-into it, and nothing in it was pinned or became a forwarding stub. The
-address-keyed side-table entries of a dead object are already dropped by the
-full trace's dead-owner prune. The block cleanup then resets
-or releases the block exactly as it would after walking it. Budgeted fulls,
-minors, the recent general-block window and the longlived arena keep the
-per-object walk. `PERRY_GC_DIAG=1` reports the reclaimed blocks, objects and
-bytes on each sweep's `[gc] blocks:` line.
-<!-- gc-symbol: a_wholly_dead_block_is_reclaimed_without_visiting_its_objects in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
-<!-- gc-symbol: a_dead_block_with_an_object_owing_sweep_work_is_still_visited in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
+<!-- gc-fact: ALIGN = 2 * 1024 * 1024 in crates/perry-runtime/src/arena/region.rs -->
 
-**The allocation-point trigger check.** `gc_check_trigger` runs on every
-`gc_malloc` and every arena block fill, and nearly always finds nothing due. An
-evaluation of its ladder (old-gen reclaim, whole arena, young scavenge cap,
-malloc count) that finds nothing due publishes a watermark: the malloc-count
-threshold, and the young cap re-expressed as a bound on the inline allocator's
-current-block offset — the only two ladder quantities that move without a
-runtime write. Until one is crossed, the next check is two loads and two
-compares instead of the ladder. Every other input is a `TriggerInput` cell
-whose writes retire the watermark, and heap-generation advances and Eden block
-switches retire it too, so a skipped check is one that would have returned
-without acting. Unit-test builds re-derive every fast-path answer with the full
-ladder and fail on a mismatch (`crates/perry-runtime/src/gc/trigger_watermark.rs`).
-<!-- gc-symbol: repeated_gc_malloc_is_answered_by_the_fast_path in crates/perry-runtime/src/gc/tests/trigger_watermark.rs -->
-<!-- gc-symbol: a_watermark_the_ladder_disagrees_with_trips_the_verifier in crates/perry-runtime/src/gc/tests/trigger_watermark.rs -->
+1. **Copying minor.** At a precise safepoint, live young objects are copied, roots and heap slots
+   are rewritten, and whole blocks are reset. Survivors that are old enough move to `OLD_ARENA`.
+   This is the normal nursery collection.
+2. **Non-moving minor.** Where a reference cannot be moved safely, the nursery is marked and swept
+   in place. Collections in small steps also do not move. Objects age here through the flags
+   `HAS_SURVIVED` and then `TENURED`.
+3. **Full mark-sweep.** Traces both generations. Reached through major pacing, critical memory
+   pressure, `gc()`, or `PERRY_GEN_GC=0`.
 
-**Batching young-leaf pressure.** Dedicated young pointer-free leaves can be
-collected without moving small cells, but deciding their liveness requires a
-census of young small cells. A leaf service is due only when Eden plus young
-leaves reaches the existing Eden allocation window and leaves occupy at least
-one quarter of that window. This prevents a nearly full Eden from buying a
-whole census for each small leaf birth. The small-cell copying cap remains
-independent: reaching it requires a tracing minor, even below the leaf floor.
-Suppressed allocation checks remain owed and run at the outermost scope exit.
+## Aging and promotion {#aging-promotion-and-where-an-object-is-born}
 
-For small occupancy below cap `C`, survivor occupancy `S`, and Eden window `W`,
-a quiet young trigger bounds total young occupancy below
-`max(S + W, C + ceil(W / 4))`, before the existing allocation and safepoint
-slack. The first term is the survivor-credit policy's bound; the second bounds
-the additional batching allowance. Since `S <= small < C` and `W <= C`, quiet
-occupancy is below `2 * C`. The due answer and the inline allocation residual
-bound come from the same predicate; a leaf birth invalidates that bound.
-<!-- gc-symbol: near_full_eden_coalesces_repeated_leaf_censuses_from_owed_checks in crates/perry-runtime/src/gc/tests/leaf_census_coalescing.rs -->
-<!-- gc-symbol: coalescing_cannot_grow_small_or_leaf_occupancy_past_the_bound in crates/perry-runtime/src/gc/tests/leaf_census_coalescing.rs -->
+The copying minor stores an exact age in the header. How many survivals promote an object is
+**adaptive**: the largest number whose expected survivors still fit, between 2 and 3. It drops to 1,
+promotion on the first copy, when the measured survival rate shows that waiting filters nothing.
+`PERRY_GC_TENURING_SURVIVALS_MAX=4` allows the header's limit of 4;
+`PERRY_GC_TENURING_SURVIVALS=<n>` fixes the number. `gc/tenuring.rs` is the definition.
 
-**Per-live-object cost of a synchronous full.** Three parts of a full scale
-with the live set, and each has a cheaper exact form:
+<!-- gc-fact: OCCUPANCY_MIN_SURVIVALS = 2 in crates/perry-runtime/src/gc/tenuring.rs -->
+<!-- gc-fact: OCCUPANCY_MAX_SURVIVALS = 3 in crates/perry-runtime/src/gc/tenuring.rs -->
+<!-- gc-fact: GC_COPY_PROMOTION_SURVIVALS = 4 in crates/perry-runtime/src/gc/layout.rs -->
 
-- *Membership.* No heap census answers "is this address an arena object
-  start?". A conservative word resolves by parsing only the arena block it
-  lands in, and an arena object's mark is a bit of its block's in-band bitmap
-  (one bit per 8-byte granule, found by address arithmetic).
-<!-- gc-symbol: conservative_resolution_matches_an_independent_arena_walk in crates/perry-runtime/src/gc/tests/conservative_resolve.rs -->
-- *Remembered-set rebuild.* Full mark drains record live old parents' strong
-  old→young and old→malloc slots through the same descriptor visit that marks
-  their children. The cycle buffers these entries until the remembered-set
-  clear, including entries from final remark and the sweep-entry seed drain.
-  The pre-clear dirty snapshot repair still covers later stores into parents
-  already traced. No second old-generation walk is needed.
-<!-- gc-symbol: a_full_mark_remembers_an_unbarriered_young_edge in crates/perry-runtime/src/gc/tests/full_mark_remembered.rs -->
-<!-- gc-symbol: dropping_one_folded_entry_fails_young_edge_coverage in crates/perry-runtime/src/gc/tests/full_mark_remembered.rs -->
+While the first sample of nursery growth waits for its survivors, a parent with pointers stays young
+for one more round. Otherwise it could become old before the sample arrives and keep fresh children
+alive after its own death.
 
-- *Sweep page accounting.* Consecutive single-page old objects are summed and
-  applied to their page's metadata once, before any page-index flush that
-  could zero it.
-<!-- gc-symbol: full_sweep_page_accounting_matches_the_planted_liveness in crates/perry-runtime/src/gc/tests/sweep_page_tally.rs -->
+**Whole blocks can change generation in place.** When the last cycle found at least 95% of the young
+bytes alive, the next copying minor relabels the blocks as old and copies nothing. At 98% it does
+not even trace, and takes every object on the block as live. Two budgets limit the garbage that this
+keeps: 32 MiB of promoted dead bytes and 128 MiB promoted without a trace. A full collection resets
+both. The switches that exist to make objects move, such as `PERRY_GC_FORCE_EVACUATE`, turn this
+path off.
 
-**The post-minor coverage restore is bounded by the dirty pages.** After a
-minor clears the remembered set it re-derives it from the pre-clear dirty
-snapshot. An owner the dirty scan visited completely is skipped; any other old
-parent is walked, and of its in-body slots only those on a page the snapshot
-names: an old parent's in-body slot is described by its page, so one on a
-clean page owes nothing. A Map store, Set store or array that spans many pages
-therefore costs a minor its dirty pages, not its size. Slots outside the
-parent's body and malloc parents are owner qualified and keep the whole-owner
-walk. `PERRY_GC_RESTORE_DIRTY_PAGES=0` selects the whole-owner walk for every
-parent, and `=verify` runs both and aborts if the whole-owner walk finds an
-entry the bounded one did not restore (test and debug builds always do).
+<!-- gc-fact: PROMOTE_SURVIVAL_THRESHOLD_PERMILLE = 950 in crates/perry-runtime/src/gc/promote_in_place.rs -->
+<!-- gc-fact: UNTRACED_PROMOTION_SURVIVAL_PERMILLE = 980 in crates/perry-runtime/src/gc/promote_in_place.rs -->
+<!-- gc-fact: PROMOTED_DEAD_BUDGET_BYTES = 32 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
+<!-- gc-fact: UNTRACED_PROMOTION_BUDGET_BYTES = 128 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
+<!-- gc-symbol: in_place_promotion_leaves_the_object_at_its_address_in_old_gen in crates/perry-runtime/src/gc/tests/promote_in_place.rs -->
+<!-- gc-symbol: promote_in_place_knob_parses_both_states in crates/perry-runtime/src/gc/tests/promote_in_place.rs -->
+
+**Large objects get storage of their own**, which never moves: from 16 KiB without pointers and from
+128 KiB with pointers. They are still young: a minor traces them and frees or promotes them where
+they are. Types with memory outside the heap or an address that must stay keep their own allocation.
+Admission comes from the type descriptors in `gc/types.rs`.
+
+<!-- gc-fact: LARGE_OBJECT_THRESHOLD_BYTES = 16 * 1024 in crates/perry-runtime/src/gc/types.rs -->
+<!-- gc-fact: LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES = 128 * 1024 in crates/perry-runtime/src/gc/types.rs -->
+<!-- gc-symbol: young_large_storage_admits in crates/perry-runtime/src/gc/types.rs -->
+
+**Inline allocation has a permission bound.** `InlineArenaState.size` is zero while new objects must
+be born marked; the real extent of the block is `ArenaBlock.size`. A bump that succeeds therefore
+proves that no birth color is owed. Every change of the birth color and every refill updates this
+bound.
+
+Old-generation pages can also be defragmented, but only with `PERRY_GC_OLD_DEFRAG=1`: no workload in
+the corpus exercises it.
+
+## Roots, by target {#roots-by-target}
+
+| Target | Roots of generated code |
+|---|---|
+| 64-bit ARM and x86-64, including x86-64 Windows | LLVM statepoints and Perry's compact stack map |
+| WASI and ARM64 Windows | Perry's shadow frames, because there is no native frame walker |
+| 32-bit watchOS (`arm64_32`) | None: the compiler refuses to emit code |
+
+The target decides; no setting changes it. Long-lived managed locals stay in stack storage, and the
+stack map records them as frame locations. A moving collection rewrites those locations before the
+code loads them again.
+
+Roots that belong to the runtime (module globals, pending async work, caches, registries) are
+visited by registered scanners. `scripts/check/gc_runtime_root_holders.py` keeps that inventory
+complete. Runtime helpers keep temporary values in a `RuntimeHandleScope` and must read a handle
+again after a call that can collect.
+
+**The owner of a root says what it holds.** Global roots and statepoint homes hold JSValue words.
+Other scanners hold pointers whose owner guarantees a header. One marker serves both: it decodes the
+declared form, admits the address, and then reads the header.
+
+Admission takes constant time. The region of the address says whether it belongs to this heap, to
+another thread's heap (then the root is dropped, and its header is not read), or to none. Outside
+every region, an `ARENA` header is a fault of the producer, and any other header is a malloc or
+permanent cell. `PERRY_GC_VERIFY_MARK` turns a root that is neither ours nor another heap's into a
+panic, as the unit tests do. A number that looks like an address stays a number.
+
+Shadow frames can still mix raw pointers and JSValues, so their source keeps a decoder that probes.
+
+The native stack is not scanned conservatively. `PERRY_CONSERVATIVE_STACK_SCAN=full` does it as a
+diagnostic: it pins whatever looks like a pointer, so the copying minor cannot run.
+
+## Write barriers {#barriers-and-weak-references}
+
+A minor does not trace the old generation. It traces the old parents in the **remembered set**. So
+every store of a young pointer into an old object must go through the barrier. Codegen emits it for
+generated stores, and the runtime helpers do it for theirs. With `PERRY_WRITE_BARRIERS=0` the
+runtime falls back to full mark-sweep, because minors would not be sound.
+
+After a minor clears the set, it derives it again from the pages that were dirty. An old parent's
+own slots are described by their page, so a slot on a clean page owes nothing, and a large array
+costs its dirty pages and not its size. Slots outside the parent's body and malloc parents are
+walked whole. `PERRY_GC_RESTORE_DIRTY_PAGES=verify` runs both walks and compares them.
+
 <!-- gc-symbol: the_bounded_walk_visits_only_slots_on_dirty_pages in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
 <!-- gc-symbol: young_children_of_a_multi_page_old_array_survive_copying_minors in crates/perry-runtime/src/gc/tests/restore_walk.rs -->
 
-**Promoted-cohort fulls.** Old-reclaim pacing credits every promotion to its
-growth baseline, so old-gen garbage that a minor promoted and that died after
-it is invisible to it. A document parse loop is that shape: each result's
-top-level array is born old, its young contents stay reachable through that
-array's remembered slots until a full proves the array dead, and every
-nursery minor promotes the previous (dead) tree together with the current
-one. A full therefore also becomes due when the bytes promoted since the last
-full reach the larger of one base nursery and the old-gen live set the last
-full verified. The bound is consulted only right after a nursery minor at a
-precise safepoint, so the full runs with precise roots and, after an in-place
-promotion, with an empty young generation; it is not an arm of the old-reclaim
-growth predicate. A cohort full that reclaims less than half its cohort
-doubles the bound (at most three times) and a productive one restores it, so a
-heap whose promoted data stays live pays a logarithmic number of such fulls.
-`PERRY_GC_DIAG=1`
-prints `promoted_since_full=`/`cohort_bound=` on `[gc-trigger]` lines and a
-`[gc-promoted-cohort]` line per cohort full.
-<!-- gc-symbol: a_cohort_full_after_a_promotion_reclaims_the_promoted_object_that_died in crates/perry-runtime/src/gc/tests/promoted_cohort.rs -->
-<!-- gc-symbol: a_retaining_promotion_schedule_pays_a_bounded_number_of_futile_cohort_fulls in crates/perry-runtime/src/gc/tests/promoted_cohort.rs -->
+## Weak references
 
-**One pass per block in a synchronous full.** An unbudgeted sweep parses each
-arena block itself instead of calling the object cursor once per object, with
-the block's constants hoisted; it is compared with the per-object walk in
-tests. The hole-list rebuild walks live old blocks only. A full no longer
-expands promoted page runs up front: a page's run is expanded only right before
-the sweep invalidates a dead header on it. The mark reads its proxy and
-weak-holder facts once per object and marks a pointer-free object that is not a
-forwarding stub without queueing it.
+The targets of `WeakRef`, `WeakMap`, `WeakSet` and `FinalizationRegistry` are not part of the strong
+trace. A copying minor repairs the addresses of objects that moved. A full collection processes a
+limited number of weak holders in each step (`FullWeakProcessingState` in
+`crates/perry-runtime/src/weakref.rs`). A minor cannot know whether an old holder that it did not
+mark is live: it clears the targets that died and leaves the cleanup callbacks to a full.
+
+<!-- gc-symbol: full_atomic_finalize_slices_weak_holders_with_tiny_budget in crates/perry-runtime/src/gc/tests/cycle_state.rs -->
+
+The value of a `WeakMap` entry is alive only while its key is; see [WeakMap and WeakSet
+storage](weak-collections.md).
+
+With the `external-gc` feature the host's collector does this work: it follows the object edges to
+the weak storage, reaches the same fixed point, clears dead entries in place, and a live registry
+queues its cleanup for the microtask pump.
+
+## What a full does cheaply
+
+These shortcuts must stay equal to the plain form. Each has a test that compares the two.
+
+- **A dead block is reclaimed without visiting its objects**, when its mark bitmap is clear and no
+  object in it needs work in the sweep: no finalizer, no pin, no forwarding.
+- **An address is resolved by parsing only its block.** There is no table of object starts.
+- **The remembered set is rebuilt during marking**, so the old generation is not walked twice.
+- **The sweep parses each block itself** and adds up consecutive small objects of a page before it
+  writes the page's numbers.
+- **An object without pointers is marked and not queued**, unless it forwards.
+
+<!-- gc-symbol: a_wholly_dead_block_is_reclaimed_without_visiting_its_objects in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
+<!-- gc-symbol: a_dead_block_with_an_object_owing_sweep_work_is_still_visited in crates/perry-runtime/src/gc/tests/dead_block_reclaim.rs -->
+<!-- gc-symbol: conservative_resolution_matches_an_independent_arena_walk in crates/perry-runtime/src/gc/tests/conservative_resolve.rs -->
+<!-- gc-symbol: a_full_mark_remembers_an_unbarriered_young_edge in crates/perry-runtime/src/gc/tests/full_mark_remembered.rs -->
+<!-- gc-symbol: dropping_one_folded_entry_fails_young_edge_coverage in crates/perry-runtime/src/gc/tests/full_mark_remembered.rs -->
 <!-- gc-symbol: the_whole_block_sweep_matches_the_per_object_sweep in crates/perry-runtime/src/gc/tests/sweep_whole_block.rs -->
+<!-- gc-symbol: full_sweep_page_accounting_matches_the_planted_liveness in crates/perry-runtime/src/gc/tests/sweep_page_tally.rs -->
 <!-- gc-symbol: a_hole_in_a_live_block_reaches_the_free_list in crates/perry-runtime/src/gc/tests/sweep_hole_rebuild.rs -->
 <!-- gc-symbol: a_dead_object_on_a_described_page_leaves_the_page_accounting_exact in crates/perry-runtime/src/gc/tests/sweep_described_runs.rs -->
 <!-- gc-symbol: unqueued_leaf_marks_keep_leaves_and_a_forwarded_leaf_still_hops in crates/perry-runtime/src/gc/tests/leaf_marks.rs -->
 <!-- gc-symbol: a_full_skips_a_weak_holders_weak_slot_through_the_per_object_fact in crates/perry-runtime/src/gc/tests/mark_slot_hoists.rs -->
 
-`PERRY_GC_SCAVENGE` is on by default and lets nursery pressure route to the
-direct minor. `PERRY_GC_SCAVENGE_NURSERY_MB` tunes its base high-water cap,
-16 MiB by default
-<!-- gc-fact: SCAVENGE_NURSERY_CAP_DEFAULT_MB = 16 in crates/perry-runtime/src/gc/policy/nursery_cap.rs -->.
-The effective cap is a survival-driven ladder over that base, counted in
-quarters of it
-<!-- gc-fact: NURSERY_CAP_SCALE_UNIT = 4 in crates/perry-runtime/src/gc/tenuring.rs -->:
-each thread starts at a quarter of the base
-<!-- gc-fact: NURSERY_CAP_SCALE_MIN = 1 in crates/perry-runtime/src/gc/tenuring.rs -->
-(4 MiB) and stays there while its minors find little alive, which keeps the
-young generation's footprint small. While survivor influx stays above 4% of
-the cap the ladder grows in debounced ×2 steps, up to 4× the base
-<!-- gc-fact: NURSERY_CAP_SCALE_MAX = 16 in crates/perry-runtime/src/gc/tenuring.rs -->
-(64 MiB), and it shrinks back while influx stays below 1%. On survivor-heavy
-and live-set-bound workloads copying survivors, not a minor's fixed cost,
-dominates, and a bigger Eden gives them time to die. The survivor target, the
-promoted-cohort floor and the allocation-census seed point stay keyed on the
-base: they measure lifetimes in bytes allocated, which a smaller Eden must not
-shorten. Generated write barriers are also on
-by default. Turning them off makes generational minors unsound, so the runtime
-deliberately falls back to full mark-sweep.
+Collections in steps, minors, the most recent general blocks and the long-lived arena visit each
+object.
 
-Old-generation page defragmentation is implemented, including the mutable-root
-rewrite contract that relocating an old page requires, but it is **opt-in**:
-`select_old_page_defrag_pages` returns an empty selection unless
-`PERRY_GC_OLD_DEFRAG=1`. It shipped on by default once and was reverted, because
-no fragmentation workload in the corpus exercises it — turning it back on is
-gated on a stress corpus existing, not on the contract. Nursery evacuation and
-normal old-generation sweep are unaffected either way.
+## Switches
 
-## Aging, promotion, and where an object is born {#aging-promotion-and-where-an-object-is-born}
-
-The copying minor's tenuring threshold is **adaptive, not fixed**: it is the
-largest number of survivals `S` whose projected survivor occupancy still fits
-the desired survivor size, held between the occupancy floor of 2
-<!-- gc-fact: OCCUPANCY_MIN_SURVIVALS = 2 in crates/perry-runtime/src/gc/tenuring.rs -->
-and the occupancy ceiling of 3
-<!-- gc-fact: OCCUPANCY_MAX_SURVIVALS = 3 in crates/perry-runtime/src/gc/tenuring.rs -->,
-and it drops to 1 (promote on first copy) when a measured survival-rate lock
-shows the aging round is filtering nothing. The ceiling bounds the occupancy
-rule only, not the lock: a small survivor influx no longer raises `S` to 4, which
-re-copied every survivor once more for no measured benefit.
-`PERRY_GC_TENURING_SURVIVALS_MAX=4` restores the previous climb to the header's
-limit of 4
-<!-- gc-fact: GC_COPY_PROMOTION_SURVIVALS = 4 in crates/perry-runtime/src/gc/layout.rs -->;
-`PERRY_GC_TENURING_SURVIVALS=<n>` pins `S` for every minor and overrides both.
-The loop is always on; `crates/perry-runtime/src/gc/tenuring.rs` is its
-definition and states the feedback signal it uses.
-
-While the first nursery-growth sample is awaiting its first survivor round,
-copying minors keep pointer-bearing parents young for one additional round.
-Otherwise a parent can become old before its sample reaches the controller,
-then keep fresh children alive through a remembered edge after the parent dies.
-The collection snapshots this policy once and reads the GC type's pointer-free
-fact; leaf objects retain the ordinary age. Explicit diagnostic age pins also
-retain their exact age. The existing `PERRY_GC_DIAG` stream reports
-`parent_probe=` on copying minors and `[gc-nursery-policy]` feedback decisions.
-Quiet unlock hysteresis advances only after fresh allocation covers the entry
-Eden budget: the nursery cap minus carried survivor occupancy, credited only
-up to the existing survivor target (and at most half the cap). Normal carried
-survivors do not stall the clock; excessive carryover cannot make a retaining
-workload leave its measured promotion lock early.
-
-**Whole-block in-place promotion.** When the previous cycle measured a
-young-survival ratio at or above 95%
-<!-- gc-fact: PROMOTE_SURVIVAL_THRESHOLD_PERMILLE = 950 in crates/perry-runtime/src/gc/promote_in_place.rs -->,
-the next copying minor relabels the young blocks as old-gen instead of
-evacuating them object by object: nothing moves, so nothing in the heap or in
-any address-keyed side table is rewritten. A promoting cycle still traces — that
-is what keeps the next cycle's decision measured rather than assumed — except in
-the fully-live regime at or above 98%
-<!-- gc-fact: UNTRACED_PROMOTION_SURVIVAL_PERMILLE = 980 in crates/perry-runtime/src/gc/promote_in_place.rs -->,
-where the trace itself is skipped and every object on the block is registered as
-live. Two budgets bound the retained garbage that costs: a running cap on
-promoted dead bytes
-<!-- gc-fact: PROMOTED_DEAD_BUDGET_BYTES = 32 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
-and an untraced-promotion budget
-<!-- gc-fact: UNTRACED_PROMOTION_BUDGET_BYTES = 128 * 1024 * 1024 in crates/perry-runtime/src/gc/promote_in_place.rs -->
-that forces a measuring cycle before the assumption can run away. A full
-collection resets both. `PERRY_GC_PROMOTE_IN_PLACE=0` reverts to
-object-by-object evacuation, and the knobs that exist to make objects *move*
-(`PERRY_GC_FORCE_EVACUATE`, a resolved `PERRY_GC_SCHEDULE_SEED`) turn the path
-off outright rather than silently stop exercising their own subject.
-<!-- gc-symbol: in_place_promotion_leaves_the_object_at_its_address_in_old_gen in crates/perry-runtime/src/gc/tests/promote_in_place.rs -->
-<!-- gc-symbol: promote_in_place_knob_parses_both_states in crates/perry-runtime/src/gc/tests/promote_in_place.rs -->
-
-**Size selects storage, not necessarily age.** The large-object cutoffs are 16 KiB for pointer-free cells and 128 KiB for pointer-bearing cells. Eligible leaves and containers enter dedicated non-moving young storage: a minor traces their children, reclaims dead cells, or promotes survivors at the same address. Types with external backing, move hooks, or other address-stability contracts retain their specialized allocation policy.
-<!-- gc-fact: LARGE_OBJECT_THRESHOLD_BYTES = 16 * 1024 in crates/perry-runtime/src/gc/types.rs -->
-<!-- gc-fact: LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES = 128 * 1024 in crates/perry-runtime/src/gc/types.rs -->
-<!-- gc-symbol: young_large_storage_admits in crates/perry-runtime/src/gc/types.rs -->
-
-Admission is derived from GC type descriptors in `crates/perry-runtime/src/gc/types.rs`; allocation and collection live in `crates/perry-runtime/src/arena/allocators.rs` and `crates/perry-runtime/src/arena/young_large.rs`. Scoped JSON birth rules can keep eligible storage in the ordinary nursery beyond the normal cutoff.
-
-The inline nursery cursor carries a permission bound at `InlineArenaState.size`.
-It is zero while allocate-black is active; the physical block extent remains in
-`ArenaBlock.size`. Every birth-color transition and cursor refill updates this
-same bound. A successful positive-size bump therefore proves idle birth color
-for a complete unpublished layout, while the refused path retains ordinary
-coloring and mark seeding. Native roots still use LLVM statepoints.
-
-For compiler-owned descriptors uniquely named in the whole-image layout plan,
-fixed births initialize the header with the immutable template word from that
-same plan. Opaque or ambiguous descriptors keep their checked runtime load;
-no runtime shape lookup or validity structure is introduced.
-
-## Roots, by target {#roots-by-target}
-
-One root-set analysis feeds two lowerings:
-
-| target | shipped precise-root lowering |
+| Variable | Effect |
 |---|---|
-| 64-bit AArch64/arm64 and x86-64, including x86-64 Windows | LLVM RS4GC statepoints plus Perry's compact native stack map |
-| wasm32 WASI and ARM64 Windows | Perry shadow frames |
+| `PERRY_GEN_GC=0` | Full mark-sweep only, to find out whether a fault comes from the generations |
+| `PERRY_WRITE_BARRIERS=0` | No barriers, at compile time and at run time; also forces full mark-sweep |
+| `PERRY_GC_SCAVENGE=0` | Nursery pressure does not start a minor directly |
+| `PERRY_GC_SCAVENGE_NURSERY_MB=N` | Base size of the nursery |
+| `PERRY_GC_PROMOTE_IN_PLACE=0` | Copies objects instead of relabelling blocks |
+| `PERRY_GC_RESTORE_DIRTY_PAGES=0` | Walks whole parents after a minor (`verify`: both walks, compared) |
+| `PERRY_GC_TENURING_SURVIVALS_MAX=N` | Upper limit of the adaptive age, 2 to 4 |
+| `PERRY_GC_HEAP_LIMIT=N` | Heap budget of the process in MiB |
+| `PERRY_CONSERVATIVE_STACK_SCAN=full` | Scans the native stack; no copying |
+| `PERRY_GC_TRACE=1` | One structured record for each collection |
+| `PERRY_GC_DIAG=1` | The same for people, with the reason for each collection |
+| `PERRY_ALLOC_SITE_SAMPLE=N` | Samples which code allocates, every N bytes (`1`: the default interval) |
 
-Rooting is selected by the target. Native platforms always use LLVM
-statepoints; environment controls and function-size estimates cannot select
-shadow frames. Long-lived managed locals retain LLVM stack storage and appear
-as direct frame locations in the statepoint stack map. The compact map records
-contiguous native homes as a range, so both machine code and metadata grow
-linearly with the locals and safepoints. Moving collection rewrites those
-same locations before generated code reloads them.
+The variables that provoke rooting faults are in [Finding a rooting
+bug](gc-rooting-checks.md#instruments), and the rest in [Environment variables for work on
+Perry](../contributing/environment-variables.md).
 
-WASI uses platform shadow frames because it has no native frame walker or
-statepoint stack-map backend. ARM64 Windows lacks the required native walker;
-watchOS ILP32 lacks a native map loader and currently refuses compiler emission
-rather than pretending its LP64 offsets work.
+## Checks on a change
 
-Runtime-owned roots do not live in generated frames. Registered scanners visit
-module globals, pending async work, caches, registries, and other side tables;
-`scripts/check/gc_runtime_root_holders.py` keeps the inventory complete. Runtime
-helpers keep temporary values in `RuntimeHandleScope`/`RuntimeHandle` and must
-re-read a handle after a call that can collect.
-
-Root owners supply the representation. Generated globals and native
-statepoint homes keep JSValue words at rest; raw managed locals are boxed when
-stored and unboxed after a root reload. Runtime scanners and handles distinguish
-JSValues from pointer fields whose owners guarantee a GC header. Both feed one
-precise marker: decode the declared value representation, admit the address,
-then read the header's color and enqueue an unmarked object. Admission is O(1):
-the arena region descriptor says whether the address is in this heap's region,
-in a live region of another thread's heap (a Worker's, or a zero-copy
-transferred cell: the root is dropped without reading its header), or outside
-every arena region, where the header decides: an ARENA
-header there is a producer bug, any other header is a malloc or process-lifetime
-cell of this heap. Admission reads no malloc state and no collection census:
-local allocations born later and local old-generation roots remain eligible.
-Root providers emit only their own agent's roots (Worker records carry their
-creating agent). Under `PERRY_GC_VERIFY_MARK` (and in unit tests) a root that is
-neither this heap's object nor provably another heap's fails loudly: a
-malformed header, an ARENA header outside this heap, or an unmarked header
-outside the arena that is not one of this heap's malloc allocations. The same
-verification rejects an untagged word naming one of this heap's objects in a
-JSValue root, at global-root registration and at every scan. A numeric word that resembles an address remains a number;
-native handle payloads are excluded by their value-encoding band. Closure
-capture cells and temporary roots obey the same producer contract.
-
-Legacy shadow-frame homes on WASI and ARM64 Windows can still mix raw pointers
-and JSValues. Their source kind retains the mixed decoder and validity probe;
-these are the documented untyped platform fallback. Structural header checks
-in verification builds and the existing evacuation verifier check precise
-roots without changing their release marking contract. Reached-block
-accounting belongs to tracing the admitted object, rather than validating
-every root that aliases it.
-
-The conservative native-stack scan is not part of the production default:
-`Auto` resolves to `SkipDisabled`. `PERRY_CONSERVATIVE_STACK_SCAN=full` is an
-explicit diagnostic/sensitivity arm. A full scan pins ambiguous roots and
-therefore makes the copying minor ineligible; it is useful evidence, not a
-second normal rooting backend.
-
-## Barriers and weak references {#barriers-and-weak-references}
-
-Every old-to-young pointer publication must hit the remembered-set barrier.
-Codegen emits barriers for generated heap stores and runtime helpers perform
-the same bookkeeping for their own exact stores. A minor traces remembered old
-parents instead of retracing all of old-gen.
-
-WeakRef, WeakMap, WeakSet, and FinalizationRegistry targets are excluded from
-the strong trace. The standalone collector registers weak holders. The copying
-minor repairs forwarded addresses, and full/fallback collection snapshots the
-holder registry and consumes a bounded number of holders per step
-(`FullWeakProcessingState` in `crates/perry-runtime/src/weakref.rs`). A minor
-cannot tell whether an old holder it did not mark is live: it clears the
-holder's targets that died, and leaves the cleanup jobs to a full collection.
-
-With `external-gc` and a version-3 host, the host follows a collection's
-ordinary object edges to its weak storage. Each occupied entry keeps its
-value alive while its key is live. After reaching the ephemeron fixed point,
-the host clears dead entries in place. A registered symbol is an invalid
-weak key. A fresh symbol can be collected, and an immortal unregistered
-symbol keeps its entry alive. Arrays carry their identity token across
-growth, and weak storage keeps the corresponding hash in the entry's slot.
-
-The same host pass visits WeakRef and finalization holders through their
-object fields. It clears dead targets and unregister tokens, and a live
-registry queues a collected record's cleanup for the microtask pump.
-<!-- gc-symbol: full_atomic_finalize_slices_weak_holders_with_tiny_budget in crates/perry-runtime/src/gc/tests/cycle_state.rs -->
-
-## Budgets, memory pressure, and released blocks
-
-The collector derives a heap budget, in priority order, from
-`PERRY_GC_HEAP_LIMIT` (MiB), Apple embedded available-memory APIs, container
-limits, then half of physical RAM. Budgets below 1 GiB scale trigger ceilings,
-reclaim thresholds, nursery deferral slack, and RSS pressure thresholds down;
-desktop/server defaults remain unchanged.
-
-Platform hosts call `js_gc_memory_pressure(level)`:
-
-- warning (`1`) at a safe point with no generated frame live runs a minor
-  immediately; otherwise it lowers the arena trigger to collect at the next
-  check, and that deferred minor runs only when the nursery holds at least one
-  arena block (otherwise the trigger re-arms and the old-generation arms pace
-  the growth);
-- critical (`2+`) requests a full collection so old-gen garbage and idle arena
-  blocks can be reclaimed;
-- if collection is unsafe, the request is made sticky and drains at the next
-  precise safepoint/allocation check.
-
-Released regular arena blocks first enter a **per-thread LIFO reuse pool under a process-wide byte cap**. The reuse order is thread-local; the budget is not — a
-single global reservation is what bounds N live agents to one allowance instead
-of N of them. The cap is derived by `gc_block_pool_cap_with_budget` in
-`crates/perry-runtime/src/gc/heap_budget.rs`: 64 MiB
-<!-- gc-fact: BLOCK_POOL_CAP_DEFAULT_BYTES = 64 * 1024 * 1024 in crates/perry-runtime/src/gc/heap_budget.rs -->
-on an unconstrained desktop/server process, scaled to one eighth of a
-device/container budget with a 1 MiB floor. Overflow is returned to the
-allocator, thread exit drains that thread's pool, and a critical-pressure drain
-request is sticky: it survives unsafe/deferred periods and empties the pool when
-the owed full collection finishes its arena reclamation. A full cycle's reclaim
-tail then asks the allocator itself to release what it is holding — mimalloc's
-`mi_collect` on the default `alloc-mimalloc` builds, plus glibc `malloc_trim` or
-Darwin zone pressure relief for the system allocator — because a block
-deallocated into mimalloc's segment cache otherwise waits for a purge the idle
-program would never trigger.
-<!-- gc-symbol: block_pool_cap_is_process_wide_across_live_threads in crates/perry-runtime/src/arena/tests.rs -->
-<!-- gc-symbol: deferred_critical_pressure_drains_after_the_owed_full_cycle in crates/perry-runtime/src/gc/tests/block_pool_pressure.rs -->
-Reported heap usage (`js_arena_stats`,
-`process.memoryUsage().heapUsed`) is an exact post-collection **live census**
-plus incremental deltas, not a sum of block high-water offsets.
-
-### Idle-time reclaim
-
-Every automatic collection above is scheduled by allocation, so a program that
-bursts and then goes quiet keeps whatever the last mid-burst cycle left in
-old-gen until the next burst. The idle-time reclaim
-(`crates/perry-runtime/src/gc/idle_reclaim.rs`) closes that gap at the event
-loop's park site. When the loop is about to sleep — no notify, no microtask, no
-timer due — and at least one collection the reducer did not start itself has
-completed since its last full, and 3000 ms
-<!-- gc-fact: IDLE_RECLAIM_QUIET_MS = 3_000 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-have passed since that collection was observed, it opens a full budgeted cycle
-with the block-pool drain armed and steps it in 4000 µs
-<!-- gc-fact: IDLE_RECLAIM_SLICE_US = 4_000 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-slices, returning to the loop the moment a wake is pending. Two reducer fulls
-are never closer than 10000 ms
-<!-- gc-fact: IDLE_RECLAIM_MIN_INTERVAL_MS = 10_000 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-apart. A full that lowers old-gen occupancy by less than 5 percent
-<!-- gc-fact: IDLE_RECLAIM_PRODUCTIVE_PCT = 5 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-of what it started with (or by less than 4 MiB
-<!-- gc-fact: IDLE_RECLAIM_PRODUCTIVE_MIN_BYTES = 4 * 1024 * 1024 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-) doubles the number of collections required before the next attempt, up to 32
-<!-- gc-fact: IDLE_RECLAIM_MAX_BACKOFF_SHIFT = 5 in crates/perry-runtime/src/gc/idle_reclaim.rs -->
-(two to that power); a productive full resets the requirement to one. The same
-slicing finishes a budgeted cycle the pacer left open when the mutator went
-quiet.
-
-Arena capacity has a second re-arm signal because returning a proven-empty
-block deliberately takes two full collection observations, while the activity
-clock above excludes the reducer's own fulls. Above a 32 MiB capacity floor,
-<!-- gc-fact: ARENA_RIGHT_SIZE_MIN_CAPACITY_BYTES = 32 * 1024 * 1024 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-two consecutive post-collection live/capacity readings
-<!-- gc-fact: ARENA_RIGHT_SIZE_LOW_COLLECTIONS = 2 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-at or below 50 percent
-<!-- gc-fact: ARENA_RIGHT_SIZE_TRIGGER_PCT = 50 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-open a bounded right-size episode. It grants only enough idle fulls to reach
-two full observations
-<!-- gc-fact: ARENA_RIGHT_SIZE_FULL_OBSERVATIONS = 2 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-(counting any full already in the low-utilization streak), and stops early once
-live data reaches 60 percent of capacity.
-<!-- gc-fact: ARENA_RIGHT_SIZE_TARGET_PCT = 60 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-After a bounded episode, stable low occupancy cannot immediately repeat it: a
-new episode re-arms only after utilization reaches 70 percent
-<!-- gc-fact: ARENA_RIGHT_SIZE_REARM_PCT = 70 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-or capacity grows by at least both 25 percent and 8 MiB.
-<!-- gc-fact: ARENA_RIGHT_SIZE_REARM_GROWTH_PCT = 25 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-<!-- gc-fact: ARENA_RIGHT_SIZE_REARM_GROWTH_MIN_BYTES = 8 * 1024 * 1024 in crates/perry-runtime/src/gc/arena_right_size.rs -->
-That hysteresis preserves burst headroom and prevents an unreleasably
-fragmented heap from buying a full every ten seconds. The right-size debt still
-passes through the reducer's quiet, rate, wake, and work-budget gates.
-<!-- gc-symbol: sustained_arena_slack_gets_one_bounded_followup_without_mutator_activity in crates/perry-runtime/src/gc/tests/idle_reclaim.rs -->
-
-`PERRY_GC_DIAG=1` reports the reducer's counters on the
-`[gc-idle-reclaim]` exit line, and `PERRY_GC_IDLE_RECLAIM=0` disables it.
-<!-- gc-symbol: idle_reclaim_runs_a_full_at_the_park_when_owed in crates/perry-runtime/src/gc/tests/idle_reclaim.rs -->
-<!-- gc-symbol: kill_switch_off_leaves_the_heap_alone in crates/perry-runtime/src/gc/tests/idle_reclaim.rs -->
-
-## Supported controls
-
-These are the operational controls most useful outside collector development:
-
-| knob | purpose |
-|---|---|
-| `PERRY_GEN_GC=0` | bisection fallback to full mark-sweep |
-| `PERRY_WRITE_BARRIERS=0` | compile/runtime barrier bisection; also forces full mark-sweep |
-| `PERRY_GC_SCAVENGE=0` | disable direct nursery scavenging for pacing comparison |
-| `PERRY_GC_PROMOTE_IN_PLACE=0` | revert whole-block promotion to object-by-object evacuation |
-| `PERRY_GC_RESTORE_DIRTY_PAGES=0` | walk whole owners in the post-minor coverage restore (`verify`: both walks, compared) |
-| `PERRY_GC_SCAVENGE_NURSERY_MB=N` | set the base nursery cap |
-| `PERRY_GC_TENURING_SURVIVALS_MAX=N` | ceiling of the adaptive tenuring threshold's occupancy rule (default 3, clamped to 2..4; `4` is the previous climb); the survival-rate lock is unaffected |
-| `PERRY_GC_HEAP_LIMIT=N` | override the process heap budget in MiB |
-| `PERRY_CONSERVATIVE_STACK_SCAN=full` | diagnostic full native-stack scan; disables copying |
-| `PERRY_GC_TRACE=1` | emit structured per-cycle trace records |
-| `PERRY_GC_DIAG=1` | emit human-readable collector diagnostics (per cycle, plus `[gc-trigger]`/`[gc-full]`/`[gc-budgeted]`/`[gc-charge]` decision and charge attribution and the per-minor `[gc-survival]` root attribution) |
-| `PERRY_ALLOC_SITE_SAMPLE=N` | sample the arena allocation-site histogram every N bytes (`[alloc-site]`); `1`/`on` selects the default interval |
-
-Rooting stress uses `PERRY_GC_SCHEDULE_SEED`,
-`PERRY_GC_SCHEDULE_RATE`, `PERRY_GC_SCHEDULE_ALLOC_KB`,
-`PERRY_GC_FORCE_EVACUATE`, `PERRY_GC_VERIFY_EVACUATION`,
-`PERRY_GC_PROTECT_FROMSPACE`, `PERRY_GC_PROTECT_FROMSPACE_DEPTH`,
-`PERRY_GC_FROMSPACE_SCAN`, `PERRY_GC_FROMSPACE_SCAN_ABORT`,
-`PERRY_GC_PROTECT_OLD_SWEEP` and `PERRY_GC_BUDGETED_OLD_RECLAIM`. Their exact
-contracts and non-vacuity requirements live in the
-[rooting invariant](gc-rooting-invariant.md). Research/bisection controls such
-as `PERRY_GC_INCREMENTAL`, `PERRY_GC_IDLE_RECLAIM`,
-`PERRY_GC_MAJOR_PACING_FLOOR_MB`, `PERRY_GC_MAJOR_PACING_GROWTH`,
-`PERRY_GC_MOVING_SAFEPOINT`, `PERRY_GC_MOVING_LOOP_POLLS`,
-`PERRY_GC_SAFEPOINT_ONLY`, and `PERRY_STACKMAP_WALKER` are accepted but are not
-additional supported collector modes.
-
-`scripts/check/check_gc_env_knobs.py` derives the accepted names from live
-runtime/codegen/compiler parsers and rejects a current document, executable
-script, workflow, or translation catalog that names a deleted knob.
-`scripts/check/check_gc_doc_claims.py` does the same job for the rest of this page:
-every path it cites must exist, every number carries a `gc-fact` marker naming
-the constant it came from, and the marker is compared against that constant.
-Several behavioural claims above additionally carry a `gc-symbol` marker naming
-the **test** that proves them — weak-holder slicing, the process-wide pool cap,
-the sticky critical-pressure drain, and in-place promotion. Deleting or renaming
-one of those tests fails `lint`, and changing the behaviour fails `cargo-test`;
-neither can go quiet while this page keeps claiming the old thing.
-
-## Validation and CI authority
-
-As of 2026-08-16, branch protection requires exactly one status, `pr-gate` — the
-fan-in of `test.yml`'s PR tier (see `docs/src/testing/ci-tiers.md`; the tier
-policy is `scripts/ci/ci_plan.py`). The GC-specific coverage is split deliberately:
-
-| check | where it runs | required status |
-|---|---|---|
-| root-holder custody, GC-knob drift, and this page's path/number claims | `test.yml` → `lint` | yes (via `pr-gate`) |
-| runtime unit suite and `run_memory_stability_tests.sh` four-mode matrix | `test.yml` → `cargo-test` | yes (via `pr-gate`; the PR tier is diff-scoped, the sweep/full tiers run the workspace) |
-| GC × representation-selection matrix, rooting-bug instruments, write-barrier stress | `test.yml` → `gc-stress` | yes (via `pr-gate`; PR subset on PRs, full matrix in the sweep) |
-| emitted root dominance, including native statepoint IR | `gc-root-dominance.yml` | not branch-required; PR arm opt-in via `run-extended-tests`, six-hourly on `main` |
-| pinned retention gate (`heap_used_bytes`; counters informational), RSS/wall on the pinned host | `gc-ratchet.yml` | not branch-required; PR arm opt-in via `run-extended-tests`, six-hourly on `main` |
-| thread-local mechanism/policy budget | `tls-budget.yml` | not branch-required; PR arm opt-in via `run-extended-tests`, six-hourly on `main` |
-
-Useful local preflight commands:
-
-```bash
-python3 scripts/check/check_gc_env_knobs.py --self-test
-python3 scripts/check/check_gc_env_knobs.py
-python3 scripts/check/check_gc_doc_claims.py --self-test
-python3 scripts/check/check_gc_doc_claims.py
-python3 scripts/check/gc_runtime_root_holders.py --self-test
-python3 scripts/check/gc_runtime_root_holders.py
-python3 scripts/gc/gc_root_dominance_check.py --self-test
-RUST_TEST_THREADS=1 cargo test -p perry-runtime --lib
-```
-
-The dedicated performance/rooting workflows have broader compiler and host
-requirements; their workflow files are the authority for exact commands and
-relevance filters.
-
-## Related documents
-
-- [GC rooting invariant](gc-rooting-invariant.md): current codegen soundness
-  rule, checker modes, known blind spots, and debugging instruments.
-- [Memory Model](memory-model.md): NaN-boxing, allocation representation, and
-  platform memory-tooling notes.
+- `scripts/check/check_gc_env_knobs.py` compares the variables that documents and scripts name with
+  the ones the code reads.
+- `scripts/check/check_gc_doc_claims.py` compares this page with the code. A number has a `gc-fact`
+  marker that names its constant. A claim about behavior can have a `gc-symbol` marker that names
+  the test that proves it.
+- `cargo test --profile perry-dev -p perry-runtime` runs the unit tests.
+- The `gc-stress` job of `test.yml` runs programs under the collector's modes and is part of
+  `pr-gate`. The suites of `gc.yml` (rooting, retention, moving collections) run on a schedule, and
+  on a pull request with the `run-extended-tests` label; they do not block a merge.

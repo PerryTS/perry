@@ -86,38 +86,37 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
     // R-TA-VIEW (`Model::ta_buffer_seen`): a read that may name the buffer
     // or the offset of a view observes its memory.
-    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
-        if matches!(
+    if let TokKind::Obj(tm, _) = m.toks[t as usize]
+        && matches!(
             m.tmpls[tm as usize].kind,
             TmplKind::BObj {
                 what: "TypedArray" | "Buffer" | "DataView",
                 ..
             }
-        ) {
-            // R-DV-READONLY (b): a DataView of a watch read under a key
-            // other than its read-only members opens the watch.
-            crate::dv_watch::key_read(m, t, key);
-            // A named `byteOffset` (Buffer: `offset`) read is a Number from
-            // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
-            // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
-            if !m.ta_buffer_seen.contains(&tm)
-                && ["buffer", "parent"]
-                    .iter()
-                    .any(|n| m.key_may_name_str(key, n))
-                && !(m.key_may_name_str(key, "buffer")
-                    && crate::dv_watch::buffer_read(m, tm, key, dst))
-            {
-                m.ta_buffer_seen.insert(tm);
-            }
+        )
+    {
+        // R-DV-READONLY (b): a DataView of a watch read under a key
+        // other than its read-only members opens the watch.
+        crate::dv_watch::key_read(m, t, key);
+        // A named `byteOffset` (Buffer: `offset`) read is a Number from
+        // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
+        // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
+        if !m.ta_buffer_seen.contains(&tm)
+            && ["buffer", "parent"]
+                .iter()
+                .any(|n| m.key_may_name_str(key, n))
+            && !(m.key_may_name_str(key, "buffer") && crate::dv_watch::buffer_read(m, tm, key, dst))
+        {
+            m.ta_buffer_seen.insert(tm);
         }
     }
     // An internal slot (`effects::internal_atom`) is no property of a realm
     // object: no declaration has it, so its realm read is nothing; the slot is
     // an own field, read by `load_from` (as `family_load`).
-    if let Key::Named(a) = key {
-        if m.is_internal_atom(a) {
-            return;
-        }
+    if let Key::Named(a) = key
+        && m.is_internal_atom(a)
+    {
+        return;
     }
     // A computed key may name a host function's `prototype`.
     if matches!(key, Key::Any(_)) {
@@ -187,10 +186,10 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         m.toks[t as usize],
         TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis)
     );
-    if let (true, Some(n)) = (global, name.as_deref()) {
-        if crate::host::effects::global_load(m, n, dst) {
-            return;
-        }
+    if let (true, Some(n)) = (global, name.as_deref())
+        && crate::host::effects::global_load(m, n, dst)
+    {
+        return;
     }
     match m.toks[t as usize].clone() {
         TokKind::Builtin(BuiltinNs::Other) => match name.as_deref() {
@@ -1017,6 +1016,9 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             if native_own_load(m, t, t, key, dst) {
                 return;
             }
+            if function_symbol_load(m, t, key, dst) {
+                return;
+            }
             let Key::Named(a) = key else { unreachable!() };
             family_load(m, t, Family::Function, None, a, dst);
         }
@@ -1027,6 +1029,7 @@ pub(super) fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
         TokKind::BuiltinFn(_) | TokKind::Bound(_) => {
             m.add_prim(dst, prim::ALL);
             family_any(m, Some(t), Family::Function, None, key, dst);
+            function_symbol_load(m, t, key, dst);
             // A node module object its declaration gives as an own member
             // under a name the key may spell (the Module function's static
             // `_cache`: the program's require cache).

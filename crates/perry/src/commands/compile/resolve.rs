@@ -85,10 +85,10 @@ fn workspace_root_from_exe(exe: &Path) -> Option<PathBuf> {
     ] {
         // A missing/uncanonicalizable ancestor must be skipped, not abort
         // the whole search — otherwise the cwd fallback below never runs.
-        if let Ok(candidate) = ancestor.ask_canonicalize() {
-            if is_perry_workspace_root(&candidate) {
-                return Some(candidate);
-            }
+        if let Ok(candidate) = ancestor.ask_canonicalize()
+            && is_perry_workspace_root(&candidate)
+        {
+            return Some(candidate);
         }
     }
     None
@@ -353,20 +353,18 @@ pub(super) fn find_file_dep_in_package_json(start: &Path, package_name: &str) ->
     loop {
         let pkg_json = dir.join("package.json");
         if pkg_json.ask_exists() {
-            if let Ok(content) = reads::read_to_string(&pkg_json) {
-                if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
-                    for dep_section in &["dependencies", "devDependencies"] {
-                        if let Some(deps) = pkg.get(*dep_section).and_then(|d| d.as_object()) {
-                            if let Some(dep_val) = deps.get(package_name) {
-                                if let Some(dep_str) = dep_val.as_str() {
-                                    if let Some(file_path) = dep_str.strip_prefix("file:") {
-                                        // Trim trailing slash so dir.join() works cleanly
-                                        let resolved = dir.join(file_path.trim_end_matches('/'));
-                                        return Some(resolved);
-                                    }
-                                }
-                            }
-                        }
+            if let Ok(content) = reads::read_to_string(&pkg_json)
+                && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content)
+            {
+                for dep_section in &["dependencies", "devDependencies"] {
+                    if let Some(deps) = pkg.get(*dep_section).and_then(|d| d.as_object())
+                        && let Some(dep_val) = deps.get(package_name)
+                        && let Some(dep_str) = dep_val.as_str()
+                        && let Some(file_path) = dep_str.strip_prefix("file:")
+                    {
+                        // Trim trailing slash so dir.join() works cleanly
+                        let resolved = dir.join(file_path.trim_end_matches('/'));
+                        return Some(resolved);
                     }
                 }
             }
@@ -559,12 +557,11 @@ fn resolve_in_order(base: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
             .ok()
             .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
             .and_then(|pkg| pkg.get("main")?.as_str().map(PathBuf::from));
-        if let Some(entry) = main.map(|main| base.join(main)) {
-            if !entry.components().eq(base.components()) {
-                if let Some(resolved) = resolve_in_order(&entry, all_extensions) {
-                    return Some(resolved);
-                }
-            }
+        if let Some(entry) = main.map(|main| base.join(main))
+            && !entry.components().eq(base.components())
+            && let Some(resolved) = resolve_in_order(&entry, all_extensions)
+        {
+            return Some(resolved);
         }
         for ext in all_extensions {
             let index = base.join(format!("index{}", ext));
@@ -1116,47 +1113,43 @@ pub(super) fn resolve_import_with_bunfs(
     //      real package root (with its perry.nativeLibrary / perry.nativeModule
     //      marker) so `has_perry_native_library` can read it without traversing a
     //      potentially-confusing symlink chain.
-    if let Some(file_dep_dir) = find_file_dep_in_package_json(project_root, &package_name) {
-        if file_dep_dir.ask_is_dir() {
-            if let Some(entry) = resolve_package_entry(&file_dep_dir, subpath.as_deref()) {
-                if has_perry_native_library(&file_dep_dir) {
-                    return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
-                }
-                if has_perry_native_module(&file_dep_dir) {
-                    return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
-                }
-                if compile_packages.contains(&package_name) {
-                    if let Some(src_entry) =
-                        resolve_package_source_entry(&file_dep_dir, subpath.as_deref())
-                    {
-                        return Some((
-                            src_entry.ask_canonicalize().ok()?,
-                            ModuleKind::NativeCompiled,
-                        ));
-                    }
-                    if let Some(fallback_entry) =
-                        resolve_package_entry(&file_dep_dir, subpath.as_deref())
-                    {
-                        return Some((
-                            fallback_entry.ask_canonicalize().ok()?,
-                            ModuleKind::NativeCompiled,
-                        ));
-                    }
-                }
-                // `.ts`/`.tsx` → NativeCompiled, as the node_modules fallback
-                // above. #1721: `file:` deps live outside node_modules (user
-                // code), so their `.js` also compiles natively; only genuine
-                // node_modules JS stays Interpreted.
-                let canonical = entry.ask_canonicalize().ok()?;
-                let in_node_modules = canonical.to_string_lossy().contains("node_modules");
-                let kind = if is_ts_file(&canonical) || !in_node_modules {
-                    ModuleKind::NativeCompiled
-                } else {
-                    ModuleKind::Interpreted
-                };
-                return Some((canonical, kind));
+    if let Some(file_dep_dir) = find_file_dep_in_package_json(project_root, &package_name)
+        && file_dep_dir.ask_is_dir()
+        && let Some(entry) = resolve_package_entry(&file_dep_dir, subpath.as_deref())
+    {
+        if has_perry_native_library(&file_dep_dir) {
+            return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
+        }
+        if has_perry_native_module(&file_dep_dir) {
+            return Some((entry.ask_canonicalize().ok()?, ModuleKind::NativeCompiled));
+        }
+        if compile_packages.contains(&package_name) {
+            if let Some(src_entry) = resolve_package_source_entry(&file_dep_dir, subpath.as_deref())
+            {
+                return Some((
+                    src_entry.ask_canonicalize().ok()?,
+                    ModuleKind::NativeCompiled,
+                ));
+            }
+            if let Some(fallback_entry) = resolve_package_entry(&file_dep_dir, subpath.as_deref()) {
+                return Some((
+                    fallback_entry.ask_canonicalize().ok()?,
+                    ModuleKind::NativeCompiled,
+                ));
             }
         }
+        // `.ts`/`.tsx` → NativeCompiled, as the node_modules fallback
+        // above. #1721: `file:` deps live outside node_modules (user
+        // code), so their `.js` also compiles natively; only genuine
+        // node_modules JS stays Interpreted.
+        let canonical = entry.ask_canonicalize().ok()?;
+        let in_node_modules = canonical.to_string_lossy().contains("node_modules");
+        let kind = if is_ts_file(&canonical) || !in_node_modules {
+            ModuleKind::NativeCompiled
+        } else {
+            ModuleKind::Interpreted
+        };
+        return Some((canonical, kind));
     }
 
     // Final additive fallback (#5214): tsconfig `compilerOptions.paths` /

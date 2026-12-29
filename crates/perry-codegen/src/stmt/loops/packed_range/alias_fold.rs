@@ -221,11 +221,11 @@ fn packed_f64_range_loop_substitute_locals(
     map: &std::collections::HashMap<u32, perry_hir::Expr>,
 ) {
     use perry_hir::Expr;
-    if let Expr::LocalGet(id) = expr {
-        if let Some(replacement) = map.get(id) {
-            *expr = replacement.clone();
-            return;
-        }
+    if let Expr::LocalGet(id) = expr
+        && let Some(replacement) = map.get(id)
+    {
+        *expr = replacement.clone();
+        return;
     }
     perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
         packed_f64_range_loop_substitute_locals(child, map);

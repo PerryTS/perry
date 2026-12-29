@@ -561,7 +561,8 @@ impl Model {
     /// (`keys_unsure`), gives the key's field `undefined`, makes the object's
     /// enumerable reads ordinary reads (B-del) and its instances' keys
     /// losable (`note_inst`). Anything else (a shared or
-    /// contract receiver, a unit-mode run, an index key, a non-literal) is
+    /// contract receiver, a unit-mode run, an index key, a non-literal, a
+    /// literal without a layout: `perry_hir::literal_layout_key`) is
     /// the HARD mark as before.
     pub(super) fn laid_out_delete(&mut self, t: Tok, key: Atom, reason: u32) -> bool {
         let Some(tm) = self.tmpl_of(t) else {
@@ -584,6 +585,16 @@ impl Model {
                         ..
                     }
             )
+        {
+            return false;
+        }
+        // The layout the claim rests on: a literal with a birth key outside it
+        // is no family object, and its later keys move down at a delete.
+        if !self.literal_layout_sabotage
+            && !tpl
+                .birth_keys
+                .iter()
+                .all(|a| perry_hir::literal_layout_key(&self.atoms[*a as usize]))
         {
             return false;
         }

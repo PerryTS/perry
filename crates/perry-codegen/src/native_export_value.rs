@@ -96,16 +96,15 @@ pub(crate) fn prepare(
             _ => {}
         }
     }
-    if export != "default" {
-        if let Some(symbol) =
+    if export != "default"
+        && let Some(symbol) =
             perry_dispatch::native_submodule_exports::export_value_symbol(source, export)
-        {
-            return Some(PreparedExport::Callable {
-                symbol: symbol.to_string(),
-                observe: if observe_writes { "1" } else { "0" },
-                install: None,
-            });
-        }
+    {
+        return Some(PreparedExport::Callable {
+            symbol: symbol.to_string(),
+            observe: if observe_writes { "1" } else { "0" },
+            install: None,
+        });
     }
     let callable_source = match source.strip_prefix("node:").unwrap_or(source) {
         "util/types" => "util.types",
@@ -207,10 +206,8 @@ pub(crate) fn call(
     let value = export.emit(ctx.block());
     let (value, args, group) =
         crate::lower_call::lower_args_after_emitted_rooted(ctx, &value, args)?;
-    let bits = ctx.block().bitcast_double_to_i64(&value);
-    let handle = ctx
-        .block()
-        .and(crate::types::I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    // An export can hold any value.
+    let handle = crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, &value);
     let result = crate::lower_call::emit_closure_handle_call(ctx, &handle, &args);
     group.release(ctx);
     Ok(result)

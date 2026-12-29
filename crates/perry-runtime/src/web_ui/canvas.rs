@@ -202,7 +202,6 @@ pub extern "C" fn perry_ui_canvas_stroke_path(node: i64) {
 /// Shades between the path and the bottom edge; a `direction` below 0.5 runs top
 /// to bottom, any other left to right, across the whole canvas.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_ui_canvas_fill_gradient(
     node: i64,
     r1: f64,
@@ -306,7 +305,6 @@ pub extern "C" fn perry_ui_load_image(url: i64) -> i64 {
 /// Lowering passes all nine `drawImage` arguments; a size that is not positive
 /// means the image's own.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_ui_canvas_draw_image(
     node: i64,
     image: i64,

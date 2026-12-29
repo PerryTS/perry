@@ -115,10 +115,10 @@ pub(crate) fn downgrade_buffer_alias(ctx: &mut FnCtx<'_>, id: u32, reason: Mater
         }
         view.alias = AliasState::MayAlias;
         view.scope_idx = None;
-        if matches!(effective_reason, MaterializationReason::MissingOwnerRoot) {
-            if let Some(native) = view.native_owned.as_mut() {
-                native.owner_rooted = false;
-            }
+        if matches!(effective_reason, MaterializationReason::MissingOwnerRoot)
+            && let Some(native) = view.native_owned.as_mut()
+        {
+            native.owner_rooted = false;
         }
     }
     ctx.buffer_hazard_reasons.insert(id, effective_reason);

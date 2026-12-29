@@ -216,6 +216,7 @@ impl Model {
                         site,
                         region: raise,
                         fwd_of: None,
+                        own_to: None,
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));
@@ -541,10 +542,10 @@ impl Model {
             if mc.region != cs.region {
                 self.edge(mc.region, cs.region);
             }
-            if let (Some(a), Some(b)) = (target, tgt) {
-                if a != b {
-                    self.edge(a, b);
-                }
+            if let (Some(a), Some(b)) = (target, tgt)
+                && a != b
+            {
+                self.edge(a, b);
             }
             return Err(m);
         }
@@ -618,10 +619,9 @@ impl Model {
             .sink_calls
             .get(&call)
             .is_some_and(|&ok| need & !ok == 0)
+            && let Some(site) = self.origin_of(call).filter(|&s| self.prog_call(s))
         {
-            if let Some(site) = self.origin_of(call).filter(|&s| self.prog_call(s)) {
-                return self.birth_ctx(site);
-            }
+            return self.birth_ctx(site);
         }
         self.birth_ctx_image(call, need)
     }
@@ -633,10 +633,10 @@ impl Model {
         f: FnIdx,
         s: &Rc<Summary>,
     ) -> (Rc<Vec<SinkCall>>, Rc<Vec<u8>>) {
-        if let Some((k, v, b)) = self.sum.sink_of.get(&f) {
-            if Rc::ptr_eq(k, s) {
-                return (v.clone(), b.clone());
-            }
+        if let Some((k, v, b)) = self.sum.sink_of.get(&f)
+            && Rc::ptr_eq(k, s)
+        {
+            return (v.clone(), b.clone());
         }
         let v = Rc::new(sink_calls(s));
         let b = Rc::new(free_births(s));
@@ -692,11 +692,11 @@ impl Model {
     /// (`run_image`) is born in that run's site-free context: its program
     /// site's, with the run's value chain, one object per birth site.
     pub(crate) fn birth_ctx_image(&mut self, call: CallId, need: u32) -> CallId {
-        if self.run_image(call, need) {
-            if let Some(site) = self.origin_of(call) {
-                let vc = self.sum.call_lay[&call].1;
-                return self.made_ctx(site, LAY_NONE, vc);
-            }
+        if self.run_image(call, need)
+            && let Some(site) = self.origin_of(call)
+        {
+            let vc = self.sum.call_lay[&call].1;
+            return self.made_ctx(site, LAY_NONE, vc);
         }
         self.birth_ctx(call)
     }

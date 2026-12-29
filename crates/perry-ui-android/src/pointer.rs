@@ -39,7 +39,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokePointerCallback(
     y: jni::sys::jdouble,
     button: jni::sys::jint,
 ) {
-    let closure_f64 = callback::get(key as i64);
+    let closure_f64 = callback::get(key);
     let Some(closure_f64) = closure_f64 else {
         return;
     };

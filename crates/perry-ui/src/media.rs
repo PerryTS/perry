@@ -118,10 +118,11 @@ impl<N: Engine> Players<N> {
     pub fn scan_gc_roots(&self, visitor: &mut GcRootVisitor<'_>) {
         let mut players = self.0.borrow_mut();
         for player in players.iter_mut() {
-            for callback in [&mut player.on_state_change, &mut player.on_time_update] {
-                if let Some(callback) = callback {
-                    visitor.visit_nanbox_f64_slot(callback);
-                }
+            for callback in [&mut player.on_state_change, &mut player.on_time_update]
+                .into_iter()
+                .flatten()
+            {
+                visitor.visit_nanbox_f64_slot(callback);
             }
         }
     }
@@ -154,10 +155,9 @@ impl<N: Engine> Players<N> {
             }
             if matches!(state, MediaState::Playing | MediaState::Loading)
                 && self.pump_for(key, |p| p.on_time_update)
+                && let Some(closure) = self.closure(key, |p| p.on_time_update)
             {
-                if let Some(closure) = self.closure(key, |p| p.on_time_update) {
-                    unsafe { js_closure_call2(closure, JsThis::UNDEFINED, position, duration) };
-                }
+                unsafe { js_closure_call2(closure, JsThis::UNDEFINED, position, duration) };
             }
         }
     }

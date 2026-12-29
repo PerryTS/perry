@@ -6,10 +6,10 @@ static ADD_INTERNAL_PROCESS_LISTENER: Hook<fn(&str, *const crate::closure::Closu
 pub(crate) fn add_internal_process_listener(
     event: &str,
     callback: *const crate::closure::ClosureHeader,
-) -> () {
+) {
     ADD_INTERNAL_PROCESS_LISTENER
         .get()
-        .map_or_else(|| (), |run| run(event, callback))
+        .map_or((), |run| run(event, callback))
 }
 static PROCESS_EXIT_EVENT_EMITTED: Hook<fn() -> bool> = Hook::empty();
 crate::perry_thread_local! {
@@ -79,19 +79,17 @@ static UNHANDLED_REJECTION_ERROR: Hook<fn(f64) -> f64> = Hook::empty();
 pub(crate) fn unhandled_rejection_error(reason: f64) -> f64 {
     UNHANDLED_REJECTION_ERROR
         .get()
-        .map_or_else(|| reason, |run| run(reason))
+        .map_or(reason, |run| run(reason))
 }
 static ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS: Hook<fn(i64) -> ()> = Hook::empty();
-pub(crate) fn enable_process_stdin_keypress_events(callback: i64) -> () {
+pub(crate) fn enable_process_stdin_keypress_events(callback: i64) {
     ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS
         .get()
-        .map_or_else(|| (), |run| run(callback))
+        .map_or((), |run| run(callback))
 }
 static IS_PROCESS_STDIN_HANDLE: Hook<fn(i64) -> bool> = Hook::empty();
 pub(crate) fn is_process_stdin_handle(handle: i64) -> bool {
-    IS_PROCESS_STDIN_HANDLE
-        .get()
-        .map_or_else(|| false, |run| run(handle))
+    IS_PROCESS_STDIN_HANDLE.get().is_some_and(|run| run(handle))
 }
 static IS_PROCESS_OUTPUT_STREAM: Hook<fn(f64) -> bool> = Hook::empty();
 /// `value` is `process.stdout` or `process.stderr`.
@@ -113,7 +111,7 @@ pub(crate) fn js_process_emit(event_bits: i64, args: *const ArrayHeader) -> f64 
     )
 }
 static JS_PROCESS_EMIT_EXIT: Hook<extern "C" fn(f64) -> ()> = Hook::empty();
-pub(crate) fn js_process_emit_exit(code: f64) -> () {
+pub(crate) fn js_process_emit_exit(code: f64) {
     JS_PROCESS_EMIT_EXIT.get().map_or_else(
         || EXIT_SEQUENCE_RAN.with(|ran| ran.set(true)),
         |run| run(code),
@@ -123,7 +121,7 @@ static JS_PROCESS_EVENT_NAMES: Hook<extern "C" fn() -> *mut ArrayHeader> = Hook:
 pub(crate) fn js_process_event_names() -> *mut ArrayHeader {
     JS_PROCESS_EVENT_NAMES
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run())
+        .map_or(std::ptr::null_mut(), |run| run())
 }
 static JS_PROCESS_GET_MAX_LISTENERS: Hook<extern "C" fn() -> f64> = Hook::empty();
 pub(crate) fn js_process_get_max_listeners() -> f64 {
@@ -149,7 +147,7 @@ static JS_PROCESS_LISTENERS: Hook<extern "C" fn(i64) -> *mut ArrayHeader> = Hook
 pub(crate) fn js_process_listeners(event_bits: i64) -> *mut ArrayHeader {
     JS_PROCESS_LISTENERS
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(event_bits))
+        .map_or(std::ptr::null_mut(), |run| run(event_bits))
 }
 static JS_PROCESS_OFF: Hook<extern "C" fn(i64, i64) -> f64> = Hook::empty();
 pub(crate) fn js_process_off(event_bits: i64, listener_bits: i64) -> f64 {
@@ -190,7 +188,7 @@ static JS_PROCESS_RAW_LISTENERS: Hook<extern "C" fn(i64) -> *mut ArrayHeader> = 
 pub(crate) fn js_process_raw_listeners(event_bits: i64) -> *mut ArrayHeader {
     JS_PROCESS_RAW_LISTENERS
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(event_bits))
+        .map_or(std::ptr::null_mut(), |run| run(event_bits))
 }
 static JS_PROCESS_REMOVE_ALL_LISTENERS: Hook<extern "C" fn(i64) -> f64> = Hook::empty();
 pub(crate) fn js_process_remove_all_listeners(event_bits: i64) -> f64 {
@@ -215,13 +213,11 @@ pub(crate) fn js_process_set_max_listeners(value: f64) -> f64 {
 }
 static JS_PROCESS_SIGNAL_DRAIN: Hook<extern "C" fn() -> i32> = Hook::empty();
 pub(crate) fn js_process_signal_drain() -> i32 {
-    JS_PROCESS_SIGNAL_DRAIN.get().map_or_else(|| 0, |run| run())
+    JS_PROCESS_SIGNAL_DRAIN.get().map_or(0, |run| run())
 }
 static JS_PROCESS_SIGNAL_HAS_ACTIVE: Hook<extern "C" fn() -> i32> = Hook::empty();
 pub(crate) fn js_process_signal_has_active() -> i32 {
-    JS_PROCESS_SIGNAL_HAS_ACTIVE
-        .get()
-        .map_or_else(|| 0, |run| run())
+    JS_PROCESS_SIGNAL_HAS_ACTIVE.get().map_or(0, |run| run())
 }
 /// K-B1 R-STDIO-VALUE-REACH: a stdio stream read with no `process-stdio`
 /// install. The compiler links the install whenever the program can hold a
@@ -277,26 +273,22 @@ pub(crate) fn js_util_convert_process_signal_to_exit_code(signal_code: f64) -> f
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 static ON_SIGNAL_COMPLETION: Hook<fn(i32, crate::turnloop_proc::StreamEvent) -> ()> = Hook::empty();
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub(crate) fn on_signal_completion(signum: i32, event: crate::turnloop_proc::StreamEvent) -> () {
+pub(crate) fn on_signal_completion(signum: i32, event: crate::turnloop_proc::StreamEvent) {
     ON_SIGNAL_COMPLETION
         .get()
-        .map_or_else(|| (), |run| run(signum, event))
+        .map_or((), |run| run(signum, event))
 }
 static PROCESS_STDIN_NEEDS_PUMP: Hook<fn() -> bool> = Hook::empty();
 pub(crate) fn process_stdin_needs_pump() -> bool {
-    PROCESS_STDIN_NEEDS_PUMP
-        .get()
-        .map_or_else(|| false, |run| run())
+    PROCESS_STDIN_NEEDS_PUMP.get().is_some_and(|run| run())
 }
 static PUMP_PROCESS_STDIN: Hook<fn() -> ()> = Hook::empty();
-pub(crate) fn pump_process_stdin() -> () {
-    PUMP_PROCESS_STDIN.get().map_or_else(|| (), |run| run())
+pub(crate) fn pump_process_stdin() {
+    PUMP_PROCESS_STDIN.get().map_or((), |run| run())
 }
 static REFRESH_TTY_STREAM_SIZES: Hook<fn() -> ()> = Hook::empty();
-pub(crate) fn refresh_tty_stream_sizes() -> () {
-    REFRESH_TTY_STREAM_SIZES
-        .get()
-        .map_or_else(|| (), |run| run())
+pub(crate) fn refresh_tty_stream_sizes() {
+    REFRESH_TTY_STREAM_SIZES.get().map_or((), |run| run())
 }
 static REMOVE_INTERNAL_PROCESS_LISTENER: Hook<
     fn(&str, *const crate::closure::ClosureHeader) -> (),
@@ -304,17 +296,17 @@ static REMOVE_INTERNAL_PROCESS_LISTENER: Hook<
 pub(crate) fn remove_internal_process_listener(
     event: &str,
     callback: *const crate::closure::ClosureHeader,
-) -> () {
+) {
     REMOVE_INTERNAL_PROCESS_LISTENER
         .get()
-        .map_or_else(|| (), |run| run(event, callback))
+        .map_or((), |run| run(event, callback))
 }
 #[cfg(unix)]
 static SIGNALS_ON_TURNLOOP: Hook<fn() -> usize> = Hook::empty();
 pub(crate) fn signals_on_turnloop() -> usize {
     #[cfg(unix)]
     {
-        SIGNALS_ON_TURNLOOP.get().map_or_else(|| 0, |run| run())
+        SIGNALS_ON_TURNLOOP.get().map_or(0, |run| run())
     }
     #[cfg(not(unix))]
     {
@@ -328,13 +320,13 @@ static STDIN_LISTENERS_KEEP_LOOP_ALIVE: Hook<fn() -> bool> = Hook::empty();
 pub(crate) fn stdin_listeners_keep_loop_alive() -> bool {
     STDIN_LISTENERS_KEEP_LOOP_ALIVE
         .get()
-        .map_or_else(|| false, |run| run())
+        .is_some_and(|run| run())
 }
 #[cfg(test)]
 static STDIN_PUSH_BYTES: Hook<fn(&[u8]) -> ()> = Hook::empty();
 #[cfg(test)]
-pub(crate) fn stdin_push_bytes(bytes: &[u8]) -> () {
-    STDIN_PUSH_BYTES.get().map_or_else(|| (), |run| run(bytes))
+pub(crate) fn stdin_push_bytes(bytes: &[u8]) {
+    STDIN_PUSH_BYTES.get().map_or((), |run| run(bytes))
 }
 static REGISTER_ROOTS: Hook<fn()> = Hook::empty();
 pub(crate) fn register_installed_roots() {

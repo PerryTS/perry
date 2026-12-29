@@ -141,14 +141,12 @@ impl SharpHandle {
 /// when absent or unreadable.
 fn read_exif_orientation(bytes: &[u8]) -> u8 {
     let mut cursor = std::io::Cursor::new(bytes);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor) {
-        if let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY) {
-            if let Some(v) = field.value.get_uint(0) {
-                if (1..=8).contains(&v) {
-                    return v as u8;
-                }
-            }
-        }
+    if let Ok(exif) = exif::Reader::new().read_from_container(&mut cursor)
+        && let Some(field) = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        && let Some(v) = field.value.get_uint(0)
+        && (1..=8).contains(&v)
+    {
+        return v as u8;
     }
     1
 }

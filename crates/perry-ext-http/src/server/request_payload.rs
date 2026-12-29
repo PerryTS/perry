@@ -547,7 +547,7 @@ pub(crate) fn get_str(handle: i64, name: &'static [u8]) -> Option<*mut perry_ffi
     let v = get(handle, name)?;
     let js = JsValue::from_bits(v.to_bits());
     if js.is_string() {
-        return Some(js.as_string_ptr() as *mut perry_ffi::StringHeader);
+        return Some(js.as_string_ptr());
     }
     let text = super::types::jsvalue_to_owned_string(v).unwrap_or_default();
     Some(perry_ffi::alloc_string(&text).as_raw())

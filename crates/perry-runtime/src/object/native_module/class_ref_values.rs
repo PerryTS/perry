@@ -95,12 +95,10 @@ pub(crate) fn class_has_own_method(class_id: u32, method_name: &str) -> bool {
 pub(crate) fn class_has_own_method_bytes(class_id: u32, method_name: &[u8]) -> bool {
     let _no_move = crate::gc::GcSuppressScope::new();
     if crate::object::native_call_method::class_holder::name_is_not_a_prototype_method(method_name)
+        && let Ok(method_name) = std::str::from_utf8(method_name)
+        && class_non_property_method_value(class_id, method_name).is_some()
     {
-        if let Ok(method_name) = std::str::from_utf8(method_name) {
-            if class_non_property_method_value(class_id, method_name).is_some() {
-                return true;
-            }
-        }
+        return true;
     }
     class_own_data_value(class_id, method_name).is_some()
 }
@@ -119,9 +117,9 @@ pub(crate) fn class_own_data_value(class_id: u32, name: &[u8]) -> Option<u64> {
         if !proto.is_pointer() {
             return None;
         }
-        proto.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        proto.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name);
     match unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) } {
@@ -145,9 +143,9 @@ pub(crate) fn class_instance_has_method(class_id: u32, name: &str) -> bool {
         if !proto.is_pointer() {
             return false;
         }
-        proto.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        proto.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name.as_bytes());
     !matches!(

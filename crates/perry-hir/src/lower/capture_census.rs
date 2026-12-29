@@ -236,11 +236,10 @@ impl<'a> CensusWalker<'a> {
                         },
                         rest @ ..,
                     ] = body
+                        && c.param.as_ref().is_some_and(|(param, _)| param == caught)
                     {
-                        if c.param.as_ref().is_some_and(|(param, _)| param == caught) {
-                            self.declare(*id, name, scope, true);
-                            body = rest;
-                        }
+                        self.declare(*id, name, scope, true);
+                        body = rest;
                     }
                     self.stmts(body, scope, loop_depth, false);
                 }

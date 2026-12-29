@@ -124,7 +124,7 @@ pub(crate) fn active_class_evaluation_parent(class_id: u32) -> Option<f64> {
         return None;
     }
     let obj = crate::value::JSValue::from_bits(bits).as_pointer::<ObjectHeader>();
-    if obj.is_null() || js_object_get_class_id(obj) != class_id {
+    if obj.is_null() || crate::object::object_member_class_id(obj) != class_id {
         return None;
     }
     class_object_pinned_parent(obj)
@@ -138,7 +138,7 @@ pub(crate) fn active_class_evaluation_value(class_id: u32) -> Option<f64> {
         return None;
     }
     let obj = crate::value::JSValue::from_bits(bits).as_pointer::<ObjectHeader>();
-    (!obj.is_null() && js_object_get_class_id(obj) == class_id).then_some(value)
+    (!obj.is_null() && crate::object::object_member_class_id(obj) == class_id).then_some(value)
 }
 
 /// Visit + forward the class objects held by the active replay frames.
@@ -245,9 +245,7 @@ pub(crate) fn pin_instance_constructing_class(inst: *mut ObjectHeader, classobj_
             let (meta, _) =
                 // A1_UNPROVEN: tested by the layout word (is_family_object), not the type byte (kind-A/B question for S0b-S0e).
                 object.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(inst), crate::object::MetaReason::EvalBrand));
-            crate::gc::satb_pre_store(
-                std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64
-            );
+            crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
             (*meta).private_evaluation_brand = value.get_nanbox_f64().to_bits();
             crate::gc::runtime_write_barrier_slot(
                 meta as usize,

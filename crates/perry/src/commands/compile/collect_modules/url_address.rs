@@ -258,7 +258,8 @@ mod tests {
             std::fs::write(dir.join(name), "").unwrap();
         }
         let importer = dir.join("main.mjs");
-        let named = |relative: &str| beside(relative, &importer);
+        // A URL has no verbatim prefix, so on Windows the path it names has none.
+        let named = |relative: &str| beside(relative, &importer)?.canonicalize().ok();
         assert_eq!(named("./a%20b.mjs"), Some(dir.join("a b.mjs")));
         assert_eq!(named("a b.mjs"), Some(dir.join("a b.mjs")));
         assert_eq!(named("./lib/../lib/c.js"), Some(dir.join("lib/c.js")));

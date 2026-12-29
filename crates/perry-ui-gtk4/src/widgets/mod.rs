@@ -43,7 +43,7 @@ use std::cell::RefCell;
 
 thread_local! {
     /// Map from widget handle (1-based) to gtk4::Widget
-    static WIDGETS: RefCell<Vec<Widget>> = RefCell::new(Vec::new());
+    static WIDGETS: RefCell<Vec<Widget>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Store a widget and return its handle (1-based i64).
@@ -87,11 +87,11 @@ pub fn clear_children(handle: i64) {
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: clear the inner box
-            if let Some(inner) = frame.child() {
-                if let Some(inner_box) = inner.downcast_ref::<gtk4::Box>() {
-                    while let Some(child) = inner_box.first_child() {
-                        inner_box.remove(&child);
-                    }
+            if let Some(inner) = frame.child()
+                && let Some(inner_box) = inner.downcast_ref::<gtk4::Box>()
+            {
+                while let Some(child) = inner_box.first_child() {
+                    inner_box.remove(&child);
                 }
             }
         }
@@ -162,10 +162,10 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: add to the inner box
-            if let Some(inner) = frame.child() {
-                if let Some(inner_box) = inner.downcast_ref::<gtk4::Box>() {
-                    inner_box.append(&child);
-                }
+            if let Some(inner) = frame.child()
+                && let Some(inner_box) = inner.downcast_ref::<gtk4::Box>()
+            {
+                inner_box.append(&child);
             }
         } else {
             eprintln!("perry-ui-gtk4: add_child called on unsupported parent type");
@@ -526,10 +526,10 @@ pub fn set_height(handle: i64, height: f64) {
 /// Set distribution on a GtkBox (stack).
 /// 0 = Fill (default), 1 = FillEqually (homogeneous).
 pub fn set_distribution(handle: i64, distribution: i64) {
-    if let Some(widget) = get_widget(handle) {
-        if let Some(container) = widget.downcast_ref::<gtk4::Box>() {
-            container.set_homogeneous(distribution == 1);
-        }
+    if let Some(widget) = get_widget(handle)
+        && let Some(container) = widget.downcast_ref::<gtk4::Box>()
+    {
+        container.set_homogeneous(distribution == 1);
     }
 }
 
@@ -538,35 +538,35 @@ pub fn set_distribution(handle: i64, distribution: i64) {
 /// 5 (Leading) → Start, 9 (CenterX) → Center, 7 (Width/Fill) → Fill
 /// 3 (Top) → Start, 12 (CenterY) → Center, 4 (Bottom) → End
 pub fn set_alignment(handle: i64, alignment: i64) {
-    if let Some(widget) = get_widget(handle) {
-        if let Some(container) = widget.downcast_ref::<gtk4::Box>() {
-            let is_vertical = container.orientation() == gtk4::Orientation::Vertical;
-            if is_vertical {
-                // Vertical stack: alignment controls children's horizontal alignment
-                let align = match alignment {
-                    5 => gtk4::Align::Start,  // Leading
-                    9 => gtk4::Align::Center, // CenterX
-                    7 => gtk4::Align::Fill,   // Width
-                    _ => gtk4::Align::Fill,
-                };
-                let mut child = container.first_child();
-                while let Some(c) = child {
-                    c.set_halign(align);
-                    child = c.next_sibling();
-                }
-            } else {
-                // Horizontal stack: alignment controls children's vertical alignment
-                let align = match alignment {
-                    3 => gtk4::Align::Start,   // Top
-                    12 => gtk4::Align::Center, // CenterY
-                    4 => gtk4::Align::End,     // Bottom
-                    _ => gtk4::Align::Fill,
-                };
-                let mut child = container.first_child();
-                while let Some(c) = child {
-                    c.set_valign(align);
-                    child = c.next_sibling();
-                }
+    if let Some(widget) = get_widget(handle)
+        && let Some(container) = widget.downcast_ref::<gtk4::Box>()
+    {
+        let is_vertical = container.orientation() == gtk4::Orientation::Vertical;
+        if is_vertical {
+            // Vertical stack: alignment controls children's horizontal alignment
+            let align = match alignment {
+                5 => gtk4::Align::Start,  // Leading
+                9 => gtk4::Align::Center, // CenterX
+                7 => gtk4::Align::Fill,   // Width
+                _ => gtk4::Align::Fill,
+            };
+            let mut child = container.first_child();
+            while let Some(c) = child {
+                c.set_halign(align);
+                child = c.next_sibling();
+            }
+        } else {
+            // Horizontal stack: alignment controls children's vertical alignment
+            let align = match alignment {
+                3 => gtk4::Align::Start,   // Top
+                12 => gtk4::Align::Center, // CenterY
+                4 => gtk4::Align::End,     // Bottom
+                _ => gtk4::Align::Fill,
+            };
+            let mut child = container.first_child();
+            while let Some(c) = child {
+                c.set_valign(align);
+                child = c.next_sibling();
             }
         }
     }
@@ -591,12 +591,11 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
                 overlay.remove_overlay(&child);
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
-            if let Some(inner) = frame.child() {
-                if let Some(inner_box) = inner.downcast_ref::<gtk4::Box>() {
-                    if child.parent().as_ref() == Some(inner_box.upcast_ref::<Widget>()) {
-                        inner_box.remove(&child);
-                    }
-                }
+            if let Some(inner) = frame.child()
+                && let Some(inner_box) = inner.downcast_ref::<gtk4::Box>()
+                && child.parent().as_ref() == Some(inner_box.upcast_ref::<Widget>())
+            {
+                inner_box.remove(&child);
             }
         } else if child.parent().is_some() {
             child.unparent();

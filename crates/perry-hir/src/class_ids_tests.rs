@@ -231,3 +231,26 @@ fn a_class_whose_slot_went_to_another_key_is_not_repeated() {
     });
     assert!(moved);
 }
+
+#[test]
+fn the_last_class_id_below_the_bound_is_given() {
+    let ids = ClassIds::sequential(CLASS_ID_END - 1);
+    assert_eq!(ids.in_module("m.ts").fresh("Last"), 0x3FFF_FFFF);
+}
+
+#[test]
+#[should_panic(expected = "class id 1073741824 is not below the bound 1073741824")]
+fn a_class_id_at_the_bound_is_refused() {
+    ClassIds::sequential(CLASS_ID_END)
+        .in_module("m.ts")
+        .fresh("Past");
+}
+
+#[test]
+fn ids_an_older_build_took_past_the_bound_are_not_given_again() {
+    let ids = ClassIds::sequential(CLASS_ID_END - 1);
+    assert!(ids.gives_again(&TakenClassIds::Sequential(CLASS_ID_END - 1..CLASS_ID_END)));
+    assert!(!ids.gives_again(&TakenClassIds::Sequential(
+        CLASS_ID_END - 1..CLASS_ID_END + 1
+    )));
+}

@@ -346,11 +346,11 @@ impl Model {
             .filter_map(|(part, keep)| keep.then_some(part))
             .collect();
         // Kept only where it is much smaller than the set it is made of.
-        if let Some((head, tail)) = key {
-            if out.len() * 8 <= self.str_atoms(strs).len() {
-                let of = self.sum_memo.parts.entry(strs).or_default();
-                of.push((head, tail, out.clone()));
-            }
+        if let Some((head, tail)) = key
+            && out.len() * 8 <= self.str_atoms(strs).len()
+        {
+            let of = self.sum_memo.parts.entry(strs).or_default();
+            of.push((head, tail, out.clone()));
         }
         Some((out, gated))
     }

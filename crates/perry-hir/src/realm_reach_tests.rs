@@ -470,6 +470,33 @@ fn get_builtin_module_is_require_for_reach() {
     );
 }
 
+#[test]
+fn a_loader_call_names_the_module_to_link() {
+    let loaded = |source: &str| reach(source).loaded.into_iter().collect::<Vec<_>>();
+    for source in [
+        "import { createRequire } from \"node:module\"; createRequire(import.meta.url)(\"node:http\");",
+        "import { createRequire as make } from \"node:module\"; make(import.meta.url)(\"http\");",
+        "import * as m from \"node:module\"; const load = m.createRequire(\"/\"); load(\"http\");",
+        "process.getBuiltinModule(\"http\");",
+        "const { getBuiltinModule: load } = process; load?.(\"node:http\");",
+        "const name = \"http\"; process.getBuiltinModule(name);",
+        "function f(process) { return process[\"getBuiltinModule\"](\"http\"); }",
+        "import { createRequire } from \"node:module\"; const load = createRequire(\"/\"); load(\"http\" as string);",
+        "import { createRequire } from \"node:module\"; const load = createRequire(\"/\"); load(`http`);",
+        "import { createRequire } from \"node:module\"; const load = createRequire(\"/\"); load(\"node:\" + \"http\");",
+    ] {
+        assert_eq!(loaded(source), ["http"], "{source}");
+    }
+    for source in [
+        "import \"node:http\"; log(\"http\");",
+        "const load = (name) => name; load(\"http\");",
+        "process.getBuiltinModule(name);",
+        "await import(\"node:http\");",
+    ] {
+        assert!(loaded(source).is_empty(), "{source}");
+    }
+}
+
 /// Each source loads node:fs with a literal: the scan must add it and stay
 /// partial. The same source with a non-literal argument must be top.
 fn assert_loads_fs(form: &str, literal: &str) {

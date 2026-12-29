@@ -197,12 +197,11 @@ pub(crate) fn namespace_value_dependencies(module: &str) -> Vec<&'static str> {
             continue;
         }
         let source = format!("{module}/{}", entry.name);
-        if perry_hir::is_node_builtin_module(&source) {
-            if let Some(install) =
+        if perry_hir::is_node_builtin_module(&source)
+            && let Some(install) =
                 native_namespace_submodule_key(&source).and_then(nm_submod_install_symbol)
-            {
-                installs.push(install);
-            }
+        {
+            installs.push(install);
         }
     }
     installs.sort_unstable();

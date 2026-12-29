@@ -330,23 +330,23 @@ fn display_audit_results(audit: &AuditResponse, fail_on: &str) {
     }
 
     // Show deep scan findings if present
-    if let Some(ref deep) = audit.deep_scan_findings {
-        if !deep.is_empty() {
-            eprintln!();
-            eprintln!("  {} AI deep scan findings:", style("🔍").dim());
-            for finding in deep {
-                let location = match (&finding.file, finding.line) {
-                    (Some(f), Some(l)) => format!("{}:{}", f, l),
-                    (Some(f), None) => f.clone(),
-                    _ => String::new(),
-                };
-                eprintln!(
-                    "    [{}] {} {}",
-                    severity_style(&finding.severity),
-                    finding.message,
-                    style(&location).dim()
-                );
-            }
+    if let Some(ref deep) = audit.deep_scan_findings
+        && !deep.is_empty()
+    {
+        eprintln!();
+        eprintln!("  {} AI deep scan findings:", style("🔍").dim());
+        for finding in deep {
+            let location = match (&finding.file, finding.line) {
+                (Some(f), Some(l)) => format!("{}:{}", f, l),
+                (Some(f), None) => f.clone(),
+                _ => String::new(),
+            };
+            eprintln!(
+                "    [{}] {} {}",
+                severity_style(&finding.severity),
+                finding.message,
+                style(&location).dim()
+            );
         }
     }
 

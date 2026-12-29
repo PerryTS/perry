@@ -264,6 +264,40 @@ pub(super) fn restore_in_continuations(
     });
 }
 
+fn pop_before_return(stmt: &mut Stmt, next_local_id: &mut u32) {
+    if let Stmt::Return(value, off) = stmt {
+        let mut sequence = Vec::new();
+        let result = value.take().map(|value| {
+            let id = alloc_local(next_local_id);
+            sequence.push(Stmt::Let {
+                lexical: false,
+                byte_offset: 0, /*HPOS*/
+                id,
+                name: "__gen_private_result".into(),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(value),
+            });
+            Expr::LocalGet(id)
+        });
+        sequence.push(Stmt::Expr(Expr::PrivateLexicalBrandPop));
+        sequence.push(Stmt::Return(result, *off));
+        *stmt = Stmt::If {
+            condition: Expr::Bool(true),
+            then_branch: sequence,
+            else_branch: None,
+        };
+    } else if let Stmt::Labeled { body, .. } = stmt {
+        pop_before_return(body, next_local_id);
+    } else {
+        for body in nested_stmt_lists(stmt) {
+            for stmt in body {
+                pop_before_return(stmt, next_local_id);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,56 +521,22 @@ mod tests {
                 .expect("capture lexical brand before the generator body starts");
             let mut continuations = 0;
             visit_body(&mut function.body, &mut |expr| {
-                if let Expr::Closure { captures, body, .. } = expr {
-                    if captures.contains(&brand) {
-                        continuations += 1;
-                        assert_return_cleanup(body);
-                        assert!(matches!(
-                            body.first(),
-                            Some(Stmt::Expr(Expr::PrivateLexicalBrandPush(_)))
-                        ));
-                        assert!(matches!(&body[1], Stmt::Try { finally: Some(finally), .. }
+                if let Expr::Closure { captures, body, .. } = expr
+                    && captures.contains(&brand)
+                {
+                    continuations += 1;
+                    assert_return_cleanup(body);
+                    assert!(matches!(
+                        body.first(),
+                        Some(Stmt::Expr(Expr::PrivateLexicalBrandPush(_)))
+                    ));
+                    assert!(matches!(&body[1], Stmt::Try { finally: Some(finally), .. }
                             if matches!(finally.as_slice(), [Stmt::Expr(Expr::PrivateLexicalBrandPop)])));
-                    }
                 }
             });
             // next/return/throw share one resume closure. It must capture and
             // restore the brand, including return cleanup and the finally arm.
             assert_eq!(continuations, 1, "the shared resume must restore the brand");
-        }
-    }
-}
-
-fn pop_before_return(stmt: &mut Stmt, next_local_id: &mut u32) {
-    if let Stmt::Return(value, off) = stmt {
-        let mut sequence = Vec::new();
-        let result = value.take().map(|value| {
-            let id = alloc_local(next_local_id);
-            sequence.push(Stmt::Let {
-                lexical: false,
-                byte_offset: 0, /*HPOS*/
-                id,
-                name: "__gen_private_result".into(),
-                ty: Type::Any,
-                mutable: false,
-                init: Some(value),
-            });
-            Expr::LocalGet(id)
-        });
-        sequence.push(Stmt::Expr(Expr::PrivateLexicalBrandPop));
-        sequence.push(Stmt::Return(result, *off));
-        *stmt = Stmt::If {
-            condition: Expr::Bool(true),
-            then_branch: sequence,
-            else_branch: None,
-        };
-    } else if let Stmt::Labeled { body, .. } = stmt {
-        pop_before_return(body, next_local_id);
-    } else {
-        for body in nested_stmt_lists(stmt) {
-            for stmt in body {
-                pop_before_return(stmt, next_local_id);
-            }
         }
     }
 }

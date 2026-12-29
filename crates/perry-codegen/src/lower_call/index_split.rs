@@ -131,7 +131,7 @@ pub(crate) fn number_index_positions(
         let site = SITE.with(std::cell::Cell::get);
         let _ = call_byte_offset;
         let proven = proven_nonneg_local(ctx, arg).map(Proof::Local).or_else(|| {
-            site_nonneg(ctx, site, pos).then(|| match arg {
+            site_nonneg(ctx, site, pos).then_some(match arg {
                 Expr::LocalGet(id) => Proof::Site(Some(*id)),
                 _ => Proof::Site(None),
             })

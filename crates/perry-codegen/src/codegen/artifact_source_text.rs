@@ -110,20 +110,21 @@ pub(super) fn extend_class_method_source_text<'a>(
                 scoped_static_method_name(module_prefix, class.id, &class.name, &method.name);
             // The method's own function object runs `<body>__clo` (string
             // pool): its toString is the method's source too.
-            if !method.name.starts_with("__perry_static_init_") && llmod.has_function(&body) {
-                if let Some(source) = hir.closure_source_text.get(&method.id) {
-                    entry_sources.push((
-                        format!("{body}__clo"),
-                        super::function_source_header::retained_function_text(
-                            hir,
-                            closures,
-                            method.id,
-                            &source.text,
-                        ),
-                        source.is_non_strict_ordinary,
+            if !method.name.starts_with("__perry_static_init_")
+                && llmod.has_function(&body)
+                && let Some(source) = hir.closure_source_text.get(&method.id)
+            {
+                entry_sources.push((
+                    format!("{body}__clo"),
+                    super::function_source_header::retained_function_text(
+                        hir,
+                        closures,
                         method.id,
-                    ));
-                }
+                        &source.text,
+                    ),
+                    source.is_non_strict_ordinary,
+                    method.id,
+                ));
             }
             push_defined(method.id, body);
         }
@@ -143,20 +144,19 @@ pub(super) fn extend_class_method_source_text<'a>(
             if matches!(member.kind, perry_hir::ClassComputedMemberKind::Method)
                 && member.declared_static_method().is_none()
                 && llmod.has_function(&body)
+                && let Some(source) = hir.closure_source_text.get(&member.function.id)
             {
-                if let Some(source) = hir.closure_source_text.get(&member.function.id) {
-                    entry_sources.push((
-                        format!("{body}__clo"),
-                        super::function_source_header::retained_function_text(
-                            hir,
-                            closures,
-                            member.function.id,
-                            &source.text,
-                        ),
-                        source.is_non_strict_ordinary,
+                entry_sources.push((
+                    format!("{body}__clo"),
+                    super::function_source_header::retained_function_text(
+                        hir,
+                        closures,
                         member.function.id,
-                    ));
-                }
+                        &source.text,
+                    ),
+                    source.is_non_strict_ordinary,
+                    member.function.id,
+                ));
             }
             push_defined(member.function.id, body);
         }
@@ -191,20 +191,20 @@ pub(super) fn collect_user_fn_source<'a>(
     let closure_headers = super::function_source_header::ClosureHeaders::new(closures);
     let mut user_fn_source: Vec<(String, Cow<'a, str>, bool, FuncId)> = Vec::new();
     for f in &hir.functions {
-        if let Some(src) = hir.closure_source_text.get(&f.id) {
-            if let Some(sym) = func_names.get(&f.id) {
-                user_fn_source.push((
-                    format!("__perry_wrap_{}", sym),
-                    super::function_source_header::retained_function_text(
-                        hir,
-                        &closure_headers,
-                        f.id,
-                        &src.text,
-                    ),
-                    src.is_non_strict_ordinary,
+        if let Some(src) = hir.closure_source_text.get(&f.id)
+            && let Some(sym) = func_names.get(&f.id)
+        {
+            user_fn_source.push((
+                format!("__perry_wrap_{}", sym),
+                super::function_source_header::retained_function_text(
+                    hir,
+                    &closure_headers,
                     f.id,
-                ));
-            }
+                    &src.text,
+                ),
+                src.is_non_strict_ordinary,
+                f.id,
+            ));
         }
     }
     // Sorted, NOT raw `HashMap` iteration (#7038). The loop above walks
@@ -227,7 +227,7 @@ pub(super) fn collect_user_fn_source<'a>(
         .collect();
     materialized_closure_sources.sort_by_key(|(func_id, _)| **func_id);
     for (func_id, src) in materialized_closure_sources {
-        let sym = crate::symbol_names::closure(&module_prefix, func_id);
+        let sym = crate::symbol_names::closure(module_prefix, func_id);
         user_fn_source.push((
             sym,
             super::function_source_header::retained_function_text(

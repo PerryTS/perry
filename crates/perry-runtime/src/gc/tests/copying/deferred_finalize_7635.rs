@@ -130,7 +130,7 @@ fn a_materialised_record_keeps_its_children_traced_and_rewritten_7635() {
     js_shadow_slot_set(0, ptr_bits(obj as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
+        trace.copying_nursery.copied_objects > FIELD_VALUES.len(),
         "this test proves nothing unless the cycle actually MOVED the record \
          and both children (copied_objects = {})",
         trace.copying_nursery.copied_objects
@@ -209,7 +209,7 @@ fn json_parse_record_keeps_its_string_values_traced_and_rewritten_7635() {
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
+        trace.copying_nursery.copied_objects > FIELD_VALUES.len(),
         "this test proves nothing unless the cycle actually MOVED the record \
          and both values (copied_objects = {})",
         trace.copying_nursery.copied_objects
@@ -282,7 +282,7 @@ fn qstypeof3_callable_class_keeps_heap_fields_across_evacuation() {
     js_shadow_slot_set(0, ptr_bits(obj as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
+        trace.copying_nursery.copied_objects > FIELD_VALUES.len(),
         "Class and its children must evacuate; copied_objects = {}",
         trace.copying_nursery.copied_objects
     );

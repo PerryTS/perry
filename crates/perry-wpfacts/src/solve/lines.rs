@@ -126,6 +126,7 @@ impl Model {
                 dst,
                 includes,
             } => format!("memberof {n} {src} {arr} {callee} {elems} {dst} {includes}"),
+            Cons::Meet { arg, part, dst } => format!("meet {n} {arg} {part} {dst}"),
             Cons::NotInstance { ns, hook, dst } => format!("notinstance {n} {ns:?} {hook} {dst}"),
             Cons::ProtoObjects { dst } => format!("protoobjects {n} {dst}"),
             Cons::Objects { dst } => format!("objects {n} {dst}"),

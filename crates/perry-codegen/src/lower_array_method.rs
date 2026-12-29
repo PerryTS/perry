@@ -205,20 +205,20 @@ pub(crate) fn try_lower_proven_spread_push(
     }
     rooting::with_rooted_group(ctx, 2, |ctx, group| {
         let recv = group.lower(ctx, object, true)?;
-        if let [perry_hir::CallArg::Spread(source)] = args {
-            if crate::expr::call_spread::spread_takes_the_drain(ctx, source) {
-                let source = group.lower(ctx, source, false)?;
-                let source_box = group.reread(ctx, source)?;
-                let recv_box = group.reread(ctx, recv)?;
-                let new_box = emit_fill_with_writeback(
-                    ctx,
-                    object,
-                    &recv_box,
-                    "js_array_push_spread",
-                    &[(DOUBLE, &source_box)],
-                )?;
-                return Ok(Some(emit_new_length(ctx, &new_box)));
-            }
+        if let [perry_hir::CallArg::Spread(source)] = args
+            && crate::expr::call_spread::spread_takes_the_drain(ctx, source)
+        {
+            let source = group.lower(ctx, source, false)?;
+            let source_box = group.reread(ctx, source)?;
+            let recv_box = group.reread(ctx, recv)?;
+            let new_box = emit_fill_with_writeback(
+                ctx,
+                object,
+                &recv_box,
+                "js_array_push_spread",
+                &[(DOUBLE, &source_box)],
+            )?;
+            return Ok(Some(emit_new_length(ctx, &new_box)));
         }
         crate::expr::call_spread::bundle_args_rooted(ctx, args, false, |ctx, list| {
             let recv_box = group.reread(ctx, recv)?;
@@ -459,7 +459,7 @@ fn lower_array_arms(
                 // No args: a null buffer + 0 count (concat() returns a copy).
                 // #10463: otherwise an entry-block buffer — allocated in the
                 // current block it grew the stack on every loop iteration.
-                let (buf_reg, count_str) = lower_js_args_array(ctx, &arg_vals);
+                let (buf_reg, count_str) = lower_js_args_array(ctx, arg_vals);
                 let blk = ctx.block();
                 let result = blk.call(
                     I64,
@@ -990,7 +990,7 @@ fn lower_array_arms(
                 Ok(emit_new_length(ctx, &new_box))
             }
             "push" if proven => {
-                let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
+                let (buf_ptr, count_str) = lower_js_args_array(ctx, arg_vals);
                 let new_box = emit_fill_with_writeback(
                     ctx,
                     object,
@@ -1010,7 +1010,7 @@ fn lower_array_arms(
                 // The (possibly reallocated) array forwards from its old pointer,
                 // so in-place mutation stays visible to the receiver slot.
                 // #10463: an entry-block buffer (null/0 for no arguments).
-                let (buf_ptr, count_str) = lower_js_args_array(ctx, &arg_vals);
+                let (buf_ptr, count_str) = lower_js_args_array(ctx, arg_vals);
                 // #6229: write the (possibly reallocated) header back to the
                 // receiver's storage. Growth installs a forwarding stub on the old
                 // header, but a boxed async/closure local is read through its box

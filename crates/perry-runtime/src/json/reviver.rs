@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::{JSValue, StringHeader, js_string_from_bytes};
+use std::collections::HashMap;
 
 // ─── JSON.parse with reviver ────────────────────────────────────────────────
 
@@ -32,6 +33,8 @@ enum JsonSourceNode {
     },
     Object {
         fields: Vec<JsonSourceField>,
+        /// Key to position in `fields`.
+        positions: HashMap<Vec<u8>, usize>,
         container: Option<u32>,
     },
 }
@@ -197,9 +200,11 @@ impl<'a> JsonSourceParser<'a> {
         self.consume(b'{');
         self.skip_whitespace();
         let mut fields: Vec<JsonSourceField> = Vec::new();
+        let mut positions: HashMap<Vec<u8>, usize> = HashMap::new();
         if self.consume(b'}') {
             return Some(JsonSourceNode::Object {
                 fields,
+                positions,
                 container: None,
             });
         }
@@ -211,9 +216,10 @@ impl<'a> JsonSourceParser<'a> {
                 return None;
             }
             let value = self.parse_value()?;
-            if let Some(existing) = fields.iter_mut().find(|field| field.key == key) {
-                existing.value = value;
+            if let Some(&position) = positions.get(&key) {
+                fields[position].value = value;
             } else {
+                positions.insert(key.clone(), fields.len());
                 fields.push(JsonSourceField { key, value });
             }
             self.skip_whitespace();
@@ -227,6 +233,7 @@ impl<'a> JsonSourceParser<'a> {
         }
         Some(JsonSourceNode::Object {
             fields,
+            positions,
             container: None,
         })
     }
@@ -535,7 +542,7 @@ unsafe fn annotate_source_tree(
     };
     let obj_type = gc_obj_type(ptr);
     let remember = || {
-        let index = containers.with_const_ptr(|array| crate::array::js_array_length(array));
+        let index = containers.with_const_ptr(crate::array::js_array_length);
         let grown = containers.with_mut_ptr(|array| {
             crate::array::js_array_push_f64(array, f64::from_bits(value.bits()))
         });
@@ -565,7 +572,12 @@ unsafe fn annotate_source_tree(
                 annotate_source_tree(child, child_value, containers);
             }
         }
-        (JsonSourceNode::Object { fields, container }, crate::gc::GC_TYPE_OBJECT) => {
+        (
+            JsonSourceNode::Object {
+                fields, container, ..
+            },
+            crate::gc::GC_TYPE_OBJECT,
+        ) => {
             let index = remember();
             *container = Some(index);
             for field in fields {
@@ -608,17 +620,16 @@ unsafe fn object_child_source(
 ) -> Option<JsonSource<'_>> {
     let source = source?;
     match source.node {
-        JsonSourceNode::Object { fields, container }
-            if source.is_container(*container, parent_bits) =>
-        {
+        JsonSourceNode::Object {
+            fields,
+            positions,
+            container,
+        } if source.is_container(*container, parent_bits) => {
             let key_bytes = string_header_bytes(key)?;
-            fields
-                .iter()
-                .find(|field| field.key.as_slice() == key_bytes)
-                .map(|field| JsonSource {
-                    node: &field.value,
-                    ..source
-                })
+            positions.get(key_bytes).map(|&position| JsonSource {
+                node: &fields[position].value,
+                ..source
+            })
         }
         _ => None,
     }

@@ -191,15 +191,15 @@ pub(crate) fn infer_dynamic_extends_names(module: &mut Module) {
 /// scope — function parameters, outer-block lets, etc.).
 fn fields_are_pure(class: &Class) -> bool {
     for field in &class.fields {
-        if let Some(init) = &field.init {
-            if expr_reads_local(init) {
-                return false;
-            }
+        if let Some(init) = &field.init
+            && expr_reads_local(init)
+        {
+            return false;
         }
-        if let Some(key) = &field.key_expr {
-            if expr_reads_local(key) {
-                return false;
-            }
+        if let Some(key) = &field.key_expr
+            && expr_reads_local(key)
+        {
+            return false;
         }
     }
     true
@@ -364,35 +364,34 @@ pub(crate) fn is_ast_string_expr(ctx: &LoweringContext, expr: &ast::Expr) -> boo
         ast::Expr::TsTypeAssertion(ta) => is_ast_string_expr(ctx, &ta.expr),
         // String-returning method calls on string receivers
         ast::Expr::Call(call) => {
-            if let ast::Callee::Expr(callee_expr) = &call.callee {
-                if let ast::Expr::Member(member) = callee_expr.as_ref() {
-                    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                        let prop = prop_ident.sym.as_ref();
-                        if matches!(
-                            prop,
-                            "charAt"
-                                | "slice"
-                                | "substring"
-                                | "substr"
-                                | "trim"
-                                | "trimStart"
-                                | "trimEnd"
-                                | "toLowerCase"
-                                | "toUpperCase"
-                                | "replace"
-                                | "replaceAll"
-                                | "padStart"
-                                | "padEnd"
-                                | "repeat"
-                                | "normalize"
-                                | "concat"
-                                | "toString"
-                                | "toLocaleLowerCase"
-                                | "toLocaleUpperCase"
-                        ) {
-                            return is_ast_string_expr(ctx, &member.obj);
-                        }
-                    }
+            if let ast::Callee::Expr(callee_expr) = &call.callee
+                && let ast::Expr::Member(member) = callee_expr.as_ref()
+                && let ast::MemberProp::Ident(prop_ident) = &member.prop
+            {
+                let prop = prop_ident.sym.as_ref();
+                if matches!(
+                    prop,
+                    "charAt"
+                        | "slice"
+                        | "substring"
+                        | "substr"
+                        | "trim"
+                        | "trimStart"
+                        | "trimEnd"
+                        | "toLowerCase"
+                        | "toUpperCase"
+                        | "replace"
+                        | "replaceAll"
+                        | "padStart"
+                        | "padEnd"
+                        | "repeat"
+                        | "normalize"
+                        | "concat"
+                        | "toString"
+                        | "toLocaleLowerCase"
+                        | "toLocaleUpperCase"
+                ) {
+                    return is_ast_string_expr(ctx, &member.obj);
                 }
             }
             false

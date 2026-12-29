@@ -18,7 +18,7 @@ pub(super) fn radix<T: Copy, const N: usize>(
     assert_eq!(scratch.len(), n);
     let mut swapped = false;
     for (digit, count) in counts.iter_mut().enumerate() {
-        if count.iter().any(|&c| c == n) {
+        if count.contains(&n) {
             continue;
         }
         let mut at = 0;

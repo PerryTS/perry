@@ -450,50 +450,50 @@ impl<'a> FuncEmitCtx<'a> {
                 let mut called = false;
                 if let Some(ref current_class) = self.current_class {
                     // Look up parent class name
-                    if let Some(parent_name) = self.emitter.class_parent_map.get(current_class) {
-                        if let Some(&ctor_idx) = self.emitter.class_ctor_map.get(parent_name) {
-                            // A declared constructor's args pass through a parent with only
-                            // synthesized constructors to the built-in's. Its own implicit
-                            // `super()` then forwards nothing, so the built-in is set up once.
-                            let implicit = &self.emitter.implicit_ctor_classes;
-                            let forwarded = implicit.contains(parent_name)
-                                && !implicit.contains(current_class)
-                                && self.host_base_parent(current_class).is_some();
-                            // A synthesized constructor's own parameters are already the
-                            // parent's, a rest one packed.
-                            let passes_params_on =
-                                self.emitter.forwarding_ctor_classes.contains(current_class);
-                            if forwarded {
-                                func.instruction(&Instruction::LocalGet(0));
-                                self.emit_host_super_init(func, args);
+                    if let Some(parent_name) = self.emitter.class_parent_map.get(current_class)
+                        && let Some(&ctor_idx) = self.emitter.class_ctor_map.get(parent_name)
+                    {
+                        // A declared constructor's args pass through a parent with only
+                        // synthesized constructors to the built-in's. Its own implicit
+                        // `super()` then forwards nothing, so the built-in is set up once.
+                        let implicit = &self.emitter.implicit_ctor_classes;
+                        let forwarded = implicit.contains(parent_name)
+                            && !implicit.contains(current_class)
+                            && self.host_base_parent(current_class).is_some();
+                        // A synthesized constructor's own parameters are already the
+                        // parent's, a rest one packed.
+                        let passes_params_on =
+                            self.emitter.forwarding_ctor_classes.contains(current_class);
+                        if forwarded {
+                            func.instruction(&Instruction::LocalGet(0));
+                            self.emit_host_super_init(func, args);
+                            func.instruction(&Instruction::Drop);
+                        }
+                        let ctor_args: &[Expr] = if forwarded { &[] } else { args };
+                        let ctor_args = if passes_params_on {
+                            std::borrow::Cow::Borrowed(ctor_args)
+                        } else {
+                            self.emitter
+                                .with_rest_packed_after_receiver(ctor_idx, ctor_args, 0)
+                        };
+                        // Call parent constructor with this + args
+                        func.instruction(&Instruction::LocalGet(0)); // this
+                        for arg in ctor_args.iter() {
+                            self.emit_expr(func, arg);
+                        }
+                        if let Some(&expected) = self.emitter.func_param_counts.get(&ctor_idx) {
+                            let provided = ctor_args.len() + 1;
+                            for _ in provided..expected {
+                                func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
+                            }
+                            for _ in expected..provided {
                                 func.instruction(&Instruction::Drop);
                             }
-                            let ctor_args: &[Expr] = if forwarded { &[] } else { args };
-                            let ctor_args = if passes_params_on {
-                                std::borrow::Cow::Borrowed(ctor_args)
-                            } else {
-                                self.emitter
-                                    .with_rest_packed_after_receiver(ctor_idx, ctor_args, 0)
-                            };
-                            // Call parent constructor with this + args
-                            func.instruction(&Instruction::LocalGet(0)); // this
-                            for arg in ctor_args.iter() {
-                                self.emit_expr(func, arg);
-                            }
-                            if let Some(&expected) = self.emitter.func_param_counts.get(&ctor_idx) {
-                                let provided = ctor_args.len() + 1;
-                                for _ in provided..expected {
-                                    func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
-                                }
-                                for _ in expected..provided {
-                                    func.instruction(&Instruction::Drop);
-                                }
-                            }
-                            func.instruction(&Instruction::Call(ctor_idx));
-                            self.emit_exception_guard(func);
-                            func.instruction(&Instruction::Drop); // parent ctor returns this, discard
-                            called = true;
                         }
+                        func.instruction(&Instruction::Call(ctor_idx));
+                        self.emit_exception_guard(func);
+                        func.instruction(&Instruction::Drop); // parent ctor returns this, discard
+                        called = true;
                     }
                 }
                 let error_parent = !called
@@ -809,28 +809,28 @@ impl<'a> FuncEmitCtx<'a> {
                 ..
             } => {
                 // Try to call compiled static method directly
-                if let Some(statics) = self.emitter.class_static_map.get(class_name.as_str()) {
-                    if let Some(&static_idx) = statics.get(method_name.as_str()) {
-                        // Direct call to compiled static method (no this param).
-                        // Same arity reconciliation as FuncRef/ExternFuncRef arms
-                        // (#183): pad-up for missing args, drop-excess for extras.
-                        let packed = self.emitter.with_rest_packed(Some(static_idx), args);
-                        let args: &[Expr] = &packed;
-                        for arg in args {
-                            self.emit_expr(func, arg);
-                        }
-                        if let Some(&expected) = self.emitter.func_param_counts.get(&static_idx) {
-                            for _ in args.len()..expected {
-                                func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
-                            }
-                            for _ in expected..args.len() {
-                                func.instruction(&Instruction::Drop);
-                            }
-                        }
-                        func.instruction(&Instruction::Call(static_idx));
-                        self.emit_exception_guard(func);
-                        return true;
+                if let Some(statics) = self.emitter.class_static_map.get(class_name.as_str())
+                    && let Some(&static_idx) = statics.get(method_name.as_str())
+                {
+                    // Direct call to compiled static method (no this param).
+                    // Same arity reconciliation as FuncRef/ExternFuncRef arms
+                    // (#183): pad-up for missing args, drop-excess for extras.
+                    let packed = self.emitter.with_rest_packed(Some(static_idx), args);
+                    let args: &[Expr] = &packed;
+                    for arg in args {
+                        self.emit_expr(func, arg);
                     }
+                    if let Some(&expected) = self.emitter.func_param_counts.get(&static_idx) {
+                        for _ in args.len()..expected {
+                            func.instruction(&Instruction::I64Const(TAG_UNDEFINED as i64));
+                        }
+                        for _ in expected..args.len() {
+                            func.instruction(&Instruction::Drop);
+                        }
+                    }
+                    func.instruction(&Instruction::Call(static_idx));
+                    self.emit_exception_guard(func);
+                    return true;
                 }
                 // Fallback: bridge dispatch via mem_call
                 let class_id = self

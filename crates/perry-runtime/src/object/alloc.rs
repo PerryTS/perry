@@ -557,7 +557,7 @@ pub(crate) unsafe fn build_keys_source_array(
         }
         crate::array::js_array_alloc_with_length(total as u32)
     });
-    let slots = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+    let slots = crate::array::array_elements_ptr(arr as *const ArrayHeader);
     for i in 0..total {
         // GC_STORE_AUDIT(POINTER_FREE): clearing the unfinished array's slots.
         slots.add(i).write(crate::value::TAG_UNDEFINED);
@@ -576,7 +576,7 @@ pub(crate) unsafe fn build_keys_source_array(
         let bits = crate::value::STRING_TAG | (str_ptr as u64 & crate::value::POINTER_MASK);
         let idx = prefix_len as usize + j;
         // GC_STORE_AUDIT(BARRIERED): keys-array slot is reflected into layout metadata.
-        *(crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64).add(idx) = bits;
+        *crate::array::array_elements_ptr(arr as *const ArrayHeader).add(idx) = bits;
         crate::array::note_array_slot_layout_only(arr, idx, bits);
     }
     // No allocation from here on: `arr` is the address after the last one,
@@ -584,7 +584,7 @@ pub(crate) unsafe fn build_keys_source_array(
     if prefix_len > 0 {
         prefix_handle.with_const_ptr(|prefix: *const ArrayHeader| {
             let src = crate::array::array_elements_ptr(prefix) as *const u64;
-            let dst = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+            let dst = crate::array::array_elements_ptr(arr as *const ArrayHeader);
             for i in 0..prefix_len as usize {
                 let bits = *src.add(i);
                 // GC_STORE_AUDIT(INIT): parent key copied into the unpublished array.
@@ -632,8 +632,8 @@ fn pool_atom_of(name: &[u8]) -> Option<*mut crate::StringHeader> {
 /// per-class global, then passes that global to this allocator on
 /// every `new ClassName()` call. This eliminates the thread-local
 /// + RefCell::borrow_mut + HashMap::get cost from the hot
-/// allocation path — for benchmarks like `object_create` (1M
-/// `new Point(...)` calls) the SHAPE_CACHE lookup was ~30ns/alloc.
+///   allocation path — for benchmarks like `object_create` (1M
+///   `new Point(...)` calls) the SHAPE_CACHE lookup was ~30ns/alloc.
 ///
 /// `#[inline]` lets whole-program LLVM bitcode linking inline the entire body — including
 /// the `arena_alloc_gc` call — into the user's `new ClassName()`
@@ -784,6 +784,12 @@ pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
     rep: u64,
 ) -> *mut ObjectHeader {
     let shape_id = LayoutWord(shape_id);
+    // The layout the compiler claims for a literal class is the one every
+    // instance is born on.
+    debug_assert!(
+        !crate::object::layout_desc::class_has_literal_family(class_id),
+        "class {class_id} has a fixed literal layout; this birth leaves it"
+    );
 
     // The key count comes from the shape the module-init code minted beside
     // this keys global: the global holds only the array, and the array can
@@ -1264,7 +1270,7 @@ pub unsafe extern "C" fn js_object_clone_with_extra(
         (*new_ptr).parent_class_id = 0;
         // GC_STORE_AUDIT(INIT): fresh object starts with no per-object meta record (#6759 B).
         *crate::meta_slot_of!(crate::meta_obj_runtime_born!(new_ptr)) = ptr::null_mut();
-        let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(new_ptr)) as *mut u64;
+        let fields_ptr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(new_ptr));
         for i in 0..phys_slots as usize {
             // GC_STORE_AUDIT(INIT): freshly allocated clone field slot is initialized pointer-free.
             ptr::write(fields_ptr.add(i), crate::value::TAG_UNDEFINED);
@@ -1309,7 +1315,7 @@ pub unsafe extern "C" fn js_object_clone_with_extra(
 
     // Copy source fields (as raw f64/u64 words — preserves NaN-boxing)
     let src_fields = (src_ptr as *const u8).add(header_size) as *const u64;
-    let dst_fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(new_ptr)) as *mut u64;
+    let dst_fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(new_ptr));
     for i in 0..src_field_count as usize {
         let field_val = *src_fields.add(i);
         // Guard: null POINTER_TAG (0x7FFD_0000_0000_0000) is never legitimate — replace with undefined

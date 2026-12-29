@@ -1,0 +1,1 @@
+- An async iterator that read a stream to its end takes its `'error'` listener back when the stream stays open (`autoDestroy: false`), so a later error is reported and not dropped.

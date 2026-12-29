@@ -213,6 +213,18 @@ pub unsafe extern "C" fn js_response_static_redirect(
     ))
 }
 
+pub(crate) fn response_body_is_used(resp_id: usize) -> bool {
+    let state = FETCH_RESPONSES.lock().unwrap().get(&resp_id).map(|r| {
+        (
+            r.body_used,
+            r.body_stream.map(crate::streams::RsRef::from_bits),
+        )
+    });
+    state.is_some_and(|(used, stream)| {
+        used || stream.is_some_and(|id| crate::streams::readable_body_state(id).1)
+    })
+}
+
 // ----------------- Request FFI -----------------
 // The `Request` constructors (`js_request_new` / `js_request_new_from_init`)
 // live in the `request_ctor` sibling module (re-exported below) to keep this
@@ -272,16 +284,4 @@ mod storage_tests {
         assert_eq!(retained, 0);
         assert_eq!(consume_response_body(handle_to_f64(id)).unwrap(), expected);
     }
-}
-
-pub(crate) fn response_body_is_used(resp_id: usize) -> bool {
-    let state = FETCH_RESPONSES.lock().unwrap().get(&resp_id).map(|r| {
-        (
-            r.body_used,
-            r.body_stream.map(crate::streams::RsRef::from_bits),
-        )
-    });
-    state.is_some_and(|(used, stream)| {
-        used || stream.is_some_and(|id| crate::streams::readable_body_state(id).1)
-    })
 }

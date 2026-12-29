@@ -21,10 +21,10 @@ fn class_checks(module: &Module) -> Vec<String> {
         .collect();
     let mut out = Vec::new();
     tdz_check::for_each_module_expr(module, &mut |expr| {
-        if let Some(id) = tdz_check::checked_binding(expr) {
-            if let Some(class) = markers.get(&id) {
-                out.push(class.to_string());
-            }
+        if let Some(id) = tdz_check::checked_binding(expr)
+            && let Some(class) = markers.get(&id)
+        {
+            out.push(class.to_string());
         }
     });
     out

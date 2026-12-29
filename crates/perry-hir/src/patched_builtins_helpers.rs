@@ -509,12 +509,11 @@ impl Visit for Collector<'_> {
             }
             ast::Pat::Object(o) => {
                 for p in &o.props {
-                    if let ast::ObjectPatProp::KeyValue(kv) = p {
-                        if let (Some(from), ast::Pat::Ident(to)) =
+                    if let ast::ObjectPatProp::KeyValue(kv) = p
+                        && let (Some(from), ast::Pat::Ident(to)) =
                             (prop_name_key(&kv.key), &*kv.value)
-                        {
-                            self.rename(to.id.sym.to_string(), from);
-                        }
+                    {
+                        self.rename(to.id.sym.to_string(), from);
                     }
                 }
                 init.visit_with(self);

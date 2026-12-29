@@ -113,7 +113,7 @@ pub(crate) unsafe fn prepend(handle: Handle, args: &[f64], once: bool) -> f64 {
             handle,
             &event,
             callback.get(),
-            false,
+            true,
         )
     } else {
         callback.get()

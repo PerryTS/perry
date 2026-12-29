@@ -128,10 +128,10 @@ pub(crate) fn install_sink() {
 
     // If the user already opted in (`on`), pre-seed the session consent
     // so we never block on a prompt mid-compile.
-    if mode == CompatibilityReports::On {
-        if let Ok(mut g) = consent_decision_for_session().lock() {
-            *g = Some(SessionConsent::AlreadyOn);
-        }
+    if mode == CompatibilityReports::On
+        && let Ok(mut g) = consent_decision_for_session().lock()
+    {
+        *g = Some(SessionConsent::AlreadyOn);
     }
 }
 
@@ -325,10 +325,10 @@ fn unix_now() -> u64 {
 /// opt-ins).
 fn ensure_client_id() -> String {
     let cfg = load_telemetry_config();
-    if let Some(c) = cfg {
-        if !c.client_id.is_empty() {
-            return c.client_id;
-        }
+    if let Some(c) = cfg
+        && !c.client_id.is_empty()
+    {
+        return c.client_id;
     }
     // Mint a new one and persist it.
     let new_id = generate_client_id();
@@ -341,10 +341,10 @@ fn ensure_client_id() -> String {
 /// Decide whether this session is allowed to send compat reports.
 /// Memoized per process — we don't re-prompt for every diagnostic.
 fn ensure_consent(mode: CompatibilityReports, sample: Option<&PendingReport>) -> SessionConsent {
-    if let Ok(g) = consent_decision_for_session().lock() {
-        if let Some(c) = *g {
-            return c;
-        }
+    if let Ok(g) = consent_decision_for_session().lock()
+        && let Some(c) = *g
+    {
+        return c;
     }
 
     let decision = match mode {

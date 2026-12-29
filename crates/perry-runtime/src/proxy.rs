@@ -87,7 +87,6 @@ const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 /// A Proxy is a nonmoving GC cell of kind `GC_TYPE_PROXY`, boxed under
 /// `POINTER_TAG` like any object (honest pointers), so its header byte is the
 /// whole proof. Returns the cell address.
-
 #[inline]
 fn lookup(proxy_boxed: f64) -> Option<u64> {
     let bits = proxy_boxed.to_bits();
@@ -355,13 +354,13 @@ fn handler_trap(handler: f64, trap_name: &str) -> f64 {
     // Its native-alias fallback needs the current receiver and a stable name,
     // because an undefined-returning getter may have moved both heap operands.
     let result = crate::object::js_object_get_field_by_name(obj_ptr, key);
-    if result.bits() == TAG_UNDEFINED {
-        if let Some(value) = crate::object::native_this_alias::alias_forward_property_read(
+    if result.bits() == TAG_UNDEFINED
+        && let Some(value) = crate::object::native_this_alias::alias_forward_property_read(
             handler.get_nanbox_f64(),
             trap_name,
-        ) {
-            return value;
-        }
+        )
+    {
+        return value;
     }
     f64::from_bits(result.bits())
 }
@@ -531,6 +530,22 @@ pub(crate) fn test_proxy_slot_is_live(proxy_boxed: f64) -> bool {
     }
     .is_some()
 }
+
+pub(crate) use crate::object::property_ops::common::{
+    closure_from, create_list_from_array_like, is_callable, legacy_dunder_proto_set, nanbox_bool,
+    reflect_value_is_object, throw_type_error, value_display_string,
+};
+
+pub use crate::object::property_ops::js_super_put_value_set;
+pub(crate) use crate::object::property_ops::*;
+
+pub(crate) fn proxy_is_constructor(value: f64) -> bool {
+    lookup(value)
+        .and_then(entry)
+        .is_some_and(|e| e.constructable)
+}
+
+pub(crate) use crate::proxy_hooks::is_proxy_header;
 
 #[cfg(test)]
 mod tests {
@@ -714,14 +729,14 @@ mod tests {
 
         let packed = b"a\0b\0c\0d\0";
         let keys = crate::object::js_build_class_keys_array(
-            0x6809_01,
+            0x0068_0901,
             4,
             packed.as_ptr(),
             packed.len() as u32,
             0,
         );
-        let first = crate::object::js_object_alloc_class_inline_keys(0x6809_01, 0, 4, keys);
-        let second = crate::object::js_object_alloc_class_inline_keys(0x6809_01, 0, 4, keys);
+        let first = crate::object::js_object_alloc_class_inline_keys(0x0068_0901, 0, 4, keys);
+        let second = crate::object::js_object_alloc_class_inline_keys(0x0068_0901, 0, 4, keys);
         let values = [boxed_object(first), boxed_object(second)];
         let array = crate::array::js_array_from_f64(values.as_ptr(), values.len() as u32);
         let array_box = boxed_object(array.cast());
@@ -831,7 +846,7 @@ mod tests {
         // their slots so publishing the first receiver's slots would be wrong.
         let other_packed = b"a\0b\0d\0c\0";
         let other_keys = crate::object::js_build_class_keys_array(
-            0x6809_02,
+            0x0068_0902,
             4,
             other_packed.as_ptr(),
             other_packed.len() as u32,
@@ -841,7 +856,7 @@ mod tests {
             keys, other_keys,
             "fixture requires different ordered key layouts"
         );
-        let other = crate::object::js_object_alloc_class_inline_keys(0x6809_02, 0, 4, other_keys);
+        let other = crate::object::js_object_alloc_class_inline_keys(0x0068_0902, 0, 4, other_keys);
         let mixed_values = [boxed_object(first), boxed_object(other)];
         let mixed =
             crate::array::js_array_from_f64(mixed_values.as_ptr(), mixed_values.len() as u32);
@@ -929,13 +944,13 @@ mod tests {
 
         let wide_packed = b"a\0b\0c\0d\0e\0";
         let wide_keys = crate::object::js_build_class_keys_array(
-            0x6812_03,
+            0x0068_1203,
             5,
             wide_packed.as_ptr(),
             wide_packed.len() as u32,
             0,
         );
-        let narrow = crate::object::js_object_alloc_class_inline_keys(0x6812_03, 0, 4, wide_keys);
+        let narrow = crate::object::js_object_alloc_class_inline_keys(0x0068_1203, 0, 4, wide_keys);
         let narrow_values = [boxed_object(narrow)];
         let narrow_array =
             crate::array::js_array_from_f64(narrow_values.as_ptr(), narrow_values.len() as u32);
@@ -1195,19 +1210,3 @@ mod tests {
         }
     }
 }
-
-pub(crate) use crate::object::property_ops::common::{
-    closure_from, create_list_from_array_like, is_callable, legacy_dunder_proto_set, nanbox_bool,
-    reflect_value_is_object, throw_type_error, value_display_string,
-};
-
-pub use crate::object::property_ops::js_super_put_value_set;
-pub(crate) use crate::object::property_ops::*;
-
-pub(crate) fn proxy_is_constructor(value: f64) -> bool {
-    lookup(value)
-        .and_then(entry)
-        .is_some_and(|e| e.constructable)
-}
-
-pub(crate) use crate::proxy_hooks::is_proxy_header;

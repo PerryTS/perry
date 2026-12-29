@@ -67,6 +67,12 @@ impl<'a> Gen<'a> {
             perry_hir::proto_key::checked_set_key(e).is_some(),
         );
         let conv_read = self.conv_here;
+        let tail =
+            !self.tail_exprs.is_empty() && self.tail_exprs.remove(&(e as *const Expr as usize));
+        let term =
+            !self.tail_args.is_empty() && self.tail_args.remove(&(e as *const Expr as usize));
+        let own_at = self.tail_own.len();
+        let c0 = self.m.calls.len();
         let n = self.expr_inner(fx, e);
         // Rule R-ELEM-GUARD (`gen/narrow.rs`): a guarded element read of a
         // rest array.
@@ -74,6 +80,13 @@ impl<'a> Gen<'a> {
             true => n,
             false => self.elem_read(fx, e, n),
         };
+        let n = match tail {
+            true => self.tail_value(fx, e, n, c0),
+            false => n,
+        };
+        if term {
+            self.tail_term(own_at, n);
+        }
         // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
         // the live cell narrowings.
         self.cell_step(e);
@@ -93,34 +106,33 @@ impl<'a> Gen<'a> {
         // match is part of it, not another argument (`Math.max(h(f()), f())`:
         // the inner `f()` is not the second argument), so it is dropped and
         // the argument it took is matched again by what follows.
-        if let Some(pa) = self.pair_args.as_mut() {
-            if let Some(i) = pa
+        if let Some(pa) = self.pair_args.as_mut()
+            && let Some(i) = pa
                 .iter()
                 .position(|(a, s)| s.is_none() && perry_hir::stable_hash::same_expr_structure(a, e))
-            {
-                for (_, s) in pa.iter_mut() {
-                    if s.is_some_and(|(_, q)| q >= seq) {
-                        *s = None;
-                    }
+        {
+            for (_, s) in pa.iter_mut() {
+                if s.is_some_and(|(_, q)| q >= seq) {
+                    *s = None;
                 }
-                pa[i].1 = Some((n, seq));
             }
+            pa[i].1 = Some((n, seq));
         }
         self.zs_mark(n, zs_ok);
         self.note_element_value(fx, e, n);
         // A converted element read (R-B1-CONV) holds what the conversion
         // sees, not the value: no claim, for no read that shares its site
         // either (`a[i][j]` is two element reads at one position).
-        if self.verify_values {
-            if let Some((offset, key)) = e.value_site() {
-                // The `next` a for-of keeps (`Cons::IterNext`) is in its node
-                // only where a program function is it: a builtin iterator is
-                // stepped by `Gen::iterate`.
-                let next_method = matches!(e, Expr::NativeMethodCall { module, method, .. }
+        if self.verify_values
+            && let Some((offset, key)) = e.value_site()
+        {
+            // The `next` a for-of keeps (`Cons::IterNext`) is in its node
+            // only where a program function is it: a builtin iterator is
+            // stepped by `Gen::iterate`.
+            let next_method = matches!(e, Expr::NativeMethodCall { module, method, .. }
                     if module == "__perry_runtime" && method == "iteratorNextMethod");
-                let value = (!conv_read && !next_method).then_some(n);
-                self.value_sites.push((fx.module, offset, key, value));
-            }
+            let value = (!conv_read && !next_method).then_some(n);
+            self.value_sites.push((fx.module, offset, key, value));
         }
         if self.diagnostic.is_some() {
             self.diagnostic_expr(fx, e, n);

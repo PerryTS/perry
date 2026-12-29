@@ -280,6 +280,39 @@ pub fn new_fast_key_hash_map<K: std::hash::Hash + Eq, V>() -> FastKeyHashMap<K, 
     HashMap::with_hasher(FastKeyHasher)
 }
 
+/// The hasher state of the runtime's startup-path `ahash` maps, which are keyed
+/// by program input (member names, JSON property bytes, export names).
+///
+/// Every instance shares the one per-process key block ahash draws from the OS
+/// at first use, so the keys stay unpredictable to an attacker (flood
+/// resistance). Nothing address-derived is mixed in: `ahash::RandomState::new()`
+/// folds in the addresses of one of its statics and of the stack, which makes
+/// probe order and key-compare work depend on link layout and on the
+/// environment.
+#[derive(Clone)]
+pub struct AHashState(ahash::RandomState);
+
+impl Default for AHashState {
+    #[inline]
+    fn default() -> Self {
+        AHashState(ahash::RandomState::with_seed(0))
+    }
+}
+
+impl BuildHasher for AHashState {
+    type Hasher = ahash::AHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> ahash::AHasher {
+        self.0.build_hasher()
+    }
+
+    #[inline]
+    fn hash_one<T: std::hash::Hash>(&self, x: T) -> u64 {
+        self.0.hash_one(x)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,14 +343,11 @@ mod tests {
     /// Deleting `PtrHasherImpl::write_u32` turns this red.
     #[test]
     fn u32_keys_take_the_multiplicative_fast_path() {
-        use std::hash::Hash;
         for n in [0u32, 1, 0x8000_0000, 0x8000_02ff, u32::MAX] {
-            let mut via_hash = PtrHasher.build_hasher();
-            n.hash(&mut via_hash);
             let mut via_u64 = PtrHasher.build_hasher();
             via_u64.write_u64(n as u64);
             assert_eq!(
-                via_hash.finish(),
+                PtrHasher.hash_one(n),
                 via_u64.finish(),
                 "u32 key {n:#x} fell into the byte-stream fallback"
             );
@@ -580,38 +610,5 @@ mod tests {
         m.remove(&(base, "key0".to_string()));
         assert_eq!(m.get(&(base, "key0".to_string())), None);
         assert_eq!(m.get(&(base, "length".to_string())), Some(&0x07));
-    }
-}
-
-/// The hasher state of the runtime's startup-path `ahash` maps, which are keyed
-/// by program input (member names, JSON property bytes, export names).
-///
-/// Every instance shares the one per-process key block ahash draws from the OS
-/// at first use, so the keys stay unpredictable to an attacker (flood
-/// resistance). Nothing address-derived is mixed in: `ahash::RandomState::new()`
-/// folds in the addresses of one of its statics and of the stack, which makes
-/// probe order and key-compare work depend on link layout and on the
-/// environment.
-#[derive(Clone)]
-pub struct AHashState(ahash::RandomState);
-
-impl Default for AHashState {
-    #[inline]
-    fn default() -> Self {
-        AHashState(ahash::RandomState::with_seed(0))
-    }
-}
-
-impl BuildHasher for AHashState {
-    type Hasher = ahash::AHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> ahash::AHasher {
-        self.0.build_hasher()
-    }
-
-    #[inline]
-    fn hash_one<T: std::hash::Hash>(&self, x: T) -> u64 {
-        self.0.hash_one(x)
     }
 }

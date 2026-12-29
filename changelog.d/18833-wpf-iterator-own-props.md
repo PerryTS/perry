@@ -1,0 +1,1 @@
+Program facts: a builtin iterator (array, string, Map, Set, RegExp-match, iterator helper) owns only the properties the program stored on it, so `Object.values`, `Object.entries`, a spread, `Object.assign` and a property descriptor of one no longer give an unknown value.

@@ -28,8 +28,6 @@
 //! `catch ptr null` — catch-all; there are no cleanups and no filters in
 //! generated code).
 
-#![allow(non_upper_case_globals)]
-
 use crate::eh_lsda::find_landing_pad_in_lsda;
 use core::ffi::c_int;
 

@@ -40,7 +40,7 @@ fn field(pf: &crate::ProgramFacts, class: &str, key: &str) -> Option<(bool, Opti
         .fields
         .iter()
         .find(|f| f.key == key)
-        .map(|f| (f.definite, f.slot.map(|s| s as u32)))
+        .map(|f| (f.definite, f.slot))
 }
 
 fn show(tag: &str, pf: &crate::ProgramFacts, classes: &[&str]) {

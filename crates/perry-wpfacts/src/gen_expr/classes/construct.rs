@@ -86,10 +86,9 @@ impl<'a> Gen<'a> {
                     .exports_keys
                     .get(mi)
                     .is_some_and(|x| x.literals.contains(&(e as *const Expr as usize)))
+                    && let Some(&tm) = self.mods[mi].classes.get(class_name)
                 {
-                    if let Some(&tm) = self.mods[mi].classes.get(class_name) {
-                        self.m.exports_tmpls.insert(tm);
-                    }
+                    self.m.exports_tmpls.insert(tm);
                 }
                 // R-DV-READONLY: `new DataView(x.buffer, ..)` (`dv_watch`):
                 // `new_builtin` takes the read node when the callee is the

@@ -168,7 +168,8 @@ extern "C" fn read_stream_destroy_impl(
         update_common_props(&props);
     }
     close_stream_fd(id, true);
-    release_stream_roots(id);
+    // Nothing asks for a closed stream's record.
+    STREAM_REGISTRY.with(|registry| registry.borrow_mut().remove(&id));
     // Node completes `_destroy` from the asynchronous `close(2)` callback, so
     // `close` is never emitted in the turn that called `destroy()`.
     let done = scope.root_raw_mut_ptr(js_closure_alloc(

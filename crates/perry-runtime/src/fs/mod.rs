@@ -447,8 +447,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
             let c_path = std::ffi::CString::new(path_str_for_log).unwrap_or_default();
             __android_log_print(
                 3,
-                b"PerryFS\0".as_ptr(),
-                b"readFileSync: path='%s'\0".as_ptr(),
+                c"PerryFS".as_ptr().cast(),
+                c"readFileSync: path='%s'".as_ptr().cast(),
                 c_path.as_ptr(),
             );
         }
@@ -473,8 +473,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
                     }
                     __android_log_print(
                         3,
-                        b"PerryFS\0".as_ptr(),
-                        b"readFileSync: OK, %d bytes\0".as_ptr(),
+                        c"PerryFS".as_ptr().cast(),
+                        c"readFileSync: OK, %d bytes".as_ptr().cast(),
                         (*text).byte_len as i32,
                     );
                 }
@@ -494,8 +494,8 @@ pub extern "C-unwind" fn js_fs_read_file_sync_options(
                     let c_err = std::ffi::CString::new("read failed").unwrap_or_default();
                     __android_log_print(
                         6,
-                        b"PerryFS\0".as_ptr(),
-                        b"readFileSync: ERROR: %s\0".as_ptr(),
+                        c"PerryFS".as_ptr().cast(),
+                        c"readFileSync: ERROR: %s".as_ptr().cast(),
                         c_err.as_ptr(),
                     );
                 }

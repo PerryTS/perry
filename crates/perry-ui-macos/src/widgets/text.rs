@@ -211,12 +211,12 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
 ///
 /// - NSTextField → setTextColor: (the original path)
 /// - NSButton    → forward to button::set_text_color (NSButton has no
-///                 `setTextColor:` selector; calling it raises an
-///                 unrecognized-selector ObjC exception, which crosses
-///                 the FFI boundary as a non-unwinding panic and aborts
-///                 the process — exactly the regression seen on
-///                 `docs/examples/ui/styling/{hex_gradient,dynamic_color}.ts`
-///                 before this fix)
+///   `setTextColor:` selector; calling it raises an
+///   unrecognized-selector ObjC exception, which crosses
+///   the FFI boundary as a non-unwinding panic and aborts
+///   the process — exactly the regression seen on
+///   `docs/examples/ui/styling/{hex_gradient,dynamic_color}.ts`
+///   before this fix)
 /// - other       → silent no-op (matches the codegen's documented intent)
 pub fn set_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     set_ns_color(handle, &srgb::ns_color(r, g, b, a));

@@ -1173,11 +1173,11 @@ impl<'a> Body<'a> {
         let outside = self.facts.clone();
         let id = self.open(labels, true, true);
         self.jumps.last_mut().expect("the loop").assigned = assigned;
-        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while) {
-            if !in_body.contains(&step.0) {
-                let rounds = self.rounds(test, step, from)?;
-                self.jumps.last_mut().expect("the loop").rounds = rounds;
-            }
+        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while)
+            && !in_body.contains(&step.0)
+        {
+            let rounds = self.rounds(test, step, from)?;
+            self.jumps.last_mut().expect("the loop").rounds = rounds;
         }
         let mut lowered_test = None;
         if let Some(test) = test.filter(|_| !do_while) {

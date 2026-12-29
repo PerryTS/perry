@@ -214,22 +214,22 @@ pub fn run_verify_check(
             }
             "running" => {
                 // Print step updates
-                if let OutputFormat::Text = format {
-                    if let Some(ref steps) = status.steps {
-                        for step in steps {
-                            if step.status == "passed" || step.status == "failed" {
-                                let icon = if step.status == "passed" {
-                                    style("✓").green()
-                                } else {
-                                    style("✗").red()
-                                };
-                                eprintln!(
-                                    "    {} {} ({}ms)",
-                                    icon,
-                                    step.name,
-                                    step.duration_ms.unwrap_or(0)
-                                );
-                            }
+                if let OutputFormat::Text = format
+                    && let Some(ref steps) = status.steps
+                {
+                    for step in steps {
+                        if step.status == "passed" || step.status == "failed" {
+                            let icon = if step.status == "passed" {
+                                style("✓").green()
+                            } else {
+                                style("✗").red()
+                            };
+                            eprintln!(
+                                "    {} {} ({}ms)",
+                                icon,
+                                step.name,
+                                step.duration_ms.unwrap_or(0)
+                            );
                         }
                     }
                 }
@@ -262,19 +262,19 @@ fn display_verify_results(status: &VerifyStatusResponse) {
                 step.name,
                 step.duration_ms.unwrap_or(0)
             );
-            if let Some(ref err) = step.error {
-                if !err.is_empty() {
-                    eprint!(" — {}", style(err).red());
-                }
+            if let Some(ref err) = step.error
+                && !err.is_empty()
+            {
+                eprint!(" — {}", style(err).red());
             }
             eprintln!();
         }
     }
 
-    if let Some(ref err) = status.error {
-        if !err.is_empty() {
-            eprintln!("    {}", style(err).red());
-        }
+    if let Some(ref err) = status.error
+        && !err.is_empty()
+    {
+        eprintln!("    {}", style(err).red());
     }
 
     if let Some(ms) = status.duration_ms {

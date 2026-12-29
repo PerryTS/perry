@@ -278,15 +278,15 @@ pub fn prim_method(m: &mut Model, prim: u16, key: Key, call: CallId) {
     if native_waits(m, NativeRecv::Prim(prim), key, call) {
         return;
     }
-    if let Key::Named(a) = key {
-        if matches!(
+    if let Key::Named(a) = key
+        && matches!(
             members::prim_member(prim, &m.atoms[a as usize]),
             Some(Mem::Fn)
-        ) {
-            m.diagnostic_builtin(call, |m| {
-                format!("primitive({prim}).{}", m.atoms[a as usize])
-            });
-        }
+        )
+    {
+        m.diagnostic_builtin(call, |m| {
+            format!("primitive({prim}).{}", m.atoms[a as usize])
+        });
     }
 
     if prim & (prim::NULL | prim::UNDEF) == prim {
@@ -699,10 +699,11 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     };
     // A builtin function's `constructor` is the Function constructor (E14).
     // (A computed key that may name it: `ns_method_computed`.)
-    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key) {
-        if members::ns_chain(*ns) == Family::Function && m.key_may_name_str(key, "constructor") {
-            return call_builtin_ns(m, BuiltinNs::Function, call);
-        }
+    if let (TokKind::Builtin(ns), Key::Named(_)) = (&m.toks[t as usize], key)
+        && members::ns_chain(*ns) == Family::Function
+        && m.key_may_name_str(key, "constructor")
+    {
+        return call_builtin_ns(m, BuiltinNs::Function, call);
     }
     // A well-known-symbol method is a named member of the intrinsic chain
     // where the chain is described (a function value, an array, a described
@@ -838,6 +839,12 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                         }
                         let a = m.atom(n);
                         own_method_inner(m, t, Key::Named(a), call);
+                    }
+                    // A function the declaration holds under a registered
+                    // symbol the key may be (`exec[promisify.custom](cmd)`).
+                    let callee = m.node_l("function-symbol-member");
+                    if loads::function_symbol_load(m, t, key, callee) {
+                        m.bind_via(callee, call, t);
                     }
                 }
             }
@@ -1125,7 +1132,7 @@ fn bobj_chain_members(m: &mut Model, what: &'static str, key: Key) -> Option<(Ve
         }
     }
     let families: Vec<Family> = match fam {
-        Family::Wrapper => members::prim_families(WRAPPED).into_iter().collect(),
+        Family::Wrapper => members::prim_families(WRAPPED).collect(),
         Family::Box => match members::box_chain(what) {
             members::BoxChain::Object => vec![Family::Object],
             members::BoxChain::Array => vec![Family::Array],
@@ -1183,17 +1190,16 @@ pub fn proto_method(m: &mut Model, p: Tok, origin: Tok, key: Key, call: CallId) 
     if native_waits(m, NativeRecv::Proto(p, origin), key, call) {
         return;
     }
-    if matches!(m.toks[p as usize], TokKind::ObjectProto) {
-        if let Key::Named(a) = key {
-            if matches!(
-                members::member(Family::Object, &m.atoms[a as usize]),
-                Some(Mem::Fn)
-            ) {
-                m.diagnostic_builtin(call, |m| {
-                    format!("Object.prototype.{}", m.atoms[a as usize])
-                });
-            }
-        }
+    if matches!(m.toks[p as usize], TokKind::ObjectProto)
+        && let Key::Named(a) = key
+        && matches!(
+            members::member(Family::Object, &m.atoms[a as usize]),
+            Some(Mem::Fn)
+        )
+    {
+        m.diagnostic_builtin(call, |m| {
+            format!("Object.prototype.{}", m.atoms[a as usize])
+        });
     }
     let prev = m.cur_this.replace(origin);
     proto_method_inner(m, p, origin, key, call);
@@ -1690,7 +1696,7 @@ pub(crate) fn surely_callable(m: &Model, t: Tok) -> bool {
         // R-GEN-NOT-CALLABLE: a generator object is no function.
         TokKind::Func(..) => !m.generator_object(t),
         TokKind::BuiltinFn(_) | TokKind::Bound(_) | TokKind::ClassObj(_) => true,
-        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
+        TokKind::Builtin(_) => m.toks.family(t) == Some(Family::Function),
         _ => false,
     }
 }

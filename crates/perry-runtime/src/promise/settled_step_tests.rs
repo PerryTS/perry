@@ -163,8 +163,8 @@ fn plain_road(prepare: impl FnOnce(*mut Promise) + Send + 'static) -> (bool, boo
         }
         *out.lock().unwrap() = (suspended.is_some(), fulfilled);
     });
-    let taken = *taken.lock().unwrap();
-    taken
+
+    *taken.lock().unwrap()
 }
 
 #[test]

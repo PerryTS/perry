@@ -178,10 +178,10 @@ pub(super) fn starts(module: &Module) -> HashMap<String, usize> {
 /// (`delta == 1`) or removed from (`delta == -1`) init index `at`.
 pub(super) fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
     for class in &mut module.classes {
-        if let Some(stmt) = class.decl_stmt.as_mut() {
-            if (*stmt as usize) > at || (delta > 0 && *stmt as usize == at) {
-                *stmt = (*stmt as i64 + delta) as u32;
-            }
+        if let Some(stmt) = class.decl_stmt.as_mut()
+            && ((*stmt as usize) > at || (delta > 0 && *stmt as usize == at))
+        {
+            *stmt = (*stmt as i64 + delta) as u32;
         }
     }
 }
@@ -277,11 +277,11 @@ pub(crate) fn apply_local(module: &mut Module, enclosing: &HashMap<String, Vec<S
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
-        if let Some(&position) = reach.get(&function.id) {
-            if position <= declared.last {
-                let own = around(&function.id.to_string());
-                rw_function(function, &guard(position, own));
-            }
+        if let Some(&position) = reach.get(&function.id)
+            && position <= declared.last
+        {
+            let own = around(&function.id.to_string());
+            rw_function(function, &guard(position, own));
         }
     }
     for class in &mut module.classes {
@@ -485,12 +485,11 @@ struct NamespaceTemps<'a> {
 
 impl Guard for NamespaceTemps<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
-        if let Expr::ScopedTemp { id, value, .. } = expr {
-            if let Expr::ExternFuncRef { name, .. } = value.as_ref() {
-                if self.namespaces.contains(name.as_str()) {
-                    self.found.borrow_mut().insert(*id, name.clone());
-                }
-            }
+        if let Expr::ScopedTemp { id, value, .. } = expr
+            && let Expr::ExternFuncRef { name, .. } = value.as_ref()
+            && self.namespaces.contains(name.as_str())
+        {
+            self.found.borrow_mut().insert(*id, name.clone());
         }
         None
     }
@@ -763,15 +762,14 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
         return;
     }
     // An access that has its check already.
-    if let Expr::Sequence(parts) = expr {
-        if let [check, access] = parts.as_mut_slice() {
-            let checked = tdz_check::checked_binding(check);
-            let needed = g.check_for(access);
-            if checked.is_some() && checked == needed.as_ref().and_then(tdz_check::checked_binding)
-            {
-                walk_expr_children_mut(access, &mut |child| rw_expr(child, g));
-                return;
-            }
+    if let Expr::Sequence(parts) = expr
+        && let [check, access] = parts.as_mut_slice()
+    {
+        let checked = tdz_check::checked_binding(check);
+        let needed = g.check_for(access);
+        if checked.is_some() && checked == needed.as_ref().and_then(tdz_check::checked_binding) {
+            walk_expr_children_mut(access, &mut |child| rw_expr(child, g));
+            return;
         }
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, g));

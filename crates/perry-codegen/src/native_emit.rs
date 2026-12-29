@@ -510,10 +510,10 @@ fn compile_module_units_native_with_workers(
         let Some(name) = crate::module::global_symbol_name(definition) else {
             continue;
         };
-        if let Some(slot) = external_declarations.get_mut(name.trim_start_matches('@')) {
-            if let Some(declaration) = crate::module::external_decl_for_global(definition) {
-                *slot = declaration;
-            }
+        if let Some(slot) = external_declarations.get_mut(name.trim_start_matches('@'))
+            && let Some(declaration) = crate::module::external_decl_for_global(definition)
+        {
+            *slot = declaration;
         }
     }
     let external_declarations: Vec<_> = external_declarations.into_iter().collect();
@@ -798,7 +798,7 @@ fn compile_module_units_native_with_workers(
             }
 
             let done = frozen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-            if show_progress && (done == unit_total || done % report_step == 0) {
+            if show_progress && (done == unit_total || done.is_multiple_of(report_step)) {
                 let elapsed = freeze_started.elapsed().as_secs_f64();
                 let eta = elapsed * unit_total.saturating_sub(done) as f64 / done as f64;
                 eprintln!(
@@ -1010,11 +1010,9 @@ fn compile_module_native_input(
             Ok(pieces) => {
                 drop(module);
                 drop(context);
-                return crate::linker::finish_native_pieces(pieces, &effective_target, &args);
+                crate::linker::finish_native_pieces(pieces, &effective_target, &args)
             }
-            Err(error) => {
-                return Err(error);
-            }
+            Err(error) => Err(error),
         }
     }
 }
@@ -1052,6 +1050,119 @@ fn debug_dump(module: &Module<'_>, module_prefix: &str) {
             );
         }
     }
+}
+
+/// Differential harness: text-parsed arm vs natively-built arm, same LLVM,
+/// same plan. The verdict is **emitted object bytes** — the C-API builder
+/// constant-folds at construction (`zext i1 false`, `select i1 false, ...`),
+/// so pre-optimization prints legitimately differ in a way that vanishes
+/// under the pass pipeline; byte-compared objects are the ground truth (the
+/// same methodology that proved the Phase 0 transport byte-identical).
+/// Returns the text arm's object (the trusted reference) so a diff run is
+/// safe for real builds while surfacing every divergence.
+pub fn compile_module_diff(
+    llmod: &mut LlModule,
+    target: Option<&str>,
+    module_prefix: &str,
+) -> Result<Vec<u8>> {
+    compile_module_diff_once(llmod, target, module_prefix)
+}
+
+fn compile_module_diff_once(
+    llmod: &LlModule,
+    target: Option<&str>,
+    module_prefix: &str,
+) -> Result<Vec<u8>> {
+    let text = llmod.to_ir();
+    let ctx_text = Context::create();
+    let m_text = crate::inprocess::parse_ir_text(&ctx_text, &text, "perry_native_module")?;
+    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let (effective_target, args) = plan_for(target, native_roots);
+
+    let ctx_native = Context::create();
+    let native = build_native_module(&ctx_native, llmod);
+    match native {
+        Err(e) => {
+            eprintln!("perry: [ir-diff] native construction FAILED (text arm still used): {e:#}");
+            let pieces = crate::inprocess::optimize_and_emit_module(
+                &m_text,
+                &effective_target,
+                &args,
+                native_roots,
+            )?;
+            crate::linker::finish_native_pieces(pieces, &effective_target, &args)
+        }
+        Ok(m_native) => {
+            debug_dump(&m_native, module_prefix);
+            // Capture pre-opt prints BEFORE optimization mutates the modules;
+            // they are the localization artifact when bytes mismatch.
+            let dump_dir = std::env::var("PERRY_LLVM_DIFF_DIR").ok();
+            let (pre_text, pre_native) = if dump_dir.is_some() {
+                (
+                    m_text.print_to_string().to_string(),
+                    m_native.print_to_string().to_string(),
+                )
+            } else {
+                (String::new(), String::new())
+            };
+            let bytes_native = crate::inprocess::optimize_and_emit_module(
+                &m_native,
+                &effective_target,
+                &args,
+                native_roots,
+            )?;
+            let bytes_text = crate::inprocess::optimize_and_emit_module(
+                &m_text,
+                &effective_target,
+                &args,
+                native_roots,
+            )?;
+            if bytes_text == bytes_native {
+                eprintln!(
+                    "perry: [ir-diff] OK — native and text arms emit byte-identical objects \
+                     ({} bytes)",
+                    bytes_text.iter().map(Vec::len).sum::<usize>()
+                );
+            } else {
+                eprintln!(
+                    "perry: [ir-diff] MISMATCH — object bytes differ (text {} vs native {}); \
+                     set PERRY_LLVM_DIFF_DIR to dump both arms' pre-opt IR",
+                    bytes_text.iter().map(Vec::len).sum::<usize>(),
+                    bytes_native.iter().map(Vec::len).sum::<usize>()
+                );
+                if let Some(dir) = &dump_dir {
+                    let _ = std::fs::create_dir_all(dir);
+                    let _ = std::fs::write(format!("{dir}/text_arm.ll"), &pre_text);
+                    let _ = std::fs::write(format!("{dir}/native_arm.ll"), &pre_native);
+                    let _ = std::fs::write(format!("{dir}/text_arm.o"), bytes_text.concat());
+                    let _ = std::fs::write(format!("{dir}/native_arm.o"), bytes_native.concat());
+                    eprintln!("perry: [ir-diff] arms dumped under {dir}");
+                }
+            }
+            // The verdict above is over the bytes LLVM emitted, which under
+            // the statepoint plan (`-S`) are assembly. The RETURNED artifact
+            // still has to be an object, or the link dies with `ld: unknown
+            // file type` (#7982) — the diff arm shared the native arm's bug
+            // and was never reached in CI, because the native arm failed
+            // first.
+            crate::linker::finish_native_pieces(bytes_text, &effective_target, &args)
+        }
+    }
+}
+
+/// The `define ... {` line for `f`, delegated to the single renderer
+/// [`crate::function::LlFunction::define_header`].
+///
+/// **#7982 — one renderer, not a copy of `to_ir`'s header.** A copy drifts and silently
+/// lacks attributes such as `"frame-pointer"="non-leaf"` and `gc "statepoint-example"`.
+/// Missing the GC strategy means RS4GC never runs on a natively-constructed module: it
+/// verifies, links and executes correctly on any program that does not collect, while
+/// having **no precise roots at all** — #7332's shape, invisible to a behaviour-parity
+/// smoke arm by construction.
+///
+/// With one renderer, the next attribute added to the header reaches both paths.
+fn synth_define_header(f: &crate::function::LlFunction, force_external: bool) -> String {
+    f.define_header(force_external)
 }
 
 #[cfg(test)]
@@ -1581,7 +1692,7 @@ mod tests {
                 label: &str,
             ) -> &'f mut crate::block::LlBlock {
                 f.blocks_mut()
-                    .into_iter()
+                    .iter_mut()
                     .find(|b| b.label == label)
                     .unwrap()
             }
@@ -1828,124 +1939,4 @@ mod tests {
             "merged object must contain emitted code"
         );
     }
-}
-
-/// Differential harness: text-parsed arm vs natively-built arm, same LLVM,
-/// same plan. The verdict is **emitted object bytes** — the C-API builder
-/// constant-folds at construction (`zext i1 false`, `select i1 false, ...`),
-/// so pre-optimization prints legitimately differ in a way that vanishes
-/// under the pass pipeline; byte-compared objects are the ground truth (the
-/// same methodology that proved the Phase 0 transport byte-identical).
-/// Returns the text arm's object (the trusted reference) so a diff run is
-/// safe for real builds while surfacing every divergence.
-pub fn compile_module_diff(
-    llmod: &mut LlModule,
-    target: Option<&str>,
-    module_prefix: &str,
-) -> Result<Vec<u8>> {
-    {
-        match compile_module_diff_once(llmod, target, module_prefix) {
-            Ok(bytes) => return Ok(bytes),
-            Err(error) => {
-                return Err(error);
-            }
-        }
-    }
-}
-
-fn compile_module_diff_once(
-    llmod: &LlModule,
-    target: Option<&str>,
-    module_prefix: &str,
-) -> Result<Vec<u8>> {
-    let text = llmod.to_ir();
-    let ctx_text = Context::create();
-    let m_text = crate::inprocess::parse_ir_text(&ctx_text, &text, "perry_native_module")?;
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
-    let (effective_target, args) = plan_for(target, native_roots);
-
-    let ctx_native = Context::create();
-    let native = build_native_module(&ctx_native, llmod);
-    match native {
-        Err(e) => {
-            eprintln!("perry: [ir-diff] native construction FAILED (text arm still used): {e:#}");
-            let pieces = crate::inprocess::optimize_and_emit_module(
-                &m_text,
-                &effective_target,
-                &args,
-                native_roots,
-            )?;
-            crate::linker::finish_native_pieces(pieces, &effective_target, &args)
-        }
-        Ok(m_native) => {
-            debug_dump(&m_native, module_prefix);
-            // Capture pre-opt prints BEFORE optimization mutates the modules;
-            // they are the localization artifact when bytes mismatch.
-            let dump_dir = std::env::var("PERRY_LLVM_DIFF_DIR").ok();
-            let (pre_text, pre_native) = if dump_dir.is_some() {
-                (
-                    m_text.print_to_string().to_string(),
-                    m_native.print_to_string().to_string(),
-                )
-            } else {
-                (String::new(), String::new())
-            };
-            let bytes_native = crate::inprocess::optimize_and_emit_module(
-                &m_native,
-                &effective_target,
-                &args,
-                native_roots,
-            )?;
-            let bytes_text = crate::inprocess::optimize_and_emit_module(
-                &m_text,
-                &effective_target,
-                &args,
-                native_roots,
-            )?;
-            if bytes_text == bytes_native {
-                eprintln!(
-                    "perry: [ir-diff] OK — native and text arms emit byte-identical objects \
-                     ({} bytes)",
-                    bytes_text.iter().map(Vec::len).sum::<usize>()
-                );
-            } else {
-                eprintln!(
-                    "perry: [ir-diff] MISMATCH — object bytes differ (text {} vs native {}); \
-                     set PERRY_LLVM_DIFF_DIR to dump both arms' pre-opt IR",
-                    bytes_text.iter().map(Vec::len).sum::<usize>(),
-                    bytes_native.iter().map(Vec::len).sum::<usize>()
-                );
-                if let Some(dir) = &dump_dir {
-                    let _ = std::fs::create_dir_all(dir);
-                    let _ = std::fs::write(format!("{dir}/text_arm.ll"), &pre_text);
-                    let _ = std::fs::write(format!("{dir}/native_arm.ll"), &pre_native);
-                    let _ = std::fs::write(format!("{dir}/text_arm.o"), bytes_text.concat());
-                    let _ = std::fs::write(format!("{dir}/native_arm.o"), bytes_native.concat());
-                    eprintln!("perry: [ir-diff] arms dumped under {dir}");
-                }
-            }
-            // The verdict above is over the bytes LLVM emitted, which under
-            // the statepoint plan (`-S`) are assembly. The RETURNED artifact
-            // still has to be an object, or the link dies with `ld: unknown
-            // file type` (#7982) — the diff arm shared the native arm's bug
-            // and was never reached in CI, because the native arm failed
-            // first.
-            crate::linker::finish_native_pieces(bytes_text, &effective_target, &args)
-        }
-    }
-}
-
-/// The `define ... {` line for `f`, delegated to the single renderer
-/// [`crate::function::LlFunction::define_header`].
-///
-/// **#7982 — one renderer, not a copy of `to_ir`'s header.** A copy drifts and silently
-/// lacks attributes such as `"frame-pointer"="non-leaf"` and `gc "statepoint-example"`.
-/// Missing the GC strategy means RS4GC never runs on a natively-constructed module: it
-/// verifies, links and executes correctly on any program that does not collect, while
-/// having **no precise roots at all** — #7332's shape, invisible to a behaviour-parity
-/// smoke arm by construction.
-///
-/// With one renderer, the next attribute added to the header reaches both paths.
-fn synth_define_header(f: &crate::function::LlFunction, force_external: bool) -> String {
-    f.define_header(force_external)
 }

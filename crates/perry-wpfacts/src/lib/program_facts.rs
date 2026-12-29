@@ -167,10 +167,10 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
             | model::Cons::ExportsLoad { dst: read, .. } = *c
             {
                 for rc in m.nodes[read as usize].cons.iter() {
-                    if let model::Cons::Guard { from, dst, .. } = *rc {
-                        if from == i as model::NodeId {
-                            reads.entry(dst).or_default().push((t, read));
-                        }
+                    if let model::Cons::Guard { from, dst, .. } = *rc
+                        && from == i as model::NodeId
+                    {
+                        reads.entry(dst).or_default().push((t, read));
                     }
                 }
             }
@@ -184,7 +184,7 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
             };
             let toks = n.pts.to_sorted();
             let dpts = &m.nodes[dst as usize].pts;
-            let top = toks.iter().any(|&t| t == model::TOP);
+            let top = toks.contains(&model::TOP);
             let markers = 0;
             let objs: Vec<_> = toks.iter().copied().filter(|&t| t != model::TOP).collect();
             let pass: Vec<_> = objs
@@ -208,7 +208,7 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
                     Some(&r) => {
                         let rn = &m.nodes[r as usize];
                         let rt = rn.pts.to_sorted();
-                        let rtop = rt.iter().any(|&x| x == model::TOP);
+                        let rtop = rt.contains(&model::TOP);
                         let first: Vec<String> =
                             rt.iter().take(2).map(|&x| m.tok_name(x)).collect();
                         format!(
@@ -484,7 +484,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
             };
             let _ = site;
             *k5tm
-                .entry(format!("{}", m.tmpls[*tm as usize].display))
+                .entry(m.tmpls[*tm as usize].display.to_string())
                 .or_default() += 1;
         } else {
             *k5tm.entry("non-obj".into()).or_default() += 1;

@@ -123,28 +123,26 @@ pub(crate) unsafe fn closure_shape_key_added(
         crate::closure::shape::refresh_closure_shape(c as usize);
         return;
     };
-    if let Some((_, _, target)) = super::transition_cache_lookup(prev, key) {
-        if let Some(t) = super::shapes::shape_record_of_receiver(target.0) {
-            if t.keys() == now.keys()
-                && t.logical_key_count() == now.logical_key_count()
-                && t.live_inline_slot_count() == now.live_inline_slot_count()
-                && t.object_kind().is_function_layout()
-            {
-                // A raw ShapeId write, outside the stamp funnel
-                // (`stamp_object_shape_id_with_carrier_note` stamps an
-                // ObjectHeader's layout word; a closure carries its own
-                // `shape_id`): `target`'s list is the bag's current list.
-                debug_assert_eq!(
-                    super::shapes::shape_record_of_receiver(target.0).map(|r| r.keys()),
-                    crate::closure::props::shape_record(c as usize).map(|r| r.keys()),
-                    "a raw closure ShapeId write names exactly the bag's keys list",
-                );
-                // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
-                (*c).shape_id = target;
-                super::shapes::log_stamped_shape_keys(target.0);
-                return;
-            }
-        }
+    if let Some((_, _, target)) = super::transition_cache_lookup(prev, key)
+        && let Some(t) = super::shapes::shape_record_of_receiver(target.0)
+        && t.keys() == now.keys()
+        && t.logical_key_count() == now.logical_key_count()
+        && t.live_inline_slot_count() == now.live_inline_slot_count()
+        && t.object_kind().is_function_layout()
+    {
+        // A raw ShapeId write, outside the stamp funnel
+        // (`stamp_object_shape_id_with_carrier_note` stamps an
+        // ObjectHeader's layout word; a closure carries its own
+        // `shape_id`): `target`'s list is the bag's current list.
+        debug_assert_eq!(
+            super::shapes::shape_record_of_receiver(target.0).map(|r| r.keys()),
+            crate::closure::props::shape_record(c as usize).map(|r| r.keys()),
+            "a raw closure ShapeId write names exactly the bag's keys list",
+        );
+        // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+        (*c).shape_id = target;
+        super::shapes::log_stamped_shape_keys(target.0);
+        return;
     }
     crate::closure::shape::refresh_closure_shape(c as usize);
     let next = (*c).shape_id;

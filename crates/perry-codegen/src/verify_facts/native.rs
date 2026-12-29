@@ -11,7 +11,8 @@ use perry_hir::Expr;
 fn slot(p: P, t: &T) -> bool {
     match p {
         P::Json => matches!(t, T::Json),
-        P::Foreign => matches!(t, T::JsValue | T::Ptr | T::Promise(_)),
+        P::Foreign => matches!(t, T::JsValue | T::Ptr | T::Promise(_) | T::NativeObject(_)),
+        P::Numbers => matches!(t, T::NumberArray { .. }),
         P::Bytes => matches!(t, T::Bytes),
         P::Checked => matches!(
             t,
@@ -31,6 +32,8 @@ fn slot(p: P, t: &T) -> bool {
                 | T::U64
                 | T::USize
                 | T::ISize
+                | T::BigU64
+                | T::BigI64
         ),
     }
 }
@@ -70,6 +73,10 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
                 let tag = blk.lshr(I64, &bits, "48");
                 // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
                 blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
+            }
+            R::BigInt => {
+                let tag = blk.lshr(I64, &bits, "48");
+                blk.icmp_eq(I64, &tag, BIGINT_TAG_TOP16_I64)
             }
             R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),
             R::Promise(..) => {

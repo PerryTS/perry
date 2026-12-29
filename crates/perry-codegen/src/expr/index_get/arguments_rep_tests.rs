@@ -160,7 +160,7 @@ fn one_arm_only_with_the_fact(body: &str, form: Option<&str>) -> String {
     unit.extend(form);
     unit.push("arm");
     assert!(
-        !found.is_empty() && found.len() % unit.len() == 0,
+        !found.is_empty() && found.len().is_multiple_of(unit.len()),
         "{found:?}\n{with}"
     );
     assert!(

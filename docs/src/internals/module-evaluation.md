@@ -1,58 +1,46 @@
 # Module evaluation
 
-Programs without top-level await keep the synchronous module initializer path.
-When the compiled graph contains top-level await, each module owns an evaluation
-record beside its globals. Static dependencies are visited in source request
-order, including cycle edges, using InnerModuleEvaluation. ExecuteAsyncModule
-starts a resumable body without draining promise jobs while visiting siblings.
-Dependent bodies wait for async dependencies; GatherAvailableAncestors executes
-ready ancestors in their async evaluation order. A rejected body rejects its
-parents without executing their bodies. A native completion callback finishes
-module-owned class statics after the resumable body fulfils, before the record
-completes or ancestors become available. A completion throw rejects the same
-evaluation capability with the original error value.
+The order in which modules run, and how `import()` and `require()` fit in. For changes to module
+initializers and to top-level `await`.
 
-Dynamic import queues evaluation and resolves its namespace only after the
-target cycle root completes. Repeated imports use the same module record and
-namespace, including while evaluation is pending. Synchronous CommonJS require
-of a graph containing top-level await throws ERR_REQUIRE_ASYNC_MODULE.
+**Without top-level `await`** in the program, each module has a plain initializer, and they run one
+after the other.
 
-The runtime tracks [[AsyncEvaluation]], [[PendingAsyncSubgraphsCount]] and
-[[AsyncParentModules]], together with module status, DFS indices, cycle roots
-and async evaluation order. The record's capability, error and body promise
-are mutable GC roots. Dependency visitors carry direct module record addresses;
-there is no module lookup registry in this evaluator.
+**With it**, each module has an evaluation record beside its globals, which follows [the algorithm
+of the
+language](https://tc39.es/ecma262/multipage/ecmascript-language-scripts-and-modules.html#sec-innermoduleevaluation):
 
-See [ECMAScript module evaluation](https://tc39.es/ecma262/multipage/ecmascript-language-scripts-and-modules.html#sec-innermoduleevaluation).
+- Dependencies are visited in the order of the source, edges of a cycle included. No promise job
+  runs between two siblings.
+- A module waits for its asynchronous dependencies. Modules that become ready together run in the
+  order in which their evaluation started.
+- A module that fails rejects the ones that import it, and their bodies never run.
+- The static blocks and fields of a class that a module owns are finished after its body and before
+  anything that waits for it. An error there rejects the module with that same error.
 
-The HIR module names its resumable body with `async_init_function: FuncId`.
-Activation follows that explicit execution edge when the owning module runs,
-so dynamic imports in the body remain reachable without exporting the body or
-recognizing its generated name. Modules without top-level await carry no edge.
+The capability, the error and the body's promise in a record are GC roots. A record points directly
+to its dependencies; there is no table of modules here.
 
-## Native module value exports
+The HIR names the resumable body in `async_init_function`. The analysis follows that edge when the
+module runs, so an `import()` inside the body stays reachable.
 
-Dynamic constant and namespace reads use per-module getter slots in
-`object/native_module/constant_getters.rs`. The existing `js_nm_install_*`
-entry points register these alongside method dispatch. An unknown dynamic
-module specifier uses the compiler's install-all path, including the legacy
-`node:constants` aggregate. The dynamic-code installer retains every constant
-getter because interpreted code can obtain modules by runtime name. Materialized
-process, module-loader and global objects, and open native addons, also retain
-all getters: a computed property can obtain a loader without naming it in the
-source. Dedicated process intrinsics such as `process.argv` expose no loader. Computed
-property names do not narrow selection:
-the installed getter covers its module's complete constant surface.
-Alias normalization runs before getter dispatch. Each getter passes a literal
-normalized module name to the shared resolver, so an opaque alias lookup cannot
-keep unrelated module arms reachable through that getter.
+**`import()`** queues the evaluation and resolves when the whole cycle of the target has finished.
+Importing again gives the same record and the same namespace object, also while it is still running.
 
-Statically selected value exports register their module's getter before
-reading the export cache, so a returned constants object remains readable through
-dynamic paths even when no whole-module installer runs. The `fs/promises`
-and global WebCrypto installers and namespace factories register their own
-getters, including when a namespace is already cached. WebCrypto has a separate slot from Node crypto's constant table.
-Slots contain only function pointers and use process-wide atomic publication;
-workers share the installed code, while namespace values retain their existing
-per-thread caches and GC roots. The same runtime getters serve native and WASI
-builds; the constants-only installer is included in the WASI ABI inventory.
+**`require()`** of a program part with top-level `await` throws `ERR_REQUIRE_ASYNC_MODULE`.
+
+## Constants of the built-in modules {#native-module-value-exports}
+
+`node:fs` and the other built-in modules export constants as well as functions. A program that reads
+them by a computed name, or through a namespace object, goes through one getter for each module
+(`object/native_module/constant_getters.rs`). The compiler installs only the getters that a program
+can reach:
+
+- naming a module's export installs that module's getter;
+- an unknown module name installs all, and so do code from `eval` or `new Function`, a native addon,
+  and a program that can get at `process`, `module` or the global object as a value;
+- a computed property name never narrows this: the getter covers all constants of its module.
+
+An alias such as `node:constants` is resolved before the getter is chosen, and each getter passes a
+literal module name on. Otherwise one alias would keep every module in the program. The slots hold
+only function pointers and are shared by all threads.

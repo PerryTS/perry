@@ -265,14 +265,14 @@ pub(crate) fn check_root(
             manifest.perry_version, me.version
         )));
     }
-    if let Some(revision) = me.revision {
-        if manifest.source_revision != revision {
-            return Err(reject(format!(
-                "it was built from {}; perry {} was built from {revision}",
-                short(&manifest.source_revision),
-                me.version,
-            )));
-        }
+    if let Some(revision) = me.revision
+        && manifest.source_revision != revision
+    {
+        return Err(reject(format!(
+            "it was built from {}; perry {} was built from {revision}",
+            short(&manifest.source_revision),
+            me.version,
+        )));
     }
     Ok(manifest)
 }

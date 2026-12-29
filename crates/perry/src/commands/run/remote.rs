@@ -174,7 +174,7 @@ pub fn remote_build_and_launch(
         .text("tarball_b64", tarball_b64);
 
     let resp = client
-        .post_form(&format!("{server_url}/api/v1/build"), form)
+        .post_form(format!("{server_url}/api/v1/build"), form)
         .context("Failed to connect to build server")?;
 
     if !resp.is_success() {
@@ -341,10 +341,10 @@ pub fn remote_build_and_launch(
                 }
             }
             ServerMsg::Log { line, stream, .. } => {
-                if let Some(ref pb) = pb {
-                    if stream == "stderr" {
-                        pb.println(format!("    {}", style(&line).dim()));
-                    }
+                if let Some(ref pb) = pb
+                    && stream == "stderr"
+                {
+                    pb.println(format!("    {}", style(&line).dim()));
                 }
             }
             ServerMsg::Progress { percent, .. } => {
@@ -602,31 +602,27 @@ pub fn embed_app_icon(app_dir: &Path, project_root: &Path) {
 pub fn find_icon_source(project_root: &Path) -> Option<PathBuf> {
     // Check perry.toml [project].icons.source
     let toml_path = project_root.join("perry.toml");
-    if let Ok(content) = std::fs::read_to_string(&toml_path) {
-        if let Ok(config) = toml::from_str::<toml::Value>(&content) {
-            if let Some(source) = config
-                .get("project")
-                .and_then(|p| p.get("icons"))
-                .and_then(|i| i.get("source"))
-                .and_then(|s| s.as_str())
-            {
-                return Some(project_root.join(source));
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(&toml_path)
+        && let Ok(config) = toml::from_str::<toml::Value>(&content)
+        && let Some(source) = config
+            .get("project")
+            .and_then(|p| p.get("icons"))
+            .and_then(|i| i.get("source"))
+            .and_then(|s| s.as_str())
+    {
+        return Some(project_root.join(source));
     }
 
     // Check package.json perry.icon
     let pkg_path = project_root.join("package.json");
-    if let Ok(content) = std::fs::read_to_string(&pkg_path) {
-        if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
-            if let Some(icon) = pkg
-                .get("perry")
-                .and_then(|p| p.get("icon"))
-                .and_then(|i| i.as_str())
-            {
-                return Some(project_root.join(icon));
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(&pkg_path)
+        && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content)
+        && let Some(icon) = pkg
+            .get("perry")
+            .and_then(|p| p.get("icon"))
+            .and_then(|i| i.as_str())
+    {
+        return Some(project_root.join(icon));
     }
 
     None

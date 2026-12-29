@@ -548,7 +548,6 @@ struct State {
 /// Run one CFI program over `[c.at, end)` from `state`, stopping before the
 /// first row that starts above `target`. `loc` is the address the program's
 /// first row describes. `initial` is the CIE's state, for `restore`.
-#[allow(clippy::too_many_arguments)]
 fn run_cfi(
     c: &mut Cursor<'_>,
     end: usize,
@@ -1070,13 +1069,13 @@ pub(crate) fn gc_cfi_object(pc: u64) -> GcCfiObject {
         if info.dlpi_phdr.is_null() || info.dlpi_phnum == 0 {
             return 0;
         }
-        let base = info.dlpi_addr as u64;
+        let base = info.dlpi_addr;
         let phdrs =
             unsafe { core::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum as usize) };
         let (mut text, mut end, mut holds, mut hdr_addr) = ((u64::MAX, 0u64), 0u64, false, 0u64);
         for ph in phdrs {
-            let lo = base.wrapping_add(ph.p_vaddr as u64);
-            let hi = lo.wrapping_add(ph.p_memsz as u64);
+            let lo = base.wrapping_add(ph.p_vaddr);
+            let hi = lo.wrapping_add(ph.p_memsz);
             if ph.p_type == libc::PT_LOAD {
                 end = end.max(hi);
                 if ph.p_flags & libc::PF_X != 0 {
@@ -1161,7 +1160,6 @@ pub(crate) struct GcCfiScratch {
 /// that call and `rbp` its rbp) to its caller. Reads stay in `[low, top)`.
 /// `runtime` is the runtime's own object, resolved with the index.
 #[cfg(target_env = "gnu")]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn gc_cfi_step(
     pc: u64,
     rsp: u64,

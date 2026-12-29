@@ -1,0 +1,1 @@
+The whole-program analysis has a time limit, 30 minutes by default: past it Perry stops the analysis and builds the program without it, and one warning says so. The program is complete and correct, but runs slower. `PERRY_FACTS_BUDGET_SECS=<seconds>` sets another limit (0 = unlimited).

@@ -161,10 +161,10 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     for n in names {
         // A specifier no constant spells may also be one whose module the
         // runtime returns as its CommonJS default namespace (`os.default`).
-        if name.is_none() {
-            if let Some(t) = cjs_default_module_tok(m, n) {
-                m.add_tok(mods, t);
-            }
+        if name.is_none()
+            && let Some(t) = cjs_default_module_tok(m, n)
+        {
+            m.add_tok(mods, t);
         }
         if builtin_resolver_result(m, n, mods) {
             continue;
@@ -293,6 +293,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             site,
             region,
             fwd_of: None,
+            own_to: None,
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
@@ -366,7 +367,7 @@ fn cjs_cached(m: &mut Model) -> (NodeId, NodeId, NodeId) {
 ///   null-prototype namespace whose `N` holds what the interpreter
 ///   evaluates, as an indirect eval does;
 /// - else a promise rejected with a realm `Error` (the caller's reason).
-/// The value is the promise's result (`calls[call].ret`).
+///   The value is the promise's result (`calls[call].ret`).
 pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, loaders: bool) {
     let name = spec.map(|a| m.atoms[a as usize].clone());
     let ret = m.calls[call as usize].ret;
@@ -390,10 +391,10 @@ pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, lo
     for n in names {
         // `import()` resolves a builtin with `require_builtin_value`, as
         // `require` does.
-        if s.is_none() {
-            if let Some(t) = cjs_default_module_tok(m, n) {
-                m.add_tok(ret, t);
-            }
+        if s.is_none()
+            && let Some(t) = cjs_default_module_tok(m, n)
+        {
+            m.add_tok(ret, t);
         }
         if let Some(t) = builtin_module_tok(m, n) {
             m.add_tok(ret, t);

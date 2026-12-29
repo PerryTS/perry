@@ -266,10 +266,10 @@ fn function_has_violation(func: &ast::Function, name: Option<&str>, strict: bool
             .as_ref()
             .is_some_and(|b| stmts_start_with_use_strict(&b.stmts));
     if body_strict {
-        if let Some(n) = name {
-            if is_restricted_name(n) {
-                return true;
-            }
+        if let Some(n) = name
+            && is_restricted_name(n)
+        {
+            return true;
         }
         if func
             .params
@@ -298,23 +298,20 @@ fn expr_has_violation(expr: &ast::Expr, strict: bool) -> bool {
     use ast::Expr as E;
     match expr {
         E::Assign(assign) => {
-            if strict {
-                if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) = &assign.left
-                {
-                    if is_restricted_name(id.id.sym.as_ref()) {
-                        return true;
-                    }
-                }
+            if strict
+                && let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) = &assign.left
+                && is_restricted_name(id.id.sym.as_ref())
+            {
+                return true;
             }
             expr_has_violation(&assign.right, strict)
         }
         E::Update(update) => {
-            if strict {
-                if let E::Ident(id) = update.arg.as_ref() {
-                    if is_restricted_name(id.sym.as_ref()) {
-                        return true;
-                    }
-                }
+            if strict
+                && let E::Ident(id) = update.arg.as_ref()
+                && is_restricted_name(id.sym.as_ref())
+            {
+                return true;
             }
             expr_has_violation(&update.arg, strict)
         }
@@ -336,12 +333,11 @@ fn expr_has_violation(expr: &ast::Expr, strict: bool) -> bool {
             }
         }
         E::Call(call) => {
-            if let ast::Callee::Expr(c) = &call.callee {
-                if matches!(c.as_ref(), E::Ident(i) if i.sym.as_ref() == "Function")
-                    && function_ctor_body_has_violation(call.args.last())
-                {
-                    return true;
-                }
+            if let ast::Callee::Expr(c) = &call.callee
+                && matches!(c.as_ref(), E::Ident(i) if i.sym.as_ref() == "Function")
+                && function_ctor_body_has_violation(call.args.last())
+            {
+                return true;
             }
             call.args
                 .iter()

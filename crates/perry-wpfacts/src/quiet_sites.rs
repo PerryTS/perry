@@ -69,10 +69,11 @@
 //!   and runs no code. Dump line `kind=ta-key-miss`; negative control `takeymiss`
 //!   (the key's kinds alone).
 
-use crate::bindings::{ModuleBindings, owner_metadata_written};
+use crate::bindings::ModuleBindings;
 use crate::derive::{SiteFacts, Verdict};
 use crate::r#gen::Gen;
 use crate::model::{Model, NodeId, TOP, TokKind, prim};
+use crate::owner_writes::OwnerWrites;
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_QUIET_SITES=0` turns the fact off.
@@ -91,7 +92,8 @@ fn strings_only(m: &Model, n: NodeId) -> bool {
 
 /// Why node `n` may hold something that is no plain program Array
 /// (`None`: it holds such Arrays and nothing else, or only Strings).
-pub(crate) fn not_plain_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
+pub(crate) fn not_plain_arrays(w: &OwnerWrites<'_>, n: NodeId) -> Option<&'static str> {
+    let m = w.model();
     let node = &m.nodes[n as usize];
     // A String's own index is a data property, and past its end the read
     // goes up the chain as an Array's hole does.
@@ -107,6 +109,7 @@ pub(crate) fn not_plain_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
     if node.pts.contains_tok(TOP) {
         return Some("receiver:top");
     }
+    m.charge_derive(node.pts.len());
     for t in node.pts.to_sorted() {
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return Some("receiver:not-array");
@@ -117,7 +120,7 @@ pub(crate) fn not_plain_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
         if m.is_escaped(t) {
             return Some("receiver:escaped");
         }
-        if owner_metadata_written(m, tm) || m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()) {
+        if w.written(tm) || m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()) {
             return Some("receiver:defined-key");
         }
         // Another prototype may hold an index accessor.
@@ -229,11 +232,12 @@ pub(crate) fn collect(
         .into_iter()
         .map(|(k, v)| (k, m.dead_copies_dropped(v)))
         .collect();
+    let writes = OwnerWrites::new(m);
     for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
         let mut why = chain;
         let live = &live_recvs[&(e.module, e.byte_offset)];
         for &n in live {
-            join(&mut why, not_plain_arrays(m, n));
+            join(&mut why, not_plain_arrays(&writes, n));
         }
         // This HIR copy never runs while another copy of the site does: its
         // key constrains nothing either.
@@ -407,7 +411,7 @@ pub(crate) fn collect(
             }
         }
     }
-    if let Some(p) = probe.as_deref_mut() {
+    if let Some(p) = probe {
         p.push(format!(
             "# quiet strings elements={} elemvalues={}",
             string_elements.values().filter(|all| **all).count(),

@@ -709,8 +709,7 @@ pub(crate) fn readv_result(
         let mut total = 0usize;
         let mut failed = None;
         unsafe {
-            let len =
-                buffers.with_const_ptr(|buffers_ptr| crate::array::js_array_length(buffers_ptr));
+            let len = buffers.with_const_ptr(crate::array::js_array_length);
             for i in 0..len {
                 let value = buffers
                     .with_const_ptr(|buffers_ptr| crate::array::js_array_get_f64(buffers_ptr, i));
@@ -799,7 +798,7 @@ pub(crate) fn writev_result(
         };
         let mut out = file.writer_at(position);
         let mut failed = None;
-        let len = buffers.with_const_ptr(|buffers_ptr| crate::array::js_array_length(buffers_ptr));
+        let len = buffers.with_const_ptr(crate::array::js_array_length);
         for i in 0..len {
             let value = buffers
                 .with_const_ptr(|buffers_ptr| crate::array::js_array_get_f64(buffers_ptr, i));
@@ -1174,22 +1173,28 @@ fn dir_pending_read_promise(
     result: Result<Option<f64>, crate::error::CoreError>,
 ) -> f64 {
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    let promise = crate::promise::js_promise_new();
     let (value, is_error) = match result {
         Ok(Some(value)) => (value, false),
         Ok(None) => (f64::from_bits(TAG_NULL), false),
         Err(err) => (err.value(), true),
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let promise = scope.root_raw_mut_ptr(crate::promise::js_promise_new());
     let closure = crate::closure::js_closure_alloc(
         crate::fn_info!(dir_finish_read_promise_impl, 0; with_declared(0)),
         4,
     );
     crate::closure::closure_set_capture_word(closure, 0, id as i64);
-    crate::closure::closure_set_capture_ref(closure, 1, promise as i64);
-    crate::closure::js_closure_set_capture_f64(closure, 2, value);
+    promise.with_const_ptr(|promise: *const crate::promise::Promise| {
+        crate::closure::closure_set_capture_ref(closure, 1, promise as i64)
+    });
+    crate::closure::js_closure_set_capture_f64(closure, 2, value.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 3, if is_error { 1.0 } else { 0.0 });
     crate::builtins::js_queue_microtask(closure as i64);
-    f64::from_bits(crate::value::JSValue::pointer(promise as *const u8).bits())
+    promise.with_const_ptr(|promise: *const u8| {
+        f64::from_bits(crate::value::JSValue::pointer(promise).bits())
+    })
 }
 
 extern "C" fn dir_finish_read_callback_impl(
@@ -1242,13 +1247,18 @@ fn dir_schedule_read_callback(
         Ok(None) => (f64::from_bits(TAG_NULL), 1.0),
         Err(err) => (err.value(), 2.0),
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let callback = scope.root_raw_const_ptr(callback);
     let closure = crate::closure::js_closure_alloc(
         crate::fn_info!(dir_finish_read_callback_impl, 0; with_declared(0)),
         4,
     );
     crate::closure::closure_set_capture_word(closure, 0, id as i64);
-    crate::closure::closure_set_capture_ref(closure, 1, callback as i64);
-    crate::closure::js_closure_set_capture_f64(closure, 2, value);
+    callback.with_const_ptr(|callback: *const ClosureHeader| {
+        crate::closure::closure_set_capture_ref(closure, 1, callback as i64)
+    });
+    crate::closure::js_closure_set_capture_f64(closure, 2, value.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 3, kind);
     crate::builtins::js_queue_microtask(closure as i64);
 }

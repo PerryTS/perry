@@ -113,7 +113,6 @@ pub(crate) fn create_props_rule() -> bool {
 
 /// `defineProperties(on, pn)`: each own value of the map is a descriptor
 /// (`descs`, read as `reads`), defined under a computed key.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn define_all(
     m: &mut Model,
     on: NodeId,

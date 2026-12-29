@@ -32,10 +32,10 @@ pub(crate) fn lower_for(
     update: Option<&perry_hir::Expr>,
     body: &[Stmt],
 ) -> Result<()> {
-    if let Some(Stmt::Let { id, .. }) = init {
-        if ctx.native_facts.overflow_exit_counters().contains(id) {
-            return lower_overflow_exit_for(ctx, init, condition, update, body);
-        }
+    if let Some(Stmt::Let { id, .. }) = init
+        && ctx.native_facts.overflow_exit_counters().contains(id)
+    {
+        return lower_overflow_exit_for(ctx, init, condition, update, body);
     }
     // Init runs once in the current block. A `let i = 0` here adds `i` to
     // ctx.locals, which the body can then load via LocalGet.
@@ -130,16 +130,16 @@ fn lower_for_tiers(
         return Ok(());
     }
 
-    if let Some(matched) = match_numeric_bulk_fill_loop(ctx, init, condition, update, body) {
-        if lower_numeric_bulk_fill_loop(ctx, matched)? {
-            return Ok(());
-        }
+    if let Some(matched) = match_numeric_bulk_fill_loop(ctx, init, condition, update, body)
+        && lower_numeric_bulk_fill_loop(ctx, matched)?
+    {
+        return Ok(());
     }
 
-    if let Some(matched) = match_numeric_range_add_loop(ctx, init, condition, update, body) {
-        if lower_numeric_range_add_loop(ctx, matched, init, condition, update, body)? {
-            return Ok(());
-        }
+    if let Some(matched) = match_numeric_range_add_loop(ctx, init, condition, update, body)
+        && lower_numeric_range_add_loop(ctx, matched, init, condition, update, body)?
+    {
+        return Ok(());
     }
 
     // The sieve idiom: `for (j = <anything>; j < B; j += S) arr[j] = <const>`.
@@ -148,10 +148,10 @@ fn lower_for_tiers(
     // lowered above, so the counter local already holds the start value and
     // the kernel reads it from there (the same trick `numeric_range_add`
     // uses for `j = i * i`).
-    if let Some(matched) = match_strided_tagged_fill_loop(ctx, condition, update, body) {
-        if lower_strided_tagged_fill_loop(ctx, matched, init, condition, update, body)? {
-            return Ok(());
-        }
+    if let Some(matched) = match_strided_tagged_fill_loop(ctx, condition, update, body)
+        && lower_strided_tagged_fill_loop(ctx, matched, init, condition, update, body)?
+    {
+        return Ok(());
     }
 
     // R-TA-KIND: a receiver the facts prove a typed-array owner is never a
@@ -374,7 +374,7 @@ fn lower_for_in_region(
     let saved_ptr_shape_context = ctx.repsel_context_allows_ptr_shape;
     let saved_ptr_shape_denial = ctx.repsel_ptr_shape_context_denial;
     let prepared_counter = None;
-    let lowered = (|| -> Result<()> {
+    let lowered = {
         // With no region there is no F/G extent: ordinary loop lowering can
         // consume its pre-existing straight-line receiver facts as before.
         if region.is_some() {
@@ -402,7 +402,7 @@ fn lower_for_in_region(
         });
         super::region_loop::end(ctx, region);
         lowered
-    })();
+    };
     ctx.repsel_context_allows_ptr_shape = saved_ptr_shape_context;
     ctx.repsel_ptr_shape_context_denial = saved_ptr_shape_denial;
     lowered
@@ -426,7 +426,6 @@ pub(in crate::stmt) fn lower_for_after_init(
 /// iteration that LLVM cannot hoist past the loop's raw element stores). The
 /// value must dominate the block this is emitted from — only the fast
 /// preheader of the range-versioned loop qualifies.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::stmt) fn lower_for_after_init_with_i32_bound(
     ctx: &mut FnCtx<'_>,
     init: Option<&Stmt>,

@@ -627,10 +627,10 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
             let mut out: Vec<usize> = Vec::new();
             for f in fb {
                 for s in &f.succs {
-                    if let Some(&i) = label_index.get(s.as_str()) {
-                        if !out.contains(&i) {
-                            out.push(i);
-                        }
+                    if let Some(&i) = label_index.get(s.as_str())
+                        && !out.contains(&i)
+                    {
+                        out.push(i);
                     }
                 }
             }
@@ -1097,10 +1097,10 @@ fn facts_of(
                     transparent = true;
                     capture_get_key = Some(capture_slot_key(idx));
                 }
-            } else if is_capture_set_callee(callee) {
-                if let Some(idx) = literal_capture_idx(args) {
-                    stores_to = Some(capture_slot_key(idx));
-                }
+            } else if is_capture_set_callee(callee)
+                && let Some(idx) = literal_capture_idx(args)
+            {
+                stores_to = Some(capture_slot_key(idx));
             }
         }
         LlInst::CallIndirect {
@@ -1200,22 +1200,22 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
                 .split(|c: char| c == ',' || c.is_whitespace())
                 .next()
                 .unwrap_or("");
-            if let (Some(d), Some(p)) = (result.clone(), reloadable_ptr(ptr, slots)) {
-                if let Some(t) = static_llvm_type(ty) {
-                    load_of = Some((d, t, p));
-                }
+            if let (Some(d), Some(p)) = (result.clone(), reloadable_ptr(ptr, slots))
+                && let Some(t) = static_llvm_type(ty)
+            {
+                load_of = Some((d, t, p));
             }
         }
     }
-    if rhs.starts_with("store ") {
-        if let Some((_, ptr_rest)) = rhs.rsplit_once(", ptr ") {
-            let ptr = ptr_rest
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .next()
-                .unwrap_or("");
-            if !ptr.is_empty() {
-                stores_to = Some(ptr.to_string());
-            }
+    if rhs.starts_with("store ")
+        && let Some((_, ptr_rest)) = rhs.rsplit_once(", ptr ")
+    {
+        let ptr = ptr_rest
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        if !ptr.is_empty() {
+            stores_to = Some(ptr.to_string());
         }
     }
     // A pure bit op, in rendered form. Opcode-anchored at the start of the RHS
@@ -1288,10 +1288,10 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
                         transparent = true;
                         capture_get_key = Some(capture_slot_key(&idx));
                     }
-                } else if is_capture_set_callee(&name) {
-                    if let Some(idx) = raw_call_literal_arg(rhs, &name, 1) {
-                        stores_to = Some(capture_slot_key(&idx));
-                    }
+                } else if is_capture_set_callee(&name)
+                    && let Some(idx) = raw_call_literal_arg(rhs, &name, 1)
+                {
+                    stores_to = Some(capture_slot_key(&idx));
                 }
                 is_collecting(gc, &name)
             }

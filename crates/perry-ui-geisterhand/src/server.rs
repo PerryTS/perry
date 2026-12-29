@@ -743,18 +743,17 @@ pub fn run_server(port: u16) {
                             unsafe {
                                 perry_geisterhand_free_string(ptr, len);
                             }
-                            if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&json) {
-                                if let Some(w) = arr.iter().find(|w| {
+                            if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&json)
+                                && let Some(w) = arr.iter().find(|w| {
                                     w.get("label")
                                         .and_then(|l| l.as_str())
                                         .map(|l| l.to_lowercase().contains(&needle))
                                         .unwrap_or(false)
-                                }) {
-                                    break ok_json(
-                                        &serde_json::to_string(w)
-                                            .unwrap_or_else(|_| "{}".to_string()),
-                                    );
-                                }
+                                })
+                            {
+                                break ok_json(
+                                    &serde_json::to_string(w).unwrap_or_else(|_| "{}".to_string()),
+                                );
                             }
                         }
                         if start.elapsed() >= timeout {

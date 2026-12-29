@@ -597,10 +597,11 @@ impl Backend {
     /// cannot be established the walker takes over (the caller has already
     /// validated that `path` exists, so ENOENT was thrown before this).
     pub(super) fn start(id: usize, path: &str, recursive: bool) -> Backend {
-        if !cfg!(target_os = "wasi") && !force_poll() {
-            if let Ok(backend) = start_native(id, path, recursive) {
-                return backend;
-            }
+        if !cfg!(target_os = "wasi")
+            && !force_poll()
+            && let Ok(backend) = start_native(id, path, recursive)
+        {
+            return backend;
         }
         // Resolve once, like the native path: a later `process.chdir` must
         // not move a relative watch target under the poller.
@@ -871,6 +872,111 @@ mod timer_poll {
     }
 }
 
+#[cfg(all(test, not(target_os = "macos")))]
+mod notify_tests {
+    use super::native::{classify, watch_error_from_notify};
+    use super::*;
+    use notify::event::{CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind, RenameMode};
+    use notify::{Event, EventKind};
+
+    fn classes(kind: EventKind) -> Vec<Option<EventClass>> {
+        let event = Event::new(kind).add_path(PathBuf::from("/w/a"));
+        let raw = classify(Source::Shared, event);
+        if raw.is_empty() {
+            return vec![None];
+        }
+        raw.into_iter()
+            .map(|item| match item {
+                RawEvent::Native { class, .. } => Some(class),
+                _ => panic!("classify only produces Native events"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn classify_maps_onto_nodes_two_event_names() {
+        assert_eq!(
+            classes(EventKind::Create(CreateKind::File)),
+            vec![Some(EventClass::Rename)]
+        );
+        assert_eq!(
+            classes(EventKind::Remove(RemoveKind::Any)),
+            vec![Some(EventClass::Rename)]
+        );
+        assert_eq!(
+            classes(EventKind::Modify(ModifyKind::Name(RenameMode::Any))),
+            vec![Some(EventClass::Rename)]
+        );
+        assert_eq!(
+            classes(EventKind::Modify(ModifyKind::Data(DataChange::Content))),
+            vec![Some(EventClass::Change)]
+        );
+        assert_eq!(
+            classes(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))),
+            vec![Some(EventClass::Change)]
+        );
+        assert_eq!(classes(EventKind::Any), vec![Some(EventClass::Change)]);
+    }
+
+    #[test]
+    fn classify_drops_what_libuv_never_subscribes_to() {
+        use notify::event::{AccessKind, AccessMode};
+        assert_eq!(
+            classes(EventKind::Access(AccessKind::Close(AccessMode::Write))),
+            vec![None],
+            "IN_CLOSE_WRITE is not in libuv's inotify mask — it must not become a third 'change'"
+        );
+        assert_eq!(classes(EventKind::Other), vec![None]);
+    }
+
+    #[test]
+    fn classify_emits_one_event_per_path() {
+        let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
+            .add_path(PathBuf::from("/w/old"))
+            .add_path(PathBuf::from("/w/new"));
+        let raw = classify(Source::Own(7), event);
+        let paths: Vec<PathBuf> = raw
+            .into_iter()
+            .map(|item| match item {
+                RawEvent::Native {
+                    source,
+                    path,
+                    class,
+                } => {
+                    assert_eq!(source, Source::Own(7));
+                    assert_eq!(class, EventClass::Rename);
+                    path
+                }
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            vec![PathBuf::from("/w/old"), PathBuf::from("/w/new")]
+        );
+    }
+
+    #[test]
+    fn notify_errors_keep_their_errno() {
+        let (paths, error) = watch_error_from_notify(
+            notify::Error::io(std::io::Error::from_raw_os_error(28))
+                .add_path(PathBuf::from("/w/root")),
+        );
+        assert_eq!(paths, vec![PathBuf::from("/w/root")]);
+        assert_eq!(error.errno, Some(28));
+        let (_, generic) = watch_error_from_notify(notify::Error::generic("boom"));
+        assert_eq!(generic.errno, None);
+        assert_eq!(generic.message, "boom");
+    }
+}
+
+pub(crate) fn install_tls_resolvers() {
+    crate::fs_hook_slots::install_watch_resolvers(
+        watch_queue_tls::resolve,
+        watch_shared_tls::resolve,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1017,109 +1123,4 @@ mod tests {
         assert_eq!(queue.len.load(Ordering::Acquire), 0);
         assert!(queue.drain().is_empty());
     }
-}
-
-#[cfg(all(test, not(target_os = "macos")))]
-mod notify_tests {
-    use super::native::{classify, watch_error_from_notify};
-    use super::*;
-    use notify::event::{CreateKind, DataChange, MetadataKind, ModifyKind, RemoveKind, RenameMode};
-    use notify::{Event, EventKind};
-
-    fn classes(kind: EventKind) -> Vec<Option<EventClass>> {
-        let event = Event::new(kind).add_path(PathBuf::from("/w/a"));
-        let raw = classify(Source::Shared, event);
-        if raw.is_empty() {
-            return vec![None];
-        }
-        raw.into_iter()
-            .map(|item| match item {
-                RawEvent::Native { class, .. } => Some(class),
-                _ => panic!("classify only produces Native events"),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn classify_maps_onto_nodes_two_event_names() {
-        assert_eq!(
-            classes(EventKind::Create(CreateKind::File)),
-            vec![Some(EventClass::Rename)]
-        );
-        assert_eq!(
-            classes(EventKind::Remove(RemoveKind::Any)),
-            vec![Some(EventClass::Rename)]
-        );
-        assert_eq!(
-            classes(EventKind::Modify(ModifyKind::Name(RenameMode::Any))),
-            vec![Some(EventClass::Rename)]
-        );
-        assert_eq!(
-            classes(EventKind::Modify(ModifyKind::Data(DataChange::Content))),
-            vec![Some(EventClass::Change)]
-        );
-        assert_eq!(
-            classes(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))),
-            vec![Some(EventClass::Change)]
-        );
-        assert_eq!(classes(EventKind::Any), vec![Some(EventClass::Change)]);
-    }
-
-    #[test]
-    fn classify_drops_what_libuv_never_subscribes_to() {
-        use notify::event::{AccessKind, AccessMode};
-        assert_eq!(
-            classes(EventKind::Access(AccessKind::Close(AccessMode::Write))),
-            vec![None],
-            "IN_CLOSE_WRITE is not in libuv's inotify mask — it must not become a third 'change'"
-        );
-        assert_eq!(classes(EventKind::Other), vec![None]);
-    }
-
-    #[test]
-    fn classify_emits_one_event_per_path() {
-        let event = Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
-            .add_path(PathBuf::from("/w/old"))
-            .add_path(PathBuf::from("/w/new"));
-        let raw = classify(Source::Own(7), event);
-        let paths: Vec<PathBuf> = raw
-            .into_iter()
-            .map(|item| match item {
-                RawEvent::Native {
-                    source,
-                    path,
-                    class,
-                } => {
-                    assert_eq!(source, Source::Own(7));
-                    assert_eq!(class, EventClass::Rename);
-                    path
-                }
-                _ => unreachable!(),
-            })
-            .collect();
-        assert_eq!(
-            paths,
-            vec![PathBuf::from("/w/old"), PathBuf::from("/w/new")]
-        );
-    }
-
-    #[test]
-    fn notify_errors_keep_their_errno() {
-        let (paths, error) = watch_error_from_notify(
-            notify::Error::io(std::io::Error::from_raw_os_error(28))
-                .add_path(PathBuf::from("/w/root")),
-        );
-        assert_eq!(paths, vec![PathBuf::from("/w/root")]);
-        assert_eq!(error.errno, Some(28));
-        let (_, generic) = watch_error_from_notify(notify::Error::generic("boom"));
-        assert_eq!(generic.errno, None);
-        assert_eq!(generic.message, "boom");
-    }
-}
-
-pub(crate) fn install_tls_resolvers() {
-    crate::fs_hook_slots::install_watch_resolvers(
-        watch_queue_tls::resolve,
-        watch_shared_tls::resolve,
-    );
 }

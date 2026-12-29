@@ -29,14 +29,13 @@ cargo +nightly fuzz fmt compose_yaml_parse <crash-file>
 
 ## CI
 
-The container CI workflow runs each target for 5 minutes nightly on
-main. Crash artifacts are uploaded as workflow artifacts; if any
-crash is found, the job fails and the artifact is ready to reproduce
-locally.
+The suite `container-tests` of `.github/workflows/compiler-runtime.yml` runs each
+target for 5 minutes on its schedule, or with `run_fuzz=true`. It uploads the input
+of each crash.
 
 ## Adding new targets
 
 1. Create `fuzz_targets/<name>.rs` with a `fuzz_target!(|data: &[u8]|
    { ... })` body
 2. Register it in `fuzz/Cargo.toml` under `[[bin]]`
-3. Add to the CI matrix in `.github/workflows/container-tests.yml`
+3. Add to the matrix of `container-tests__fuzz` in `.github/workflows/compiler-runtime.yml`

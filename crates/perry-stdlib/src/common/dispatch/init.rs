@@ -11,7 +11,13 @@ static SET_EXTERNAL_NET: Hook<PropertySetArm> = Hook::empty();
 static SET_HTTP_SERVER_STATUS: Hook<PropertySetArm> = Hook::empty();
 static SET_HTTP_AGENT: Hook<PropertySetArm> = Hook::empty();
 static SET_HTTP_SERVER_SOCKET: Hook<PropertySetArm> = Hook::empty();
+static PROTOTYPE_CRYPTO_CLASS: Hook<HandleArm> = Hook::empty();
 static PROTOTYPE_CRYPTO: Hook<HandleArm> = Hook::empty();
+static PROTOTYPE_READLINE: Hook<HandleArm> = Hook::empty();
+
+pub(super) fn install_readline(arm: HandleArm) {
+    PROTOTYPE_READLINE.set(arm);
+}
 
 /// `try_arm!` for the property-set hub, whose arms answer "claimed".
 macro_rules! try_set_arm {
@@ -77,7 +83,7 @@ pub unsafe extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64) -> f64 {
+pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64, for_method_call: bool) -> f64 {
     if crate::string_decoder::is_string_decoder_handle(handle) {
         return crate::string_decoder::string_decoder_prototype_value();
     }
@@ -87,7 +93,11 @@ pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64) -> f64 {
     if proto.to_bits() != perry_runtime::JSValue::undefined().bits() {
         return proto;
     }
+    if !for_method_call {
+        try_arm!(PROTOTYPE_CRYPTO_CLASS, handle);
+    }
     try_arm!(PROTOTYPE_CRYPTO, handle);
+    try_arm!(PROTOTYPE_READLINE, handle);
     f64::from_bits(perry_runtime::JSValue::undefined().bits())
 }
 
@@ -110,7 +120,7 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
             f: unsafe extern "C" fn(i64, *const u8, usize, f64),
         );
         fn js_register_handle_own_property_names_dispatch(f: unsafe extern "C" fn(i64) -> f64);
-        fn js_register_handle_prototype_dispatch(f: unsafe extern "C" fn(i64) -> f64);
+        fn js_register_handle_prototype_dispatch(f: unsafe extern "C" fn(i64, bool) -> f64);
         fn js_register_native_property_bag_dispatch(
             f: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
         );
@@ -406,7 +416,8 @@ pub(super) unsafe fn install_crypto_registrations() {
     perry_runtime::js_set_native_crypto_dispatch(crate::crypto::js_crypto_native_dispatch);
     #[cfg(feature = "crypto")]
     perry_runtime::js_set_native_webcrypto_dispatch(crate::webcrypto::js_webcrypto_native_dispatch);
-    PROTOTYPE_CRYPTO.set(prototype_crypto);
+    PROTOTYPE_CRYPTO_CLASS.set(crate::crypto::handle_prototype);
+    PROTOTYPE_CRYPTO.set(crate::crypto::certificate_prototype);
 }
 
 /// `super(...args)` into a bound native module constructor reached at run
@@ -596,19 +607,18 @@ unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -
     if matches!(
         property_name,
         "statusCode" | "statusMessage" | "sendDate" | "strictContentLength"
-    ) {
-        if unsafe { js_ext_http_server_response_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_server_response_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            // Claimed by the typed setter — don't also write a stale expando copy.
-            return true;
+    ) && unsafe { js_ext_http_server_response_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_server_response_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        // Claimed by the typed setter — don't also write a stale expando copy.
+        return true;
     }
     false
 }
@@ -626,18 +636,17 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
-    ) {
-        if unsafe { js_ext_http_agent_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_agent_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            return true;
+    ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_agent_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        return true;
     }
     false
 }
@@ -646,37 +655,20 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
 unsafe fn set_http_server_socket(handle: i64, property_name: &str, value: f64) -> bool {
     // #4904: `req.connection = v` / `req.socket = v` on an IncomingMessage —
     // Node's `connection` accessor writes `this.socket`.
-    if matches!(property_name, "socket" | "connection") {
-        if unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0 {
-            unsafe {
-                js_ext_http_incoming_message_dispatch_property_set(
-                    handle,
-                    property_name.as_ptr(),
-                    property_name.len(),
-                    value,
-                );
-            }
-            return true;
+    if matches!(property_name, "socket" | "connection")
+        && unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0
+    {
+        unsafe {
+            js_ext_http_incoming_message_dispatch_property_set(
+                handle,
+                property_name.as_ptr(),
+                property_name.len(),
+                value,
+            );
         }
+        return true;
     }
     false
-}
-
-#[cfg(feature = "crypto")]
-unsafe fn prototype_crypto(handle: i64) -> Option<f64> {
-    if crate::common::handle::with_handle::<crate::crypto::X509Handle, bool, _>(handle, |_| true)
-        .unwrap_or(false)
-    {
-        let constructor = perry_runtime::object::x509_certificate_export_value(0);
-        let constructor = perry_runtime::JSValue::from_bits(constructor.to_bits());
-        if constructor.is_pointer() {
-            return Some(perry_runtime::closure::closure_get_dynamic_prop(
-                constructor.as_pointer::<u8>() as usize,
-                "prototype",
-            ));
-        }
-    }
-    None
 }
 
 /// R-STDLIB-BIRTH: the objects a native export owns are born with it. The

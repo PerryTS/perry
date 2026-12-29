@@ -144,7 +144,6 @@ pub(in crate::stmt) fn entry_literal_counter(
 /// a private counter is then seeded with that literal instead of re-checking
 /// its f64 slot at run time. Without one, the private counter is seeded from
 /// the f64 slot under a bit-exact int32 test (range, integral, not -0).
-#[allow(clippy::too_many_arguments)]
 pub(in crate::stmt) fn emit_guarded_i32_bound_with_start(
     ctx: &mut FnCtx<'_>,
     counter_id: u32,

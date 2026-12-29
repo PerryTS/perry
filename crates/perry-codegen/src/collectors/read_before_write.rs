@@ -67,10 +67,10 @@ pub(crate) fn reads_before_write(stmts: &[Stmt], candidates: &HashSet<u32>) -> H
         if let Expr::Closure { body, .. } = e {
             let mut own = HashSet::new();
             each_stmt(body, &mut |s| {
-                if let Stmt::Let { id, .. } = s {
-                    if candidates.contains(id) {
-                        own.insert(*id);
-                    }
+                if let Stmt::Let { id, .. } = s
+                    && candidates.contains(id)
+                {
+                    own.insert(*id);
                 }
             });
             if !own.is_empty() {
@@ -152,12 +152,12 @@ impl Fns {
         let mut ids: Vec<u32> = lets.keys().copied().collect();
         ids.sort_unstable();
         for id in ids {
-            if let [Some(e @ Expr::Closure { func_id, .. })] = lets[&id][..] {
-                if !written.contains(&id) {
-                    fns.local.insert(id, closures.len());
-                    fns.func.insert(*func_id, closures.len());
-                    closures.push(e);
-                }
+            if let [Some(e @ Expr::Closure { func_id, .. })] = lets[&id][..]
+                && !written.contains(&id)
+            {
+                fns.local.insert(id, closures.len());
+                fns.func.insert(*func_id, closures.len());
+                closures.push(e);
             }
         }
         let mut uses: Vec<Vec<usize>> = Vec::with_capacity(closures.len());
@@ -258,10 +258,10 @@ fn closure_reads(e: &Expr, f: &mut dyn FnMut(Read<'_>)) {
         }
     });
     let mut visit = |x: &Expr| {
-        if let Expr::LocalGet(id) | Expr::Update { id, .. } = x {
-            if !own.contains(id) {
-                f(Read::Local(*id));
-            }
+        if let Expr::LocalGet(id) | Expr::Update { id, .. } = x
+            && !own.contains(id)
+        {
+            f(Read::Local(*id));
         }
         f(Read::Expr(x));
     };

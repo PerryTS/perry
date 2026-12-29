@@ -315,7 +315,6 @@ pub(super) fn prepare_ranges(
 /// PERRY_SOURCE_NEED_REPORT: report the ranges chosen above in decoded bytes
 /// (the raw pool, then the compressed pool's uncompressed blob). Nothing
 /// emitted depends on this.
-#[allow(clippy::too_many_arguments)]
 fn record_census(
     llmod: &LlModule,
     module_prefix: &str,

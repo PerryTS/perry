@@ -1,0 +1,1 @@
+Fixed: after a property read that threw while it looked on a prototype (for example `caller` on an object whose prototype is a function), the next inherited getter could run with the object of the failed read as `this`.

@@ -96,12 +96,13 @@ def failure_rows(jobs: Sequence[dict[str, Any]]) -> list[str]:
 
 
 def subject_jobs(jobs: Sequence[dict[str, Any]], subject: dict[str, Any]) -> list[dict[str, Any]]:
-    """Select the reusable caller and all its nested jobs for one logical suite."""
+    """The jobs of one suite: `<job>`, its matrix legs `<job> (…)` and its `<job>-…` siblings."""
     exact_names = subject.get("job_names")
     if exact_names:
         return [job for job in jobs if job.get("name") in exact_names]
     prefix = str(subject["job"])
-    return [job for job in jobs if str(job.get("name", "")).startswith(prefix + " / ") or job.get("name") == prefix]
+    return [job for job in jobs if str(job.get("name", "")).startswith((prefix + " (", prefix + "-"))
+            or job.get("name") == prefix]
 
 
 def subject_verdict(jobs: Sequence[dict[str, Any]], subject: dict[str, Any]) -> str | None:
@@ -116,34 +117,14 @@ def subject_verdict(jobs: Sequence[dict[str, Any]], subject: dict[str, Any]) -> 
         row = max(completed, key=lambda job: str(job.get("completed_at") or ""))
         value = row.get("conclusion")
         return "failure" if value in RED_CONCLUSIONS else ("success" if value == "success" else None)
-    summary = next(
-        (job for job in rows if job.get("name") == f"{subject['job']} / suite result"),
-        None,
-    )
-    if summary:
-        # The inline fan-in handles optional/skipped child jobs and is the
-        # authoritative result for the selected suite.
-        if summary.get("status") != "completed":
-            return None
-        value = summary.get("conclusion")
-        return "failure" if value in RED_CONCLUSIONS else ("success" if value == "success" else None)
-    caller = next((job for job in rows if job.get("name") == subject["job"]), None)
-    if caller and caller.get("conclusion") == "skipped":
+    # A job of the suite that this event does not select is skipped.
+    ran = [job for job in rows if job.get("conclusion") != "skipped"]
+    if not ran or any(job.get("status") != "completed" for job in ran):
         return None
-    if caller and len(rows) == 1 and rows[0].get("name") == subject["job"]:
-        # GitHub sometimes reports a reusable call only as one caller row.
-        if rows[0].get("status") != "completed": return None
-        value=rows[0].get("conclusion")
-        return "failure" if value in RED_CONCLUSIONS else ("success" if value == "success" else None)
-    nested=[job for job in rows if job is not caller and job.get("name") != subject["job"]]
-    if not nested or any(job.get("status") != "completed" for job in nested):
-        return None
-    conclusions = [job.get("conclusion") for job in nested]
+    conclusions = [job.get("conclusion") for job in ran]
     if any(value in RED_CONCLUSIONS for value in conclusions):
         return "failure"
-    if all(value == "success" for value in conclusions):
-        return "success"
-    return None
+    return "success" if all(value == "success" for value in conclusions) else None
 
 
 def _gh_api(method: str, path: str, fields: dict[str, str] | None = None) -> dict[str, Any]:
@@ -510,14 +491,19 @@ def self_test() -> int:
         failures.append("skipped logical suite was treated as a verdict")
     if subject_verdict([{"name":"gc-ratchet","status":"completed","conclusion":"success"}],subject) != "success":
         failures.append("completed caller success was not recognized")
-    nested_jobs=[{"name":"gc-ratchet","status":"completed","conclusion":"failure"},
-                 {"name":"gc-ratchet / matrix (linux)","status":"completed","conclusion":"success"},
-                 {"name":"gc-ratchet / aggregate","status":"completed","conclusion":"failure","steps":[]}]
-    if subject_verdict(nested_jobs,subject) != "failure": failures.append("nested failed subject was not recognized")
+    legs = [{"name": "gc-ratchet (linux)", "status": "completed", "conclusion": "success"},
+            {"name": "gc-ratchet-report", "status": "completed", "conclusion": "failure", "steps": []}]
+    if subject_verdict(legs, subject) != "failure":
+        failures.append("a failed job of the suite was not recognized")
+    legs[1]["conclusion"] = "skipped"
+    if subject_verdict(legs, subject) != "success":
+        failures.append("a job that the event does not select hid the verdict")
+    legs[1]["status"], legs[1]["conclusion"] = "in_progress", None
+    if subject_verdict(legs, subject) is not None:
+        failures.append("an unfinished suite was treated as a verdict")
     sibling_failure_jobs = [
         {"name":"gc-ratchet","status":"completed","conclusion":"success"},
-        {"name":"gc-ratchet / verdict","status":"completed","conclusion":"success"},
-        {"name":"gc-moving-witnesses / verdict","status":"completed","conclusion":"failure"},
+        {"name":"gc-moving-witnesses","status":"completed","conclusion":"failure"},
     ]
     if subject_verdict(sibling_failure_jobs, subject) != "success":
         failures.append("sibling failure contaminated a green subject")

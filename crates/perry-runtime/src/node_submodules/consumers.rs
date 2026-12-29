@@ -449,11 +449,11 @@ fn call_collector_method(
     step: *const ClosureHeader,
     reject: *const ClosureHeader,
 ) {
-    if let CollectMethod::Read = method {
-        if let Some(promise) = registered_reader_read_promise(receiver) {
-            crate::promise::js_promise_then(promise, step, reject);
-            return;
-        }
+    if let CollectMethod::Read = method
+        && let Some(promise) = registered_reader_read_promise(receiver)
+    {
+        crate::promise::js_promise_then(promise, step, reject);
+        return;
     }
 
     let name = method.name();
@@ -515,14 +515,14 @@ fn call_symbol_async_iterator(stream: f64) -> Option<f64> {
 }
 
 fn async_consumer_promise(kind: ConsumerKind, stream: f64) -> Option<f64> {
-    if let Some(iterator) = call_symbol_async_iterator(stream) {
-        if has_named_callable(iterator, b"next") {
-            return Some(collect_by_method_promise(
-                kind,
-                iterator,
-                CollectMethod::Next,
-            ));
-        }
+    if let Some(iterator) = call_symbol_async_iterator(stream)
+        && has_named_callable(iterator, b"next")
+    {
+        return Some(collect_by_method_promise(
+            kind,
+            iterator,
+            CollectMethod::Next,
+        ));
     }
     if has_named_callable(stream, b"next") {
         return Some(collect_by_method_promise(kind, stream, CollectMethod::Next));

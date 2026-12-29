@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v6 — discover top-level `let x = state(initial)` declarations
@@ -581,10 +580,10 @@ pub(crate) fn remap_let_ids_in_stmt(stmt: &mut Stmt, remap: &HashMap<u32, u32>) 
         } => {
             remap_let_ids_in_stmts(body, remap);
             if let Some(c) = catch {
-                if let Some((id, _)) = &mut c.param {
-                    if let Some(&new_id) = remap.get(id) {
-                        *id = new_id;
-                    }
+                if let Some((id, _)) = &mut c.param
+                    && let Some(&new_id) = remap.get(id)
+                {
+                    *id = new_id;
                 }
                 remap_let_ids_in_stmts(&mut c.body, remap);
             }
@@ -614,10 +613,10 @@ pub(crate) fn collect_local_ids_in_stmts(stmts: &[Stmt], out: &mut Vec<u32>) {
                 collect_local_ids_in_stmts(body, out);
             }
             Stmt::For { init, body, .. } => {
-                if let Some(init_stmt) = init {
-                    if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                        out.push(*id);
-                    }
+                if let Some(init_stmt) = init
+                    && let Stmt::Let { id, .. } = init_stmt.as_ref()
+                {
+                    out.push(*id);
                 }
                 collect_local_ids_in_stmts(body, out);
             }

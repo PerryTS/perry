@@ -132,16 +132,15 @@ fn has_update(stmt: &Stmt, candidates: &HashSet<u32>) -> bool {
 }
 
 fn mask_expr(expr: &mut Expr, allowed: &HashSet<u32>, updates: &mut HashSet<u32>, discarded: bool) {
-    if discarded {
-        if let Expr::LocalSet(id, value) = expr {
-            if let Some((receiver, _)) = suffix(value) {
-                if receiver == *id && allowed.contains(id) {
-                    updates.insert(*id);
-                    *expr = Expr::Undefined;
-                    return;
-                }
-            }
-        }
+    if discarded
+        && let Expr::LocalSet(id, value) = expr
+        && let Some((receiver, _)) = suffix(value)
+        && receiver == *id
+        && allowed.contains(id)
+    {
+        updates.insert(*id);
+        *expr = Expr::Undefined;
+        return;
     }
     let admitted = match expr {
         Expr::PropertyGet {

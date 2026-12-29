@@ -408,7 +408,7 @@ pub(crate) fn round_integer_to_place(int_part: &str, place: usize) -> String {
         } else {
             Vec::new()
         };
-        out.extend(std::iter::repeat(b'0').take(place));
+        out.extend(std::iter::repeat_n(b'0', place));
         return strip_leading_zeros(String::from_utf8(out).unwrap());
     }
     let keep = int_part.len() - place;
@@ -418,7 +418,7 @@ pub(crate) fn round_integer_to_place(int_part: &str, place: usize) -> String {
     if rounding_up(last_kept, &dropped) {
         increment_decimal(&mut kept);
     }
-    kept.extend(std::iter::repeat(b'0').take(place));
+    kept.extend(std::iter::repeat_n(b'0', place));
     strip_leading_zeros(String::from_utf8(kept).unwrap())
 }
 
@@ -1158,12 +1158,23 @@ pub(crate) fn push_style_suffix(
     _decimal_sep: char,
 ) {
     match r.style.as_str() {
-        // German (and most European) locales separate the percent sign from
-        // the number with a non-breaking space; en-US glues it directly on
-        // (test262 intl402/BigInt/prototype/toLocaleString/de-DE.js expects
-        // "8.878.000.000 %", en-US.js expects "8,878,000,000%" with no
-        // space — same `push_style_suffix` call, locale-gated literal).
+        // Without the CLDR percent table, German separates the percent sign
+        // with a no-break space (`8.878.000.000 %`) and every other locale
+        // glues it on (`8,878,000,000%`).
         "percent" => {
+            #[cfg(feature = "intl-display-names")]
+            if let Some((prefix, suffix)) =
+                super::percent_pattern::affixes(&r.locale, &r.numbering_system)
+            {
+                // A prefix follows the sign (tr `-%1.235`).
+                let at = parts
+                    .iter()
+                    .position(|(kind, _)| matches!(*kind, "integer" | "nan" | "infinity"))
+                    .unwrap_or(parts.len());
+                parts.splice(at..at, prefix);
+                parts.extend(suffix);
+                return;
+            }
             let de_style = r.locale.eq_ignore_ascii_case("de") || r.locale.starts_with("de-");
             if de_style {
                 parts.push(("literal", "\u{a0}".to_string()));
@@ -1482,10 +1493,10 @@ fn unwrap_legacy_constructed(value: f64) -> Option<f64> {
     // proxy `get` trap (intl-legacy-constructed-symbol-on-unwrap).
     if crate::proxy_hooks::proxy_is_proxy(value) == 0 {
         // A direct, already-initialized instance never needs unwrapping.
-        if let Some(obj) = object_ptr_from_value(value) {
-            if get_string_field(slot_holder(obj), KEY_KIND).is_some() {
-                return None;
-            }
+        if let Some(obj) = object_ptr_from_value(value)
+            && get_string_field(slot_holder(obj), KEY_KIND).is_some()
+        {
+            return None;
         }
     }
     let fallback_sym = crate::symbol::intl_legacy_constructed_symbol();
@@ -1601,7 +1612,6 @@ pub(crate) fn number_format_range_value(
             .collect();
         return string_value(&text);
     }
-    #[allow(unreachable_code)]
     let sx: String = number_parts_from_resolved(&r, x)
         .iter()
         .map(|(_, v)| v.as_str())
@@ -1634,7 +1644,6 @@ pub(crate) fn number_format_range_parts_value(
     return super::date_collator::range_parts_to_js_array(&super::number_pattern::range_parts(
         &r, x, y,
     ));
-    #[allow(unreachable_code)]
     let tag = |parts: Vec<(&'static str, String)>, source: &'static str| {
         parts.into_iter().map(move |(t, v)| (t, v, source))
     };

@@ -126,8 +126,7 @@ unsafe fn set_integrity_level_proxy(obj_value: f64, frozen: bool) -> f64 {
     if keys.with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| ptr.is_null()) {
         return obj_value;
     }
-    let len = keys
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| crate::array::js_array_length(ptr));
+    let len = keys.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..len {
         let key_scope = crate::gc::RuntimeHandleScope::new();
         let k =
@@ -176,8 +175,7 @@ unsafe fn test_integrity_level_proxy(obj_value: f64, frozen: bool) -> bool {
     if keys.with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| ptr.is_null()) {
         return true;
     }
-    let len = keys
-        .with_const_ptr::<crate::array::ArrayHeader, _>(|ptr| crate::array::js_array_length(ptr));
+    let len = keys.with_const_ptr::<crate::array::ArrayHeader, _>(crate::array::js_array_length);
     for i in 0..len {
         let key_scope = crate::gc::RuntimeHandleScope::new();
         let k =
@@ -518,11 +516,10 @@ pub extern "C" fn js_object_prevent_extensions(obj_value: f64) -> f64 {
             }
             if crate::closure::is_closure_ptr(obj as usize)
                 && crate::object::class_value::class_closure_id(obj as usize).is_none()
+                && let Some(_edit) = super::descriptor_state::HolderEdit::new(obj as usize)
             {
-                if let Some(_edit) = super::descriptor_state::HolderEdit::new(obj as usize) {
-                    super::descriptor_state::owner_key_target(obj as usize)
-                        .restrict(super::descriptor_state::Restrict::NoExtend);
-                }
+                super::descriptor_state::owner_key_target(obj as usize)
+                    .restrict(super::descriptor_state::Restrict::NoExtend);
             }
         }
     }
@@ -563,19 +560,19 @@ impl super::descriptor_state::KeyTarget {
 }
 
 unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
-    if shapes::shape_word_is_writable(obj) {
-        if let Some(shape) = shapes::object_shape_descriptor(obj) {
-            let proven = if frozen {
-                crate::gc::OBJ_FLAG_FROZEN
-            } else {
-                crate::gc::OBJ_FLAG_SEALED
-            };
-            if shape.integrity_flags & proven != 0 {
-                return true;
-            }
-            if shape.integrity_flags & crate::gc::OBJ_FLAG_NO_EXTEND == 0 {
-                return false;
-            }
+    if shapes::shape_word_is_writable(obj)
+        && let Some(shape) = shapes::object_shape_descriptor(obj)
+    {
+        let proven = if frozen {
+            crate::gc::OBJ_FLAG_FROZEN
+        } else {
+            crate::gc::OBJ_FLAG_SEALED
+        };
+        if shape.integrity_flags & proven != 0 {
+            return true;
+        }
+        if shape.integrity_flags & crate::gc::OBJ_FLAG_NO_EXTEND == 0 {
+            return false;
         }
     }
     // Growth aliases share the live array's integrity.
@@ -661,7 +658,7 @@ unsafe fn object_integrity_level(obj: *mut ObjectHeader, frozen: bool) -> bool {
         let arr = super::array_object_ops::array_header(obj);
         if frozen
             && crate::array::js_array_length(arr) != 0
-            && get_property_attrs(arr as usize, "length").map_or(true, |a| a.writable())
+            && get_property_attrs(arr as usize, "length").is_none_or(|a| a.writable())
         {
             return false;
         }
@@ -953,16 +950,16 @@ pub extern "C" fn js_object_is_extensible(obj_value: f64) -> f64 {
                 f64::from_bits(TAG_TRUE)
             };
         }
-        if shapes::shape_word_is_writable(obj) {
-            if let Some(shape) = shapes::object_shape_descriptor(obj) {
-                return f64::from_bits(
-                    if shape.integrity_flags & crate::gc::OBJ_FLAG_NO_EXTEND == 0 {
-                        TAG_TRUE
-                    } else {
-                        TAG_FALSE
-                    },
-                );
-            }
+        if shapes::shape_word_is_writable(obj)
+            && let Some(shape) = shapes::object_shape_descriptor(obj)
+        {
+            return f64::from_bits(
+                if shape.integrity_flags & crate::gc::OBJ_FLAG_NO_EXTEND == 0 {
+                    TAG_TRUE
+                } else {
+                    TAG_FALSE
+                },
+            );
         }
         let obj = if crate::gc_type_is_array!((*gc_header_for(obj)).obj_type) {
             super::array_object_ops::array_header(obj) as *mut ObjectHeader

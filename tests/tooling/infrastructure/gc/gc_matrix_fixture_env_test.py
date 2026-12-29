@@ -100,6 +100,9 @@ def self_test() -> None:
         assert settings["PERRY_GC_PROTECT_FROMSPACE"] == "1"
         if fixture == "language/object/gc/ic-leaf-json":
             assert settings["PERRY_GC_VERIFY_EVACUATION"] == "1"
+    if os.name == "nt":
+        print("GC matrix routing self-test: needs Unix, the probes read RLIMIT_AS; skipped")
+        return
     matrix = (ROOT / "scripts/gc/gc_repsel_matrix.sh").read_text()
     original_fixture = real_fixture(TEST).read_text()
     with tempfile.TemporaryDirectory(prefix="gc-matrix-routing-test-") as work:

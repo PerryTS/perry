@@ -65,8 +65,6 @@
 //! module-wide by the same family of constructs (`collectors/ptr_shape.rs`)
 //! before it emits an *unguarded* field load — a strictly stronger assumption
 //! than this one.
-//!
-//! `PERRY_PROP_CSE=0` disables the pass for bisection.
 
 use std::collections::HashMap;
 
@@ -76,18 +74,10 @@ use perry_hir::{CompareOp, Expr, Function, Module, Stmt, UnaryOp};
 /// A hoistable read: `LocalGet(id).property`.
 type ReadKey = (LocalId, String);
 
-/// `PERRY_PROP_CSE=0` / `off` / `false` disables the pass.
-fn enabled() -> bool {
-    match std::env::var("PERRY_PROP_CSE") {
-        Ok(v) => !matches!(v.as_str(), "0" | "off" | "false"),
-        Err(_) => true,
-    }
-}
-
 /// Entry point. Runs after the inliner and the loop unroller, so inlined
 /// callee bodies get the same treatment.
 pub fn run(module: &mut Module) {
-    if !enabled() || module_defines_accessors(module) {
+    if module_defines_accessors(module) {
         return;
     }
     let mut next_local_id = crate::generator::compute_max_local_id(module).saturating_add(1);
@@ -352,10 +342,10 @@ fn substitute_reads(e: &mut Expr, subst: &HashMap<ReadKey, LocalId>) {
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(tmp) = subst.get(&(*id, property.clone())) {
-                    *e = Expr::LocalGet(*tmp);
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(tmp) = subst.get(&(*id, property.clone()))
+            {
+                *e = Expr::LocalGet(*tmp);
             }
         }
         Expr::Compare { left, right, .. } | Expr::Logical { left, right, .. } => {
@@ -424,7 +414,7 @@ const ACCESSOR_EXTERNS: &[&str] = &[
     "js_class_define_accessor",
 ];
 
-/// Two residual holes, both deliberate and both closed by `PERRY_PROP_CSE=0`:
+/// Two residual holes, both deliberate:
 ///
 /// * `Object.create(proto, descriptors)` can install a getter through a
 ///   descriptor object without naming `defineProperty`. Vetoing every
@@ -614,10 +604,10 @@ mod tests {
     /// Every `local.prop` read still present anywhere in `stmts`.
     fn count_reads(stmts: &[Stmt], prop: &str) -> usize {
         fn in_expr(e: &Expr, prop: &str, n: &mut usize) {
-            if let Expr::PropertyGet { property, .. } = e {
-                if property == prop {
-                    *n += 1;
-                }
+            if let Expr::PropertyGet { property, .. } = e
+                && property == prop
+            {
+                *n += 1;
             }
             perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| in_expr(c, prop, n));
         }

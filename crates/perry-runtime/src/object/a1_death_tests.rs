@@ -44,9 +44,7 @@ pub(crate) fn assert_child_aborts(test: &str, needle: &str) -> String {
 /// Child body for the helper's own test: returns normally.
 #[test]
 fn death_child_that_survives() {
-    if !in_death_child() {
-        return;
-    }
+    if !in_death_child() {}
     // Falls through: a child that does NOT abort.
 }
 

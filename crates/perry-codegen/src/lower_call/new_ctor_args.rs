@@ -78,11 +78,7 @@ pub(crate) fn bind_inline_constructor_params(
     crate::codegen::arguments::add_arguments_mapped_boxes(params, None, &mut ctx.boxed_vars);
     let values =
         inline_constructor_param_values_with_class(ctx, params, lowered_args, capture_fill);
-    for ((param, arg_val), proof) in params
-        .iter()
-        .zip(values.iter())
-        .zip(param_proofs.into_iter())
-    {
+    for ((param, arg_val), proof) in params.iter().zip(values.iter()).zip(param_proofs) {
         // Spill all incoming values before any cell allocation can collect.
         store_inline_constructor_param(ctx, param, arg_val);
         crate::expr::emit_shadow_slot_bind_for_local(ctx, param.id);
@@ -522,7 +518,7 @@ pub(crate) fn call_imported_parent_ctor(
 /// ancestor-with-a-ctor's param count (the synthesized default ctor forwards
 /// `super(...args)`). Matches the standalone-ctor signature emitted in
 /// `codegen/artifacts.rs`, so callers pass the right number of args.
-
+///
 /// Emit a call to the shared standalone `<class>_constructor` symbol and
 /// return the raw value it produced. The standalone ctor function returns
 /// `undefined` for an ordinary constructor (implicit `return this`) or the

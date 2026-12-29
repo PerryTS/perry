@@ -151,10 +151,10 @@ class PaginationTests(unittest.TestCase):
 
     def test_workflow_consumers_use_verified_scope(self):
         # Binding tripwire in addition to the live pagination tests below.
-        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/test.yml').read_text()
-        command = 'python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER"'
-        self.assertEqual(workflow.count(command), 4)
-        self.assertEqual(workflow.count('--expected-head "$PR_HEAD_SHA"'), 5)
+        github = Path(__file__).resolve().parents[2] / '.github'
+        workflow = ''.join((github / name).read_text() for name in ('workflows/test.yml', 'actions/ci-plan/action.yml'))
+        self.assertEqual(workflow.count('python3 scripts/ci/ci_pr_files.py "$'), 3)
+        self.assertEqual(workflow.count('--expected-head "$PR_HEAD_SHA"'), 3)
         self.assertNotIn('--json files', workflow)
 
     def fixture(self, pages=None, before=None, after=None):

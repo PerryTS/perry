@@ -41,7 +41,6 @@ use crate::types::{DOUBLE, I1, I16, I32, I64, PTR};
 const EMPTY_SHAPE_DIR: &str = "@PERRY_EMPTY_SHAPE_DIR";
 
 /// Is the One Path method site available for this call?
-/// `PERRY_METHOD_SITE=0` at compile time keeps the old dispatcher (A/B).
 pub(crate) fn method_site_enabled(ctx: &FnCtx<'_>, property: &str, argc: usize) -> bool {
     site_target_enabled(ctx)
         && !(property.is_empty()
@@ -60,10 +59,6 @@ pub(crate) fn keyed_method_site_enabled(ctx: &FnCtx<'_>, argc: usize) -> bool {
 
 /// The method site's target and build conditions, independent of the key.
 fn site_target_enabled(ctx: &FnCtx<'_>) -> bool {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(|| std::env::var("PERRY_METHOD_SITE").as_deref() == Ok("0")) {
-        return false;
-    }
     // The site addresses 8-byte slots behind the 16-byte object header and
     // compares an 8-byte receiver word. Both are the same on the LP64 targets
     // and on wasm32 (NaN-boxed words; `target_layout` pads the ILP32 header
@@ -270,11 +265,11 @@ pub(crate) fn writes_or_throws(e: &perry_hir::Expr) -> bool {
 }
 
 /// `GC_TYPE_OBJECT` as the `i8` an `obj_type` header byte holds.
-
+///
 /// Emit the site. `recv_box` and `lowered_args` are already evaluated and
 /// re-read from their roots; `feedback_site` is the typed-feedback site id the
 /// miss hands to the dispatcher; `method_id` the static dispatch id.
-
+///
 /// The site's key: its atom's bits (loaded from the string pool's handle
 /// global), the atom's compile-time hash, and the agent's directory.
 pub(crate) fn emit_site_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, String, String) {
@@ -297,7 +292,6 @@ pub(crate) fn emit_site_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, Str
 /// body through `js_closure_call{N}`. Anything else branches to `decline_l`.
 /// Pushes each call's (result, end label); every call block branches to
 /// `merge_l`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_function_value_call(
     ctx: &mut FnCtx<'_>,
     value_bits: &str,
@@ -642,7 +636,6 @@ pub(super) fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
 /// Emit the site. `recv_box` and `lowered_args` are already evaluated and
 /// re-read from their roots; `feedback_site` is the typed-feedback site id the
 /// slow call hands to the dispatcher; `method_id` the static dispatch id.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_method_site(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -1349,7 +1342,6 @@ fn emit_by_name_test(blk: &mut crate::block::LlBlock, bits: &str) -> String {
 /// by name, so it can be inlined); anything else is one runtime call,
 /// `js_method_call_split`, which dispatches by name or calls the read value.
 /// `args_buffer` emits the dispatcher's argument buffer, on that path only.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_method_site_call(
     ctx: &mut FnCtx<'_>,
     lookup: &SiteLookup,

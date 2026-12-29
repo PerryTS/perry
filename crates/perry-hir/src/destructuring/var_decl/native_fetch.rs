@@ -37,20 +37,17 @@ pub(crate) fn register_native_fetch_and_streams(
     // before the shadow check below consults it. Accepts a renamed import
     // (`import { createRequire as cr } from "node:module"`) by resolving the
     // callee through the imported-function table.
-    if name == "require" {
-        if let Some(init_expr) = &decl.init {
-            if let ast::Expr::Call(call) = init_expr.as_ref() {
-                if let ast::Callee::Expr(callee) = &call.callee {
-                    if let ast::Expr::Ident(callee_ident) = callee.as_ref() {
-                        let callee_name = callee_ident.sym.as_ref();
-                        let is_create_require = callee_name == "createRequire"
-                            || ctx.lookup_imported_func(callee_name) == Some("createRequire");
-                        if is_create_require {
-                            ctx.require_local_is_create_require = true;
-                        }
-                    }
-                }
-            }
+    if name == "require"
+        && let Some(init_expr) = &decl.init
+        && let ast::Expr::Call(call) = init_expr.as_ref()
+        && let ast::Callee::Expr(callee) = &call.callee
+        && let ast::Expr::Ident(callee_ident) = callee.as_ref()
+    {
+        let callee_name = callee_ident.sym.as_ref();
+        let is_create_require = callee_name == "createRequire"
+            || ctx.lookup_imported_func(callee_name) == Some("createRequire");
+        if is_create_require {
+            ctx.require_local_is_create_require = true;
         }
     }
 
@@ -63,68 +60,53 @@ pub(crate) fn register_native_fetch_and_streams(
     // shape. Applying the optimization there dropped the runtime `let`
     // entirely, so the reassignment (and every later `node_process.default.*`
     // read) threw `ReferenceError: node_process is not defined`.
-    if !mutable {
-        if let Some(init_expr) = &decl.init {
-            // Preserve ordinary lexical shadowing, including the wrapper's
-            // synthetic require. Its call returns the hoisted import value;
-            // declaration lowering must retain this runtime local.
-            if !require_is_shadowed_by_local(ctx) {
-                if let Some(module_name) = require_resolvable_native_specifier(init_expr) {
-                    register_require_namespace_binding(ctx, name, &module_name);
-                    return true;
-                }
-            }
+    if !mutable && let Some(init_expr) = &decl.init {
+        // Preserve ordinary lexical shadowing, including the wrapper's
+        // synthetic require. Its call returns the hoisted import value;
+        // declaration lowering must retain this runtime local.
+        if !require_is_shadowed_by_local(ctx)
+            && let Some(module_name) = require_resolvable_native_specifier(init_expr)
+        {
+            register_require_namespace_binding(ctx, name, &module_name);
+            return true;
         }
     }
 
     // Check if this is calling toString() on URLSearchParams - returns String
-    if matches!(ty, Type::Any) {
-        if let Some(init_expr) = &decl.init {
-            if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-                if let ast::Callee::Expr(callee_expr) = &call_expr.callee {
-                    if let ast::Expr::Member(member_expr) = callee_expr.as_ref() {
-                        if let ast::MemberProp::Ident(method_ident) = &member_expr.prop {
-                            let method_name = method_ident.sym.as_ref();
-                            if method_name == "toString" || method_name == "get" {
-                                // Check if object is a URLSearchParams
-                                if let ast::Expr::Ident(obj_ident) = member_expr.obj.as_ref() {
-                                    if ctx.local_is_builtin_instance(
-                                        obj_ident.sym.as_ref(),
-                                        "URLSearchParams",
-                                    ) {
-                                        *ty = Type::String;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    if matches!(ty, Type::Any)
+        && let Some(init_expr) = &decl.init
+        && let ast::Expr::Call(call_expr) = init_expr.as_ref()
+        && let ast::Callee::Expr(callee_expr) = &call_expr.callee
+        && let ast::Expr::Member(member_expr) = callee_expr.as_ref()
+        && let ast::MemberProp::Ident(method_ident) = &member_expr.prop
+    {
+        let method_name = method_ident.sym.as_ref();
+        if method_name == "toString" || method_name == "get" {
+            // Check if object is a URLSearchParams
+            if let ast::Expr::Ident(obj_ident) = member_expr.obj.as_ref()
+                && ctx.local_is_builtin_instance(obj_ident.sym.as_ref(), "URLSearchParams")
+            {
+                *ty = Type::String;
             }
         }
     }
 
     // Check if this is assigning the result of a chained native-fluent-chain
     // constructor call, e.g. `const r1 = new LRUCache(...).set(...)`.
-    if let Some(init_expr) = &decl.init {
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee_expr) = &call_expr.callee {
-                if let ast::Expr::Member(member_expr) = callee_expr.as_ref() {
-                    {
-                        if let Some(module_name) =
-                            detect_native_instance_expr(ctx, &member_expr.obj)
-                        {
-                            let class_name = match module_name {
-                                _ => "",
-                            };
-                            if !class_name.is_empty() {
-                                ctx.register_native_instance(
-                                    name.to_string(),
-                                    module_name.to_string(),
-                                    class_name.to_string(),
-                                );
-                            }
-                        }
-                    }
+    if let Some(init_expr) = &decl.init
+        && let ast::Expr::Call(call_expr) = init_expr.as_ref()
+        && let ast::Callee::Expr(callee_expr) = &call_expr.callee
+        && let ast::Expr::Member(member_expr) = callee_expr.as_ref()
+    {
+        {
+            if let Some(module_name) = detect_native_instance_expr(ctx, &member_expr.obj) {
+                let class_name = "";
+                if !class_name.is_empty() {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        module_name.to_string(),
+                        class_name.to_string(),
+                    );
                 }
             }
         }
@@ -147,14 +129,14 @@ pub(crate) fn register_native_fetch_and_streams(
             );
         }
         // Check for: const response = await fetch(url) / await fetchWithAuth(...) / await fetchPostWithAuth(...)
-        else if let ast::Expr::Await(await_expr) = init_expr.as_ref() {
-            if let Some(module) = get_fetch_module(ctx, &await_expr.arg) {
-                ctx.register_native_instance(
-                    name.to_string(),
-                    module.to_string(),
-                    "Response".to_string(),
-                );
-            }
+        else if let ast::Expr::Await(await_expr) = init_expr.as_ref()
+            && let Some(module) = get_fetch_module(ctx, &await_expr.arg)
+        {
+            ctx.register_native_instance(
+                name.to_string(),
+                module.to_string(),
+                "Response".to_string(),
+            );
         }
 
         // #5432: `const res = app.fetch(req)` / `await app.fetch(req)` —
@@ -171,163 +153,146 @@ pub(crate) fn register_native_fetch_and_streams(
         // Web Fetch API: new Response(...) / new Headers(...) /
         // new Request(...) / new FormData(...)
         // Also handle Response.json(...) and Response.redirect(...) static factories.
-        if let ast::Expr::New(new_expr) = init_expr.as_ref() {
-            if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
-                // #6003: a user class/function/binding that happens to share a
-                // Web-API constructor name (`class Headers { ... }`) lexically
-                // shadows the global — `new Headers()` constructs the USER
-                // class, so tagging the binding as a native instance here
-                // would reroute every method call through the native FFI.
-                let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref())
-                    || crate::lower::constructs_written_global(ctx, new_expr);
-                match class_ident.sym.as_ref() {
-                    "Response" if !ctor_shadowed => {
+        if let ast::Expr::New(new_expr) = init_expr.as_ref()
+            && let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
+        {
+            // #6003: a user class/function/binding that happens to share a
+            // Web-API constructor name (`class Headers { ... }`) lexically
+            // shadows the global — `new Headers()` constructs the USER
+            // class, so tagging the binding as a native instance here
+            // would reroute every method call through the native FFI.
+            let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref())
+                || crate::lower::constructs_written_global(ctx, new_expr);
+            match class_ident.sym.as_ref() {
+                "Response" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "fetch".to_string(),
+                        "Response".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                "Headers" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "Headers".to_string(),
+                        "Headers".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                "Request" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "Request".to_string(),
+                        "Request".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                "FormData" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "FormData".to_string(),
+                        "FormData".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                // Issue #237: Web Streams API constructors.
+                "ReadableStream" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "readable_stream".to_string(),
+                        "ReadableStream".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                // #4915: `new ReadableStreamBYOBReader(stream)` —
+                // the handle is a reader, same module tag as
+                // `stream.getReader({ mode: "byob" })`.
+                "ReadableStreamBYOBReader" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "readable_stream_reader".to_string(),
+                        "ReadableStreamBYOBReader".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                "WritableStream" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "writable_stream".to_string(),
+                        "WritableStream".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                "TransformStream" if !ctor_shadowed => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "transform_stream".to_string(),
+                        "TransformStream".to_string(),
+                    );
+                    ctx.uses_fetch = true;
+                }
+                other => {
+                    // Issue #562: `let x = new SubclassOfStream()`
+                    // — walk the user class's `native_extends` to
+                    // see if it points at a stream module. If so,
+                    // register `x` under the same module/class
+                    // tag the bare-stream constructor would. The
+                    // codegen FFI sites unwrap the
+                    // `__perry_stream_handle__` field at dispatch
+                    // time, so a subclass instance and a bare
+                    // numeric handle are interchangeable.
+                    if let Some((module, class)) = ctx.lookup_class_native_extends(other)
+                        && matches!(
+                            module,
+                            "readable_stream" | "writable_stream" | "transform_stream"
+                        )
+                    {
                         ctx.register_native_instance(
                             name.to_string(),
-                            "fetch".to_string(),
-                            "Response".to_string(),
+                            module.to_string(),
+                            class.to_string(),
                         );
                         ctx.uses_fetch = true;
-                    }
-                    "Headers" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "Headers".to_string(),
-                            "Headers".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    "Request" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "Request".to_string(),
-                            "Request".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    "FormData" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "FormData".to_string(),
-                            "FormData".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    // Issue #237: Web Streams API constructors.
-                    "ReadableStream" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "readable_stream".to_string(),
-                            "ReadableStream".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    // #4915: `new ReadableStreamBYOBReader(stream)` —
-                    // the handle is a reader, same module tag as
-                    // `stream.getReader({ mode: "byob" })`.
-                    "ReadableStreamBYOBReader" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "readable_stream_reader".to_string(),
-                            "ReadableStreamBYOBReader".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    "WritableStream" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "writable_stream".to_string(),
-                            "WritableStream".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    "TransformStream" if !ctor_shadowed => {
-                        ctx.register_native_instance(
-                            name.to_string(),
-                            "transform_stream".to_string(),
-                            "TransformStream".to_string(),
-                        );
-                        ctx.uses_fetch = true;
-                    }
-                    other => {
-                        // Issue #562: `let x = new SubclassOfStream()`
-                        // — walk the user class's `native_extends` to
-                        // see if it points at a stream module. If so,
-                        // register `x` under the same module/class
-                        // tag the bare-stream constructor would. The
-                        // codegen FFI sites unwrap the
-                        // `__perry_stream_handle__` field at dispatch
-                        // time, so a subclass instance and a bare
-                        // numeric handle are interchangeable.
-                        if let Some((module, class)) = ctx.lookup_class_native_extends(other) {
-                            if matches!(
-                                module,
-                                "readable_stream" | "writable_stream" | "transform_stream"
-                            ) {
-                                ctx.register_native_instance(
-                                    name.to_string(),
-                                    module.to_string(),
-                                    class.to_string(),
-                                );
-                                ctx.uses_fetch = true;
-                            }
-                        }
                     }
                 }
             }
         }
         // Response.json(...) / Response.redirect(...) static factories
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if obj_ident.sym.as_ref() == "Response"
-                            && !ctx.shadows_unqualified_global("Response")
-                        {
-                            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                                match prop_ident.sym.as_ref() {
-                                    "json" | "redirect" | "error" => {
-                                        ctx.register_native_instance(
-                                            name.to_string(),
-                                            "fetch".to_string(),
-                                            "Response".to_string(),
-                                        );
-                                        ctx.uses_fetch = true;
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
+        if let ast::Expr::Call(call_expr) = init_expr.as_ref()
+            && let ast::Callee::Expr(callee) = &call_expr.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && obj_ident.sym.as_ref() == "Response"
+            && !ctx.shadows_unqualified_global("Response")
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            match prop_ident.sym.as_ref() {
+                "json" | "redirect" | "error" => {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "fetch".to_string(),
+                        "Response".to_string(),
+                    );
+                    ctx.uses_fetch = true;
                 }
+                _ => {}
             }
         }
         // Response.clone() — for: const r5clone = r5.clone();
         // The result is a new Response. Detect by checking if the receiver is already
         // a fetch::Response native instance.
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                            if prop_ident.sym.as_ref() == "clone" {
-                                if let Some((m, c)) =
-                                    ctx.lookup_native_instance(obj_ident.sym.as_ref())
-                                {
-                                    if c == "Response" {
-                                        let m = m.to_string();
-                                        ctx.register_native_instance(
-                                            name.to_string(),
-                                            m,
-                                            "Response".to_string(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if let ast::Expr::Call(call_expr) = init_expr.as_ref()
+            && let ast::Callee::Expr(callee) = &call_expr.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+            && prop_ident.sym.as_ref() == "clone"
+            && let Some((m, c)) = ctx.lookup_native_instance(obj_ident.sym.as_ref())
+            && c == "Response"
+        {
+            let m = m.to_string();
+            ctx.register_native_instance(name.to_string(), m, "Response".to_string());
         }
         // A form returned by a native body reader retains its FormData binding.
         if let ast::Expr::Await(await_expr) = init_expr.as_ref()
@@ -352,33 +317,30 @@ pub(crate) fn register_native_fetch_and_streams(
         // Recognize chained method/property forms that return a new
         // streams native instance so subsequent dispatch routes to
         // the right `module == "..."` arm in lower_call.rs.
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                            let m = prop_ident.sym.as_ref().to_string();
-                            let class_owned = ctx
-                                .lookup_native_instance(obj_ident.sym.as_ref())
-                                .map(|(_, c)| c.to_string());
-                            if let Some(c) = class_owned {
-                                if m == "getReader" && c == "ReadableStream" {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        "readable_stream_reader".to_string(),
-                                        "ReadableStreamDefaultReader".to_string(),
-                                    );
-                                }
-                                if m == "getWriter" && c == "WritableStream" {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        "writable_stream_writer".to_string(),
-                                        "WritableStreamDefaultWriter".to_string(),
-                                    );
-                                }
-                            }
-                        }
-                    }
+        if let ast::Expr::Call(call_expr) = init_expr.as_ref()
+            && let ast::Callee::Expr(callee) = &call_expr.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            let m = prop_ident.sym.as_ref().to_string();
+            let class_owned = ctx
+                .lookup_native_instance(obj_ident.sym.as_ref())
+                .map(|(_, c)| c.to_string());
+            if let Some(c) = class_owned {
+                if m == "getReader" && c == "ReadableStream" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "readable_stream_reader".to_string(),
+                        "ReadableStreamDefaultReader".to_string(),
+                    );
+                }
+                if m == "getWriter" && c == "WritableStream" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "writable_stream_writer".to_string(),
+                        "WritableStreamDefaultWriter".to_string(),
+                    );
                 }
             }
         }
@@ -386,62 +348,57 @@ pub(crate) fn register_native_fetch_and_streams(
         // Issue #237: const stream = response.body / const r = ts.readable / .writable
         // Property reads on a native instance — destructured as Member
         // expressions (no Call wrapper).
-        if let ast::Expr::Member(member) = init_expr.as_ref() {
-            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                    let p = prop_ident.sym.as_ref().to_string();
-                    let class_owned = ctx
-                        .lookup_native_instance(obj_ident.sym.as_ref())
-                        .map(|(_, c)| c.to_string());
-                    if let Some(c) = class_owned {
-                        if p == "body" && c == "Response" {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                "readable_stream".to_string(),
-                                "ReadableStream".to_string(),
-                            );
-                        }
-                        if p == "readable" && c == "TransformStream" {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                "readable_stream".to_string(),
-                                "ReadableStream".to_string(),
-                            );
-                        }
-                        if p == "writable" && c == "TransformStream" {
-                            ctx.register_native_instance(
-                                name.to_string(),
-                                "writable_stream".to_string(),
-                                "WritableStream".to_string(),
-                            );
-                        }
-                    }
+        if let ast::Expr::Member(member) = init_expr.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            let p = prop_ident.sym.as_ref().to_string();
+            let class_owned = ctx
+                .lookup_native_instance(obj_ident.sym.as_ref())
+                .map(|(_, c)| c.to_string());
+            if let Some(c) = class_owned {
+                if p == "body" && c == "Response" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "readable_stream".to_string(),
+                        "ReadableStream".to_string(),
+                    );
+                }
+                if p == "readable" && c == "TransformStream" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "readable_stream".to_string(),
+                        "ReadableStream".to_string(),
+                    );
+                }
+                if p == "writable" && c == "TransformStream" {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        "writable_stream".to_string(),
+                        "WritableStream".to_string(),
+                    );
                 }
             }
         }
 
         // Issue #237: const stream = upstream.pipeThrough(transform)
         // returns a ReadableStream (the transform's readable side).
-        if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
-            if let ast::Callee::Expr(callee) = &call_expr.callee {
-                if let ast::Expr::Member(member) = callee.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                            if prop_ident.sym.as_ref() == "pipeThrough" {
-                                let class_owned = ctx
-                                    .lookup_native_instance(obj_ident.sym.as_ref())
-                                    .map(|(_, c)| c.to_string());
-                                if class_owned.as_deref() == Some("ReadableStream") {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        "readable_stream".to_string(),
-                                        "ReadableStream".to_string(),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
+        if let ast::Expr::Call(call_expr) = init_expr.as_ref()
+            && let ast::Callee::Expr(callee) = &call_expr.callee
+            && let ast::Expr::Member(member) = callee.as_ref()
+            && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+            && prop_ident.sym.as_ref() == "pipeThrough"
+        {
+            let class_owned = ctx
+                .lookup_native_instance(obj_ident.sym.as_ref())
+                .map(|(_, c)| c.to_string());
+            if class_owned.as_deref() == Some("ReadableStream") {
+                ctx.register_native_instance(
+                    name.to_string(),
+                    "readable_stream".to_string(),
+                    "ReadableStream".to_string(),
+                );
             }
         }
     }
@@ -465,44 +422,43 @@ pub(crate) fn register_native_fetch_and_streams(
         // (`let sock: Socket = plainSock`) is handled by the
         // post-lowering cross-module pass; see
         // `js_transform::scan_for_ident_init_propagation`.
-        if let Some(call_expr) = call_expr {
-            if let ast::Callee::Expr(callee_expr) = &call_expr.callee {
-                // Check direct function calls: const x = someFunc()
-                if let ast::Expr::Ident(func_ident) = callee_expr.as_ref() {
-                    let func_name = func_ident.sym.as_ref();
-                    if let Some((module, class)) = ctx.lookup_func_return_native_instance(func_name)
-                    {
+        if let Some(call_expr) = call_expr
+            && let ast::Callee::Expr(callee_expr) = &call_expr.callee
+        {
+            // Check direct function calls: const x = someFunc()
+            if let ast::Expr::Ident(func_ident) = callee_expr.as_ref() {
+                let func_name = func_ident.sym.as_ref();
+                if let Some((module, class)) = ctx.lookup_func_return_native_instance(func_name) {
+                    ctx.register_native_instance(
+                        name.to_string(),
+                        module.to_string(),
+                        class.to_string(),
+                    );
+                }
+            }
+            // Check method calls on native instances: const conn = pool.getConnection()
+            if let ast::Expr::Member(member_expr) = callee_expr.as_ref()
+                && let ast::Expr::Ident(obj_ident) = member_expr.obj.as_ref()
+            {
+                let obj_name = obj_ident.sym.as_ref();
+                if let Some((module, class)) = ctx.lookup_native_instance(obj_name)
+                    && let ast::MemberProp::Ident(method_ident) = &member_expr.prop
+                {
+                    let method_name = method_ident.sym.as_ref();
+                    // Map method calls to their return types
+                    let return_class = match (module, class, method_name) {
+                        ("mysql2" | "mysql2/promise", "Pool", "getConnection") => {
+                            Some("PoolConnection")
+                        }
+                        ("pg", "Pool", "connect") => Some("Client"),
+                        _ => None,
+                    };
+                    if let Some(ret_class) = return_class {
                         ctx.register_native_instance(
                             name.to_string(),
                             module.to_string(),
-                            class.to_string(),
+                            ret_class.to_string(),
                         );
-                    }
-                }
-                // Check method calls on native instances: const conn = pool.getConnection()
-                if let ast::Expr::Member(member_expr) = callee_expr.as_ref() {
-                    if let ast::Expr::Ident(obj_ident) = member_expr.obj.as_ref() {
-                        let obj_name = obj_ident.sym.as_ref();
-                        if let Some((module, class)) = ctx.lookup_native_instance(obj_name) {
-                            if let ast::MemberProp::Ident(method_ident) = &member_expr.prop {
-                                let method_name = method_ident.sym.as_ref();
-                                // Map method calls to their return types
-                                let return_class = match (module, class, method_name) {
-                                    ("mysql2" | "mysql2/promise", "Pool", "getConnection") => {
-                                        Some("PoolConnection")
-                                    }
-                                    ("pg", "Pool", "connect") => Some("Client"),
-                                    _ => None,
-                                };
-                                if let Some(ret_class) = return_class {
-                                    ctx.register_native_instance(
-                                        name.to_string(),
-                                        module.to_string(),
-                                        ret_class.to_string(),
-                                    );
-                                }
-                            }
-                        }
                     }
                 }
             }

@@ -5,10 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const LIMIT: u32 = 0x7fff_ff30;
+/// Every class id an image is given is below this, whatever limit the host
+/// passes (it may pass [`LIMIT`] as an open end).
+const ID_END: u32 = perry_hir::CLASS_ID_END;
 
 pub(super) fn request(args: &CompileArgs) -> Result<Option<(u32, u32)>> {
     let interval = match (args.native_class_id_start, args.native_class_id_limit) {
         (None, None) if args.native_class_id_receipt.is_none() => return Ok(None),
+        (Some(start), Some(_)) if start >= ID_END => {
+            bail!("Native class image start {start} is not below the class id bound {ID_END}")
+        }
         (Some(start), Some(limit)) if start > 0 && start <= limit && limit <= LIMIT => {
             (start, limit)
         }
@@ -59,6 +65,13 @@ fn owned(
             if id == 0 || id < start || id >= limit {
                 bail!(
                     "Native class {}::{} id {id} is outside [{start}, {limit})",
+                    path.display(),
+                    class.name
+                );
+            }
+            if id >= ID_END {
+                bail!(
+                    "Native class {}::{} id {id} is not below the class id bound {ID_END}",
                     path.display(),
                     class.name
                 );
@@ -210,6 +223,17 @@ mod tests {
         assert_eq!(owned(&modules, 91, 2_000).unwrap().0, 1_092);
         modules.values_mut().next().unwrap().classes[0].id = 0;
         assert!(owned(&modules, 91, 2_000).is_err());
+    }
+    #[test]
+    fn an_open_limit_passes_and_an_assigned_id_at_the_bound_is_refused() {
+        let module = lowered("class Named {}", 7);
+        let mut modules = perry_hir::ModuleMap::from([(PathBuf::from("classes.ts"), module)]);
+        assert_eq!(owned(&modules, 7, LIMIT).unwrap().0, 8);
+        modules.values_mut().next().unwrap().classes[0].id = 0x3FFF_FFFF;
+        assert_eq!(owned(&modules, 7, LIMIT).unwrap().0, 0x4000_0000);
+        modules.values_mut().next().unwrap().classes[0].id = 0x4000_0000;
+        let refused = owned(&modules, 7, LIMIT).unwrap_err().to_string();
+        assert!(refused.contains("id 1073741824 is not below the class id bound 1073741824"));
     }
     #[test]
     fn image_bounds_and_used_end_are_object_cache_inputs() {

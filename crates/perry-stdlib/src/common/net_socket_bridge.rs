@@ -5,7 +5,7 @@
 ))]
 #[inline]
 fn nanbox_small_handle(handle: i64) -> f64 {
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    perry_runtime::value::js_nanbox_pointer(handle)
 }
 
 #[cfg(all(
@@ -75,10 +75,10 @@ fn external_socket_method_name(property_name: &str) -> Option<&'static [u8]> {
 ))]
 pub(super) unsafe fn bind_net_socket_property(handle: i64, property_name: &str) -> Option<f64> {
     {
-        if js_ext_net_is_socket_handle(handle) != 0 {
-            if let Some(name_bytes) = external_socket_method_name(property_name) {
-                return Some(bind_class_method(handle, name_bytes));
-            }
+        if js_ext_net_is_socket_handle(handle) != 0
+            && let Some(name_bytes) = external_socket_method_name(property_name)
+        {
+            return Some(bind_class_method(handle, name_bytes));
         }
     }
 

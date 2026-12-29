@@ -20,10 +20,11 @@ impl JsxMode {
             Some("default") => return Ok(Self::Default),
             _ => {}
         }
-        if let Some(runtime) = value.get("runtime").and_then(|v| v.as_str()) {
-            if !runtime.trim().is_empty() && runtime == runtime.trim() {
-                return Ok(Self::Solid(runtime.to_owned()));
-            }
+        if let Some(runtime) = value.get("runtime").and_then(|v| v.as_str())
+            && !runtime.trim().is_empty()
+            && runtime == runtime.trim()
+        {
+            return Ok(Self::Solid(runtime.to_owned()));
         }
         bail!("perry.jsx must be \"solid\", \"default\", or {{ \"runtime\": \"module-name\" }}")
     }

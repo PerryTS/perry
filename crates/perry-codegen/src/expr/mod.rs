@@ -16,7 +16,7 @@ use crate::block::LlBlock;
 
 /// A tagged-template call site's word: a zero-initialized pointer-sized global
 /// of the image's writable data (thread-local when the program starts
-/// workers, so each agent keeps its own template object). The runtime fills
+/// agents, so each keeps its own template object). The runtime fills
 /// it with the site's template object and registers it as a global root
 /// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
 /// the word's address operand.
@@ -24,7 +24,7 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
     let site = ctx.ic_site_counter;
     ctx.ic_site_counter += 1;
     let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
-    let tls = if ctx.program_has_worker {
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
     } else {
         ""
@@ -35,15 +35,15 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
 }
 
 /// [`emit_class_value`] behind a per-site cache: a zero-initialised global
-/// (thread-local when the program starts workers, so each agent caches its
-/// own class object) holds the NaN-boxed value after the first use. The object
+/// (thread-local when the program starts agents, so each caches its own class
+/// object) holds the NaN-boxed value after the first use. The object
 /// is pinned for the agent's life, so the cached bits never go stale and the
 /// slot needs no root.
 pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> String {
     let site = ctx.ic_site_counter;
     ctx.ic_site_counter += 1;
     let slot = format!("@{}_classval", inline_cache_global_name(ctx, site));
-    let tls = if ctx.program_has_worker {
+    let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
     } else {
         ""
@@ -2552,14 +2552,13 @@ pub(crate) fn receiver_descriptor_handle_i64(
     arr_id: Option<u32>,
     arr_box: &str,
 ) -> String {
-    if let Some(id) = arr_id {
-        if let Some(slot) = ctx
+    if let Some(id) = arr_id
+        && let Some(slot) = ctx
             .receiver_descriptors
             .base_handle_slot(id)
             .map(str::to_owned)
-        {
-            return ctx.block().load(crate::types::I64, &slot);
-        }
+    {
+        return ctx.block().load(crate::types::I64, &slot);
     }
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(arr_box);
@@ -4395,28 +4394,28 @@ fn finish_numeric_binary(
 }
 
 fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<LoweredValue>> {
-    if let Expr::LocalGet(id) = expr {
-        if let Some(slot) = ctx.i32_counter_slots.get(id).cloned() {
-            let value = ctx.block().load(I32, &slot);
-            let lowered = if ctx.unsigned_i32_locals.contains(id) {
-                LoweredValue::u32(value)
-            } else {
-                LoweredValue::i32(value)
-            };
-            ctx.record_lowered_value(
-                "LocalGet",
-                Some(*id),
-                "ordinary_expr_value.local_i32_operand",
-                &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
-            );
-            return Ok(Some(lowered));
-        }
+    if let Expr::LocalGet(id) = expr
+        && let Some(slot) = ctx.i32_counter_slots.get(id).cloned()
+    {
+        let value = ctx.block().load(I32, &slot);
+        let lowered = if ctx.unsigned_i32_locals.contains(id) {
+            LoweredValue::u32(value)
+        } else {
+            LoweredValue::i32(value)
+        };
+        ctx.record_lowered_value(
+            "LocalGet",
+            Some(*id),
+            "ordinary_expr_value.local_i32_operand",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Vec::new(),
+        );
+        return Ok(Some(lowered));
     }
     if let Some(lowered) = crate::try_lower!(ctx, lower_packed_u32_loop_index_get(ctx, expr))? {
         return Ok(Some(lowered));
@@ -5409,8 +5408,7 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             if let Some((_, then_l, else_l)) = ctx
                 .branch_test
                 .take_if(|(at, _, _)| *at == expr as *const Expr as usize)
-            {
-                if typed_element::try_branch_int_compare(
+                && typed_element::try_branch_int_compare(
                     ctx,
                     *op,
                     left,
@@ -5418,10 +5416,10 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
                     |ctx| compare::lower_unfused(ctx, expr),
                     &then_l,
                     &else_l,
-                )? {
-                    // The block is terminated; the `if` emits no branch.
-                    return Ok(Some(LoweredValue::i1("false".to_string())));
-                }
+                )?
+            {
+                // The block is terminated; the `if` emits no branch.
+                return Ok(Some(LoweredValue::i1("false".to_string())));
             }
             if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
                 compare::lower_unfused(ctx, expr)
@@ -5523,10 +5521,10 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
         } => {
             // INTSUM1 R-EXACT-SUM: an exact integer chain past int32 is an
             // i64 sum, `sitofp` once (exact below 2^53).
-            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
-                if let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)? {
-                    return Ok(Some(LoweredValue::f64(d)));
-                }
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                && let Some(d) = i32_fast_path::exact::try_lower_double(ctx, expr)?
+            {
+                return Ok(Some(LoweredValue::f64(d)));
             }
             if let Some(lowered) = lower_bitwise_binary_value(ctx, *op, left, right)? {
                 return Ok(Some(lowered));
@@ -5535,21 +5533,6 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
         }
         _ => Ok(None),
     }
-}
-
-/// `PERRY_BOX_CAPTURE_ENTRY_CELLS` gate (default on): resolve a read-only
-/// boxed capture's cell pointer once at closure entry instead of calling
-/// `js_box_get_bits` per read. `=0`/`off`/`false` restores the per-read calls
-/// for A/B bisection.
-pub(crate) fn box_capture_entry_cells_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_BOX_CAPTURE_ENTRY_CELLS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
 }
 
 #[cfg(test)]

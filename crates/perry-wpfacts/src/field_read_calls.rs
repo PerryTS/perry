@@ -35,10 +35,11 @@
 //! read joins them all and keeps its `undefined`, the call does not.
 //! `PERRY_FACTS_ARRAY_FIELDS=0` exports neither.
 
-use crate::bindings::{ArrRep, ModuleBindings, arr_rep, owner_metadata_written};
+use crate::bindings::{ArrRep, ModuleBindings, arr_rep};
 use crate::derive::{SiteFacts, Verdict};
 use crate::r#gen::Gen;
 use crate::model::{TOP, TokKind, prim};
+use crate::owner_writes::OwnerWrites;
 use perry_hir::{Expr, LogicalOp, Stmt};
 
 /// The primitive literal `L` of `?? L`. A Number is its f64 bits.
@@ -195,6 +196,7 @@ pub(crate) fn collect(
     if !sabotage && (m.aborted || !m.native_writes.is_empty()) {
         return;
     }
+    let writes = OwnerWrites::new(m);
     // 4: F's field read, by (module, byte offset, key).
     let field_ok = |mi: u32, offset: u32, key: &str| {
         let mut copies = sites
@@ -225,7 +227,7 @@ pub(crate) fn collect(
                             TokKind::Obj(tm, _) => {
                                 m.is_arr(t)
                                     && !m.is_escaped(t)
-                                    && !owner_metadata_written(m, tm)
+                                    && !writes.written(tm)
                                     && m.birth_proto_kept(t)
                             }
                             _ => false,
@@ -256,7 +258,7 @@ pub(crate) fn collect(
     // What F's element read reads from.
     let array_of = |mi: u32, offset: u32| -> Option<ArrRep> {
         m.array_fields
-            .then(|| arr_rep(m, &recvs_of(mi, offset)))
+            .then(|| arr_rep(&writes, &recvs_of(mi, offset)))
             .flatten()
     };
     // The read the call `s` is proven to be.

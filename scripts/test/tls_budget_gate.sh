@@ -64,6 +64,12 @@ sample_succeeded() {
 }
 
 if [[ "${1:-}" == "--self-test" ]]; then
+    case "$(uname -s)" in
+        MINGW* | MSYS*)
+            echo "self-test: needs Unix, \`ps\` reports no process state here; skipped"
+            exit 0
+            ;;
+    esac
     failures=0
 
     ( exit 0 ) &
@@ -100,7 +106,7 @@ fi
 PERRY_BIN="${1:?usage: tls_budget_gate.sh <perry-binary> [out-dir]}"
 OUT_DIR="${2:-$(mktemp -d)}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FIXTURES="$REPO_ROOT/benchmarks/tls-budget"
+FIXTURES="$REPO_ROOT/benchmarks/gates/tls-budget"
 
 mkdir -p "$OUT_DIR"
 PERRY_BIN="$(cd "$(dirname "$PERRY_BIN")" && pwd)/$(basename "$PERRY_BIN")"

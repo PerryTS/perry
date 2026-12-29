@@ -421,7 +421,8 @@ mod reservation_floor_tests {
     }
 }
 
-#[cfg(test)]
+/// Not on Windows, where a retired page is not readable: see [`RESERVATION_READABLE`].
+#[cfg(all(test, not(windows)))]
 mod retired_page_tests {
     use super::*;
 

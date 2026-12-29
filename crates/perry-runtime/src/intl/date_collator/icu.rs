@@ -7,7 +7,6 @@
 /// Returns `None` when the icu feature is off, the caller opted out (`enabled`
 /// = false, e.g. a Temporal partial), or the option combination is unmapped.
 #[cfg(feature = "intl-datetime")]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_style_parts(
     enabled: bool,
     locale: &str,
@@ -42,7 +41,6 @@ pub(super) fn icu_style_parts(
 }
 
 #[cfg(not(feature = "intl-datetime"))]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_style_parts(
     _enabled: bool,
     _locale: &str,
@@ -110,7 +108,6 @@ pub(super) fn icu_component_parts(
 }
 
 /// `icu_style_parts` joined into the formatted string.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_style(
     enabled: bool,
     locale: &str,
@@ -133,7 +130,6 @@ pub(super) fn icu_style(
 }
 
 /// A date-only `icu_component_parts`, joined into the formatted string.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn icu_components(
     locale: &str,
     year: i32,

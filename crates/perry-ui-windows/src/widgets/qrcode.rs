@@ -88,12 +88,12 @@ pub fn create(data_ptr: *const u8, size: f64) -> i64 {
         .unwrap();
 
         let handle = register_widget(hwnd, WidgetKind::Image, control_id);
-        if !data.is_empty() {
-            if let Some(matrix) = generate_matrix(&data) {
-                QR_MATRIX.with(|m| {
-                    m.borrow_mut().insert(handle, matrix);
-                });
-            }
+        if !data.is_empty()
+            && let Some(matrix) = generate_matrix(&data)
+        {
+            QR_MATRIX.with(|m| {
+                m.borrow_mut().insert(handle, matrix);
+            });
         }
         ensure_subclass(hwnd);
         let _ = InvalidateRect(Some(hwnd), None, true);
@@ -178,8 +178,8 @@ unsafe extern "system" fn qrcode_subclass_proc(
 }
 
 unsafe fn paint_matrix(hdc: windows::Win32::Graphics::Gdi::HDC, rect: &RECT, matrix: &QrMatrix) {
-    let cw = (rect.right - rect.left) as i32;
-    let ch = (rect.bottom - rect.top) as i32;
+    let cw = rect.right - rect.left;
+    let ch = rect.bottom - rect.top;
     let area = cw.min(ch).max(1);
     // 4-module quiet zone on each side per QR spec (8 total). Scale
     // down so quiet + matrix fits, then re-center.

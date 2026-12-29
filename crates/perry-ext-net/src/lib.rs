@@ -7,7 +7,6 @@
 //! allocations in that realm and NaN-boxed arguments that are valid JS values.
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
-#![allow(clippy::missing_safety_doc)]
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, alloc_string};
 mod bun_tcp;
 mod ip;
@@ -203,6 +202,27 @@ pub unsafe extern "C" fn js_net_socket_method_connect(
     payload_socket::connect(payload_transport::boxed_addr(handle), arg1, arg2, arg3);
 }
 
+/// The unit tests count process-wide descriptors and share the socket-cell
+/// registry, so they cannot overlap: each takes this lock first. It also runs
+/// what a linked `net` program installs before main: payload prototypes come
+/// from the `net` exports, and events reach the socket through its `emit`.
+#[cfg(test)]
+pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    unsafe extern "C" {
+        fn js_nm_install_events();
+    }
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| unsafe {
+        perry_runtime::feature_hooks::js_runtime_install_compiled();
+        js_nm_install_events();
+        crate::native_dispatch::js_ext_net_nm_install();
+    });
+    SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod static_record_layout_tests {
     #[test]
@@ -225,25 +245,4 @@ mod static_record_layout_tests {
             );
         }
     }
-}
-
-/// The unit tests count process-wide descriptors and share the socket-cell
-/// registry, so they cannot overlap: each takes this lock first. It also runs
-/// what a linked `net` program installs before main: payload prototypes come
-/// from the `net` exports, and events reach the socket through its `emit`.
-#[cfg(test)]
-pub(crate) fn test_serial() -> std::sync::MutexGuard<'static, ()> {
-    unsafe extern "C" {
-        fn js_nm_install_events();
-    }
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    static INSTALL: std::sync::Once = std::sync::Once::new();
-    INSTALL.call_once(|| unsafe {
-        perry_runtime::feature_hooks::js_runtime_install_compiled();
-        js_nm_install_events();
-        crate::native_dispatch::js_ext_net_nm_install();
-    });
-    SERIAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }

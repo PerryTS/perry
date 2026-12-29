@@ -3,7 +3,7 @@
 
 Compiles a hello-world and docs/examples/ui/counter.ts, gzips every file of
 each output directory and compares the sum with
-benchmarks/web_runtime_size_budget/budget.json. The hello-world is compiled
+benchmarks/gates/web_runtime_size_budget/budget.json. The hello-world is compiled
 twice: "tiny" as a user gets it, with no runtime, and "hello" with
 `--no-auto-optimize`, the smallest program that links the runtime.
 "primitives" computes with numbers and strings, and links the runtime without
@@ -33,7 +33,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HERE = ROOT / "benchmarks" / "web_runtime_size_budget"
+HERE = ROOT / "benchmarks" / "gates" / "web_runtime_size_budget"
 BUDGET = HERE / "budget.json"
 # The bundle that links no runtime.
 TINY = "tiny"

@@ -484,7 +484,7 @@ pub(crate) const PTR_SHAPE_SCALAR_REPLACED: &str = "scalar_replaced";
 /// element-shape-proven array (#7034 §3), and single-`Let` alias bindings. Any
 /// other bare reference disqualifies it. So a selected local whose uses are
 /// exclusively of that kind is proven and then has nowhere to spend the proof.
-/// `buildRows`'s `row` in `benchmarks/app-patterns/kernels/batch.ts` is the
+/// `buildRows`'s `row` in `benchmarks/apps/batch.ts` is the
 /// corpus example: its only use is `rows.push(row)`. The field reads happen
 /// later, through the array's own element-shape fact, on a different value.
 ///
@@ -872,15 +872,15 @@ pub(crate) fn collect_canonical_str_ineligible_locals(stmts: &[perry_hir::Stmt])
                     right,
                     ..
                 } => {
-                    if let Expr::LocalGet(id) = left.as_ref() {
-                        if !syntactic_str(right, self.declared) {
-                            self.out.insert(*id);
-                        }
+                    if let Expr::LocalGet(id) = left.as_ref()
+                        && !syntactic_str(right, self.declared)
+                    {
+                        self.out.insert(*id);
                     }
-                    if let Expr::LocalGet(id) = right.as_ref() {
-                        if !syntactic_str(left, self.declared) {
-                            self.out.insert(*id);
-                        }
+                    if let Expr::LocalGet(id) = right.as_ref()
+                        && !syntactic_str(left, self.declared)
+                    {
+                        self.out.insert(*id);
                     }
                 }
                 _ => {}

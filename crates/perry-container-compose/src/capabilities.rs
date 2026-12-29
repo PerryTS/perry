@@ -549,10 +549,10 @@ pub fn required_features(
         }
 
         // restart != "no" → restart_policy
-        if let Some(restart) = &svc.restart {
-            if restart != "no" {
-                needed.insert("restart_policy");
-            }
+        if let Some(restart) = &svc.restart
+            && restart != "no"
+        {
+            needed.insert("restart_policy");
         }
 
         // healthcheck block → healthcheck_native
@@ -564,10 +564,11 @@ pub fn required_features(
         // (these flow through to docker --ipc / --pid in real specs;
         // network_mode itself is in the namespace-share family)
         // pid: "host" / "container:..." → pid_namespace_share
-        if let Some(pid) = &svc.pid {
-            if !pid.is_empty() && pid != "private" {
-                needed.insert("pid_namespace_share");
-            }
+        if let Some(pid) = &svc.pid
+            && !pid.is_empty()
+            && pid != "private"
+        {
+            needed.insert("pid_namespace_share");
         }
         // ipc: handled via security_opt in some specs; covered above
 
@@ -579,10 +580,10 @@ pub fn required_features(
         // volumes with :Z or :z suffix → selinux_mount_labels
         if let Some(volumes) = &svc.volumes {
             for v in volumes {
-                if let Some(s) = v.as_str() {
-                    if s.ends_with(":Z") || s.ends_with(":z") {
-                        needed.insert("selinux_mount_labels");
-                    }
+                if let Some(s) = v.as_str()
+                    && (s.ends_with(":Z") || s.ends_with(":z"))
+                {
+                    needed.insert("selinux_mount_labels");
                 }
             }
         }
@@ -593,10 +594,10 @@ pub fn required_features(
     // parses to `Some(name) -> None`; only check the populated case.
     if let Some(networks) = &spec.networks {
         for (_name, net_opt) in networks {
-            if let Some(net) = net_opt {
-                if net.internal.unwrap_or(false) {
-                    needed.insert("internal_network");
-                }
+            if let Some(net) = net_opt
+                && net.internal.unwrap_or(false)
+            {
+                needed.insert("internal_network");
             }
         }
     }

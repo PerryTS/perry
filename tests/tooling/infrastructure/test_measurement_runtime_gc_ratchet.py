@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from benchmarks.gc_ratchet.gc_ratchet import (
+from benchmarks.gates.gc_ratchet.gc_ratchet import (
     RatchetError, binary_fingerprints, classify, measure,
 )
 

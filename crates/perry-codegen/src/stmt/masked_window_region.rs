@@ -122,12 +122,11 @@ pub(super) struct MaskedWindowRegion {
 /// region scan off plain arithmetic runs.
 fn stmt_has_masked_read(stmt: &Stmt) -> bool {
     fn expr_has(expr: &Expr) -> bool {
-        if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr {
-            if matches!(object.as_ref(), Expr::LocalGet(_))
-                && crate::collectors::static_index_window(index).is_some()
-            {
-                return true;
-            }
+        if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr
+            && matches!(object.as_ref(), Expr::LocalGet(_))
+            && crate::collectors::static_index_window(index).is_some()
+        {
+            return true;
         }
         let mut found = false;
         perry_hir::walker::walk_expr_children(expr, &mut |child| {
@@ -141,12 +140,12 @@ fn stmt_has_masked_read(stmt: &Stmt) -> bool {
 /// Count masked static-window reads on `eligible` arrays inside `expr`.
 fn count_masked_reads(expr: &Expr, eligible: &std::collections::HashSet<u32>) -> usize {
     let mut count = 0;
-    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr {
-        if let Expr::LocalGet(id) = object.as_ref() {
-            if eligible.contains(id) && crate::collectors::static_index_window(index).is_some() {
-                count += 1;
-            }
-        }
+    if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = expr
+        && let Expr::LocalGet(id) = object.as_ref()
+        && eligible.contains(id)
+        && crate::collectors::static_index_window(index).is_some()
+    {
+        count += 1;
     }
     perry_hir::walker::walk_expr_children(expr, &mut |child| {
         count += count_masked_reads(child, eligible);
@@ -782,31 +781,32 @@ fn lower_region_copy(
                 // already emitted a clear (its RHS was a known non-pointer
                 // shape), don't emit a second one.
                 let admitted = ctx.receiver_descriptors.admit_number_local(scope_id, id);
-                if let Some(slot_idx) = ctx.shadow_slot_map.get(&id).copied() {
-                    if admitted {
-                        let already_cleared = matches!(
-                            stmt,
-                            Stmt::Expr(Expr::LocalSet(_, rhs))
-                                if crate::expr::expr_is_known_non_pointer_shadow_value(ctx, rhs)
-                        );
-                        if !already_cleared {
-                            crate::expr::emit_shadow_slot_clear(ctx, slot_idx);
-                        }
-                        // #6794 (b): the slot now holds 0 and suppression blocks
-                        // every further write to it, so record it — each later
-                        // per-statement clear of this slot is a redundant
-                        // `js_shadow_slot_set(slot, 0)` TLS hit we now skip.
-                        ctx.suppressed_cleared_shadow_slots.insert(slot_idx);
+                if let Some(slot_idx) = ctx.shadow_slot_map.get(&id).copied()
+                    && admitted
+                {
+                    let already_cleared = matches!(
+                        stmt,
+                        Stmt::Expr(Expr::LocalSet(_, rhs))
+                            if crate::expr::expr_is_known_non_pointer_shadow_value(ctx, rhs)
+                    );
+                    if !already_cleared {
+                        crate::expr::emit_shadow_slot_clear(ctx, slot_idx);
                     }
+                    // #6794 (b): the slot now holds 0 and suppression blocks
+                    // every further write to it, so record it — each later
+                    // per-statement clear of this slot is a redundant
+                    // `js_shadow_slot_set(slot, 0)` TLS hit we now skip.
+                    ctx.suppressed_cleared_shadow_slots.insert(slot_idx);
                 }
-                if privatize && !unset_ids.contains(&id) {
-                    if let Some(original_slot) = ctx.locals.get(&id).cloned() {
-                        let private_slot = ctx.func.alloca_entry(DOUBLE);
-                        let current = ctx.block().load(DOUBLE, &original_slot);
-                        ctx.block().store(DOUBLE, &current, &private_slot);
-                        ctx.locals.insert(id, private_slot);
-                        privatized.push((id, original_slot));
-                    }
+                if privatize
+                    && !unset_ids.contains(&id)
+                    && let Some(original_slot) = ctx.locals.get(&id).cloned()
+                {
+                    let private_slot = ctx.func.alloca_entry(DOUBLE);
+                    let current = ctx.block().load(DOUBLE, &original_slot);
+                    ctx.block().store(DOUBLE, &current, &private_slot);
+                    ctx.locals.insert(id, private_slot);
+                    privatized.push((id, original_slot));
                 }
                 // #6794 follow-up (a): bind a region-scoped i32 shadow slot so
                 // this local's `>>>`/`&`/`^`/`| 0` chain lowers to native i32
@@ -818,15 +818,17 @@ fn lower_region_copy(
                 // path (`literals_vars.rs`) then maintains BOTH the i32 slot and
                 // the double shadow on every later write, so the double slot the
                 // slot is dropped back to at copy end stays correct.
-                if enable_i32 && refinements[r].as_i32 && !ctx.i32_counter_slots.contains_key(&id) {
-                    if let Some(slot) = ctx.locals.get(&id).cloned() {
-                        let i32_slot = ctx.func.alloca_entry(I32);
-                        let current = ctx.block().load(DOUBLE, &slot);
-                        let as_i32 = ctx.block().fptosi(DOUBLE, &current, I32);
-                        ctx.block().store(I32, &as_i32, &i32_slot);
-                        ctx.i32_counter_slots.insert(id, i32_slot);
-                        bound_i32.push(id);
-                    }
+                if enable_i32
+                    && refinements[r].as_i32
+                    && !ctx.i32_counter_slots.contains_key(&id)
+                    && let Some(slot) = ctx.locals.get(&id).cloned()
+                {
+                    let i32_slot = ctx.func.alloca_entry(I32);
+                    let current = ctx.block().load(DOUBLE, &slot);
+                    let as_i32 = ctx.block().fptosi(DOUBLE, &current, I32);
+                    ctx.block().store(I32, &as_i32, &i32_slot);
+                    ctx.i32_counter_slots.insert(id, i32_slot);
+                    bound_i32.push(id);
                 }
             } else {
                 // Restore the pre-region type for the rest of this copy.
@@ -842,20 +844,20 @@ fn lower_region_copy(
                 // prove numeric while its shadow update was suppressed —
                 // re-bind the slot from the local's current value so GC sees
                 // it again.
-                if ctx.receiver_descriptors.withdraw_number_local(scope_id, id) {
-                    if let Some(slot_idx) = ctx.shadow_slot_map.get(&id).copied() {
-                        // #6794 (b): suppression ended — later clears of this slot
-                        // are real again, so stop skipping them.
-                        ctx.suppressed_cleared_shadow_slots.remove(&slot_idx);
-                        if let Some(local_slot) = ctx.locals.get(&id).cloned() {
-                            crate::expr::emit_shadow_slot_bind_for_local(ctx, id);
-                            let current = ctx.block().load(DOUBLE, &local_slot);
-                            let bits = ctx.block().bitcast_double_to_i64(&current);
-                            ctx.block().call_void(
-                                "js_shadow_slot_set",
-                                &[(I32, &slot_idx.to_string()), (I64, &bits)],
-                            );
-                        }
+                if ctx.receiver_descriptors.withdraw_number_local(scope_id, id)
+                    && let Some(slot_idx) = ctx.shadow_slot_map.get(&id).copied()
+                {
+                    // #6794 (b): suppression ended — later clears of this slot
+                    // are real again, so stop skipping them.
+                    ctx.suppressed_cleared_shadow_slots.remove(&slot_idx);
+                    if let Some(local_slot) = ctx.locals.get(&id).cloned() {
+                        crate::expr::emit_shadow_slot_bind_for_local(ctx, id);
+                        let current = ctx.block().load(DOUBLE, &local_slot);
+                        let bits = ctx.block().bitcast_double_to_i64(&current);
+                        ctx.block().call_void(
+                            "js_shadow_slot_set",
+                            &[(I32, &slot_idx.to_string()), (I64, &bits)],
+                        );
                     }
                 }
             }
@@ -864,11 +866,12 @@ fn lower_region_copy(
     // Copy privatized values back into the original (shadow-visible) slots
     // and restore the binding map — post-region code reads the originals.
     for (id, original_slot) in &privatized {
-        if result.is_ok() && !ctx.block().is_terminated() {
-            if let Some(private_slot) = ctx.locals.get(id).cloned() {
-                let value = ctx.block().load(DOUBLE, &private_slot);
-                ctx.block().store(DOUBLE, &value, original_slot);
-            }
+        if result.is_ok()
+            && !ctx.block().is_terminated()
+            && let Some(private_slot) = ctx.locals.get(id).cloned()
+        {
+            let value = ctx.block().load(DOUBLE, &private_slot);
+            ctx.block().store(DOUBLE, &value, original_slot);
         }
         ctx.locals.insert(*id, original_slot.clone());
     }

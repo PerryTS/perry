@@ -211,10 +211,7 @@ fn construct_event(
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let detail = match detail {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let detail = detail.map(|value| scope.root_nanbox_f64(value));
     note_constructed();
     // The constructor's reads, in node's order, before the birth: the type
     // string, then the three flags.
@@ -264,10 +261,7 @@ fn init_event_fields(
     let scope = crate::gc::RuntimeHandleScope::new();
     let event = scope.root_raw_mut_ptr(event);
     let options = scope.root_nanbox_f64(options);
-    let detail = match detail {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let detail = detail.map(|value| scope.root_nanbox_f64(value));
     let type_ptr = string_from_value(type_value);
     event.with_mut_ptr(|ptr| {
         set_event_field(
@@ -817,9 +811,10 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
     let once = listener_option_bool(options_h.get_nanbox_f64(), b"once");
     let signal = listener_signal(options_h.get_nanbox_f64());
     let signal_h = signal.map(|signal| scope.root_raw_mut_ptr(signal));
-    if signal_h.as_ref().is_some_and(|signal| {
-        signal.with_mut_ptr(|signal_ptr| crate::url::js_abort_signal_is_aborted(signal_ptr)) != 0
-    }) {
+    if signal_h
+        .as_ref()
+        .is_some_and(|signal| signal.with_mut_ptr(crate::url::js_abort_signal_is_aborted) != 0)
+    {
         return;
     }
     // Only private storage operations follow; option getters have already run.
@@ -908,7 +903,6 @@ unsafe fn add_fresh_abort_listener(signal: *mut ObjectHeader, listener: f64) {
     append_listener_record(signal, bag, arr, name, listener, false, false, false);
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe fn append_listener_record(
     target: *mut ObjectHeader,
     bag: *mut ObjectHeader,
@@ -1241,7 +1235,7 @@ unsafe fn dispatch_records(
         set_event_field(
             event_object(event),
             state::TARGET,
-            target_h.with_mut_ptr::<ObjectHeader, _>(|target_h_ptr| boxed_ptr(target_h_ptr)),
+            target_h.with_mut_ptr::<ObjectHeader, _>(boxed_ptr),
         );
         set_event_field(event_object(event), state::DISPATCHED, bool_value(true));
     }
@@ -1429,10 +1423,10 @@ unsafe fn bound_event_target(
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(this.as_f64());
-    if let Some(target) = value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()) {
-        if is_event_target(target) {
-            return value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()).unwrap();
-        }
+    if let Some(target) = value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64())
+        && is_event_target(target)
+    {
+        return value_as_ptr::<ObjectHeader>(receiver.get_nanbox_f64()).unwrap();
     }
     crate::fs::validate::throw_type_error_with_code(
         "Value of \"this\" must be of type EventTarget",

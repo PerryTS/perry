@@ -56,7 +56,7 @@ fn declared_typed_array_class_f64(ctx: &FnCtx<'_>, id: &u32) -> Option<String> {
 /// Byte offset of a typed-array object's inline elements from its header, which
 /// holds the `u32` length at offset 0. The checked load reads exactly this
 /// layout.
-
+///
 /// Whether a receiver with a tracked buffer view may take the guarded read.
 ///
 /// A view owns its receiver while it can still serve the read itself: every
@@ -105,10 +105,10 @@ fn checked_typed_array_f64_kind(
     let Expr::LocalGet(id) = object else {
         return None;
     };
-    if let Some(view) = ctx.receiver_descriptors.buffer_view(id) {
-        if !view_leaves_receiver_to_guarded_read(view) {
-            return None;
-        }
+    if let Some(view) = ctx.receiver_descriptors.buffer_view(id)
+        && !view_leaves_receiver_to_guarded_read(view)
+    {
+        return None;
     }
     // Class proof: first the function-local proof, then — for a MODULE-GLOBAL
     // typed array (allocated once at module scope and read inside functions,
@@ -232,7 +232,6 @@ pub(crate) fn try_lower_ta_f64_read_for_number_context(
 /// but the load arm widens the element to f64, the OOB arm merges in the
 /// `TAG_UNDEFINED` double, and guard misses take the complete `[[Get]]` of the
 /// boxed receiver.
-#[allow(clippy::too_many_arguments)]
 fn lower_checked_typed_array_f64_load(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -286,7 +285,7 @@ fn lower_checked_typed_array_f64_load(
         let idx_i64 = blk.zext(I32, &idx_i32, I64);
         let shift = elem_size.trailing_zeros().to_string();
         let off = blk.shl(I64, &idx_i64, &shift);
-        let addr = blk.add(I64, &data_base, &off);
+        let addr = blk.add(I64, data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
         let raw_elem =
             super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);

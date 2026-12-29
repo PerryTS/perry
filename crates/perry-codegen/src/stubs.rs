@@ -346,7 +346,7 @@ pub fn static_shape_seed_ll(seeds: &[(u32, crate::BirthShape)]) -> String {
 /// (`codegen::string_pool`, R-CLASS-KEYS-IMAGE). The seeds are linked before
 /// any other list of the agent, so the cell is the canonical list of its
 /// sequence in every agent (`js_shape_run_static_seed`). Only meaningful where
-/// image keys are on (`layout_desc::layouts_enabled`).
+/// image keys are on (a permanent image).
 pub(crate) fn seed_list_symbol(shape: &crate::BirthShape) -> Option<String> {
     let names: Vec<&[u8]> = shape
         .keys
@@ -1267,7 +1267,7 @@ pub fn static_shape_seed_ll_with_plan(
         .unwrap_or_else(crate::codegen::default_target_triple);
     let mut llmod = LlModule::new(triple.as_str());
     // Image keys are atoms in a permanent image.
-    let image_keys = crate::layout_desc::layouts_enabled(permanent_image, &triple);
+    let image_keys = permanent_image;
     if let Some(layouts) = layouts {
         crate::layout_desc::set_colours(layouts);
     }
@@ -1564,14 +1564,14 @@ pub fn static_shape_seed_ll_with_plan(
         // mint and allocations on the cell start from the node, not the
         // content. Every imaged list has one: a class content can share its
         // list with a literal seed's row.
-        if let Some(list) = image_list.as_ref() {
-            if list_nodes.insert(list.clone()) {
-                let node = seed_node.map_or(perry_abi::facts::NO_NODE, |(n, _)| n + 1);
-                llmod.add_raw_global(format!(
-                    "@{list}_node = constant i32 {}, align 4",
-                    node as i32
-                ));
-            }
+        if let Some(list) = image_list.as_ref()
+            && list_nodes.insert(list.clone())
+        {
+            let node = seed_node.map_or(perry_abi::facts::NO_NODE, |(n, _)| n + 1);
+            llmod.add_raw_global(format!(
+                "@{list}_node = constant i32 {}, align 4",
+                node as i32
+            ));
         }
         let (node, mut flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
         let (facts, colour, store) = match seed_record {
@@ -1760,11 +1760,11 @@ pub fn static_shape_seed_ll_with_plan(
                     let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
                     for (depth, (atom, hash, attrs, slot)) in row.keys.iter().enumerate() {
                         let entry = perry_abi::facts::edge_entry(*attrs, *slot, mapped);
-                        if entry == 0 {
-                            if let Some(&id) = trie.get(&(parent, atom.clone())) {
-                                parent = id;
-                                continue;
-                            }
+                        if entry == 0
+                            && let Some(&id) = trie.get(&(parent, atom.clone()))
+                        {
+                            parent = id;
+                            continue;
                         }
                         let from = parent;
                         parent =
@@ -1812,11 +1812,11 @@ pub fn static_shape_seed_ll_with_plan(
                             let atom: String = std::iter::once("perry_atom_".to_owned())
                                 .chain(name.bytes().map(|b| format!("{b:02x}")))
                                 .collect();
-                            if entry == 0 {
-                                if let Some(&id) = trie.get(&(parent, atom.clone())) {
-                                    parent = id;
-                                    continue;
-                                }
+                            if entry == 0
+                                && let Some(&id) = trie.get(&(parent, atom.clone()))
+                            {
+                                parent = id;
+                                continue;
                             }
                             let hash = perry_abi::facts::edge_hash_with_entry(
                                 crate::strings::fnv1a(name.as_bytes()),

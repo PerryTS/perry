@@ -23,8 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 USER_PAGE = "docs/src/cli/environment.md"
 DEV_PAGE = "docs/src/contributing/environment-variables.md"
-# A record of one measurement, with the names of its day (as in check_gc_env_knobs.py).
-HISTORICAL = "docs/src/internals/weakmap-owned-index-validation.md"
 # `ld64.lld` gives a name with a dot, see LLVM_TOOL.
 NAME = r"PERRY_[A-Z0-9_]*[A-Z0-9](?:\.LLD)?"
 WORD = re.compile(rf"\b{NAME}\b(?!\*)")
@@ -228,7 +226,7 @@ def problems(reads: set[str], rows: dict[str, str], claims: dict[str, set[str]],
 def check(reads: dict) -> int:
     claims: dict[str, set[str]] = defaultdict(set)
     for f in git_files("docs/src", "README.md"):
-        if f.endswith(".md") and f != HISTORICAL:
+        if f.endswith(".md"):
             for n in WORD.findall(text(f)):
                 claims[n].add(f)
     known = set(reads)

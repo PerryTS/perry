@@ -364,7 +364,6 @@ pub extern "C" fn perry_wasm_host_ref_epoch_v2() -> u64 {
     host_runtime::ref_epoch()
 }
 
-#[allow(clippy::too_many_arguments)]
 unsafe fn call(
     handle: *mut c_void,
     kinds: *const u8,
@@ -520,5 +519,5 @@ pub extern "C" fn perry_wasm_host_native_ops_v2() -> *const NativeOpsV2 {
 pub extern "C" fn perry_wasm_host_external_clone_v2(handle: *mut c_void) -> *mut c_void {
     extern_from_handle(handle)
         .map(|item| extern_handle_in(item, extern_generation(handle)))
-        .unwrap_or(std::ptr::null_mut())
+        .unwrap_or_default()
 }

@@ -177,7 +177,7 @@ fn lower_declarator(
             ) || decl
                 .init
                 .as_deref()
-                .map_or(false, ast_expr_contains_function_expr);
+                .is_some_and(ast_expr_contains_function_expr);
             let pre_id = if is_function_expr_init
                 && !ctx.pre_registered_module_vars.contains(&name)
                 && ctx.lookup_local(&name).is_none()
@@ -220,12 +220,10 @@ fn lower_declarator(
                         if let Expr::PropertyGet {
                             object, property, ..
                         } = callee.as_ref()
+                            && matches!(object.as_ref(), Expr::NativeModuleRef(module) if module == "net" || module == "node:net")
+                            && matches!(property.as_str(), "BlockList" | "SocketAddress")
                         {
-                            if matches!(object.as_ref(), Expr::NativeModuleRef(module) if module == "net" || module == "node:net")
-                                && matches!(property.as_str(), "BlockList" | "SocketAddress")
-                            {
-                                ty = Type::Named(property.clone());
-                            }
+                            ty = Type::Named(property.clone());
                         }
                     }
                     _ => {}
@@ -312,20 +310,19 @@ fn lower_declarator(
             track_decl_aliases(ctx, decl, &name, id, &init);
             // #10489: remember WHICH class this binding holds, so a `new <name>()`
             // resolves to it even when another binding claimed the same name.
-            if let Some(key) = init.as_ref().and_then(class_expr_value_key) {
-                if decl
+            if let Some(key) = init.as_ref().and_then(class_expr_value_key)
+                && decl
                     .init
                     .as_deref()
                     .is_some_and(crate::lower::expr_assign::rhs_accepts_assignment_name)
-                    && ctx.inferred_class_bindings.contains(&name)
-                    && !decl
-                        .init
-                        .as_deref()
-                        .is_some_and(|init| ctx.assigned_bindings.is_rebound_class(init))
-                {
-                    ctx.inferred_class_bindings
-                        .record_binding(id, key.to_string());
-                }
+                && ctx.inferred_class_bindings.contains(&name)
+                && !decl
+                    .init
+                    .as_deref()
+                    .is_some_and(|init| ctx.assigned_bindings.is_rebound_class(init))
+            {
+                ctx.inferred_class_bindings
+                    .record_binding(id, key.to_string());
             }
             // `with (o) { var foo = v; }` — the binding `foo` is hoisted to
             // the enclosing var scope, but the *initialisation* is a normal
@@ -333,27 +330,25 @@ fn lower_declarator(
             // property, the write goes to `o.foo`, not the hoisted local
             // (test262 with/12.10-0-8). Emit the hoisted Let (no init) plus
             // the assignment.
-            if is_var_decl && init.is_some() {
-                if !ctx.active_with_envs_for_ident(&name).is_empty() {
-                    result.push(Stmt::Let {
-                        lexical: false,
-                        byte_offset: decl.span.lo.0,
-                        id,
-                        name: name.clone(),
-                        ty,
-                        mutable,
-                        init: None,
-                    });
-                    result.push(Stmt::Expr(
-                        crate::lower::expr_assign::lower_ident_assignment(
-                            ctx,
-                            name,
-                            Box::new(init.unwrap()),
-                            decl.span.lo.0,
-                        )?,
-                    ));
-                    return Ok(result);
-                }
+            if is_var_decl && init.is_some() && !ctx.active_with_envs_for_ident(&name).is_empty() {
+                result.push(Stmt::Let {
+                    lexical: false,
+                    byte_offset: decl.span.lo.0,
+                    id,
+                    name: name.clone(),
+                    ty,
+                    mutable,
+                    init: None,
+                });
+                result.push(Stmt::Expr(
+                    crate::lower::expr_assign::lower_ident_assignment(
+                        ctx,
+                        name,
+                        Box::new(init.unwrap()),
+                        decl.span.lo.0,
+                    )?,
+                ));
+                return Ok(result);
             }
             // Next.js / webpack require pattern: `var i = n[e] = {exports:{}}`.
             // A chained member-assignment whose RHS is an object literal
@@ -520,39 +515,39 @@ fn lower_declarator(
 
             // Plan the shared record before binding: literals and possible
             // arrays use one shape proof; known nonarrays keep GetIterator.
-            if use_state_tuple.is_none() {
-                if let (ast::Pat::Array(arr_pat), Some(init)) = (pattern, decl.init.as_ref()) {
-                    if let Some((mut stmts, plan)) = super::array_fast::plan_for_source(
-                        ctx,
-                        &arr_pat.elems,
-                        init,
-                        arr_pat.span.lo.0,
-                    )? {
-                        lower_array_pattern_binding_guarded(
-                            ctx,
-                            arr_pat,
-                            plan,
-                            mutable,
-                            is_var_decl,
-                            &mut stmts,
-                        )?;
-                        result.extend(stmts);
-                        return Ok(result);
-                    }
-                    // The AST source already rules out an Array. Preserve the
-                    // plain protocol rather than re-guarding this top pattern
-                    // through the recursive (unknown-source) binding walker.
-                    let source = lower_expr(ctx, init)?;
-                    super::pattern_binding::lower_array_pattern_binding(
+            if use_state_tuple.is_none()
+                && let (ast::Pat::Array(arr_pat), Some(init)) = (pattern, decl.init.as_ref())
+            {
+                if let Some((mut stmts, plan)) = super::array_fast::plan_for_source(
+                    ctx,
+                    &arr_pat.elems,
+                    init,
+                    arr_pat.span.lo.0,
+                )? {
+                    lower_array_pattern_binding_guarded(
                         ctx,
                         arr_pat,
-                        super::array_fast::ArraySource::Iterator(source),
+                        plan,
                         mutable,
                         is_var_decl,
-                        &mut result,
+                        &mut stmts,
                     )?;
+                    result.extend(stmts);
                     return Ok(result);
                 }
+                // The AST source already rules out an Array. Preserve the
+                // plain protocol rather than re-guarding this top pattern
+                // through the recursive (unknown-source) binding walker.
+                let source = lower_expr(ctx, init)?;
+                super::pattern_binding::lower_array_pattern_binding(
+                    ctx,
+                    arr_pat,
+                    super::array_fast::ArraySource::Iterator(source),
+                    mutable,
+                    is_var_decl,
+                    &mut result,
+                )?;
+                return Ok(result);
             }
 
             let init_expr = match use_state_tuple {

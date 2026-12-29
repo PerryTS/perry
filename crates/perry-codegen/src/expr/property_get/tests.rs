@@ -227,6 +227,11 @@ fn emit_guarded_length_read() -> String {
 #[test]
 fn property_read_emits_call_location_under_debug_symbols() {
     let ir = emit(true, Some(SRC));
+    // Windows walks no frames, so the call site stores its line.
+    if cfg!(windows) {
+        assert!(ir.contains("call void @js_set_call_location"), "{ir}");
+        return;
+    }
     // CALLLOC1: where frames are walked the read's line is a marker that the
     // DWARF line table carries, not a per-call store.
     assert!(
@@ -462,10 +467,10 @@ fn tower_blocks(ir: &str) -> Vec<(String, Vec<String>)> {
     for line in func.lines() {
         if !line.starts_with(' ') && line.ends_with(':') {
             blocks.push((line.trim_end_matches(':').to_string(), Vec::new()));
-        } else if let Some((_, body)) = blocks.last_mut() {
-            if !line.trim().is_empty() {
-                body.push(line.trim().to_string());
-            }
+        } else if let Some((_, body)) = blocks.last_mut()
+            && !line.trim().is_empty()
+        {
+            body.push(line.trim().to_string());
         }
     }
     blocks

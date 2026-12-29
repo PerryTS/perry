@@ -1,7 +1,7 @@
 // generator.ts — Token map → theme.ts emitter
 
 import { TokenSet } from "./tokens";
-import { PerryColor, colorLiteral } from "./color";
+import { PerryColor, formatColor } from "./color";
 
 // Sanitize a token key for use as a TypeScript identifier
 // "primary-dark" → "primaryDark", "font-size" → "fontSize"
@@ -44,7 +44,7 @@ function formatKey(key: string): string {
 function colorProp(key: string, color: PerryColor, origValue: string, indent: string): string {
   const prop = formatKey(key);
   const padded = (prop + ":").padEnd(18);
-  return indent + padded + " " + colorLiteral(color, origValue) + ",";
+  return indent + padded + " " + formatColor(color) + ",  // " + origValue;
 }
 
 // Generate the complete theme.ts file content from a TokenSet.

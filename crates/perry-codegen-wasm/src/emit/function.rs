@@ -595,12 +595,12 @@ impl<'a> FuncEmitCtx<'a> {
     /// Moves each boxed parameter's incoming value into a fresh cell.
     pub(super) fn emit_box_params(&mut self, func: &mut Function, params: &[Param]) {
         for param in params {
-            if let Some(&idx) = self.local_map.get(&param.id) {
-                if self.is_boxed(&param.id) {
-                    func.instruction(&Instruction::LocalGet(idx));
-                    self.emit_box_call(func, "box_new");
-                    func.instruction(&Instruction::LocalSet(idx));
-                }
+            if let Some(&idx) = self.local_map.get(&param.id)
+                && self.is_boxed(&param.id)
+            {
+                func.instruction(&Instruction::LocalGet(idx));
+                self.emit_box_call(func, "box_new");
+                func.instruction(&Instruction::LocalSet(idx));
             }
         }
     }

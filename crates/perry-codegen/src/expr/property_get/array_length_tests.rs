@@ -21,10 +21,10 @@ fn blocks_of(ir: &str, marker: &str) -> Vec<(String, Vec<String>)> {
     for line in func.lines() {
         if !line.starts_with(char::is_whitespace) && line.ends_with(':') {
             blocks.push((line.trim_end_matches(':').to_string(), Vec::new()));
-        } else if let Some((_, body)) = blocks.last_mut() {
-            if !line.trim().is_empty() {
-                body.push(line.trim().to_string());
-            }
+        } else if let Some((_, body)) = blocks.last_mut()
+            && !line.trim().is_empty()
+        {
+            body.push(line.trim().to_string());
         }
     }
     blocks
@@ -360,10 +360,11 @@ fn a_length_read_serves_a_live_plain_array_off_the_shape_compare() {
         array_other_body.iter().chain(other_body.iter()).any(
             |l| l.contains("getelementptr i8, ptr @PERRY_AGENT_PTRS, i64 0")
                 // The activation's one read of the block address
-                // (`agent_ptr.rs`), ELF or Apple.
+                // (`agent_ptr.rs`), ELF or Apple, or Windows.
                 || (l.contains("= getelementptr i8, ptr %")
                     && l.ends_with(", i64 0")
-                    && ir.contains("@llvm.threadlocal.address.p0(ptr @PERRY_AGENT_PTRS)"))
+                    && (ir.contains("@llvm.threadlocal.address.p0(ptr @PERRY_AGENT_PTRS)")
+                        || ir.contains("load i32, ptr @PERRY_AGENT_PTRS_SECREL")))
         ),
         "the directory is slot 0 of the agent block:\n{other_body:?}"
     );

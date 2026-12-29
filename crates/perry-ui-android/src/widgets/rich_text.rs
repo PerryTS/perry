@@ -34,8 +34,8 @@ fn call_bridge_void(name: &str, sig: &str, args: &[JValue]) {
             args,
         );
         if env.exception_check() {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());
@@ -78,8 +78,8 @@ pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
             },
             Err(_) => {
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 0
             }
@@ -135,7 +135,7 @@ pub fn get_string(handle: i64) -> f64 {
                 Ok(obj) if !obj.is_null() => {
                     let jstr: jni::objects::JString =
                         unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    jstr.try_to_string(env).map(|s| s.into()).ok()
+                    jstr.try_to_string(env).ok()
                 }
                 _ => None,
             },
@@ -168,8 +168,8 @@ pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
             &[JValue::Object(view.as_obj()), JValue::Object(&jhtml)],
         );
         if env.exception_check() {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
             unsafe {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
@@ -205,7 +205,7 @@ pub fn get_html(handle: i64) -> f64 {
                 Ok(obj) if !obj.is_null() => {
                     let jstr: jni::objects::JString =
                         unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    jstr.try_to_string(env).map(|s| s.into()).ok()
+                    jstr.try_to_string(env).ok()
                 }
                 _ => None,
             },

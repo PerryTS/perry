@@ -188,4 +188,4 @@ Memory is freed by itself. To start a collection yourself:
 {{#include ../../examples/language/supported_features.ts:gc}}
 ```
 
-[Explicit memory control](../internals/explicit-memory.md) has more.
+[Memory](../stdlib/memory.md) has more.

@@ -67,7 +67,7 @@ fn host_node_arch() -> Option<&'static str> {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        return Some("arm64");
+        Some("arm64")
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     {

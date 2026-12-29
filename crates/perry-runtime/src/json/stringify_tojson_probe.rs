@@ -390,12 +390,11 @@ unsafe fn object_proto_tojson_signature_matches(cached: &ObjectProtoToJsonSignat
 #[inline]
 pub(super) unsafe fn object_proto_may_have_to_json() -> bool {
     let state = OBJECT_PROTO_TOJSON_STATE.with(|c| c.get());
-    if state != PROTO_TOJSON_DIRTY {
-        if let Some(cached) = OBJECT_PROTO_TOJSON_SIGNATURE.with(std::cell::Cell::get) {
-            if object_proto_tojson_signature_matches(&cached) {
-                return state == PROTO_TOJSON_PRESENT;
-            }
-        }
+    if state != PROTO_TOJSON_DIRTY
+        && let Some(cached) = OBJECT_PROTO_TOJSON_SIGNATURE.with(std::cell::Cell::get)
+        && object_proto_tojson_signature_matches(&cached)
+    {
+        return state == PROTO_TOJSON_PRESENT;
     }
     object_proto_may_have_to_json_recompute()
 }
@@ -615,7 +614,7 @@ pub(crate) unsafe fn to_json_definitely_absent(ptr: *const u8) -> bool {
 /// because the default-prototype lookup can allocate on its first use.
 pub(super) unsafe fn to_json_definitely_absent_after_own_keys(ptr: *const u8) -> bool {
     let obj = ptr as *const crate::ObjectHeader;
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::member_class_id((*obj).class_id);
     if class_id != 0 && class_chain_may_have_to_json(class_id) && !class_holders_lack_to_json(ptr) {
         return false;
     }

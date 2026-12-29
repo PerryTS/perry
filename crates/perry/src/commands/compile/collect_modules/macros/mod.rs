@@ -175,12 +175,11 @@ fn check_escapes(module: &ast::Module) -> Result<()> {
                 return;
             }
             for specifier in &export.specifiers {
-                if let ast::ExportSpecifier::Named(named) = specifier {
-                    if !named.is_type_only {
-                        if let ast::ModuleExportName::Ident(name) = &named.orig {
-                            self.visit_expr(&ast::Expr::Ident(name.clone()));
-                        }
-                    }
+                if let ast::ExportSpecifier::Named(named) = specifier
+                    && !named.is_type_only
+                    && let ast::ModuleExportName::Ident(name) = &named.orig
+                {
+                    self.visit_expr(&ast::Expr::Ident(name.clone()));
                 }
             }
         }

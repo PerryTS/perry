@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(f64_to_f16_bits(0.1), 0x2E66);
         assert_eq!(f64_to_f16_bits(0.2), 0x3266);
         assert_eq!(f64_to_f16_bits(100.0), 0x5640);
-        assert_eq!(f64_to_f16_bits(3.141592653589793), 0x4248);
+        assert_eq!(f64_to_f16_bits(std::f64::consts::PI), 0x4248);
         assert_eq!(f64_to_f16_bits(6.0997555e-5), 0x03FF); // largest subnormal-ish
         assert_eq!(f64_to_f16_bits(6.103515625e-5), 0x0400); // smallest normal
         assert_eq!(f64_to_f16_bits(70000.0), 0x7C00); // overflow → +Inf

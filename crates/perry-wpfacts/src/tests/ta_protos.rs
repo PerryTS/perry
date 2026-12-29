@@ -37,8 +37,7 @@ fn length_value_quiet(src: &str) -> bool {
     let line = pf
         .rep_probe
         .iter()
-        .filter(|l| l.contains("quiet kind=value") && l.contains("key=length"))
-        .next_back()
+        .rfind(|l| l.contains("quiet kind=value") && l.contains("key=length"))
         .unwrap_or_else(|| panic!("no quiet line for {at}"));
     line.contains("verdict=quiet")
 }

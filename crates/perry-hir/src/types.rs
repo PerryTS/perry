@@ -72,6 +72,11 @@ pub enum Type {
     },
 }
 
+/// The base of the type a rest parameter of a `declare function` is recorded
+/// with: its one argument is what each argument of the call is. No name of a
+/// program spells it.
+pub const REST_PARAMETER: &str = "...";
+
 /// Type parameter definition (used in generic functions/classes)
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeParam {

@@ -111,6 +111,13 @@ pub(crate) fn is_ipv4_host(host: &str) -> bool {
     host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+pub(crate) use crate::value::boxed_text::{
+    create_string_f64, get_string_content, object_from_f64, object_prop_f64, object_prop_string,
+    string_from_header,
+};
+
+pub(crate) use crate::url_hooks::{idna_domain_to_unicode, whatwg_canonicalize_host};
+
 #[cfg(test)]
 mod tests {
     use super::parse::{parse_url, resolve_url};
@@ -308,10 +315,3 @@ mod tests {
         );
     }
 }
-
-pub(crate) use crate::value::boxed_text::{
-    create_string_f64, get_string_content, object_from_f64, object_prop_f64, object_prop_string,
-    string_from_header,
-};
-
-pub(crate) use crate::url_hooks::{idna_domain_to_unicode, whatwg_canonicalize_host};

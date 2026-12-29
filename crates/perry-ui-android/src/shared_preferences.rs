@@ -113,7 +113,7 @@ pub(crate) fn get(file: &str, key: &str) -> Option<Stored> {
         Ok(
             if env.is_instance_of(&value, jni_str!("java/lang/String"))? {
                 let text = unsafe { JString::from_raw(env, value.into_raw()) };
-                Some(Stored::Text(text.try_to_string(env)?.into()))
+                Some(Stored::Text(text.try_to_string(env)?))
             } else if env.is_instance_of(&value, jni_str!("java/lang/Long"))? {
                 let long = env.call_method(&value, jni_str!("longValue"), jni_sig!("()J"), &[])?;
                 Some(Stored::Long(long.j()?))

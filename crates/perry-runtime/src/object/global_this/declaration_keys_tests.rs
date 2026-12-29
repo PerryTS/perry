@@ -413,6 +413,11 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
             let undef = v.to_bits() == crate::value::TAG_UNDEFINED;
             let ok = match p["value"]["kind"].as_str() {
                 Some("undefined") => undef,
+                Some("reference")
+                    if name == "process" && crate::process::is_undefined_posix_identity(key) =>
+                {
+                    undef
+                }
                 Some("reference") => crate::value::JSValue::from_bits(v.to_bits()).is_pointer(),
                 _ => true,
             };

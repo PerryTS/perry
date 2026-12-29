@@ -421,7 +421,7 @@ pub unsafe fn typed_array_bytes<'a>(ta: *const TypedArrayHeader) -> Option<&'a [
     let ta = typed_array_for_byte_helper(ta)? as *const TypedArrayHeader;
     let data = data_ptr(ta);
     let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize,
+        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
     );
     if len == 0 {
         return Some(std::slice::from_raw_parts(
@@ -442,7 +442,7 @@ pub unsafe fn typed_array_bytes_mut<'a>(ta: *mut TypedArrayHeader) -> Option<&'a
     let ta = typed_array_for_byte_helper(ta as *const TypedArrayHeader)?;
     let data = data_ptr_mut(ta);
     let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize,
+        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
     );
     if len == 0 {
         return Some(std::slice::from_raw_parts_mut(

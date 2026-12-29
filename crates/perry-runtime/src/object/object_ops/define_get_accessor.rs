@@ -239,10 +239,10 @@ pub extern "C" fn js_object_define_get_accessor(
         let key_handle = scope.root_nanbox_f64(key_value);
         let getter_handle = scope.root_nanbox_f64(getter_value);
 
-        if fast_path_admissible(obj_value, key_value, getter_value) {
-            if let Some(ret) = try_fast_install(&scope, &obj_handle, &key_handle, &getter_handle) {
-                return ret;
-            }
+        if fast_path_admissible(obj_value, key_value, getter_value)
+            && let Some(ret) = try_fast_install(&scope, &obj_handle, &key_handle, &getter_handle)
+        {
+            return ret;
         }
 
         // Generic arm: materialise `{ get, enumerable: true }` — exactly what

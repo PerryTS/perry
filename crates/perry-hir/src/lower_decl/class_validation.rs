@@ -8,20 +8,20 @@ pub fn validate_legacy_decorator_surface(class: &ast::Class, class_name: &str) -
                 // SWC models getters/setters as Method with kind != Method.
                 // Their decorators would expect descriptor replacement, which
                 // Perry does not implement; reject rather than drop silently.
-                if matches!(m.kind, ast::MethodKind::Getter | ast::MethodKind::Setter) {
-                    if let Some(dec) = m.function.decorators.first() {
-                        let name = decorator_name_hint(dec);
-                        let key = method_key_hint(&m.key);
-                        let kind = match m.kind {
-                            ast::MethodKind::Getter => "getter",
-                            ast::MethodKind::Setter => "setter",
-                            _ => "accessor",
-                        };
-                        bail!(
-                            "TypeScript {kind} decorators are not supported (found `@{name}` on `{class_name}.{key}`). \
+                if matches!(m.kind, ast::MethodKind::Getter | ast::MethodKind::Setter)
+                    && let Some(dec) = m.function.decorators.first()
+                {
+                    let name = decorator_name_hint(dec);
+                    let key = method_key_hint(&m.key);
+                    let kind = match m.kind {
+                        ast::MethodKind::Getter => "getter",
+                        ast::MethodKind::Setter => "setter",
+                        _ => "accessor",
+                    };
+                    bail!(
+                        "TypeScript {kind} decorators are not supported (found `@{name}` on `{class_name}.{key}`). \
                              See docs/src/language/decorators.md — accessor descriptor replacement is not implemented.",
-                        );
-                    }
+                    );
                 }
             }
             ast::ClassMember::PrivateMethod(m) => {
@@ -68,7 +68,7 @@ fn static_prop_name(key: &ast::PropName) -> Option<String> {
 ///   - a constructor that is a getter / setter / generator (a SpecialMethod),
 ///   - a static method or accessor named `prototype`,
 ///   - a static field named `prototype`.
-/// Test262 language/.../class/elements/syntax/early-errors + definition/*.
+///     Test262 language/.../class/elements/syntax/early-errors + definition/*.
 pub fn validate_class_element_early_errors(class: &ast::Class, class_name: &str) -> Result<()> {
     let mut constructor_count = 0usize;
     for member in &class.body {
@@ -152,10 +152,10 @@ fn decorator_name_hint(dec: &ast::Decorator) -> String {
     match dec.expr.as_ref() {
         ast::Expr::Ident(i) => i.sym.to_string(),
         ast::Expr::Call(c) => {
-            if let ast::Callee::Expr(e) = &c.callee {
-                if let ast::Expr::Ident(i) = e.as_ref() {
-                    return i.sym.to_string();
-                }
+            if let ast::Callee::Expr(e) = &c.callee
+                && let ast::Expr::Ident(i) = e.as_ref()
+            {
+                return i.sym.to_string();
             }
             "<decorator>".to_string()
         }

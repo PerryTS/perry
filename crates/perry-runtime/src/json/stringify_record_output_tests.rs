@@ -266,7 +266,7 @@ fn cached_key_prefixes_follow_shape_changes_and_slot_replacement() {
                 })
             });
         }
-        let original_bits = original.with_const_ptr(|original| make_pointer_bits(original));
+        let original_bits = original.with_const_ptr(make_pointer_bits);
         assert_eq!(
             output_bytes(JSValue::from_bits(original_bits)),
             original_text.as_bytes()
@@ -309,11 +309,11 @@ fn cached_key_prefixes_follow_shape_changes_and_slot_replacement() {
             );
             let cache_slot =
                 (shape.0.wrapping_mul(0x9e37_79b9) as usize) & (KEY_PREFIX_CACHE_SLOTS - 1);
-            if let Some((other_shape, other_text)) = seen[cache_slot].take() {
-                if other_shape != shape {
-                    collision = Some((other_text, text));
-                    break;
-                }
+            if let Some((other_shape, other_text)) = seen[cache_slot].take()
+                && other_shape != shape
+            {
+                collision = Some((other_text, text));
+                break;
             }
             seen[cache_slot] = Some((shape, text));
         }
@@ -351,7 +351,7 @@ fn record_final_output_declines_before_allocating_on_ineligible_fields() {
             assert!(try_object(parse(&format!("{{\"a\":[{values}]}}")).bits()).is_none());
         }
         // The element budget is shared across all arrays, not per field.
-        let values = vec!["1"; 9].join(",");
+        let values = ["1"; 9].join(",");
         assert!(
             try_object(parse(&format!("{{\"a\":[{values}],\"b\":[{values}]}}")).bits()).is_none()
         );

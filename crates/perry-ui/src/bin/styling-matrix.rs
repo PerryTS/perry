@@ -160,11 +160,11 @@ fn cmd_gen(root: &PathBuf) -> ExitCode {
     md.push('\n');
 
     let out = root.join("docs/src/ui/styling-matrix.md");
-    if let Some(parent) = out.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            eprintln!("create dir {}: {}", parent.display(), e);
-            return ExitCode::from(2);
-        }
+    if let Some(parent) = out.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        eprintln!("create dir {}: {}", parent.display(), e);
+        return ExitCode::from(2);
     }
     if let Err(e) = fs::write(&out, &md) {
         eprintln!("write {}: {}", out.display(), e);

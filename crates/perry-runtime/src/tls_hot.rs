@@ -857,7 +857,7 @@ fn linked_ordinal(addr: usize) -> Option<usize> {
     let lo = entries.as_ptr() as usize;
     let off = addr.checked_sub(lo)?;
     let size = std::mem::size_of::<SlotId>();
-    (off < entries.len() * size && off % size == 0).then(|| off / size)
+    (off < std::mem::size_of_val(entries) && off % size == 0).then(|| off / size)
 }
 
 /// The first index handed out by name: just past this image's link-time ones.
@@ -1645,6 +1645,23 @@ macro_rules! __perry_thread_local_storage {
 #[cfg(test)]
 mod provider_tests;
 
+/// The claimed names from claim index `from` on, in index order (image run
+/// capture and its replay check).
+#[cfg(any(
+    test,
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
+pub(crate) fn claims_in_order(from: u32) -> Vec<(Vec<u8>, u32)> {
+    let m = CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut v: Vec<(Vec<u8>, u32)> = m
+        .iter()
+        .filter(|&(_, &i)| i >= from)
+        .map(|(k, &i)| (k.clone(), i))
+        .collect();
+    crate::cold_sort::sort_by_key(&mut v, |e| e.1);
+    v
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2252,21 +2269,4 @@ mod tests {
             super::HotCell<std::cell::RefCell<Vec<u64>>, 1>,
         >());
     }
-}
-
-/// The claimed names from claim index `from` on, in index order (image run
-/// capture and its replay check).
-#[cfg(any(
-    test,
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
-pub(crate) fn claims_in_order(from: u32) -> Vec<(Vec<u8>, u32)> {
-    let m = CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut v: Vec<(Vec<u8>, u32)> = m
-        .iter()
-        .filter(|&(_, &i)| i >= from)
-        .map(|(k, &i)| (k.clone(), i))
-        .collect();
-    crate::cold_sort::sort_by_key(&mut v, |e| e.1);
-    v
 }

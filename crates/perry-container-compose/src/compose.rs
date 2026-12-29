@@ -4,6 +4,7 @@ use crate::service;
 use crate::types::{
     ComposeHandle, ComposeService, ComposeSpec, ContainerInfo, ContainerLogs, ContainerSpec,
 };
+use crate::verification;
 use indexmap::IndexMap;
 use md5::{Digest, Md5};
 use std::collections::HashMap;
@@ -244,6 +245,14 @@ impl ComposeEngine {
         self.session_volumes.lock().unwrap().clear();
         self.normalization_warnings.lock().unwrap().clear();
 
+        // Every image is checked before anything is created or started.
+        let mut checked = HashMap::new();
+        for (name, svc) in &self.spec.services {
+            if services.is_empty() || services.contains(name) {
+                checked.insert(name, verification::checked_service(name, svc).await?);
+            }
+        }
+
         // 1. Create networks
         //
         // Capability gate: when the backend declares `user_defined_bridge`
@@ -343,7 +352,7 @@ impl ComposeEngine {
 
         let mut started = Vec::new();
         for svc_name in target {
-            let svc = self.spec.services.get(svc_name).unwrap();
+            let svc = &checked[svc_name];
             // Generate the container name ONCE per service per session and
             // cache it so later methods (`exec`, `logs`, `down`) see the
             // same name we actually `run`'d the container with. The
@@ -878,15 +887,13 @@ impl ComposeEngine {
             }
         }
 
-        if remove_volumes {
-            if let Some(volumes) = &self.spec.volumes {
-                for decl_name in volumes.keys() {
-                    if self.is_external_volume(decl_name) {
-                        continue;
-                    }
-                    let runtime_name = self.resolve_volume_name(decl_name);
-                    let _ = self.backend.remove_volume(&runtime_name).await;
+        if remove_volumes && let Some(volumes) = &self.spec.volumes {
+            for decl_name in volumes.keys() {
+                if self.is_external_volume(decl_name) {
+                    continue;
                 }
+                let runtime_name = self.resolve_volume_name(decl_name);
+                let _ = self.backend.remove_volume(&runtime_name).await;
             }
         }
 
@@ -952,9 +959,25 @@ impl ComposeEngine {
         } else {
             services.iter().collect()
         };
+        self.check_containers(services).await?;
         for svc_name in target {
             let container_name = self.resolve_container_name(svc_name);
             self.backend.start(&container_name).await?;
+        }
+        Ok(())
+    }
+
+    /// Checks every container before one is stopped or started, so that a
+    /// refused one leaves the stack as it is.
+    async fn check_containers(&self, services: &[String]) -> Result<()> {
+        let target: Vec<&String> = if services.is_empty() {
+            self.spec.services.keys().collect()
+        } else {
+            services.iter().collect()
+        };
+        for svc_name in target {
+            let container_name = self.resolve_container_name(svc_name);
+            verification::check_container(self.backend.as_ref(), &container_name).await?;
         }
         Ok(())
     }
@@ -973,6 +996,7 @@ impl ComposeEngine {
     }
 
     pub async fn restart(&self, services: &[String]) -> Result<()> {
+        self.check_containers(services).await?;
         self.stop(services).await?;
         self.start(services).await
     }

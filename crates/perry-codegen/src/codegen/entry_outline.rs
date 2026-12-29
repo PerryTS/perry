@@ -375,16 +375,15 @@ fn find_cjs_factory_closure(init: &[perry_hir::Stmt]) -> Option<&perry_hir::Expr
                 is_generator,
                 ..
             } = init
-            {
-                if is_cjs_factory_shape(
+                && is_cjs_factory_shape(
                     params,
                     captures,
                     *is_async,
                     *is_generator,
                     &outer_body_let_ids,
-                ) {
-                    return Some(init);
-                }
+                )
+            {
+                return Some(init);
             }
         }
     }
@@ -1995,7 +1994,7 @@ mod tests {
         // relocated CJS-wrapper statement's nested closure.
         let logical = logical_entry_stmts(&m);
         assert_eq!(logical.len(), 3);
-        let cjs_stmt: &Stmt = *logical
+        let cjs_stmt: &Stmt = logical
             .iter()
             .find(|s| matches!(s, Stmt::Let { name, .. } if name == "_cjs"))
             .expect("the CJS wrapper statement survived, just relocated");

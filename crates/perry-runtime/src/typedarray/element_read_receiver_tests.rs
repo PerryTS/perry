@@ -397,8 +397,7 @@ fn uint8_helpers_still_serve_a_uint8_clamped_array() {
 /// these pin that the helpers read such a receiver from its header alone.
 /// Elements are written first, so the payload is a real per-kind lane store.
 fn header_only_typed_array(kind: u8, values: &[f64]) -> *mut TypedArrayHeader {
-    let ta = typed(kind, values);
-    ta
+    typed(kind, values)
 }
 
 #[test]

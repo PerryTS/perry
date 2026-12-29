@@ -230,7 +230,7 @@ def build_inventory(metadata, policy):
         rows.append(
             {
                 "name": name,
-                "path": str(package_path(package).relative_to(ROOT)),
+                "path": package_path(package).relative_to(ROOT).as_posix(),
                 "category": classification.get("category", "unclassified"),
                 "decision": classification.get("decision", "unclassified"),
                 "what": classification.get("what", ""),
@@ -259,12 +259,12 @@ def audit(metadata, policy, manifest_text):
     if implicit:
         errors.append(
             "implicit workspace members: "
-            + ", ".join(str(path.relative_to(ROOT)) for path in sorted(implicit))
+            + ", ".join(path.relative_to(ROOT).as_posix() for path in sorted(implicit))
         )
     if stale:
         errors.append(
             "declared workspace paths not present in cargo metadata: "
-            + ", ".join(str(path.relative_to(ROOT)) for path in sorted(stale))
+            + ", ".join(path.relative_to(ROOT).as_posix() for path in sorted(stale))
         )
 
     policy_crates = set(policy.get("crates", {}))

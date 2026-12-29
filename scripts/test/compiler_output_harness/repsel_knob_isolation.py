@@ -92,7 +92,7 @@ from .repsel_determinism import digest_objects, nondeterminism_report
 SPEC_I32_LABEL = re.compile(r"^i32$")
 
 #: Derived signals, computed here rather than added to the census, so
-#: `benchmarks/repsel_census/baseline.json` (which has conflicted repeatedly)
+#: `benchmarks/gates/repsel_census/baseline.json` (which has conflicted repeatedly)
 #: does not have to move for an instrument fix.
 DERIVED_SIGNALS = ("spec-abi-i32-slot", "consumed-receiver")
 

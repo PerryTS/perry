@@ -10,8 +10,8 @@ unsafe extern "C" {
 }
 
 thread_local! {
-    static PENDING_CONFIG: RefCell<Option<AppConfig>> = RefCell::new(None);
-    static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static PENDING_CONFIG: RefCell<Option<AppConfig>> = const { RefCell::new(None) };
+    static PENDING_BODY: RefCell<Option<i64>> = const { RefCell::new(None) };
     static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -65,8 +65,8 @@ pub fn app_set_body(_app_handle: i64, root_handle: i64) {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"app_set_body: root_handle=%lld\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"app_set_body: root_handle=%lld".as_ptr().cast(),
             root_handle,
         );
     }
@@ -113,8 +113,8 @@ fn attach_root_to_activity() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"attach_root_to_activity: called\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"attach_root_to_activity: called".as_ptr().cast(),
         );
     }
     // Get root handle: prefer PENDING_BODY, fall back to GLOBAL_BODY
@@ -126,33 +126,37 @@ fn attach_root_to_activity() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"attach_root_to_activity: final root_handle=%lld\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"attach_root_to_activity: final root_handle=%lld"
+                .as_ptr()
+                .cast(),
             root_handle,
         );
     }
-    if root_handle > 0 {
-        if let Some(root_ref) = widgets::get_widget(root_handle) {
-            jni_bridge::with_env(|env| {
-                let root_obj = root_ref.as_obj();
-                let bridge_class =
-                    jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
-                let bridge_cls: &jni::objects::JClass = &bridge_class;
-                let _ = env.call_static_method(
-                    bridge_cls,
-                    jni::jni_str!("setContentView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(root_obj)],
+    if root_handle > 0
+        && let Some(root_ref) = widgets::get_widget(root_handle)
+    {
+        jni_bridge::with_env(|env| {
+            let root_obj = root_ref.as_obj();
+            let bridge_class =
+                jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
+            let bridge_cls: &jni::objects::JClass = &bridge_class;
+            let _ = env.call_static_method(
+                bridge_cls,
+                jni::jni_str!("setContentView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(root_obj)],
+            );
+            unsafe {
+                __android_log_print(
+                    3,
+                    c"PerryApp".as_ptr().cast(),
+                    c"attach_root_to_activity: setContentView called"
+                        .as_ptr()
+                        .cast(),
                 );
-                unsafe {
-                    __android_log_print(
-                        3,
-                        b"PerryApp\0".as_ptr(),
-                        b"attach_root_to_activity: setContentView called\0".as_ptr(),
-                    );
-                }
-            })
-        }
+            }
+        })
     }
 }
 
@@ -168,8 +172,8 @@ fn start_timer_pump() {
     unsafe {
         __android_log_print(
             3,
-            b"PerryApp\0".as_ptr(),
-            b"start_timer_pump: setting up 8ms pump\0".as_ptr(),
+            c"PerryApp".as_ptr().cast(),
+            c"start_timer_pump: setting up 8ms pump".as_ptr().cast(),
         );
     }
 
@@ -210,8 +214,8 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
         unsafe {
             __android_log_print(
                 3,
-                b"PerryPump\0".as_ptr(),
-                b"nativePumpTick count=%llu\0".as_ptr(),
+                c"PerryPump".as_ptr().cast(),
+                c"nativePumpTick count=%llu".as_ptr().cast(),
                 count,
             );
         }
@@ -234,7 +238,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativePumpTick(
 /// Unlike macOS/iOS, this does NOT block — the Activity keeps running.
 pub fn app_run(_app_handle: i64) {
     unsafe {
-        __android_log_print(3, b"PerryApp\0".as_ptr(), b"app_run: called\0".as_ptr());
+        __android_log_print(
+            3,
+            c"PerryApp".as_ptr().cast(),
+            c"app_run: called".as_ptr().cast(),
+        );
     }
 
     // The Activity owns the run loop and the pump (nativePumpTick) turns the
@@ -297,8 +305,8 @@ unsafe extern "C" {
 }
 
 thread_local! {
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
 }
 
 /// Set a repeating timer via PerryBridge.setTimer.
