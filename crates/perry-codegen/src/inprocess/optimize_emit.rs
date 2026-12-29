@@ -359,6 +359,9 @@ pub(super) fn optimize_and_emit(
             super::loop_interrupt::polls_enabled_for(effective_target),
         )?;
     }
+    if !matches!(opt, '0' | 'z') {
+        super::never_runs::apply(module);
+    }
     let opt = if super::loop_speed::applies(opt, effective_target) {
         super::loop_speed::apply(module);
         '2'

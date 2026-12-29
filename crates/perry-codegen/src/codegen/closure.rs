@@ -727,6 +727,7 @@ pub(super) fn compile_closure(
     // The caller of a versioned loop's callback keeps raw handles and relies on
     // the signal its inline arms give before any runtime call.
     let _cold = (!versioned_loop_callback).then(|| crate::verify_facts::cold_body(func_id));
+    lf.never_runs = crate::verify_facts::in_cold_body();
 
     let versioned_loop_deopt_context = versioned_loop_callback.then(|| {
         let scratch_param = params

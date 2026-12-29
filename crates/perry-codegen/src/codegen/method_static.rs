@@ -93,6 +93,7 @@ pub(in crate::codegen) fn compile_static_method(
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
     let _cold = crate::verify_facts::cold_body(f.id);
+    lf.never_runs = crate::verify_facts::in_cold_body();
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {
