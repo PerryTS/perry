@@ -40,7 +40,9 @@ use colors::{special, styled, uncoloured};
 mod collections;
 mod frame_stack;
 mod native_object;
-pub use native_object::{INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect};
+pub use native_object::{
+    INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect, NativeInspectFields,
+};
 mod hook_arguments;
 mod key_object;
 pub(crate) use hook_arguments::{primitive_options, settled_options};

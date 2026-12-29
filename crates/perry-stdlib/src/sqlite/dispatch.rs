@@ -64,6 +64,8 @@ pub(crate) unsafe fn packed_args_array(args: &[f64]) -> *mut ArrayHeader {
     arr.get_raw_mut_ptr::<ArrayHeader>()
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_bun_sqlite_database_method(
     handle: Handle,
     method: &str,
@@ -113,26 +115,27 @@ pub unsafe fn dispatch_bun_sqlite_database_method(
     }
 }
 
-pub unsafe fn dispatch_bun_sqlite_database_property(
-    handle: Handle,
-    property_name: &str,
-) -> Option<f64> {
-    if js_bun_sqlite_is_database_handle(handle) == 0 {
-        return None;
-    }
-    match property_name {
-        "filename" => Some(f64_from_jsvalue(JSValue::string_ptr(
-            js_bun_sqlite_database_filename(handle),
-        ))),
-        "inTransaction" => Some(bun_sqlite_database_in_transaction(handle)),
-        "isOpen" => Some(bun_sqlite_database_is_open(handle)),
-        _ => Some(bind_static_handle_method(
-            handle,
-            database_method_name_static(property_name)?,
-        )),
+pub fn dispatch_bun_sqlite_database_property(handle: Handle, property_name: &str) -> Option<f64> {
+    unsafe {
+        if js_bun_sqlite_is_database_handle(handle) == 0 {
+            return None;
+        }
+        match property_name {
+            "filename" => Some(f64_from_jsvalue(JSValue::string_ptr(
+                js_bun_sqlite_database_filename(handle),
+            ))),
+            "inTransaction" => Some(bun_sqlite_database_in_transaction(handle)),
+            "isOpen" => Some(bun_sqlite_database_is_open(handle)),
+            _ => Some(bind_static_handle_method(
+                handle,
+                database_method_name_static(property_name)?,
+            )),
+        }
     }
 }
 
+/// # Safety
+/// `args` holds live values of the calling agent.
 pub unsafe fn dispatch_bun_sqlite_statement_method(
     handle: Handle,
     method: &str,
@@ -169,31 +172,30 @@ pub unsafe fn dispatch_bun_sqlite_statement_method(
     }
 }
 
-pub unsafe fn dispatch_bun_sqlite_statement_property(
-    handle: Handle,
-    property_name: &str,
-) -> Option<f64> {
-    if js_bun_sqlite_is_statement_handle(handle) == 0 {
-        return None;
-    }
-    match property_name {
-        "source" => Some(f64_from_jsvalue(JSValue::string_ptr(
-            bun_sqlite_statement_source(handle),
-        ))),
-        _ => Some(bind_static_handle_method(
-            handle,
-            statement_method_name_static(property_name)?,
-        )),
+pub fn dispatch_bun_sqlite_statement_property(handle: Handle, property_name: &str) -> Option<f64> {
+    unsafe {
+        if js_bun_sqlite_is_statement_handle(handle) == 0 {
+            return None;
+        }
+        match property_name {
+            "source" => Some(f64_from_jsvalue(JSValue::string_ptr(
+                bun_sqlite_statement_source(handle),
+            ))),
+            _ => Some(bind_static_handle_method(
+                handle,
+                statement_method_name_static(property_name)?,
+            )),
+        }
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_is_database_handle(handle: Handle) -> i32 {
+pub extern "C" fn js_bun_sqlite_is_database_handle(handle: Handle) -> i32 {
     i32::from(get_handle::<BunSqliteDbHandle>(handle).is_some())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_bun_sqlite_is_statement_handle(handle: Handle) -> i32 {
+pub extern "C" fn js_bun_sqlite_is_statement_handle(handle: Handle) -> i32 {
     i32::from(get_handle::<BunSqliteStmtHandle>(handle).is_some())
 }
 

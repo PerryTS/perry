@@ -80,8 +80,8 @@ fn fetch_root_scanner_registers_for_each_application_thread() {
 fn fetch_handle_ids_use_high_small_handle_range() {
     let _band = crate::fetch::handle_band_test_lock();
     use perry_runtime::value::addr_class;
-    assert!(FETCH_HANDLE_ID_START >= addr_class::COMMON_HANDLE_BAND_END);
-    assert!(FETCH_HANDLE_ID_END <= addr_class::HANDLE_BAND_MAX);
+    const { assert!(FETCH_HANDLE_ID_START >= addr_class::COMMON_HANDLE_BAND_END) };
+    const { assert!(FETCH_HANDLE_ID_END <= addr_class::HANDLE_BAND_MAX) };
 
     let native_id = crate::common::register_handle("native-request-marker".to_string());
     let id = alloc_fetch_handle_id();
@@ -619,7 +619,7 @@ fn copied_form_data_does_not_inherit_bound_methods() {
 fn reflect_construct_with_new_target_links_its_prototype() {
     use perry_runtime::object::{js_get_global_this, js_object_get_field_by_name};
     let _band = crate::fetch::handle_band_test_lock();
-    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    crate::common::dispatch::js_stdlib_init_dispatch();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let get = |object: f64, name: &str| {
         let key = perry_runtime::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
@@ -803,7 +803,7 @@ fn only_a_response_answers_response_body_used() {
 #[test]
 fn fetch_prototypes_equal_the_realm_declaration() {
     crate::test_runtime::initialize();
-    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    crate::common::dispatch::js_stdlib_init_dispatch();
     let mismatches = perry_runtime::declaration_guard::provider_prototype_mismatches();
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }

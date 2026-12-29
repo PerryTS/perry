@@ -145,7 +145,13 @@ fn deliver(event: &[u8]) {
                 on_chunk(sink.ctx, data);
             }
         }
-        2 => (sink.on_done)(sink.ctx, Outcome::Ok(Box::new(empty_response()))),
+        2 => (sink.on_done)(
+            sink.ctx,
+            Outcome::Ok {
+                #[cfg(test)]
+                body: Vec::new(),
+            },
+        ),
         _ => (sink.on_done)(sink.ctx, Outcome::Err(failure(data))),
     }
 }
@@ -172,7 +178,6 @@ fn empty_response() -> ResponseOut {
         status: 0,
         status_text: String::new(),
         headers: Vec::new(),
-        body: Vec::new(),
         body_present: false,
         final_url: String::new(),
         redirected: false,

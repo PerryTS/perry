@@ -9,15 +9,13 @@ use super::{
     Promise, ReadableState, TAG_UNDEFINED, WritableState, js_reader_closed, js_stream_handle_kind,
     js_writer_closed, js_writer_desired_size, js_writer_ready, objects, stream_id, stream_value,
 };
-use perry_runtime::builtins::NativeInspect;
+use perry_runtime::builtins::{NativeInspect, NativeInspectFields};
 use perry_runtime::gc::RuntimeHandleScope;
 use perry_runtime::{JSValue, native_class_ids, object};
 
-type Fields = fn(f64, &mut dyn FnMut(&str, f64));
-
 pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     let id = stream_id(value);
-    let (name, fields): (_, Fields) = if rs_exists(RsRef(id)) {
+    let (name, fields): (_, NativeInspectFields) = if rs_exists(RsRef(id)) {
         ("ReadableStream", readable_fields)
     } else if perry_runtime::object::stream_handle_id(value).is_none() {
         // Any object of the heap comes here: its class id tells it.

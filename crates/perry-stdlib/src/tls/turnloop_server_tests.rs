@@ -155,10 +155,7 @@ fn drive(
                 flow::resume(id.parse().unwrap());
             }
         }
-        // SAFETY: this test thread is the pump; no user closures are installed.
-        unsafe {
-            js_tls_process_pending();
-        }
+        js_tls_process_pending();
         for event in &batch {
             react(event);
         }
@@ -749,8 +746,8 @@ fn a_listening_servers_record_is_kept_until_it_is_closed_and_unnamed() {
     let _owner = own_the_loop_and_the_tls_event_queue();
     // Ids are retired here, so this thread is a mutator, as a program's is.
     perry_runtime::gc::gc_init();
-    // SAFETY: installs the process-wide hooks; idempotent.
-    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    // Installs the process-wide hooks; idempotent.
+    crate::common::dispatch::js_stdlib_init_dispatch();
     let (server, _) = listening_server();
     handle_expando_set(server, "payload", 73.0);
     // Only the listening server's own state names it.

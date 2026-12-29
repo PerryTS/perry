@@ -33,7 +33,7 @@ macro_rules! try_set_arm {
 /// Dispatch property set on a handle-based object.
 /// Called from perry-runtime's js_object_set_field_by_name when it detects a handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_property_set_dispatch(
+pub(crate) unsafe extern "C" fn js_handle_property_set_dispatch(
     handle: i64,
     property_name_ptr: *const u8,
     property_name_len: usize,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn js_handle_property_set_dispatch(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f64 {
+pub extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f64 {
     if crate::string_decoder::is_string_decoder_handle(handle) {
         return crate::string_decoder::string_decoder_own_property_names(handle);
     }
@@ -83,181 +83,193 @@ pub unsafe extern "C" fn js_handle_own_property_names_dispatch(handle: i64) -> f
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64, for_method_call: bool) -> f64 {
-    if crate::string_decoder::is_string_decoder_handle(handle) {
-        return crate::string_decoder::string_decoder_prototype_value();
+pub extern "C" fn js_handle_prototype_dispatch(handle: i64, for_method_call: bool) -> f64 {
+    unsafe {
+        if crate::string_decoder::is_string_decoder_handle(handle) {
+            return crate::string_decoder::string_decoder_prototype_value();
+        }
+        // A Web Streams handle's prototype is its interface's (the lazy stream
+        // families are born on first observation).
+        let proto = perry_runtime::object::web_stream_prototype_value(handle as usize);
+        if proto.to_bits() != perry_runtime::JSValue::undefined().bits() {
+            return proto;
+        }
+        if !for_method_call {
+            try_arm!(PROTOTYPE_CRYPTO_CLASS, handle);
+        }
+        try_arm!(PROTOTYPE_CRYPTO, handle);
+        try_arm!(PROTOTYPE_READLINE, handle);
+        f64::from_bits(perry_runtime::JSValue::undefined().bits())
     }
-    // A Web Streams handle's prototype is its interface's (the lazy stream
-    // families are born on first observation).
-    let proto = perry_runtime::object::web_stream_prototype_value(handle as usize);
-    if proto.to_bits() != perry_runtime::JSValue::undefined().bits() {
-        return proto;
-    }
-    if !for_method_call {
-        try_arm!(PROTOTYPE_CRYPTO_CLASS, handle);
-    }
-    try_arm!(PROTOTYPE_CRYPTO, handle);
-    try_arm!(PROTOTYPE_READLINE, handle);
-    f64::from_bits(perry_runtime::JSValue::undefined().bits())
 }
 
 /// Initialize the handle method and property dispatch systems.
 /// This registers our dispatch functions with perry-runtime.
 /// Must be called before any user code runs.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_stdlib_init_dispatch() {
-    unsafe extern "C" {
-        fn js_register_handle_method_dispatch(
-            f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize) -> f64,
-        );
-        fn js_register_handle_method_missing_probe(
-            f: unsafe extern "C" fn(i64, *const u8, usize) -> i32,
-        );
-        fn js_register_handle_property_dispatch(
-            f: unsafe extern "C" fn(i64, *const u8, usize) -> f64,
-        );
-        fn js_register_handle_property_set_dispatch(
-            f: unsafe extern "C" fn(i64, *const u8, usize, f64),
-        );
-        fn js_register_handle_own_property_names_dispatch(f: unsafe extern "C" fn(i64) -> f64);
-        fn js_register_handle_prototype_dispatch(f: unsafe extern "C" fn(i64, bool) -> f64);
-        fn js_register_native_property_bag_dispatch(
-            f: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
-        );
-        fn js_register_native_export_birth_dispatch(
-            f: unsafe extern "C" fn(*const u8, usize, *const u8, usize, f64),
-        );
-        fn js_register_worker_threads_namespace_getters(
-            worker_data: extern "C" fn() -> f64,
-            is_main_thread: extern "C" fn() -> f64,
-            parent_port: extern "C" fn() -> f64,
-            thread_name: extern "C" fn() -> f64,
-            resource_limits: extern "C" fn() -> f64,
-            thread_id: extern "C" fn() -> f64,
-        );
-        fn js_register_worker_threads_callable_dispatch(
-            dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize, *mut f64) -> bool,
-        );
-        fn js_register_worker_threads_environment_data(
-            get: extern "C" fn(f64) -> f64,
-            set: extern "C" fn(f64, f64) -> f64,
-        );
-        fn js_register_worker_threads_worker_constructor(construct: extern "C" fn(f64, f64) -> f64);
-        fn js_register_worker_threads_messaging_constructors(
-            message_channel: extern "C" fn() -> f64,
-            broadcast_channel: extern "C" fn(f64) -> f64,
-        );
-    }
-    js_register_handle_method_dispatch(js_handle_method_dispatch);
-    js_register_handle_method_missing_probe(js_handle_method_missing);
-    js_register_handle_property_dispatch(js_handle_property_dispatch);
-    js_register_handle_property_set_dispatch(js_handle_property_set_dispatch);
-    js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);
-    js_register_handle_prototype_dispatch(js_handle_prototype_dispatch);
-    js_register_native_property_bag_dispatch(native_property_bag_dispatch);
-    // R-STDLIB-BIRTH: stdlib init builds no object. `StringDecoder.prototype`
-    // is born with its constructor, when the runtime first mints that export.
-    js_register_native_export_birth_dispatch(native_export_birth_dispatch);
-    // Dynamic `new <bound async_hooks ctor>()` -> real handle. Next.js does
-    // `globalThis.AsyncLocalStorage = AsyncLocalStorage` then
-    // `new maybeGlobalAsyncLocalStorage()`; the dynamic callee misses the static
-    // `new AsyncLocalStorage()` codegen arm, so the runtime construct path must
-    // build the handle here (else `.getStore` is undefined at server startup).
-    unsafe extern "C" fn async_hooks_native_construct(
-        method_ptr: *const u8,
-        method_len: usize,
-        args_ptr: *const f64,
-        args_len: usize,
-    ) -> f64 {
-        let method = std::slice::from_raw_parts(method_ptr, method_len);
-        match method {
-            b"AsyncLocalStorage" => crate::async_local_storage::js_async_local_storage_new(),
-            b"AsyncResource" => {
-                let type_value = if !args_ptr.is_null() && args_len > 0 {
-                    *args_ptr
-                } else {
-                    TAG_UNDEFINED_F64
-                };
-                let options = if !args_ptr.is_null() && args_len > 1 {
-                    *args_ptr.add(1)
-                } else {
-                    TAG_UNDEFINED_F64
-                };
-                perry_runtime::async_hook_slots::js_async_resource_new(type_value, options)
-            }
-            // `new sd.StringDecoder(enc)` where `StringDecoder` was read off the
-            // `string_decoder` namespace as a value: the same handle the static
-            // `new StringDecoder(enc)` arm allocates.
-            b"StringDecoder" => {
-                let encoding = if !args_ptr.is_null() && args_len > 0 {
-                    (*args_ptr).to_bits()
-                } else {
-                    TAG_UNDEFINED_F64.to_bits()
-                };
-                let handle = crate::string_decoder::js_string_decoder_new(encoding as i64);
-                if handle == 0 {
-                    f64::from_bits(0x7FFC_0000_0000_0002)
-                } else {
-                    f64::from_bits(
-                        perry_runtime::value::HANDLE_TAG
-                            | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
-                    )
-                }
-            }
-            _ => TAG_UNDEFINED_F64,
+pub extern "C" fn js_stdlib_init_dispatch() {
+    unsafe {
+        unsafe extern "C" {
+            fn js_register_handle_method_dispatch(
+                f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize) -> f64,
+            );
+            fn js_register_handle_method_missing_probe(
+                f: unsafe extern "C" fn(i64, *const u8, usize) -> i32,
+            );
+            fn js_register_handle_property_dispatch(
+                f: unsafe extern "C" fn(i64, *const u8, usize) -> f64,
+            );
+            fn js_register_handle_property_set_dispatch(
+                f: unsafe extern "C" fn(i64, *const u8, usize, f64),
+            );
+            fn js_register_handle_own_property_names_dispatch(f: unsafe extern "C" fn(i64) -> f64);
+            fn js_register_handle_prototype_dispatch(f: unsafe extern "C" fn(i64, bool) -> f64);
+            fn js_register_native_property_bag_dispatch(
+                f: unsafe extern "C" fn(i64, u32, u64, *mut u64) -> bool,
+            );
+            fn js_register_native_export_birth_dispatch(
+                f: unsafe extern "C" fn(*const u8, usize, *const u8, usize, f64),
+            );
+            fn js_register_worker_threads_namespace_getters(
+                worker_data: extern "C" fn() -> f64,
+                is_main_thread: extern "C" fn() -> f64,
+                parent_port: extern "C" fn() -> f64,
+                thread_name: extern "C" fn() -> f64,
+                resource_limits: extern "C" fn() -> f64,
+                thread_id: extern "C" fn() -> f64,
+            );
+            fn js_register_worker_threads_callable_dispatch(
+                dispatch: unsafe extern "C" fn(
+                    *const u8,
+                    usize,
+                    *const f64,
+                    usize,
+                    *mut f64,
+                ) -> bool,
+            );
+            fn js_register_worker_threads_environment_data(
+                get: extern "C" fn(f64) -> f64,
+                set: extern "C" fn(f64, f64) -> f64,
+            );
+            fn js_register_worker_threads_worker_constructor(
+                construct: extern "C" fn(f64, f64) -> f64,
+            );
+            fn js_register_worker_threads_messaging_constructors(
+                message_channel: extern "C" fn() -> f64,
+                broadcast_channel: extern "C" fn(f64) -> f64,
+            );
         }
-    }
-    perry_runtime::js_set_native_async_hooks_construct(async_hooks_native_construct);
-    // #10625: register the AsyncLocalStorage subclass-init dispatcher so
-    // `class X extends <bound async_hooks.AsyncLocalStorage export>` reached
-    // through a local alias, namespace member, or CJS destructured `require()`
-    // reaches the real handle at `super()` time — not just the canonical bare
-    // import shape codegen already routes statically. See
-    // `js_fetch_or_value_super` in perry-runtime for why this indirection
-    // exists (perry-runtime cannot depend on perry-stdlib, where
-    // `js_async_local_storage_subclass_init` and the `Handle` registry it uses
-    // live).
-    perry_runtime::js_set_native_async_local_storage_subclass_init(
-        crate::async_local_storage::js_async_local_storage_subclass_init,
-    );
-    js_register_worker_threads_namespace_getters(
-        crate::worker_threads::js_worker_threads_get_worker_data,
-        crate::worker_threads::js_worker_threads_is_main_thread,
-        crate::worker_threads::js_worker_threads_parent_port,
-        crate::worker_threads::js_worker_threads_thread_name,
-        crate::worker_threads::js_worker_threads_resource_limits,
-        crate::worker_threads::js_worker_threads_thread_id,
-    );
-    js_register_worker_threads_callable_dispatch(
-        crate::worker_threads::dispatch_worker_threads_callable,
-    );
-    js_register_worker_threads_environment_data(
-        crate::worker_threads::js_worker_threads_get_environment_data,
-        crate::worker_threads::js_worker_threads_set_environment_data,
-    );
-    js_register_worker_threads_worker_constructor(
-        crate::worker_threads::js_worker_threads_worker_new_by_spec,
-    );
-    js_register_worker_threads_messaging_constructors(
-        crate::worker_threads::js_worker_threads_message_channel_new,
-        crate::worker_threads::js_worker_threads_broadcast_channel_new,
-    );
-    perry_runtime::messaging::register_broadcast_channel_dispatch(
-        crate::worker_threads::dispatch_broadcast_channel_operation,
-    );
-    crate::worker_threads::register_message_port_codec();
-    perry_runtime::messaging::js_register_worker_threads_message_port_dispatch(
-        crate::worker_threads::dispatch_message_port_core_operation,
-    );
-    perry_runtime::js_set_native_querystring_dispatch(
-        crate::querystring::js_querystring_native_dispatch,
-    );
-    perry_runtime::js_set_native_domain_dispatch(crate::domain::js_domain_native_dispatch);
+        js_register_handle_method_dispatch(js_handle_method_dispatch);
+        js_register_handle_method_missing_probe(js_handle_method_missing);
+        js_register_handle_property_dispatch(js_handle_property_dispatch);
+        js_register_handle_property_set_dispatch(js_handle_property_set_dispatch);
+        js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);
+        js_register_handle_prototype_dispatch(js_handle_prototype_dispatch);
+        js_register_native_property_bag_dispatch(native_property_bag_dispatch);
+        // R-STDLIB-BIRTH: stdlib init builds no object. `StringDecoder.prototype`
+        // is born with its constructor, when the runtime first mints that export.
+        js_register_native_export_birth_dispatch(native_export_birth_dispatch);
+        // Dynamic `new <bound async_hooks ctor>()` -> real handle. Next.js does
+        // `globalThis.AsyncLocalStorage = AsyncLocalStorage` then
+        // `new maybeGlobalAsyncLocalStorage()`; the dynamic callee misses the static
+        // `new AsyncLocalStorage()` codegen arm, so the runtime construct path must
+        // build the handle here (else `.getStore` is undefined at server startup).
+        unsafe extern "C" fn async_hooks_native_construct(
+            method_ptr: *const u8,
+            method_len: usize,
+            args_ptr: *const f64,
+            args_len: usize,
+        ) -> f64 {
+            let method = std::slice::from_raw_parts(method_ptr, method_len);
+            match method {
+                b"AsyncLocalStorage" => crate::async_local_storage::js_async_local_storage_new(),
+                b"AsyncResource" => {
+                    let type_value = if !args_ptr.is_null() && args_len > 0 {
+                        *args_ptr
+                    } else {
+                        TAG_UNDEFINED_F64
+                    };
+                    let options = if !args_ptr.is_null() && args_len > 1 {
+                        *args_ptr.add(1)
+                    } else {
+                        TAG_UNDEFINED_F64
+                    };
+                    perry_runtime::async_hook_slots::js_async_resource_new(type_value, options)
+                }
+                // `new sd.StringDecoder(enc)` where `StringDecoder` was read off the
+                // `string_decoder` namespace as a value: the same handle the static
+                // `new StringDecoder(enc)` arm allocates.
+                b"StringDecoder" => {
+                    let encoding = if !args_ptr.is_null() && args_len > 0 {
+                        (*args_ptr).to_bits()
+                    } else {
+                        TAG_UNDEFINED_F64.to_bits()
+                    };
+                    let handle = crate::string_decoder::js_string_decoder_new(encoding as i64);
+                    if handle == 0 {
+                        f64::from_bits(0x7FFC_0000_0000_0002)
+                    } else {
+                        f64::from_bits(
+                            perry_runtime::value::HANDLE_TAG
+                                | ((handle as u64) & 0x0000_FFFF_FFFF_FFFF),
+                        )
+                    }
+                }
+                _ => TAG_UNDEFINED_F64,
+            }
+        }
+        perry_runtime::js_set_native_async_hooks_construct(async_hooks_native_construct);
+        // #10625: register the AsyncLocalStorage subclass-init dispatcher so
+        // `class X extends <bound async_hooks.AsyncLocalStorage export>` reached
+        // through a local alias, namespace member, or CJS destructured `require()`
+        // reaches the real handle at `super()` time — not just the canonical bare
+        // import shape codegen already routes statically. See
+        // `js_fetch_or_value_super` in perry-runtime for why this indirection
+        // exists (perry-runtime cannot depend on perry-stdlib, where
+        // `js_async_local_storage_subclass_init` and the `Handle` registry it uses
+        // live).
+        perry_runtime::js_set_native_async_local_storage_subclass_init(
+            crate::async_local_storage::js_async_local_storage_subclass_init,
+        );
+        js_register_worker_threads_namespace_getters(
+            crate::worker_threads::js_worker_threads_get_worker_data,
+            crate::worker_threads::js_worker_threads_is_main_thread,
+            crate::worker_threads::js_worker_threads_parent_port,
+            crate::worker_threads::js_worker_threads_thread_name,
+            crate::worker_threads::js_worker_threads_resource_limits,
+            crate::worker_threads::js_worker_threads_thread_id,
+        );
+        js_register_worker_threads_callable_dispatch(
+            crate::worker_threads::dispatch_worker_threads_callable,
+        );
+        js_register_worker_threads_environment_data(
+            crate::worker_threads::js_worker_threads_get_environment_data,
+            crate::worker_threads::js_worker_threads_set_environment_data,
+        );
+        js_register_worker_threads_worker_constructor(
+            crate::worker_threads::js_worker_threads_worker_new_by_spec,
+        );
+        js_register_worker_threads_messaging_constructors(
+            crate::worker_threads::js_worker_threads_message_channel_new,
+            crate::worker_threads::js_worker_threads_broadcast_channel_new,
+        );
+        perry_runtime::messaging::register_broadcast_channel_dispatch(
+            crate::worker_threads::dispatch_broadcast_channel_operation,
+        );
+        crate::worker_threads::register_message_port_codec();
+        perry_runtime::messaging::js_register_worker_threads_message_port_dispatch(
+            crate::worker_threads::dispatch_message_port_core_operation,
+        );
+        perry_runtime::js_set_native_querystring_dispatch(
+            crate::querystring::js_querystring_native_dispatch,
+        );
+        perry_runtime::js_set_native_domain_dispatch(crate::domain::js_domain_native_dispatch);
 
-    // Optional features register from their own install entry points; the
-    // program's generated installer names the ones it needs (see
-    // `crate::common::feature_hooks`).
-    crate::common::feature_hooks::run_feature_installer();
+        // Optional features register from their own install entry points; the
+        // program's generated installer names the ones it needs (see
+        // `crate::common::feature_hooks`).
+        crate::common::feature_hooks::run_feature_installer();
+    }
 }
 
 // ---- per-feature registrations ----
@@ -515,7 +527,9 @@ pub(super) unsafe fn install_http_server_registrations() {
     // the feature guarantees the crate is linked.
     #[cfg(feature = "external-http-server-pump")]
     {
-        perry_runtime::js_set_native_http_dispatch(js_ext_http_native_dispatch);
+        perry_runtime::js_set_native_http_dispatch(
+            crate::common::wrapper_imports::js_ext_http_native_dispatch,
+        );
     }
     SET_HTTP_SERVER_STATUS.set(set_http_server_status);
     SET_HTTP_SERVER_SOCKET.set(set_http_server_socket);
@@ -607,10 +621,11 @@ unsafe fn set_http_server_status(handle: i64, property_name: &str, value: f64) -
     if matches!(
         property_name,
         "statusCode" | "statusMessage" | "sendDate" | "strictContentLength"
-    ) && unsafe { js_ext_http_server_response_is_handle(handle) } != 0
+    ) && unsafe { crate::common::wrapper_imports::js_ext_http_server_response_is_handle(handle) }
+        != 0
     {
         unsafe {
-            js_ext_http_server_response_dispatch_property_set(
+            crate::common::wrapper_imports::js_ext_http_server_response_dispatch_property_set(
                 handle,
                 property_name.as_ptr(),
                 property_name.len(),
@@ -636,10 +651,10 @@ unsafe fn set_http_agent(handle: i64, property_name: &str, value: f64) -> bool {
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"
-    ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
+    ) && unsafe { crate::common::wrapper_imports::js_ext_http_agent_is_handle(handle) } != 0
     {
         unsafe {
-            js_ext_http_agent_dispatch_property_set(
+            crate::common::wrapper_imports::js_ext_http_agent_dispatch_property_set(
                 handle,
                 property_name.as_ptr(),
                 property_name.len(),
@@ -656,10 +671,11 @@ unsafe fn set_http_server_socket(handle: i64, property_name: &str, value: f64) -
     // #4904: `req.connection = v` / `req.socket = v` on an IncomingMessage —
     // Node's `connection` accessor writes `this.socket`.
     if matches!(property_name, "socket" | "connection")
-        && unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0
+        && unsafe { crate::common::wrapper_imports::js_ext_http_incoming_message_is_handle(handle) }
+            != 0
     {
         unsafe {
-            js_ext_http_incoming_message_dispatch_property_set(
+            crate::common::wrapper_imports::js_ext_http_incoming_message_dispatch_property_set(
                 handle,
                 property_name.as_ptr(),
                 property_name.len(),
@@ -723,6 +739,3 @@ unsafe extern "C" fn native_property_bag_dispatch(
         .get()
         .is_some_and(|dispatch| dispatch(handle, operation, bits, out))
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

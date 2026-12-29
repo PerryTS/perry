@@ -17,7 +17,7 @@ pub(crate) mod dispatch_http;
 pub mod feature_hooks;
 pub mod net_method_values;
 mod net_socket_bridge;
-pub(crate) mod wrapper_imports;
+pub mod wrapper_imports;
 
 #[cfg(feature = "async-bridge")]
 pub use async_bridge::*;
@@ -35,6 +35,13 @@ pub use handle::*;
 ///
 /// `ptr` must be null, a native handle-band value, or point to a live Perry
 /// [`StringHeader`].
+#[cfg(any(
+    feature = "bundled-events",
+    feature = "container",
+    feature = "crypto",
+    feature = "database-sqlite",
+    feature = "web-fetch"
+))]
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
     map_string_header_bytes(ptr, |bytes| {
         std::str::from_utf8(bytes).ok().map(str::to_owned)

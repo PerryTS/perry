@@ -55,7 +55,7 @@ fn bad_port_done(_: usize, outcome: Outcome) {
             assert_eq!(error.code, "ERR_BAD_PORT");
             assert_eq!(error.message, "bad port");
         }
-        Outcome::Ok(_) => panic!("blocked destination received a response"),
+        Outcome::Ok { .. } => panic!("blocked destination received a response"),
     }
     BAD_PORT_COMPLETIONS.fetch_add(1, Ordering::Relaxed);
 }

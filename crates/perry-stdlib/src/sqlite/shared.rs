@@ -175,17 +175,28 @@ impl Target {
 
     /// The owner now (the GC may have moved it since the last look);
     /// `None` once a callback closed the database.
+    ///
+    /// # Safety
+    /// The link is that of a statement or a session whose finalizer has not run.
     pub unsafe fn owner(self) -> Option<f64> {
         native_payload::link_owner(self.link)
     }
 
     /// The callback at `index + offset`, read now.
+    ///
+    /// # Safety
+    /// The link is that of a statement or a session whose finalizer has not run, and that
+    /// object still has its callbacks.
     #[inline]
     pub unsafe fn callback(self, offset: u32) -> f64 {
         native_payload::callback_from_link(self.link, self.index + offset)
     }
 
     /// Park `error` on the owner (the first pending exception wins).
+    ///
+    /// # Safety
+    /// The link is that of a statement or a session whose finalizer has not run, and `error`
+    /// is a live value of the calling agent.
     pub unsafe fn park(self, error: f64) {
         if let Some(owner) = self.owner() {
             let _ = native_payload::set_pending_exception(owner, error);
