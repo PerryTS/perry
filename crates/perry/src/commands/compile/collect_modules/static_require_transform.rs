@@ -1216,6 +1216,11 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
         );
     }
 
+    /// `source` with the escaped separators of a Windows path as `/`.
+    fn with_slashes(source: &str) -> String {
+        source.replace(r"\\", "/")
+    }
+
     /// Every way a module obtains `createRequire` from `"module"`, and every
     /// argument that names the module itself, makes a literal require through
     /// it resolve like the module's own literal `require`: the package joins
@@ -1261,7 +1266,7 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
         for source in forms {
             let got = transform_static_literal_requires(source, &HashSet::new(), dir.path());
             assert!(
-                got.contains("plain-cjs/lib/index.js"),
+                with_slashes(&got).contains("plain-cjs/lib/index.js"),
                 "the package must join the program for:\n{source}\ngot:\n{got}"
             );
         }
@@ -1409,7 +1414,7 @@ const pty = req("node-pty");
             "a compiled package is not the native module, got:\n{got}"
         );
         assert!(
-            got.contains("node_modules/node-pty/index.js"),
+            with_slashes(&got).contains("node_modules/node-pty/index.js"),
             "the compiled package's entry joins the program, got:\n{got}"
         );
     }

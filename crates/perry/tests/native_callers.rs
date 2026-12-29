@@ -199,7 +199,7 @@ fn caller(dir: &Path, language: Language, kind: Kind) -> Command {
         Language::Python => {
             assert_eq!(kind, Kind::Shared, "ctypes loads shared libraries only");
             std::fs::write(dir.join("caller.py"), CALLER_PYTHON).expect("write the caller");
-            let mut python = Command::new("python3");
+            let mut python = Command::new(if cfg!(windows) { "python" } else { "python3" });
             python
                 .arg(dir.join("caller.py"))
                 .arg(dir.join(shared_library_name()))

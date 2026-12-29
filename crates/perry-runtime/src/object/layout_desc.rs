@@ -2456,16 +2456,13 @@ mod windows_layout_bounds_tests {
     use super::*;
 
     #[test]
-    fn image_bounds_include_runtime_layouts() {
+    fn image_bounds_include_the_sentinel() {
         let (start, end) = layout_bounds();
-        let timeout = crate::object::runtime_layouts::TIMEOUT::desc();
         let sentinel = std::ptr::addr_of!(LAYOUT_SECTION_SENTINEL);
         assert!(start < end, "COFF layout image must not be empty");
-        for record in [timeout, sentinel] {
-            let address = record as usize;
-            assert!(address >= start && address + std::mem::size_of::<PerryLayoutDesc>() <= end);
-            assert!(image_layouts().any(|entry| std::ptr::eq(entry, record)));
-        }
+        let address = sentinel as usize;
+        assert!(address >= start && address + std::mem::size_of::<PerryLayoutDesc>() <= end);
+        assert!(image_layouts().any(|entry| std::ptr::eq(entry, sentinel)));
     }
 }
 

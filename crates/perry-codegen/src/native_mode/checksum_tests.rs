@@ -100,6 +100,8 @@ fn the_processor_says_whether_it_has_the_instruction() {
         ("arm64_32-apple-watchos10.0", "", false),
         ("armv7-unknown-linux-gnueabihf", "", false),
     ] {
+        // LLVM-C.dll cannot be asked, so a Windows host knows only the x86-64 levels.
+        let has = has && (!cfg!(windows) || cpu.starts_with("x86-64-v"));
         assert_eq!(
             cpu_has_crc32c(triple, cpu).expect(cpu),
             has,

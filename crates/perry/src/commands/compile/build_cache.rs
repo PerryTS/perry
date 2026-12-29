@@ -123,6 +123,9 @@ mod tests {
                 .env_clear()
                 .env(CHILD_MARKER, "1")
                 .env(EXPECTED, expected);
+            // The system finds the libraries of the test program through it.
+            #[cfg(windows)]
+            child.env("PATH", std::env::var_os("PATH").unwrap_or_default());
             for (name, value) in env {
                 child.env(name, value);
             }

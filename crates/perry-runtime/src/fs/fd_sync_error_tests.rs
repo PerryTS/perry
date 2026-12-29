@@ -3,7 +3,10 @@
 //! because no portable fd fails fsync deterministically.
 use super::*;
 
-const EIO: i32 = 5;
+/// What the OS reports for a device fault, and the errno Node gives it. Error 5
+/// is "access denied" on Windows, where a device fault is `ERROR_IO_DEVICE`.
+const EIO: i32 = if cfg!(windows) { 1117 } else { 5 };
+const EIO_ERRNO: f64 = if cfg!(windows) { -4070.0 } else { -5.0 };
 
 fn boxed(text: &str) -> f64 {
     crate::value::js_nanbox_string(js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64)
@@ -13,12 +16,12 @@ fn undefined() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-/// Open a scratch file read-only; fsync needs no write permission.
+/// Open a scratch file for writing: Windows flushes no read-only handle.
 fn open_scratch(name: &str) -> i32 {
     let path = std::env::temp_dir().join(format!("perry-fd-sync-{}-{name}", std::process::id()));
     std::fs::write(&path, b"data").expect("scratch file");
     let path_text = path.to_string_lossy().into_owned();
-    unsafe { fs_open_sync_result(boxed(&path_text), undefined()) }.expect("scratch file opens")
+    unsafe { fs_open_sync_result(boxed(&path_text), boxed("r+")) }.expect("scratch file opens")
 }
 
 fn inject(errno: i32) {
@@ -28,7 +31,7 @@ fn inject(errno: i32) {
 fn assert_eio(err: f64, syscall: &str) {
     unsafe {
         assert_eq!(options_string_field(err, b"code").as_deref(), Some("EIO"));
-        assert_eq!(options_number_field(err, b"errno"), Some(-(EIO as f64)));
+        assert_eq!(options_number_field(err, b"errno"), Some(EIO_ERRNO));
         assert_eq!(
             options_string_field(err, b"syscall").as_deref(),
             Some(syscall)
