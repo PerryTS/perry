@@ -3241,6 +3241,12 @@
       "verdict": "covered_elsewhere",
       "scanner": "node_submodules::scan_node_submodule_singleton_roots_mut",
       "why": "Lookup from a channel name to its id. A symbol name is owned and rooted by DIAG_CHANNELS[id].name, and eviction removes both rows together. Nothing moves, so the symbol address stays the key while the channel exists."
+    },
+    {
+      "file": "crates/perry-runtime/src/pheap/mod.rs",
+      "name": "SKIP_FINALIZE_PAGE",
+      "verdict": "test_only",
+      "why": "#[cfg(test)] thread_local! Cell<bool> that lets a test make for_each_finalize_cell pass over one page. It stores only true/false and is absent from shipped builds."
     }
   ],
   "_FRONTIER_README": "Identity-pinned debt ratchet over new perry-ui* candidates and otherwise-unclassified core raw/Perry TLS declarations (see the census docstring, “The identity-pinned frontier”). A new uncovered holder fails until it is scanned, receives a researched holders verdict, or is deliberately pinned as debt. Moving a researched false positive to holders graduates it from this list. A fixed or classified holder makes its old frontier pin stale, so the receipt must be deleted.",
