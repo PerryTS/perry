@@ -119,38 +119,41 @@ pub struct CompatibilityReport {
 }
 
 impl CompatibilityReport {
-    /// Build a report from raw fields. Performs redaction + snippet hash.
+    /// Build the report of `pending` as sent by `client`. Performs redaction +
+    /// snippet hash.
     ///
     /// Returns `Err(RedactionError)` if redaction fails an invariant — the
     /// caller MUST NOT fall back to the raw snippet on error.
-    pub fn build(
-        code: DiagnosticCode,
-        category: ReportCategory,
-        stage: ReportStage,
-        raw_snippet: &str,
-        client_id: String,
-        perry_version: String,
-        os: String,
-        node_target: String,
-        ts_feature: Option<String>,
-        node_api: Option<String>,
-    ) -> Result<Self, RedactionError> {
-        let snippet_redacted = redact_snippet(raw_snippet)?;
+    pub fn build(pending: PendingReport, client: &ReportClient) -> Result<Self, RedactionError> {
+        let snippet_redacted = redact_snippet(&pending.raw_snippet)?;
         let snippet_hash = sha256_hash(&snippet_redacted);
+        let client = client.clone();
         Ok(CompatibilityReport {
-            perry_version,
-            client_id,
-            code: format!("{:?}", code),
-            category: category.as_str().to_string(),
-            stage: stage.as_str().to_string(),
+            perry_version: client.perry_version,
+            client_id: client.client_id,
+            code: format!("{:?}", pending.code),
+            category: pending.category.as_str().to_string(),
+            stage: pending.stage.as_str().to_string(),
             snippet_hash,
             snippet_redacted,
-            ts_feature,
-            node_api,
-            os,
-            node_target,
+            ts_feature: pending.ts_feature,
+            node_api: pending.node_api,
+            os: client.os,
+            node_target: client.node_target,
         })
     }
+}
+
+/// The Perry installation that sends a report.
+#[derive(Debug, Clone)]
+pub struct ReportClient {
+    /// Anonymous client UUID.
+    pub client_id: String,
+    pub perry_version: String,
+    /// `darwin-arm64`, `linux-x86_64`, ...
+    pub os: String,
+    /// `--target node:<n>` if available, else `"unknown"`.
+    pub node_target: String,
 }
 
 /// Why redaction refused to produce a payload. Each variant is something

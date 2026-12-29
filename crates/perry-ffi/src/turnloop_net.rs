@@ -308,6 +308,7 @@ unsafe extern "C" {
         err: *mut RawNetError,
     ) -> i32;
     fn js_perry_net_read_start(id: i64, err: *mut RawNetError) -> i32;
+    #[cfg(any(unix, windows))]
     fn js_perry_net_adopt_stream(
         id: i64,
         subsystem: i32,
@@ -1220,6 +1221,7 @@ unsafe extern "C" {
         path_len: usize,
         err: *mut RawNetError,
     ) -> i32;
+    #[cfg(any(unix, windows))]
     fn js_perry_net_link_adopt_stream(
         core: *mut std::ffi::c_void,
         link: usize,

@@ -117,21 +117,39 @@ pub const fn identity_with_special(rep: u64) -> u64 {
     (rep & !deprecated) | (deprecated >> 1)
 }
 
+/// The scalar facts of a shape record. The default is the empty record of the
+/// default prototype.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScalarFacts {
+    /// [`list_identity`] of the key list.
+    pub list: u64,
+    pub logical_key_count: u32,
+    pub live_inline_slot_count: u32,
+    pub semantic_generation: u64,
+    /// `ShapeObjectKind::code()`.
+    pub kind_code: u64,
+    pub hole_count: u32,
+    pub proto_id: u64,
+    pub summary: u8,
+    pub rep: u64,
+}
+
 /// The scalar half of the exact-facts fold: every fact but the ConstFn body
 /// list and the brands, which the runtime folds after it (out of line) before
-/// [`facts_finish`]. `kind_code` is `ShapeObjectKind::code()`.
+/// [`facts_finish`].
 #[inline(always)]
-pub const fn facts_fold_scalars(
-    list: u64,
-    logical_key_count: u32,
-    live_inline_slot_count: u32,
-    semantic_generation: u64,
-    kind_code: u64,
-    hole_count: u32,
-    proto_id: u64,
-    summary: u8,
-    rep: u64,
-) -> u64 {
+pub const fn facts_fold_scalars(facts: ScalarFacts) -> u64 {
+    let ScalarFacts {
+        list,
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        kind_code,
+        hole_count,
+        proto_id,
+        summary,
+        rep,
+    } = facts;
     let mut h = fold(FNV_OFFSET_BASIS, list);
     h = fold(h, logical_key_count as u64);
     h = fold(h, live_inline_slot_count as u64);
@@ -186,27 +204,45 @@ pub const fn integrity_facts_key(facts: u64, flags: u16) -> u64 {
     }
 }
 
-/// The colour rule of one key position (object model step 5, case 2c), for
-/// a key the agent coloured `(bit, slot)` that no later position repeats:
+/// A key position, for a key the agent coloured `(bit, slot)` that no later
+/// position repeats.
+#[derive(Clone, Copy, Debug)]
+pub struct KeyPosition {
+    pub bit: u32,
+    pub slot: u32,
+    /// The key's storage slot.
+    pub storage: u32,
+    /// The record's live inline slot count.
+    pub inline: u32,
+    /// The 2-bit lane of `storage`.
+    pub lane: u64,
+    /// Its SPECIAL lane is a ConstFn body.
+    pub lane_constfn: bool,
+    /// The key is no accessor and not private.
+    pub data: bool,
+    /// The key is not non-writable.
+    pub writable: bool,
+    /// The record admits stores by shape: an ordinary layout with no integrity
+    /// level.
+    pub store_layout: bool,
+}
+
+/// The colour rule of one key position (object model step 5, case 2c):
 /// `(read, store)`, whether the record's colour mask and colour store mask
-/// carry `bit`. `storage` is the key's storage slot, `inline` the record's
-/// live inline slot count, `lane` the storage slot's 2-bit lane and
-/// `lane_constfn` whether that SPECIAL lane is a ConstFn body; `data`: the
-/// key is no accessor and not private; `writable`: not non-writable;
-/// `store_layout`: the record admits stores by shape (an ordinary layout with
-/// no integrity level).
+/// carry the key's `bit`.
 #[inline(always)]
-pub const fn colour_position(
-    bit: u32,
-    slot: u32,
-    storage: u32,
-    inline: u32,
-    lane: u64,
-    lane_constfn: bool,
-    data: bool,
-    writable: bool,
-    store_layout: bool,
-) -> (bool, bool) {
+pub const fn colour_position(position: KeyPosition) -> (bool, bool) {
+    let KeyPosition {
+        bit,
+        slot,
+        storage,
+        inline,
+        lane,
+        lane_constfn,
+        data,
+        writable,
+        store_layout,
+    } = position;
     // The colour names the key stored at the colour slot inline.
     if bit >= COLOUR_BITS || slot >= COLOUR_SLOTS || storage != slot || storage >= inline || !data {
         return (false, false);
@@ -225,55 +261,74 @@ mod tests {
     #[test]
     fn colour_position_truth_table() {
         // A data key at its slot, inline, Any lane.
-        assert_eq!(
-            colour_position(3, 2, 2, 4, 0, false, true, true, true),
-            (true, true)
-        );
-        // Not stored by shape: read only.
-        assert_eq!(
-            colour_position(3, 2, 2, 4, 0, false, true, true, false),
-            (true, false)
-        );
-        assert_eq!(
-            colour_position(3, 2, 2, 4, 0, false, true, false, true),
-            (true, false)
-        );
-        // F64 lane: read and store.
-        assert_eq!(
-            colour_position(3, 2, 2, 4, 0b01, false, true, true, true),
-            (true, true)
-        );
-        // ConstFn lane: read, no store.
-        assert_eq!(
-            colour_position(3, 2, 2, 4, LANE_SPECIAL, true, true, true, true),
-            (true, false)
-        );
-        // I32 lane: nothing.
-        assert_eq!(
-            colour_position(3, 2, 2, 4, LANE_SPECIAL, false, true, true, true),
-            (false, false)
-        );
-        // Wrong slot, spilled, accessor/private, bit or slot out of range.
-        assert_eq!(
-            colour_position(3, 2, 1, 4, 0, false, true, true, true),
-            (false, false)
-        );
-        assert_eq!(
-            colour_position(3, 4, 4, 4, 0, false, true, true, true),
-            (false, false)
-        );
-        assert_eq!(
-            colour_position(3, 2, 2, 4, 0, false, false, true, true),
-            (false, false)
-        );
-        assert_eq!(
-            colour_position(127, 2, 2, 4, 0, false, true, true, true),
-            (false, false)
-        );
-        assert_eq!(
-            colour_position(3, 256, 256, 300, 0, false, true, true, true),
-            (false, false)
-        );
+        let key = KeyPosition {
+            bit: 3,
+            slot: 2,
+            storage: 2,
+            inline: 4,
+            lane: 0,
+            lane_constfn: false,
+            data: true,
+            writable: true,
+            store_layout: true,
+        };
+        let special = KeyPosition {
+            lane: LANE_SPECIAL,
+            ..key
+        };
+        for (position, want) in [
+            (key, (true, true)),
+            // Not stored by shape: read only.
+            (
+                KeyPosition {
+                    store_layout: false,
+                    ..key
+                },
+                (true, false),
+            ),
+            (
+                KeyPosition {
+                    writable: false,
+                    ..key
+                },
+                (true, false),
+            ),
+            // F64 lane: read and store.
+            (KeyPosition { lane: 0b01, ..key }, (true, true)),
+            // ConstFn lane: read, no store.
+            (
+                KeyPosition {
+                    lane_constfn: true,
+                    ..special
+                },
+                (true, false),
+            ),
+            // I32 lane: nothing.
+            (special, (false, false)),
+            // Wrong slot, spilled, accessor/private, bit or slot out of range.
+            (KeyPosition { storage: 1, ..key }, (false, false)),
+            (
+                KeyPosition {
+                    slot: 4,
+                    storage: 4,
+                    ..key
+                },
+                (false, false),
+            ),
+            (KeyPosition { data: false, ..key }, (false, false)),
+            (KeyPosition { bit: 127, ..key }, (false, false)),
+            (
+                KeyPosition {
+                    slot: 256,
+                    storage: 256,
+                    inline: 300,
+                    ..key
+                },
+                (false, false),
+            ),
+        ] {
+            assert_eq!(colour_position(position), want, "{position:?}");
+        }
     }
 
     #[test]

@@ -98,6 +98,12 @@ pub(super) fn decode(kind: u8, bits: u64, mut ctx: impl AsContextMut) -> Result<
 
 /// context is the real managed instance-owner token, already rooted by caller.
 /// invoke status1=normal,2=exact abrupt parked in traced context,0=protocol error.
+///
+/// # Safety
+/// `module` is null or a live module handle of this thread. `imports` holds `count`
+/// records, and the `external` of each record with flags 2 is null or a live
+/// external ticket. `invoke` may be called with `context` as long as the instance
+/// or one of its functions lives. `out_err` is null or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_instance_new_v2(
     module: *mut WasmModuleHandle,
@@ -259,6 +265,10 @@ pub unsafe extern "C" fn perry_wasm_host_instance_new_v2(
 
 /// Snapshot into native scratch only. callback may NOT enter JS or collect.
 /// kind1=Instance handle, kind2=typed External handle. Module has no JS edges.
+///
+/// # Safety
+/// `handle` is null or a live handle of this thread, of the type that `kind` names.
+/// `visit` accepts `ctx` and reads the words only during the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_snapshot_v2(
     handle: *mut c_void,
@@ -298,6 +308,13 @@ pub unsafe extern "C" fn perry_wasm_host_snapshot_v2(
 
 /// Generic typed native call, including real externref input/output. Exact JS
 /// exceptions remain parked in managed context until runtime consumes status0.
+///
+/// # Safety
+/// `handle` is null or a live external ticket of this thread. `kinds` and `bits`
+/// hold `count` elements each; an argument of kind 5 (funcref) whose bits are not
+/// 0 is a live external ticket. `out_kinds` and `out_bits` are writable for
+/// `out_capacity` elements, `out_count` is null or writable, and `out_err` is null
+/// or writable for one pointer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_call_v2(
     handle: *mut c_void,
@@ -310,8 +327,7 @@ pub unsafe extern "C" fn perry_wasm_host_call_v2(
     out_count: *mut usize,
     out_err: *mut *mut c_char,
 ) -> u32 {
-    call(
-        handle,
+    let buffers = CallBuffers {
         kinds,
         bits,
         count,
@@ -319,9 +335,8 @@ pub unsafe extern "C" fn perry_wasm_host_call_v2(
         out_bits,
         out_capacity,
         out_count,
-        out_err,
-        true,
-    )
+    };
+    call(handle, buffers, out_err, true)
 }
 
 /// `perry_wasm_host_call_v2` for a caller that already keeps the callee's
@@ -330,6 +345,10 @@ pub unsafe extern "C" fn perry_wasm_host_call_v2(
 /// (`perry_wasm_host_ref_epoch_v2`), and keeps every bag a refresh supersedes
 /// until the outermost native call frame ends. The call frame then holds only
 /// the argument references, so a call costs O(arguments), not O(Store graph).
+///
+/// # Safety
+/// The contract of `perry_wasm_host_call_v2`, and the callee's edges stay rooted by
+/// the runtime as said above until the call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_call_owned_v2(
     handle: *mut c_void,
@@ -342,8 +361,7 @@ pub unsafe extern "C" fn perry_wasm_host_call_owned_v2(
     out_count: *mut usize,
     out_err: *mut *mut c_char,
 ) -> u32 {
-    call(
-        handle,
+    let buffers = CallBuffers {
         kinds,
         bits,
         count,
@@ -351,9 +369,8 @@ pub unsafe extern "C" fn perry_wasm_host_call_owned_v2(
         out_bits,
         out_capacity,
         out_count,
-        out_err,
-        false,
-    )
+    };
+    call(handle, buffers, out_err, false)
 }
 
 /// The Store's reference-graph epoch (wasmi `perry_ref_epoch`): equal values
@@ -364,8 +381,8 @@ pub extern "C" fn perry_wasm_host_ref_epoch_v2() -> u64 {
     host_runtime::ref_epoch()
 }
 
-unsafe fn call(
-    handle: *mut c_void,
+/// The caller's argument and result arrays of one typed call.
+struct CallBuffers {
     kinds: *const u8,
     bits: *const u64,
     count: usize,
@@ -373,9 +390,23 @@ unsafe fn call(
     out_bits: *mut u64,
     out_capacity: usize,
     out_count: *mut usize,
+}
+
+unsafe fn call(
+    handle: *mut c_void,
+    buffers: CallBuffers,
     out_err: *mut *mut c_char,
     snapshot_callee: bool,
 ) -> u32 {
+    let CallBuffers {
+        kinds,
+        bits,
+        count,
+        out_kinds,
+        out_bits,
+        out_capacity,
+        out_count,
+    } = buffers;
     let Some(Extern::Func(function)) = extern_from_handle(handle) else {
         return 0;
     };

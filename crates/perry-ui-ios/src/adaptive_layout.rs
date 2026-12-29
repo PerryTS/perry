@@ -209,7 +209,7 @@ fn current_snapshot() -> Option<LayoutSnapshot> {
 
 unsafe fn snapshot_object(snapshot: &LayoutSnapshot) -> i64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
-    let object = perry_ffi::runtime_layouts::RECORD_U613::rooted_record(&record_roots);
+    let object = perry_ffi::runtime_layouts::RECORD_U613.rooted_record(&record_roots);
     if (object.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return 0;
     }

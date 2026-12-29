@@ -241,7 +241,7 @@ impl Child {
         Self::Pending(spec)
     }
 
-    fn poll(&mut self, cx: &Context<'_>) -> Poll<io::Result<(ExitStatus, Vec<u8>, Vec<u8>)>> {
+    fn poll(&mut self, cx: &Context<'_>) -> Poll<io::Result<Output>> {
         if let Self::Pending(spec) = self {
             match with_current(|reactor| Running::start(reactor, spec)) {
                 Ok(running) => *self = Self::Running(running),
@@ -272,7 +272,11 @@ impl Child {
                 let stdout = pipes.next().unwrap_or_default();
                 let stderr = pipes.next().unwrap_or_default();
                 *self = Self::Done;
-                Poll::Ready(Ok((status, stdout, stderr)))
+                Poll::Ready(Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                }))
             }
             Err(e) => {
                 *self = Self::Done;
@@ -301,13 +305,7 @@ impl Future for OutputFuture {
     type Output = io::Result<Output>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.get_mut().inner.poll(cx).map(|result| {
-            result.map(|(status, stdout, stderr)| Output {
-                status,
-                stdout,
-                stderr,
-            })
-        })
+        self.get_mut().inner.poll(cx)
     }
 }
 
@@ -324,6 +322,6 @@ impl Future for StatusFuture {
         self.get_mut()
             .inner
             .poll(cx)
-            .map(|result| result.map(|(status, _, _)| status))
+            .map(|result| result.map(|output| output.status))
     }
 }

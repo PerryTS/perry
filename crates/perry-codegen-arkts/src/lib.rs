@@ -331,35 +331,28 @@ pub fn emit_index_ets(module: &mut Module) -> Result<Option<HarvestResult>> {
     let Some(body_expr) = find_and_strip_app(&mut module.init, &classes) else {
         return Ok(None);
     };
-    let mut callbacks: Vec<Expr> = Vec::new();
-    let mut text_slots: Vec<TextSlot> = Vec::new();
-    let mut lazy_sources: Vec<LazyDataSource> = Vec::new();
-    let mut extras = HarvestExtras::default();
-    let arkts_locals: HashMap<LocalId, String> = HashMap::new();
-    let widget_arkui = emit_widget(
-        &body_expr,
-        &bindings,
-        0,
-        &mut callbacks,
-        &mut text_slots,
-        &arkts_locals,
-        &classes,
-        &state_registry,
-        &mut lazy_sources,
-        &mut extras,
-        &mutations,
-        None,
-    );
+    let mut walk = HarvestWalk {
+        bindings: &bindings,
+        classes: &classes,
+        state_registry: &state_registry,
+        mutations: &mutations,
+        arkts_locals: HashMap::new(),
+        callbacks: Vec::new(),
+        text_slots: Vec::new(),
+        lazy_sources: Vec::new(),
+        extras: HarvestExtras::default(),
+    };
+    let widget_arkui = emit_widget(&body_expr, 0, &mut walk, None);
     Ok(Some(HarvestResult {
         ets_source: wrap_index_page(
             &widget_arkui,
-            &text_slots,
-            &lazy_sources,
+            &walk.text_slots,
+            &walk.lazy_sources,
             uses_media,
             &visibility_bindings,
             &view_builders,
-            &extras,
+            &walk.extras,
         ),
-        callbacks,
+        callbacks: walk.callbacks,
     }))
 }

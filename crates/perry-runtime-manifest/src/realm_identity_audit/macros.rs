@@ -69,8 +69,8 @@ fn lex_tt(s: &str, i: &mut usize) -> Option<Option<Tt>> {
             *i += c.len_utf8();
         } else if rest.starts_with("//") {
             *i += rest.find('\n').unwrap_or(rest.len());
-        } else if rest.starts_with("/*") {
-            *i += rest[2..].find("*/").map_or(rest.len(), |k| k + 4);
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            *i += body.find("*/").map_or(rest.len(), |k| k + 4);
         } else {
             break;
         }
