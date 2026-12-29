@@ -1,37 +1,154 @@
-//! Functions that never run are not optimized.
+//! Functions that never run are not optimized, only cleaned up.
 //!
 //! The whole-program facts name the bodies that no path reaches. They stay in
 //! the program, because a fact that missed a call must cost speed and never
 //! correctness. But LLVM's time goes to instructions, whether they run or not,
-//! and a program that uses a library calls a small part of it.
+//! and a program calls a small part of the libraries it uses.
 //!
-//! After the statepoint rewrite: before it, `optnone` would hide the roots
-//! from the collector (#8583).
+//! The cleanup makes the code as small as the whole pipeline does, so that
+//! neither the backend nor the program pays for its absence.
 
+use anyhow::{Result, anyhow};
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::module::Module;
+use inkwell::targets::TargetMachine;
+use inkwell::values::{AsValueRef, FunctionValue};
+use llvm_sys::error::{LLVMDisposeErrorMessage, LLVMGetErrorMessage};
+use llvm_sys::transforms::pass_builder::{
+    LLVMCreatePassBuilderOptions, LLVMDisposePassBuilderOptions, LLVMRunPassesOnFunction,
+};
 
 /// On the define line of a body that never runs (`LlFunction::never_runs`).
 const ATTRIBUTE: &str = "perry-never-runs";
+const CLEANUP: &std::ffi::CStr = c"sroa,early-cse<memssa>,simplifycfg,dce";
 
-/// Gives every such definition of `module` `optnone`. Returns how many.
-pub(super) fn apply(module: &Module<'_>) -> usize {
-    let at = AttributeLoc::Function;
-    let kind = Attribute::get_named_enum_kind_id;
-    let context = module.get_context();
-    let mut changed = 0;
-    for function in module.get_functions() {
-        if function.get_string_attribute(at, ATTRIBUTE).is_none() {
-            continue;
-        }
+/// Cleans up every such body of `module` and holds the optimizer off it, until
+/// [`release`]. After the statepoint rewrite: before it, `optnone` would hide
+/// the roots from the collector (#8583).
+pub(super) fn hold(module: &Module<'_>, machine: &TargetMachine) -> Result<()> {
+    for function in marked(module) {
+        clean_up(function, machine)?;
         // LLVM accepts `optnone` only with `noinline` and without these.
         for other in ["optsize", "minsize", "alwaysinline", "inlinehint"] {
-            function.remove_enum_attribute(at, kind(other));
+            function.remove_enum_attribute(AttributeLoc::Function, kind(other));
         }
-        for name in ["noinline", "optnone"] {
-            function.add_attribute(at, context.create_enum_attribute(kind(name), 0));
-        }
-        changed += 1;
+        add(module, function, "noinline");
+        add(module, function, "optnone");
     }
-    changed
+    Ok(())
+}
+
+/// The backend selects the code of the held bodies as it does any other, for
+/// size.
+pub(super) fn release(module: &Module<'_>) {
+    for function in marked(module) {
+        function.remove_enum_attribute(AttributeLoc::Function, kind("optnone"));
+        add(module, function, "optsize");
+    }
+}
+
+fn marked<'ctx>(module: &Module<'ctx>) -> impl Iterator<Item = FunctionValue<'ctx>> {
+    module.get_functions().filter(|function| {
+        function
+            .get_string_attribute(AttributeLoc::Function, ATTRIBUTE)
+            .is_some()
+    })
+}
+
+fn kind(name: &str) -> u32 {
+    Attribute::get_named_enum_kind_id(name)
+}
+
+fn add<'ctx>(module: &Module<'ctx>, function: FunctionValue<'ctx>, name: &str) {
+    let attribute = module.get_context().create_enum_attribute(kind(name), 0);
+    function.add_attribute(AttributeLoc::Function, attribute);
+}
+
+fn clean_up(function: FunctionValue<'_>, machine: &TargetMachine) -> Result<()> {
+    // SAFETY: the function and the machine are live, the options are disposed
+    // of after their only use, and so is the message of an error.
+    unsafe {
+        let options = LLVMCreatePassBuilderOptions();
+        let error = LLVMRunPassesOnFunction(
+            function.as_value_ref(),
+            CLEANUP.as_ptr(),
+            machine.as_mut_ptr(),
+            options,
+        );
+        LLVMDisposePassBuilderOptions(options);
+        if error.is_null() {
+            return Ok(());
+        }
+        let message = LLVMGetErrorMessage(error);
+        let text = std::ffi::CStr::from_ptr(message)
+            .to_string_lossy()
+            .into_owned();
+        LLVMDisposeErrorMessage(message);
+        Err(anyhow!("pass pipeline `{CLEANUP:?}` failed:\n{text}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inprocess::parse_ir_text;
+    use inkwell::context::Context;
+    use inkwell::passes::PassBuilderOptions;
+    use inkwell::targets::{
+        CodeModel, InitializationConfig, RelocMode, Target, TargetMachine as Machine,
+    };
+
+    /// Two functions with the same body: a slot, and a call that can go inline.
+    fn ir() -> String {
+        let body = "entry:\n  %slot = alloca i32\n  store i32 %x, ptr %slot\n  \
+                    %v = load i32, ptr %slot\n  %r = call i32 @twice(i32 %v)\n  ret i32 %r\n}\n";
+        format!(
+            "define internal i32 @twice(i32 %x) {{\nentry:\n  %r = add i32 %x, %x\n  ret i32 %r\n}}\n\
+             define i32 @runs(i32 %x) inlinehint optsize {{\n{body}\
+             define i32 @never(i32 %x) inlinehint optsize \"perry-never-runs\" {{\n{body}"
+        )
+    }
+
+    #[test]
+    fn a_body_that_never_runs_is_cleaned_up_and_not_optimized() {
+        Target::initialize_native(&InitializationConfig::default()).unwrap();
+        let triple = Machine::get_default_triple();
+        let machine = Target::from_triple(&triple)
+            .unwrap()
+            .create_target_machine(
+                &triple,
+                "",
+                "",
+                inkwell::OptimizationLevel::Default,
+                RelocMode::Default,
+                CodeModel::Default,
+            )
+            .unwrap();
+        let context = Context::create();
+        let module = parse_ir_text(&context, &ir(), "never_runs_test").unwrap();
+        hold(&module, &machine).unwrap();
+        module.verify().unwrap();
+        module
+            .run_passes("default<O2>", &machine, PassBuilderOptions::create())
+            .unwrap();
+        release(&module);
+        module.verify().unwrap();
+
+        let text = |name: &str| {
+            let function = module.get_function(name).unwrap();
+            function.print_to_string().to_string()
+        };
+        assert!(!text("runs").contains("call"), "{}", text("runs"));
+        let never = text("never");
+        assert!(never.contains("call i32 @twice"), "optimized: {never}");
+        assert!(!never.contains("alloca"), "not cleaned up: {never}");
+        let has = |name: &str| {
+            module
+                .get_function("never")
+                .unwrap()
+                .get_enum_attribute(AttributeLoc::Function, kind(name))
+                .is_some()
+        };
+        assert!(has("optsize") && !has("optnone"));
+    }
 }
