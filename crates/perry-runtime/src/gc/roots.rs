@@ -33,7 +33,10 @@ pub use rooted_values::RootedValues;
 pub(crate) use runtime_handles::RawArgsSabotage;
 pub(crate) use runtime_handles::RootedArgs;
 pub(crate) use runtime_handles::StackRoots;
-pub use runtime_handles::{NewTargetSave, RootedSlice, RuntimeHandle, RuntimeHandleScope};
+pub use runtime_handles::{
+    HeldBuffer, NewTargetSave, PinnedValue, PinnedValues, RootedSlice, RuntimeHandle,
+    RuntimeHandleScope,
+};
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,
@@ -162,6 +165,10 @@ pub(super) enum RuntimeHandleSlot {
     /// The buffer of a `RootedSlice` (the address of its owner).
     #[cfg(not(target_arch = "wasm32"))]
     HandleVec(usize),
+    /// A buffer of argument or field words outside the thread stack: its
+    /// address and its number of words.
+    #[cfg(not(target_arch = "wasm32"))]
+    HandleCells(usize, u32),
 }
 
 /// A thread's mutable root scanner list: a prefix of the runtime's own static
@@ -1092,6 +1099,13 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// word keeps alive on the thread stack.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn visit_held_word(&mut self, word: u64) {
+        // The tests' planted fault: read the word as a boxed value only, which
+        // leaves a raw address unrooted.
+        #[cfg(test)]
+        if std::env::var_os("PERRY_HELD_WORD_SABOTAGE").is_some() {
+            self.visit_nanbox_u64_slot(&mut { word });
+            return;
+        }
         let named = match &mut self.mode {
             RuntimeRootVisitMode::Mark { valid_ptrs } => {
                 super::noroots::mark_held_word(word, valid_ptrs)

@@ -421,3 +421,59 @@ impl<'scope> RuntimeHandle<'scope> {
         self
     }
 }
+
+/// What `hold_buffer` and `root_cells` answer. The scope itself owns the
+/// roots here.
+#[must_use = "the buffer is named until this guard is dropped"]
+pub struct HeldBuffer<'scope>(PhantomData<&'scope RuntimeHandleScope>);
+
+impl RuntimeHandleScope {
+    /// `root_args` copies a call's arguments at the entry: nothing to name.
+    ///
+    /// # Safety
+    /// None here; the native build reads the buffer when it collects.
+    #[inline(always)]
+    pub(crate) unsafe fn hold_buffer(&self, _first: *const f64, _len: usize) -> HeldBuffer<'_> {
+        HeldBuffer(PhantomData)
+    }
+
+    /// Root every cell in place until the scope ends.
+    ///
+    /// # Safety
+    /// The cells are initialized and outlive the scope.
+    pub(crate) unsafe fn root_cells<'scope>(
+        &'scope self,
+        cells: &'scope [std::cell::UnsafeCell<f64>],
+    ) -> HeldBuffer<'scope> {
+        for cell in cells {
+            unsafe { self.root_nanbox_cell(cell) };
+        }
+        HeldBuffer(PhantomData)
+    }
+}
+
+/// One value rooted until this is dropped.
+#[must_use = "the value is rooted until this is dropped"]
+pub struct PinnedValue(#[allow(dead_code)] RuntimeHandleScope);
+
+impl PinnedValue {
+    pub fn new(value: f64) -> Self {
+        let scope = RuntimeHandleScope::new();
+        let _ = scope.root_nanbox_f64(value);
+        Self(scope)
+    }
+}
+
+/// [`PinnedValue`] for a run-time count of values.
+#[must_use = "the values are rooted until this is dropped"]
+pub struct PinnedValues(#[allow(dead_code)] RuntimeHandleScope);
+
+impl PinnedValues {
+    pub fn new(values: impl IntoIterator<Item = f64>) -> Self {
+        let scope = RuntimeHandleScope::new();
+        for value in values {
+            let _ = scope.root_nanbox_f64(value);
+        }
+        Self(scope)
+    }
+}

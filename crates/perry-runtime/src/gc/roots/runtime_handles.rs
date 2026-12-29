@@ -21,7 +21,10 @@ mod tests;
 pub(crate) use rooted_args::RootedArgs;
 #[cfg(all(test, target_arch = "wasm32"))]
 pub(crate) use rooted_args::sabotage::RawArgsSabotage;
-pub use scoped::{NewTargetSave, RootedSlice, RuntimeHandle, RuntimeHandleScope};
+pub use scoped::{
+    HeldBuffer, NewTargetSave, PinnedValue, PinnedValues, RootedSlice, RuntimeHandle,
+    RuntimeHandleScope,
+};
 use stack::{RuntimeHandleStack, StackRef};
 
 struct RuntimeHandleStackHotGuard;
@@ -249,6 +252,15 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
     let Some(mut slot) = stack.get(index) else {
         return;
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::pheap::scan::handles_dropped()
+        && matches!(
+            slot,
+            RuntimeHandleSlot::HandleVec(_) | RuntimeHandleSlot::HandleCells(..)
+        )
+    {
+        return;
+    }
     let rewritten = match &mut slot {
         RuntimeHandleSlot::Nanbox(bits) => visitor.visit_nanbox_u64_slot(bits),
         RuntimeHandleSlot::NewTargetSave(bits) => {
@@ -269,6 +281,11 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
         #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::HandleVec(address) => {
             scoped::visit_rooted_cells(*address, visitor);
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        RuntimeHandleSlot::HandleCells(address, len) => {
+            scoped::visit_held_cells(*address, *len, visitor);
             false
         }
     };

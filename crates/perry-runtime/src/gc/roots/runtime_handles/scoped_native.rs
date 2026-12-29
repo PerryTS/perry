@@ -10,7 +10,14 @@
 //! `root_nanbox_u64_slice_iter`) keep their buffer named on the thread's
 //! handle stack (`RuntimeHandleSlot::HandleVec`), which the runtime-handle
 //! root scanner visits; `StackRoots` and `NewTargetSave`
-//! store on that stack directly.
+//! store on that stack directly. A buffer of values that a caller handed over
+//! may be on the Rust heap: [`RuntimeHandleScope::hold_buffer`] names it there.
+//!
+//! A handle roots its value until it is dropped, read again or not: a caller
+//! may go on with memory that only the value owns (a byte store, a native
+//! payload), or with a weak reference to it. The drop of a handle is therefore
+//! a use of its word. It is no instruction, but the compiler keeps the word in
+//! a register or a stack slot up to there.
 //!
 //! A handle owns its word: a copy made with [`RuntimeHandle::dup`] does not
 //! see a later `set_*` on the original. Handles are neither `Copy` nor
@@ -93,6 +100,60 @@ impl RuntimeHandleScope {
         cell: &std::cell::UnsafeCell<f64>,
     ) -> RuntimeHandle<'_> {
         value_handle(unsafe { (*cell.get()).to_bits() })
+    }
+
+    /// Name a buffer of values for the life of the guard, if the collector
+    /// does not scan the memory it lies in. The buffer of a compiled caller
+    /// and a local array are on the thread stack: for them this is one compare.
+    /// A `Vec` of the runtime is not. The collector reads the words when it
+    /// runs, so a value stored into the buffer later is rooted too.
+    ///
+    /// # Safety
+    /// `first` is null or names `len` initialized words that stay allocated
+    /// until the guard is dropped.
+    #[inline(always)]
+    pub(crate) unsafe fn hold_buffer(&self, first: *const f64, len: usize) -> HeldBuffer<'_> {
+        if len == 0 || crate::pheap::scan::on_this_stack(first as usize) {
+            return HeldBuffer {
+                address: 0,
+                len: 0,
+                index: 0,
+                _scope: PhantomData,
+            };
+        }
+        self.hold_heap_buffer(first as usize, len)
+    }
+
+    #[inline(never)]
+    fn hold_heap_buffer(&self, address: usize, len: usize) -> HeldBuffer<'_> {
+        let len = u32::try_from(len).expect("a buffer of values holds under 2^32 words");
+        if address == 0 {
+            return HeldBuffer {
+                address,
+                len,
+                index: 0,
+                _scope: PhantomData,
+            };
+        }
+        let index = runtime_handle_stack().push(RuntimeHandleSlot::HandleCells(address, len));
+        HeldBuffer {
+            address,
+            len,
+            index,
+            _scope: PhantomData,
+        }
+    }
+
+    /// [`Self::hold_buffer`] of the runtime's own argument cells.
+    ///
+    /// # Safety
+    /// The cells are initialized.
+    #[inline(always)]
+    pub(crate) unsafe fn root_cells<'scope>(
+        &'scope self,
+        cells: &'scope [std::cell::UnsafeCell<f64>],
+    ) -> HeldBuffer<'scope> {
+        unsafe { self.hold_buffer(cells.as_ptr().cast(), cells.len()) }
     }
 
     #[inline(always)]
@@ -181,10 +242,88 @@ impl Drop for NewTargetSave<'_> {
     }
 }
 
+/// Names a buffer of values on the handle stack until it is dropped
+/// ([`RuntimeHandleScope::hold_buffer`]).
+#[must_use = "the buffer is named until this guard is dropped"]
+pub struct HeldBuffer<'scope> {
+    /// 0: nothing is named.
+    address: usize,
+    len: u32,
+    index: usize,
+    _scope: PhantomData<&'scope RuntimeHandleScope>,
+}
+
+impl Drop for HeldBuffer<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.address != 0 {
+            retire(
+                self.index,
+                RuntimeHandleSlot::HandleCells(self.address, self.len),
+            );
+        }
+    }
+}
+
+/// One value rooted until this is dropped, for a function that roots it on its
+/// caller's behalf. It must stay in a local.
+#[must_use = "the value is rooted until this is dropped"]
+pub struct PinnedValue(#[allow(dead_code)] RuntimeHandle<'static>);
+
+impl PinnedValue {
+    #[inline(always)]
+    pub fn new(value: f64) -> Self {
+        Self(value_handle(value.to_bits()))
+    }
+}
+
+/// [`PinnedValue`] for a run-time count of values. It must stay in a local.
+#[must_use = "the values are rooted until this is dropped"]
+pub struct PinnedValues {
+    #[allow(dead_code)]
+    first: [RuntimeHandle<'static>; 4],
+    #[allow(dead_code)]
+    rest: Option<RootedSlice<'static>>,
+}
+
+impl PinnedValues {
+    pub fn new(values: impl IntoIterator<Item = f64>) -> Self {
+        let mut values = values.into_iter().map(f64::to_bits);
+        let first = std::array::from_fn(|_| value_handle(values.next().unwrap_or(0)));
+        let rest = values.next().map(|fifth| {
+            let mut rest = RootedSlice::new();
+            rest.push(value_handle(fifth));
+            for word in values {
+                rest.push(value_handle(word));
+            }
+            rest
+        });
+        Self { first, rest }
+    }
+}
+
+/// End the entry `slot` at `index`. A landing pad may already have truncated
+/// it (and a later push may have reused its index): retire the entry only
+/// while it still names the owner's buffer, then pop what is vacant on top.
+#[inline(never)]
+fn retire(index: usize, slot: RuntimeHandleSlot) {
+    let stack = runtime_handle_stack();
+    if stack.get(index) == Some(slot) {
+        stack.set(index, RuntimeHandleSlot::Vacant);
+    }
+    while let Some(top) = stack.len().checked_sub(1) {
+        if stack.get(top) != Some(RuntimeHandleSlot::Vacant) {
+            break;
+        }
+        stack.truncate(top);
+    }
+}
+
 /// A run-time count of rooted values. The handles live in one buffer on the
 /// Rust heap; a `HandleVec` entry of the handle stack names the buffer's
 /// owner, and the runtime-handle scanner visits every word of it. Dereferences
 /// to the handles.
+#[must_use = "the values are rooted until the slice is dropped"]
 pub struct RootedSlice<'scope> {
     cells: Box<Vec<RuntimeHandle<'scope>>>,
     index: usize,
@@ -274,20 +413,8 @@ impl<'a, 'scope> IntoIterator for &'a RootedSlice<'scope> {
 
 impl Drop for RootedSlice<'_> {
     fn drop(&mut self) {
-        // A landing pad may already have truncated this entry (and a later
-        // push may have reused its index): retire the entry only while it
-        // still names this buffer, then pop what is vacant on top.
-        let stack = runtime_handle_stack();
         let address = &raw const *self.cells as usize;
-        if stack.get(self.index) == Some(RuntimeHandleSlot::HandleVec(address)) {
-            stack.set(self.index, RuntimeHandleSlot::Vacant);
-        }
-        while let Some(top) = stack.len().checked_sub(1) {
-            if stack.get(top) != Some(RuntimeHandleSlot::Vacant) {
-                break;
-            }
-            stack.truncate(top);
-        }
+        retire(self.index, RuntimeHandleSlot::HandleVec(address));
     }
 }
 
@@ -300,10 +427,33 @@ pub(super) fn visit_rooted_cells(address: usize, visitor: &mut RuntimeRootVisito
     }
 }
 
+/// The scanner's visit of one `HandleCells` entry.
+pub(super) fn visit_held_cells(address: usize, len: u32, visitor: &mut RuntimeRootVisitor<'_>) {
+    for index in 0..len as usize {
+        // SAFETY: the entry is retired before the buffer is freed.
+        visitor.visit_held_word(unsafe { (address as *const u64).add(index).read() });
+    }
+}
+
 #[repr(transparent)]
+#[must_use = "a handle roots its value until it is dropped"]
 pub struct RuntimeHandle<'scope> {
     pub(super) word: Cell<u64>,
     pub(super) _scope: PhantomData<&'scope RuntimeHandleScope>,
+}
+
+impl Drop for RuntimeHandle<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        // SAFETY: no instruction; the operand only keeps the word live.
+        unsafe {
+            std::arch::asm!(
+                "/* {0} */",
+                in(reg) self.word.get(),
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+    }
 }
 
 impl<'scope> RuntimeHandle<'scope> {
