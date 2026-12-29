@@ -234,6 +234,7 @@ impl Model {
     /// values excepted: they run per receiver, `BuiltinCallee`).
     pub(super) fn call_args(&mut self, call: CallId, t: Tok) {
         self.diagnostic_callee(call, t);
+        self.note_has_instance_hook(call, t);
         if !self.inspect_hook_calls.is_empty() {
             self.inspect_hook_found(call, t);
         }
