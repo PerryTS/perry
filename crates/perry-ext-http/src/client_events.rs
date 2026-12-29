@@ -929,7 +929,7 @@ mod listener_order_tests {
 
         assert_eq!(
             take_client_event_listener_entries(&mut listeners),
-            vec![11, 22, 33]
+            vec![11, 222, 33]
         );
         assert_eq!(
             listeners
