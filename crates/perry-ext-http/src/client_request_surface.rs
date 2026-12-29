@@ -28,11 +28,13 @@ unsafe extern "C" {
     fn js_node_setheaders_entries(value: f64) -> f64;
 }
 
+/// The one-shot form of `callback`. `named` gives it its `listener` property
+/// now; the callback of the constructor gets it when `rawListeners` shows it.
 pub(crate) fn create_client_once_wrapper(
     handle: Handle,
     event: &str,
     callback: i64,
-    factory_callback: bool,
+    named: bool,
 ) -> i64 {
     if callback == 0 {
         return 0;
@@ -42,7 +44,7 @@ pub(crate) fn create_client_once_wrapper(
     let event = scope.root_nanbox(f64::from_bits(
         JsValue::from_string_ptr(alloc_string(event).as_raw()).bits(),
     ));
-    let wrapper = perry_ffi::alloc_closure(&CLIENT_ONCE_WRAPPER_INFO, 5);
+    let wrapper = perry_ffi::alloc_closure(&CLIENT_ONCE_WRAPPER_INFO, 4);
     let wrapper = scope.root_addr(wrapper as i64);
     let wrapper_ptr = wrapper.get() as *mut RawClosureHeader;
     unsafe {
@@ -66,11 +68,8 @@ pub(crate) fn create_client_once_wrapper(
                 perry_ffi::JsValue::from_object_ptr(wrapper.get() as usize as *mut u8).bits(),
             ),
         );
-        perry_ffi::set_closure_capture_f64(wrapper_ptr, 4, bool_value(factory_callback));
     }
-    // Every request has a factory callback, and only `rawListeners` shows its
-    // wrapper.
-    if !factory_callback {
+    if named {
         name_listener(wrapper.get());
     }
     wrapper.get()
@@ -90,6 +89,22 @@ fn name_listener(wrapper: i64) {
     }
 }
 
+/// Name the `'response'` wrappers of a request: the constructor's has no
+/// `listener` property before a program looks at it.
+fn name_response_wrappers(request: Handle) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let wrappers = get_handle::<ClientRequestHandle>(request)
+        .and_then(|request| request.listeners.get("response"))
+        .into_iter()
+        .flatten()
+        .filter(|listener| listener.once)
+        .map(|listener| scope.root_addr(listener.raw_wrapper))
+        .collect::<Vec<_>>();
+    for wrapper in wrappers {
+        name_listener(wrapper.get());
+    }
+}
+
 extern "C" fn client_once_wrapper(
     closure: *const RawClosureHeader,
     this: perry_ffi::JsThis,
@@ -100,44 +115,36 @@ extern "C" fn client_once_wrapper(
         let event_value = perry_ffi::closure_capture_f64(closure, 1);
         let callback_value = perry_ffi::closure_capture_f64(closure, 2);
         let wrapper_value = perry_ffi::closure_capture_f64(closure, 3);
-        let factory_callback =
-            JsValue::from_bits(perry_ffi::closure_capture_f64(closure, 4).to_bits()).is_bool()
-                && JsValue::from_bits(perry_ffi::closure_capture_f64(closure, 4).to_bits())
-                    .to_bool();
         let callback = (callback_value.to_bits() & PTR_MASK) as i64;
         let wrapper = (wrapper_value.to_bits() & PTR_MASK) as i64;
         // Heap or inline SSO event name (#11519).
         let event = JsValue::from_bits(event_value.to_bits())
             .to_owned_string()
             .unwrap_or_default();
-        let removed = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            if factory_callback {
-                if request.response_raw_wrapper == wrapper {
-                    request.response_callback = 0;
-                    request.response_raw_wrapper = 0;
-                    return true;
-                }
-                return false;
-            }
+        if callback == 0 || JsValue::from_bits(callback_value.to_bits()).is_undefined() {
+            return undefined_value();
+        }
+        // It fires once, whether or not it is still registered.
+        perry_ffi::set_closure_capture_f64(closure.cast_mut(), 2, undefined_value());
+        let _ = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
             let Some(listeners) = request.listeners.get_mut(&event) else {
-                return false;
+                return;
             };
             let Some(position) = listeners
                 .iter()
                 .rposition(|listener| listener.once && listener.raw_wrapper == wrapper)
             else {
-                return false;
+                return;
             };
             listeners.remove(position);
-            true
         })
         .or_else(|| {
             with_handle_mut::<IncomingMessageHandle, _, _>(handle, |response| {
                 let Some(listeners) = response.listeners.get_mut(&event) else {
-                    return false;
+                    return;
                 };
                 let Some(position) = listeners.iter().rposition(|entry| *entry == wrapper) else {
-                    return false;
+                    return;
                 };
                 listeners.remove(position);
                 if event == "readable" && listeners.is_empty() {
@@ -149,25 +156,19 @@ extern "C" fn client_once_wrapper(
                     .read
                     .once_targets
                     .retain(|(entry, _)| *entry != wrapper);
-                true
             })
         })
         .or_else(|| {
             with_handle_mut::<crate::server::IncomingMessage, _, _>(handle, |request| {
                 let Some(listeners) = request.listeners.get_mut(&event) else {
-                    return false;
+                    return;
                 };
                 let Some(position) = listeners.iter().rposition(|entry| *entry == wrapper) else {
-                    return false;
+                    return;
                 };
                 listeners.remove(position);
-                true
             })
-        })
-        .unwrap_or(false);
-        if !removed || callback == 0 {
-            return undefined_value();
-        }
+        });
         let value = JsValue::from_bits(rest.to_bits());
         if !value.is_pointer() {
             return js_closure_call_array(callback, this, std::ptr::null(), 0);
@@ -865,15 +866,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
         "listenerCount" => {
             let event = string_arg(args, 0).unwrap_or_default();
             get_handle_mut::<ClientRequestHandle>(handle)
-                .map(|req| {
-                    let explicit = req.listeners.get(&event).map(|v| v.len()).unwrap_or(0);
-                    let implicit_response = if event == "response" && req.response_callback != 0 {
-                        1
-                    } else {
-                        0
-                    };
-                    (explicit + implicit_response) as f64
-                })
+                .and_then(|req| Some(req.listeners.get(&event)?.len() as f64))
                 .unwrap_or(0.0)
         }
         "listeners" | "rawListeners" => {
@@ -881,11 +874,8 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             let raw = method == "rawListeners";
             let callbacks = get_handle_mut::<ClientRequestHandle>(handle)
                 .map(|req| {
-                    let mut callbacks = req
-                        .listeners
-                        .get(&event)
-                        .into_iter()
-                        .flatten()
+                    let listeners = req.listeners.get(&event).into_iter().flatten();
+                    listeners
                         .map(|listener| {
                             if raw {
                                 listener.raw_wrapper
@@ -893,26 +883,13 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                                 listener.callback
                             }
                         })
-                        .collect::<Vec<_>>();
-                    if event == "response" && req.response_callback != 0 {
-                        callbacks.insert(
-                            0,
-                            if raw {
-                                req.response_raw_wrapper
-                            } else {
-                                req.response_callback
-                            },
-                        );
-                    }
-                    callbacks
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
             let scope = perry_ffi::TransientRootScope::enter();
             let callbacks = scope.root_addrs(&callbacks);
-            let factory =
-                get_handle::<ClientRequestHandle>(handle).map_or(0, |req| req.response_raw_wrapper);
-            if raw && event == "response" && factory != 0 {
-                name_listener(factory);
+            if raw && event == "response" {
+                name_response_wrappers(handle);
             }
             let array = unsafe { perry_ffi::js_array_alloc(callbacks.len() as u32) };
             let array = scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(array).bits()));
@@ -955,7 +932,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             let event = string_arg(args, 0).unwrap_or_default();
             let callback = client_outgoing::callback_from_bits(arg_bits(1));
             if !event.is_empty() && callback != 0 {
-                let raw_wrapper = create_client_once_wrapper(handle, &event, callback, false);
+                let raw_wrapper = create_client_once_wrapper(handle, &event, callback, true);
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
                     let listeners = request.listeners.entry(event.clone()).or_default();
                     let listener = ClientEventListener {
@@ -983,14 +960,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                             listener.callback == cb || listener.raw_wrapper == cb
                         }) {
                             listeners.remove(position);
-                            return;
                         }
-                    }
-                    if event == "response"
-                        && (req.response_callback == cb || req.response_raw_wrapper == cb)
-                    {
-                        req.response_callback = 0;
-                        req.response_raw_wrapper = 0;
                     }
                 });
             }
@@ -1001,15 +971,9 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| match &event {
                 Some(e) => {
                     req.listeners.remove(e);
-                    if e == "response" {
-                        req.response_callback = 0;
-                        req.response_raw_wrapper = 0;
-                    }
                 }
                 None => {
                     req.listeners.clear();
-                    req.response_callback = 0;
-                    req.response_raw_wrapper = 0;
                 }
             });
             handle_value(handle)
