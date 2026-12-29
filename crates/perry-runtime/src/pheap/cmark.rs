@@ -575,6 +575,17 @@ fn target(cm: &Cm, header: usize, strict: bool) -> Option<Target> {
     }
 }
 
+/// A large young run died in a young collection inside the cycle and its own
+/// mapping goes back to the system. The marker can still meet its address (a
+/// logged word, a slack word), so the mapping leaves the marker's view first;
+/// what is mapped there later was born after t0. (A helper thread must not be
+/// between the look-up in [`target`] and the read that follows it.)
+pub(super) fn mapping_leaves(h: &mut Heap, base: usize) {
+    if h.cm.live {
+        h.cm.spans.retain(|s| s.0 != base);
+    }
+}
+
 /// M2, second half, and the mark: an OLD cell without `fmark` gets it and is
 /// pushed. Young and free slots are skipped.
 fn shade(cm: &mut Cm, t: Target) -> bool {

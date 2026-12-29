@@ -418,6 +418,7 @@ impl Heap {
             let i = self.regions.partition_point(|x| x.base < s.base);
             self.regions.remove(i);
             self.committed -= s.n * REGION;
+            super::cmark::mapping_leaves(self, s.base);
             unmap(s.base, s.n);
             return;
         }

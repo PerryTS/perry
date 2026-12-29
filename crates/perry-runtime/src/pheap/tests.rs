@@ -2585,6 +2585,32 @@ mod cmark_tests {
         assert!(!cmark::owns_log() && cmark::phase() == cmark::Phase::Idle);
     }
 
+    /// A large young array with a mapping of its own is named by an old cell at
+    /// t0, dropped, and freed by a young collection inside the cycle. The
+    /// marker takes the dropped word from the log after the mapping is gone.
+    #[test]
+    fn a_logged_word_may_name_a_mapping_that_is_gone() {
+        set_verify(false);
+        cmark::configure(true, 0, 0);
+        cmark::end_by_row_in_tests();
+        let mut h = CmHost::default();
+        let (p, kids) = family();
+        h.roots.push(p);
+        let big = super::young(2 * REGION, false);
+        init(kids[0], 1, big);
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        put(kids[0], 1, 0);
+        assert!(contains(big), "alive until a young collection judges it");
+        collect_young(&mut h);
+        assert!(!contains(big), "its mapping is gone");
+        assert!(cmark::phase() == cmark::Phase::Marking);
+        cmark::run_to_end();
+        collect_end(&mut h);
+        sweep::finish(&mut |_| {});
+        assert!(kids.iter().all(|&k| is_cell_start(k)));
+    }
+
     /// Plain object: a slot is overwritten; the old value lives on in a "register".
     #[test]
     fn store_into_an_old_object() {
