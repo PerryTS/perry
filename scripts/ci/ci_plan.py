@@ -25,6 +25,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from functools import cache
@@ -94,7 +95,7 @@ JOBS: dict[str, Job] = {
     "clippy": Job(ALL, ("*",), ("scripts/check/check_auto_optimize_features.sh",)),
     "warnings": Job(ALL, ("*",)),
     "windows-check": Job(ALL, ("perry-runtime", "perry-stdlib")),
-    "cargo-test": Job(ALL, selector="changed crates and their users"),
+    "cargo-test": Job(ALL, selector="changed crates, the crates that use them, and those whose unit tests read a changed file"),
     "e2e-scoped": Job(PR, selector="changed suites of `crates/*/tests/`"),
     "parity-scoped": Job(PR, selector="folders of `test_owners.py`"),
     "gap-suite-build": Job(ALL, selector="when a job below links it"),
@@ -260,6 +261,36 @@ def is_test_only(path: str) -> bool:
             and path.endswith(".rs"))
 
 
+@cache
+def embedded() -> dict[str, set[str]]:
+    """Paths outside `src/` that the sources of a crate name, and the crates that name them.
+
+    Unit tests compile cases and fixtures in with `include_str!`, or read them from the
+    manifest directory. In `concat!("../dir/", $name, ".ts")` the name is another literal.
+    """
+    found: dict[str, set[str]] = {}
+    for folder, package in crate_dirs().items():
+        crate = f"crates/{folder}"
+        for source in (REPO / crate / "src").rglob("*.rs"):
+            text = source.read_text(encoding="utf-8")
+            here = source.parent.relative_to(REPO).as_posix()
+            for name in re.findall(r'"/?((?:\.\./)+[^"\s{}]+|tests/[^"\s{}]+)"', text):
+                rests = re.findall(r'"([\w-][\w./-]*)"', text) if name.endswith("/") else [""]
+                for base in (here, crate, "."):
+                    for rest in rests:
+                        path = os.path.normpath(os.path.join(base, name + rest))
+                        if "/" in path and path != crate and not path.startswith(("../", crate + "/src")):
+                            found.setdefault(path, set()).add(package)
+    return found
+
+
+def embedders(path: str) -> set[str]:
+    """The crates whose unit tests may read this file."""
+    parts = path.split("/")
+    names = ["/".join(parts[:n]) for n in range(2, len(parts) + 1)] + [os.path.splitext(path)[0]]
+    return set().union(*(embedded().get(name, ()) for name in names))
+
+
 def is_unknown(path: str) -> bool:
     """No rule says what this path can break, so it can break everything."""
     if matches(path, LOUD):
@@ -273,7 +304,8 @@ def test_packages(changed: list[str], full: bool) -> list[dict[str, str]]:
     """The legs of cargo-test: a shard and its packages."""
     if full:
         return [{"shard": "full", "packages": " ".join(sorted(ci_test_scope._testable_members(metadata())))}]
-    packages = ci_test_scope.select([p for p in changed if not is_test_only(p)], metadata())
+    packages = set(ci_test_scope.select([p for p in changed if not is_test_only(p)], metadata()))
+    packages |= set().union(*map(embedders, changed)) & set(ci_test_scope._testable_members(metadata()))
     legs: dict[str, list[str]] = {}
     for name in ci_test_scope.with_tests(packages, metadata()):
         legs.setdefault(ci_test_scope.unit_shard(name), []).append(name)

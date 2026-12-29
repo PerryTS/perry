@@ -73,14 +73,20 @@ class RouteTests(unittest.TestCase):
         self.assertNotIn("perry-codegen", tested("crates/perry-ext-zlib/src/lib.rs"))
         self.assertEqual(tested("crates/perry/tests/cli_smoke.rs"), set())
 
-    def test_a_fixture_of_the_unit_tests_runs_them(self):
-        for source, fixture in (("crates/perry-ext-http/src/tls_client.rs", "../tests/fixtures/ca2-cert.pem.b64"),
-                                ("crates/perry-codegen/src/wasi_toolchain.rs", "../tests/fixtures/wasm-eh-glob-620.ll")):
-            with self.subTest(fixture=fixture):
-                self.assertIn(f'include_str!("{fixture}")', (ROOT / source).read_text(encoding="utf-8"))
-                path = os.path.relpath((ROOT / source).parent / fixture, ROOT)
-                self.assertEqual(plan(event="pull_request", changed=[path])["cargo_test"],
-                                 plan(event="pull_request", changed=[source])["cargo_test"])
+    def test_a_file_that_unit_tests_read_runs_them(self):
+        for path, package in (
+            ("crates/perry-ext-http/tests/fixtures/ca2-cert.pem.b64", "perry-ext-http"),
+            ("crates/perry-codegen/tests/fixtures/wasm-eh-glob-620.ll", "perry-codegen"),
+            ("crates/perry-tls-session/tests/test-cert.pem", "perry-stdlib"),
+            ("tests/parity/language/array/gc/derived-push-loop.ts", "perry-codegen"),
+            ("tests/parity/language/array/array-accessor-call-order.ts", "perry-wpfacts"),  # by concat!
+            ("tests/fixtures/programs/fixtures/zlib-bomb-100mb.gz", "perry-ext-zlib"),
+        ):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file())
+                result = plan(event="pull_request", changed=[path])
+                self.assertIn("cargo-test", result["jobs"])
+                self.assertIn(package, " ".join(leg["packages"] for leg in result["cargo_test"]["legs"]).split())
 
     def test_program_jobs_have_their_builds(self):
         for tier in ci_plan.TIERS:

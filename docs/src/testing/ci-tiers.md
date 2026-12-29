@@ -28,7 +28,7 @@ macOS.
 | `clippy` | any crate that builds on Linux; `scripts/check/check_auto_optimize_features.sh` | yes | yes |
 | `warnings` | any crate that builds on Linux | yes | yes |
 | `windows-check` | what `perry-runtime`, `perry-stdlib` is built from | yes | yes |
-| `cargo-test` | changed crates and their users | yes | yes |
+| `cargo-test` | changed crates, the crates that use them, and those whose unit tests read a changed file | yes | yes |
 | `e2e-scoped` | changed suites of `crates/*/tests/` |  |  |
 | `parity-scoped` | folders of `test_owners.py` |  |  |
 | `gap-suite-build`, `gap-suite-build-instr` | when a job below links it | yes | yes |
@@ -52,7 +52,8 @@ old. In a path, `*` also matches `/`.
 On a pull request the changed files decide:
 
 - **A crate** runs the jobs that build it, as `cargo metadata` knows them. `cargo-test` runs its unit
-  tests and those of the crates that use it. Nobody keeps a list.
+  tests and those of the crates that use it. A case or fixture that unit tests read, with
+  `include_str!` for example, runs those tests too. Nobody keeps a list.
 - **Program cases:** `parity-scoped` runs the ones you changed and those of the source you changed,
   by the table in `scripts/ci/test_owners.py`. Source that belongs to no subject, such as the
   compiler or the heap, runs all of `language/` and `typescript/` in `gap-suite`.
