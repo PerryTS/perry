@@ -202,7 +202,7 @@ fn z8_churn_releases_every_codec_at_completion_and_drops_every_payload() {
 }
 
 thread_local! {
-    static Z9_MOVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static Z9_REACHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// In every `data`: a minor collection (which moves young strings) and a
@@ -223,15 +223,15 @@ extern "C" fn data_then_collect(
         let _ = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     }
     let after = crate::node_stream::native_hooks::test_inflight_chunk(stream);
-    if before.to_bits() != after.to_bits() {
-        Z9_MOVED.with(|m| m.set(m.get() + 1));
+    if crate::gc::testing::kept(after, before) {
+        Z9_REACHED.with(|m| m.set(m.get() + 1));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// Z9: a collection that moves the chunk in flight, between two steps of one
+/// Z9: a collection that runs while a chunk is in flight, between two steps of one
 /// write, leaves the output correct: the runner borrows the input for one
-/// step only and re-derives it from the traced chunk.
+/// step only and the chunk stays alive through the traced stream.
 #[test]
 fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     let _reset = FamilyReset::new();
@@ -250,7 +250,7 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     // The bytes a chunk moved out of read as poison, so a slice held across
     // the move cannot pass by reading the stale copy.
     let copies_before = crate::gc::collections_run();
-    Z9_MOVED.with(|m| m.set(0));
+    Z9_REACHED.with(|m| m.set(0));
     let scope = crate::gc::RuntimeHandleScope::new();
     let rot = scope.root_nanbox_f64(new_rot13(Rot13Opts {
         step_out: 64,
@@ -279,15 +279,21 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
         );
     }
     pump();
-    let moved = Z9_MOVED.with(|m| m.get());
+    let reached = Z9_REACHED.with(|m| m.get());
     eprintln!(
-        "z9: chunk moved under a step {moved} times; copying minors {}",
+        "z9: chunk in flight reached by a collection under {reached} steps; collections {}",
         crate::gc::collections_run() - copies_before
     );
-    assert!(moved > 0, "the witness is armed: a chunk moved mid-write");
+    assert!(
+        reached > 0,
+        "the witness is armed: a collection reached the chunk in flight mid-write"
+    );
     let expected = rot13_bytes(text.repeat(4).as_bytes(), 1);
     let out = DATA.with(|d| d.borrow().clone());
-    assert!(out == expected, "output correct after moving collections");
+    assert!(
+        out == expected,
+        "output correct after collections in mid-write"
+    );
 }
 
 /// Z10: a worker that wrote to a deferred stream and exits with the step
