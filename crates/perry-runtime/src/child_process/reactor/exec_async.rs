@@ -22,18 +22,12 @@ use super::*;
 pub(in crate::child_process) fn cp_exec_async(
     command: Command,
     cmd_str: String,
-    public_spawnfile: Option<String>,
+    file: String,
     cb_val: f64,
     run_options: CpRunOptions,
     mode: CpOutput,
     abort_signal: Option<f64>,
 ) -> f64 {
-    // `ChildProcess.spawnfile`, and the `syscall`/`path`/message of a launch
-    // error: the file as the caller of execFile named it, where `command` may
-    // hold the path found for it (`cp_command_for_program`); exec's shell.
-    let file =
-        public_spawnfile.unwrap_or_else(|| command.get_program().to_string_lossy().into_owned());
-
     let timeout = run_options.timeout();
     let kill_signal = run_options.kill_signal();
     let methods: [(&str, CpFn); 11] = [

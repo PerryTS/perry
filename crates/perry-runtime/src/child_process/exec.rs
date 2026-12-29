@@ -47,8 +47,10 @@ fn exec_sync(cmd_ptr: *const StringHeader, options: f64) -> Result<f64, CpSyncTh
     };
     validate::cp_validate_no_null_bytes("command", &cmd_str);
 
+    validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
+
     // Execute the command using the shell, honoring `cwd`/`env` options.
-    let mut command = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    let (mut command, _) = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
 
     let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
@@ -295,7 +297,8 @@ pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64,
     // `arg1` slot (`exec(cmd, options, cb)`); when `arg1` is the callback
     // (`exec(cmd, cb)`) it's a closure, so `cp_apply_options` no-ops. `cwd`/
     // `env` from the options are applied here.
-    let mut command = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
+    validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
+    let (mut command, shell) = options::cp_shell_command(&cmd_str, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
@@ -304,7 +307,7 @@ pub extern "C" fn js_child_process_exec(cmd_ptr: *const StringHeader, arg1: f64,
     reactor::cp_exec_async(
         command,
         cmd_str,
-        None,
+        shell,
         cb.get_nanbox_f64(),
         run_options,
         mode,
@@ -335,7 +338,7 @@ fn exec_file_arguments(args: f64, opts: f64, cb: f64) -> (f64, f64, f64) {
 // `execFile(file, args, options, callback)`: rule R-SPAWN (reactor.rs); the callback sits in arg 1, 2 or 3.
 crate::realm_decl! { "node:child_process.execFile", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); calls(arg(1), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [prim(null) | unknown, prim(str) | fresh(Buffer.prototype), prim(str) | fresh(Buffer.prototype)], throws = host); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.execFile(file[, args][, options][, callback])` — like `exec`
-/// but runs `file` directly (no shell). The callback fires with
+/// but runs `file` directly, or through the shell with a `shell` option. The callback fires with
 /// `(err, stdout, stderr)`. On failure the error carries
 /// `code`/`signal`/`killed`/`cmd`. Returns the ChildProcess, with or without a
 /// callback.
@@ -372,8 +375,9 @@ pub extern "C" fn js_child_process_exec_file(
     let abort_signal =
         cp_read_abort_signal(opts.get_nanbox_f64()).map(|signal| scope.root_nanbox_f64(signal));
 
-    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
-    command.args(&arg_strs);
+    validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
+    let (mut command, program) =
+        options::cp_file_command(&file_str, &arg_strs, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
 
@@ -383,7 +387,7 @@ pub extern "C" fn js_child_process_exec_file(
     reactor::cp_exec_async(
         command,
         cp_file_cmd_display(&file_str, &arg_strs),
-        Some(file_str),
+        program,
         cb.get_nanbox_f64(),
         run_options,
         mode,
@@ -394,7 +398,7 @@ pub extern "C" fn js_child_process_exec_file(
 // `execFileSync(file, args, options)`: rule R-SPAWN (reactor.rs).
 crate::realm_decl! { "node:child_process.execFileSync", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | unknown); stores(fresh); returns(prim(str) | fresh(Buffer.prototype) | prim(null)) } }
 /// `child_process.execFileSync(file[, args][, options])` — runs `file`
-/// directly (no shell) and returns its stdout (Buffer by default, string with
+/// directly, or through the shell with a `shell` option, and returns its stdout (Buffer by default, string with
 /// an `encoding` option). Throws on a non-zero exit / spawn failure, carrying
 /// the same shape as `execSync`. Returns a NaN-boxed value. #1780/#1937/#1938.
 #[unsafe(no_mangle)]
@@ -422,8 +426,8 @@ fn exec_file_sync(file_ptr: i64, args_val: f64, opts_val: f64) -> Result<f64, Cp
     if file_str.is_empty() {
         return Ok(cp_box_output(b"", &mode));
     }
-    let mut command = cp_command_for_program(&file_str, opts.get_nanbox_f64());
-    command.args(&arg_strs);
+    validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
+    let (mut command, _) = options::cp_file_command(&file_str, &arg_strs, opts.get_nanbox_f64());
     cp_apply_argv0(&mut command, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     let run_options = cp_read_sync_stdio_run_options(opts.get_nanbox_f64());
@@ -476,15 +480,11 @@ extern "C" fn cp_promise_settle_cb(
 /// `command` through the async exec reactor (#4912). Returns the NaN-boxed
 /// pending promise. The settle closure (and through it the promise) is kept
 /// alive by the reactor's exec-callback GC root.
-fn cp_promisified_run(
-    command: Command,
-    cmd_str: String,
-    public_spawnfile: Option<String>,
-    opts: f64,
-) -> f64 {
+fn cp_promisified_run(command: Command, cmd_str: String, program: String, opts: f64) -> f64 {
     // The option Gets can run a getter, and the promise allocates.
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts);
+    validate::cp_validate_exec_kill_signal(opts.get_nanbox_f64());
     let run_options = cp_read_async_run_options(opts.get_nanbox_f64());
     // promisify(exec)/promisify(execFile) yield string stdout/stderr (utf8).
     let mode = cp_read_output_mode(opts.get_nanbox_f64(), true);
@@ -501,7 +501,7 @@ fn cp_promisified_run(
     let child = reactor::cp_exec_async(
         command,
         cmd_str,
-        public_spawnfile,
+        program,
         cb_val,
         run_options,
         mode,
@@ -524,9 +524,9 @@ extern "C" fn cp_promisified_exec(
 ) -> f64 {
     validate::cp_validate_command(cmd_val, "command");
     let cmd = cp_value_to_string(cmd_val).unwrap_or_default();
-    let mut command = options::cp_shell_command(&cmd, opts);
+    let (mut command, shell) = options::cp_shell_command(&cmd, opts);
     cp_apply_options(&mut command, opts);
-    cp_promisified_run(command, cmd, None, opts)
+    cp_promisified_run(command, cmd, shell, opts)
 }
 
 extern "C" fn cp_promisified_exec_file(
@@ -544,13 +544,12 @@ extern "C" fn cp_promisified_exec_file(
     let file = cp_value_to_string(file_val).unwrap_or_default();
     let arg_strs = cp_args_from_value(validate::cp_validate_args(args_val));
     validate::cp_validate_exec_file_options(opts.get_nanbox_f64());
-    let mut command = cp_command_for_program(&file, opts.get_nanbox_f64());
-    command.args(&arg_strs);
+    let (mut command, program) = options::cp_file_command(&file, &arg_strs, opts.get_nanbox_f64());
     cp_apply_options(&mut command, opts.get_nanbox_f64());
     cp_promisified_run(
         command,
         cp_file_cmd_display(&file, &arg_strs),
-        Some(file),
+        program,
         opts.get_nanbox_f64(),
     )
 }
