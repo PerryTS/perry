@@ -24,7 +24,7 @@ pub(super) fn emit(llmod: &mut LlModule, module_prefix: &str, imports: &CrossMod
             namespace,
             member,
         );
-        let getter_name = crate::symbol_names::function(&source_prefix, &origin);
+        let getter_name = crate::symbol_names::function(source_prefix, origin);
         llmod.declare_function(&getter_name, DOUBLE, &[]);
         let wrapper = llmod.define_function(
             wrapper_name,

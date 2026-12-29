@@ -1004,7 +1004,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                             .cloned()
                             .unwrap_or_else(|| {
                                 crate::symbol_names::method(
-                                    &module_prefix,
+                                    module_prefix,
                                     &class.name,
                                     &method.name,
                                 )

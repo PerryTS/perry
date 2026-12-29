@@ -707,13 +707,13 @@ pub(crate) fn class_prototype_object_addr_index_rekey(old: usize, new: usize) {
     }
     CLASS_PROTOTYPE_ADDR_COUNTS.with(|index| {
         let mut index = index.borrow_mut();
-        if old != 0 {
-            if let Some(count) = index.get_mut(&old) {
-                if *count == 1 {
-                    index.remove(&old);
-                } else {
-                    *count -= 1;
-                }
+        if old != 0
+            && let Some(count) = index.get_mut(&old)
+        {
+            if *count == 1 {
+                index.remove(&old);
+            } else {
+                *count -= 1;
             }
         }
         if new != 0 {
@@ -1328,15 +1328,15 @@ fn order_class_string_member_names(class_id: u32, is_static: bool, names: &mut V
 pub(crate) fn class_own_string_member_names(class_id: u32, is_static: bool) -> Vec<Vec<u8>> {
     let mut names = Vec::new();
     if is_static {
-        if let Ok(methods) = CLASS_STATIC_METHODS.read() {
-            if let Some(map) = methods.as_ref().and_then(|all| all.get(&class_id)) {
-                names.extend(map.keys().cloned());
-            }
+        if let Ok(methods) = CLASS_STATIC_METHODS.read()
+            && let Some(map) = methods.as_ref().and_then(|all| all.get(&class_id))
+        {
+            names.extend(map.keys().cloned());
         }
-        if let Ok(accessors) = CLASS_STATIC_ACCESSORS.read() {
-            if let Some(map) = accessors.as_ref().and_then(|all| all.get(&class_id)) {
-                names.extend(map.keys().cloned());
-            }
+        if let Ok(accessors) = CLASS_STATIC_ACCESSORS.read()
+            && let Some(map) = accessors.as_ref().and_then(|all| all.get(&class_id))
+        {
+            names.extend(map.keys().cloned());
         }
     } else {
         let _no_move = crate::gc::GcSuppressScope::new();
@@ -1720,9 +1720,11 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     if class_id == crate::wasi::CLASS_ID_WASI {
         crate::wasi_hook_slots::ensure_wasi_prototype_for_subclass();
         let proto = class_prototype_object(class_id);
-        return (!proto.is_null())
-            .then(|| crate::value::js_nanbox_pointer(proto as i64))
-            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+        return if !proto.is_null() {
+            crate::value::js_nanbox_pointer(proto as i64)
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        };
     }
     // A WeakMap's or WeakSet's id is a brand: its prototype is the intrinsic
     // one, which a declared holder would hide from every later instance.
@@ -1773,13 +1775,13 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     if !existing.is_null() {
         return crate::value::js_nanbox_pointer(existing as i64);
     }
-    if parent_proto_bits.is_some() {
-        if let Some(proto) = super::decl_prototype_birth::decl_prototype_born_final(
+    if parent_proto_bits.is_some()
+        && let Some(proto) = super::decl_prototype_birth::decl_prototype_born_final(
             class_id,
             parent_proto.get_nanbox_u64(),
-        ) {
-            return proto;
-        }
+        )
+    {
+        return proto;
     }
 
     // Inline room for `constructor` and every declared member, so the

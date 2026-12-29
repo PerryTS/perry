@@ -81,7 +81,7 @@ fn rollback_pair_matches(child: &ShapeRecord, parent: &ShapeRecord) -> bool {
     child.logical_key_count > 0
         && parent.logical_key_count + 1 == child.logical_key_count
         && child.object_kind().is_ordinary_layout()
-        && child.same_kind_as(&parent)
+        && child.same_kind_as(parent)
         && child.proto_id == parent.proto_id
         && child.semantic_generation == parent.semantic_generation
         && child.summary() == 0
@@ -157,7 +157,7 @@ pub(crate) unsafe fn publish_object_shape_last_key_rollback(
                 let expected = (*parent)
                     .constfn_infos()
                     .iter()
-                    .find(|info| u32::from(info.slot) == slot)
+                    .find(|info| info.slot == slot)
                     .map(|info| info.info);
                 if expected.is_none()
                     || crate::object::field_rep_store::constfn_store_info(bits) != expected

@@ -592,10 +592,11 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         } else {
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
-        if has_key_attrs && f < keys_len {
-            if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
-                field_val = gv;
-            }
+        if has_key_attrs
+            && f < keys_len
+            && let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
+        {
+            field_val = gv;
         }
         let field_after_to_json =
             member_scope.root_nanbox_f64(apply_to_json_keyed(field_val, key_h.get_nanbox_f64()));
@@ -1258,10 +1259,11 @@ pub(crate) unsafe fn stringify_object_pretty(
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         // Own accessor properties: serialize the getter's return value.
-        if has_key_attrs && f < keys_len {
-            if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
-                field_val = gv;
-            }
+        if has_key_attrs
+            && f < keys_len
+            && let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
+        {
+            field_val = gv;
         }
         if field_val.to_bits() == TAG_UNDEFINED || is_closure_value(field_val.to_bits()) {
             continue;
@@ -1645,10 +1647,11 @@ pub unsafe extern "C" fn js_json_stringify_full(
     // output `JSON.stringify(value)` produces; replacer/indent
     // require a real tree walk). The bench's 2-arg form (and most
     // real usage) hits this path.
-    if no_replacer && no_spacer {
-        if let Some(ptr) = try_stringify_lazy_array(value) {
-            return JSValue::string_ptr(ptr).bits() as i64;
-        }
+    if no_replacer
+        && no_spacer
+        && let Some(ptr) = try_stringify_lazy_array(value)
+    {
+        return JSValue::string_ptr(ptr).bits() as i64;
     }
     let _value_bits = value.to_bits();
 
@@ -1674,36 +1677,37 @@ pub unsafe extern "C" fn js_json_stringify_full(
         }
         None => spacer_f64,
     };
-    let indent_str: String;
+
     let spacer_bits = crate::value::flat_string_bits(spacer_f64.to_bits());
-    if spacer_bits == TAG_NULL || spacer_bits == TAG_UNDEFINED || spacer_bits == TAG_FALSE {
-        indent_str = String::new();
-    } else if crate::value::is_heap_string_bits(spacer_bits) {
-        let sp_ptr = (spacer_bits & POINTER_MASK) as *const StringHeader;
-        // Spec §25.5.2 step 7a: only first 10 UTF-16 code units of string space are used.
-        // A `String` gap cannot hold a lone surrogate; it becomes U+FFFD.
-        let full = bytes_from_header(sp_ptr)
-            .map(crate::string::wtf8::to_string_lossy)
-            .unwrap_or_default();
-        indent_str = truncate_to_10_utf16_units(&full);
-    } else if crate::value::is_short_string_bits(spacer_bits) {
-        // v0.5.213 SSO: spacer passed as inline short string
-        // (e.g. `JSON.stringify(obj, null, "  ")` where "  " is 2
-        // bytes — fits SSO). Decode into scratch, copy into the
-        // indent_str buffer for the formatter.
-        let jsval = JSValue::from_bits(spacer_bits);
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let n = jsval.short_string_to_buf(&mut scratch);
-        // SSO strings are at most 5 bytes, always ≤ 10 UTF-16 code units; no truncation needed.
-        indent_str = std::str::from_utf8(&scratch[..n]).unwrap_or("").to_string();
-    } else if spacer_bits == TAG_TRUE {
-        indent_str = String::new();
-    } else {
-        // Number — use that many spaces (clamped to 10)
-        let n = spacer_f64 as usize;
-        let n = n.min(10);
-        indent_str = " ".repeat(n);
-    }
+    let indent_str: String =
+        if spacer_bits == TAG_NULL || spacer_bits == TAG_UNDEFINED || spacer_bits == TAG_FALSE {
+            String::new()
+        } else if crate::value::is_heap_string_bits(spacer_bits) {
+            let sp_ptr = (spacer_bits & POINTER_MASK) as *const StringHeader;
+            // Spec §25.5.2 step 7a: only first 10 UTF-16 code units of string space are used.
+            // A `String` gap cannot hold a lone surrogate; it becomes U+FFFD.
+            let full = bytes_from_header(sp_ptr)
+                .map(crate::string::wtf8::to_string_lossy)
+                .unwrap_or_default();
+            truncate_to_10_utf16_units(&full)
+        } else if crate::value::is_short_string_bits(spacer_bits) {
+            // v0.5.213 SSO: spacer passed as inline short string
+            // (e.g. `JSON.stringify(obj, null, "  ")` where "  " is 2
+            // bytes — fits SSO). Decode into scratch, copy into the
+            // indent_str buffer for the formatter.
+            let jsval = JSValue::from_bits(spacer_bits);
+            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            let n = jsval.short_string_to_buf(&mut scratch);
+            // SSO strings are at most 5 bytes, always ≤ 10 UTF-16 code units; no truncation needed.
+            std::str::from_utf8(&scratch[..n]).unwrap_or("").to_string()
+        } else if spacer_bits == TAG_TRUE {
+            String::new()
+        } else {
+            // Number — use that many spaces (clamped to 10)
+            let n = spacer_f64 as usize;
+            let n = n.min(10);
+            " ".repeat(n)
+        };
     let use_pretty = !indent_str.is_empty();
 
     // Determine replacer type

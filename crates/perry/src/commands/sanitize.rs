@@ -496,7 +496,7 @@ mod tests {
         // produce an output bounded by `input.len() + 1` (the
         // possible leading `_`). This keeps the sanitizer usable on
         // attacker-supplied data without DOS surface.
-        let raw: String = std::iter::repeat('@').take(100_000).collect();
+        let raw: String = std::iter::repeat_n('@', 100_000).collect();
         let out = sanitize_for_linker_argv(&raw);
         assert!(out.len() <= raw.len() + 1);
     }

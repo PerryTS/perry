@@ -864,13 +864,13 @@ pub fn transform_generator_function_with_extra_captures(
         }
     }
     for route in &catches {
-        if let (Some(param_id), Some(param_name)) = (route.param_id, route.param_name.as_ref()) {
-            if !hoisted.iter().any(|(id, _, _)| *id == param_id) {
-                // Lifted catch routes run in the async throw arm, outside
-                // codegen's normal Stmt::Try catch binding path, so their
-                // params need cross-state boxes.
-                hoisted.push((param_id, param_name.clone(), Type::Any));
-            }
+        if let (Some(param_id), Some(param_name)) = (route.param_id, route.param_name.as_ref())
+            && !hoisted.iter().any(|(id, _, _)| *id == param_id)
+        {
+            // Lifted catch routes run in the async throw arm, outside
+            // codegen's normal Stmt::Try catch binding path, so their
+            // params need cross-state boxes.
+            hoisted.push((param_id, param_name.clone(), Type::Any));
         }
     }
 

@@ -56,7 +56,7 @@ pub(crate) fn path_to_file_url_string(path: &str, windows: bool) -> String {
             // inputs pass through resolution unchanged (modulo
             // normalization).
             let preserve_trailing_sep = path.ends_with('\\') || path.ends_with('/');
-            let mut resolved = crate::path::resolve_win32_str(&path);
+            let mut resolved = crate::path::resolve_win32_str(path);
             if preserve_trailing_sep && !resolved.ends_with('\\') {
                 resolved.push('\\');
             }
@@ -69,7 +69,7 @@ pub(crate) fn path_to_file_url_string(path: &str, windows: bool) -> String {
             }
         }
     } else {
-        let resolved = resolve_path_to_file_url_posix(&path);
+        let resolved = resolve_path_to_file_url_posix(path);
         let encoded = encode_file_url_path(&resolved);
         if encoded.starts_with('/') {
             format!("file://{}", encoded)
@@ -99,16 +99,16 @@ pub(crate) fn module_base_to_path(base_f64: f64) -> Option<String> {
         }
         return Some(s);
     }
-    if let Some(obj) = object_from_f64(base_f64) {
-        if is_url_object_shape(obj) {
-            return Some(
-                String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(
-                    base_f64,
-                    cfg!(windows),
-                ))
-                .into_owned(),
-            );
-        }
+    if let Some(obj) = object_from_f64(base_f64)
+        && is_url_object_shape(obj)
+    {
+        return Some(
+            String::from_utf8_lossy(&crate::url_hooks::file_url_to_path_bytes(
+                base_f64,
+                cfg!(windows),
+            ))
+            .into_owned(),
+        );
     }
     None
 }

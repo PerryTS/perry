@@ -65,7 +65,7 @@ pub(super) fn register(
                 // consumer code calls that getter.
                 if perry_hir::is_native_module_specifier(ns_src) {
                     let declaring_prefix = compute_module_prefix(
-                        &ns_scan_path,
+                        ns_scan_path,
                         &ctx.project_root,
                         &ctx.module_prefix_overrides,
                     );
@@ -154,14 +154,15 @@ pub(super) fn register(
                         .get(&ns_target_str)
                         .and_then(|m| m.get(export_name))
                         .cloned();
-                    if let Some(ref origin_name) = resolved_origin_name {
-                        if flat && origin_name != export_name {
-                            // Issue #5927: `or_insert` — see
-                            // the matching rationale above.
-                            import_function_origin_names
-                                .entry(export_name.clone())
-                                .or_insert_with(|| origin_name.clone());
-                        }
+                    if let Some(ref origin_name) = resolved_origin_name
+                        && flat
+                        && origin_name != export_name
+                    {
+                        // Issue #5927: `or_insert` — see
+                        // the matching rationale above.
+                        import_function_origin_names
+                            .entry(export_name.clone())
+                            .or_insert_with(|| origin_name.clone());
                     }
                     // Issue #5924: unconditionally register
                     // every member under the per-namespace
@@ -209,7 +210,7 @@ pub(super) fn register(
                             .unwrap_or_else(|| export_name.clone()),
                     );
                     let scoped_func_key =
-                        perry_codegen::namespace_member_func_key(&local_name, export_name);
+                        perry_codegen::namespace_member_func_key(local_name, export_name);
                     if let Some(&param_count) = exported_func_param_counts.get(&func_key) {
                         if flat {
                             imported_param_counts.insert(export_name.clone(), param_count);
@@ -271,7 +272,7 @@ pub(super) fn register(
                             .unwrap_or(false)
                     {
                         imported_vars.insert(perry_codegen::namespace_member_var_key(
-                            &local_name,
+                            local_name,
                             export_name,
                         ));
                     }
@@ -289,7 +290,7 @@ pub(super) fn register(
                     if let Some(class) = imported_class {
                         let class_prefix = canonical_class_source_prefix(
                             class,
-                            &class_canonical_path,
+                            class_canonical_path,
                             &ctx.project_root,
                             &ctx.module_prefix_overrides,
                             &origin_prefix,
@@ -303,8 +304,8 @@ pub(super) fn register(
                             class,
                             class_prefix,
                             local_alias,
-                            proven_this_methods_for_import(class, &class_proven_this_methods),
-                            proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                            proven_this_methods_for_import(class, class_proven_this_methods),
+                            proven_this_methods_for_import(class, class_proven_this_tower_methods),
                         );
                         imported_class.namespace = Some(local_name.clone());
                         imported_classes.push(imported_class);

@@ -41,12 +41,11 @@ pub(crate) fn gc_heap_budget_bytes() -> Option<usize> {
         // The heap budget is the collector's own sizing (first asked by an
         // allocation slow path, outside any collection).
         crate::snap_funnel!(Gc);
-        if let Ok(v) = std::env::var("PERRY_GC_HEAP_LIMIT") {
-            if let Ok(mb) = v.trim().parse::<u64>() {
-                if mb > 0 {
-                    return Some((mb as usize).saturating_mul(1024 * 1024));
-                }
-            }
+        if let Ok(v) = std::env::var("PERRY_GC_HEAP_LIMIT")
+            && let Ok(mb) = v.trim().parse::<u64>()
+            && mb > 0
+        {
+            return Some((mb as usize).saturating_mul(1024 * 1024));
         }
         let mut budget: Option<usize> = None;
         let mut consider = |candidate: f64| {

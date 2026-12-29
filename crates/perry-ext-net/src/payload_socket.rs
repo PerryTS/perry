@@ -841,16 +841,15 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     let state = scope.root_nanbox(state(owner.get()));
     if own == socket {
         let wrapper = scope.root_nanbox(p::record_get(state.get(), "tlsWrapper"));
-        if let Ok(wrapper_link) = p::socket_link(wrapper.get()) {
-            if wrapper.get().to_bits() != owner.get().to_bits()
+        if let Ok(wrapper_link) = p::socket_link(wrapper.get())
+            && wrapper.get().to_bits() != owner.get().to_bits()
                 && link(wrapper.get()) == socket
                 // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates
                 // the family without dereferencing a disposed payload.
                 && unsafe { np::link_lifecycle(wrapper_link, &SOCKET) } == Ok(np::Lifecycle::Open)
-            {
-                destroy(wrapper.get(), error_value.get());
-                return owner.get();
-            }
+        {
+            destroy(wrapper.get(), error_value.get());
+            return owner.get();
         }
     }
     // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates the family
@@ -1282,10 +1281,9 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
                 } else if write_snapshot
                     .as_ref()
                     .is_some_and(|snapshot| super::payload_io::matches(socket, snapshot))
+                    && let Ok(payload) = p::socket_ptr(socket)
                 {
-                    if let Ok(payload) = p::socket_ptr(socket) {
-                        (*payload).ext.queued = queued;
-                    }
+                    (*payload).ext.queued = queued;
                 }
             },
             Err(failure) => {
@@ -1643,10 +1641,10 @@ unsafe extern "C" fn drain_end_tick(closure: *const RawClosureHeader, _: JsThis)
         let current = p::socket_core(socket)
             .ok()
             .and_then(|core| tl::link_handle_parts(&mut *core, socket));
-        if current == Some(parts) {
-            if let Some(user) = take_drained_end(socket) {
-                super::payload_io::shutdown(owner.get(), user);
-            }
+        if current == Some(parts)
+            && let Some(user) = take_drained_end(socket)
+        {
+            super::payload_io::shutdown(owner.get(), user);
         }
         p::undefined()
     }

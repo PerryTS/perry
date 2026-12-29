@@ -286,13 +286,12 @@ fn fill_defaults_in_expr(expr: &mut Expr, cx: &DefaultFill) {
             // function shape is final, so pad up to the rest boundary. Skip
             // synth-`arguments` callees (codegen pads those) and never inflate
             // a call that already supplies enough args.
-            if let Expr::FuncRef(func_id) = callee.as_ref() {
-                if let Some(&(fill_end, has_synth_args)) = cx.funcs.get(func_id) {
-                    if !has_synth_args {
-                        for _ in args.len()..fill_end {
-                            args.push(Expr::Undefined);
-                        }
-                    }
+            if let Expr::FuncRef(func_id) = callee.as_ref()
+                && let Some(&(fill_end, has_synth_args)) = cx.funcs.get(func_id)
+                && !has_synth_args
+            {
+                for _ in args.len()..fill_end {
+                    args.push(Expr::Undefined);
                 }
             }
         }

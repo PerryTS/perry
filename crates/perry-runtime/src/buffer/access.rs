@@ -146,10 +146,10 @@ unsafe fn typed_array_lanes_as_bytes(
     ptr: *const crate::typedarray_hook_slots::TypedArrayHeader,
     source_len: usize,
 ) -> Vec<u8> {
-    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize) {
-        if crate::typedarray_hook_slots::bigint::is_bigint_kind(kind) {
-            crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
-        }
+    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
+        && crate::typedarray_hook_slots::bigint::is_bigint_kind(kind)
+    {
+        crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
     }
     (0..source_len as i32)
         .map(|i| to_uint8(crate::typedarray_hook_slots::js_typed_array_get(ptr, i)))

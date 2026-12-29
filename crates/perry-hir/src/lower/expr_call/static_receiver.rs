@@ -41,12 +41,11 @@ pub(super) fn static_receiver_class(
         if matches!(cur, ast::Expr::Array(_)) {
             return Some("Array");
         }
-        if let ast::Expr::Ident(ident) = cur {
-            if let Some(ty) = ctx.lookup_local_type(ident.sym.as_ref()) {
-                if matches!(ty, Type::Array(_) | Type::Tuple(_)) {
-                    return Some("Array");
-                }
-            }
+        if let ast::Expr::Ident(ident) = cur
+            && let Some(ty) = ctx.lookup_local_type(ident.sym.as_ref())
+            && matches!(ty, Type::Array(_) | Type::Tuple(_))
+        {
+            return Some("Array");
         }
     }
     if let ast::Expr::New(new_expr) = obj {
@@ -115,20 +114,20 @@ pub(super) fn static_receiver_class(
                 _ => None,
             };
         }
-        if let ast::Expr::Member(member) = new_expr.callee.as_ref() {
-            if let ast::MemberProp::Ident(prop) = &member.prop {
-                let module_name = match member.obj.as_ref() {
-                    ast::Expr::Ident(obj) => ctx.lookup_builtin_module_alias(obj.sym.as_ref()),
-                    _ => None,
+        if let ast::Expr::Member(member) = new_expr.callee.as_ref()
+            && let ast::MemberProp::Ident(prop) = &member.prop
+        {
+            let module_name = match member.obj.as_ref() {
+                ast::Expr::Ident(obj) => ctx.lookup_builtin_module_alias(obj.sym.as_ref()),
+                _ => None,
+            };
+            if module_name == Some("net")
+                && matches!(prop.sym.as_ref(), "BlockList" | "SocketAddress")
+            {
+                return match prop.sym.as_ref() {
+                    "BlockList" => Some("BlockList"),
+                    _ => Some("SocketAddress"),
                 };
-                if module_name == Some("net")
-                    && matches!(prop.sym.as_ref(), "BlockList" | "SocketAddress")
-                {
-                    return match prop.sym.as_ref() {
-                        "BlockList" => Some("BlockList"),
-                        _ => Some("SocketAddress"),
-                    };
-                }
             }
         }
     }
@@ -141,25 +140,24 @@ pub(super) fn static_receiver_class(
     if matches!(obj, ast::Expr::Object(_)) {
         return Some("Object");
     }
-    if let ast::Expr::Call(call) = obj {
-        if let ast::Callee::Expr(callee) = &call.callee {
-            if let ast::Expr::Member(m) = callee.as_ref() {
-                if matches!(m.obj.as_ref(), ast::Expr::Ident(o) if o.sym.as_ref() == "Object")
-                    && matches!(&m.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "create")
-                {
-                    return Some("Object");
-                }
-                // #1387: `performance.mark(...).toJSON()` /
-                // `performance.measure(...).toJSON()` — the entry is a plain
-                // shaped object, not a Date. Classify as "Object" so the
-                // ambiguous-Date arms are skipped and the call reaches the
-                // synthesized PerformanceEntry#toJSON.
-                if matches!(m.obj.as_ref(), ast::Expr::Ident(o) if o.sym.as_ref() == "performance")
-                    && matches!(&m.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "mark" || p.sym.as_ref() == "measure")
-                {
-                    return Some("Object");
-                }
-            }
+    if let ast::Expr::Call(call) = obj
+        && let ast::Callee::Expr(callee) = &call.callee
+        && let ast::Expr::Member(m) = callee.as_ref()
+    {
+        if matches!(m.obj.as_ref(), ast::Expr::Ident(o) if o.sym.as_ref() == "Object")
+            && matches!(&m.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "create")
+        {
+            return Some("Object");
+        }
+        // #1387: `performance.mark(...).toJSON()` /
+        // `performance.measure(...).toJSON()` — the entry is a plain
+        // shaped object, not a Date. Classify as "Object" so the
+        // ambiguous-Date arms are skipped and the call reaches the
+        // synthesized PerformanceEntry#toJSON.
+        if matches!(m.obj.as_ref(), ast::Expr::Ident(o) if o.sym.as_ref() == "performance")
+            && matches!(&m.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "mark" || p.sym.as_ref() == "measure")
+        {
+            return Some("Object");
         }
     }
     if let ast::Expr::Ident(ident) = obj {

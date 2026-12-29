@@ -772,13 +772,11 @@ pub fn count_for_of_sites(stmts: &[Stmt]) -> (usize, usize) {
                 all += 1;
                 if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } =
                     subject.as_ref()
-                {
-                    if args.len() == 1
-                        && matches!(callee.as_ref(),
+                    && args.len() == 1
+                    && matches!(callee.as_ref(),
                             Expr::PropertyGet { property, .. } if property == "segment")
-                    {
-                        segment += 1;
-                    }
+                {
+                    segment += 1;
                 }
             }
         }
@@ -1067,14 +1065,14 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
         body,
     } = unwrap_for_mut(&mut list[i + 1])
     {
-        if let Some(init_stmt) = init {
-            if let Stmt::Let { init: Some(e), .. } = init_stmt.as_mut() {
-                *e = pick(
-                    cur,
-                    extern_call("js_segments_view_next", vec![Expr::LocalGet(cur)]),
-                    extern_call("js_for_of_next", vec![Expr::LocalGet(iter_id)]),
-                );
-            }
+        if let Some(init_stmt) = init
+            && let Stmt::Let { init: Some(e), .. } = init_stmt.as_mut()
+        {
+            *e = pick(
+                cur,
+                extern_call("js_segments_view_next", vec![Expr::LocalGet(cur)]),
+                extern_call("js_for_of_next", vec![Expr::LocalGet(iter_id)]),
+            );
         }
         // `cur != 0 ? (R == 1) : !R.done`
         *condition = Some(pick(
@@ -1536,74 +1534,73 @@ fn rewrite_uses_in_expr(e: &mut Expr, seg: u32, cur: u32, fresh: &mut u32, out: 
     // `O.codePointAt(k)` -> `cur != 0 ? _code_point_at(cursor, k) : <original>`
     let e_original = e.clone();
     let mut replaced = None;
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
+    {
+        if property == "codePointAt"
+            && args.len() == 1
+            && matches!(object.as_ref(), Expr::LocalGet(id) if *id == seg)
         {
-            if property == "codePointAt"
-                && args.len() == 1
-                && matches!(object.as_ref(), Expr::LocalGet(id) if *id == seg)
-            {
-                // Guarded, NOT replaced. The loop body is shared between the
-                // accepted and declined paths, so the original expression must
-                // survive for the decline arm, where `O` holds a real string.
-                replaced = Some(pick(
-                    cur,
-                    extern_call(
-                        "js_segments_view_code_point_at",
-                        vec![Expr::LocalGet(cur), args[0].clone()],
-                    ),
-                    e_original.clone(),
-                ));
-                out.code_point_at += 1;
-            } else if property == "test"
-                && args.len() == 1
-                && matches!(&args[0], Expr::LocalGet(id) if *id == seg)
-                && !matches!(object.as_ref(), Expr::LocalGet(id) if *id == seg)
-            {
-                let t_recv = *fresh;
-                let t_res = *fresh + 1;
-                *fresh += 2;
-                out.decls
-                    .push(let_any(t_recv, "__segview_test_recv", Expr::Undefined));
-                out.decls
-                    .push(let_any(t_res, "__segview_test_res", Expr::Undefined));
-                let recv_expr = object.as_ref().clone();
-                let view_form = Expr::Sequence(vec![
-                    Expr::LocalSet(t_recv, Box::new(recv_expr)),
-                    Expr::LocalSet(
-                        t_res,
-                        Box::new(extern_call(
-                            "js_segments_view_regexp_test",
-                            vec![Expr::LocalGet(cur), Expr::LocalGet(t_recv)],
-                        )),
-                    ),
-                    Expr::Conditional {
-                        byte_offset: 0, /*HPOS*/
-                        condition: Box::new(is_undefined_cmp(t_res)),
-                        then_expr: Box::new(Expr::Call {
+            // Guarded, NOT replaced. The loop body is shared between the
+            // accepted and declined paths, so the original expression must
+            // survive for the decline arm, where `O` holds a real string.
+            replaced = Some(pick(
+                cur,
+                extern_call(
+                    "js_segments_view_code_point_at",
+                    vec![Expr::LocalGet(cur), args[0].clone()],
+                ),
+                e_original.clone(),
+            ));
+            out.code_point_at += 1;
+        } else if property == "test"
+            && args.len() == 1
+            && matches!(&args[0], Expr::LocalGet(id) if *id == seg)
+            && !matches!(object.as_ref(), Expr::LocalGet(id) if *id == seg)
+        {
+            let t_recv = *fresh;
+            let t_res = *fresh + 1;
+            *fresh += 2;
+            out.decls
+                .push(let_any(t_recv, "__segview_test_recv", Expr::Undefined));
+            out.decls
+                .push(let_any(t_res, "__segview_test_res", Expr::Undefined));
+            let recv_expr = object.as_ref().clone();
+            let view_form = Expr::Sequence(vec![
+                Expr::LocalSet(t_recv, Box::new(recv_expr)),
+                Expr::LocalSet(
+                    t_res,
+                    Box::new(extern_call(
+                        "js_segments_view_regexp_test",
+                        vec![Expr::LocalGet(cur), Expr::LocalGet(t_recv)],
+                    )),
+                ),
+                Expr::Conditional {
+                    byte_offset: 0, /*HPOS*/
+                    condition: Box::new(is_undefined_cmp(t_res)),
+                    then_expr: Box::new(Expr::Call {
+                        byte_end: 0,
+                        callee: Box::new(Expr::PropertyGet {
                             byte_end: 0,
-                            callee: Box::new(Expr::PropertyGet {
-                                byte_end: 0,
-                                object: Box::new(Expr::LocalGet(t_recv)),
-                                property: "test".to_string(),
-                                byte_offset: 0,
-                            }),
-                            args: vec![extern_call(
-                                "js_segments_view_segment",
-                                vec![Expr::LocalGet(cur)],
-                            )],
-                            type_args: vec![],
+                            object: Box::new(Expr::LocalGet(t_recv)),
+                            property: "test".to_string(),
                             byte_offset: 0,
-                            callee_text: None,
                         }),
-                        else_expr: Box::new(Expr::LocalGet(t_res)),
-                    },
-                ]);
-                replaced = Some(pick(cur, view_form, e_original.clone()));
-                out.regexp_test += 1;
-            }
+                        args: vec![extern_call(
+                            "js_segments_view_segment",
+                            vec![Expr::LocalGet(cur)],
+                        )],
+                        type_args: vec![],
+                        byte_offset: 0,
+                        callee_text: None,
+                    }),
+                    else_expr: Box::new(Expr::LocalGet(t_res)),
+                },
+            ]);
+            replaced = Some(pick(cur, view_form, e_original.clone()));
+            out.regexp_test += 1;
         }
     }
     if let Some(new_e) = replaced {

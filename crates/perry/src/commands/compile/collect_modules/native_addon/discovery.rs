@@ -89,10 +89,10 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
                 .get(&name)
                 .cloned()
                 .unwrap_or_default();
-            if !declared.is_empty() {
-                if let Some(owner) = approved_owner_package(ctx, &root, &name) {
-                    required.insert(owner);
-                }
+            if !declared.is_empty()
+                && let Some(owner) = approved_owner_package(ctx, &root, &name)
+            {
+                required.insert(owner);
             }
             for (entry, archives) in declared {
                 collect_linked_wasm_addon(ctx, &root, &entry, archives)?;
@@ -113,12 +113,11 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         let mut candidates = Vec::new();
         addon_files(&root, &root, &mut candidates)?;
         candidates.sort();
-        if !candidates.is_empty() {
-            if let Some(owner) = package_name_from_package_json(&root)
+        if !candidates.is_empty()
+            && let Some(owner) = package_name_from_package_json(&root)
                 .and_then(|name| approved_owner_package(ctx, &root, &name))
-            {
-                required.insert(owner);
-            }
+        {
+            required.insert(owner);
         }
         for path in candidates {
             if matches_target(&path, triple)? {

@@ -35,10 +35,10 @@ fn owner_of(src: &str) -> Option<IndexedOwner> {
     assert!(!facts.stats.aborted);
     let mut id = None;
     perry_hir::tdz_check::for_each_stmt_deep(&hir.init, &mut |s| {
-        if let perry_hir::Stmt::Let { id: i, name, .. } = s {
-            if name == "a" {
-                id = Some(*i);
-            }
+        if let perry_hir::Stmt::Let { id: i, name, .. } = s
+            && name == "a"
+        {
+            id = Some(*i);
         }
     });
     let id = id.expect("binding a");

@@ -41,10 +41,10 @@ pub(super) fn global_any_link(m: &mut Model, r: GlobalAnyRead, dst: NodeId) {
     for f in hits {
         m.edge(f, dst);
     }
-    if let Some(f) = m.global_num_field {
-        if global_num_hits(m, &r) {
-            m.edge(f, dst);
-        }
+    if let Some(f) = m.global_num_field
+        && global_num_hits(m, &r)
+    {
+        m.edge(f, dst);
     }
     m.global_any_reads.push((r, dst));
 }
@@ -390,26 +390,26 @@ pub(in super::super) fn native_method(
     // A summarized parent still maintains its listener/call relations. Its
     // declared member also performs the ordinary operations on the live receiver.
     let mut declared_ran = false;
-    if let Some(proto) = merged_realm_proto(native) {
-        if let Some(identity) = proto.own.iter().find_map(|prop| match prop.value {
+    if let Some(proto) = merged_realm_proto(native)
+        && let Some(identity) = proto.own.iter().find_map(|prop| match prop.value {
             perry_hir::realm_manifest::RealmOwnValue::Reference(id)
                 if !prop.symbol && prop.key == name =>
             {
                 Some(id)
             }
             _ => None,
-        }) {
-            // A realm-born emitter (EE-BORN, `ee_born_member`) runs C5 below
-            // with its events steps, not the declaration.
-            if super::effects::declared_receiver_method(identity).is_some()
-                && super::ee_born_member(m, identity, origin).is_none()
-            {
-                let function = m.tok(TokKind::BuiltinFn(Native::Member {
-                    identity,
-                    holder: None,
-                }));
-                declared_ran = m.declared_proto_call(call, function, identity, Some(origin));
-            }
+        })
+    {
+        // A realm-born emitter (EE-BORN, `ee_born_member`) runs C5 below
+        // with its events steps, not the declaration.
+        if super::effects::declared_receiver_method(identity).is_some()
+            && super::ee_born_member(m, identity, origin).is_none()
+        {
+            let function = m.tok(TokKind::BuiltinFn(Native::Member {
+                identity,
+                holder: None,
+            }));
+            declared_ran = m.declared_proto_call(call, function, identity, Some(origin));
         }
     }
     // Rule EE-DECLARED: where the member's declared effect ran on this
@@ -754,10 +754,10 @@ pub(crate) fn ee_store_on() -> bool {
 /// The tokens internal field `[[name]]` of `t` holds (none: no such field).
 pub(super) fn internal_toks(m: &Model, t: Tok, name: &str) -> Vec<Tok> {
     let mut v = Vec::new();
-    if let Some(&a) = m.internal_atoms.get(&format!("[[{name}]]")) {
-        if let Some(&n) = m.fields.get(&(t, a)) {
-            m.nodes[n as usize].pts.sorted_into(&mut v);
-        }
+    if let Some(&a) = m.internal_atoms.get(&format!("[[{name}]]"))
+        && let Some(&n) = m.fields.get(&(t, a))
+    {
+        m.nodes[n as usize].pts.sorted_into(&mut v);
     }
     v
 }
@@ -910,19 +910,20 @@ pub(crate) fn ee_store(m: &mut Model, t: Tok, key: Key, src: NodeId, site: SiteI
         .stores
         .get(site as usize)
         .is_some_and(|s| s.module != u32::MAX || s.func != u32::MAX);
-    if let Key::Named(a) = key {
-        if program && m.atoms[a as usize] == "_events" {
-            let n = m.node_l("ee-rehomed-map");
-            m.cons(
-                src,
-                Cons::EventsPart {
-                    part: events_part::OWNED_MAP,
-                    dst: n,
-                },
-            );
-            let reason = m.reason("EE-STORE: an emitter's runtime map stored as an `_events`");
-            m.cons(n, Cons::TopSink { reason });
-        }
+    if let Key::Named(a) = key
+        && program
+        && m.atoms[a as usize] == "_events"
+    {
+        let n = m.node_l("ee-rehomed-map");
+        m.cons(
+            src,
+            Cons::EventsPart {
+                part: events_part::OWNED_MAP,
+                dst: n,
+            },
+        );
+        let reason = m.reason("EE-STORE: an emitter's runtime map stored as an `_events`");
+        m.cons(n, Cons::TopSink { reason });
     }
     let owners = internal_toks(m, t, "EventsOwner");
     if !owners.is_empty() {
@@ -1101,7 +1102,7 @@ pub(crate) fn event_emitter_method(
                     first_arg_fixed: false,
                     spread_pos: None,
                     this: listener_this,
-                    args: c.args_from(1).iter().copied().collect(),
+                    args: c.args_from(1).to_vec(),
                     spread: c.spread.clone(),
                     ret,
                     site: call2,

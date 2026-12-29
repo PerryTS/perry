@@ -57,7 +57,7 @@ fn an_idle_store_is_replaced_and_a_live_handle_keeps_it() {
         call_export(inst, "load", &[WasmVal::I32(5)]).expect("load"),
         vec![WasmVal::I32(65)]
     );
-    perry_wasm_host_instance_drop(std::mem::replace(&mut instance, std::ptr::null_mut()));
+    perry_wasm_host_instance_drop(std::mem::take(&mut instance));
     perry_wasm_host_module_drop(module);
 }
 

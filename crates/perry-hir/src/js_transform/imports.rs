@@ -590,9 +590,9 @@ pub fn transform_expr(
             }
 
             // Check if this is a call to an imported JS function
-            if let Expr::ExternFuncRef { name, .. } = callee.as_ref() {
-                if let Some((module_source, export_name)) = extern_func_to_js.get(name) {
-                    if let Some(info) = js_imports.get(module_source) {
+            if let Expr::ExternFuncRef { name, .. } = callee.as_ref()
+                && let Some((module_source, export_name)) = extern_func_to_js.get(name)
+                    && let Some(info) = js_imports.get(module_source) {
                         // Transform args, wrapping closures for JS callbacks
                         let transformed_args: Vec<Expr> = args.iter_mut().map(|arg| {
                             // For closures passed to JS, mark their parameters as JS values
@@ -624,8 +624,6 @@ pub fn transform_expr(
                         };
                         return;
                     }
-                }
-            }
 
             // Call through a JavaScript function value, e.g. a decorator factory
             // result from `@nestjs/common` (`const dec = Injectable(); dec(target)`).
@@ -681,8 +679,8 @@ pub fn transform_expr(
             // Check if this is a JS class (but not one handled natively)
             if !NATIVE_CODEGEN_CLASSES.contains(&class_name.as_str()) && tracker.is_js_class(class_name) {
                 // Find the module that exports this class
-                if let Some((module_source, export_name)) = local_name_to_js.get(class_name) {
-                    if let Some(info) = js_imports.get(module_source) {
+                if let Some((module_source, export_name)) = local_name_to_js.get(class_name)
+                    && let Some(info) = js_imports.get(module_source) {
                         // Transform args
                         for arg in args.iter_mut() {
                             transform_expr(arg, js_imports, extern_func_to_js, local_name_to_js, tracker);
@@ -696,7 +694,6 @@ pub fn transform_expr(
                         };
                         return;
                     }
-                }
             }
 
             // Not a JS class, transform args normally
@@ -763,14 +760,13 @@ pub fn transform_expr(
 
         Expr::ExternFuncRef { name, .. } => {
             // Check if this is a reference to an imported JS value (not a call)
-            if let Some((module_source, export_name)) = extern_func_to_js.get(name.as_str()) {
-                if let Some(info) = js_imports.get(module_source) {
+            if let Some((module_source, export_name)) = extern_func_to_js.get(name.as_str())
+                && let Some(info) = js_imports.get(module_source) {
                     *expr = Expr::JsGetExport {
                         module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
                         export_name: export_name.clone(),
                     };
                 }
-            }
         }
 
         // Transform all other expression types recursively
@@ -876,8 +872,8 @@ pub fn transform_expr(
             }
 
             // Check if the object is a JS value - if so, dispatch through V8
-            if let Some(obj) = object {
-                if is_js_object_expr(obj, tracker, extern_func_to_js) {
+            if let Some(obj) = object
+                && is_js_object_expr(obj, tracker, extern_func_to_js) {
                     let method_name = method.clone();
                     let object_expr = std::mem::replace(obj.as_mut(), Expr::Undefined);
                     let args_owned: Vec<Expr> = std::mem::take(args);
@@ -888,12 +884,11 @@ pub fn transform_expr(
                     };
                     return;
                 }
-            }
 
             // Check if the module itself is a JS import (object: None = static method)
-            if object.is_none() {
-                if let Some((module_source, export_name)) = extern_func_to_js.get(module.as_str()) {
-                    if let Some(info) = js_imports.get(module_source) {
+            if object.is_none()
+                && let Some((module_source, export_name)) = extern_func_to_js.get(module.as_str())
+                    && let Some(info) = js_imports.get(module_source) {
                         let method_name = method.clone();
                         let module_expr = Expr::JsGetExport {
                             module_handle: Box::new(Expr::JsLoadModule { path: info.path.clone() }),
@@ -906,8 +901,6 @@ pub fn transform_expr(
                             args: args_owned,
                         };
                     }
-                }
-            }
         }
         Expr::StaticMethodCall {
             class_name, args, ..

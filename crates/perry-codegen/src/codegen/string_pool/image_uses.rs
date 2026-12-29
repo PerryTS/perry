@@ -30,10 +30,9 @@ pub(super) fn fold(module: &mut LlModule, strings: &StringPool) {
                     ptr,
                     flavor: LoadFlavor::Plain,
                 } = inst
+                    && let Some(pointer) = handles.get(ptr)
                 {
-                    if let Some(pointer) = handles.get(ptr) {
-                        boxed.insert(dst.clone(), pointer.clone());
-                    }
+                    boxed.insert(dst.clone(), pointer.clone());
                 }
             }
         }
@@ -46,10 +45,9 @@ pub(super) fn fold(module: &mut LlModule, strings: &StringPool) {
                     v,
                     to: I64,
                 } = inst
+                    && let Some(pointer) = boxed.get(v)
                 {
-                    if let Some(pointer) = boxed.get(v) {
-                        bits.insert(dst.clone(), pointer.clone());
-                    }
+                    bits.insert(dst.clone(), pointer.clone());
                 }
             }
         }

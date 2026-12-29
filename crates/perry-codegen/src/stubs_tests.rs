@@ -62,7 +62,8 @@ fn elf_startup_registration_lands_in_init_array() {
         .expect("the installer unit compiles");
         let seed = generate_static_shape_seed_object(&[(0x1000_0042, shape.clone())], Some(target))
             .expect("the seed unit compiles");
-        for (what, obj) in [("installers", installers)] {
+        {
+            let (what, obj) = ("installers", installers);
             let sections = elf64_sections(&obj);
             let init = sections
                 .iter()

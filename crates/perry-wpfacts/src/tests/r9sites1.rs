@@ -71,7 +71,7 @@ fn r9sites1_k1_own_values_serialized() {
     ));
     let r = recv_p(&pf, "tb");
     eprintln!("R9SITES1 K1 tb recv={r:?}");
-    assert!(r.contains(&"B".to_string()), "K1 nested toJSON lost: {r:?}");
+    assert!(r.iter().any(|i| i == "B"), "K1 nested toJSON lost: {r:?}");
 }
 
 // K2 KEEP: an own getter of a literal runs (25.5.2.5 step 8.a Get): its
@@ -83,7 +83,7 @@ fn r9sites1_k2_own_getter_runs() {
     ));
     let r = recv_p(&pf, "tb");
     eprintln!("R9SITES1 K2 tb recv={r:?}");
-    assert!(r.contains(&"B".to_string()), "K2 getter result lost: {r:?}");
+    assert!(r.iter().any(|i| i == "B"), "K2 getter result lost: {r:?}");
 }
 
 // K3 KEEP: a console argument is serialized by `%j`: a nested own value runs its toJSON.
@@ -95,7 +95,7 @@ fn r9sites1_k3_console_json_nested() {
     let r = recv_p(&pf, "tb");
     eprintln!("R9SITES1 K3 tb recv={r:?}");
     assert!(
-        r.contains(&"B".to_string()),
+        r.iter().any(|i| i == "B"),
         "K3 console nested toJSON lost: {r:?}"
     );
 }

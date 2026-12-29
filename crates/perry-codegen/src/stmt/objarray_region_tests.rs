@@ -150,7 +150,7 @@ fn boxed_bound_element_loop_keeps_checked_element_loads() {
     let Some(Expr::Compare { right, .. }) = condition else {
         panic!("condition")
     };
-    *right = Box::new(Expr::LocalGet(20));
+    **right = Expr::LocalGet(20);
     f.body.push(Stmt::Return(Some(Expr::LocalGet(11)), 0));
     m.functions.push(f);
     let ir = ir(&m);

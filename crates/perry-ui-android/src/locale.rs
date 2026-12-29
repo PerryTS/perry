@@ -26,5 +26,5 @@ fn read(env: &mut Env) -> jni::errors::Result<String> {
         )?
         .l()?;
     let language = unsafe { JString::from_raw(env, language.into_raw()) };
-    Ok(language.try_to_string(env)?.into())
+    language.try_to_string(env)
 }

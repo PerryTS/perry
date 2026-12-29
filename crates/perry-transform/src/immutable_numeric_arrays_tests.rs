@@ -268,10 +268,10 @@ fn folded_reads_keep_temporal_dead_zone_checks() {
     let Expr::IndexGet { object, .. } = &mut e else {
         panic!()
     };
-    *object = Box::new(Expr::Sequence(vec![
+    **object = Expr::Sequence(vec![
         perry_hir::tdz_check::check(1, "steps", 0),
         Expr::LocalGet(1),
-    ]));
+    ]);
     m.functions[0].body = vec![Stmt::Return(Some(e), 0)];
     run(&mut m);
     let Stmt::Return(Some(Expr::Sequence(parts)), _) = &m.functions[0].body[0] else {
@@ -322,7 +322,7 @@ fn a_rejected_array_cannot_prove_another_arrays_index_range() {
     let Stmt::Return(Some(Expr::IndexGet { object, .. }), _) = &mut body[0] else {
         panic!()
     };
-    *object = Box::new(Expr::LocalGet(3));
+    **object = Expr::LocalGet(3);
     m.functions[0].body.push(Stmt::Expr(read(Expr::Integer(9))));
     run(&mut m);
     let Stmt::For { body, .. } = &m.functions[0].body[0] else {

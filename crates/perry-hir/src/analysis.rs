@@ -569,10 +569,10 @@ pub fn substitute_lexical_this_in_expr(expr: &mut Expr, replacement: &Expr) {
                     },
                     _ => None,
                 };
-                if let Some(id) = local {
-                    if !captures.contains(id) {
-                        captures.push(*id);
-                    }
+                if let Some(id) = local
+                    && !captures.contains(id)
+                {
+                    captures.push(*id);
                 }
             }
         }

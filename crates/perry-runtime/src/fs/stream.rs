@@ -849,10 +849,10 @@ fn read_next_chunk(id: usize) -> Result<Option<Vec<u8>>, FsReadFailure> {
         if state.kind != StreamKind::Read || state.ended || state.destroyed {
             return (None, None, 0);
         }
-        if let Some(end) = state.end {
-            if state.position > end {
-                return (state.fd, None, 0);
-            }
+        if let Some(end) = state.end
+            && state.position > end
+        {
+            return (state.fd, None, 0);
         }
         let mut amount = state.high_water_mark.max(1);
         if let Some(end) = state.end {

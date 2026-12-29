@@ -69,10 +69,10 @@ pub(super) fn original_source_from_map_file(map_path: &Path) -> Option<PathBuf> 
 /// `.d.ts` back to the `.ts` it describes, so its `sources` are the cleanest
 /// path to the original source. The JS source map is the fallback.
 pub(super) fn original_source_via_map(entry: &Path) -> Option<PathBuf> {
-    if let Some(declaration) = declaration_sidecar_for_implementation(entry) {
-        if let Some(source) = original_source_from_map_file(&append_map_extension(&declaration)) {
-            return Some(source);
-        }
+    if let Some(declaration) = declaration_sidecar_for_implementation(entry)
+        && let Some(source) = original_source_from_map_file(&append_map_extension(&declaration))
+    {
+        return Some(source);
     }
     original_source_from_map_file(&append_map_extension(entry))
 }
@@ -291,10 +291,10 @@ pub(super) fn value_import_specifiers(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(re) = from {
         for cap in re.captures_iter(text) {
-            if cap.get(1).is_none() {
-                if let Some(m) = cap.get(2) {
-                    out.push(m.as_str().to_string());
-                }
+            if cap.get(1).is_none()
+                && let Some(m) = cap.get(2)
+            {
+                out.push(m.as_str().to_string());
             }
         }
     }
@@ -452,14 +452,12 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
     // layout does not follow the `src/` ⇄ `dist/` naming the heuristics below
     // assume. Consult it for the actual resolved entry first; fall through to
     // the name-based conventions when no usable map is present.
-    if let Some(entry) = normal_entry.as_ref() {
-        if is_js_file(entry) {
-            if let Some(original) = original_source_via_map(entry) {
-                if !is_hybrid_cjs_emit_input(&original) {
-                    return Some(original);
-                }
-            }
-        }
+    if let Some(entry) = normal_entry.as_ref()
+        && is_js_file(entry)
+        && let Some(original) = original_source_via_map(entry)
+        && !is_hybrid_cjs_emit_input(&original)
+    {
+        return Some(original);
     }
 
     // For subpaths, a package.json "exports" entry that names the subpath is
@@ -474,19 +472,19 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
     // to the root barrel and leaves callers linked against symbols that the
     // root never exports.
     if let Some(sub) = subpath {
-        if package_exports_define(package_dir, &format!("./{sub}")) {
-            if let Some(source) = normal_entry
+        if package_exports_define(package_dir, &format!("./{sub}"))
+            && let Some(source) = normal_entry
                 .clone()
                 .and_then(|entry| prefer_ts_source_for_package_entry(package_dir, entry))
-            {
-                return Some(source);
-            }
+        {
+            return Some(source);
         }
         let src_path = package_dir.join("src").join(sub);
-        if let Some(resolved) = resolve_with_extensions(&src_path) {
-            if is_typescript_source(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
-                return Some(resolved);
-            }
+        if let Some(resolved) = resolve_with_extensions(&src_path)
+            && is_typescript_source(&resolved)
+            && !is_hybrid_cjs_emit_input(&resolved)
+        {
+            return Some(resolved);
         }
 
         let normal_entry = normal_entry?;
@@ -495,10 +493,11 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
 
     // Try src/index.ts (most common TS source entry)
     let src_index = package_dir.join("src").join("index");
-    if let Some(resolved) = resolve_with_extensions(&src_index) {
-        if is_typescript_source(&resolved) && !is_hybrid_cjs_emit_input(&resolved) {
-            return Some(resolved);
-        }
+    if let Some(resolved) = resolve_with_extensions(&src_index)
+        && is_typescript_source(&resolved)
+        && !is_hybrid_cjs_emit_input(&resolved)
+    {
+        return Some(resolved);
     }
 
     // Try using normal entry resolution but prefer TS over JS

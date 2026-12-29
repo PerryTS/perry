@@ -459,10 +459,12 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     if crate::server::http2_server::compat_response::set_status(response_root.get(), code) {
         return;
     }
-    if let Some(sr) = response_state_mut(response_root.get()) {
-        if !sr.headers_sent && code.is_finite() && code > 0.0 {
-            sr.status_code = code as u16;
-        }
+    if let Some(sr) = response_state_mut(response_root.get())
+        && !sr.headers_sent
+        && code.is_finite()
+        && code > 0.0
+    {
+        sr.status_code = code as u16;
     }
 }
 
@@ -501,10 +503,10 @@ pub unsafe extern "C" fn js_node_http_res_set_status_message(
         return;
     }
     let msg = read_string_header(msg_ptr as *mut _);
-    if let Some(sr) = response_state_mut(response_root.get()) {
-        if !sr.headers_sent {
-            sr.status_message = msg;
-        }
+    if let Some(sr) = response_state_mut(response_root.get())
+        && !sr.headers_sent
+    {
+        sr.status_message = msg;
     }
     if super::response_payload::is_response(response_root.get()) {
         super::response_payload::restate(response_root.get());
@@ -711,11 +713,11 @@ pub extern "C" fn js_node_http_res_get_status_message(handle: i64) -> f64 {
     if let Some(v) = heap::field(response_root.get(), b"statusMessage") {
         return v;
     }
-    if let Some(sr) = response_state(response_root.get()) {
-        if let Some(message) = &sr.status_message {
-            let header = alloc_string(message);
-            return f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK));
-        }
+    if let Some(sr) = response_state(response_root.get())
+        && let Some(message) = &sr.status_message
+    {
+        let header = alloc_string(message);
+        return f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -1146,11 +1148,11 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
         return below_hwm as i32;
     }
     heap_implicit_head(response_root.get());
-    if let Some(sr) = response_state_mut(response_root.get()) {
-        if !sr.writable_ended {
-            sr.headers_sent = true;
-            sr.buffered_body.extend_from_slice(&bytes);
-        }
+    if let Some(sr) = response_state_mut(response_root.get())
+        && !sr.writable_ended
+    {
+        sr.headers_sent = true;
+        sr.buffered_body.extend_from_slice(&bytes);
     }
     if heap::is_response(response_root.get()) {
         heap::restate(response_root.get());
@@ -1248,10 +1250,12 @@ fn encoded_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
         }
         let text = value.is_any_string();
         // An unknown name is refused later, and only on a chunked message.
-        if text && !is_utf8(encoding) && unsafe { js_buffer_is_encoding(encoding) } != 0 {
-            if let Some(bytes) = crate::client_incoming_read::unshift_bytes(chunk, encoding) {
-                return crate::server::http2_server::buffer_value_from_bytes(&bytes);
-            }
+        if text
+            && !is_utf8(encoding)
+            && unsafe { js_buffer_is_encoding(encoding) } != 0
+            && let Some(bytes) = crate::client_incoming_read::unshift_bytes(chunk, encoding)
+        {
+            return crate::server::http2_server::buffer_value_from_bytes(&bytes);
         }
         return chunk;
     }
@@ -1311,24 +1315,24 @@ pub extern "C" fn js_node_http_res_write_full(
     }
     let encoding = encoding.get().to_bits() as i64;
     throw_unknown_chunked_encoding(response_root.get(), chunk.get(), encoding);
-    if let Some(b) = &bytes {
-        if let Some(below_hwm) = stream_write_with_cb(response_root.get(), b, callback_root.get()) {
-            queue_compat_callbacks(response_root.get());
-            return f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE });
-        }
+    if let Some(b) = &bytes
+        && let Some(below_hwm) = stream_write_with_cb(response_root.get(), b, callback_root.get())
+    {
+        queue_compat_callbacks(response_root.get());
+        return f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE });
     }
     let mut below_hwm = true;
     let mut accepted = false;
     heap_implicit_head(response_root.get());
-    if let Some(sr) = response_state_mut(response_root.get()) {
-        if !sr.writable_ended {
-            accepted = true;
-            sr.headers_sent = true;
-            if let Some(b) = &bytes {
-                sr.buffered_body.extend_from_slice(b);
-            }
-            below_hwm = sr.buffered_body.len() <= DEFAULT_HIGH_WATER_MARK;
+    if let Some(sr) = response_state_mut(response_root.get())
+        && !sr.writable_ended
+    {
+        accepted = true;
+        sr.headers_sent = true;
+        if let Some(b) = &bytes {
+            sr.buffered_body.extend_from_slice(b);
         }
+        below_hwm = sr.buffered_body.len() <= DEFAULT_HIGH_WATER_MARK;
     }
     // Object-owned JS state may allocate or invoke a property accessor. End
     // the native borrow before touching it; reentrant JS may close the payload.
@@ -1450,10 +1454,11 @@ pub(crate) fn finalize_buffered_end(
         // corked joins the buffered chunked writes, and the buffer goes out as
         // one chunk before the terminator. `end()` leaves the message uncorked.
         let mut chunk = final_chunk;
-        if sr.corked != 0 && !sr.chunked_buffer.is_empty() {
-            if let Some(c) = chunk.take() {
-                sr.chunked_buffer.extend_from_slice(&c);
-            }
+        if sr.corked != 0
+            && !sr.chunked_buffer.is_empty()
+            && let Some(c) = chunk.take()
+        {
+            sr.chunked_buffer.extend_from_slice(&c);
         }
         let buffered = std::mem::take(&mut sr.chunked_buffer);
         sr.corked = 0;
@@ -2124,12 +2129,11 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
         let ended = response_state(response_root.get())
             .map(|sr| sr.writable_ended)
             .unwrap_or(true);
-        if !ended {
-            if let Some(below_hwm) =
+        if !ended
+            && let Some(below_hwm) =
                 stream_write_with_cb(response_root.get(), b, callback_root.get())
-            {
-                return below_hwm as i32;
-            }
+        {
+            return below_hwm as i32;
         }
     }
     // #4909 — real backpressure boolean (mirrors `js_node_http_res_write_full`
@@ -2137,15 +2141,15 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     // `while (res.write(buf, cb))` producer loops terminate.
     let mut below_hwm = true;
     let mut accepted = false;
-    if let Some(sr) = response_state_mut(response_root.get()) {
-        if !sr.writable_ended {
-            accepted = true;
-            sr.headers_sent = true;
-            if let Some(b) = &bytes {
-                sr.buffered_body.extend_from_slice(b);
-            }
-            below_hwm = sr.buffered_body.len() <= DEFAULT_HIGH_WATER_MARK;
+    if let Some(sr) = response_state_mut(response_root.get())
+        && !sr.writable_ended
+    {
+        accepted = true;
+        sr.headers_sent = true;
+        if let Some(b) = &bytes {
+            sr.buffered_body.extend_from_slice(b);
         }
+        below_hwm = sr.buffered_body.len() <= DEFAULT_HIGH_WATER_MARK;
     }
     // Object-owned JS state may allocate or invoke a property accessor. End
     // the native borrow before touching it; reentrant JS may close the payload.

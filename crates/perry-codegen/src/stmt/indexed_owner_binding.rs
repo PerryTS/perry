@@ -234,10 +234,10 @@ pub(super) fn fixed(body: &[Stmt]) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     let mut written = BTreeSet::new();
     perry_hir::tdz_check::for_each_stmt_deep(body, &mut |s| {
-        if let Stmt::Let { id, .. } = s {
-            if !ids.insert(*id) {
-                written.insert(*id);
-            }
+        if let Stmt::Let { id, .. } = s
+            && !ids.insert(*id)
+        {
+            written.insert(*id);
         }
     });
     perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {

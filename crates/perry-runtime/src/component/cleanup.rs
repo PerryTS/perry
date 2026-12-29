@@ -152,11 +152,11 @@ pub(super) fn drain(owner: f64) {
                 // payload is released only after the same busy check succeeds.
                 host_resource::payload::collect_local(owner.get_nanbox_f64(), request);
             });
-            if let Err(error) = result {
-                if !failed {
-                    first_error = Some(error.root(&scope));
-                    failed = true;
-                }
+            if let Err(error) = result
+                && !failed
+            {
+                first_error = Some(error.root(&scope));
+                failed = true;
             }
         }
         if deferred || !unsafe { (*context).alive } {

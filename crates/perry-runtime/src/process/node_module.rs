@@ -495,7 +495,7 @@ pub extern "C" fn js_module_instance_load(this: crate::closure::JsThis, filename
     let cache = scope.root_nanbox_f64(crate::object::module_cjs_cache_value());
     let key = js_string_from_bytes(filename_string.as_ptr(), filename_string.len() as u32);
     crate::object::js_object_delete_field(
-        module_object_ptr(cache.get_nanbox_f64()).unwrap_or(std::ptr::null()) as *mut _,
+        module_object_ptr(cache.get_nanbox_f64()).unwrap_or_default() as *mut _,
         key,
     );
     module_set_field(
@@ -651,10 +651,8 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
                 let canonical = crate::fs::real_path(&candidate).unwrap_or(candidate);
                 return Some(canonical.to_string_lossy().into_owned());
             }
-            match dir.parent() {
-                Some(parent) => dir = parent.to_path_buf(),
-                None => return None,
-            }
+            let parent = dir.parent()?;
+            dir = parent.to_path_buf()
         }
     }
 
@@ -681,10 +679,8 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
             let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
             return Some(canonical.to_string_lossy().into_owned());
         }
-        match dir.parent() {
-            Some(parent) => dir = parent.to_path_buf(),
-            None => return None,
-        }
+        let parent = dir.parent()?;
+        dir = parent.to_path_buf()
     }
 }
 

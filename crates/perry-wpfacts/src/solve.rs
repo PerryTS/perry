@@ -362,14 +362,13 @@ impl Model {
         if self.relations.is_some() {
             self.rel_generic_fn_arrival(n, &toks);
         }
-        if let Some(c) = self.diagnostic.as_mut().and_then(|d| d.census.as_mut()) {
-            if !c.injecting
-                && self.cur_src != NO_NODE
-                && self.cur_src != n
-                && toks.iter().any(|&t| t == TOP)
-            {
-                c.top_edges.insert((self.cur_src, n));
-            }
+        if let Some(c) = self.diagnostic.as_mut().and_then(|d| d.census.as_mut())
+            && !c.injecting
+            && self.cur_src != NO_NODE
+            && self.cur_src != n
+            && toks.iter().any(|&t| t == TOP)
+        {
+            c.top_edges.insert((self.cur_src, n));
         }
         let mut later: Vec<Tok> = Vec::new();
         let mut ledger_gone: Vec<Tok> = Vec::new();
@@ -485,14 +484,14 @@ impl Model {
         if top_new && self.stop_top.is_some() {
             self.top_created(n, std::panic::Location::caller());
         }
-        if self.pts_entries & 0xfffff == 0 && self.pts_entries != 0 {
-            if self
+        if self.pts_entries & 0xfffff == 0
+            && self.pts_entries != 0
+            && (self
                 .budget
                 .is_some_and(|(start, limit)| start.elapsed() > limit)
-                || (self.max_pts != 0 && self.pts_entries > self.max_pts)
-            {
-                self.aborted = true;
-            }
+                || (self.max_pts != 0 && self.pts_entries > self.max_pts))
+        {
+            self.aborted = true;
         }
         if self.prov.is_some() {
             let newp = prim & !self.nodes[n as usize].prim;
@@ -750,12 +749,12 @@ impl Model {
     /// caller's location; diagnostic only).
     #[track_caller]
     pub fn add_tok_arm(&mut self, n: NodeId, t: Tok, arm: &'static str) {
-        if t == TOP {
-            if let Some(s) = self.stop_top.as_ref() {
-                if !s.quiet_top && s.cur_pos() == crate::topstop::NOPOS {
-                    self.note_nopos(std::panic::Location::caller(), "top");
-                }
-            }
+        if t == TOP
+            && let Some(s) = self.stop_top.as_ref()
+            && !s.quiet_top
+            && s.cur_pos() == crate::topstop::NOPOS
+        {
+            self.note_nopos(std::panic::Location::caller(), "top");
         }
         if t == TOP
             && self.diagnostic.as_ref().is_some_and(|d| d.census.is_some())
@@ -763,32 +762,27 @@ impl Model {
                 .nodes
                 .get(self.cur_src as usize)
                 .is_some_and(|v| v.pts.contains_tok(TOP))
+            && let Some(d) = &mut self.diagnostic
+            && let Some(c) = &mut d.census
+            && !c.injecting
         {
-            if let Some(d) = &mut self.diagnostic {
-                if let Some(c) = &mut d.census {
-                    if !c.injecting {
-                        let at = std::panic::Location::caller();
-                        let gate = c.node_gate(n);
-                        c.inject_at = Some((n, gate));
-                        c.injections.insert((
-                            n,
-                            at.file().into(),
-                            at.line(),
-                            "direct TOP token".into(),
-                            d.cause_node.unwrap_or(NO_NODE),
-                            d.cur_call.unwrap_or(u32::MAX),
-                            d.escaping.last().copied().unwrap_or(u32::MAX),
-                            self.cur_fn,
-                            gate,
-                        ));
-                        if c.suppress.as_deref()
-                            == Some(format!("{}:{}:{n}", at.file(), at.line()).as_str())
-                        {
-                            c.suppressed += 1;
-                            return;
-                        }
-                    }
-                }
+            let at = std::panic::Location::caller();
+            let gate = c.node_gate(n);
+            c.inject_at = Some((n, gate));
+            c.injections.insert((
+                n,
+                at.file().into(),
+                at.line(),
+                "direct TOP token".into(),
+                d.cause_node.unwrap_or(NO_NODE),
+                d.cur_call.unwrap_or(u32::MAX),
+                d.escaping.last().copied().unwrap_or(u32::MAX),
+                self.cur_fn,
+                gate,
+            ));
+            if c.suppress.as_deref() == Some(format!("{}:{}:{n}", at.file(), at.line()).as_str()) {
+                c.suppressed += 1;
+                return;
             }
         }
         if self.rel_phase != b'S' {
@@ -915,17 +909,17 @@ impl Model {
         if self.explain || self.diagnostic.is_some() {
             let w = why(self);
             let named = self.stop_top.as_mut().map(|s| s.why.replace(w.clone()));
-            if !self.nodes[n as usize].pts.contains_tok(TOP) {
-                if let Some(d) = &mut self.diagnostic {
-                    d.seeds.entry(n).or_insert(w.clone());
-                    if let Some(&b) = d
-                        .seed_holder
-                        .last()
-                        .or(d.seed_by.last())
-                        .or(d.escaping.last())
-                    {
-                        d.top_by.entry(n).or_insert(b);
-                    }
+            if !self.nodes[n as usize].pts.contains_tok(TOP)
+                && let Some(d) = &mut self.diagnostic
+            {
+                d.seeds.entry(n).or_insert(w.clone());
+                if let Some(&b) = d
+                    .seed_holder
+                    .last()
+                    .or(d.seed_by.last())
+                    .or(d.escaping.last())
+                {
+                    d.top_by.entry(n).or_insert(b);
                 }
             }
             if self.explain {
@@ -1094,10 +1088,10 @@ impl Model {
         }
         // THROW-EXTENT: a protocol call a native requests runs during that
         // native's call (`Model::extent_region`).
-        if let Cons::Implicit { region, .. } = &mut c {
-            if *region == self.thrown {
-                *region = self.native_extent();
-            }
+        if let Cons::Implicit { region, .. } = &mut c
+            && *region == self.thrown
+        {
+            *region = self.native_extent();
         }
         let tag = match self.clause {
             Some((f, m)) if self.cur_fn == f => Some(m),
@@ -1135,23 +1129,21 @@ impl Model {
         // body's foreign node waits for the activation, which replays what
         // it recorded.
         let member = !self.foreign_rule(n);
-        if member {
-            if let Some(ci) = self.nodes[n as usize].cons.find(&c) {
-                match self.clause {
-                    Some((f, m)) if self.cur_fn == f => {
-                        if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
-                            *r |= m;
-                        }
-                    }
-                    _ => {
-                        self.cons_reach.remove(&(n, ci));
+        if member && let Some(ci) = self.nodes[n as usize].cons.find(&c) {
+            match self.clause {
+                Some((f, m)) if self.cur_fn == f => {
+                    if let Some(r) = self.cons_reach.get_mut(&(n, ci)) {
+                        *r |= m;
                     }
                 }
-                if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
-                    self.cons(n, Cons::Raise { region });
+                _ => {
+                    self.cons_reach.remove(&(n, ci));
                 }
-                return;
             }
+            if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
+                self.cons(n, Cons::Raise { region });
+            }
+            return;
         }
         self.stats_cons += 1;
         if let Cons::FieldTruthy { dst, .. } = c {
@@ -1165,10 +1157,10 @@ impl Model {
         if matches!(c, Cons::IdxOwnLoad { .. }) {
             self.own_read_census[0] += 1;
         }
-        if self.diagnostic.is_some() {
-            if let Cons::TopSink { reason } | Cons::RuntimeStore { reason, .. } = c {
-                self.diagnostic_sink(n, reason);
-            }
+        if self.diagnostic.is_some()
+            && let Cons::TopSink { reason } | Cons::RuntimeStore { reason, .. } = c
+        {
+            self.diagnostic_sink(n, reason);
         }
         // `hold_ledger`: what the rule later escapes belongs to the cascade
         // that attached it.
@@ -1376,13 +1368,12 @@ impl Model {
     /// at `Object.prototype` where it has none of its own.
     fn seed_chain(&mut self, n: NodeId, t: Tok, objproto: Tok) {
         // A host singleton whose declaration names a null parent.
-        if let TokKind::Obj(tm, _) = self.toks[t as usize] {
-            if let crate::model::TmplKind::BObj { what, .. } = self.tmpls[tm as usize].kind {
-                if crate::host::effects::singleton_parent(self, what) == Some(None) {
-                    self.add_prim(n, crate::model::prim::NULL);
-                    return;
-                }
-            }
+        if let TokKind::Obj(tm, _) = self.toks[t as usize]
+            && let crate::model::TmplKind::BObj { what, .. } = self.tmpls[tm as usize].kind
+            && crate::host::effects::singleton_parent(self, what) == Some(None)
+        {
+            self.add_prim(n, crate::model::prim::NULL);
+            return;
         }
         let seeds = crate::builtins::intrinsic_proto_seeds(self, t);
         if seeds.is_empty() {
@@ -1854,20 +1845,20 @@ impl Model {
             // the evaluated `extends` is exactly that constructor, else the
             // layout the solve used is not the instances' (E11, as for a
             // program parent linked by name).
-            if let Some(&want) = self.realm_parent.get(&tm) {
-                if realm.as_deref() != Some(want) {
-                    let inst = self.tok(TokKind::Obj(tm, NO_CTX));
-                    let what = format!(
-                        "E11 class whose evaluated `extends` is not its linked realm constructor {want} ({} tokens{}{})",
-                        toks.len(),
-                        if toks.contains(&TOP) { ", ⊤" } else { "" },
-                        if null { ", null" } else { "" }
-                    );
-                    let r = self.reason(&what);
-                    self.mark_hard(inst, Hard::E11ReflectConstruct, r);
-                    self.parent_unsettled.insert(tm);
-                    continue;
-                }
+            if let Some(&want) = self.realm_parent.get(&tm)
+                && realm.as_deref() != Some(want)
+            {
+                let inst = self.tok(TokKind::Obj(tm, NO_CTX));
+                let what = format!(
+                    "E11 class whose evaluated `extends` is not its linked realm constructor {want} ({} tokens{}{})",
+                    toks.len(),
+                    if toks.contains(&TOP) { ", ⊤" } else { "" },
+                    if null { ", null" } else { "" }
+                );
+                let r = self.reason(&what);
+                self.mark_hard(inst, Hard::E11ReflectConstruct, r);
+                self.parent_unsettled.insert(tm);
+                continue;
             }
             if let Some(identity) = realm {
                 self.parent_unsettled.insert(tm);

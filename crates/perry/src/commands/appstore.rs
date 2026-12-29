@@ -101,7 +101,7 @@ fn update_notes(
             .unwrap_or(content.len());
         format!(
             "{}{}{}",
-            &content[..start].trim_end(),
+            content[..start].trim_end(),
             notes_section,
             &content[end..]
         )

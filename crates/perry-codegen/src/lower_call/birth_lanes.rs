@@ -288,7 +288,6 @@ impl Walk {
                 key,
                 value,
                 receiver,
-                strict: _,
                 ..
             }) if matches!(target.as_ref(), Expr::This)
                 && matches!(receiver.as_ref(), Expr::This)

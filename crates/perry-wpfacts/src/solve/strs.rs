@@ -1382,11 +1382,11 @@ impl Model {
         // substitution, `String(x)`) is the exclusion entry `X s`: it names
         // the keys rule EXCL-KEY names, not glob `*` (any key).
         // `PERRY_FACTS_EMPTY_PFX=0` (sabotage): glob `*`.
-        if let Some(("", e, s)) = self.atom_pfx_excl(a).filter(|_| empty_pfx_exact()) {
-            if e != 0 || !s.is_empty() {
-                let s = s.to_string();
-                return self.free_shape(e, &s);
-            }
+        if let Some(("", e, s)) = self.atom_pfx_excl(a).filter(|_| empty_pfx_exact())
+            && (e != 0 || !s.is_empty())
+        {
+            let s = s.to_string();
+            return self.free_shape(e, &s);
         }
         // A known prefix names its glob `p*`, and the elements and numeric
         // keys only when `p` may begin ToString of a Number
@@ -1568,14 +1568,12 @@ impl Model {
         nested: [bool; 2],
         key: bool,
     ) -> (StrSet, bool) {
-        if key {
-            if let Some(s) = self.plus_key_concat(l, r) {
-                if self.key_concat_sabotage && s != STRS_NONE {
-                    let wrong = self.atom("wrong-key");
-                    return (self.str_set(&[wrong]), false);
-                }
-                return (s, false);
+        if key && let Some(s) = self.plus_key_concat(l, r) {
+            if self.key_concat_sabotage && s != STRS_NONE {
+                let wrong = self.atom("wrong-key");
+                return (self.str_set(&[wrong]), false);
             }
+            return (s, false);
         }
         self.plus_strs(l, r, nested)
     }

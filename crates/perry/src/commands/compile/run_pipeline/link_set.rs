@@ -29,14 +29,14 @@ pub(super) fn resolve(
         None
     } else {
         Some(build_optimized_libs(
-            &ctx,
+            ctx,
             target.as_deref(),
-            &compiled_features,
+            compiled_features,
             format,
             verbose,
         ))
     };
-    let component_host_lib = super::super::component_host::library(&ctx, target.as_deref())?;
+    let component_host_lib = super::super::component_host::library(ctx, target.as_deref())?;
     if let (Some(libs), Some(component)) = (&mut optimized_libs, &component_host_lib) {
         // Reuse the optional-archive path: symbol scanning, deduplication,
         // link grouping and cache fingerprints must all see this archive.

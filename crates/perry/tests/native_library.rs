@@ -450,7 +450,7 @@ fn the_library_needs_only_the_c_library() {
             .filter(|line| line.contains("(NEEDED)"))
             .map(in_brackets)
             .collect();
-        assert!(needed.contains(&"libc.so.6".to_string()), "{text}");
+        assert!(needed.iter().any(|i| i == "libc.so.6"), "{text}");
         for name in &needed {
             assert!(
                 ["libc.so.6", "libm.so.6"].contains(&name.as_str()),

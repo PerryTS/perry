@@ -66,17 +66,16 @@ pub(super) unsafe fn get(
         // read is decided here, on a receiver the header already proved an
         // object, and before the null link below answers `undefined`. Reads
         // of objects with an object prototype never enter this branch.
-        if (*obj).class_id == super::super::super::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID {
-            if let Some((target, key)) =
+        if (*obj).class_id == super::super::super::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID
+            && let Some((target, key)) =
                 super::super::super::deferred_namespace::string_key_target(obj, key)
-            {
-                return Some(super::js_object_get_field_by_name(
-                    JSValue::from_bits(target.to_bits()).as_pointer::<ObjectHeader>(),
-                    key,
-                ));
-            }
-            // `then` stays an ordinary miss on the namespace itself.
+        {
+            return Some(super::js_object_get_field_by_name(
+                JSValue::from_bits(target.to_bits()).as_pointer::<ObjectHeader>(),
+                key,
+            ));
         }
+        // `then` stays an ordinary miss on the namespace itself.
     }
     // Admit the live link before any own-key work. The native data probe
     // declined accessors too, so a usable link alone cannot prove absence.

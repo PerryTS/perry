@@ -784,10 +784,10 @@ pub(crate) fn census(
         // Member reads in callee position belong to their call's record.
         let mut callees: FxHashSet<usize> = FxHashSet::default();
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {
-            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e {
-                if matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. }) {
-                    callees.insert(&**callee as *const Expr as usize);
-                }
+            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e
+                && matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. })
+            {
+                callees.insert(&**callee as *const Expr as usize);
             }
         });
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {

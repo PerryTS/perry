@@ -38,23 +38,23 @@ pub(in crate::derive) fn judge_store(
     }
     // R9BIRTH4: one known object (a class's prototype or constructor) as
     // the whole receiver set.
-    if let ([t], 0) = (toks, prim) {
-        if matches!(
+    if let ([t], 0) = (toks, prim)
+        && matches!(
             m.toks[*t as usize],
             TokKind::Proto(_) | TokKind::ClassObj(_)
-        ) {
-            let verdict = match known_object_store(m, *t, key, s.key) {
-                Ok(()) => Verdict::KnownObjectStore,
-                Err(w) => Verdict::No(format!("store: {w}")),
-            };
-            return (
-                vec![m.tok_name(*t)],
-                false,
-                verdict,
-                true,
-                FxHashMap::default(),
-            );
-        }
+        )
+    {
+        let verdict = match known_object_store(m, *t, key, s.key) {
+            Ok(()) => Verdict::KnownObjectStore,
+            Err(w) => Verdict::No(format!("store: {w}")),
+        };
+        return (
+            vec![m.tok_name(*t)],
+            false,
+            verdict,
+            true,
+            FxHashMap::default(),
+        );
     }
     for &t in toks {
         match &m.toks[t as usize] {

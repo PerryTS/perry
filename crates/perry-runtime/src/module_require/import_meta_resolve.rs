@@ -23,16 +23,14 @@ fn file_or_directory(path: &Path, depth: usize) -> Option<PathBuf> {
     if !path.is_dir() {
         return None;
     }
-    if let Some(package) = manifest(path) {
-        if let Some(main) = package
+    if let Some(package) = manifest(path)
+        && let Some(main) = package
             .get("module")
             .or_else(|| package.get("main"))
             .and_then(Value::as_str)
-        {
-            if let Some(found) = file_or_directory(&path.join(main), depth + 1) {
-                return Some(found);
-            }
-        }
+        && let Some(found) = file_or_directory(&path.join(main), depth + 1)
+    {
+        return Some(found);
     }
     for ext in ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "node"] {
         let candidate = path.join(format!("index.{ext}"));
@@ -59,25 +57,25 @@ fn conditional_target(value: &Value) -> Option<&str> {
 }
 
 fn export_target(exports: &Value, key: &str) -> Option<String> {
-    if let Value::Object(map) = exports {
-        if map.keys().any(|key| key.starts_with('.')) {
-            if let Some(value) = map.get(key) {
-                return conditional_target(value).map(str::to_owned);
-            }
-            let mut patterns: Vec<_> = map
-                .iter()
-                .filter_map(|(pattern, value)| {
-                    let (prefix, suffix) = pattern.split_once('*')?;
-                    let matched = key.strip_prefix(prefix)?.strip_suffix(suffix)?;
-                    Some((prefix.len(), suffix.len(), value, matched))
-                })
-                .collect();
-            crate::cold_sort::sort_by_key(&mut patterns, |(prefix, suffix, _, _)| {
-                std::cmp::Reverse((*prefix, *suffix))
-            });
-            let (_, _, value, matched) = patterns.first()?;
-            return conditional_target(value).map(|target| target.replace('*', matched));
+    if let Value::Object(map) = exports
+        && map.keys().any(|key| key.starts_with('.'))
+    {
+        if let Some(value) = map.get(key) {
+            return conditional_target(value).map(str::to_owned);
         }
+        let mut patterns: Vec<_> = map
+            .iter()
+            .filter_map(|(pattern, value)| {
+                let (prefix, suffix) = pattern.split_once('*')?;
+                let matched = key.strip_prefix(prefix)?.strip_suffix(suffix)?;
+                Some((prefix.len(), suffix.len(), value, matched))
+            })
+            .collect();
+        crate::cold_sort::sort_by_key(&mut patterns, |(prefix, suffix, _, _)| {
+            std::cmp::Reverse((*prefix, *suffix))
+        });
+        let (_, _, value, matched) = patterns.first()?;
+        return conditional_target(value).map(|target| target.replace('*', matched));
     }
     (key == ".")
         .then(|| conditional_target(exports))
@@ -86,23 +84,23 @@ fn export_target(exports: &Value, key: &str) -> Option<String> {
 }
 
 fn package_entry(root: &Path, subpath: &str) -> Option<PathBuf> {
-    if let Some(package) = manifest(root) {
-        if let Some(exports) = package.get("exports") {
-            let key = if subpath.is_empty() {
-                ".".to_owned()
-            } else {
-                format!("./{subpath}")
-            };
-            let target = export_target(exports, &key)?;
-            if !target.starts_with("./")
-                || target
-                    .split('/')
-                    .any(|part| part == ".." || part == "node_modules")
-            {
-                return None;
-            }
-            return file_or_directory(&root.join(target), 0);
+    if let Some(package) = manifest(root)
+        && let Some(exports) = package.get("exports")
+    {
+        let key = if subpath.is_empty() {
+            ".".to_owned()
+        } else {
+            format!("./{subpath}")
+        };
+        let target = export_target(exports, &key)?;
+        if !target.starts_with("./")
+            || target
+                .split('/')
+                .any(|part| part == ".." || part == "node_modules")
+        {
+            return None;
         }
+        return file_or_directory(&root.join(target), 0);
     }
     file_or_directory(&root.join(subpath), 0)
 }

@@ -345,13 +345,14 @@ pub(super) fn build(
     // to call-site discovery; register it through the existing entry table.
     // A native worker image is started by its host, never through Perry's
     // worker entry table.
-    if program_has_worker && !args.native_worker_image {
-        if let Some(module) = ctx.native_modules.get(entry_path) {
-            let prefix = sanitize_module_name(&module.name);
-            worker_entries.insert((entry_path.to_string_lossy().into_owned(), prefix.clone()));
-            if let Ok(lexical) = std::path::absolute(&args.input) {
-                worker_entries.insert((lexical.to_string_lossy().into_owned(), prefix));
-            }
+    if program_has_worker
+        && !args.native_worker_image
+        && let Some(module) = ctx.native_modules.get(entry_path)
+    {
+        let prefix = sanitize_module_name(&module.name);
+        worker_entries.insert((entry_path.to_string_lossy().into_owned(), prefix.clone()));
+        if let Ok(lexical) = std::path::absolute(&args.input) {
+            worker_entries.insert((lexical.to_string_lossy().into_owned(), prefix));
         }
     }
     perry_codegen::set_worker_entries(worker_entries.into_iter().collect());

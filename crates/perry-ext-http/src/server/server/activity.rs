@@ -74,6 +74,54 @@ impl Drop for HttpServer {
     }
 }
 
+/// Count client sessions with the same per-agent liveness total as servers.
+pub(crate) fn new_session_count(active: bool) -> Arc<AtomicUsize> {
+    let count = current_count();
+    if active {
+        count.fetch_add(1, Ordering::Relaxed);
+    }
+    count
+}
+
+impl crate::server::http2_server::Http2SessionHandle {
+    pub(crate) fn mark_closed(&mut self) {
+        self.mark_destroyed();
+        self.closed = true;
+    }
+
+    /// The `'close'` listeners to run, in registration order. Each
+    /// `close(cb)` callback is Node's `once('close', cb)`: its own entry is
+    /// removed before it runs, and an `on('close', cb)` of the same function
+    /// stays.
+    pub(crate) fn take_close_listeners(&mut self) -> Vec<i64> {
+        let once = std::mem::take(&mut self.close_callbacks);
+        let listeners = self.listeners.entry("close".into()).or_default();
+        let snapshot = listeners.clone();
+        for callback in once {
+            // `close(cb)` registers after the session's earlier listeners.
+            if let Some(at) = listeners.iter().rposition(|&l| l == callback) {
+                listeners.remove(at);
+            }
+        }
+        snapshot
+    }
+
+    /// Node's `destroy()`: `destroyed` without `closed`, which only
+    /// `close()` sets.
+    pub(crate) fn mark_destroyed(&mut self) {
+        if self.session_type == 1 && !self.destroyed {
+            self.activity_count.fetch_sub(1, Ordering::Relaxed);
+        }
+        self.destroyed = true;
+    }
+}
+
+impl Drop for crate::server::http2_server::Http2SessionHandle {
+    fn drop(&mut self) {
+        self.mark_closed();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::deferred_events::*;
@@ -272,53 +320,5 @@ mod tests {
         assert!(!is_parked(request) && !perry_ffi::handle_exists(request));
         trace(&[]);
         assert!(!is_parked(response), "nothing names the id any more");
-    }
-}
-
-/// Count client sessions with the same per-agent liveness total as servers.
-pub(crate) fn new_session_count(active: bool) -> Arc<AtomicUsize> {
-    let count = current_count();
-    if active {
-        count.fetch_add(1, Ordering::Relaxed);
-    }
-    count
-}
-
-impl crate::server::http2_server::Http2SessionHandle {
-    pub(crate) fn mark_closed(&mut self) {
-        self.mark_destroyed();
-        self.closed = true;
-    }
-
-    /// The `'close'` listeners to run, in registration order. Each
-    /// `close(cb)` callback is Node's `once('close', cb)`: its own entry is
-    /// removed before it runs, and an `on('close', cb)` of the same function
-    /// stays.
-    pub(crate) fn take_close_listeners(&mut self) -> Vec<i64> {
-        let once = std::mem::take(&mut self.close_callbacks);
-        let listeners = self.listeners.entry("close".into()).or_default();
-        let snapshot = listeners.clone();
-        for callback in once {
-            // `close(cb)` registers after the session's earlier listeners.
-            if let Some(at) = listeners.iter().rposition(|&l| l == callback) {
-                listeners.remove(at);
-            }
-        }
-        snapshot
-    }
-
-    /// Node's `destroy()`: `destroyed` without `closed`, which only
-    /// `close()` sets.
-    pub(crate) fn mark_destroyed(&mut self) {
-        if self.session_type == 1 && !self.destroyed {
-            self.activity_count.fetch_sub(1, Ordering::Relaxed);
-        }
-        self.destroyed = true;
-    }
-}
-
-impl Drop for crate::server::http2_server::Http2SessionHandle {
-    fn drop(&mut self) {
-        self.mark_closed();
     }
 }

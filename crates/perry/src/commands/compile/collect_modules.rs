@@ -116,10 +116,10 @@ fn node_specifier_literals(source: &str) -> Vec<&str> {
 }
 
 fn register_bunfs_literal_assets(source: &str, ctx: &mut ModuleWalk<'_>) {
-    let Some(root) = ctx.config.bunfs_root.clone() else {
+    let Some(root) = ctx.config.bunfs_root else {
         return;
     };
-    for (name, path) in super::embed::resolve_bunfs_literal_assets(source, &root) {
+    for (name, path) in super::embed::resolve_bunfs_literal_assets(source, root) {
         if !ctx
             .embedded_assets()
             .any(|(existing_name, _)| existing_name == &name)
@@ -493,10 +493,9 @@ fn collect_module_one(
                 ensure_bunfs_import_resolves(&specifier, &canonical, ctx)?;
                 if let Some(target) =
                     super::resolve::resolve_relative_import_path(&specifier, &canonical)
+                    && target.extension().and_then(|extension| extension.to_str()) == Some("node")
                 {
-                    if target.extension().and_then(|extension| extension.to_str()) == Some("node") {
-                        pending.push(target);
-                    }
+                    pending.push(target);
                 }
             }
             let earlier = match sources {
@@ -580,9 +579,7 @@ fn collect_module_one(
         .chain(&loader_call_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
-        ctx.out.uses_dns |= node_specifier_literals(&source)
-            .into_iter()
-            .any(|spec| is_dns(spec));
+        ctx.out.uses_dns |= node_specifier_literals(&source).into_iter().any(&is_dns);
     }
     let wrapper_lines = debug_prefix_line_count.unwrap_or(0);
     if let Some(prefix_line_count) = debug_prefix_line_count {
@@ -1000,10 +997,10 @@ fn collect_module_one(
     hir_module.class_family_syntax = class_family_syntax;
     // The CommonJS support module is the wrapper's own loader surface, like
     // the wrapper text the census never sees (`cjs_link`).
-    if ctx.cjs_support_path() == Some(&canonical) {
-        if let Some(syntax) = &mut hir_module.class_family_syntax {
-            syntax.module_capability_uses = 0;
-        }
+    if ctx.cjs_support_path() == Some(&canonical)
+        && let Some(syntax) = &mut hir_module.class_family_syntax
+    {
+        syntax.module_capability_uses = 0;
     }
     super::cjs_wrap::capability_values::refine(&mut hir_module);
 
@@ -1438,29 +1435,28 @@ fn collect_module_one(
             deferred_error,
             ..
         } = expr
+            && paths.is_empty()
+            && deferred_error.is_none()
         {
-            if paths.is_empty() && deferred_error.is_none() {
-                match dynamic_path_sets.next() {
-                    Some(DynImportOutcome::Resolved(set)) => *paths = set,
-                    Some(DynImportOutcome::Deferred(msg)) => *deferred_error = Some(msg),
-                    Some(DynImportOutcome::File(source, msg)) => {
-                        *paths = vec![source];
-                        *deferred_error = Some(msg);
-                    }
-                    None => {}
+            match dynamic_path_sets.next() {
+                Some(DynImportOutcome::Resolved(set)) => *paths = set,
+                Some(DynImportOutcome::Deferred(msg)) => *deferred_error = Some(msg),
+                Some(DynImportOutcome::File(source, msg)) => {
+                    *paths = vec![source];
+                    *deferred_error = Some(msg);
                 }
+                None => {}
             }
         }
     });
     let mut worker_path_sets = worker_path_sets.into_iter();
     perry_hir::for_each_worker_new_mut(&mut hir_module, &mut |expr| {
-        if let perry_hir::Expr::WorkerNew { paths, partial, .. } = expr {
-            if paths.is_empty() {
-                if let Some((set, incomplete)) = worker_path_sets.next() {
-                    *paths = set;
-                    *partial = incomplete;
-                }
-            }
+        if let perry_hir::Expr::WorkerNew { paths, partial, .. } = expr
+            && paths.is_empty()
+            && let Some((set, incomplete)) = worker_path_sets.next()
+        {
+            *paths = set;
+            *partial = incomplete;
         }
     });
     // #5230: done with the dynamic-import line resolution; don't leak this
@@ -1571,26 +1567,26 @@ fn collect_module_one(
                 import.source = alias;
                 import.is_native = perry_hir::is_native_module(&import.source);
             }
-            if !import.is_native {
-                if let Some(resolved) = cached_resolve_import_with_lexical_base(
+            if !import.is_native
+                && let Some(resolved) = cached_resolve_import_with_lexical_base(
                     &import.source,
                     entry_path,
                     &canonical,
                     ctx,
-                ) {
-                    let resolved_path = resolved.canonical_path;
-                    let kind = if resolved.kind == ModuleKind::Interpreted
-                        && !is_in_perry_native_package(&resolved_path)
-                        && !is_declaration_file(&resolved_path)
-                        && aot_promotion_is_authorized(&resolved_path, ctx)
-                    {
-                        ModuleKind::NativeCompiled
-                    } else {
-                        resolved.kind
-                    };
-                    import.resolved_path = Some(resolved_path.to_string_lossy().to_string());
-                    import.module_kind = kind;
-                }
+                )
+            {
+                let resolved_path = resolved.canonical_path;
+                let kind = if resolved.kind == ModuleKind::Interpreted
+                    && !is_in_perry_native_package(&resolved_path)
+                    && !is_declaration_file(&resolved_path)
+                    && aot_promotion_is_authorized(&resolved_path, ctx)
+                {
+                    ModuleKind::NativeCompiled
+                } else {
+                    resolved.kind
+                };
+                import.resolved_path = Some(resolved_path.to_string_lossy().to_string());
+                import.module_kind = kind;
             }
             continue;
         }
@@ -2266,10 +2262,9 @@ fn collect_module_one(
         if let perry_hir::Export::ReExport { source, .. }
         | perry_hir::Export::ExportAll { source }
         | perry_hir::Export::NamespaceReExport { source, .. } = export
+            && let Some(alias) = ctx.config.package_aliases.get(source.as_str())
         {
-            if let Some(alias) = ctx.config.package_aliases.get(source.as_str()) {
-                *source = alias.clone();
-            }
+            *source = alias.clone();
         }
     }
 
@@ -2475,6 +2470,15 @@ fn has_declaration_file(attempted: &Path) -> bool {
 mod finish;
 pub(crate) use finish::collect_module_finish;
 
+/// The binding of a deferred require's import (`_lazyreq_N` from the CommonJS
+/// wrap, `_lazyreq_static_N` from a `createRequire` alias). No code reads it:
+/// its presence is what marks the import `is_deferred_require`, so the target
+/// initializes when a require call first runs, not at program start. A pass
+/// that drops unread import bindings must keep this one.
+pub(crate) fn is_deferred_require_binding(local: &str) -> bool {
+    local.starts_with("_lazyreq_")
+}
+
 #[cfg(test)]
 mod node_specifier_literal_tests {
     use super::node_specifier_literals;
@@ -2489,13 +2493,4 @@ mod node_specifier_literal_tests {
             ["node:zlib", "node:fs/promises", "node:os", "node:crypto"]
         );
     }
-}
-
-/// The binding of a deferred require's import (`_lazyreq_N` from the CommonJS
-/// wrap, `_lazyreq_static_N` from a `createRequire` alias). No code reads it:
-/// its presence is what marks the import `is_deferred_require`, so the target
-/// initializes when a require call first runs, not at program start. A pass
-/// that drops unread import bindings must keep this one.
-pub(crate) fn is_deferred_require_binding(local: &str) -> bool {
-    local.starts_with("_lazyreq_")
 }

@@ -94,7 +94,7 @@ fn is_true(v: JsValue) -> bool {
 
 /// The text of a string value, with `short` as the storage of an inline one.
 /// Nothing may allocate while it is borrowed.
-fn text<'a>(v: JsValue, short: &'a mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option<&'a [u8]> {
+fn text(v: JsValue, short: &mut [u8; perry_ffi::SHORT_STRING_MAX_LEN]) -> Option<&[u8]> {
     if v.is_short_string() {
         let len = v.short_string_to_buf(short)?;
         return Some(&short[..len]);

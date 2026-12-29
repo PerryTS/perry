@@ -28,10 +28,8 @@ unsafe fn present(item: &str, is_url: bool) {
     };
     let ns = NSString::from_str(item);
     let mut obj: *mut AnyObject = std::ptr::null_mut();
-    if is_url {
-        if let Some(url_cls) = AnyClass::get(c"NSURL") {
-            obj = msg_send![url_cls, URLWithString: &*ns];
-        }
+    if is_url && let Some(url_cls) = AnyClass::get(c"NSURL") {
+        obj = msg_send![url_cls, URLWithString: &*ns];
     }
     let items: *mut AnyObject = if obj.is_null() {
         msg_send![array_cls, arrayWithObject: &*ns]

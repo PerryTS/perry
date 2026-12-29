@@ -251,11 +251,10 @@ fn assert_fast_fields_are_rereads(body: &str) {
 fn assert_constructor_instance(body: &str) {
     let ctor_point = body
         .lines()
-        .filter(|l| {
+        .rfind(|l| {
             l.contains("@llvm.experimental.gc.statepoint.")
                 && callee_after_elementtype(l).as_deref() == Some("js_object_alloc_plain")
         })
-        .last()
         .expect("allocating constructor body");
     let point = parse_statepoint(ctor_point);
     assert!(

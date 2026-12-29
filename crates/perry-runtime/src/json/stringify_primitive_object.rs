@@ -115,17 +115,14 @@ unsafe fn emit<const VALIDATE: bool>(
             }
             write_escaped_string(buf, key);
             true
-        } else if crate::string::js_string_key_bytes(JSValue::from_bits(key_bits), &mut key_sso)
-            .or_else(|| {
-                super::stringify::ptr_is_tracked_heap_object(key_bits as *const u8)
-                    .then(|| bytes_from_header(key_bits as *const StringHeader))
-                    .flatten()
-            })
-            .is_some_and(|bytes| super::stringify_scalars::write_wtf8_key(buf, bytes))
-        {
-            true
         } else {
-            false
+            crate::string::js_string_key_bytes(JSValue::from_bits(key_bits), &mut key_sso)
+                .or_else(|| {
+                    super::stringify::ptr_is_tracked_heap_object(key_bits as *const u8)
+                        .then(|| bytes_from_header(key_bits as *const StringHeader))
+                        .flatten()
+                })
+                .is_some_and(|bytes| super::stringify_scalars::write_wtf8_key(buf, bytes))
         };
         if key_written {
             buf.push(':');

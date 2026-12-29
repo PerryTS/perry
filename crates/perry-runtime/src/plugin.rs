@@ -581,14 +581,14 @@ pub extern "C" fn perry_plugin_set_metadata(
     let meta_version = unsafe { extract_string(version) };
     let meta_desc = unsafe { extract_string(description) };
     let mut reg = REGISTRY.lock().unwrap();
-    if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle) {
-        if let Some(entry) = reg.plugins.iter_mut().find(|p| p.id == plugin_id) {
-            entry.metadata = Some(PluginMetadata {
-                name: meta_name,
-                version: meta_version,
-                description: meta_desc,
-            });
-        }
+    if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle)
+        && let Some(entry) = reg.plugins.iter_mut().find(|p| p.id == plugin_id)
+    {
+        entry.metadata = Some(PluginMetadata {
+            name: meta_name,
+            version: meta_version,
+            description: meta_desc,
+        });
     }
     f64::from_bits(JSValue::undefined().bits())
 }
@@ -630,13 +630,12 @@ pub extern "C" fn perry_plugin_unregister_hook(
     let target_bits = handler.to_bits();
     let mut reg = REGISTRY.lock().unwrap();
     if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle) {
-        if let Some(hooks) = reg.hooks.get_mut(&name) {
-            if let Some(pos) = hooks
+        if let Some(hooks) = reg.hooks.get_mut(&name)
+            && let Some(pos) = hooks
                 .iter()
                 .position(|h| h.plugin_id == plugin_id && h.handler_closure == target_bits)
-            {
-                hooks.remove(pos);
-            }
+        {
+            hooks.remove(pos);
         }
         reg.hooks.retain(|_, v| !v.is_empty());
     }
@@ -661,28 +660,27 @@ pub extern "C" fn perry_plugin_unregister_tool(api_handle: i64, name: f64) -> f6
 pub extern "C" fn perry_plugin_unregister_service(api_handle: i64, name: f64) -> f64 {
     let svc_name = unsafe { extract_string(name) };
     let mut reg = REGISTRY.lock().unwrap();
-    if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle) {
-        if let Some(idx) = reg
+    if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle)
+        && let Some(idx) = reg
             .services
             .iter()
             .position(|s| s.plugin_id == plugin_id && s.name == svc_name)
-        {
-            let ptr_mask: u64 = 0x0000_FFFF_FFFF_FFFF;
-            let stop_bits = reg.services[idx].stop_fn;
-            let stop_ptr = (stop_bits & ptr_mask) as *const crate::closure::ClosureHeader;
-            if stop_ptr.is_null() {
-                reg.services.remove(idx);
-            } else {
-                drop(reg);
-                crate::closure::js_closure_call0(stop_ptr, crate::closure::plain_call_receiver());
-                let mut reg = REGISTRY.lock().unwrap();
-                if let Some(idx2) = reg
-                    .services
-                    .iter()
-                    .position(|s| s.plugin_id == plugin_id && s.name == svc_name)
-                {
-                    reg.services.remove(idx2);
-                }
+    {
+        let ptr_mask: u64 = 0x0000_FFFF_FFFF_FFFF;
+        let stop_bits = reg.services[idx].stop_fn;
+        let stop_ptr = (stop_bits & ptr_mask) as *const crate::closure::ClosureHeader;
+        if stop_ptr.is_null() {
+            reg.services.remove(idx);
+        } else {
+            drop(reg);
+            crate::closure::js_closure_call0(stop_ptr, crate::closure::plain_call_receiver());
+            let mut reg = REGISTRY.lock().unwrap();
+            if let Some(idx2) = reg
+                .services
+                .iter()
+                .position(|s| s.plugin_id == plugin_id && s.name == svc_name)
+            {
+                reg.services.remove(idx2);
             }
         }
     }
@@ -709,13 +707,12 @@ pub extern "C" fn perry_plugin_off(api_handle: i64, event: f64, handler: f64) ->
     let target_bits = handler.to_bits();
     let mut reg = REGISTRY.lock().unwrap();
     if let Some(plugin_id) = reg.plugin_id_for_handle(api_handle) {
-        if let Some(handlers) = reg.events.get_mut(&event_name) {
-            if let Some(pos) = handlers
+        if let Some(handlers) = reg.events.get_mut(&event_name)
+            && let Some(pos) = handlers
                 .iter()
                 .position(|e| e.plugin_id == plugin_id && e.handler_closure == target_bits)
-            {
-                handlers.remove(pos);
-            }
+        {
+            handlers.remove(pos);
         }
         reg.events.retain(|_, v| !v.is_empty());
     }
@@ -986,14 +983,11 @@ pub extern "C" fn perry_plugin_discover(dir_path: f64) -> f64 {
 
         let is_plugin = matches!(ext, "dylib" | "so" | "dll");
 
-        if is_plugin {
-            if let Some(path_str) = path.to_str() {
-                let s =
-                    crate::string::js_string_from_bytes(path_str.as_ptr(), path_str.len() as u32);
-                let nanboxed = JSValue::string_ptr(s);
-                unsafe {
-                    push_rooted_array_value(&arr_handle, f64::from_bits(nanboxed.bits()));
-                }
+        if is_plugin && let Some(path_str) = path.to_str() {
+            let s = crate::string::js_string_from_bytes(path_str.as_ptr(), path_str.len() as u32);
+            let nanboxed = JSValue::string_ptr(s);
+            unsafe {
+                push_rooted_array_value(&arr_handle, f64::from_bits(nanboxed.bits()));
             }
         }
     }

@@ -246,10 +246,10 @@ fn object_prototype_has_no_then() -> bool {
         class_id,
         epoch,
     };
-    if let Some(v) = PROTO_VERDICT.with(|c| c.get()) {
-        if v.signature == now {
-            return v.no_then;
-        }
+    if let Some(v) = PROTO_VERDICT.with(|c| c.get())
+        && v.signature == now
+    {
+        return v.no_then;
     }
 
     // Cold: recompute by asking the real lookup. Guard against re-entry — the

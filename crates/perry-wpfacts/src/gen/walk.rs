@@ -424,7 +424,7 @@ impl<'a> Gen<'a> {
                 self.m.edge(rt, self.m.lazy_raise);
             }
         }
-        let region = std::mem::replace(&mut self.m.gen_region, Some(r));
+        let region = self.m.gen_region.replace(r);
         self.walk_module_inner(mi, init_fn);
         self.m.gen_region = region;
     }
@@ -531,11 +531,11 @@ impl<'a> Gen<'a> {
         self.list_body = list_saved;
         // Codegen invokes this owned body when the module evaluates. Follow
         // that explicit FuncId edge only after the owning init is activated.
-        if let Some(id) = self.modules[mi as usize].1.async_init_function {
-            if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
-                self.m
-                    .effect_in(init_fn, crate::model::Effect::Activate(f, "module-init"));
-            }
+        if let Some(id) = self.modules[mi as usize].1.async_init_function
+            && let Some(&f) = self.mods[mi as usize].funcs.get(&id)
+        {
+            self.m
+                .effect_in(init_fn, crate::model::Effect::Activate(f, "module-init"));
         }
         for f in self.functions_of(mi as usize) {
             if self.m.past_work_bound() || self.m.aborted {

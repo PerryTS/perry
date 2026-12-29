@@ -223,14 +223,13 @@ fn rematerialized_slots_take_no_relocate_and_reload_after_the_safepoint() {
         // `-Os` pipeline's InstCombine folds `select i1 true` away later).
         let mut names = vec![reg.clone()];
         for l in &body[idx..] {
-            if let Some((sel, rhs)) = l.trim().split_once(" = select i1 true, ") {
-                if rhs
+            if let Some((sel, rhs)) = l.trim().split_once(" = select i1 true, ")
+                && rhs
                     .split(", ")
                     .next()
                     .is_some_and(|t| t.ends_with(&format!(" {reg}")))
-                {
-                    names.push(sel.to_string());
-                }
+            {
+                names.push(sel.to_string());
             }
         }
         let consumes = |l: &&str| {

@@ -396,10 +396,9 @@ fn bigint_to_bigint_arg(value: f64) -> f64 {
         }
         if let crate::value::OrdinaryToPrimitiveOutcome::Primitive(p) =
             unsafe { crate::value::ordinary_to_primitive_number_for_add(value) }
+            && p.to_bits() != value.to_bits()
         {
-            if p.to_bits() != value.to_bits() {
-                return bigint_to_bigint_arg(p);
-            }
+            return bigint_to_bigint_arg(p);
         }
     }
     crate::bigint_coerce::to_bigint(value)

@@ -449,11 +449,10 @@ impl<'a> Build<'a> {
                         None => Resolved::Namespace(target),
                     });
                 }
-                if exported.is_none() {
-                    if let Some(member) = name.strip_prefix(local).and_then(|s| s.strip_prefix('.'))
-                    {
-                        return Some(Resolved::Node(self.export_node(target, member)));
-                    }
+                if exported.is_none()
+                    && let Some(member) = name.strip_prefix(local).and_then(|s| s.strip_prefix('.'))
+                {
+                    return Some(Resolved::Node(self.export_node(target, member)));
                 }
             }
         }
@@ -504,15 +503,13 @@ impl<'a> Build<'a> {
             }
         }
         for e in &m.exports {
-            if let perry_hir::Export::ExportAll { source } = e {
-                if name != "default" {
-                    if let Some(found) = self
-                        .target(mi, source)
-                        .and_then(|t| self.export_function(t, name, depth + 1))
-                    {
-                        return Some(found);
-                    }
-                }
+            if let perry_hir::Export::ExportAll { source } = e
+                && name != "default"
+                && let Some(found) = self
+                    .target(mi, source)
+                    .and_then(|t| self.export_function(t, name, depth + 1))
+            {
+                return Some(found);
             }
         }
         None
@@ -581,19 +578,18 @@ impl<'a> Build<'a> {
                 if let Some(e) = init {
                     // The CommonJS wrapper (cjs_wrap): the factory's text is
                     // the whole module; label it for the report.
-                    if name == "__perry_cjs_factory" {
-                        if let Expr::Closure { func_id, .. } = e {
-                            self.relabel
-                                .insert(Ent::Func(cx.mi, *func_id), "cjs-factory");
-                        }
+                    if name == "__perry_cjs_factory"
+                        && let Expr::Closure { func_id, .. } = e
+                    {
+                        self.relabel
+                            .insert(Ent::Func(cx.mi, *func_id), "cjs-factory");
                     }
-                    if name == "_cjs" {
-                        if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-                            if let Expr::Closure { func_id, .. } = callee.as_ref() {
-                                self.relabel
-                                    .insert(Ent::Func(cx.mi, *func_id), "cjs-wrapper");
-                            }
-                        }
+                    if name == "_cjs"
+                        && let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+                        && let Expr::Closure { func_id, .. } = callee.as_ref()
+                    {
+                        self.relabel
+                            .insert(Ent::Func(cx.mi, *func_id), "cjs-wrapper");
                     }
                     let v = self.expr(cx, e);
                     let l = self.local(cx.mi, *id);
@@ -819,11 +815,11 @@ impl<'a> Build<'a> {
                     }
                     return vec![];
                 }
-                if let Some((tm, fid)) = self.import_function(cx.mi, name, 0) {
-                    if let Some(sig) = self.sigs.get(&(tm, fid)).cloned() {
-                        self.direct_args(cx, tm, &sig, args);
-                        return vec![self.node(Key::Ret(tm, fid))];
-                    }
+                if let Some((tm, fid)) = self.import_function(cx.mi, name, 0)
+                    && let Some(sig) = self.sigs.get(&(tm, fid)).cloned()
+                {
+                    self.direct_args(cx, tm, &sig, args);
+                    return vec![self.node(Key::Ret(tm, fid))];
                 }
                 // A namespace callee (`ns()`) is a TypeError, not an
                 // observation; an unresolved extern is untracked code.
@@ -1557,10 +1553,10 @@ fn builtin_reason(name: &str, e: &Expr) -> Reason {
     if name == "WorkerNew" {
         return Reason::Worker;
     }
-    if let Expr::NativeMethodCall { module, .. } = e {
-        if module == "perry/thread" || module == "worker_threads" || module.contains("thread") {
-            return Reason::Worker;
-        }
+    if let Expr::NativeMethodCall { module, .. } = e
+        && (module == "perry/thread" || module == "worker_threads" || module.contains("thread"))
+    {
+        return Reason::Worker;
     }
     if name.starts_with("WithSet") {
         return Reason::With;
@@ -1764,21 +1760,21 @@ impl Need {
             let before = b.export_names.len();
             for (mi, (_, m)) in modules.iter().enumerate() {
                 for e in &m.exports {
-                    if let perry_hir::Export::ExportAll { source } = e {
-                        if let Some(t) = b.target(mi, source) {
-                            let names: Vec<String> = b.module_exports[t]
-                                .iter()
-                                .map(|&id| &b.export_names[id as usize].1)
-                                .filter(|n| *n != "default")
-                                .cloned()
-                                .collect();
-                            for n in names {
-                                let explicit = b.export_ids[mi].contains_key(n.as_str());
-                                let from = b.export_node(t, &n);
-                                let x = b.export_node(mi, &n);
-                                if !explicit {
-                                    b.edge(from, x);
-                                }
+                    if let perry_hir::Export::ExportAll { source } = e
+                        && let Some(t) = b.target(mi, source)
+                    {
+                        let names: Vec<String> = b.module_exports[t]
+                            .iter()
+                            .map(|&id| &b.export_names[id as usize].1)
+                            .filter(|n| *n != "default")
+                            .cloned()
+                            .collect();
+                        for n in names {
+                            let explicit = b.export_ids[mi].contains_key(n.as_str());
+                            let from = b.export_node(t, &n);
+                            let x = b.export_node(mi, &n);
+                            if !explicit {
+                                b.edge(from, x);
                             }
                         }
                     }

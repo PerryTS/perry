@@ -106,10 +106,9 @@ pub(crate) fn flat_const_tables(
                 lexical: true,
                 ..
             } = stmt
+                && let Some(range) = window(init, &|id| consts.get(&id).copied())
             {
-                if let Some(range) = window(init, &|id| consts.get(&id).copied()) {
-                    consts.insert(*id, range);
-                }
+                consts.insert(*id, range);
             }
         }
     });
@@ -492,14 +491,14 @@ impl Scan<'_> {
                     self.expr(index);
                     return;
                 }
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if let Some(table) = self.rows.get(id).copied() {
-                        if self.bound.contains(id) && self.in_range(index, self.dims[&table].1) {
-                            self.mark(*id);
-                        }
-                        self.expr(index);
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(table) = self.rows.get(id).copied()
+                {
+                    if self.bound.contains(id) && self.in_range(index, self.dims[&table].1) {
+                        self.mark(*id);
                     }
+                    self.expr(index);
+                    return;
                 }
                 self.expr(object);
                 self.expr(index);

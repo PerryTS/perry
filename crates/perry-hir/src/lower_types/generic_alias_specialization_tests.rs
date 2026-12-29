@@ -86,12 +86,10 @@ fn reg_binding(module: &Module) -> (Type, String) {
                 init: Some(init),
                 ..
             } = stmt
+                && name == "r"
+                && let Expr::New { class_name, .. } = init
             {
-                if name == "r" {
-                    if let Expr::New { class_name, .. } = init {
-                        *out = Some((ty.clone(), class_name.clone()));
-                    }
-                }
+                *out = Some((ty.clone(), class_name.clone()));
             }
             match stmt {
                 Stmt::If {

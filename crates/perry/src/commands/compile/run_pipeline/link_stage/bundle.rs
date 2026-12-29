@@ -47,8 +47,8 @@ pub(super) fn finish(
         let (app_dir, bundle_id) = build_ios_app_bundle(
             &args.input,
             args.app_bundle_id.as_deref(),
-            &ctx,
-            &exe_path,
+            ctx,
+            exe_path,
             stem,
             target.as_deref(),
             i18n_table.as_ref(),
@@ -59,11 +59,11 @@ pub(super) fn finish(
         result_app_dir = Some(app_dir);
     } else if is_visionos {
         let (app_dir, bundle_id) = bundle_for_visionos(
-            &exe_path,
+            exe_path,
             stem,
             target.as_deref(),
             &args.input,
-            &ctx,
+            ctx,
             i18n_table.as_ref(),
             i18n_config.as_ref(),
             format,
@@ -72,11 +72,11 @@ pub(super) fn finish(
         result_app_dir = Some(app_dir);
     } else if is_watchos {
         let (app_dir, bundle_id) = bundle_for_watchos(
-            &exe_path,
+            exe_path,
             stem,
             target.as_deref(),
             &args.input,
-            &ctx,
+            ctx,
             i18n_table.as_ref(),
             i18n_config.as_ref(),
             format,
@@ -84,25 +84,19 @@ pub(super) fn finish(
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else if is_tvos {
-        let (app_dir, bundle_id) = bundle_for_tvos(
-            &exe_path,
-            stem,
-            target.as_deref(),
-            &args.input,
-            &ctx,
-            format,
-        )?;
+        let (app_dir, bundle_id) =
+            bundle_for_tvos(exe_path, stem, target.as_deref(), &args.input, ctx, format)?;
         result_bundle_id = Some(bundle_id);
         result_app_dir = Some(app_dir);
     } else if let Some(layout) = macos_bundle_layout.as_ref() {
         if *exe_path != layout.executable {
-            post_link::emit_sandbox_sidecar(&ctx, &exe_path, format);
+            post_link::emit_sandbox_sidecar(ctx, exe_path, format);
         }
         let (app_dir, bundle_id) = bundle_macos::bundle_for_macos(
             layout,
-            &exe_path,
+            exe_path,
             &args.input,
-            &ctx,
+            ctx,
             target.as_deref(),
             i18n_table.as_ref(),
             i18n_config.as_ref(),
@@ -116,14 +110,14 @@ pub(super) fn finish(
         if let Some(output_dir) = exe_path.parent() {
             resources::copy_standalone_resource_dirs(&args.input, output_dir);
             if !is_harmonyos {
-                resources::stage_native_library_artifacts(&ctx, output_dir, format)?;
+                resources::stage_native_library_artifacts(ctx, output_dir, format)?;
             }
         }
 
         match format {
             OutputFormat::Text => println!("Wrote executable: {}", exe_path.display()),
             OutputFormat::Json => {
-                let codegen_cache = summarize_codegen_cache_stats(&object_cache).map(
+                let codegen_cache = summarize_codegen_cache_stats(object_cache).map(
                     |(hits, misses, stores, store_errors)| {
                         serde_json::json!({
                             "hits": hits,
@@ -162,7 +156,7 @@ pub(super) fn finish(
             }
         }
 
-        post_link::emit_sandbox_sidecar(&ctx, &exe_path, format);
+        post_link::emit_sandbox_sidecar(ctx, exe_path, format);
     }
     Ok((result_bundle_id, result_app_dir))
 }

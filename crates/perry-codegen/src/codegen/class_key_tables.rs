@@ -143,11 +143,8 @@ pub(super) fn build_class_key_tables(
             );
             continue;
         }
-        let global_name = helpers::unique_class_keys_global(
-            &module_prefix,
-            &c.name,
-            &mut used_class_keys_globals,
-        );
+        let global_name =
+            helpers::unique_class_keys_global(module_prefix, &c.name, &mut used_class_keys_globals);
         // #10399: the keys array, the ShapeId and the header image are all
         // composed by module init, so with a Worker in the program they are
         // per-thread — which is also what #10399 Paths 2 and 3 were patching
@@ -210,14 +207,14 @@ pub(super) fn build_class_key_tables(
                 let child_is_local = child_prefix
                     .map(|cp| cp == module_prefix.as_str())
                     .unwrap_or(true);
-                if child_is_local {
-                    if let Some(parent) = hir.classes.iter().find(|cls| cls.name == name) {
-                        return Some((
-                            parent.fields.clone(),
-                            parent.extends_name.clone(),
-                            Some(module_prefix.clone()),
-                        ));
-                    }
+                if child_is_local
+                    && let Some(parent) = hir.classes.iter().find(|cls| cls.name == name)
+                {
+                    return Some((
+                        parent.fields.clone(),
+                        parent.extends_name.clone(),
+                        Some(module_prefix.clone()),
+                    ));
                 }
                 if let Some((fields, ext, prefix)) = resolve_parent(name, child_prefix) {
                     return Some((fields, ext, Some(prefix)));
@@ -344,11 +341,8 @@ pub(super) fn build_class_key_tables(
             );
             continue;
         }
-        let global_name = helpers::unique_class_keys_global(
-            &module_prefix,
-            &c.name,
-            &mut used_class_keys_globals,
-        );
+        let global_name =
+            helpers::unique_class_keys_global(module_prefix, &c.name, &mut used_class_keys_globals);
         // #10399: composed by module init -> per-thread when the program
         // constructs a Worker.
         llmod.add_internal_module_state_global(&global_name, I64, "0");

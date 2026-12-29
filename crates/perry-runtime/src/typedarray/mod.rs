@@ -516,6 +516,8 @@ pub extern "C" fn js_native_memory_copy(dst_raw: u64, src_raw: u64) {
     }
 }
 
+pub use crate::byte_cell_support::*;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,5 +665,3 @@ mod tests {
         }
     }
 }
-
-pub use crate::byte_cell_support::*;

@@ -385,15 +385,14 @@ pub(super) fn flush(
     {
         return None;
     }
-    if failure.is_none() {
-        if let Some(user) = backlog.shutdown.take() {
-            if let Err(e) = submit_shutdown(driver, Name::Id(id), entry, user) {
-                failure = Some(FlushFailure {
-                    error: map_error(e, "shutdown"),
-                    users: vec![user],
-                });
-            }
-        }
+    if failure.is_none()
+        && let Some(user) = backlog.shutdown.take()
+        && let Err(e) = submit_shutdown(driver, Name::Id(id), entry, user)
+    {
+        failure = Some(FlushFailure {
+            error: map_error(e, "shutdown"),
+            users: vec![user],
+        });
     }
     if backlog.is_idle() {
         backlogs.remove(&id);

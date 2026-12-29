@@ -284,34 +284,27 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
                 jni::jni_str!("getActivity"),
                 jni::jni_sig!("()Landroid/app/Activity;"),
                 &[],
-            ) {
-                if let Ok(act_obj) = activity.l() {
-                    if let Ok(files_dir) = env.call_method(
-                        &act_obj,
-                        jni::jni_str!("getFilesDir"),
-                        jni::jni_sig!("()Ljava/io/File;"),
-                        &[],
-                    ) {
-                        if let Ok(fd_obj) = files_dir.l() {
-                            if let Ok(abs_val) = env.call_method(
-                                &fd_obj,
-                                jni::jni_str!("getAbsolutePath"),
-                                jni::jni_sig!("()Ljava/lang/String;"),
-                                &[],
-                            ) {
-                                if let Ok(abs_obj) = abs_val.l() {
-                                    let abs_jstr = unsafe {
-                                        jni::objects::JString::from_raw(env, abs_obj.into_raw())
-                                    };
-                                    if let Ok(path) = abs_jstr.try_to_string(env) {
-                                        let _ = std::fs::create_dir_all(&path);
-                                        let _ = std::env::set_current_dir(&path);
-                                        perry_runtime::agent_state::process_dir_changed();
-                                    }
-                                }
-                            }
-                        }
-                    }
+            ) && let Ok(act_obj) = activity.l()
+                && let Ok(files_dir) = env.call_method(
+                    &act_obj,
+                    jni::jni_str!("getFilesDir"),
+                    jni::jni_sig!("()Ljava/io/File;"),
+                    &[],
+                )
+                && let Ok(fd_obj) = files_dir.l()
+                && let Ok(abs_val) = env.call_method(
+                    &fd_obj,
+                    jni::jni_str!("getAbsolutePath"),
+                    jni::jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )
+                && let Ok(abs_obj) = abs_val.l()
+            {
+                let abs_jstr = unsafe { jni::objects::JString::from_raw(env, abs_obj.into_raw()) };
+                if let Ok(path) = abs_jstr.try_to_string(env) {
+                    let _ = std::fs::create_dir_all(&path);
+                    let _ = std::env::set_current_dir(&path);
+                    perry_runtime::agent_state::process_dir_changed();
                 }
             }
             unsafe {

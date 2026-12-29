@@ -171,11 +171,11 @@ impl NodeData {
 
 thread_local! {
     /// All nodes, indexed by handle-1
-    static NODES: RefCell<Vec<NodeData>> = RefCell::new(Vec::new());
+    static NODES: RefCell<Vec<NodeData>> = const { RefCell::new(Vec::new()) };
     /// Handle of the root widget
-    static ROOT_NODE: Cell<i64> = Cell::new(0);
+    static ROOT_NODE: Cell<i64> = const { Cell::new(0) };
     /// Incremented on any tree mutation to signal SwiftUI to re-render
-    static TREE_VERSION: Cell<u64> = Cell::new(0);
+    static TREE_VERSION: Cell<u64> = const { Cell::new(0) };
 }
 
 fn bump_version() {
@@ -289,10 +289,10 @@ pub extern "C" fn perry_watchos_node_text(id: i64) -> *const std::ffi::c_char {
     NODES.with(|n| {
         let nodes = n.borrow();
         let idx = (id - 1) as usize;
-        if let Some(node) = nodes.get(idx) {
-            if let Some(ref text) = node.text {
-                return text.as_ptr();
-            }
+        if let Some(node) = nodes.get(idx)
+            && let Some(ref text) = node.text
+        {
+            return text.as_ptr();
         }
         std::ptr::null()
     })
@@ -459,10 +459,10 @@ pub extern "C" fn perry_watchos_node_picker_item(id: i64, index: i32) -> *const 
     NODES.with(|n| {
         let nodes = n.borrow();
         let idx = (id - 1) as usize;
-        if let Some(node) = nodes.get(idx) {
-            if let Some(item) = node.picker_items.get(index as usize) {
-                return item.as_ptr();
-            }
+        if let Some(node) = nodes.get(idx)
+            && let Some(item) = node.picker_items.get(index as usize)
+        {
+            return item.as_ptr();
         }
         std::ptr::null()
     })
@@ -734,10 +734,10 @@ pub extern "C" fn perry_watchos_node_map_pin_title(id: i64, idx: i32) -> *const 
     NODES.with(|n| {
         let nodes = n.borrow();
         let node_idx = (id - 1) as usize;
-        if let Some(node) = nodes.get(node_idx) {
-            if let Some((_, _, title)) = node.map_pins.get(idx as usize) {
-                return title.as_ptr();
-            }
+        if let Some(node) = nodes.get(node_idx)
+            && let Some((_, _, title)) = node.map_pins.get(idx as usize)
+        {
+            return title.as_ptr();
         }
         std::ptr::null()
     })

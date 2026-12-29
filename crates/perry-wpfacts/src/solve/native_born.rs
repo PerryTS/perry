@@ -200,13 +200,13 @@ impl Model {
     /// callee is its site's token): native code runs. Arguments, spread and
     /// receiver are handed to it; the result and the throw are native-born.
     pub(crate) fn foreign_call(&mut self, call: CallId, t: Tok, this_tok: Option<Tok>) {
-        if let Some(x) = this_tok {
-            if self.bind_done.insert((call, t, x)) {
-                let r = self.foreign_hand_reason();
-                self.escape(x, r);
-                let held = self.foreign_held_node();
-                self.add_tok(held, x);
-            }
+        if let Some(x) = this_tok
+            && self.bind_done.insert((call, t, x))
+        {
+            let r = self.foreign_hand_reason();
+            self.escape(x, r);
+            let held = self.foreign_held_node();
+            self.add_tok(held, x);
         }
         if !self.bind_done.insert((call, t, u32::MAX - 7)) {
             return;
@@ -226,10 +226,10 @@ impl Model {
             self.hand_to_foreign(a);
             self.cons(a, Cons::Call { call: cb });
         }
-        if this_tok.is_none() {
-            if let ThisArg::Node(n) = self.calls[call as usize].this {
-                self.hand_to_foreign(n);
-            }
+        if this_tok.is_none()
+            && let ThisArg::Node(n) = self.calls[call as usize].this
+        {
+            self.hand_to_foreign(n);
         }
         let ret = self.calls[call as usize].ret;
         let region = self.calls[call as usize].region;
@@ -259,10 +259,8 @@ impl Model {
                 let a = self.calls[call as usize].spread[i];
                 self.hand_to_foreign(a);
             }
-            if sink_this {
-                if let ThisArg::Node(n) = self.calls[call as usize].this {
-                    self.hand_to_foreign(n);
-                }
+            if sink_this && let ThisArg::Node(n) = self.calls[call as usize].this {
+                self.hand_to_foreign(n);
             }
         }
     }

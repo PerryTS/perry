@@ -225,10 +225,9 @@ impl Scan {
                 if let Some(Expr::PropertyGet {
                     object, property, ..
                 }) = init
+                    && let (Expr::LocalGet(a), "length") = (object.as_ref(), property.as_str())
                 {
-                    if let (Expr::LocalGet(a), "length") = (object.as_ref(), property.as_str()) {
-                        self.length_init.insert(*id, *a);
-                    }
+                    self.length_init.insert(*id, *a);
                 }
                 if let Some(e) = init {
                     self.expr(e);
@@ -697,10 +696,10 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [crate::ModuleBindings]) {
         return;
     }
     let mut push = |mi: u32, offset: u32| {
-        if offset != 0 {
-            if let Some(mb) = bindings.get_mut(mi as usize) {
-                mb.inbounds_stores.push(offset);
-            }
+        if offset != 0
+            && let Some(mb) = bindings.get_mut(mi as usize)
+        {
+            mb.inbounds_stores.push(offset);
         }
     };
     if g.m.inbounds_sabotage {

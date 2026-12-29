@@ -97,11 +97,11 @@ pub fn program_providers<'a>(
         // `export * as ns from "net"` materializes the namespace
         // (`codegen/native_namespace_exports.rs`, dynamic-import entries).
         for export in &module.exports {
-            if let perry_hir::Export::NamespaceReExport { source, .. } = export {
-                if perry_hir::is_native_module_specifier(source) {
-                    walk.native_modules.insert(source.clone());
-                    walk.materialized.insert(source.clone());
-                }
+            if let perry_hir::Export::NamespaceReExport { source, .. } = export
+                && perry_hir::is_native_module_specifier(source)
+            {
+                walk.native_modules.insert(source.clone());
+                walk.materialized.insert(source.clone());
             }
         }
         // A stream subclass's super() emits a stdlib call even when all
@@ -190,24 +190,24 @@ impl Walk {
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
                 // `require("net")` / `process.getBuiltinModule("net")` by name
                 // (`lower_call/mod.rs`).
-                if let Expr::ExternFuncRef { name, .. } = callee.as_ref() {
-                    if let Some(Expr::String(module)) = args.first() {
-                        self.materialized.insert(module.clone());
-                        // A global read by name (`unresolved_global_get_expr`)
-                        // is the global's value: a constructor reached as a
-                        // value reaches what `new` of it reaches (its statics,
-                        // `new C()` through the value). Under a native host
-                        // every bare global lowers to this read and its value
-                        // is the host realm's (`native_host::global_reference`;
-                        // `new Blob()` is `NewDynamic` of the read): no global
-                        // name selects a Perry provider there.
-                        #[cfg(not(feature = "native-frontend-host"))]
-                        if name == "js_global_get_or_throw_unresolved" {
-                            hand_lowered(set, Surface::Global(module));
-                        }
-                        #[cfg(feature = "native-frontend-host")]
-                        let _ = name;
+                if let Expr::ExternFuncRef { name, .. } = callee.as_ref()
+                    && let Some(Expr::String(module)) = args.first()
+                {
+                    self.materialized.insert(module.clone());
+                    // A global read by name (`unresolved_global_get_expr`)
+                    // is the global's value: a constructor reached as a
+                    // value reaches what `new` of it reaches (its statics,
+                    // `new C()` through the value). Under a native host
+                    // every bare global lowers to this read and its value
+                    // is the host realm's (`native_host::global_reference`;
+                    // `new Blob()` is `NewDynamic` of the read): no global
+                    // name selects a Perry provider there.
+                    #[cfg(not(feature = "native-frontend-host"))]
+                    if name == "js_global_get_or_throw_unresolved" {
+                        hand_lowered(set, Surface::Global(module));
                     }
+                    #[cfg(feature = "native-frontend-host")]
+                    let _ = name;
                 }
                 if let Expr::PropertyGet {
                     object, property, ..
@@ -219,12 +219,11 @@ impl Walk {
                     {
                         set.insert(STREAMS);
                     }
-                    if let Some(module) = crate::lower_call::native_receiver_module(object) {
-                        if let Some(runtime) =
+                    if let Some(module) = crate::lower_call::native_receiver_module(object)
+                        && let Some(runtime) =
                             crate::lower_call::native_lookup_runtime(module, true, property, None)
-                        {
-                            add_symbol(set, runtime);
-                        }
+                    {
+                        add_symbol(set, runtime);
                     }
                 }
             }

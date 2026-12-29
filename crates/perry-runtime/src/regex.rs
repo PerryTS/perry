@@ -604,7 +604,7 @@ pub(crate) fn test_last_exec_groups() -> usize {
 pub extern "C" fn js_regexp_get_source(re: *const RegExpHeader) -> *mut StringHeader {
     #[cfg(feature = "regex-engine")]
     {
-        return hooked::source(re).unwrap_or_else(|| js_regexp_empty_source());
+        hooked::source(re).unwrap_or_else(|| js_regexp_empty_source())
     }
     #[cfg(not(feature = "regex-engine"))]
     unsafe {

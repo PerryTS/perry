@@ -122,32 +122,30 @@ fn check_uses_in_stmts(
             init: Some(Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }),
             ..
         } = stmt
+            && args.len() == 1
+            && matches!(args.as_slice(), [Expr::String(separator)] if !separator.is_empty())
+            && matches!(
+                callee.as_ref(),
+                Expr::PropertyGet { object, property, .. }
+                    if matches!(object.as_ref(), Expr::LocalGet(_)) && property == "split"
+            )
+            && split_parts_are_length_only(
+                *id,
+                non_escaping_arrays,
+                used_array_indices,
+                length_only_array_indices,
+            )
         {
-            if args.len() == 1
-                && matches!(args.as_slice(), [Expr::String(separator)] if !separator.is_empty())
-                && matches!(
-                    callee.as_ref(),
-                    Expr::PropertyGet { object, property, .. }
-                        if matches!(object.as_ref(), Expr::LocalGet(_)) && property == "split"
-                )
-                && split_parts_are_length_only(
-                    *id,
-                    non_escaping_arrays,
-                    used_array_indices,
-                    length_only_array_indices,
-                )
-            {
-                let Expr::PropertyGet { object, .. } = callee.as_ref() else {
-                    unreachable!();
-                };
-                let Expr::LocalGet(upper_id) = object.as_ref() else {
-                    unreachable!();
-                };
-                if candidates.contains(upper_id) {
-                    // This is an admitted use. Do not recurse into the
-                    // receiver, which would otherwise look like a raw escape.
-                    continue;
-                }
+            let Expr::PropertyGet { object, .. } = callee.as_ref() else {
+                unreachable!();
+            };
+            let Expr::LocalGet(upper_id) = object.as_ref() else {
+                unreachable!();
+            };
+            if candidates.contains(upper_id) {
+                // This is an admitted use. Do not recurse into the
+                // receiver, which would otherwise look like a raw escape.
+                continue;
             }
         }
 
@@ -411,24 +409,23 @@ fn check_uses_in_expr(
     used_array_indices: &HashMap<u32, HashSet<u32>>,
     length_only_array_indices: &HashMap<u32, HashSet<u32>>,
 ) {
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
-        if args.len() == 1
-            && matches!(args.as_slice(), [Expr::String(_)])
-            && matches!(
-                callee.as_ref(),
-                Expr::PropertyGet { object, property, .. }
-                    if matches!(object.as_ref(), Expr::LocalGet(_)) && property == "indexOf"
-            )
-        {
-            let Expr::PropertyGet { object, .. } = callee.as_ref() else {
-                unreachable!()
-            };
-            let Expr::LocalGet(id) = object.as_ref() else {
-                unreachable!()
-            };
-            if candidates.contains(id) {
-                return;
-            }
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr
+        && args.len() == 1
+        && matches!(args.as_slice(), [Expr::String(_)])
+        && matches!(
+            callee.as_ref(),
+            Expr::PropertyGet { object, property, .. }
+                if matches!(object.as_ref(), Expr::LocalGet(_)) && property == "indexOf"
+        )
+    {
+        let Expr::PropertyGet { object, .. } = callee.as_ref() else {
+            unreachable!()
+        };
+        let Expr::LocalGet(id) = object.as_ref() else {
+            unreachable!()
+        };
+        if candidates.contains(id) {
+            return;
         }
     }
     if let Expr::LocalGet(id) = expr {

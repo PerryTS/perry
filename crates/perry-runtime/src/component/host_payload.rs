@@ -325,11 +325,10 @@ pub(in crate::component) fn dispose_owner(owner: f64) {
         } // an earlier destructor disposed it
         if let Err(thrown) =
             crate::exception::catch_thrown(|| destroy_payload(owner.get_nanbox_f64(), id))
+            && !failed
         {
-            if !failed {
-                error = Some(thrown.root(&scope));
-                failed = true;
-            }
+            error = Some(thrown.root(&scope));
+            failed = true;
         }
     }
     if failed {

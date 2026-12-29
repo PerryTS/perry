@@ -47,24 +47,23 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
             .locals
             .lookup_index(&name)
             .is_none_or(|index| index < *local_mark)
+            && let Some(value) = ctx.lookup_enum_member(enum_name, &name)
         {
-            if let Some(value) = ctx.lookup_enum_member(enum_name, &name) {
-                return Ok(match value {
-                    EnumValue::Number(_) | EnumValue::String(_) => Expr::EnumMember {
-                        enum_name: enum_name.clone(),
-                        member_name: name,
-                    },
-                    EnumValue::Computed => Expr::IndexGet {
-                        element_offset: 0,
-                        byte_offset: ident.span.lo.0,
-                        byte_end: 0,
-                        object: Box::new(Expr::LocalGet(
-                            ctx.lookup_local(enum_name).expect("enum binding"),
-                        )),
-                        index: Box::new(Expr::String(name)),
-                    },
-                });
-            }
+            return Ok(match value {
+                EnumValue::Number(_) | EnumValue::String(_) => Expr::EnumMember {
+                    enum_name: enum_name.clone(),
+                    member_name: name,
+                },
+                EnumValue::Computed => Expr::IndexGet {
+                    element_offset: 0,
+                    byte_offset: ident.span.lo.0,
+                    byte_end: 0,
+                    object: Box::new(Expr::LocalGet(
+                        ctx.lookup_local(enum_name).expect("enum binding"),
+                    )),
+                    index: Box::new(Expr::String(name)),
+                },
+            });
         }
     }
     // A named native import recorded in `deferred_unknown_native_imports` is
@@ -168,16 +167,16 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
     // aliases` is NOT a `register_class`, so this does not trip
     // `lower_class_expr`'s collision-rename — `current_class` stays the real
     // class name.)
-    if let Some(cur) = ctx.current_class.clone() {
-        if let Some(target) = ctx.class_expr_aliases.get(&name) {
-            // Compare the RESOLVED target name: a collision-renamed class
-            // expression makes `current_class` the resolved name while the
-            // recorded `target` is still the source name, so a raw `*target ==
-            // cur` would miss. Resolving is identity when no rename happened.
-            let resolved = ctx.resolve_class_name(target);
-            if resolved == cur {
-                return Ok(Expr::ClassRef(resolved));
-            }
+    if let Some(cur) = ctx.current_class.clone()
+        && let Some(target) = ctx.class_expr_aliases.get(&name)
+    {
+        // Compare the RESOLVED target name: a collision-renamed class
+        // expression makes `current_class` the resolved name while the
+        // recorded `target` is still the source name, so a raw `*target ==
+        // cur` would miss. Resolving is identity when no rename happened.
+        let resolved = ctx.resolve_class_name(target);
+        if resolved == cur {
+            return Ok(Expr::ClassRef(resolved));
         }
     }
     if let Some(id) = ctx.lookup_local(&name) {
@@ -200,16 +199,7 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         })
     } else if cfg!(feature = "native-frontend-host") && ctx.lookup_class(&name).is_some() {
         Ok(class_binding_read(ctx, &name, ident.span.lo.0))
-    } else if {
-        #[cfg(feature = "native-frontend-host")]
-        {
-            super::super::native_host::global_reference(ctx, &name)
-        }
-        #[cfg(not(feature = "native-frontend-host"))]
-        {
-            false
-        }
-    } {
+    } else if is_host_global(ctx, &name) {
         // An IdentifierReference that resolves to the global environment is a
         // global reference whatever its name: it reads the realm's global and
         // a miss throws. Under a native host that realm is the host's, so no
@@ -397,4 +387,15 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         }
         Ok(Expr::GlobalGet(0))
     }
+}
+
+/// Whether a native host owns the global binding `name`.
+#[cfg(feature = "native-frontend-host")]
+fn is_host_global(ctx: &LoweringContext, name: &str) -> bool {
+    super::super::native_host::global_reference(ctx, name)
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+fn is_host_global(_ctx: &LoweringContext, _name: &str) -> bool {
+    false
 }

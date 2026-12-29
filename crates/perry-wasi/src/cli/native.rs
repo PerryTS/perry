@@ -172,14 +172,14 @@ impl InputView {
         };
     }
     fn finish(state: &mut ReadState) {
-        if let ReadState::Waiting(task) = state {
-            if let Some(result) = task.result.clone().now_or_never() {
-                *state = match result {
-                    Ok(bytes) if bytes.is_empty() => ReadState::Closed,
-                    Ok(bytes) => ReadState::Data(bytes),
-                    Err(e) => ReadState::Error(e),
-                };
-            }
+        if let ReadState::Waiting(task) = state
+            && let Some(result) = task.result.clone().now_or_never()
+        {
+            *state = match result {
+                Ok(bytes) if bytes.is_empty() => ReadState::Closed,
+                Ok(bytes) => ReadState::Data(bytes),
+                Err(e) => ReadState::Error(e),
+            };
         }
     }
     fn close(&mut self) -> Option<ReadTask> {
@@ -193,13 +193,12 @@ impl InputView {
             // Preserve already-received bytes for later handles. Cancel an
             // unread pending operation when there are no remaining views.
             Self::finish(&mut shared.state);
-            if matches!(shared.state, ReadState::Waiting(_)) {
-                if let ReadState::Waiting(task) =
+            if matches!(shared.state, ReadState::Waiting(_))
+                && let ReadState::Waiting(task) =
                     std::mem::replace(&mut shared.state, ReadState::Idle)
-                {
-                    task.cancellation.cancel();
-                    return Some(task);
-                }
+            {
+                task.cancellation.cancel();
+                return Some(task);
             }
         }
         None
@@ -321,14 +320,14 @@ struct OutputView {
 }
 impl OutputView {
     fn finish(&mut self) {
-        if let WriteState::Waiting(task) = &mut self.state {
-            if let Some(result) = task.now_or_never() {
-                self.state = match result {
-                    Ok(Ok(())) => WriteState::Ready,
-                    Ok(Err(e)) => WriteState::Error(e),
-                    Err(e) => WriteState::Error(Failure::Driver(e)),
-                };
-            }
+        if let WriteState::Waiting(task) = &mut self.state
+            && let Some(result) = task.now_or_never()
+        {
+            self.state = match result {
+                Ok(Ok(())) => WriteState::Ready,
+                Ok(Err(e)) => WriteState::Error(e),
+                Err(e) => WriteState::Error(Failure::Driver(e)),
+            };
         }
     }
 }

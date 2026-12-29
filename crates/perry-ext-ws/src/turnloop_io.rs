@@ -467,10 +467,11 @@ fn on_closed(id: i64, teardown: bool) {
     if adopted && !teardown {
         crate::turnloop_link::on_closed(id);
     }
-    if let Some(mut client) = forget(id) {
-        if !adopted && !teardown {
-            settle_pending(&mut client, "socket hang up");
-        }
+    if let Some(mut client) = forget(id)
+        && !adopted
+        && !teardown
+    {
+        settle_pending(&mut client, "socket hang up");
     }
     // The terminal completion: nothing can name this id again, and no JS
     // object holds it, so the id goes back to the shared band rather than

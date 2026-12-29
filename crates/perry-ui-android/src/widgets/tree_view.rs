@@ -51,8 +51,8 @@ pub fn create(root: i64, on_select: f64) -> i64 {
             },
             Err(_) => {
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 0
             }
@@ -146,7 +146,7 @@ fn refresh(handle: i64) {
             .find_class(jni::jni_str!("java/lang/String"))
             .expect("String class");
         let rows_arr = env
-            .new_object_array(rows.len() as i32, &str_class, &JObject::null())
+            .new_object_array(rows.len() as i32, &str_class, JObject::null())
             .expect("rows array");
         for (i, row) in rows.iter().enumerate() {
             let js = env.new_string(row).expect("row string");
@@ -170,8 +170,8 @@ fn refresh(handle: i64) {
             ],
         );
         if env.exception_check() {
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());

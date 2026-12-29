@@ -107,10 +107,10 @@ impl Visit for Gate {
         n.visit_children_with(self);
     }
     fn visit_call_expr(&mut self, n: &ast::CallExpr) {
-        if let ast::Callee::Expr(e) = &n.callee {
-            if matches!(&**e, ast::Expr::Ident(i) if &*i.sym == "eval") {
-                self.poisoned = true;
-            }
+        if let ast::Callee::Expr(e) = &n.callee
+            && matches!(&**e, ast::Expr::Ident(i) if &*i.sym == "eval")
+        {
+            self.poisoned = true;
         }
         n.visit_children_with(self);
     }

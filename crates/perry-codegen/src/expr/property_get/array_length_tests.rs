@@ -21,10 +21,10 @@ fn blocks_of(ir: &str, marker: &str) -> Vec<(String, Vec<String>)> {
     for line in func.lines() {
         if !line.starts_with(char::is_whitespace) && line.ends_with(':') {
             blocks.push((line.trim_end_matches(':').to_string(), Vec::new()));
-        } else if let Some((_, body)) = blocks.last_mut() {
-            if !line.trim().is_empty() {
-                body.push(line.trim().to_string());
-            }
+        } else if let Some((_, body)) = blocks.last_mut()
+            && !line.trim().is_empty()
+        {
+            body.push(line.trim().to_string());
         }
     }
     blocks

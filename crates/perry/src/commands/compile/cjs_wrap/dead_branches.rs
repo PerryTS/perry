@@ -235,10 +235,10 @@ impl Visit for LiveRequires<'_> {
     }
 
     fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
-        if unary.op == ast::UnaryOp::Delete {
-            if let Some(target) = perry_hir::patched_builtins::member_of(&unary.arg) {
-                self.opaque |= changes_a_test(target);
-            }
+        if unary.op == ast::UnaryOp::Delete
+            && let Some(target) = perry_hir::patched_builtins::member_of(&unary.arg)
+        {
+            self.opaque |= changes_a_test(target);
         }
         if unary.op != ast::UnaryOp::TypeOf || !matches!(unary.arg.as_ref(), ast::Expr::Ident(_)) {
             unary.visit_children_with(self);

@@ -746,13 +746,13 @@ unsafe fn dispatch_array_iterator_method_inner(
     let result_order = crate::iter_result::IterResultOrder::ValueDone;
     match method_name {
         "next" => {
-            if honor_override {
-                if let Some(result) = crate::object::call_overridden_iterator_next(
+            if honor_override
+                && let Some(result) = crate::object::call_overridden_iterator_next(
                     iter_obj(),
                     ARRAY_ITERATOR_CLASS_ID,
-                ) {
-                    return result;
-                }
+                )
+            {
+                return result;
             }
             // Field 0: backing array pointer (NaN-boxed).
             let backing_field = js_object_get_field(iter_obj(), BACKING_FIELD);
@@ -818,20 +818,15 @@ unsafe fn dispatch_array_iterator_method_inner(
             // A view's element was read with its length, before the store,
             // and is a number: nothing to re-derive or root, unless an
             // entries pair is built around it below.
-            if let Some(elem) = view_elem {
-                if kind != KIND_PROXY_ENTRIES {
-                    let value = if kind == KIND_PROXY_KEYS {
-                        JSValue::number(idx as f64)
-                    } else {
-                        JSValue::from_bits(elem.to_bits())
-                    };
-                    return crate::iter_result::emit_iter_result(
-                        target,
-                        result_order,
-                        value,
-                        false,
-                    );
-                }
+            if let Some(elem) = view_elem
+                && kind != KIND_PROXY_ENTRIES
+            {
+                let value = if kind == KIND_PROXY_KEYS {
+                    JSValue::number(idx as f64)
+                } else {
+                    JSValue::from_bits(elem.to_bits())
+                };
+                return crate::iter_result::emit_iter_result(target, result_order, value, false);
             }
 
             // #7475: the cursor store above can allocate (shape transition /

@@ -59,11 +59,11 @@ impl Gen<'_> {
                 continue;
             }
             for spec in &imp.specifiers {
-                if let ImportSpecifier::Named { imported, local } = spec {
-                    if local == name {
-                        let t = *self.path_index.get(imp.resolved_path.as_ref()?)?;
-                        return self.native_import(imp, t, imported).cloned();
-                    }
+                if let ImportSpecifier::Named { imported, local } = spec
+                    && local == name
+                {
+                    let t = *self.path_index.get(imp.resolved_path.as_ref()?)?;
+                    return self.native_import(imp, t, imported).cloned();
                 }
             }
         }

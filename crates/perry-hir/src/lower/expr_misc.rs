@@ -593,7 +593,7 @@ pub(crate) fn import_meta_object_init(
 
 pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32) -> Expr {
     Expr::NativeMethodCall {
-        byte_offset: byte_offset,
+        byte_offset,
         module: "__perry_runtime".into(),
         class_name: None,
         object: None,
@@ -609,17 +609,9 @@ pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32)
 pub(crate) fn import_meta_paths(ctx: &LoweringContext) -> (String, String, String) {
     let filename = ctx.baked_source_path().into_owned();
     let windows = crate::source_remap::is_windows_path(&filename);
-    let url = if !windows {
-        format!("file://{filename}")
-    } else {
-        let path = filename.replace('\\', "/");
-        if path.starts_with("//") {
-            // UNC: `\\server\share\x` -> `file://server/share/x`.
-            format!("file:{path}")
-        } else {
-            // Windows drive: `C:\x` -> `file:///C:/x`.
-            format!("file:///{path}")
-        }
+    let url = {
+        use perry_abi::source_path::{file_url, plain_path};
+        file_url(&plain_path(&filename))
     };
     let dirname = match filename.rfind(if windows { '\\' } else { '/' }) {
         // The separator belongs to the root itself: `/` or `C:\`.

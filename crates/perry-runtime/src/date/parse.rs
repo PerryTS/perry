@@ -493,20 +493,20 @@ fn parse_rfc_or_named(s: &str) -> Option<f64> {
             continue;
         }
         if let Some(stripped) = tok.strip_prefix("GMT").or_else(|| tok.strip_prefix("UTC")) {
-            if let Some(off) = parse_tz_offset(stripped) {
-                if off != i64::MAX {
-                    tz_minutes_east = Some(off);
-                }
+            if let Some(off) = parse_tz_offset(stripped)
+                && off != i64::MAX
+            {
+                tz_minutes_east = Some(off);
             }
             continue;
         }
-        if (tok.starts_with('+') || tok.starts_with('-')) && tok.len() >= 3 {
-            if let Some(off) = parse_tz_offset(tok) {
-                if off != i64::MAX {
-                    tz_minutes_east = Some(off);
-                    continue;
-                }
-            }
+        if (tok.starts_with('+') || tok.starts_with('-'))
+            && tok.len() >= 3
+            && let Some(off) = parse_tz_offset(tok)
+            && off != i64::MAX
+        {
+            tz_minutes_east = Some(off);
+            continue;
         }
         // Pure number → day or year. A 4+-digit number is unambiguously the
         // year; otherwise it's the day-of-month if one hasn't been seen yet

@@ -162,6 +162,17 @@ pub(crate) const TAG_TRUE_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0004u64);
 pub(crate) const TAG_FALSE_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0003u64);
 pub(crate) const TAG_NULL_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0002u64);
 
+/// WASI has no host process creation API. Reject before allocating child state
+/// or acquiring process registries, so the exception remains safely catchable.
+#[inline]
+fn cp_require_process_support() {
+    #[cfg(target_os = "wasi")]
+    crate::fs::validate::throw_error_with_code(
+        "child_process is not supported on WASI",
+        "ERR_NOT_SUPPORTED",
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,15 +302,4 @@ mod tests {
         }
         assert_eq!(get(b"error").to_bits(), crate::value::TAG_UNDEFINED);
     }
-}
-
-/// WASI has no host process creation API. Reject before allocating child state
-/// or acquiring process registries, so the exception remains safely catchable.
-#[inline]
-fn cp_require_process_support() {
-    #[cfg(target_os = "wasi")]
-    crate::fs::validate::throw_error_with_code(
-        "child_process is not supported on WASI",
-        "ERR_NOT_SUPPORTED",
-    );
 }

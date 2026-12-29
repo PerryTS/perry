@@ -382,3 +382,8 @@ pub(crate) fn thread_outcome<R: Send + 'static>(
     };
     if panics { child_unwind(run) } else { Ok(run()) }
 }
+
+/// Python 3. On Windows the name `python3` can be the empty alias of the Store.
+pub(crate) fn python_command() -> std::process::Command {
+    std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+}

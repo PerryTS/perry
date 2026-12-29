@@ -807,12 +807,12 @@ pub(super) fn cp_install_abort_signal(handle: u64, signal: Option<f64>, opts_val
 
     // From here on nothing allocates: the record's slots are roots of their
     // own, and the signal's address is derived from the root now.
-    if let Some(map) = cp_live_lock().as_mut() {
-        if let Some(lc) = map.get_mut(&handle) {
-            lc.abort_signal_bits = signal.get_nanbox_u64();
-            lc.abort_listener_bits = listener.get_nanbox_u64();
-            lc.abort_kill_signal = kill_signal;
-        }
+    if let Some(map) = cp_live_lock().as_mut()
+        && let Some(lc) = map.get_mut(&handle)
+    {
+        lc.abort_signal_bits = signal.get_nanbox_u64();
+        lc.abort_listener_bits = listener.get_nanbox_u64();
+        lc.abort_kill_signal = kill_signal;
     }
     let Some(signal_ptr) =
         crate::event_target_hook_slots::abort_signal_ptr_from_value(signal.get_nanbox_f64())
@@ -922,12 +922,11 @@ pub(super) fn cp_ipc_send(handle: u64, message: f64) -> bool {
         };
 
         let mut guard = cp_live_lock();
-        if let Some(map) = guard.as_mut() {
-            if let Some(lc) = map.get_mut(&handle) {
-                if let Some(sock) = lc.ipc_send.as_mut() {
-                    return sock.write_all(&frame).is_ok();
-                }
-            }
+        if let Some(map) = guard.as_mut()
+            && let Some(lc) = map.get_mut(&handle)
+            && let Some(sock) = lc.ipc_send.as_mut()
+        {
+            return sock.write_all(&frame).is_ok();
         }
         false
     }
@@ -971,12 +970,11 @@ pub fn cp_ipc_send_raw_json(handle: u64, json: &str) -> bool {
             frame
         };
         let mut guard = cp_live_lock();
-        if let Some(map) = guard.as_mut() {
-            if let Some(lc) = map.get_mut(&handle) {
-                if let Some(sock) = lc.ipc_send.as_mut() {
-                    return sock.write_all(&frame).is_ok();
-                }
-            }
+        if let Some(map) = guard.as_mut()
+            && let Some(lc) = map.get_mut(&handle)
+            && let Some(sock) = lc.ipc_send.as_mut()
+        {
+            return sock.write_all(&frame).is_ok();
         }
         false
     }
@@ -1033,16 +1031,15 @@ pub(super) fn cp_ipc_disconnect(handle: u64) -> bool {
     #[cfg(any(unix, windows))]
     {
         let mut guard = cp_live_lock();
-        if let Some(map) = guard.as_mut() {
-            if let Some(lc) = map.get_mut(&handle) {
-                if let Some(sock) = lc.ipc_send.take() {
-                    #[cfg(unix)]
-                    let _ = sock.shutdown(std::net::Shutdown::Both);
-                    #[cfg(windows)]
-                    let _ = sock.shutdown();
-                    return true;
-                }
-            }
+        if let Some(map) = guard.as_mut()
+            && let Some(lc) = map.get_mut(&handle)
+            && let Some(sock) = lc.ipc_send.take()
+        {
+            #[cfg(unix)]
+            let _ = sock.shutdown(std::net::Shutdown::Both);
+            #[cfg(windows)]
+            let _ = sock.shutdown();
+            return true;
         }
         false
     }
@@ -1500,10 +1497,10 @@ fn cp_reactor_pump_inner() {
             cp_emit(f64::from_bits(cp_bits), "spawn", &[]);
         });
         crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
-        if let Some(map) = cp_live_lock().as_mut() {
-            if let Some(lc) = map.get_mut(&handle) {
-                lc.spawned = true;
-            }
+        if let Some(map) = cp_live_lock().as_mut()
+            && let Some(lc) = map.get_mut(&handle)
+        {
+            lc.spawned = true;
         }
     }
     // A listener can spawn another child. Give that child its spawn event
@@ -1602,21 +1599,21 @@ fn cp_reactor_pump_inner() {
                 code,
                 signal,
             } => {
-                if let Some(map) = cp_live_lock().as_mut() {
-                    if let Some(lc) = map.get_mut(&handle) {
-                        // Windows: a kill()/timeout/abort termination surfaces
-                        // here as the synthetic `TerminateProcess` exit code
-                        // with no signal. Substitute the signal recorded at
-                        // kill time so the exit event carries Node's
-                        // `(code: null, signal: <requested>)` shape — see
-                        // `LiveChild::win_kill_signal`.
-                        #[cfg(windows)]
-                        let (code, signal) = match lc.win_kill_signal {
-                            Some(sig) if signal.is_none() => (None, Some(sig)),
-                            _ => (code, signal),
-                        };
-                        lc.exited = Some((code, signal));
-                    }
+                if let Some(map) = cp_live_lock().as_mut()
+                    && let Some(lc) = map.get_mut(&handle)
+                {
+                    // Windows: a kill()/timeout/abort termination surfaces
+                    // here as the synthetic `TerminateProcess` exit code
+                    // with no signal. Substitute the signal recorded at
+                    // kill time so the exit event carries Node's
+                    // `(code: null, signal: <requested>)` shape — see
+                    // `LiveChild::win_kill_signal`.
+                    #[cfg(windows)]
+                    let (code, signal) = match lc.win_kill_signal {
+                        Some(sig) if signal.is_none() => (None, Some(sig)),
+                        _ => (code, signal),
+                    };
+                    lc.exited = Some((code, signal));
                 }
             }
             CpEvent::Message { handle, json } => {
@@ -1676,15 +1673,15 @@ fn cp_reactor_pump_inner() {
                 // Node's `execFile` destroys stdout and stderr too: a pipe that
                 // a grandchild holds open does not delay the callback.
                 #[cfg(unix)]
-                if exec.is_some() {
-                    if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
-                        let scope = crate::gc::RuntimeHandleScope::new();
-                        let cp = scope.root_nanbox_u64(cp_bits);
-                        cp_loop_turn(|| {
-                            cp_destroy_pipe(cp.get_nanbox_f64(), b"stdout");
-                            cp_destroy_pipe(cp.get_nanbox_f64(), b"stderr");
-                        });
-                    }
+                if exec.is_some()
+                    && let Some(cp_bits) = cp_lookup_cp_bits(handle)
+                {
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    let cp = scope.root_nanbox_u64(cp_bits);
+                    cp_loop_turn(|| {
+                        cp_destroy_pipe(cp.get_nanbox_f64(), b"stdout");
+                        cp_destroy_pipe(cp.get_nanbox_f64(), b"stderr");
+                    });
                 }
             }
             CpEvent::Abort { handle } => {
@@ -1748,28 +1745,28 @@ fn cp_reactor_pump_inner() {
                 if !crate::agent::owns(lc.owner) || lc.closed || !lc.spawned {
                     continue;
                 }
-                if let Some((code, signal)) = lc.exited {
-                    if !lc.exit_emitted || lc.closes_got >= lc.closes_needed {
-                        let close = lc.exit_emitted;
-                        lc.exit_emitted = true;
-                        lc.closed = close;
-                        out.push(CpCloseItem {
-                            handle: *h,
-                            code,
-                            signal,
-                            pid: lc.pid,
-                            abort_signal_bits: if close { lc.abort_signal_bits } else { 0 },
-                            abort_listener_bits: if close { lc.abort_listener_bits } else { 0 },
-                            exec: if close { lc.exec.take() } else { None },
-                            process_ids: lc.process_ids,
-                            pipe_ids: lc.pipe_ids,
-                            refed: lc.refed,
-                            close,
-                        });
-                        if close {
-                            lc.abort_signal_bits = 0;
-                            lc.abort_listener_bits = 0;
-                        }
+                if let Some((code, signal)) = lc.exited
+                    && (!lc.exit_emitted || lc.closes_got >= lc.closes_needed)
+                {
+                    let close = lc.exit_emitted;
+                    lc.exit_emitted = true;
+                    lc.closed = close;
+                    out.push(CpCloseItem {
+                        handle: *h,
+                        code,
+                        signal,
+                        pid: lc.pid,
+                        abort_signal_bits: if close { lc.abort_signal_bits } else { 0 },
+                        abort_listener_bits: if close { lc.abort_listener_bits } else { 0 },
+                        exec: if close { lc.exec.take() } else { None },
+                        process_ids: lc.process_ids,
+                        pipe_ids: lc.pipe_ids,
+                        refed: lc.refed,
+                        close,
+                    });
+                    if close {
+                        lc.abort_signal_bits = 0;
+                        lc.abort_listener_bits = 0;
                     }
                 }
             }

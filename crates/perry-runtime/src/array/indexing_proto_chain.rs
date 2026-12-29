@@ -90,12 +90,8 @@ fn array_index_present<const OWN: bool>(arr: *const ArrayHeader, index: u32) -> 
                 return array_spec_has_index(proto as *const ArrayHeader, index);
             }
         }
-        if OBJECT_PROTO_HAS_INDEX.load(Ordering::Relaxed)
+        OBJECT_PROTO_HAS_INDEX.load(Ordering::Relaxed)
             && crate::array::object_prototype_has_index_prop(index)
-        {
-            return true;
-        }
-        false
     }
 }
 
@@ -380,12 +376,12 @@ unsafe fn array_index_get_walk(
             let arr = crate::value::resolve_forwarding(arr as usize) as *const ArrayHeader;
             holder.set_raw_const_ptr(arr);
             let flags = array_object_flags_resolved(arr);
-            if check_own && super::array_has_element_descriptors_resolved(arr) {
-                if let Some(value) = array_index_accessor_get(arr, index, receiver.get_nanbox_f64())
-                {
-                    // A getter may collect. Return without using arr again.
-                    return Step::Value(value);
-                }
+            if check_own
+                && super::array_has_element_descriptors_resolved(arr)
+                && let Some(value) = array_index_accessor_get(arr, index, receiver.get_nanbox_f64())
+            {
+                // A getter may collect. Return without using arr again.
+                return Step::Value(value);
             }
             if check_own && index < (*arr).length {
                 if index < (*arr).capacity {
@@ -403,10 +399,10 @@ unsafe fn array_index_get_walk(
             if !array_index_fast_path_invalid_for(flags) {
                 return Step::Value(undefined);
             }
-            if flags & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0 {
-                if let Some(proto) = array_custom_prototype(arr) {
-                    return Step::Custom(proto);
-                }
+            if flags & crate::gc::GC_ARRAY_CUSTOM_PROTO != 0
+                && let Some(proto) = array_custom_prototype(arr)
+            {
+                return Step::Custom(proto);
             }
             Step::DefaultPrototype
         });

@@ -127,10 +127,10 @@ pub(super) fn link(
     if let Some(p) = &wasm_host_lib_resolved {
         push_archive(&mut link_archives, "wasm-host", p);
     }
-    if ctx.needs_ui {
-        if let Some(p) = find_ui_library(target.as_deref()) {
-            push_archive(&mut link_archives, "ui", &p);
-        }
+    if ctx.needs_ui
+        && let Some(p) = find_ui_library(target.as_deref())
+    {
+        push_archive(&mut link_archives, "ui", &p);
     }
     for p in &optimized_libs.well_known_libs {
         push_archive(&mut link_archives, "well-known", p);
@@ -153,7 +153,7 @@ pub(super) fn link(
             .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()).display().to_string())
             .collect::<Vec<_>>(),
         "link_args": link::staticlib_link_args(
-            &ctx,
+            ctx,
             target.as_deref(),
             compiled_features,
         ),
@@ -203,7 +203,7 @@ pub(super) fn link(
         native_class_receipt,
         std::slice::from_ref(&exe_path),
     )?;
-    return Ok(CompileResult {
+    Ok(CompileResult {
         output_path: exe_path,
         target: target.clone().unwrap_or_else(|| "native".to_string()),
         bundle_id: None,
@@ -211,5 +211,5 @@ pub(super) fn link(
         // "no embedded event loop, host drives `perry_module_init`" shape.
         is_dylib: true,
         codegen_cache_stats,
-    });
+    })
 }

@@ -198,12 +198,12 @@ unsafe fn fill_from_queue(
             }
         });
         extent.filled += take;
-        if take < len {
-            if let Some(rest) = view_range(source(), offset + take, len - take, None) {
-                with_rs(RsRef(held.id()), |s| {
-                    s.unshift_chunk(rest.to_bits(), (len - take) as f64)
-                });
-            }
+        if take < len
+            && let Some(rest) = view_range(source(), offset + take, len - take, None)
+        {
+            with_rs(RsRef(held.id()), |s| {
+                s.unshift_chunk(rest.to_bits(), (len - take) as f64)
+            });
         }
     }
 }

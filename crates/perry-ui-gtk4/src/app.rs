@@ -31,20 +31,20 @@ pub(crate) fn ensure_gtk_init() {
 thread_local! {
     static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
     /// Buffered keyboard shortcuts registered before the app is running.
-    static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = RefCell::new(Vec::new());
+    static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = const { RefCell::new(Vec::new()) };
     /// Reference to the GTK Application (public for sheet/toolbar/window/system access).
-    pub(crate) static GTK_APP: RefCell<Option<Application>> = RefCell::new(None);
+    pub(crate) static GTK_APP: RefCell<Option<Application>> = const { RefCell::new(None) };
     /// Reference to the main ApplicationWindow (public for screenshot capture).
-    pub(crate) static APP_WINDOW: RefCell<Option<ApplicationWindow>> = RefCell::new(None);
+    pub(crate) static APP_WINDOW: RefCell<Option<ApplicationWindow>> = const { RefCell::new(None) };
     /// Timer callbacks queued before the app activates (interval_ms, callback f64).
     /// After activation, set_timer schedules directly via install_timer().
-    static TIMER_CALLBACKS: RefCell<Vec<(f64, Callback)>> = RefCell::new(Vec::new());
+    static TIMER_CALLBACKS: RefCell<Vec<(f64, Callback)>> = const { RefCell::new(Vec::new()) };
     /// True once connect_activate has fired — set_timer can then call glib::timeout_add_local
     /// directly instead of buffering.
-    static APP_ACTIVATED: RefCell<bool> = RefCell::new(false);
+    static APP_ACTIVATED: RefCell<bool> = const { RefCell::new(false) };
     /// App lifecycle callbacks
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<Callback>> = RefCell::new(None);
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
 }
 
 struct PendingShortcut {
@@ -203,24 +203,24 @@ pub fn app_run(_app_handle: i64) {
                 let policy = ActivationPolicy::current();
                 main_window::apply_policy(&window, policy);
 
-                if let Some(root_handle) = entry.root_handle {
-                    if let Some(widget) = widgets::get_widget(root_handle) {
-                        // Ensure root widget fills the window
-                        widget.set_hexpand(true);
-                        widget.set_vexpand(true);
-                        widget.set_halign(gtk4::Align::Fill);
-                        widget.set_valign(gtk4::Align::Fill);
-                        // Wrap in an Overlay so toast banners can be layered on
-                        // top without altering the user's widget tree.
-                        let overlay = gtk4::Overlay::new();
-                        overlay.set_child(Some(&widget));
-                        overlay.set_hexpand(true);
-                        overlay.set_vexpand(true);
-                        overlay.set_halign(gtk4::Align::Fill);
-                        overlay.set_valign(gtk4::Align::Fill);
-                        window.set_child(Some(&overlay));
-                        crate::widgets::toast::set_overlay(&overlay);
-                    }
+                if let Some(root_handle) = entry.root_handle
+                    && let Some(widget) = widgets::get_widget(root_handle)
+                {
+                    // Ensure root widget fills the window
+                    widget.set_hexpand(true);
+                    widget.set_vexpand(true);
+                    widget.set_halign(gtk4::Align::Fill);
+                    widget.set_valign(gtk4::Align::Fill);
+                    // Wrap in an Overlay so toast banners can be layered on
+                    // top without altering the user's widget tree.
+                    let overlay = gtk4::Overlay::new();
+                    overlay.set_child(Some(&widget));
+                    overlay.set_hexpand(true);
+                    overlay.set_vexpand(true);
+                    overlay.set_halign(gtk4::Align::Fill);
+                    overlay.set_valign(gtk4::Align::Fill);
+                    window.set_child(Some(&overlay));
+                    crate::widgets::toast::set_overlay(&overlay);
                 }
 
                 // Install keyboard shortcuts on this window
@@ -433,27 +433,27 @@ pub fn get_app_icon(path_ptr: *const u8) -> i64 {
     }
 
     // .desktop file: parse for Icon= field
-    if path.ends_with(".desktop") {
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            for line in content.lines() {
-                if let Some(icon_name) = line.strip_prefix("Icon=") {
-                    let icon_name = icon_name.trim();
-                    // Try icon theme lookup
-                    let display = gtk4::gdk::Display::default();
-                    if let Some(display) = display {
-                        let theme = gtk4::IconTheme::for_display(&display);
-                        if theme.has_icon(icon_name) {
-                            let image = gtk4::Image::from_icon_name(icon_name);
-                            image.set_pixel_size(32);
-                            return widgets::register_widget(image.upcast());
-                        }
-                    }
-                    // Fallback: try as absolute path
-                    if std::path::Path::new(icon_name).exists() {
-                        let image = gtk4::Image::from_file(icon_name);
+    if path.ends_with(".desktop")
+        && let Ok(content) = std::fs::read_to_string(&path)
+    {
+        for line in content.lines() {
+            if let Some(icon_name) = line.strip_prefix("Icon=") {
+                let icon_name = icon_name.trim();
+                // Try icon theme lookup
+                let display = gtk4::gdk::Display::default();
+                if let Some(display) = display {
+                    let theme = gtk4::IconTheme::for_display(&display);
+                    if theme.has_icon(icon_name) {
+                        let image = gtk4::Image::from_icon_name(icon_name);
                         image.set_pixel_size(32);
                         return widgets::register_widget(image.upcast());
                     }
+                }
+                // Fallback: try as absolute path
+                if std::path::Path::new(icon_name).exists() {
+                    let image = gtk4::Image::from_file(icon_name);
+                    image.set_pixel_size(32);
+                    return widgets::register_widget(image.upcast());
                 }
             }
         }

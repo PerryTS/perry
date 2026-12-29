@@ -43,10 +43,10 @@ pub(super) fn generate(
         if let Some(ref p) = runtime_lib_path {
             all_scan_paths.push(p.clone());
         }
-        if ctx.needs_stdlib {
-            if let Some(ref p) = stdlib_lib_path {
-                all_scan_paths.push(p.clone());
-            }
+        if ctx.needs_stdlib
+            && let Some(ref p) = stdlib_lib_path
+        {
+            all_scan_paths.push(p.clone());
         }
         if let Some(ref p) = wasm_host_lib_path {
             all_scan_paths.push(p.clone());
@@ -59,10 +59,10 @@ pub(super) fn generate(
         let ext_scan_end = all_scan_paths.len();
         // Scan UI library for defined symbols so we don't generate stubs for
         // functions that exist in the platform UI library (e.g. screen detection FFI)
-        if ctx.needs_ui {
-            if let Some(ui_lib) = find_ui_library(target.as_deref()) {
-                all_scan_paths.push(ui_lib);
-            }
+        if ctx.needs_ui
+            && let Some(ui_lib) = find_ui_library(target.as_deref())
+        {
+            all_scan_paths.push(ui_lib);
         }
         // Mark native library FFI functions as defined so we don't generate stubs
         // that would shadow the real implementations in the native library .a/.so

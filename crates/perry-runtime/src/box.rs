@@ -201,7 +201,7 @@ fn is_registered_bool_box_ptr(ptr: *mut BoolBox) -> bool {
 fn compiled_box_cell(addr: usize, kind: u8) -> bool {
     crate::value::addr_class::is_above_handle_band(addr)
         && addr as u64 <= crate::value::POINTER_MASK
-        && addr % std::mem::align_of::<crate::gc::GcHeader>() == 0
+        && addr.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
         && {
             // SAFETY: the compiled-code contract above.
             let header = unsafe { crate::value::addr_class::honest_header(addr) };

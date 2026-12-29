@@ -384,7 +384,7 @@ pub(crate) unsafe fn write_file_sync_result(
 /// writeFileSync's loop over an ArrayBufferView, after the open: `length =
 /// data.byteLength`, then `writeSync(fd, data, offset, length)` while `length
 /// > 0`, each bounded by the length the accessor reported. A throw from an
-/// accessor or a range check is the call's, and leaves the file to be closed.
+/// > accessor or a range check is the call's, and leaves the file to be closed.
 fn write_file_sync_view<W>(data: f64, mut write: W) -> Result<(), f64>
 where
     W: FnMut(&[u8]) -> Result<(), f64>,
@@ -474,7 +474,7 @@ pub(crate) unsafe fn write_file_path_or_fd(
     } else if let Some(bytes) = held {
         write(bytes)?;
     } else {
-        write(&*write_file_chunk_bytes(data.get_nanbox_f64(), encoding)?)?;
+        write(&write_file_chunk_bytes(data.get_nanbox_f64(), encoding)?)?;
     }
     match (&file, fd) {
         (Some((file, path)), _) if flush => {

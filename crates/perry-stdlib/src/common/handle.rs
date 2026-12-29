@@ -109,10 +109,10 @@ pub(crate) fn try_register_handle<T: 'static + Send + Sync>(value: T) -> Option<
 /// Native code is done with `handle`: from here on its only owners are
 /// JavaScript values, as for [`register_reclaimable_handle`].
 pub(crate) fn release_to_js(handle: Handle) {
-    if let Some(identity) = common_handle_registration(handle) {
-        if !perry_ffi::handle_lifecycle::is_parked(handle) {
-            perry_ffi::handle_lifecycle::park_reclaimable(identity, &COMMON_PAYLOADS);
-        }
+    if let Some(identity) = common_handle_registration(handle)
+        && !perry_ffi::handle_lifecycle::is_parked(handle)
+    {
+        perry_ffi::handle_lifecycle::park_reclaimable(identity, &COMMON_PAYLOADS);
     }
 }
 

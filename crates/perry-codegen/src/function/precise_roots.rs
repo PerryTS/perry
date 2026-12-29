@@ -381,12 +381,11 @@ pub(super) fn lower_precise_roots_to_native_stack(
     // below, making an inactive scope's alloca a harmless conservative root.
     let mut roots: Vec<Vec<Name>> = vec![Vec::new(); slot_count as usize];
     for line in body.lines() {
-        if let Op::ShadowBind { slot, ptr } = line.op {
-            if let Some(slot_roots) = roots.get_mut(slot as usize) {
-                if !slot_roots.contains(&ptr) {
-                    slot_roots.push(ptr);
-                }
-            }
+        if let Op::ShadowBind { slot, ptr } = line.op
+            && let Some(slot_roots) = roots.get_mut(slot as usize)
+            && !slot_roots.contains(&ptr)
+        {
+            slot_roots.push(ptr);
         }
     }
 

@@ -370,22 +370,22 @@ impl<'a> Reach<'a> {
                 ),
             );
         }
-        if let Expr::ExternFuncRef { name, .. } = expr {
-            if let Some((path, local)) = self.exports.import(at.path, name) {
-                let held = self
-                    .facts
-                    .get(path)
-                    .and_then(|facts| facts.bindings.values().find(|b| b.name == local && b.heap));
-                if held.is_some() {
-                    return self.error(
-                        at,
-                        "uses",
-                        &format!(
-                            "imported file-level variable `{name}`, which holds a heap object of \
+        if let Expr::ExternFuncRef { name, .. } = expr
+            && let Some((path, local)) = self.exports.import(at.path, name)
+        {
+            let held = self
+                .facts
+                .get(path)
+                .and_then(|facts| facts.bindings.values().find(|b| b.name == local && b.heap));
+            if held.is_some() {
+                return self.error(
+                    at,
+                    "uses",
+                    &format!(
+                        "imported file-level variable `{name}`, which holds a heap object of \
                              the main thread"
-                        ),
-                    );
-                }
+                    ),
+                );
             }
         }
         let (class, field, write) = match expr {

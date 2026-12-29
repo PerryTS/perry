@@ -752,11 +752,11 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             let mut cb_arg: Option<usize> = None;
             for index in [1, 2, 3] {
                 let v = rooted_args[index].get();
-                if opt_host.is_none() {
-                    if let Some(h) = as_string(v) {
-                        opt_host = Some(h);
-                        continue;
-                    }
+                if opt_host.is_none()
+                    && let Some(h) = as_string(v)
+                {
+                    opt_host = Some(h);
+                    continue;
                 }
                 if is_closure(v) {
                     cb_arg = cb_arg.or(Some(index));
@@ -797,49 +797,41 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             js_tls_validate_connect_options(rooted_args[0].get());
             if let Some(socket_value) =
                 crate::get_object_value_field(rooted_args[0].get(), "socket")
+                && !JsValue::from_bits(socket_value.to_bits()).is_undefined()
             {
-                if !JsValue::from_bits(socket_value.to_bits()).is_undefined() {
-                    let parent = root_scope.root_nanbox(socket_value);
-                    let mut config = tls_client_config_data(rooted_args[0].get());
-                    crate::payload_socket::link(parent.get());
-                    let owner = root_scope
-                        .root_nanbox(crate::payload_socket::new_tls_wrapper(parent.get()));
-                    let host = get_object_string_field(rooted_args[0].get(), "host")
-                        .or_else(|| get_object_string_field(rooted_args[0].get(), "hostname"))
-                        .unwrap_or_else(|| "localhost".to_owned());
-                    let servername = get_object_string_field(rooted_args[0].get(), "servername")
-                        .unwrap_or_else(|| host.clone());
-                    let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
-                    record_start(owner.get(), rooted_args[0].get(), &servername);
-                    record_connect_target(owner.get(), &rooted_args);
-                    if servername.is_empty() {
-                        verify_without_sni(owner.get(), &mut config, host);
-                    }
-                    crate::payload_socket::once(owner.get(), "secureConnect", rooted_args[1].get());
-                    if crate::payload_transport::socket_ptr(crate::payload_socket::link(
-                        parent.get(),
-                    ))
+                let parent = root_scope.root_nanbox(socket_value);
+                let mut config = tls_client_config_data(rooted_args[0].get());
+                crate::payload_socket::link(parent.get());
+                let owner =
+                    root_scope.root_nanbox(crate::payload_socket::new_tls_wrapper(parent.get()));
+                let host = get_object_string_field(rooted_args[0].get(), "host")
+                    .or_else(|| get_object_string_field(rooted_args[0].get(), "hostname"))
+                    .unwrap_or_else(|| "localhost".to_owned());
+                let servername = get_object_string_field(rooted_args[0].get(), "servername")
+                    .unwrap_or_else(|| host.clone());
+                let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
+                record_start(owner.get(), rooted_args[0].get(), &servername);
+                record_connect_target(owner.get(), &rooted_args);
+                if servername.is_empty() {
+                    verify_without_sni(owner.get(), &mut config, host);
+                }
+                crate::payload_socket::once(owner.get(), "secureConnect", rooted_args[1].get());
+                if crate::payload_transport::socket_ptr(crate::payload_socket::link(parent.get()))
                     .is_err()
-                    {
-                        crate::payload_io::queue_closed_wrapper(owner.get());
-                        return crate::payload_transport::raw_owner(owner.get());
-                    }
-                    let installed = tls_preflight(0, &servername, rooted_args[0].get())
-                        .map_err(str::to_owned)
-                        .and_then(|choice| {
-                            config.choice = choice;
-                            crate::payload_tls::install_client(
-                                owner.get(),
-                                servername,
-                                verify,
-                                config,
-                            )
-                        });
-                    if let Err(message) = installed {
-                        defer_failure(owner.get(), &message);
-                    }
+                {
+                    crate::payload_io::queue_closed_wrapper(owner.get());
                     return crate::payload_transport::raw_owner(owner.get());
                 }
+                let installed = tls_preflight(0, &servername, rooted_args[0].get())
+                    .map_err(str::to_owned)
+                    .and_then(|choice| {
+                        config.choice = choice;
+                        crate::payload_tls::install_client(owner.get(), servername, verify, config)
+                    });
+                if let Err(message) = installed {
+                    defer_failure(owner.get(), &message);
+                }
+                return crate::payload_transport::raw_owner(owner.get());
             }
             port = match get_object_number_field(rooted_args[0].get(), "port") {
                 Some(p) => {

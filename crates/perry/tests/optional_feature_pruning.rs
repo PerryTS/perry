@@ -4,7 +4,7 @@
 #[cfg(unix)]
 fn optional_feature_pruning_preserves_signals_and_ipc() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = std::process::Command::new(if cfg!(windows) { "python" } else { "python3" })
+    let output = std::process::Command::new("python3")
         .arg(root.join("scripts/test/feature_pruning.py"))
         .env("PERRY_BIN", env!("CARGO_BIN_EXE_perry"))
         .current_dir(&root)

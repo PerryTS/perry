@@ -272,19 +272,20 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
     // The in-process HTTPS server's forwarding headers, exactly as the reqwest
     // path attached them (`tls_client::register_internal_https_server`).
     let mut extra = Vec::new();
-    if https && !program {
-        if let Some(token) = crate::tls_client::internal_https_token_for_url(request.url) {
-            extra.push(("x-perry-internal-tls-token".to_string(), token));
-            if let Some(servername) = request.tls.servername.as_deref() {
-                extra.push((
-                    "x-perry-tls-servername".to_string(),
-                    if servername.is_empty() {
-                        "<false>".to_string()
-                    } else {
-                        servername.to_string()
-                    },
-                ));
-            }
+    if https
+        && !program
+        && let Some(token) = crate::tls_client::internal_https_token_for_url(request.url)
+    {
+        extra.push(("x-perry-internal-tls-token".to_string(), token));
+        if let Some(servername) = request.tls.servername.as_deref() {
+            extra.push((
+                "x-perry-tls-servername".to_string(),
+                if servername.is_empty() {
+                    "<false>".to_string()
+                } else {
+                    servername.to_string()
+                },
+            ));
         }
     }
 

@@ -511,10 +511,8 @@ pub extern "C" fn js_number_to_fixed(value: f64, decimals: f64) -> *mut StringHe
         // `2^53` compare in `fmt_fixed_int`, whose sabotage changes digits at
         // dp 16..18.
         let admissible = value.abs() < 1e15 && value.abs() * scale < 9_007_199_254_740_992.0;
-        if admissible {
-            if let Some(n) = fmt_fixed_int(value, dp) {
-                return n;
-            }
+        if admissible && let Some(n) = fmt_fixed_int(value, dp) {
+            return n;
         }
     }
 

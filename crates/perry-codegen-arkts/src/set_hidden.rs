@@ -82,32 +82,31 @@ pub(crate) fn rewrite_set_hidden_in_expr(
         byte_offset,
         ..
     } = e
+        && module == "perry/ui"
+        && method == "widgetSetHidden"
+        && args.len() == 2
+        && let Expr::LocalGet(target_id) = &args[0]
+        && let Some(binding) = bindings.get(target_id)
     {
-        if module == "perry/ui" && method == "widgetSetHidden" && args.len() == 2 {
-            if let Expr::LocalGet(target_id) = &args[0] {
-                if let Some(binding) = bindings.get(target_id) {
-                    // Coerce literal numbers/integers to bool so the runtime
-                    // side gets a proper boolean. Non-literal values pass
-                    // through and get coerced runtime-side via the same
-                    // js_jsvalue_to_string-style helper as setText.
-                    let hidden_arg = match &args[1] {
-                        Expr::Bool(b) => Expr::Bool(*b),
-                        Expr::Number(n) => Expr::Bool(*n != 0.0),
-                        Expr::Integer(n) => Expr::Bool(*n != 0),
-                        other => other.clone(),
-                    };
-                    *e = Expr::NativeMethodCall {
-                        byte_offset: *byte_offset,
-                        module: "perry/arkts".to_string(),
-                        class_name: None,
-                        object: None,
-                        method: "setVisibility".to_string(),
-                        args: vec![Expr::String(binding.synth_id.clone()), hidden_arg],
-                    };
-                    return;
-                }
-            }
-        }
+        // Coerce literal numbers/integers to bool so the runtime
+        // side gets a proper boolean. Non-literal values pass
+        // through and get coerced runtime-side via the same
+        // js_jsvalue_to_string-style helper as setText.
+        let hidden_arg = match &args[1] {
+            Expr::Bool(b) => Expr::Bool(*b),
+            Expr::Number(n) => Expr::Bool(*n != 0.0),
+            Expr::Integer(n) => Expr::Bool(*n != 0),
+            other => other.clone(),
+        };
+        *e = Expr::NativeMethodCall {
+            byte_offset: *byte_offset,
+            module: "perry/arkts".to_string(),
+            class_name: None,
+            object: None,
+            method: "setVisibility".to_string(),
+            args: vec![Expr::String(binding.synth_id.clone()), hidden_arg],
+        };
+        return;
     }
     // Recurse into all sub-expressions so closures, nested calls, etc.
     // get their setHidden calls rewritten too.

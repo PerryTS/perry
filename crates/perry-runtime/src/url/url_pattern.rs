@@ -141,19 +141,19 @@ fn parts_from_string(input: &str, base: Option<&str>) -> Option<UrlPatternParts>
     if is_valid_absolute_url(input) {
         return Some(parts_from_absolute_url(input));
     }
-    if let Some(base) = base {
-        if is_valid_absolute_url(base) {
-            if input.starts_with('/') {
-                let mut parts = parts_from_absolute_url(base);
-                parts.pathname = input.to_string();
-                parts.search = "*".to_string();
-                parts.hash = "*".to_string();
-                return Some(parts);
-            }
-            let resolved = resolve_url(input, base);
-            if is_valid_absolute_url(&resolved) {
-                return Some(parts_from_absolute_url(&resolved));
-            }
+    if let Some(base) = base
+        && is_valid_absolute_url(base)
+    {
+        if input.starts_with('/') {
+            let mut parts = parts_from_absolute_url(base);
+            parts.pathname = input.to_string();
+            parts.search = "*".to_string();
+            parts.hash = "*".to_string();
+            return Some(parts);
+        }
+        let resolved = resolve_url(input, base);
+        if is_valid_absolute_url(&resolved) {
+            return Some(parts_from_absolute_url(&resolved));
         }
     }
     if input.starts_with('/') {
@@ -302,15 +302,15 @@ fn input_parts(input: f64, base: f64) -> Option<MatchInput> {
             inputs,
         });
     }
-    if let Some(base_string) = base_string {
-        if is_valid_absolute_url(&base_string) {
-            let resolved = resolve_url(&input_string, &base_string);
-            if is_valid_absolute_url(&resolved) {
-                return Some(MatchInput {
-                    parts: parts_from_absolute_url(&resolved),
-                    inputs,
-                });
-            }
+    if let Some(base_string) = base_string
+        && is_valid_absolute_url(&base_string)
+    {
+        let resolved = resolve_url(&input_string, &base_string);
+        if is_valid_absolute_url(&resolved) {
+            return Some(MatchInput {
+                parts: parts_from_absolute_url(&resolved),
+                inputs,
+            });
         }
     }
     None

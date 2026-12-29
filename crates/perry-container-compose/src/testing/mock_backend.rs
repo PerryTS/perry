@@ -371,13 +371,13 @@ impl ContainerBackend for MockBackend {
             *count += 1;
             (target, *count)
         };
-        if let Some(t) = target {
-            if n == t {
-                return Err(ComposeError::BackendError {
-                    code: 125,
-                    message: format!("scripted run failure on call #{}", n),
-                });
-            }
+        if let Some(t) = target
+            && n == t
+        {
+            return Err(ComposeError::BackendError {
+                code: 125,
+                message: format!("scripted run failure on call #{}", n),
+            });
         }
         self.run(spec).await
     }

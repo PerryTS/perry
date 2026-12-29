@@ -52,28 +52,16 @@ pub fn install_root(program_addr: *const u8) -> &'static str {
     })
 }
 
-/// `dir` the way baked paths are spelled: `/` between components, none at the
-/// end, and without the verbatim prefix a canonical Windows path has, which
-/// Node never shows.
+/// `dir` as baked paths spell it, without a slash at the end.
 fn root_text(dir: &str) -> String {
-    let text = dir.replace('\\', "/");
-    let text = match text.strip_prefix("//?/UNC/") {
-        Some(share) => format!("//{share}"),
-        None => text.strip_prefix("//?/").unwrap_or(&text).to_string(),
-    };
+    let text = perry_abi::source_path::plain_path(dir);
     text.trim_end_matches('/').to_string()
 }
 
-/// `text` with `file://` + mark replaced by the URL of `root` (a drive path
-/// needs a third slash, a share is the host), and every other mark by `root`.
+/// `text` with `file://` + mark replaced by the URL of `root`, and every other
+/// mark by `root`.
 fn replace_marks(text: &str, root: &str) -> String {
-    let url = if root.starts_with("//") {
-        format!("file:{root}")
-    } else if root.as_bytes().get(1) == Some(&b':') {
-        format!("file:///{root}")
-    } else {
-        format!("file://{root}")
-    };
+    let url = perry_abi::source_path::file_url(root);
     text.replace(&format!("file://{INSTALL_ROOT_MARK}"), &url)
         .replace(INSTALL_ROOT_MARK, root)
 }

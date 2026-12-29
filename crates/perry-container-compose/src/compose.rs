@@ -878,15 +878,13 @@ impl ComposeEngine {
             }
         }
 
-        if remove_volumes {
-            if let Some(volumes) = &self.spec.volumes {
-                for decl_name in volumes.keys() {
-                    if self.is_external_volume(decl_name) {
-                        continue;
-                    }
-                    let runtime_name = self.resolve_volume_name(decl_name);
-                    let _ = self.backend.remove_volume(&runtime_name).await;
+        if remove_volumes && let Some(volumes) = &self.spec.volumes {
+            for decl_name in volumes.keys() {
+                if self.is_external_volume(decl_name) {
+                    continue;
                 }
+                let runtime_name = self.resolve_volume_name(decl_name);
+                let _ = self.backend.remove_volume(&runtime_name).await;
             }
         }
 

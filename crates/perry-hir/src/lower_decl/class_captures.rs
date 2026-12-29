@@ -55,10 +55,10 @@ fn stamp_self_constructions(ctx: &mut LoweringContext, class_name: &str, body: &
             byte_offset,
             ..
         } = expr
+            && cn == class_name
+            && *byte_offset != 0
         {
-            if cn == class_name && *byte_offset != 0 {
-                return Some(*byte_offset);
-            }
+            return Some(*byte_offset);
         }
         if let Expr::Closure { body, .. } = expr {
             return body
@@ -521,12 +521,12 @@ pub fn synthesize_class_captures(
     // is not in scope here belongs to a same-named class of another function
     // (`const C = make(1); class Child extends C {}` at module scope finds
     // the class `C` declared inside `make`), which this class cannot forward.
-    if let Some(pname) = extends_name {
-        if let Some(parent_caps) = ctx.lookup_class_captures(pname) {
-            for id in parent_caps {
-                if outer_scope_ids.contains(id) {
-                    union_captures.insert(*id);
-                }
+    if let Some(pname) = extends_name
+        && let Some(parent_caps) = ctx.lookup_class_captures(pname)
+    {
+        for id in parent_caps {
+            if outer_scope_ids.contains(id) {
+                union_captures.insert(*id);
             }
         }
     }
@@ -579,12 +579,12 @@ pub fn synthesize_class_captures(
     // store them itself.
     let mut inherited_cap_field_names: std::collections::HashSet<String> =
         std::collections::HashSet::new();
-    if let Some(pname) = extends_name {
-        if let Some(parent_fields) = ctx.lookup_class_field_names(pname) {
-            for f in parent_fields {
-                if crate::cap_fields::is_cap_field_name(f) {
-                    inherited_cap_field_names.insert(f.clone());
-                }
+    if let Some(pname) = extends_name
+        && let Some(parent_fields) = ctx.lookup_class_field_names(pname)
+    {
+        for f in parent_fields {
+            if crate::cap_fields::is_cap_field_name(f) {
+                inherited_cap_field_names.insert(f.clone());
             }
         }
     }
@@ -1458,22 +1458,21 @@ pub(crate) fn append_new_args_expr(
         cap_args_appended,
         ..
     } = expr
+        && cn == class_name
     {
-        if cn == class_name {
-            let already = skip_if_present
-                && args.len() >= cap_args.len()
-                && args[args.len() - cap_args.len()..]
-                    .iter()
-                    .zip(cap_args.iter())
-                    .all(|(a, (_, fresh))| matches!(a, Expr::LocalGet(id) if id == fresh));
-            if !already {
-                for (_, fresh) in cap_args {
-                    args.push(Expr::LocalGet(*fresh));
-                }
+        let already = skip_if_present
+            && args.len() >= cap_args.len()
+            && args[args.len() - cap_args.len()..]
+                .iter()
+                .zip(cap_args.iter())
+                .all(|(a, (_, fresh))| matches!(a, Expr::LocalGet(id) if id == fresh));
+        if !already {
+            for (_, fresh) in cap_args {
+                args.push(Expr::LocalGet(*fresh));
             }
-            if !cap_args.is_empty() {
-                *cap_args_appended = cap_args.len() as u32;
-            }
+        }
+        if !cap_args.is_empty() {
+            *cap_args_appended = cap_args.len() as u32;
         }
     }
     if let Expr::Closure { body, captures, .. } = expr {

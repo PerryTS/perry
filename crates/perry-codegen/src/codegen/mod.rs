@@ -525,14 +525,14 @@ fn lower_module(
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
     // `opts.debug_locations` + `opts.module_source`). Off by default — no
     // source clone, no per-call emission.
-    if opts.debug_locations {
-        if let Some(src) = opts.module_source.clone() {
-            strings.set_debug_location_ctx(Some((hir.name.clone(), src)));
-            // #5247 (CJS-wrap coordinate skew): `src` is the WRAPPED source for
-            // a CommonJS module; subtract the wrapper-prefix line count when
-            // resolving offsets so the rendered line is in original coordinates.
-            strings.set_debug_source_line_offset(opts.debug_source_line_offset);
-        }
+    if opts.debug_locations
+        && let Some(src) = opts.module_source.clone()
+    {
+        strings.set_debug_location_ctx(Some((hir.name.clone(), src)));
+        // #5247 (CJS-wrap coordinate skew): `src` is the WRAPPED source for
+        // a CommonJS module; subtract the wrapper-prefix line count when
+        // resolving offsets so the rendered line is in original coordinates.
+        strings.set_debug_source_line_offset(opts.debug_source_line_offset);
     }
 
     // Class lookup table for `Expr::New`. Indexed by class name —
@@ -1909,7 +1909,7 @@ fn lower_module(
             };
             // Publish the exported spelling through the same constructor used
             // by importers. The function registry owns the local body symbol.
-            let alias_sym = crate::symbol_names::function(&module_prefix, &exported_name);
+            let alias_sym = crate::symbol_names::function(&module_prefix, exported_name);
             let target_sym = match func_names.get(func_id) {
                 Some(s) => s.clone(),
                 None => continue,

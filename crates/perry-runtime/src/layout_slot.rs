@@ -473,10 +473,10 @@ pub extern "C" fn js_object_rest_set(obj: f64, key: f64, value: f64, strict: i32
 /// Returns `obj`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_lanes(obj: f64, mask: i32) -> f64 {
-    if let Some(o) = object_of(obj) {
-        if unsafe { crate::object::object_is_shaped(o) } {
-            unsafe { crate::object::field_rep_store::install_i32_lanes(o, mask as u32) };
-        }
+    if let Some(o) = object_of(obj)
+        && unsafe { crate::object::object_is_shaped(o) }
+    {
+        unsafe { crate::object::field_rep_store::install_i32_lanes(o, mask as u32) };
     }
     obj
 }

@@ -948,13 +948,12 @@ pub(super) fn install_unrouted_for_test(profile: Profile) -> bool {
 pub(super) fn turn_for_test(budget: std::time::Duration) {
     AGENT_LOOP.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if let Some(agent) = slot.as_mut() {
-            if let Ok(info) = agent
+        if let Some(agent) = slot.as_mut()
+            && let Ok(info) = agent
                 .driver
                 .turn(turnloop::Timeout::After(budget), &mut agent.completions)
-            {
-                agent.record(&info);
-            }
+        {
+            agent.record(&info);
         }
     });
     dispatch_staged();
@@ -1100,15 +1099,15 @@ fn park_turn(deadline: Instant) -> Park {
 /// another.
 fn note_timer_expiry(expired: Option<Handle>) {
     AGENT_LOOP.with(|slot| {
-        if let Ok(mut slot) = slot.try_borrow_mut() {
-            if let Some(agent) = slot.as_mut() {
-                agent.stats.timer_expiries += 1;
-                // A one-shot timer's expiry is terminal: its operation retired,
-                // so the handle can no longer be reset and must be closed
-                // before the next deadline is armed.
-                if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
-                    let _ = agent.driver.close(handle, TIMER_TOKEN);
-                }
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(agent) = slot.as_mut()
+        {
+            agent.stats.timer_expiries += 1;
+            // A one-shot timer's expiry is terminal: its operation retired,
+            // so the handle can no longer be reset and must be closed
+            // before the next deadline is armed.
+            if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
+                let _ = agent.driver.close(handle, TIMER_TOKEN);
             }
         }
     });
@@ -1248,10 +1247,10 @@ pub(super) fn issue_turn() {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             return;
         };
-        if let Some(agent) = slot.as_mut() {
-            if let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions) {
-                agent.record(&info);
-            }
+        if let Some(agent) = slot.as_mut()
+            && let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions)
+        {
+            agent.record(&info);
         }
     });
 }

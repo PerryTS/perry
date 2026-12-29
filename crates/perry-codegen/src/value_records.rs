@@ -517,10 +517,11 @@ impl Refs {
             }))
             .collect();
         for s in &hir.init {
-            if let Stmt::Let { id, name, .. } = s {
-                if cands.contains_key(id) && exported.contains(name.as_str()) {
-                    r.bad.insert(*id);
-                }
+            if let Stmt::Let { id, name, .. } = s
+                && cands.contains_key(id)
+                && exported.contains(name.as_str())
+            {
+                r.bad.insert(*id);
             }
         }
         r
@@ -631,18 +632,17 @@ fn record_array_locals(
                 if let Stmt::Let {
                     id, init: Some(e), ..
                 } = s
+                    && let Some(t) = of(e, &out)
                 {
-                    if let Some(t) = of(e, &out) {
-                        found.push((*id, t));
-                    }
+                    found.push((*id, t));
                 }
             }
         });
         perry_hir::tdz_check::for_each_module_expr(hir, &mut |e| {
-            if let Expr::LocalSet(id, v) = e {
-                if let Some(t) = of(v, &out) {
-                    found.push((*id, t));
-                }
+            if let Expr::LocalSet(id, v) = e
+                && let Some(t) = of(v, &out)
+            {
+                found.push((*id, t));
             }
         });
         let before = out.len();
@@ -716,10 +716,9 @@ impl Rewriter<'_> {
                 if let (Some(tmpl), Some(e)) = (
                     self.facts.record_array_birth_fields.get(&key),
                     &mut field.init,
-                ) {
-                    if is_empty_array(e) {
-                        *e = self.ra_new(*tmpl);
-                    }
+                ) && is_empty_array(e)
+                {
+                    *e = self.ra_new(*tmpl);
                 }
             }
             if let Some(f) = &mut c.constructor {
@@ -1145,18 +1144,17 @@ impl Rewriter<'_> {
                 init,
                 ..
             } = &mut s
+                && self.eligible.contains(id)
             {
-                if self.eligible.contains(id) {
-                    if self.recs.contains_key(id) {
-                        self.failed.insert(*id);
-                    } else {
-                        let (id, name, mutable, init) = (*id, name.clone(), *mutable, init.take());
-                        let mut out = Vec::new();
-                        self.declare(id, &name, mutable, init, &mut out);
-                        list.append(&mut self.pending);
-                        list.append(&mut out);
-                        continue;
-                    }
+                if self.recs.contains_key(id) {
+                    self.failed.insert(*id);
+                } else {
+                    let (id, name, mutable, init) = (*id, name.clone(), *mutable, init.take());
+                    let mut out = Vec::new();
+                    self.declare(id, &name, mutable, init, &mut out);
+                    list.append(&mut self.pending);
+                    list.append(&mut out);
+                    continue;
                 }
             }
             self.stmt(&mut s);
@@ -1174,10 +1172,9 @@ impl Rewriter<'_> {
                 }
                 if let (Some(tmpl), Some(e)) =
                     (self.facts.record_array_birth_locals.get(id), &mut *init)
+                    && is_empty_array(e)
                 {
-                    if is_empty_array(e) {
-                        *e = self.ra_new(*tmpl);
-                    }
+                    *e = self.ra_new(*tmpl);
                 }
                 if let Some(e) = init {
                     self.expr(e);
@@ -1393,29 +1390,29 @@ impl Rewriter<'_> {
             }
             return list;
         }
-        if let Some(v) = self.rec_of(&e) {
-            if self.recs[&v].tmpl == rec.tmpl {
-                self.reach(v);
-                if v == u {
-                    return Vec::new();
-                }
-                let src = self.recs[&v].clone();
-                let mut list: Vec<Expr> = rec
-                    .fields
-                    .iter()
-                    .zip(&src.fields)
-                    .map(|(d, s)| Expr::LocalSet(*d, Box::new(Expr::LocalGet(*s))))
-                    .collect();
-                if rec.track {
-                    list.push(Expr::LocalSet(
-                        rec.present,
-                        Box::new(self.presence_of(&src)),
-                    ));
-                } else if src.track {
-                    self.failed.insert(u);
-                }
-                return list;
+        if let Some(v) = self.rec_of(&e)
+            && self.recs[&v].tmpl == rec.tmpl
+        {
+            self.reach(v);
+            if v == u {
+                return Vec::new();
             }
+            let src = self.recs[&v].clone();
+            let mut list: Vec<Expr> = rec
+                .fields
+                .iter()
+                .zip(&src.fields)
+                .map(|(d, s)| Expr::LocalSet(*d, Box::new(Expr::LocalGet(*s))))
+                .collect();
+            if rec.track {
+                list.push(Expr::LocalSet(
+                    rec.present,
+                    Box::new(self.presence_of(&src)),
+                ));
+            } else if src.track {
+                self.failed.insert(u);
+            }
+            return list;
         }
         if is_undefined(&e) {
             if !rec.track {
@@ -1729,14 +1726,14 @@ impl Rewriter<'_> {
         if let Expr::PropertyGet {
             object, property, ..
         } = e
+            && property == "length"
+            && self.ra_of(object).is_some()
         {
-            if property == "length" && self.ra_of(object).is_some() {
-                let mut o = std::mem::replace(object.as_mut(), undefined());
-                self.expr(&mut o);
-                *e = rt(RA_LENGTH, vec![o]);
-                self.census.array_ops += 1;
-                return true;
-            }
+            let mut o = std::mem::replace(object.as_mut(), undefined());
+            self.expr(&mut o);
+            *e = rt(RA_LENGTH, vec![o]);
+            self.census.array_ops += 1;
+            return true;
         }
         if let Some(what) = self.ra_misuse(e) {
             panic!("ICE: value record array: {what} is no record-array intrinsic");

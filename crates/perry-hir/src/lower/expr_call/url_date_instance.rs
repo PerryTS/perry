@@ -47,18 +47,16 @@ pub(super) fn try_url_date_weakref_instance(
         // doesn't fire and `.toString()` falls through to
         // Object.prototype.toString printing `"[object Object]"`.
         // Refs #575.
-        if let ast::Expr::New(new_expr) = member.obj.as_ref() {
-            if let Some(class_name) = new_callee_name(ctx, new_expr) {
-                if class_name == "URLSearchParams" {
-                    if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                        let method_name = method_ident.sym.as_ref();
-                        let recv = lower_expr(ctx, &member.obj)?;
-                        match build_url_search_params_method_call(recv, method_name, args) {
-                            Ok(expr) => return Ok(Ok(expr)),
-                            Err(returned_args) => args = returned_args,
-                        }
-                    }
-                }
+        if let ast::Expr::New(new_expr) = member.obj.as_ref()
+            && let Some(class_name) = new_callee_name(ctx, new_expr)
+            && class_name == "URLSearchParams"
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.as_ref();
+            let recv = lower_expr(ctx, &member.obj)?;
+            match build_url_search_params_method_call(recv, method_name, args) {
+                Ok(expr) => return Ok(Ok(expr)),
+                Err(returned_args) => args = returned_args,
             }
         }
 
@@ -69,19 +67,17 @@ pub(super) fn try_url_date_weakref_instance(
         // backed by an opaque ObjectHeader). Rewrite the inner
         // `url.searchParams` access to `UrlGetSearchParams(url)` so
         // the URLSearchParams method dispatch fires.
-        if let ast::Expr::Member(inner) = member.obj.as_ref() {
-            if matches!(&inner.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "searchParams")
-                && static_receiver_class(ctx, inner.obj.as_ref()) == Some("URL")
-            {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    let url_expr = lower_expr(ctx, &inner.obj)?;
-                    let recv = Expr::UrlGetSearchParams(Box::new(url_expr));
-                    match build_url_search_params_method_call(recv, method_name, args) {
-                        Ok(expr) => return Ok(Ok(expr)),
-                        Err(returned_args) => args = returned_args,
-                    }
-                }
+        if let ast::Expr::Member(inner) = member.obj.as_ref()
+            && matches!(&inner.prop, ast::MemberProp::Ident(p) if p.sym.as_ref() == "searchParams")
+            && static_receiver_class(ctx, inner.obj.as_ref()) == Some("URL")
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.as_ref();
+            let url_expr = lower_expr(ctx, &inner.obj)?;
+            let recv = Expr::UrlGetSearchParams(Box::new(url_expr));
+            match build_url_search_params_method_call(recv, method_name, args) {
+                Ok(expr) => return Ok(Ok(expr)),
+                Err(returned_args) => args = returned_args,
             }
         }
 

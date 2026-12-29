@@ -139,14 +139,14 @@ pub fn append(
             }
         }
 
-        if underline != 0 {
-            if let Ok(u_span) = env.new_object(
+        if underline != 0
+            && let Ok(u_span) = env.new_object(
                 jni::jni_str!("android/text/style/UnderlineSpan"),
                 jni::jni_sig!("()V"),
                 &[],
-            ) {
-                set_span(env, ssb_ref.as_obj(), &u_span, start, end, SPAN_FLAG);
-            }
+            )
+        {
+            set_span(env, ssb_ref.as_obj(), &u_span, start, end, SPAN_FLAG);
         }
 
         if a > 0.0 {

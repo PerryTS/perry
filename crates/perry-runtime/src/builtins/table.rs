@@ -158,10 +158,10 @@ fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
         let property = crate::array::js_array_get_f64(array(), i);
         let key = unsafe { crate::object::js_to_property_key(property) };
         // A symbol names no column.
-        if let Some(name) = jsvalue_string_content(key) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        if let Some(name) = jsvalue_string_content(key)
+            && !names.contains(&name)
+        {
+            names.push(name);
         }
     }
     Some(names)

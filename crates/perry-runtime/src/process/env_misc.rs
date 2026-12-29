@@ -148,13 +148,13 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
     }
     let code = js_process_pending_exit_code();
     crate::os_hook_slots::js_process_emit_exit(code as f64);
-    if crate::gc::gc_log_enabled() {
-        if let Some(report) = crate::object_value_doors::object_door!(
+    if crate::gc::gc_log_enabled()
+        && let Some(report) = crate::object_value_doors::object_door!(
             REPORT_SHAPES,
             crate::object::shapes::report_dynamic_rows
-        ) {
-            report("exit");
-        }
+        )
+    {
+        report("exit");
     }
     js_process_pending_exit_code()
 }

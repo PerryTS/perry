@@ -763,7 +763,9 @@ fn byte_loads(object: &[u8]) -> usize {
     code.map(|section| {
         let data = section.data().expect("the code");
         let words = data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
         // `ldrb` with a fixed offset and with a register, and `ldurb`.
         let is_byte = |w: &u32| {

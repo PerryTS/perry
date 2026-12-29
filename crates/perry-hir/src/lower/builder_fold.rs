@@ -662,7 +662,7 @@ fn fold_key_ok(key: &ast::PropName, existing: &[String]) -> bool {
     if atom.is_empty() || atom == "__proto__" {
         return false;
     }
-    !existing.iter().any(|k| *k == atom)
+    !existing.contains(&atom)
         && crate::patched_builtins::proto_census::lowering_create_add_free(&atom).unwrap_or(false)
 }
 
@@ -951,12 +951,12 @@ struct OwnScopeScan {
 
 impl Visit for OwnScopeScan {
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let (ast::Pat::Ident(bi), Some(init)) = (&d.name, d.init.as_deref()) {
-            if matches!(init, ast::Expr::Object(_)) {
-                let name = bi.id.sym.to_string();
-                if !self.builders.contains(&name) {
-                    self.builders.push(name);
-                }
+        if let (ast::Pat::Ident(bi), Some(init)) = (&d.name, d.init.as_deref())
+            && matches!(init, ast::Expr::Object(_))
+        {
+            let name = bi.id.sym.to_string();
+            if !self.builders.contains(&name) {
+                self.builders.push(name);
             }
         }
         d.visit_children_with(self);

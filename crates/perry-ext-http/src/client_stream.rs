@@ -749,10 +749,10 @@ pub(crate) fn finished(handle: Handle) -> bool {
     let Some(request) = request_of(handle) else {
         return false;
     };
-    if let Some(mark) = request.out.unwatched {
-        if client_turnloop::completed(handle, mark) {
-            request.out.settle();
-        }
+    if let Some(mark) = request.out.unwatched
+        && client_turnloop::completed(handle, mark)
+    {
+        request.out.settle();
     }
     request.out.finished
 }

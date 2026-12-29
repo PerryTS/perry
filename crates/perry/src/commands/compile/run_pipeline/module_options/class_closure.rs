@@ -350,8 +350,8 @@ pub(super) fn close(
                     class,
                     class_prefix,
                     alias,
-                    proven_this_methods_for_import(class, &class_proven_this_methods),
-                    proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                    proven_this_methods_for_import(class, class_proven_this_methods),
+                    proven_this_methods_for_import(class, class_proven_this_tower_methods),
                 ));
                 visited_imports.insert(ref_name.clone());
                 // Process the entry we just pushed (by index, so a

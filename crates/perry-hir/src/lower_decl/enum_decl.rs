@@ -382,8 +382,8 @@ mod tests {
         else {
             panic!("enum")
         };
-        let mut ctx = LoweringContext::new("enum-number.ts");
-        let members = compute_enum_members(decl, &mut ctx);
+        let ctx = LoweringContext::new("enum-number.ts");
+        let members = compute_enum_members(decl, &ctx);
         let expected = [
             1.5,
             -0.25,

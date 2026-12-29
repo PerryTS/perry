@@ -25,14 +25,12 @@ pub(super) extern "C" fn pipeline_success_callback(
     // Before the wait: a middle stage whose reader the program ended may never
     // finish.
     let ended_early = pipeline_ended_before_its_source(&stages);
-    if !ended_early {
-        if let Some(open) = pipeline_open_middle_stage(&stages) {
-            let open = scope.root_nanbox_f64(open);
-            let success = scope.root_nanbox_f64(box_pointer(closure as *const u8));
-            let finish = literal_string_value(b"finish");
-            add_stream_listener_for_event(open.get_nanbox_f64(), finish, success.get_nanbox_f64());
-            return f64::from_bits(TAG_UNDEFINED);
-        }
+    if !ended_early && let Some(open) = pipeline_open_middle_stage(&stages) {
+        let open = scope.root_nanbox_f64(open);
+        let success = scope.root_nanbox_f64(box_pointer(closure as *const u8));
+        let finish = literal_string_value(b"finish");
+        add_stream_listener_for_event(open.get_nanbox_f64(), finish, success.get_nanbox_f64());
+        return f64::from_bits(TAG_UNDEFINED);
     }
     if !mark_pipeline_callback_called(state) {
         return f64::from_bits(TAG_UNDEFINED);
@@ -627,10 +625,10 @@ pub(super) fn collect_pipeline_chunks(value: f64) -> Result<f64, f64> {
         _ => {}
     }
     // Its buffer is only what was read ahead of the source.
-    if get_hidden_value(value.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some() {
-        if let Some(iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64()) {
-            return collect_iterator_chunks(iterator, usize::MAX);
-        }
+    if get_hidden_value(value.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some()
+        && let Some(iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64())
+    {
+        return collect_iterator_chunks(iterator, usize::MAX);
     }
     if let Some(result) = js_node_stream_collect_chunks_result(value.get_nanbox_f64()) {
         return result;
@@ -969,10 +967,10 @@ pub(super) fn run_collected_pipeline(
                     break;
                 }
             }
-            if let Some(err) = stage_error(rooted_array_at(stages, idx)) {
-                if !failed_late() {
-                    late_error.set_nanbox_f64(err);
-                }
+            if let Some(err) = stage_error(rooted_array_at(stages, idx))
+                && !failed_late()
+            {
+                late_error.set_nanbox_f64(err);
             }
         } else {
             match collect_pipeline_chunks(stage) {

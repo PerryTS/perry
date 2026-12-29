@@ -892,10 +892,10 @@ pub(super) unsafe fn jwk_import_key_bytes(
                 KeyAlgo::Kmac256 => Some("K256"),
                 _ => None,
             };
-            if let Some(expected) = expected_alg {
-                if alg != expected {
-                    return None;
-                }
+            if let Some(expected) = expected_alg
+                && alg != expected
+            {
+                return None;
             }
         }
         let k = object_field_string(obj_bits.get_nanbox_u64(), b"k")?;
@@ -906,14 +906,12 @@ pub(super) unsafe fn jwk_import_key_bytes(
         } else {
             decoded.ok()?
         };
-        if key_algo == KeyAlgo::AesOcb {
-            if let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg") {
-                if let Some(expected) = aes_ocb_jwk_alg(bytes.len()) {
-                    if alg != expected {
-                        return None;
-                    }
-                }
-            }
+        if key_algo == KeyAlgo::AesOcb
+            && let Some(alg) = object_field_string(obj_bits.get_nanbox_u64(), b"alg")
+            && let Some(expected) = aes_ocb_jwk_alg(bytes.len())
+            && alg != expected
+        {
+            return None;
         }
         return Some(bytes);
     }

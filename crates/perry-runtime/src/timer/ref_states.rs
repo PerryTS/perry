@@ -66,11 +66,11 @@ impl TimerRefStates {
     /// The timer's queue entry is gone: keep its state for post-clear dispatch,
     /// but make it evictable. Idempotent, and a no-op for an unknown id.
     fn retire(&mut self, id: i64, cap: usize) {
-        if let Some(state) = self.states.get_mut(&id) {
-            if state.scheduled {
-                state.scheduled = false;
-                self.push_retired(id, cap);
-            }
+        if let Some(state) = self.states.get_mut(&id)
+            && state.scheduled
+        {
+            state.scheduled = false;
+            self.push_retired(id, cap);
         }
     }
 
@@ -145,7 +145,7 @@ fn timer_handle_state(id: i64) -> Option<TimerHandleState> {
 /// Node's `hasRef()` default is `true`, so an id the registry does not hold
 /// reads as ref'd. A scheduled timer's id is always held (#10447).
 pub(super) fn timer_has_ref_state(id: i64) -> bool {
-    timer_handle_state(id).map_or(true, |state| state.has_ref)
+    timer_handle_state(id).is_none_or(|state| state.has_ref)
 }
 
 pub(super) fn ref_states_census() -> crate::gc::census::SideTableRow {
