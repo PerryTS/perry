@@ -242,7 +242,6 @@ fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
     crate::gc::initialize_runtime_fixture();
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
     gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
@@ -402,7 +401,6 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
 
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
     gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);

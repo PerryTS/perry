@@ -11,23 +11,11 @@
 //! the chain hanging off `next` was neither marked nor rewritten, and the
 //! program printed a truncated, cross-linked graph with exit code 0.
 //!
-//! **The check is `PERRY_GC_FROMSPACE_SCAN_ABORT`, not output parity.** That
-//! scan walks every payload word of the whole heap and ignores layout state
-//! entirely, so it sees the defect at the moment the collector drops the edge.
-//! Output parity does not: with the same wrong mask and the `c.tag = …` store
-//! removed, the 40 000-chain reproducer from the issue prints the *correct*
-//! node count while the scan still reports 15 123 dangling references — the
-//! dropped children simply had not been recycled into anything visible yet. A
-//! test written against the printed answer would therefore have passed on a
-//! heap that was already corrupt, so the assertion has to be the collector's
-//! own whole-heap invariant. Parity with node is asserted too, as the symptom
-//! the issue was filed for.
-//!
-//! Scale: 2 000 retained chains / 20 000 constructions is ~25 ms and aborts on
-//! the first offender before the fix. The issue's 40 000-chain shape is what it
-//! takes to reach OLD-PAGE evacuation and make `PERRY_GC_VERIFY_EVACUATION`
-//! fire; that knob is silent at this size, which is exactly why the from-space
-//! scan is the one armed here.
+//! **Output parity alone is not the check.** In a plain run the dropped
+//! children may not be recycled into anything visible yet, and the program
+//! prints the right count from a corrupt heap. The run is a GC stress run
+//! (`support/gc_stress.rs`): a dropped child is freed and poisoned, so the walk
+//! over the chains reads poison.
 
 #[path = "support/gc_stress.rs"]
 mod gc_stress;

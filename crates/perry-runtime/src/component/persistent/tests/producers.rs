@@ -148,7 +148,6 @@ fn pending_write_payload_roots_release_only_after_native_ownership_receipts() {
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();

@@ -277,7 +277,6 @@ fn array_record_rejects_other_brands_and_custom_prototype() {
 fn array_symbol_shape_carrier_is_a_rewritten_gc_child() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     unsafe {

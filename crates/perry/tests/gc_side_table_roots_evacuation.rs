@@ -10,9 +10,8 @@
 //!   address.
 //!
 //! The program churns 20k allocations, runs an explicit gc(), and is
-//! executed with PERRY_GC_FORCE_EVACUATE=1 + PERRY_GC_VERIFY_EVACUATION=1 so
-//! every marked non-pinned nursery object is stress-copied and any stale
-//! slot panics loudly instead of reading garbage.
+//! executed under GC stress (`support/gc_stress.rs`): what a side table alone
+//! holds and no scanner names is freed and poisoned at the next birth.
 
 #[path = "support/gc_stress.rs"]
 mod gc_stress;

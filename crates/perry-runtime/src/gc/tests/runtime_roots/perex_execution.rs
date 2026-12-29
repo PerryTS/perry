@@ -70,7 +70,6 @@ fn perex_host_compile_grows_scratch_and_reborrows_a_moving_pattern() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let text = "(a)".repeat(100);
@@ -139,7 +138,6 @@ fn perex_host_search_preserves_all_captures_and_work_across_growth_and_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let cases: &[(&str, &str, &[u8], &[Option<(usize, usize)>])] = &[
         ("(a|(b))+", "", b"ba", &[Some((0, 2)), Some((1, 2)), None]),
@@ -227,7 +225,6 @@ fn perex_host_running_search_survives_reentrant_receiver_recompile() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_raw_mut_ptr(crate::regex::test_alloc_nursery_regexp_for_move(

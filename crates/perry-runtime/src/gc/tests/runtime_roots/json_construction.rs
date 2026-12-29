@@ -61,7 +61,6 @@ fn json_construction_during_incremental_marking_preserves_black_births() {
 fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = format!(
@@ -133,7 +132,6 @@ fn json_construction_wide_record_is_traced_in_place_and_keeps_sparse_children() 
 fn json_construction_fifty_thousand_records_are_traced_in_place() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = format!(
@@ -178,7 +176,6 @@ fn json_construction_fifty_thousand_records_are_traced_in_place() {
 fn json_construction_retaining_one_child_does_not_retain_its_batch() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let scope = RuntimeHandleScope::new();
@@ -222,7 +219,6 @@ fn json_construction_growth_mixed_layouts_and_errors_leave_a_walkable_heap() {
     crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     // The isolation guard clears production's scanners. Live receivers rewrite

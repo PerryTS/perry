@@ -424,7 +424,6 @@ extern "C-unwind" fn context_import(
 fn returned_invocation_context_survives_public_promise_collection_and_later_callbacks() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -559,7 +558,6 @@ fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() 
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -603,7 +601,6 @@ fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() 
 fn async_import_rejection_preserves_the_original_managed_error() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -710,7 +707,6 @@ extern "C" fn take_resource(
 fn sync_import_results_remain_rooted_until_their_native_ownership_receipt() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -883,7 +879,6 @@ fn public_submission_rechecks_disposal_after_the_promise_init_hook() {
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();

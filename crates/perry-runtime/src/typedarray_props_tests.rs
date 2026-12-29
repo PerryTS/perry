@@ -29,14 +29,12 @@ extern "C" fn counting_value_of(
 struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
 }
 
 fn moving_gc() -> MovingGc {
     let guards = MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);

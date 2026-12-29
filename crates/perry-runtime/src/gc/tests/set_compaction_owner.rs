@@ -11,7 +11,6 @@ fn check_objtables_set_cursor() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let set = crate::set::js_set_alloc(16);
     for i in 0..8 {
         crate::set::js_set_add(set, i as f64);

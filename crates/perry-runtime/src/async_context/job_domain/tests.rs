@@ -94,7 +94,6 @@ fn nested_domain_scopes_restore_identity_and_guard_depth_after_a_js_throw() {
 fn jobs_keep_live_owners_fifo_and_wake_their_owner_when_another_task_resolves_them() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let log = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -173,7 +172,6 @@ fn exited_owner_jobs_can_run_on_the_next_task_without_retaining_a_live_task() {
 fn moving_snapshot_holder_transfers_and_releases_its_native_domain_lease_once() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let a = JobDomain::new();
     let weak = Arc::downgrade(&a.token.0);
@@ -210,7 +208,6 @@ fn deferred_destroy_notifications_keep_native_ownership_after_the_resource_conte
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();

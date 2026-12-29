@@ -157,7 +157,6 @@ fn pending_component_promises_move_preserve_context_and_rejection_identity() {
     for reject in [false, true] {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::gc_init();
         let _engine = host::TestOpsGuard::install(&OPS);
         assert_eq!(has_active(), 0);
@@ -374,7 +373,6 @@ fn disposal_and_throwing_lifecycle_hooks_cancel_suspended_component_calls() {
     for phase in [None, Some(b"before".as_slice()), Some(b"after".as_slice())] {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::gc_init();
         let _engine = host::TestOpsGuard::install(&OPS);
         assert_eq!(has_active(), 0);
@@ -471,7 +469,6 @@ fn async_call_rechecks_component_after_promise_init_hook_disposes_it() {
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _engine = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -533,7 +530,6 @@ fn async_call_rechecks_component_after_promise_init_hook_disposes_it() {
 fn queued_calls_retain_resource_wrappers_after_the_argument_array_is_mutated() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _engine = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();

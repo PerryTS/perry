@@ -82,7 +82,6 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "(a+)(b)(?=)", "");
@@ -142,7 +141,6 @@ fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "(a+)(b)", "");
@@ -311,7 +309,6 @@ fn perex_test_entry_holds_no_handle_and_reads_every_base_back_after_a_moving_pol
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     // The lookahead keeps the lazy automaton out (it reads no lookaround): this

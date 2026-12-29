@@ -28,7 +28,6 @@ fn test_unrooted_regexp_instance_and_data_reclaimed_by_copying_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     // Builtin prototypes are born old (`gc::never_move`): an old object's
     // shape-keys edge is rewritten by the shape-table scanner, as production

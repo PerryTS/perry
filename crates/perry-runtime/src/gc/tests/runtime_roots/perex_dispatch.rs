@@ -269,7 +269,6 @@ fn perex_dispatch_getter_and_callback_reacquire_original_input_after_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = object(&scope);
@@ -309,7 +308,6 @@ fn perex_dispatch_actual_throws_restore_this_roots_and_accounting() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     for (mode, expected) in [(0, 843.0), (1, 844.0), (2, 843.0)] {
         let scope = RuntimeHandleScope::new();
@@ -420,7 +418,6 @@ fn perex_dispatch_callable_proxy_keeps_receiver_and_noncallable_proxy_falls_back
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = object(&scope);
@@ -471,7 +468,6 @@ fn perex_dispatch_proxy_apply_getter_and_nested_trap_survive_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     for nested_trap in [false, true] {
         let scope = RuntimeHandleScope::new();
@@ -585,7 +581,6 @@ fn perex_boxed_heap_string_test_roots_input_across_collecting_exec_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = object(&scope);
@@ -618,7 +613,6 @@ fn perex_boxed_short_string_test_roots_materialization_across_collecting_exec_ge
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = object(&scope);

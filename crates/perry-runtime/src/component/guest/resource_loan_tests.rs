@@ -8,7 +8,6 @@ use std::sync::atomic::Ordering;
 fn committed_loans_block_disposal_and_transfer_until_every_borrower_retires() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);
@@ -87,7 +86,6 @@ fn a_loan_started_after_lowering_prevents_partial_ownership_commit() {
 fn cancelling_the_parent_and_failing_the_import_do_not_release_unacknowledged_loans() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);

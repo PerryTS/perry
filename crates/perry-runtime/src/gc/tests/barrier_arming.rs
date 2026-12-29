@@ -10,9 +10,7 @@ use super::support::*;
 // ── #7187 Phase A: lazy barrier arming ─────────────────────────────────────
 //
 // Three tests, deliberately shaped as a liveness triad rather than as "nothing
-// threw". CLAUDE.md's failure mode #4 — the gate runs but its subject never did
-// — is the one that has cost this repo the most (`PERRY_GC_FORCE_EVACUATE` was
-// inert for every `gc()`-driven test for months, #6942/#6946). So each test
+// threw": a gate whose subject never ran proves nothing (#6942/#6946). So each test
 // asserts that the mechanism it covers was actually exercised:
 //
 //   1. the unarmed barrier really skipped (the log is empty for a real edge),

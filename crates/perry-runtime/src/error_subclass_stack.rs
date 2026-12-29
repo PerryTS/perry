@@ -344,7 +344,6 @@ mod tests {
         unsafe {
             let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
             let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-            let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
             crate::gc::register_runtime_handle_root_scanner_for_tests();
 
             let scope = crate::gc::RuntimeHandleScope::new();

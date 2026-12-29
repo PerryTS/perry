@@ -139,7 +139,6 @@ fn check_objtables_builtin_flag() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let closure = crate::closure::js_closure_alloc(std::ptr::null(), 0) as usize;
     crate::object::set_builtin_closure_non_constructable(closure);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(closure as *mut u8).bits());

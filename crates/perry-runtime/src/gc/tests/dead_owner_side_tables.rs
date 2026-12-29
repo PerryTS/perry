@@ -508,7 +508,6 @@ fn check_objtables_console() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let obj = crate::object::js_object_alloc(crate::builtins::CONSOLE_INSTANCE_CLASS_ID, 0);
     let stream = crate::object::js_object_alloc(0, 0);
     unsafe {
@@ -574,7 +573,6 @@ fn check_objtables_boxed_payload() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let text = crate::string::js_string_from_bytes(b"private-payload".as_ptr(), 15);
     let value = crate::builtins::js_boxed_string_new(
         f64::from_bits(crate::value::JSValue::string_ptr(text).bits()),

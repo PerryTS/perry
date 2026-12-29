@@ -4,7 +4,6 @@ use super::*;
 fn cancelled_jobs_and_late_reactions_never_migrate_to_siblings_or_unowned_drains() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let log = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(

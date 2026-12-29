@@ -24,7 +24,6 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
     use super::*;
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     extern "C" fn forbidden(
         _: *const crate::closure::ClosureHeader,

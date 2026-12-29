@@ -12,7 +12,6 @@ fn check_objtables_temporal() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let date =
         temporal_rs::PlainDate::try_new(2026, 10, 11, temporal_rs::Calendar::default()).unwrap();
     let owner =

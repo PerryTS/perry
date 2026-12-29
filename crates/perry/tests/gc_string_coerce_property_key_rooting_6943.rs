@@ -21,9 +21,7 @@
 //! those can trigger a GC that **evacuates** live objects, and a Rust local is
 //! neither a GC root nor a shadow slot.
 //!
-//! The programs run with `PERRY_GC_FORCE_EVACUATE=1` (stress-copies every
-//! marked non-pinned nursery object) and `PERRY_GC_VERIFY_EVACUATION=1` (panics
-//! if a live slot still points at a forwarded object). Stored payloads are heap
+//! The programs run under GC stress (`support/gc_stress.rs`). Stored payloads are heap
 //! objects whose fields are read back **after a further collection**, so a
 //! stale store shows up as a wrong field value rather than passing by luck.
 //!

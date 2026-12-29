@@ -100,7 +100,6 @@ fn perex_reuse_serves_a_whole_global_loop_across_moving_collections() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     // Non-ASCII storage (the byte representation, not the ASCII layout). Every
@@ -171,7 +170,6 @@ fn perex_reuse_uses_the_receivers_current_program_after_recompile() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, b"aaa bbb aaa");

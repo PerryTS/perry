@@ -5,8 +5,7 @@
 //! the moment the snapshot was taken (general, survivors, longlived, old). The
 //! arenas before the old one only grow, and a budgeted sweep spans mutator
 //! windows that grow them. Read again after the walk, the old base names
-//! another block: on main, `minor_in_full_uaf.ts` with
-//! `PERRY_GC_FORCE_EVACUATE=1` grew it by one, so all 530 old blocks were
+//! another block: `minor_in_full_uaf.ts` grew it by one, so all 530 old blocks were
 //! judged by their neighbour's verdict. The rebuild listed the invalidated
 //! cell of a dead 4 MiB extent as a hole (the FEVACMAC1 crash), and the
 //! cleanup, whose snapshot check no longer matched, kept every dead old

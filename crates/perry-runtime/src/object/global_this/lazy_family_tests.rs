@@ -1185,7 +1185,6 @@ fn a_birth_throwing_a_young_object_keeps_it_across_a_moving_minor() {
         .spawn(|| {
             let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
             let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
             let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
             // The verifiers run only in the diagnostic collector body, which a
             // program installs when compiled with PERRY_GC_VERIFY_EVACUATION

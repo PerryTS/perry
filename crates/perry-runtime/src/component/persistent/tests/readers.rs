@@ -107,7 +107,6 @@ extern "C" fn unused_handler(
 fn observed_temporary_readers_survive_moving_gc_and_release_their_owner_after_settlement() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -173,7 +172,6 @@ fn observed_temporary_readers_survive_moving_gc_and_release_their_owner_after_se
 fn abandoned_unobserved_reads_are_weak_and_queue_soft_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -238,7 +236,6 @@ fn refused_ready_read_rejects_with_the_hook_error_and_collects_its_owned_output(
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();
@@ -294,7 +291,6 @@ fn refused_ready_read_rejects_with_the_hook_error_and_collects_its_owned_output(
 fn read_completion_after_observer_collection_retires_owned_output_without_decoding_it() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _ops = host::TestOpsGuard::install(&OPS);
     let scope = RuntimeHandleScope::new();

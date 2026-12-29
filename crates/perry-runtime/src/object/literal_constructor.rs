@@ -61,7 +61,6 @@ mod tests {
     fn literal_constructor_roots_later_values_across_a_collecting_setter() {
         let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verification = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         // The isolation guard removes production's root registry. The keys

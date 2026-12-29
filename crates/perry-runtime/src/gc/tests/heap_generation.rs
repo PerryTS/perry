@@ -103,7 +103,6 @@ macro_rules! evacuation_setup {
         let _scan = ConservativeScanDisabledGuard::new();
         let _isolation = copying_nursery_isolation_lock();
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = ForcedEvacuationTestGuard::on();
         let _barrier_guard = GeneratedWriteBarrierTestGuard::active();
         reset_shadow_stack();
         reset_global_roots();

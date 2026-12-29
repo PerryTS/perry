@@ -18,9 +18,8 @@
 //! value is not a function` at a call site with no relation to the store, or a
 //! SIGSEGV inside the collector on a later cycle.
 //!
-//! Both cases below were live offenders found with `PERRY_GC_FROMSPACE_SCAN=1`
-//! on a Perry-compiled zod workload (294 dangling closure-capture edges per
-//! cycle, deterministic SIGSEGV; clean under `PERRY_GC_MOVING_LOOP_POLLS=0`).
+//! Both cases below were live offenders on a Perry-compiled zod workload (294
+//! dangling closure-capture edges per collection of the old collector).
 //!
 //! The first assertion in each test is the *deterministic* one: it interrogates
 //! the collector's own child-slot enumerator directly, so it is red on the raw
@@ -233,7 +232,7 @@ fn weak_entry_addr_for(map: f64, key: f64) -> usize {
 
 /// A freshly allocated closure's capture slots must read as a non-pointer
 /// sentinel, not raw recycled arena bytes: anything that decodes payload words
-/// (the conservative scan, `PERRY_GC_FROMSPACE_SCAN`, a later whole-range layout
+/// (the conservative scan, a later whole-range layout
 /// rebuild) would otherwise follow garbage as a reference. Mirrors #7138's
 /// HOLE-initialisation of unused array capacity.
 #[test]

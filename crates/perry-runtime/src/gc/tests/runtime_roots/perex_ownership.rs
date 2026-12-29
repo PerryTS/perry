@@ -34,7 +34,6 @@ fn perex_program_survives_only_through_a_moving_regexp_edge() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     crate::gc::register_realm_prototype_scanners_for_tests();
     let scope = RuntimeHandleScope::new();
@@ -93,7 +92,6 @@ fn perex_search_reborrows_relocated_original_wtf8_during_every_pause() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let program = bound_program(compile(&scope, r"(?<letter>a)(😀|\ud800)", "u"));
@@ -205,7 +203,6 @@ fn perex_unreferenced_program_is_reclaimed_without_a_native_owner_or_cache() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     crate::gc::register_realm_prototype_scanners_for_tests();
     let address;
@@ -297,7 +294,6 @@ fn perex_window_reads_original_allocation_after_collection_during_search() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let text = "x😀y".as_bytes();

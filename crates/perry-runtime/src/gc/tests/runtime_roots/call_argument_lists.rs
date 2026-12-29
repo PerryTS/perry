@@ -145,7 +145,6 @@ fn array_element(value: f64, index: u32) -> u64 {
 fn reflect_apply_roots_receiver_and_arguments_across_the_rebind_allocation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     // A concise/object-literal method — a non-arrow closure with a reserved
@@ -219,7 +218,6 @@ fn reflect_apply_roots_receiver_and_arguments_across_the_rebind_allocation() {
 fn array_like_argument_lists_root_the_source_and_the_collected_elements() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let closure = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
@@ -285,7 +283,6 @@ fn element_by_name(source: &RuntimeHandle<'_>, name: &[u8]) -> u64 {
 fn rest_bundling_roots_the_rest_array_across_the_arguments_array() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let closure = crate::closure::js_closure_alloc(
@@ -352,7 +349,6 @@ fn array_like_argument_lists_preserve_numeric_address_bits() {
 fn argument_element_survives_relocation(tagged: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     crate::gc::testing::poison();
 
@@ -438,7 +434,6 @@ fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
     for sabotage in [false, true] {
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         register_runtime_handle_root_scanner_for_tests();
 
         let target = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
@@ -504,7 +499,6 @@ extern "C" fn record_fixed_and_rest(a0: f64, rest: f64) -> f64 {
 fn static_method_rest_array_reads_each_argument_after_its_allocation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();

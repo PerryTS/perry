@@ -171,7 +171,6 @@ fn child_survives(birth: Birth, pin: bool, collection: Collection) -> bool {
             let _ = crate::gc::gc_collect_minor();
         }
         Collection::Evacuate => {
-            let _force = super::support::ForcedEvacuationTestGuard::on();
             crate::gc::js_gc_collect();
         }
     }

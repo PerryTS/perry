@@ -743,7 +743,6 @@ fn test_object_meta_null_prototype_survives_full_gc_on_live_owner() {
 fn test_s7b_class_identity_word_rewrites_a_young_holder_of_an_old_carrier() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _scan = ConservativeScanDisabledGuard::new();
-    let _force = ForcedEvacuationTestGuard::on();
     let _age = crate::gc::tenuring::set_survivals_for_test(1);
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     let cid = 190_708;

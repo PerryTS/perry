@@ -14,8 +14,7 @@
 //! on its back-edge and grows `d` through `js_dyn_index_set_strict` every
 //! iteration — all through that cache. An evacuating minor rewrites
 //! `@perry_global_*` (a registered root) but not a bare alloca, so the next
-//! store dereferenced from-space: SIGSEGV under `PERRY_GC_SCHEDULE_SEED` +
-//! `PERRY_GC_PROTECT_FROMSPACE=1` (the #10514 `grown`/`grown_typed` benches).
+//! store dereferenced from-space (the #10514 `grown`/`grown_typed` benches).
 //!
 //! The assertions read `main()`'s IR under both root lowerings. Each names the
 //! exact slot the global's value is first stored into, so a root slot reserved

@@ -73,7 +73,6 @@ fn p3_http_handoff_traces_its_moving_accept_owner_and_settles_the_original_promi
         PRESERVE.store(preserve, Ordering::Release);
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::gc_init();
         let _engine = host::TestOpsGuard::install(&ASYNC_OPS);
         reset();

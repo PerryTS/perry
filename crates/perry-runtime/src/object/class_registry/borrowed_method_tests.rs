@@ -68,7 +68,6 @@ fn an_instance_of_the_method_evaluation_reads_its_own_fields() {
 fn the_named_receiver_follows_a_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(scan_borrowed_method_roots_mut);
     let cid = 0x6F63;

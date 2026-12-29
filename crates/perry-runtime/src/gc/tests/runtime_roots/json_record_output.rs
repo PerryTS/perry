@@ -6,7 +6,6 @@ thread_local! { static GETTER_CALLS: Cell<u32> = const { Cell::new(0) }; }
 fn json_nested_records_fallback_runs_getter_once_and_survives_actual_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     for index in [0, 1, 2] {
@@ -82,7 +81,6 @@ extern "C" fn array_getter_collects(
 fn json_array_getter_runs_once_and_rederives_later_elements_after_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = br#"[1,"tail after getter"]"#;
@@ -138,7 +136,6 @@ fn json_array_getter_runs_once_and_rederives_later_elements_after_movement() {
 fn json_grown_array_getter_flags_live_head_and_survives_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = br#"[1,"tail after getter"]"#;
@@ -222,7 +219,6 @@ fn json_escaped_heap_string_rederives_source_after_final_allocation() {
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let text = "quoted\"\n\\東京🙂".repeat(32);
     let expected = serde_json::to_string(&text).unwrap();
@@ -262,7 +258,6 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::gc::register_realm_prototype_scanners_for_tests();

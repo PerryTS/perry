@@ -11,7 +11,6 @@ fn captured_promise_context_survives_promise_collection_and_restores_after_a_thr
 fn check_context(with_metadata: bool) {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();

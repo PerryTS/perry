@@ -4,7 +4,6 @@ use super::*;
 fn handle_stack_growth_preserves_every_moving_root_including_last() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let capacity_before = RuntimeHandleScope::capacity_for_tests();
@@ -72,7 +71,6 @@ fn handle_stack_real_throw_restores_live_outer_scope_and_ffi_roots() {
     }
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let ptr = crate::js_string_from_bytes(b"outer root across caught throw".as_ptr(), 30);

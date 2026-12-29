@@ -199,7 +199,6 @@ fn perex_match_all_clones_index_and_preserves_complete_results_across_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = text(&scope, "x😀".as_bytes());
@@ -295,7 +294,6 @@ fn perex_match_all_iterator_is_the_only_input_owner_and_releases_on_completion()
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let (value, input_before, program_before) = {
@@ -358,7 +356,6 @@ fn perex_match_all_is_lazy_observes_exec_changes_and_retries_after_throw() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let (receiver, matcher) = custom(&scope, b"gu");
@@ -491,7 +488,6 @@ fn perex_match_all_proxy_species_and_dynamic_regexp_constructors_keep_original_s
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let re = regex(&scope, b"a/b", b"g");
@@ -619,7 +615,6 @@ fn perex_match_all_species_and_lastindex_order_survives_collecting_callbacks() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let (receiver, matcher) = custom(&scope, b"g");

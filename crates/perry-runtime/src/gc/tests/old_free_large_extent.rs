@@ -8,9 +8,8 @@
 //! object bytes. When a dead multi-unit cell was listed as a hole, a copying
 //! minor's promotion extent laid survivors across the whole extent, and their
 //! mark set/clear flipped one bit per 64-byte cell in the survivors at the
-//! start of each later unit: `minor_in_full_uaf.ts` with
-//! `PERRY_GC_FORCE_EVACUATE=1` on macOS arm64 read `p.next` as
-//! `0x7ffd01010fdb41c9` (bits 0 and 40 set) and faulted.
+//! start of each later unit: `minor_in_full_uaf.ts` on macOS arm64 read
+//! `p.next` as `0x7ffd01010fdb41c9` (bits 0 and 40 set) and faulted.
 
 use super::super::*;
 use super::support::*;

@@ -15,7 +15,6 @@ fn roots(word: f64) -> usize {
 fn state_tracks_moved_strings_and_drops_replaced_and_released_values() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let original = boxed("before evacuation");
@@ -103,7 +102,6 @@ fn visibility_reloads_between_sinks_on_nested_write_and_disposal() {
 fn visibility_renders_both_branches_before_listeners_and_stops_on_release() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let state = perry_ui_state_create(boxed("initial string"));
@@ -167,7 +165,6 @@ static OBSERVE: JsFunctionInfo =
 fn notification_reloads_moving_listeners_and_stops_on_reentrant_release() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let state = perry_ui_state_create(0.0);
@@ -185,7 +182,6 @@ fn notification_reloads_moving_listeners_and_stops_on_reentrant_release() {
 fn button_dispatch_updates_bound_text_and_dispose_revokes_listeners() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let state = perry_ui_state_create(0.0);
@@ -237,7 +233,6 @@ fn typed_events_survive_collection() {
         JsFunctionInfo::of(write_control as JsBody1<ClosureHeader>).with_declared(1);
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let state = perry_ui_state_create(42.0);
@@ -300,7 +295,6 @@ fn text_events_are_guest_owned_and_drive_bound_fields() {
         JsFunctionInfo::of(write_control as JsBody1<ClosureHeader>).with_declared(1);
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
     gc::register_runtime_handle_root_scanner_for_tests();
 
     let echoed = perry_ui_state_create(0.0);

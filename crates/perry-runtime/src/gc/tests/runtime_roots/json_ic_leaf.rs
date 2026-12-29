@@ -14,7 +14,6 @@ fn lazy_json_ic_leaf_declines_without_materializing_under_moving_minors() {
     }
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let input = br#"[{"text":"live"},[1,2],"tail"]"#;

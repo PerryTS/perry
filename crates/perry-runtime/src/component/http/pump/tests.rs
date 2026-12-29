@@ -154,7 +154,6 @@ fn reset() {
 fn pending_http_owns_movable_js_state_and_preserves_submission_context_and_primary_error() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _engine = host::TestOpsGuard::install(&OPS);
     reset();
@@ -336,7 +335,6 @@ fn promise_producer_scope_restores_context_when_lifecycle_hooks_collect_and_thro
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let token = crate::async_context::AsyncLocalStoragePayload::default();
@@ -404,7 +402,6 @@ fn promise_init_hook_may_collect_and_close_listener_before_accept_is_created() {
     crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let _engine = host::TestOpsGuard::install(&OPS);
     reset();

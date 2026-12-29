@@ -145,7 +145,6 @@ fn private_capabilities_reject_forgery_wrong_types_and_cross_instance_use() {
 fn staged_resource_owners_and_borrows_survive_actual_moving_gc() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);
@@ -213,7 +212,6 @@ unsafe extern "C" fn no_import(_: *mut c_void, _: u32, _: u32, _: u32) -> u32 {
 fn exported_payload_survives_transfer_and_gc_then_is_destroyed_exactly_once() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);

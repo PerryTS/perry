@@ -92,7 +92,6 @@ fn json_discarded_wide_keys_release_storage_after_cache_eviction() {
 fn json_cached_strings_move_in_a_stationary_canonical_backing() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = "{\"moving_property\":17,\"日本語\":42}";
@@ -133,7 +132,6 @@ fn json_cached_strings_move_in_a_stationary_canonical_backing() {
 fn json_retained_wide_object_keeps_evicted_keys_through_minor_and_full_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let source = wide_source();
@@ -168,7 +166,6 @@ fn json_typed_hint_reads_cached_keys_after_the_entry_collection() {
         let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = ForcedEvacuationTestGuard::on();
         register_runtime_handle_root_scanner_for_tests();
         gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
         let scope = RuntimeHandleScope::new();

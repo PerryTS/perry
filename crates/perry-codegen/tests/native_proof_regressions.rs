@@ -14132,9 +14132,7 @@ fn typed_f64_method_clone_rejects_this_default_rest_and_any() {
 
 #[test]
 fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
-    // NOT pinned, deliberately (#7493). #7493's sweep listed this among the
-    // failures `PERRY_RS4GC=0` heals; run alone it fails under BOTH lowerings,
-    // so that reading was an artifact of whole-suite ordering. It is a plain
+    // NOT pinned, deliberately (#7493): run alone it fails under BOTH lowerings. It is a plain
     // drifted assertion — the caller no longer emits a `$generic` call on guard
     // failure — and is tracked in #7506, not here.
     let ir = String::from_utf8(compile_module_with_static_shapes(

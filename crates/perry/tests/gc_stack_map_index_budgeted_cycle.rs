@@ -8,14 +8,13 @@
 //! it too (#9233).
 //!
 //! What this pins is the observable, not the wiring: an allocating program
-//! under `PERRY_GC_HEAP_LIMIT=8 PERRY_GC_FORCE_EVACUATE=1` runs to completion
-//! with the right answer. Those two knobs together are what drive the budgeted
-//! path; neither alone reproduced it.
+//! under `PERRY_GC_HEAP_LIMIT=8` and GC stress (`support/gc_stress.rs`), whose
+//! collections are young and full, runs to completion with the right answer.
 //!
 //! Exit 0 is deliberately NOT the only assertion. The failure aborts with
 //! SIGABRT *after* the program has already printed its correct result, so a
 //! test that only compared stdout would pass against the broken build. The
-//! status and an empty stderr are what distinguish the two worlds.
+//! status and the message on stderr are what distinguish the two worlds.
 //!
 //! The guard also runs inside `GcCycleState::new_full` /
 //! `new_minor_fallback`, which every cycle passes through, so a future entry
@@ -123,6 +122,7 @@ fn a_budgeted_cycle_builds_the_stack_map_index_before_scanning_roots() {
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
         "1047552 1047552",
-        "wrong result under the heap-limited evacuating arm\nstderr:\n{stderr}"
+        "wrong result under the heap-limited stress run\nstderr:\n{stderr}"
     );
+    gc_stress::assert_ran(&stderr, "heap limit 8");
 }

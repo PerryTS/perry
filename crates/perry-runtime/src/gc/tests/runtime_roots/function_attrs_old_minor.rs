@@ -5,7 +5,6 @@ fn old_builtin_attributes_survive_minor(promote_bag: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     let _verify = VerifyEvacuationTestGuard::on();
     let _tenuring = crate::gc::tenuring::set_survivals_for_test(1);
     register_runtime_handle_root_scanner_for_tests();

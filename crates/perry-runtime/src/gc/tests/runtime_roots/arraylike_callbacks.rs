@@ -27,7 +27,6 @@ fn arraylike_map_survives_a_moving_minor_inside_every_callback() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = crate::gc::RuntimeHandleScope::new();

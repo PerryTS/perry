@@ -55,7 +55,6 @@ extern "C" fn collecting_index_setter(
 fn indexed_accessor_set_returns_the_relocated_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     for strict in [false, true] {
@@ -116,7 +115,6 @@ fn indexed_accessor_set_returns_the_relocated_receiver() {
 fn sort_collection_getters_relocate_comparator_and_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     for real_array in [true, false] {
@@ -225,7 +223,6 @@ extern "C" fn collecting_compare(
 fn to_sorted_returns_the_live_copy_after_a_collecting_comparator() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -319,7 +316,6 @@ fn typed_array_sorts_survive_moving_and_inconsistent_comparators() {
     use crate::typedarray::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let read = |ta: *const TypedArrayHeader, len: usize| -> Vec<i64> {
@@ -438,7 +434,6 @@ fn float64_sort_passes_tagged_lanes_as_plain_nan() {
     use crate::typedarray::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

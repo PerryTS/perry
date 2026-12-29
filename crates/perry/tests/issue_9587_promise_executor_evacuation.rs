@@ -30,22 +30,20 @@
 //!   fresh HOME (#9587), which is also why onboarding never wrote `theme` /
 //!   `hasCompletedOnboarding` (#9674).
 //!
-//! Neither failure raises anything: `PERRY_REJECTION_DIAG` is silent and the
-//! whole-heap `PERRY_GC_FROMSPACE_SCAN` reports CLEAN, because at the moment of
-//! the collection the stale address exists only in a Rust register, and by the
-//! time it reaches JS from-space has already been flipped. The instrument that
-//! does see it is `PERRY_GC_PROTECT_FROMSPACE=1`, which faults on the stale read
-//! with `obj_type=5` (`GC_TYPE_PROMISE`).
+//! Neither failure raises anything: `PERRY_REJECTION_DIAG` is silent. The heap
+//! does not move any more, so what the arms ask today is whether the collector
+//! finds a promise that only the runtime's frame holds while the executor runs.
 //!
-//! # Why the arms are a nursery-cap sweep
+//! # The arms
 //!
-//! Whether a *relocating* minor lands inside the executor at all depends on where
-//! the nursery happens to fill, so a single configuration is a coin flip on a
-//! given host. `PERRY_GC_SCAVENGE_NURSERY_MB` is a pacing knob only — it moves
-//! the trigger threshold, it does not change what the collector does — so one
-//! binary under a spread of caps puts a relocating minor at many different points
-//! of the executor. `PERRY_GEN_GC=0` (full mark-sweep, never moves) is the
-//! control: correct before and after the fix, so a green run cannot be inertness.
+//! Whether a collection lands inside the executor depends on where the nursery
+//! happens to fill. `PERRY_GC_SCAVENGE_NURSERY_MB` is a pacing knob only, so one
+//! binary under a spread of caps puts a collection at many different points of
+//! the executor. The GC stress arm (`support/gc_stress.rs`) collects at every
+//! birth and poisons what it frees. `PERRY_GEN_GC=0` collects fulls only.
+
+#[path = "support/gc_stress.rs"]
+mod gc_stress;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -100,8 +98,8 @@ main();
 const NODE_ORACLE: &str = "settled-before-resolve:false\norder:created,resolving,value:resolved\n";
 
 /// The collector kill switches an ambient environment could be carrying. Cleared
-/// per arm so an exported `PERRY_GEN_GC=0` cannot silently turn every arm into
-/// the never-relocates control and pass against the unfixed runtime.
+/// per arm so an exported `PERRY_GEN_GC=0` cannot turn every arm into the fulls-only
+/// one.
 const GC_ENV_OVERRIDES: &[&str] = &[
     "PERRY_GEN_GC",
     "PERRY_GC_SCAVENGE",
@@ -147,17 +145,13 @@ fn promise_returned_from_an_allocating_executor_survives_an_evacuating_minor() {
     for mb in ["1", "2", "3", "4", "8", "16"] {
         arms.push(vec![("PERRY_GC_SCAVENGE_NURSERY_MB", mb)]);
     }
-    // Force a collection at (nearly) every handled safepoint, with survivors
-    // moving — the densest placement of a relocating minor inside the executor.
-    arms.push(vec![
-        ("PERRY_GC_SCHEDULE_SEED", "1"),
-        ("PERRY_GC_SCHEDULE_RATE", "1"),
-    ]);
-    // Control: full mark-sweep never relocates, so this arm is green before and
-    // after the fix.
+    // The densest placement of a collection inside the executor.
+    arms.push(gc_stress::ENV.to_vec());
+    // Fulls only.
     arms.push(vec![("PERRY_GEN_GC", "0")]);
 
     for arm in &arms {
+        let stress = arm.contains(&gc_stress::STRESS);
         let mut cmd = Command::new(&output);
         cmd.current_dir(dir.path());
         for key in GC_ENV_OVERRIDES {
@@ -193,5 +187,8 @@ fn promise_returned_from_an_allocating_executor_survives_an_evacuating_minor() {
              `value:other`) means the await fell through on a recycled header \
              that decoded as Fulfilled (#9587)."
         );
+        if stress {
+            gc_stress::assert_output_ran(&run, &label);
+        }
     }
 }

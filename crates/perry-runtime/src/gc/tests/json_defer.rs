@@ -92,7 +92,6 @@ fn json_deferral_returns_then_discards_siblings_before_actual_moving_collection(
     let _state = StateGuard::new();
     let _pacing = policy::force_moving_gc_pacing();
     let _schedule = schedule::ScheduleGuard::off();
-    let _moving = knob_overrides::ForcedEvacuationTestGuard::on();
     let _cap = policy::ScavengeNurseryCapTestGuard::due_at_bytes(1);
     let scope = RuntimeHandleScope::new();
     unsafe {

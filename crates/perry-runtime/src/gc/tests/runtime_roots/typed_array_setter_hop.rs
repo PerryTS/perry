@@ -23,14 +23,12 @@ extern "C" fn recording_setter(
 struct Guards {
     _nursery: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
 }
 
 fn guards() -> Guards {
     let guards = Guards {
         _nursery: CopyingNurseryTestGuard::new(0),
         _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-        _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
     };
     register_runtime_handle_root_scanner_for_tests();
     crate::gc::register_realm_prototype_scanners_for_tests();

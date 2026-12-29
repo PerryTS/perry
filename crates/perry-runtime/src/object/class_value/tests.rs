@@ -184,7 +184,6 @@ fn a_full_collection_keeps_the_class_statics_bag() {
 fn young_values_in_an_old_class_survive_moving_minors() {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let cid = 0x6B04;
     register(cid);
@@ -228,7 +227,6 @@ fn young_values_in_an_old_class_survive_moving_minors() {
 fn write_once_then_minors(cid: u32) -> bool {
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _age = crate::gc::pin_tenuring_survivals_for_test(4);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     register(cid);
@@ -463,7 +461,6 @@ fn ordinary_closures_and_numbers_are_not_class_values() {
 fn constructor_parent_word_is_authoritative_and_traced() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let cid = 0x6B44;
     register(cid);

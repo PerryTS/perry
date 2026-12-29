@@ -10,7 +10,6 @@ unsafe fn promise_in_frame(owner: *mut c_void, slot: u32) -> *mut crate::promise
 fn promise_poll_never_drives_jobs_and_owns_its_result_after_the_promise_is_released() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let jobs = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
@@ -89,7 +88,6 @@ fn promise_poll_handles_pending_rejection_and_preserves_the_original_error_throu
 {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let owner = perry_component_frame_new();
@@ -201,7 +199,6 @@ extern "C-unwind" fn returned_array(
 fn export_checkpoint_drains_jobs_without_timers_and_retains_its_result() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let global = scope.root_nanbox_f64(crate::object::js_get_global_this());
@@ -311,7 +308,6 @@ extern "C-unwind" fn record_checkpoint_job(
 fn adapter_slots_are_rewritten_by_a_real_moving_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let frame = perry_component_frame_new();
@@ -338,7 +334,6 @@ fn adapter_slots_are_rewritten_by_a_real_moving_collection() {
 fn canonical_byte_lists_are_owned_and_survive_moving_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     for len in [0, 31, 4097, 3 * 1024 * 1024 + 137] {
         let expected: Vec<u8> = (0..len).map(|i| (i * 31 + 7) as u8).collect();
@@ -377,7 +372,6 @@ fn canonical_byte_lists_are_owned_and_survive_moving_collection() {
 fn failed_frame_keeps_the_original_heap_exception_rooted() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let mut frame = Frame::allocate_guest_frame();
     frame.guard::<()>(|_| {
@@ -450,7 +444,6 @@ fn adapter_copies_strings_bytes_and_unicode_scalars() {
 fn guest_frames_can_finish_out_of_order_without_truncating_other_roots() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let older = Frame::allocate_guest_frame();
     let mut suspended = Frame::allocate_guest_frame();
@@ -471,7 +464,6 @@ fn guest_frames_can_finish_out_of_order_without_truncating_other_roots() {
 fn guest_frames_survive_the_native_scope_that_created_them() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let (frame, slot, before) = {
         let temporary = RuntimeHandleScope::new();
@@ -495,7 +487,6 @@ fn guest_frames_survive_the_native_scope_that_created_them() {
 fn guest_frame_growth_publishes_live_heads_and_keeps_all_slots_traced() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let mut frame = Frame::allocate_guest_frame();
     for n in 0..1025 {
@@ -530,7 +521,6 @@ fn guest_frame_growth_publishes_live_heads_and_keeps_all_slots_traced() {
 fn dropping_a_guest_frame_preserves_later_temporary_handle_scopes() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let frame = Frame::allocate_guest_frame();
     let temporary = RuntimeHandleScope::new();
@@ -589,7 +579,6 @@ fn guest_frame_drop_after_cell_teardown_never_resolves_its_stale_link() {
 fn copied_frame_slots_survive_source_drop_and_moving_gc_including_self_copy() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     unsafe {
         let source = perry_component_frame_new();

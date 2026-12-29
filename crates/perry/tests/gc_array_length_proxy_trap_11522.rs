@@ -5,9 +5,8 @@
 //! Under `PERRY_GC_SAFEPOINT_ONLY` an `AllocNoReentry` callee is marked
 //! `"gc-leaf-function"`, so RS4GC records no relocations for the caller's live
 //! GC values across the call. A trap that allocates and runs `gc()` is a
-//! DECLARED safepoint — it collects on precise roots, and under
-//! `PERRY_GC_FORCE_EVACUATE=1` it moves every marked nursery survivor — so the
-//! caller came back holding from-space pointers.
+//! DECLARED safepoint, so the caller came back holding pointers the old,
+//! moving collector had not updated. The stress run frees what is not found.
 //!
 //! The fix splits the helper: `js_array_length_leaf` is the header-read fast
 //! lane (a real leaf), and only its `-1` miss takes the ordinary
@@ -140,10 +139,10 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(
         run.status.success(),
-        "binary failed under forced evacuation (exit {:?})\nstdout:\n{stdout}\nstderr (tail):\n{}",
+        "binary failed in the stress run (exit {:?})\nstdout:\n{stdout}\nstderr (tail):\n{}",
         run.status.code(),
         stderr.lines().rev().take(40).collect::<Vec<_>>().join("\n")
     );
     assert_eq!(stdout, EXPECTED, "output diverged from node");
-    gc_stress::assert_ran(&stderr, "forced evacuation");
+    gc_stress::assert_ran(&stderr, "stress run");
 }

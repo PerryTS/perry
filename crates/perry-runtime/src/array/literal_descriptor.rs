@@ -332,7 +332,6 @@ mod tests {
     fn literal_descriptor_preserves_shape_freshness_and_traced_children() {
         let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verification = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         const RAW: &[u64] = &[1];

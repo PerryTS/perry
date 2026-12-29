@@ -34,7 +34,6 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let input = "ab".repeat(32) + "z";
@@ -187,7 +186,6 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let directory = Directory::new();
     let scope = RuntimeHandleScope::new();

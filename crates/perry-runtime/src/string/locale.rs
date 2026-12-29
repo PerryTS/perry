@@ -429,7 +429,6 @@ mod tests {
     fn moving_locale_case_conversion_roots_strings_and_reloads_getter_array() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(
             crate::object::shapes::scan_shape_table_rekey_mut,

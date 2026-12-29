@@ -152,7 +152,6 @@ fn global_binding_slots_name_the_global_after_a_forced_evacuation() {
             use crate::codegen_abi::{AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE};
             let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
             let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-            let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
             let _age = crate::gc::pin_tenuring_survivals_for_test(1);
             let core = global_ptr(fetch_globals::core_realm_for_test());
             let born = global_ptr(js_get_global_this());

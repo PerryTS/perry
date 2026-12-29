@@ -12,7 +12,6 @@ fn saved_invocation_context_outlives_poll_frames_and_public_promise() {
 fn check_saved(observed: bool) {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();

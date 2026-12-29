@@ -75,21 +75,19 @@ fn setup_moving_gc() -> (
     CopyingNurseryTestGuard,
     ConservativeScanDisabledGuard,
     GcTriggerThresholdTestGuard,
-    ForcedEvacuationTestGuard,
 ) {
     let guard = CopyingNurseryTestGuard::new(0);
     let conservative = ConservativeScanDisabledGuard::new();
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     gc_register_mutable_root_scanner(crate::fs::scan_fs_stream_roots_mut);
-    (guard, conservative, triggers, evacuation)
+    (guard, conservative, triggers)
 }
 
 #[test]
 fn classic_stream_publishes_props_after_registry_borrow_and_roots_listener() {
-    let (_guard, _conservative, _triggers, _evacuation) = setup_moving_gc();
+    let (_guard, _conservative, _triggers) = setup_moving_gc();
     PROPERTY_HOOK_MOVED.store(false, Ordering::SeqCst);
     PROBE_CALLS.store(0, Ordering::SeqCst);
     let scope = RuntimeHandleScope::new();
@@ -129,7 +127,7 @@ fn classic_stream_publishes_props_after_registry_borrow_and_roots_listener() {
 
 #[test]
 fn utf8_stream_publishes_props_after_registry_borrow_and_roots_listener() {
-    let (_guard, _conservative, _triggers, _evacuation) = setup_moving_gc();
+    let (_guard, _conservative, _triggers) = setup_moving_gc();
     PROPERTY_HOOK_MOVED.store(false, Ordering::SeqCst);
     PROBE_CALLS.store(0, Ordering::SeqCst);
     let scope = RuntimeHandleScope::new();

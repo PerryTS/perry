@@ -50,7 +50,6 @@ fn accessor(object: f64, key: &[u8], value: f64, throws: bool) {
 fn typed_snapshots_ignore_unselected_getters_and_preserve_moving_getter_errors() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let object = scope.root_nanbox_f64(js_nanbox_pointer(

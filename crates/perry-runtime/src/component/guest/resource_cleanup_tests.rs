@@ -68,7 +68,6 @@ pub(super) fn method(value: f64, name: &[u8]) -> f64 {
 fn collected_owners_drop_once_while_borrows_and_reused_handles_remain_live() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let _registry = Registry::new(&scope);

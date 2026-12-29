@@ -6,10 +6,9 @@
 //! live) or never rewrites the slot when evacuation moves the child —
 //! both end in nondeterministic garbage reads or segfaults.
 //!
-//! Both tests run the compiled binary with the detection-maximizing knobs:
-//! `PERRY_GC_FORCE_EVACUATE=1` (stress-copy every movable nursery survivor)
-//! and `PERRY_GC_VERIFY_EVACUATION=1` (panic if a live slot still points at
-//! a forwarded object after an evacuation/rewrite cycle).
+//! Both tests run the compiled binary under GC stress
+//! (`support/gc_stress.rs`): a child whose edge was not recorded is freed and
+//! poisoned by the next young collection.
 //!
 //! NOTE: the churn helpers use object/array *literals* and explicit `gc()`
 //! only on programs without wide dynamic objects — building thousands of
@@ -39,13 +38,8 @@ const SIGTERM: i32 = 15;
 #[cfg(unix)]
 const SIGKILL: i32 = 9;
 
-// These stress binaries run under the slowest GC configuration —
-// `PERRY_GC_FORCE_EVACUATE=1` copies every marked object on every cycle and
-// `PERRY_GC_VERIFY_EVACUATION=1` adds a full-heap pointer-verification scan
-// after each one. The churn workload takes ~1.5s normally but ~20s under
-// that config on a fast host, which scales to ~60-130s on the slower, shared,
-// heavily-parallel CI runners — right at the old 120s budget, so the job
-// flaked (timeout panic) whenever the runner was loaded. The test asserts
+// A stress run collects at every birth, and CI runners are slow, shared and
+// loaded: a budget of 120 s made the job flaky. The test asserts
 // *correctness* (`BARRIER_STRESS_OK`), not speed, so give it generous
 // wall-clock headroom rather than trimming the stress coverage.
 const COMPILED_BINARY_TIMEOUT: Duration = Duration::from_secs(300);

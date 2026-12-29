@@ -82,7 +82,6 @@ fn thenable(log: f64, token: i64) -> f64 {
 fn pending_imports_keep_heap_frames_and_als_through_moving_gc_and_reverse_c_resume() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let mut previous = als::capture_context();
@@ -253,7 +252,6 @@ fn import_begin_rejects_ambient_and_task_frames_without_transferring_them() {
 fn import_rejection_and_duplicate_completion_preserve_the_first_promise_outcome() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let domain = job_domain::JobDomain::new();
     unsafe {

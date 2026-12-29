@@ -80,7 +80,6 @@ fn regexp_exec_survives_a_moving_minor_inside_the_lastindex_coercion() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_regex_roots();
 
     let scope = crate::gc::RuntimeHandleScope::new();

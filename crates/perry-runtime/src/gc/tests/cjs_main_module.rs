@@ -22,7 +22,6 @@ use super::support::CopyingNurseryTestGuard;
 #[test]
 fn placeholder_move_under_forced_evacuation_increments_the_rewrite_counter() {
     let _nursery = CopyingNurseryTestGuard::new(0);
-    let _evac = knob_overrides::ForcedEvacuationTestGuard::on();
     let _diag = GcDiagTestGuard::force_on();
     // `CopyingNurseryTestGuard::new` clears the thread's scanner registry so
     // this collection sees exactly the roots the test installs -- put the

@@ -25,7 +25,6 @@ fn old_backings_survive_both_minor_paths_and_die_at_full_trace() {
     for copying in [true, false] {
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = ForcedEvacuationTestGuard::on();
         scanners();
         canonical_keys::reset_for_test();
         let keys = unsafe { list(b"mortal_old_metadata_key") };

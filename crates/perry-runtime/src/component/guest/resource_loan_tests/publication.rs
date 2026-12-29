@@ -67,7 +67,6 @@ fn install_loan_init_hook<'a>(scope: &'a RuntimeHandleScope, mode: f64, value: f
 fn throwing_promise_init_preserves_staged_owners_original_error_and_runtime_custody() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();
@@ -112,7 +111,6 @@ fn throwing_promise_init_preserves_staged_owners_original_error_and_runtime_cust
 fn disposal_in_promise_init_prevents_partial_transfer_and_deferral_publication() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();
@@ -155,7 +153,6 @@ fn disposal_in_promise_init_prevents_partial_transfer_and_deferral_publication()
 fn successful_begin_commits_owned_and_borrowed_arguments_after_collecting_init_hooks() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     crate::async_hooks::reset_for_tests();
     let scope = RuntimeHandleScope::new();

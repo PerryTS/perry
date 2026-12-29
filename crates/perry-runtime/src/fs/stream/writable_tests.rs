@@ -102,7 +102,6 @@ fn a_long_queue_survives_a_collection_and_drains_in_order() {
     // Force a moving minor whose only roots are the registered scanners.
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_scanners();
     const COUNT: usize = 2000;
     let path = std::env::temp_dir().join(format!("perry-write-queue-{}", std::process::id()));
@@ -167,7 +166,6 @@ fn a_failing_writev_errors_every_write_in_order() {
 fn a_destroy_during_a_write_closes_the_fd_after_it() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     register_scanners();
     let path = std::env::temp_dir().join(format!("perry-write-destroy-{}", std::process::id()));
     let scope = crate::gc::RuntimeHandleScope::new();

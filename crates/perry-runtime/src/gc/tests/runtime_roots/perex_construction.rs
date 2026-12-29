@@ -162,7 +162,6 @@ fn perex_constructor_owns_original_wtf8_and_only_a_perex_program() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"\xed\xa0\x80");
@@ -323,7 +322,6 @@ fn perex_constructor_coercion_reacquires_original_pattern_before_successful_comp
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"\xed\xa0\x80");
@@ -366,7 +364,6 @@ fn perex_constructor_flags_coercion_can_collect_and_throw_without_source_copy() 
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let pattern = text(&scope, b"pattern");

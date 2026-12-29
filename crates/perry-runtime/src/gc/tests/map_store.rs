@@ -165,7 +165,6 @@ fn map_store_survives_tenured_evacuation_sweeps_and_exit_walk() {
         let _isolation = copying_nursery_isolation_lock();
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _barriers = GeneratedWriteBarrierTestGuard::active();
-        let _force = ForcedEvacuationTestGuard::on();
         let _scan = ConservativeScanDisabledGuard::new();
         reset_shadow_stack();
         reset_global_roots();

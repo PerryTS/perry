@@ -66,7 +66,6 @@ fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
         let _guard = CopyingNurseryTestGuard::new(0);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _state = ParseStateGuard::new();
-        let _evacuation = ForcedEvacuationTestGuard::on();
         register_runtime_handle_root_scanner_for_tests();
         gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
         let scope = RuntimeHandleScope::new();
@@ -129,7 +128,6 @@ fn json_repeated_string_cache_survives_source_evacuation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -173,7 +171,6 @@ fn json_small_object_template_survives_evacuation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -233,7 +230,6 @@ fn json_parse_reuse_cache_alone_marks_and_rewrites_every_pointer_slot() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -375,7 +371,6 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     crate::json::test_clear_parse_roots();
@@ -567,7 +562,6 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let text = b" \t{\n}\r ";
@@ -659,7 +653,6 @@ fn assert_container_input_survives_collection(fallible: bool, array: bool, pendi
     let _guard = CopyingNurseryTestGuard::new(0);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _state = ParseStateGuard::new();
-    let _evacuation = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
     let text = if array {

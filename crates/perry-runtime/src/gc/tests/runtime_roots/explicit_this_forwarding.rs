@@ -43,7 +43,6 @@ fn value_of(ptr: *mut crate::closure::ClosureHeader) -> f64 {
 struct Fixture {
     _guard: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
-    _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
 }
 
 impl Fixture {
@@ -51,7 +50,6 @@ impl Fixture {
         let fixture = Self {
             _guard: CopyingNurseryTestGuard::new(0),
             _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
-            _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
         };
         register_runtime_handle_root_scanner_for_tests();
         crate::gc::register_realm_prototype_scanners_for_tests();

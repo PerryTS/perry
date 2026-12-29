@@ -18,9 +18,7 @@
 //! answer, whereas here the stale `value` is **written into a live object**, so
 //! the dangling pointer outlives the call.
 //!
-//! The programs run with `PERRY_GC_FORCE_EVACUATE=1` (stress-copies every
-//! marked non-pinned nursery object) and `PERRY_GC_VERIFY_EVACUATION=1` (panics
-//! if a live slot still points at a forwarded object). Every stored payload is
+//! The programs run under GC stress (`support/gc_stress.rs`). Every stored payload is
 //! a heap object whose fields are read back **after a further collection**, so
 //! a stale store shows up as a wrong field value rather than passing by luck.
 //!

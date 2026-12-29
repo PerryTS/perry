@@ -48,7 +48,6 @@ fn small_arrays_reserve_four_slots_without_sharing_mutable_identity() {
 fn small_old_array_growth_keeps_young_elements_through_copying_minors() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let initial = crate::arena::arena_alloc_gc_old_born_tenured(

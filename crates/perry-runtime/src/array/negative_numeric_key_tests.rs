@@ -118,7 +118,6 @@ fn negative_key_proof_survives_a_refused_object_prototype_named_add() {
 fn negative_key_proof_resolves_growth_and_completed_copying_evacuation() {
     let _copying = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let initial = js_array_alloc(0);

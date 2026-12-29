@@ -35,7 +35,6 @@ fn collect_between_allocation_and_copy(source: f64) {
 fn typed_array_copy_roots_source_across_destination_collection() {
     crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     let buffer = buffer::buffer_alloc(8);
@@ -67,7 +66,6 @@ fn typed_array_copy_roots_source_across_destination_collection() {
 fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
     crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     for kind in crate::typedarray::KIND_INT8..=crate::typedarray::KIND_FLOAT16 {
@@ -131,7 +129,6 @@ fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
 fn typed_lane_copies_preserve_bits_and_retain_their_source() {
     crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     for kind in crate::typedarray::KIND_INT8..=crate::typedarray::KIND_FLOAT16 {
@@ -331,7 +328,6 @@ fn typed_callback_loops_retain_receiver_callback_and_result() {
 fn typed_find_retains_receiver_callback_and_bigint_candidate() {
     crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     use crate::typedarray as ta;
     // Element 1 is the match: the third call is `find`'s missing one.
@@ -390,7 +386,6 @@ extern "C" fn collect_and_keep(
 fn typed_filter_keeps_bigint_elements_across_collecting_callbacks() {
     use crate::typedarray as ta;
     let _guard = CopyingNurseryTestGuard::new(0);
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let source = ta::typed_array_alloc(ta::KIND_BIGINT64, 32);
@@ -473,7 +468,6 @@ fn typed_set_retains_receiver_and_source_across_collecting_conversions() {
 #[test]
 fn views_observe_owner_resize_and_detach_after_a_live_collection() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);
     let options = crate::object::js_object_alloc(0, 1);
     let key = crate::string::js_string_from_bytes(b"maxByteLength".as_ptr(), 13);
@@ -615,7 +609,6 @@ fn detached_bit_and_nested_pin_count_do_not_overlap() {
 #[test]
 fn large_concat_and_nested_views_preserve_one_visible_window() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let (nested, owner) = {
         let handles = RuntimeHandleScope::new();
         let array = handles.root_raw_mut_ptr(crate::array::js_array_alloc(300));
@@ -866,7 +859,6 @@ fn pool_identity_alignment_rollover_and_root_are_real_owner_edges() {
 #[test]
 fn a_bagged_view_holds_its_owner_at_the_fixed_first_slot() {
     let _guard = CopyingNurseryTestGuard::new(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let owner = buffer::buffer_alloc(32) as usize;
     unsafe { buffer::store::set_length(owner, 32) };
     let view = buffer::store::new_view(GC_TYPE_BUFFER_UINT8ARRAY, owner, 4, 8, false) as usize;

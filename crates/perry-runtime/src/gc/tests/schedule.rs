@@ -8,9 +8,7 @@
 //!    `(seed, counter)`, so the same seed selects the same safepoints — checked
 //!    over 100k ordinals, not three.
 //! 2. **Unset is inert.** Per CLAUDE.md's GC knob kill-policy, every knob's OFF
-//!    state is exercised: `PERRY_GC_FORCE_EVACUATE` was inert for every
-//!    `gc()`-driven test for months because only its ON arm was ever asserted,
-//!    and the ON arm did nothing.
+//!    state is exercised.
 //!
 //! A third claim — that the density is actually tunable — is what lets one knob
 //! span everything from normal pacing to a collection at every safepoint, so the

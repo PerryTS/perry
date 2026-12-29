@@ -12,7 +12,6 @@ fn test_async_resource_subclass_run_in_scope_roots_inputs_across_a_resolve_gc() 
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
@@ -614,7 +613,6 @@ fn test_async_resource_event_emitter_link_follows_a_moved_subclass_emitter() {
     let _async_hook_guard = AsyncHookRuntimeTestGuard::new();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _verify_evacuation = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 

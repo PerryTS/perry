@@ -55,7 +55,6 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let before = programs();
     let survivor_scope = RuntimeHandleScope::new();
@@ -113,7 +112,6 @@ fn perex_lifecycle_eviction_releases_programs_without_disarming_receivers() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let ordinary = regex(&scope, r"needle\d+", "");
@@ -162,7 +160,6 @@ fn perex_lifecycle_literal_and_dynamic_construction_have_independent_state() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let scope = RuntimeHandleScope::new();
     let source = text(&scope, "born[0-9]+built");
@@ -214,7 +211,6 @@ fn regexp_cache_is_the_only_root_and_rekeys_after_actual_movement() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let before = programs();
     let old = {
@@ -261,7 +257,6 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let before = programs();
     let scope = RuntimeHandleScope::new();
@@ -314,7 +309,6 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let descriptor = Box::leak(Box::new(crate::regex::LiteralSite {
         pattern: std::ptr::null(),
@@ -396,7 +390,6 @@ fn perex_automaton_storage_follows_its_program_through_collections() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     super::perex_public::register_host_roots();
     let before = caches();
     let survivor_scope = RuntimeHandleScope::new();

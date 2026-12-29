@@ -689,16 +689,14 @@ pub(crate) fn assert_young_collection(trace: &GcCycleTrace) {
 }
 
 // Tests never set a `PERRY_GC_*` knob through the process environment: it is shared by
-// every libtest thread, so a set in one test races every other test's read
-// (`PERRY_GC_FORCE_EVACUATE=1` turns in-place promotion off under
-// `gc::tests::promote_in_place`'s policy cases, #7946).
+// every libtest thread, so a set in one test races every other test's read (#7946).
 //
 // Knobs a test needs to move have a PER-THREAD override next to the reader that consults
 // them, the shape `barrier_arming`'s `TEST_ARMED_OVERRIDE`, `oldgen_defrag`'s
 // `OLD_DEFRAG_TEST_OVERRIDE` and `roots`'s `CONSERVATIVE_STACK_SCAN_OVERRIDE` use. A knob
 // whose *parse* or *precedence* is the subject gets a pure function taking the value, the
 // way `parse_promote_in_place` does.
-pub(super) use crate::gc::knob_overrides::{ForcedEvacuationTestGuard, VerifyEvacuationTestGuard};
+pub(super) use crate::gc::knob_overrides::VerifyEvacuationTestGuard;
 
 static GENERATED_BARRIER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

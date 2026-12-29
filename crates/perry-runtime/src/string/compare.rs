@@ -1440,7 +1440,6 @@ mod locale_compare_moving_roots_tests {
     fn moving_locale_compare_options_getter_runs_before_the_strings_are_read() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         crate::gc::register_runtime_handle_root_scanner_for_tests();
         crate::gc::gc_register_mutable_root_scanner(
             crate::object::shapes::scan_shape_table_rekey_mut,
@@ -1587,7 +1586,6 @@ mod search_value_moving_roots_tests {
     fn search_value_moving_roots_handle_symbol_match_getters_and_primitives() {
         let _gc = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _force = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let scope = runtime_moving_gc();
 
         for answer in [

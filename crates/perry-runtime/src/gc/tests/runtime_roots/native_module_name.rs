@@ -9,7 +9,6 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
 
     let namespace = crate::object::js_create_native_module_namespace(b"net".as_ptr(), 3);

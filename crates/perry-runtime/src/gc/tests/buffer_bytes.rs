@@ -19,7 +19,6 @@ fn guard(slots: u32) -> CopyingNurseryTestGuard {
 #[test]
 fn pinned_native_call_survives_a_moving_collection() {
     let _guard = guard(1);
-    let _force = ForcedEvacuationTestGuard::on();
     let (value, pin) = bytes::new_bytes(Brand::Buffer, 1024, Init::Zero);
     unsafe {
         std::ptr::write_bytes(pin.as_mut_ptr(), 37, pin.len());

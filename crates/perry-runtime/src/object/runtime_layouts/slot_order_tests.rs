@@ -648,7 +648,6 @@ fn a_probe_store_of_a_pointer_into_an_old_object_keeps_its_write_barrier() {
     crate::object::ensure_object_intrinsics();
     let _copying_nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force_evacuation = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     let _age = crate::gc::pin_tenuring_survivals_for_test(1);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let desc = POSITIONAL::desc();

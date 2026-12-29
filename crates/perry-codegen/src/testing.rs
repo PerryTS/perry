@@ -22,8 +22,7 @@
 //!    then exist in every shipped `perry` binary, and — worse — the
 //!    thread-local read it adds to `scan_roots()` would be compiled into the
 //!    production decision path. A knob that is merely undocumented is still a
-//!    knob; this repo's own history (`PERRY_GC_FORCE_EVACUATE`, the `--pressure`
-//!    knob) is a list of modes that existed without anyone having decided they
+//!    knob; this repo's own history (the `--pressure` knob) is a list of modes that existed without anyone having decided they
 //!    should.
 //! 2. Moving the suites' bodies into in-crate `#[cfg(test)]` modules. Correct in
 //!    principle (#5960: it would also put them in the per-PR `cargo-test` gate),

@@ -30,7 +30,6 @@ fn compile_and_run(source: &str) -> String {
 
     let run = Command::new(&output)
         .env_remove("PERRY_GEN_GC")
-        .env_remove("PERRY_GEN_GC_EVACUATE")
         .env_remove("PERRY_GC_SCAVENGE")
         .env_remove("PERRY_GC_MOVING_SAFEPOINT")
         .env_remove("PHEAP_STRESS")

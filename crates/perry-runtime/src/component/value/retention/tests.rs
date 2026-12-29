@@ -5,7 +5,6 @@ use crate::component::{self, context, host_resource};
 fn retained_wrapper_identities_survive_sorted_encoding_growth_transfer_and_collection() {
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::gc_init();
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(context::publish(

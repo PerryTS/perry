@@ -111,7 +111,6 @@ fn perex_public_exec_preserves_half_pairs_unset_groups_indices_and_input_identit
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "(?<letter>.)(?<optional>x)?", "d");
@@ -168,7 +167,6 @@ fn perex_public_exec_uses_installed_program_and_exact_duplicate_or_astral_names(
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     for (pattern, key, subject, capture) in [
         ("(?<same>a)|(?<same>b)", "same", "b", 2),
@@ -325,7 +323,6 @@ fn perex_public_nonglobal_test_propagates_lastindex_coercion_throw() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let receiver = regex(&scope, "a", "");
@@ -371,7 +368,6 @@ fn perex_public_exec_captures_agree_across_inline_and_heap_slots_and_storage() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let twenty_groups = "(a)".repeat(20);
     let twenty_a = "a".repeat(20);
@@ -427,7 +423,6 @@ fn regexp_cold_birth_keeps_the_realm_intrinsic_after_global_replacement_and_move
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _force = ForcedEvacuationTestGuard::on();
     register_host_roots();
     let scope = RuntimeHandleScope::new();
     let global = scope.root_nanbox_f64(crate::object::js_get_global_this());

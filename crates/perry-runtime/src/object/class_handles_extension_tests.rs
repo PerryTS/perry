@@ -196,7 +196,6 @@ fn a_name_read_from_a_heap_string_survives_the_method() {
     // The nursery guard already holds the global side-table lock.
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     unsafe { js_register_handle_method_dispatch_extension(collecting_ext) };
     let before = HANDLE_METHOD_MISSING_PTR.swap(records_the_name as *mut (), Ordering::AcqRel);

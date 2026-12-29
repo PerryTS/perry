@@ -242,7 +242,6 @@ mod tests {
     fn array_stack_record_fields_are_rewritten_by_moving_collection() {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(6);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
         let _verify = crate::gc::knob_overrides::VerifyEvacuationTestGuard::on();
         {
             let mut record = ArrayStackRecord {
