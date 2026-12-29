@@ -108,8 +108,10 @@ fn shown_tag(error: &RuntimeHandle<'_>) -> Option<String> {
 /// nesting count, which never fits a container on one line and has no depth
 /// limit, but below the containers that are open.
 fn nested_value(stack: f64, depth: usize) -> String {
+    let outer = inspect_settings();
     let settings = InspectSettings {
-        compact: false,
+        // `compact: true` counts no nesting.
+        compact: outer.is_compact_true,
         // Past the hard limit of the formatters.
         depth: 100,
         ..inspect_settings()

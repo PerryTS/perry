@@ -163,6 +163,16 @@ unsafe fn format_written_stack(error: &crate::gc::RuntimeHandle<'_>, depth: usiz
         }
         let shown = match crate::object::get_accessor_descriptor(ptr() as usize, key) {
             Some(accessor) => format_accessor_property(accessor, error.get_nanbox_f64(), depth),
+            None if is_wrapped => {
+                // The getter that told whether it is listed can have changed it.
+                let (owner, key) = (error.get_nanbox_f64(), name.get_nanbox_f64());
+                if crate::value::js_is_truthy(crate::object::js_object_has_own(owner, key)) == 0 {
+                    continue;
+                }
+                let (owner, key) = (error.get_nanbox_f64(), name.get_nanbox_f64());
+                let value = crate::object::js_object_get_property_key(owner, key);
+                format_jsvalue_for_json(value, depth + 1)
+            }
             None => format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1),
         };
         let entry = property_entry(key, is_enumerable, &shown);

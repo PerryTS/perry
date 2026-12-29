@@ -49,3 +49,27 @@ for (const make of [() => new Error("boom") as any, () => new Failure("boom") as
   const text = inspect(again);
   console.log(/^(Failure \[Error\]|Error): later/.test(text), /stack: /.test(text), text.includes("code: 1"));
 }
+
+// `compact: true` also holds for a `stack` that is an object.
+for (const stack of [{ a: 1 }, [1, { b: 2 }]] as any[]) {
+  const error = new Error("boom");
+  error.stack = stack;
+  console.log(inspect(error, { compact: true }), inspect(error));
+}
+
+// The getter of `errors` replaces or deletes the property it is.
+for (const make of [() => new Error("boom") as any, () => new Failure("boom") as any]) {
+  for (const act of ["replace", "delete"]) {
+    const error = make();
+    error.stack = "written";
+    Object.defineProperty(error, "errors", {
+      configurable: true,
+      get() {
+        delete error.errors;
+        if (act === "replace") Object.defineProperty(error, "errors", { value: [1] });
+        return [2];
+      },
+    });
+    console.log(act, error);
+  }
+}
