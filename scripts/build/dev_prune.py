@@ -99,6 +99,22 @@ def old_variants(out, oldest):
     return old
 
 
+def refuse_when_used(root):
+    """Exit when a process has a file open in what `clean` deletes, such as a test that runs.
+
+    Such files can be younger than the last build, and target-instr has locks of its own.
+    """
+    if os.name == "nt":
+        return  # There the rename fails.
+    if not shutil.which("lsof"):
+        sys.exit("dev_prune: `clean` needs lsof; nothing deleted")
+    for name in ("target", "target-instr"):
+        if (root / name).is_dir() and subprocess.run(
+                ["lsof", "-t", "+D", name], cwd=root, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL).stdout:
+            sys.exit(f"dev_prune: a process has files open in {name} (lsof +D {name}); nothing deleted")
+
+
 def prune(root, clean=False, now=None):
     """Move the old variants to the trash directory. Returns it with their number."""
     now = now or time.time()
@@ -106,7 +122,11 @@ def prune(root, clean=False, now=None):
     if not (out / "build").is_dir():
         out.mkdir(parents=True, exist_ok=True)
     if out.resolve() != root.resolve() / "target/perry-dev":
-        sys.exit(f"dev_prune: {out} is a link; nothing deleted")
+        message = f"dev_prune: {out} is a link; nothing deleted"
+        if clean:
+            sys.exit(message)
+        print(message, file=sys.stderr)
+        return None, 0
     log = out / ".dev-builds"
     with contextlib.ExitStack() as held:
         try:
@@ -148,6 +168,8 @@ def prune(root, clean=False, now=None):
 def main(root, args):
     if args not in ([], ["clean"]):
         sys.exit(__doc__)
+    if args:
+        refuse_when_used(root)
     trash, moved = prune(root, clean=bool(args))
     if trash is None:
         return

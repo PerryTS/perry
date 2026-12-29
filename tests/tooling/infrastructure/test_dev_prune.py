@@ -137,9 +137,29 @@ class Prune(unittest.TestCase):
         self.unit("a", 8)
         self.out.parent.rename(other)
         self.link(self.root / "target", other)
+        # The build itself goes on.
+        self.assertEqual(dev_prune.prune(self.root), (None, 0))
         with self.assertRaises(SystemExit):
-            dev_prune.prune(self.root)
+            dev_prune.main(self.root, ["clean"])
         self.assertTrue((other / "perry-dev/build/app/a").is_dir())
+
+    @unittest.skipIf(os.name == "nt", "Windows refuses to rename a directory with an open file")
+    def test_clean_keeps_everything_while_a_process_uses_it(self):
+        self.builds(0.3, 0.1)
+        self.unit("a", 0.2)
+        instr = self.root / "target-instr"
+        instr.mkdir()
+        for used in (instr / "lock", self.out / "build/app/a/program"):
+            with used.open("w") as file:
+                holder = subprocess.Popen(["sleep", "60"], stdout=file)
+            try:
+                with self.assertRaises(SystemExit):
+                    dev_prune.main(self.root, ["clean"])
+            finally:
+                holder.kill()
+                holder.wait()
+            self.assertEqual(self.left()[0], {"a"})
+            self.assertTrue(instr.is_dir())
 
 
 class CargoMarksUse(unittest.TestCase):
