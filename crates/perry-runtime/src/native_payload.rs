@@ -44,7 +44,7 @@
 //! cell records its creator; objects never cross threads — the family's class
 //! id is inside `is_native_backed_class_id`, so `postMessage` refuses it).
 //!
-//! The per-family conversion checklist is `docs/native-payload-pattern.md`.
+//! The per-family conversion checklist is `docs/src/internals/native-payload.md`.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};

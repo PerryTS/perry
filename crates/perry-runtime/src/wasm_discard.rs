@@ -21,12 +21,12 @@
 //! ArrayBuffer payloads.
 //!
 //! This module exists only in a `wasm32-wasip1` runtime built with the
-//! `wasm-discard` feature (`scripts/wasi_build_runtime.py`); the WASIp2
+//! `wasm-discard` feature (`scripts/wasi/wasi_build_runtime.py`); the WASIp2
 //! runtime has neither the allocator wrapper nor the call sites. A link that
 //! does not ask for the import still has the code, but its hook answers 0 and
 //! the module imports nothing new.
 //!
-//! Contract the host implements (docs/WASI_P1_OUTPUT.md):
+//! Contract the host implements (docs/src/platforms/wasi-preview1-host.md):
 //! - `ptr` and `len` are multiples of [`PAGE`] (4096) and `len > 0`. The host
 //!   traps on a range outside the memory. A host whose page is larger than
 //!   4096 releases the whole host pages inside the range and zeroes the rest.

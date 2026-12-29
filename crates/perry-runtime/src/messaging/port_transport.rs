@@ -98,12 +98,9 @@ pub fn alive(lease: Lease) -> bool {
 }
 pub fn closed(lease: Lease) -> bool {
     let table = TRANSPORT.lock().unwrap();
-    table
-        .endpoints
-        .get(&lease.endpoint)
-        .map_or(true, |endpoint| {
-            endpoint.inbox.is_empty() && !table.endpoints.contains_key(&endpoint.peer)
-        })
+    table.endpoints.get(&lease.endpoint).is_none_or(|endpoint| {
+        endpoint.inbox.is_empty() && !table.endpoints.contains_key(&endpoint.peer)
+    })
 }
 
 pub fn pending(lease: Lease) -> bool {
@@ -259,10 +256,8 @@ fn remove_pair(table: &mut Transport, id: u64) -> Vec<Endpoint> {
             .endpoints
             .get(&endpoint.peer)
             .is_some_and(|peer| peer.worker.is_none() || !peer.inbox.is_empty());
-        if !pending_peer {
-            if let Some(peer) = table.endpoints.remove(&endpoint.peer) {
-                removed.push(peer);
-            }
+        if !pending_peer && let Some(peer) = table.endpoints.remove(&endpoint.peer) {
+            removed.push(peer);
         }
         removed.push(endpoint);
     }

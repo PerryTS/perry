@@ -76,7 +76,7 @@ mod string_header_tests {
     fn string_readers_reject_null_and_handle_band_values() {
         for ptr in [
             std::ptr::null(),
-            1usize as *const StringHeader,
+            std::ptr::without_provenance::<StringHeader>(1),
             (perry_runtime::value::addr_class::HANDLE_BAND_MAX - 1) as *const StringHeader,
         ] {
             assert!(unsafe { string_from_header(ptr) }.is_none());

@@ -248,8 +248,8 @@ pub fn check_escapes_in_expr(
         // already covered: they're wrapped in `Expr::Call` and the
         // Call/CallSpread arms below mark the receiver escaped.)
         Expr::PropertyGet { object, property, .. } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(class_name) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(class_name) = candidates.get(id) {
                     if is_class_getter(classes, class_name, property) {
                         escaped.insert(*id);
                         return;
@@ -286,7 +286,6 @@ pub fn check_escapes_in_expr(
                     // object.
                     return;
                 }
-            }
             // Not a candidate or not a LocalGet — recurse normally
             check_escapes_in_expr(object, candidates, classes, escaped);
         }
@@ -300,8 +299,8 @@ pub fn check_escapes_in_expr(
             value,
             property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(class_name) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(class_name) = candidates.get(id) {
                     if is_class_setter(classes, class_name, property) {
                         escaped.insert(*id);
                         check_escapes_in_expr(value, candidates, classes, escaped);
@@ -324,7 +323,6 @@ pub fn check_escapes_in_expr(
                     check_escapes_in_expr(value, candidates, classes, escaped);
                     return;
                 }
-            }
             check_escapes_in_expr(object, candidates, classes, escaped);
             check_escapes_in_expr(value, candidates, classes, escaped);
         }
@@ -337,9 +335,8 @@ pub fn check_escapes_in_expr(
         } => {
             if let (Expr::LocalGet(id), Expr::LocalGet(receiver_id), Expr::String(property)) =
                 (target.as_ref(), receiver.as_ref(), key.as_ref())
-            {
-                if id == receiver_id {
-                    if let Some(class_name) = candidates.get(id) {
+                && id == receiver_id
+                    && let Some(class_name) = candidates.get(id) {
                         if is_class_setter(classes, class_name, property) {
                             escaped.insert(*id);
                             check_escapes_in_expr(value, candidates, classes, escaped);
@@ -360,8 +357,6 @@ pub fn check_escapes_in_expr(
                         check_escapes_in_expr(value, candidates, classes, escaped);
                         return;
                     }
-                }
-            }
             check_escapes_in_expr(target, candidates, classes, escaped);
             check_escapes_in_expr(key, candidates, classes, escaped);
             check_escapes_in_expr(value, candidates, classes, escaped);
@@ -373,8 +368,8 @@ pub fn check_escapes_in_expr(
         Expr::PropertyUpdate {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(class_name) = candidates.get(id) {
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(class_name) = candidates.get(id) {
                     if is_class_getter(classes, class_name, property)
                         || is_class_setter(classes, class_name, property)
                     {
@@ -397,7 +392,6 @@ pub fn check_escapes_in_expr(
                     // Safe — field increment on a non-escaping local
                     return;
                 }
-            }
             check_escapes_in_expr(object, candidates, classes, escaped);
         }
 
@@ -467,11 +461,10 @@ pub fn check_escapes_in_expr(
         Expr::Delete(operand) => {
             match operand.as_ref() {
                 Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } => {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        if candidates.contains_key(id) {
+                    if let Expr::LocalGet(id) = object.as_ref()
+                        && candidates.contains_key(id) {
                             escaped.insert(*id);
                         }
-                    }
                 }
                 _ => {}
             }
@@ -574,9 +567,8 @@ pub fn check_escapes_in_expr(
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
-            {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if let Some(class_name) = candidates.get(id) {
+                && let Expr::LocalGet(id) = object.as_ref()
+                    && let Some(class_name) = candidates.get(id) {
                         let is_summarized = crate::collectors::simple_scalar_method_summary(
                             classes,
                             class_name,
@@ -589,8 +581,6 @@ pub fn check_escapes_in_expr(
                         }
                         callee_is_candidate_method_call = true;
                     }
-                }
-            }
             if !callee_is_candidate_method_call {
                 check_escapes_in_expr(callee, candidates, classes, escaped);
             }
@@ -599,13 +589,11 @@ pub fn check_escapes_in_expr(
             }
         }
         Expr::CallSpread { callee, args, .. } => {
-            if let Expr::PropertyGet { object, .. } = callee.as_ref() {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if candidates.contains_key(id) {
+            if let Expr::PropertyGet { object, .. } = callee.as_ref()
+                && let Expr::LocalGet(id) = object.as_ref()
+                    && candidates.contains_key(id) {
                         escaped.insert(*id);
                     }
-                }
-            }
             check_escapes_in_expr(callee, candidates, classes, escaped);
             for a in args {
                 match a {

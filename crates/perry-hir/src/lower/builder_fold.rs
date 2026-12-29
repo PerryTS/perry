@@ -607,17 +607,28 @@ fn gap_stmt_is_hoistable(
 /// The literal may only contain plain key/value + shorthand props; anything
 /// else (accessors, spreads, computed keys, methods) disables folding.
 fn literal_is_foldable(props: &[ast::PropOrSpread]) -> bool {
-    props.iter().all(|p| {
-        matches!(
-            p,
-            ast::PropOrSpread::Prop(prop)
-                if matches!(
-                    &**prop,
-                    ast::Prop::KeyValue(kv)
-                        if matches!(kv.key, ast::PropName::Ident(_) | ast::PropName::Str(_))
-                ) || matches!(&**prop, ast::Prop::Shorthand(_))
-        )
+    props.iter().all(|p| match p {
+        ast::PropOrSpread::Prop(prop) => match &**prop {
+            ast::Prop::KeyValue(kv) => {
+                matches!(kv.key, ast::PropName::Ident(_) | ast::PropName::Str(_))
+                    && !sets_an_object_prototype(kv)
+            }
+            ast::Prop::Shorthand(_) => true,
+            _ => false,
+        },
+        ast::PropOrSpread::Spread(_) => false,
     })
+}
+
+/// `__proto__: v` in a literal sets the prototype and makes no key. A store
+/// that follows asks that chain first (ECMA-262
+/// OrdinarySetWithOwnDescriptor): a setter runs, a getter without a setter or
+/// a read-only property refuses, a Proxy decides itself. A property of the
+/// literal asks nothing (CreateDataProperty), so the store may not become
+/// one. With `null` there is no chain to ask.
+fn sets_an_object_prototype(kv: &ast::KeyValueProp) -> bool {
+    prop_name_atom(&kv.key) == "__proto__"
+        && !matches!(&*kv.value, ast::Expr::Lit(ast::Lit::Null(_)))
 }
 
 fn existing_keys(props: &[ast::PropOrSpread]) -> Vec<String> {
@@ -651,7 +662,7 @@ fn fold_key_ok(key: &ast::PropName, existing: &[String]) -> bool {
     if atom.is_empty() || atom == "__proto__" {
         return false;
     }
-    !existing.iter().any(|k| *k == atom)
+    !existing.contains(&atom)
         && crate::patched_builtins::proto_census::lowering_create_add_free(&atom).unwrap_or(false)
 }
 
@@ -940,12 +951,12 @@ struct OwnScopeScan {
 
 impl Visit for OwnScopeScan {
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let (ast::Pat::Ident(bi), Some(init)) = (&d.name, d.init.as_deref()) {
-            if matches!(init, ast::Expr::Object(_)) {
-                let name = bi.id.sym.to_string();
-                if !self.builders.contains(&name) {
-                    self.builders.push(name);
-                }
+        if let (ast::Pat::Ident(bi), Some(init)) = (&d.name, d.init.as_deref())
+            && matches!(init, ast::Expr::Object(_))
+        {
+            let name = bi.id.sym.to_string();
+            if !self.builders.contains(&name) {
+                self.builders.push(name);
             }
         }
         d.visit_children_with(self);

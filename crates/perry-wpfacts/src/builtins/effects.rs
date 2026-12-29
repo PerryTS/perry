@@ -61,7 +61,11 @@ use perry_hir::realm_manifest::{
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+mod held_pools;
 mod run_block;
+pub(crate) use self::held_pools::{
+    callback_channel, holds_pool_natives, reaches_pool, realm_reaches_pools,
+};
 pub(crate) use self::run_block::*;
 
 /// The intrinsic prototype a family's methods are declared on, by its
@@ -307,7 +311,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
             RealmOperand::Promise { value, reject } => value
                 .iter()
                 .chain(reject.iter())
-                .map(|v| operand(v))
+                .map(operand)
                 .fold(0, |a, b| a | b),
             RealmOperand::Species {
                 of, args, elems, ..
@@ -989,6 +993,9 @@ struct Run {
     c: CallSite,
     recv: Option<NodeId>,
     returned: Vec<NodeId>,
+    /// The throw region of each of those calls (`thrown(N)`): what the
+    /// callee throws completes there (`Model::extent_region`).
+    raised: Vec<NodeId>,
     locals: Vec<NodeId>,
     yield_to: Option<NodeId>,
     /// Rule SINKBIRTH: the call operands the declared result's contents
@@ -1033,6 +1040,16 @@ fn this_field_stores(effects: &'static [RealmEffect], out: &mut Vec<&'static str
 }
 
 impl Run {
+    /// The region of a throw this run attributes to no other: `m.thrown`,
+    /// but in a call unknown code makes itself that call's own
+    /// (`Model::esc_call`).
+    fn throws(&self, m: &Model) -> NodeId {
+        match self.c.region {
+            r if r != u32::MAX && r == m.esc_call => r,
+            _ => m.thrown,
+        }
+    }
+
     fn recv(&mut self, m: &mut Model) -> NodeId {
         *self.recv.get_or_insert_with(|| {
             let n = m.node_l("arr-recv");
@@ -1107,10 +1124,19 @@ impl Run {
                 }
                 v.nodes.extend(self.returned.get(n as usize))
             }
-            // What a declared call threw: throws are program-wide (a
-            // callback's throws stay in `m.thrown`, `Calls`), so every
-            // thrown value stands for it.
-            RealmSlotRoot::Thrown(_) => v.nodes.push(m.caught),
+            // What a declared call threw (ECMA-262 14.15.3, 7.4): a throw
+            // travels only up the call stack, so it is what completed in the
+            // region of that call, or a throw no region names (`m.thrown`;
+            // it holds the runtime's own error too). Without a region of
+            // its own the call has what every catch reads.
+            // Unknown code's own call: what its region has.
+            RealmSlotRoot::Thrown(n) => match self.raised.get(n as usize) {
+                Some(&r) if r == m.esc_call && !m.thrown_call_sabotage => v.nodes.push(r),
+                Some(&r) if r != m.thrown && r != m.host_report && !m.thrown_call_sabotage => {
+                    v.nodes.extend([r, m.thrown])
+                }
+                _ => v.nodes.push(m.caught),
+            },
             RealmSlotRoot::Callee => {
                 let f = self
                     .callee
@@ -1217,7 +1243,7 @@ impl Run {
                         ),
                 ) {
                     return Vals {
-                        nodes: vec![effect_read(m, *n, key)],
+                        nodes: vec![effect_read(m, self.throws(m), *n, key)],
                         spread: vec![],
                     };
                 }
@@ -1228,7 +1254,7 @@ impl Run {
                         Cons::Load {
                             key,
                             dst,
-                            region: m.thrown,
+                            region: self.throws(m),
                         },
                     );
                 }
@@ -1299,12 +1325,12 @@ impl Run {
                                 Cons::Load {
                                     key,
                                     dst,
-                                    region: m.thrown,
+                                    region: self.throws(m),
                                 },
                             );
                             dst
                         } else {
-                            effect_read(m, n, key)
+                            effect_read(m, self.throws(m), n, key)
                         };
                         Vals {
                             nodes: vec![dst],
@@ -1369,7 +1395,7 @@ impl Run {
             Cons::Load {
                 key,
                 dst,
-                region: m.thrown,
+                region: self.throws(m),
             },
         );
         Some(dst)
@@ -1429,12 +1455,12 @@ impl Run {
                             Cons::Load {
                                 key,
                                 dst,
-                                region: m.thrown,
+                                region: self.throws(m),
                             },
                         );
                         dst
                     } else {
-                        effect_read(m, base, key)
+                        effect_read(m, self.throws(m), base, key)
                     };
                     Vals {
                         nodes: vec![dst],
@@ -1468,7 +1494,7 @@ impl Run {
                 enumerable: false,
                 kept: false,
                 conv: false,
-                region: m.thrown,
+                region: self.throws(m),
             },
         );
         Vals {
@@ -1501,7 +1527,7 @@ impl Run {
                     n,
                     Cons::OwnValues {
                         dst,
-                        region: m.thrown,
+                        region: self.throws(m),
                     },
                 );
                 dst
@@ -2295,7 +2321,7 @@ fn step_key(m: &mut Model, st: &RealmSlotStep) -> Key {
 
 /// Rule R-EFFECT-READ: a declared effect's [[Get]] of `key` on the values of
 /// `src` (ECMA-262 7.3.2 GetV: a getter runs with each value as `this`), its
-/// throws to the current region, is one node per (src, key, region): every
+/// throws to `region`, is one node per (src, key, region): every
 /// builtin-model run that reads it shares the node and its one
 /// `Cons::Load`. The Load's result is a function of exactly those three, so
 /// a second run's own node would hold the same values. A store's
@@ -2303,18 +2329,15 @@ fn step_key(m: &mut Model, st: &RealmSlotStep) -> Key {
 /// A rule attached inside a clause or a generation region, or set aside for
 /// an inert body (`Model::foreign_rule`), records where it was made: such a
 /// read is the run's own as before.
-fn effect_read(m: &mut Model, src: NodeId, key: Key) -> NodeId {
-    let region = m.thrown;
+fn effect_read(m: &mut Model, region: NodeId, src: NodeId, key: Key) -> NodeId {
     let tagged = matches!(m.clause, Some((f, _)) if m.cur_fn == f)
         || m.gen_region.is_some()
         || m.foreign_rule(src);
     // Negative control `PERRY_FACTS_SABOTAGE=effectread`: one node per
     // (src, region) whatever the key.
     let k = (src, (!m.effectread_sabotage).then_some(key), region);
-    if !tagged {
-        if let Some(&dst) = m.effect_reads.get(&k) {
-            return dst;
-        }
+    if !tagged && let Some(&dst) = m.effect_reads.get(&k) {
+        return dst;
     }
     let dst = m.node_l("native-get");
     m.cons(src, Cons::Load { key, dst, region });
@@ -2413,7 +2436,7 @@ pub(crate) fn run_construct(m: &mut Model, entry: &'static RealmEntry, call: Cal
 /// `EventEmitter.init`: `this._events = { __proto__: null }`) is `t`'s.
 pub(crate) fn run_receiver(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
     let mut unborn = Vec::new();
-    this_field_stores(&entry.effects, &mut unborn);
+    this_field_stores(entry.effects, &mut unborn);
     run_in(m, entry, Some(t), None, None, call, None, &|_| true, unborn)
 }
 
@@ -2469,7 +2492,6 @@ fn run(
 
 /// `run` of the effects `pick` takes, the receiver node `recv` when given
 /// (F4's shared node, its tokens the receivers), else a node holding `t`.
-#[allow(clippy::too_many_arguments)]
 fn run_some(
     m: &mut Model,
     entry: &'static RealmEntry,
@@ -2493,7 +2515,6 @@ fn run_some(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_in(
     m: &mut Model,
     entry: &'static RealmEntry,
@@ -2520,9 +2541,10 @@ fn run_in(
         c: m.calls[call as usize].clone(),
         recv,
         returned: Vec::new(),
+        raised: Vec::new(),
         locals: Vec::new(),
         yield_to: None,
-        need: result_need(&entry.effects, new_target.is_some()),
+        need: result_need(entry.effects, new_target.is_some()),
         new_target,
         unborn,
         writing: false,

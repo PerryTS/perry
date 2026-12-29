@@ -26,11 +26,10 @@ fn guard_global(prefix: &str) -> String {
     format!("__perry_ns_built_{prefix}")
 }
 
-/// The once-flag of a standalone populate: per thread with a Worker in the
-/// program, as the init guard is (#10399).
+/// The once-flag of a standalone populate, per agent as the namespace is.
 pub(super) fn declare_guard(llmod: &mut LlModule, prefix: &str) {
     let guard = guard_global(prefix);
-    if llmod.program_has_worker {
+    if llmod.slots_per_agent() {
         llmod.add_internal_thread_local_global(&guard, I8, "0");
     } else {
         llmod.add_internal_global(&guard, I8, "0");

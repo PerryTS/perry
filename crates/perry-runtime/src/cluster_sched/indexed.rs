@@ -27,6 +27,7 @@ impl Registration {
         addr: SocketAddr,
         explicit_host: bool,
         backlog: u32,
+        ipv6_only: bool,
     ) -> io::Result<(Self, ListenerDescriptor, SocketAddr)> {
         // Node queries with null address and addressType 4 for an omitted
         // host, even when the primary binds the IPv6 wildcard.
@@ -48,7 +49,8 @@ impl Registration {
         let req = token.request;
         let key = token.index.registration_key();
         let message = format!(
-            r#"{{"cmd":"NODE_CLUSTER","act":"queryListener","request":"{req}","key":"{key}","address":"{addr}","backlog":{backlog}}}"#
+            r#"{{"cmd":"NODE_CLUSTER","act":"queryListener","request":"{req}","key":"{key}","address":"{addr}","backlog":{backlog},"ipv6Only":{ipv6_only}}}"#,
+            ipv6_only = i32::from(ipv6_only)
         );
         let answer = round_trip(&req.to_string(), &message);
         match answer {
@@ -98,9 +100,12 @@ pub(super) struct Group {
 }
 
 impl Group {
-    fn bind(addr: SocketAddr, backlog: u32, rr: bool) -> io::Result<Self> {
+    fn bind(addr: SocketAddr, backlog: u32, ipv6_only: bool, rr: bool) -> io::Result<Self> {
         use socket2::{Domain, Protocol, Socket, Type};
         let sock = Socket::new(Domain::for_address(addr), Type::STREAM, Some(Protocol::TCP))?;
+        if ipv6_only && addr.is_ipv6() {
+            sock.set_only_v6(true)?;
+        }
         sock.set_reuse_address(true)?;
         sock.bind(&addr.into())?;
         sock.listen(backlog as i32)?;
@@ -258,6 +263,7 @@ pub(crate) fn query(
     key: &str,
     addr: SocketAddr,
     backlog: u32,
+    ipv6_only: bool,
     rr: bool,
 ) {
     use std::collections::hash_map::Entry;
@@ -265,7 +271,9 @@ pub(crate) fn query(
         let mut keys = primary_keys().lock().unwrap();
         let group = match keys.entry(format!("listen/{key}")) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Binding::Indexed(Group::bind(addr, backlog, rr)?)),
+            Entry::Vacant(entry) => {
+                entry.insert(Binding::Indexed(Group::bind(addr, backlog, ipv6_only, rr)?))
+            }
         };
         let Binding::Indexed(group) = group else {
             return Err(io::Error::from_raw_os_error(libc::EINVAL));
@@ -289,9 +297,9 @@ pub(crate) fn query(
 pub(crate) fn remove(worker: u64, request: u64, key: &str) {
     let mut keys = primary_keys().lock().unwrap();
     let key = format!("listen/{key}");
-    if let Some(Binding::Indexed(group)) = keys.get(&key) {
-        if group.remove(worker, Some(request)) {
-            keys.remove(&key);
-        }
+    if let Some(Binding::Indexed(group)) = keys.get(&key)
+        && group.remove(worker, Some(request))
+    {
+        keys.remove(&key);
     }
 }

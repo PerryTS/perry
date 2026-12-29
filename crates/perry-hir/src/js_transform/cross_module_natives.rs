@@ -260,10 +260,10 @@ pub fn scan_for_native_func_returns(
                     // The binding is keyed by its id only: the name map holds
                     // imported bindings, which an `ExternFuncRef` names, and a
                     // local of the same spelling is another binding (#17231).
-                    if let Some(fname) = func_name {
-                        if let Some((module, class)) = func_return_instances.get(fname) {
-                            local_id_native_instances.insert(*id, (module.clone(), class.clone()));
-                        }
+                    if let Some(fname) = func_name
+                        && let Some((module, class)) = func_return_instances.get(fname)
+                    {
+                        local_id_native_instances.insert(*id, (module.clone(), class.clone()));
                     }
                 }
                 // Recurse into any closures embedded in the init expression
@@ -407,17 +407,17 @@ pub fn scan_for_ident_init_propagation(
     let mut changed = false;
     match stmt {
         Stmt::Let { id, init, .. } => {
-            if let Some(init_expr) = init {
-                if let Some((module, class)) = lookup_native_from_init_ident(
+            if let Some(init_expr) = init
+                && let Some((module, class)) = lookup_native_from_init_ident(
                     init_expr,
                     local_native_instances,
                     local_id_native_instances,
-                ) {
-                    // By id only, as in `scan_for_native_func_returns`.
-                    let info = (module, class);
-                    if local_id_native_instances.insert(*id, info).is_none() {
-                        changed = true;
-                    }
+                )
+            {
+                // By id only, as in `scan_for_native_func_returns`.
+                let info = (module, class);
+                if local_id_native_instances.insert(*id, info).is_none() {
+                    changed = true;
                 }
             }
         }
@@ -632,12 +632,11 @@ pub fn scan_expr_for_closure_returns(
                 Expr::Await(inner, _) => inner.as_ref(),
                 other => other,
             };
-            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = call_expr {
-                if let Expr::ExternFuncRef { name, .. } = callee.as_ref() {
-                    if let Some((module, class)) = func_return_instances.get(name.as_str()) {
-                        local_id_native_instances.insert(*id, (module.clone(), class.clone()));
-                    }
-                }
+            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = call_expr
+                && let Expr::ExternFuncRef { name, .. } = callee.as_ref()
+                && let Some((module, class)) = func_return_instances.get(name.as_str())
+            {
+                local_id_native_instances.insert(*id, (module.clone(), class.clone()));
             }
             scan_expr_for_closure_returns(
                 value,
@@ -918,37 +917,31 @@ pub fn fix_native_instance_expr(
                 byte_offset,
                 ..
             } = inner.as_mut()
-            {
-                if let Expr::PropertyGet {
+                && let Expr::PropertyGet {
                     object, property, ..
                 } = callee.as_mut()
-                {
-                    if let Some((native_module, native_class)) = resolve_native_instance(
-                        object.as_ref(),
-                        native_instances,
-                        local_id_instances,
-                    ) {
-                        let native_module = native_module.clone();
-                        let native_class = native_class.clone();
-                        // Transform args first
-                        for arg in args.iter_mut() {
-                            fix_native_instance_expr(arg, native_instances, local_id_instances);
-                        }
-                        let args_owned: Vec<Expr> = std::mem::take(args);
-                        let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
-
-                        // Replace the inner Call with NativeMethodCall (wrapped by Await)
-                        *inner.as_mut() = Expr::NativeMethodCall {
-                            byte_offset: *byte_offset,
-                            module: native_module,
-                            class_name: Some(native_class),
-                            object: Some(Box::new(object_expr)),
-                            method: property.clone(),
-                            args: args_owned,
-                        };
-                        return;
-                    }
+                && let Some((native_module, native_class)) =
+                    resolve_native_instance(object.as_ref(), native_instances, local_id_instances)
+            {
+                let native_module = native_module.clone();
+                let native_class = native_class.clone();
+                // Transform args first
+                for arg in args.iter_mut() {
+                    fix_native_instance_expr(arg, native_instances, local_id_instances);
                 }
+                let args_owned: Vec<Expr> = std::mem::take(args);
+                let object_expr = std::mem::replace(object.as_mut(), Expr::Undefined);
+
+                // Replace the inner Call with NativeMethodCall (wrapped by Await)
+                *inner.as_mut() = Expr::NativeMethodCall {
+                    byte_offset: *byte_offset,
+                    module: native_module,
+                    class_name: Some(native_class),
+                    object: Some(Box::new(object_expr)),
+                    method: property.clone(),
+                    args: args_owned,
+                };
+                return;
             }
             // Otherwise, just recurse
             fix_native_instance_expr(inner, native_instances, local_id_instances);

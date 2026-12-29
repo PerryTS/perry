@@ -50,14 +50,14 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
 
 /// Set the text color (RGBA 0.0-1.0). Routes by widget kind:
 /// - UIButton    → `super::button::set_text_color` (uses
-///                 `setTitleColor:forState:UIControlStateNormal`)
+///   `setTitleColor:forState:UIControlStateNormal`)
 /// - UILabel     → `setTextColor:`
 /// - other       → silent no-op (matches the codegen's documented intent
-///                 — `apply_inline_style` routes every `color: ...` prop
-///                 through `text_set_color`, including widgets like
-///                 Button that don't respond to `setTextColor:` and
-///                 would raise `unrecognized selector` → non-unwinding
-///                 panic across the FFI boundary → process abort)
+///   — `apply_inline_style` routes every `color: ...` prop
+///   through `text_set_color`, including widgets like
+///   Button that don't respond to `setTextColor:` and
+///   would raise `unrecognized selector` → non-unwinding
+///   panic across the FFI boundary → process abort)
 ///
 /// Issue #1107 — on iOS 26 devices a partial-alpha UIColor passed to
 /// `setTextColor:` causes UILabel to render zero glyphs (alpha == 1.0

@@ -75,10 +75,10 @@ pub fn reaches_stdio_value(module: &Module) -> bool {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && property == "write"
+                && matches!(object.as_ref(), Expr::ProcessStdout)
             {
-                if property == "write" && matches!(object.as_ref(), Expr::ProcessStdout) {
-                    permitted.insert(addr(object));
-                }
+                permitted.insert(addr(object));
             }
         }
         Expr::PropertyGet {

@@ -29,7 +29,7 @@ fn write_audit_manifest(ctx: &CompilationContext) -> std::io::Result<()> {
     let dir = &ctx.cache_dir;
     super::cache_files::create_dir_all(dir)?;
     let path = dir.join("audit.json");
-    let json = serde_json::to_string_pretty(&manifest).map_err(|e| std::io::Error::other(e))?;
+    let json = serde_json::to_string_pretty(&manifest).map_err(std::io::Error::other)?;
     super::cache_files::write_atomic(&path, json)?;
     Ok(())
 }
@@ -57,10 +57,10 @@ pub(crate) fn allowlist_matches(name: &str, patterns: &[String]) -> bool {
             // Both `prefix/anything` and the bare prefix (an unscoped
             // package author publishing `@scope` itself, rare but
             // representable) match.
-            if let Some(rest) = name.strip_prefix(prefix) {
-                if rest.starts_with('/') || rest.is_empty() {
-                    return true;
-                }
+            if let Some(rest) = name.strip_prefix(prefix)
+                && (rest.starts_with('/') || rest.is_empty())
+            {
+                return true;
             }
         }
     }

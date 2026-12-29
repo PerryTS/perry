@@ -30,9 +30,9 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Suite | Entry point |
 |---|---|
 | Program parity | `python3 scripts/parity.py run <subject> --mode fast` |
-| Feature matrix | `python3 scripts/gen_feature_matrix.py --check --perry-bin target/release/perry` |
+| Feature matrix | `python3 scripts/generate/gen_feature_matrix.py --check --perry-bin target/release/perry` |
 | Compatibility radars | [Node-core](compat/node-core/README.md), [Test262](compat/test262/README.md), [npm](compat/npm-sweep/README.md) |
-| Compiler scripts (C linking, package layouts, dylibs) | `PERRY_BIN=target/release/perry scripts/run_compiler_scripts.sh` runs all of `integration/compiler/` |
+| Compiler scripts (C linking, package layouts, dylibs) | `PERRY_BIN=target/release/perry scripts/test/run_compiler_scripts.sh` runs all of `integration/compiler/` |
 | Release integration | [Pinned release fixtures](integration/release/README.md) |
 | Script regressions | `npm run test:scripts` |
 | Web-runtime browser suite | `npm run test:web-runtime` ([requirements](../docs/src/testing/web-runtime.md#browser-suite)) |
@@ -40,8 +40,9 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Layout regressions | `python3 tests/tooling/coverage/test_coverage_layout.py -v`, `python3 tests/tooling/features/test_feature_layout.py -v`, `python3 tests/tooling/compat/test_compat_layout.py -v` |
 | Rust | The owning crate's Cargo command; see [AGENTS.md](../AGENTS.md#building-and-testing) |
 
-Existing runners remain in `scripts/`; their standalone regression sources
-and external fixture payloads live in the families above. Explicit unittest
+Runners that serve several suites live in [`scripts/`](../scripts/README.md); a
+runner of one suite lives beside its inputs here, as in `integration/facts/` and
+`integration/wasi/`. Explicit unittest
 start directories or qualified module names preserve collection; moving a
 module does not automatically enroll it in root-level discovery.
 
@@ -72,5 +73,4 @@ isolated repository rather than regenerating worktree evidence by accident.
 Physical reorganization preserves logical test identities, snapshots, expected
 outputs, pins and CI tier policy. It does not manufacture native-only oracles,
 fix existing compiler failures or replace specialized upstream harnesses.
-See [test structure](../docs/src/testing/test-structure.md) and
-[test registration](../docs/src/testing/test-registration.md).
+See [test structure](../docs/src/testing/test-structure.md).

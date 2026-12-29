@@ -281,10 +281,10 @@ impl Visit for BindingCollector<'_> {
     }
 
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let Some(init) = &d.init {
-            if let Some(ns) = resolve(init, self.names, self.bindings) {
-                self.bind_pat(&d.name, &ns);
-            }
+        if let Some(init) = &d.init
+            && let Some(ns) = resolve(init, self.names, self.bindings)
+        {
+            self.bind_pat(&d.name, &ns);
         }
         d.visit_children_with(self);
     }

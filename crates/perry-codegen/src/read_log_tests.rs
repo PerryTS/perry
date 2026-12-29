@@ -651,7 +651,7 @@ fn a_type_alias_is_hashed_by_content() {
     let (a, b) = (("a", Type::Number), ("b", alias_of("PerryI32")));
     let both = ask(object(&[a.clone(), b.clone()]));
     assert_eq!(both, ask(object(&[b.clone(), a.clone()])));
-    assert_ne!(both, ask(object(&[a.clone()])));
+    assert_ne!(both, ask(object(std::slice::from_ref(&a))));
     assert_ne!(both, ask(object(&[a, ("b", alias_of("PerryI16"))])));
 }
 

@@ -506,10 +506,10 @@ impl Walk<'_> {
         let scope = RuntimeHandleScope::new();
         let b_keys = Keys::of(&scope, b, self.mode);
         let a_keys = (self.mode != Mode::Partial).then(|| Keys::of(&scope, a, self.mode));
-        if let Some(a_keys) = &a_keys {
-            if a_keys.names.len != b_keys.names.len || a_keys.len() != b_keys.len() {
-                return false;
-            }
+        if let Some(a_keys) = &a_keys
+            && (a_keys.names.len != b_keys.names.len || a_keys.len() != b_keys.len())
+        {
+            return false;
         }
         if b_keys.len() == 0
             && match members {
@@ -722,7 +722,7 @@ struct List<'s> {
 impl<'s> List<'s> {
     fn new(scope: &'s RuntimeHandleScope, keys: *const crate::array::ArrayHeader) -> Self {
         let keys = scope.root_raw_const_ptr(keys);
-        let len = keys.with_const_ptr(|keys| crate::array::js_array_length(keys));
+        let len = keys.with_const_ptr(crate::array::js_array_length);
         Self { keys, len }
     }
 

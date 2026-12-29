@@ -834,6 +834,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     (
         "readline",
         &[
+            "Interface",
             "clearLine",
             "clearScreenDown",
             "createInterface",

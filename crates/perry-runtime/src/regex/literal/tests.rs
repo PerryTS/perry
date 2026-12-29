@@ -51,19 +51,10 @@ fn literal_state() {
         a.with_const_ptr(|p| input.with_const_ptr(|s| super::super::js_regexp_test(p, s))),
         0
     );
-    assert_eq!(
-        a.with_const_ptr(|p| super::super::regex_last_index_offset(p)),
-        1
-    );
-    assert_eq!(
-        b.with_const_ptr(|p| super::super::regex_last_index_offset(p)),
-        0
-    );
+    assert_eq!(a.with_const_ptr(super::super::regex_last_index_offset), 1);
+    assert_eq!(b.with_const_ptr(super::super::regex_last_index_offset), 0);
     let c = literal(&scope, site, "a");
-    assert_eq!(
-        c.with_const_ptr(|p| super::super::regex_last_index_offset(p)),
-        0
-    );
+    assert_eq!(c.with_const_ptr(super::super::regex_last_index_offset), 0);
     assert_eq!(data(&a), data(&c));
 }
 
@@ -97,7 +88,7 @@ fn literal_compile_replaces_only_one_instance_matcher() {
     let c = literal(&scope, site, "before");
     assert_eq!(data(&c), original);
     for re in [&b, &c] {
-        let source = re.with_const_ptr(|p| super::super::js_regexp_get_source(p));
+        let source = re.with_const_ptr(super::super::js_regexp_get_source);
         assert_eq!(super::super::string_as_str(source), "before");
     }
     assert!(
@@ -146,7 +137,7 @@ fn two_literal_sites_with_equal_length_patterns_keep_their_own_data() {
         let b = literal(&scope, site_b, "x.z");
         assert_ne!(data(&a), data(&b));
         for (re, expected) in [(&a, "a.c"), (&b, "x.z")] {
-            let source = re.with_const_ptr(|p| super::super::js_regexp_get_source(p));
+            let source = re.with_const_ptr(super::super::js_regexp_get_source);
             assert_eq!(super::super::string_as_str(source), expected);
         }
     }

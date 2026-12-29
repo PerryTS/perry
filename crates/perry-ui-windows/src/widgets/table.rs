@@ -126,12 +126,12 @@ fn render_cell(handle: i64, row: i64, col: i64) -> CellContent {
 fn detach_widget_cells(contents: impl IntoIterator<Item = CellContent>) {
     let parking = super::get_parking_hwnd();
     for content in contents {
-        if let CellContent::Widget(widget_handle) = content {
-            if let Some(child_hwnd) = super::get_hwnd_safe(widget_handle) {
-                unsafe {
-                    let _ = ShowWindow(child_hwnd, SW_HIDE);
-                    let _ = SetParent(child_hwnd, Some(parking));
-                }
+        if let CellContent::Widget(widget_handle) = content
+            && let Some(child_hwnd) = super::get_hwnd_safe(widget_handle)
+        {
+            unsafe {
+                let _ = ShowWindow(child_hwnd, SW_HIDE);
+                let _ = SetParent(child_hwnd, Some(parking));
             }
         }
     }
@@ -341,10 +341,10 @@ pub fn create(row_count: f64, col_count: f64, render: f64) -> i64 {
                     | WS_VISIBLE.0
                     | WS_TABSTOP.0
                     | WS_CLIPCHILDREN.0
-                    | LVS_REPORT as u32
-                    | LVS_OWNERDATA as u32
-                    | LVS_SHOWSELALWAYS as u32
-                    | LVS_SINGLESEL as u32,
+                    | LVS_REPORT
+                    | LVS_OWNERDATA
+                    | LVS_SHOWSELALWAYS
+                    | LVS_SINGLESEL,
             ),
             0,
             0,
@@ -536,9 +536,9 @@ pub fn set_allows_multiple_selection(handle: i64, allow: bool) {
         unsafe {
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
             let new_style = if allow {
-                style & !(LVS_SINGLESEL as u32)
+                style & !LVS_SINGLESEL
             } else {
-                style | LVS_SINGLESEL as u32
+                style | LVS_SINGLESEL
             };
             SetWindowLongW(hwnd, GWL_STYLE, new_style as i32);
         }

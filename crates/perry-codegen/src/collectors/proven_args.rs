@@ -158,7 +158,6 @@ fn class_fields_cover(
 /// happen before the publication"), which a per-local map cannot express, so
 /// the only sound reading of a publishing clone is that no caller-side
 /// containment fact survives it at all.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn route_preserves_argument_containment(
     module_dispatch: &ModuleDispatchFacts,
     candidates: &HashMap<u32, String>,

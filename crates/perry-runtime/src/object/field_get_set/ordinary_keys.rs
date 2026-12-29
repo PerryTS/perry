@@ -133,7 +133,7 @@ unsafe fn values_young(
         return None;
     }
     let live = crate::object::object_live_slot_count(obj);
-    let dest = crate::array::array_elements_ptr(out) as *mut u64;
+    let dest = crate::array::array_elements_ptr(out);
     let keys = crate::array::array_elements_ptr(k0) as *const u64;
     for i in 0..n {
         let value = super::object_field_at_with_live(obj, i, live).bits();
@@ -144,7 +144,7 @@ unsafe fn values_young(
                 crate::array::fill_capacity_with_holes_from(out, i);
                 return None;
             }
-            let pd = crate::array::array_elements_ptr(pair) as *mut u64;
+            let pd = crate::array::array_elements_ptr(pair);
             let key = *keys.add(i as usize);
             debug_assert!(copy_key_is_shared(key));
             // GC_STORE_AUDIT(INIT): young pair before its length is published.
@@ -535,7 +535,7 @@ impl PositionalKeep {
 /// `obj` is a live `GC_TYPE_OBJECT` cell.
 #[inline(always)]
 unsafe fn class_refuses_keys(obj: *const ObjectHeader) -> bool {
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || crate::array::subclass_elements::backed_raw(obj as usize).is_some())
@@ -552,7 +552,7 @@ unsafe fn class_refuses_keys_in(
     obj: *const ObjectHeader,
     meta: *const crate::object::ObjectMeta,
 ) -> bool {
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || !crate::array::subclass_elements::elements_in_meta(meta).is_null())
@@ -852,7 +852,7 @@ unsafe fn keys_of_record(
     {
         return None;
     }
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::class_registry::member_class_id((*obj).class_id);
     if class_id != 0
         && (class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
             || summary & ka::SUMMARY_NON_ENUMERABLE != 0
@@ -1127,7 +1127,6 @@ unsafe fn copy_table_keys_verbatim(
 }
 
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 unsafe fn copy_own_keys(
     obj: *const ObjectHeader,
     keys: crate::object::ObjectKeys,
@@ -1174,7 +1173,7 @@ unsafe fn copy_own_keys(
         } else {
             (std::ptr::null(), 0)
         };
-        let dest = crate::array::array_elements_ptr(out) as *mut u64;
+        let dest = crate::array::array_elements_ptr(out);
         // A layout list of string keys only (`verbatim`: its record proves
         // no symbol) with no attributed key is copied as one block: every
         // key word is already shared (P1, `copy_key_is_shared`).

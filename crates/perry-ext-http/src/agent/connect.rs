@@ -481,10 +481,8 @@ unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from
         false => scope.root_nanbox(empty_object_f64()),
     };
     unsafe {
-        if given {
-            if truthy(runtime_get(record.get(), b"signal")) {
-                js_object_delete_dynamic_value(record.get(), string_value("signal"));
-            }
+        if given && truthy(runtime_get(record.get(), b"signal")) {
+            js_object_delete_dynamic_value(record.get(), string_value("signal"));
         }
         let Some(url) = url else {
             return record.get();
@@ -1077,9 +1075,9 @@ unsafe fn remove_socket(agent: &Rooted, socket: &Rooted, options: &Rooted, key: 
     let scope = TransientRootScope::enter();
     unsafe {
         let writable = truthy(runtime_get(socket.get(), b"writable"));
-        pool::remove_listed(agent, List::Sockets, &key, socket.get());
+        pool::remove_listed(agent, List::Sockets, key, socket.get());
         if !writable {
-            pool::remove_listed(agent, List::Free, &key, socket.get());
+            pool::remove_listed(agent, List::Free, key, socket.get());
         }
         let mut next = pool::first(agent, List::Requests, key).map(|req| (req, options.get()));
         if next.is_none() {

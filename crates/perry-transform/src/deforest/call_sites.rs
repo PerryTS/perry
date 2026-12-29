@@ -548,10 +548,10 @@ pub fn producers_with_fuse_sites(
         scan_fuse_sites(&func.body, producers, outside_list, &mut fused);
     }
     for class in &module.classes {
-        if let Some(ctor) = &class.constructor {
-            if !body_has_super(&ctor.body) {
-                scan_fuse_sites(&ctor.body, producers, outside_list, &mut fused);
-            }
+        if let Some(ctor) = &class.constructor
+            && !body_has_super(&ctor.body)
+        {
+            scan_fuse_sites(&ctor.body, producers, outside_list, &mut fused);
         }
         for m in class
             .methods

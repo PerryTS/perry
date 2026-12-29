@@ -116,10 +116,7 @@ fn witness_b_a_weakref_to_a_dead_promoted_object_is_cleared_by_that_minor() {
 fn witness_b_control_a_rooted_x_keeps_its_weakref_and_its_child() {
     assert_eq!(on_promoting_heap(0, || witness_b(true)), (false, false));
     // Twin: a mark that is ignored clears a live target.
-    assert_eq!(
-        on_promoting_heap(died_sabotage::MARK_IGNORED, || witness_b(true)).0,
-        true
-    );
+    assert!(on_promoting_heap(died_sabotage::MARK_IGNORED, || witness_b(true)).0);
 }
 
 /// WITNESS-B with the Node-API weak reference table in place of the WeakRef:

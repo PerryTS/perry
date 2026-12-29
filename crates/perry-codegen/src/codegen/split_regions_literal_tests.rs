@@ -30,8 +30,6 @@ fn tiny() -> Limits {
         guard_min: 4,
         chunk_min: 4,
         closures: false,
-        sink: true,
-        typed: true,
         max_regions: usize::MAX,
         interface_nodes: 0,
     }

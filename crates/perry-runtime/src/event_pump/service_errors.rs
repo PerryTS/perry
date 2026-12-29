@@ -197,7 +197,7 @@ pub fn map_error(err: Error, syscall: &'static str) -> NodeError {
 }
 
 /// What `perry_net.sock_error` reports for a connect whose name did not
-/// resolve (docs/WASI_P1_OUTPUT.md). It is no WASI errno, so it gets its own
+/// resolve (docs/src/platforms/wasi-preview1-host.md). It is no WASI errno, so it gets its own
 /// arm in [`from_os`]; a name that resolved but could not be reached keeps the
 /// real errno the host reported.
 #[cfg(all(target_os = "wasi", target_env = "p1"))]

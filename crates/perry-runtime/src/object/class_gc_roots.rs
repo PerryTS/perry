@@ -41,24 +41,24 @@ use super::class_registry::{CLASS_PARENT_CLOSURES, CLASS_PROTOTYPE_OBJECTS};
 /// inheritance walk reads them by `class_id`, not by an in-object slot.
 pub fn scan_class_inheritance_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_PROTOTYPE_OBJECTS.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for ptr in map.values_mut() {
-                    let old_ptr = *ptr;
-                    visitor.visit_usize_slot(ptr);
-                    crate::object::class_registry::class_prototype_object_addr_index_rekey(
-                        old_ptr, *ptr,
-                    );
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for ptr in map.values_mut() {
+                let old_ptr = *ptr;
+                visitor.visit_usize_slot(ptr);
+                crate::object::class_registry::class_prototype_object_addr_index_rekey(
+                    old_ptr, *ptr,
+                );
             }
         }
     });
     CLASS_PARENT_CLOSURES.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for ptr in map.values_mut() {
-                    visitor.visit_usize_slot(ptr);
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for ptr in map.values_mut() {
+                visitor.visit_usize_slot(ptr);
             }
         }
     });

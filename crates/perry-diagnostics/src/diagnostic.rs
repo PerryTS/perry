@@ -302,7 +302,10 @@ impl Diagnostic {
     }
 
     /// Create a diagnostic with the code's default severity.
-    pub fn new(code: DiagnosticCode, message: impl Into<String>) -> DiagnosticBuilder {
+    pub fn with_default_severity(
+        code: DiagnosticCode,
+        message: impl Into<String>,
+    ) -> DiagnosticBuilder {
         DiagnosticBuilder::new(code, code.default_severity(), message)
     }
 

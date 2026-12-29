@@ -160,7 +160,7 @@ pub fn buffer_delete_own_prop(addr: usize, prop: &str) -> bool {
     unsafe {
         let bag = store::bag(addr);
         let key = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
-        return crate::object::js_object_delete_field(bag, key) != 0;
+        crate::object::js_object_delete_field(bag, key) != 0
     }
 }
 

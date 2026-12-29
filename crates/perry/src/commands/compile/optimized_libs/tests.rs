@@ -25,21 +25,25 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
         "js_ext_http_nm_install".to_string(),
         "js_parcel_watcher_subscribe".to_string(),
     ]);
+    let archive = |name: &str| {
+        let triple = rust_target_triple(None);
+        super::super::well_known::ext_staticlib_filename(name, triple)
+    };
     let definitions = HashSet::new();
     let missing = missing_ext_archive_diagnostics(&emitted, &definitions, &[], None);
     assert_eq!(missing.len(), 2);
     assert!(missing.iter().any(|line| {
         line.contains("js_bun_tcp_nm_install")
-            && line.contains("libperry_stdlib.a")
+            && line.contains(&archive("perry_stdlib"))
             && line.contains("cargo build --release -p perry-stdlib-static")
     }));
     assert!(missing.iter().any(|line| {
         line.contains("js_parcel_watcher_subscribe")
-            && line.contains("libperry_ext_parcel_watcher.a")
+            && line.contains(&archive("perry_ext_parcel_watcher"))
             && line.contains("cargo build --release -p perry-ext-parcel-watcher")
     }));
 
-    let resolved = [PathBuf::from("/archive/libperry_ext_parcel_watcher.a")];
+    let resolved = [PathBuf::from("/archive").join(archive("perry_ext_parcel_watcher"))];
     let definitions = HashSet::from([
         "js_bun_tcp_nm_install".to_string(),
         "js_ext_http_nm_install".to_string(),
@@ -73,7 +77,8 @@ fn web_streams_remain_bundled_when_well_known_wrappers_are_enabled() {
 /// silently drop the flip.
 #[test]
 fn ext_prefix_binding_keys_resolve_to_wrapper_crates() {
-    for (key, krate) in [("@parcel/watcher", "perry-ext-parcel-watcher")] {
+    {
+        let (key, krate) = ("@parcel/watcher", "perry-ext-parcel-watcher");
         let binding = super::super::well_known::lookup_well_known(key)
             .unwrap_or_else(|| panic!("`{key}` must be a well-known binding"));
         assert_eq!(binding.krate, krate, "binding `{key}` routes to `{krate}`");
@@ -260,21 +265,22 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     let dir = tempfile::tempdir().expect("tempdir");
     let argon2 =
         super::super::well_known::lookup_well_known("argon2").expect("argon2 well-known binding");
-    let ads = super::super::well_known::lookup_well_known("perry/ads").expect("perry/ads binding");
+    let pdf = super::super::well_known::lookup_well_known("@perryts/pdf")
+        .expect("@perryts/pdf well-known binding");
     let argon2_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
             &argon2.archive,
             rust_target_triple(None),
         ));
-    let ads_lib = dir
+    let pdf_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
-            &ads.archive,
+            &pdf.archive,
             rust_target_triple(None),
         ));
     std::fs::write(&argon2_lib, b"!<arch>\n").expect("write fake argon2 archive");
-    std::fs::write(&ads_lib, b"!<arch>\n").expect("write fake ads archive");
+    std::fs::write(&pdf_lib, b"!<arch>\n").expect("write fake pdf archive");
 
     set_env_var(
         "PERRY_LIB_DIR",
@@ -285,7 +291,7 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.native_module_imports.insert("argon2".to_string());
-    ctx.native_module_imports.insert("perry/ads".to_string());
+    ctx.native_module_imports.insert("@perryts/pdf".to_string());
     let libs = resolve_prebuilt_ext_libs(&routed_modules(&ctx), None, OutputFormat::Json);
 
     set_env_var("PERRY_LIB_DIR", old_lib_dir.as_deref());
@@ -300,8 +306,8 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
         "expected the well-known libs to include {argon2_lib:?}, got {libs:?}"
     );
     assert!(
-        libs.contains(&ads_lib),
-        "expected the well-known libs to include {ads_lib:?}, got {libs:?}"
+        libs.contains(&pdf_lib),
+        "expected the well-known libs to include {pdf_lib:?}, got {libs:?}"
     );
 }
 
@@ -1115,7 +1121,8 @@ fn gc_diagnostic_knobs_set_while_compiling_install_the_gc_diagnostics() {
     let ctx = CompilationContext::new(dir.path().to_path_buf());
     let installs = || {
         auto_optimized_cross_features(&ctx, &BTreeSet::new(), &[])
-            .contains(&"perry-runtime/diagnostics".to_string())
+            .iter()
+            .any(|i| i == "perry-runtime/diagnostics")
     };
     assert!(!installs(), "no knob, no diagnostics API: nothing installs");
     for knob in knobs {
@@ -1359,7 +1366,8 @@ fn regex_unicode_install_selection_covers_external_producers() {
     let mut ctx = CompilationContext::new(PathBuf::from("/tmp"));
     let selected = |ctx: &CompilationContext| {
         auto_optimized_cross_features(ctx, &BTreeSet::new(), &[])
-            .contains(&"perry-runtime/regex-unicode".to_string())
+            .iter()
+            .any(|i| i == "perry-runtime/regex-unicode")
     };
     assert!(!selected(&ctx));
     ctx.needs_ui = true;

@@ -70,57 +70,54 @@ pub(super) fn try_module_static_methods(
         // `typeof Bun !== "undefined"` keep taking their node paths. Only
         // the implemented surface lowers natively; unknown members fall
         // through to the ordinary (undefined-global) lowering.
-        if !has_spread {
-            if let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(method_ident)) =
+        if !has_spread
+            && let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(method_ident)) =
                 (member.obj.as_ref(), &member.prop)
-            {
-                if obj_ident.sym.as_ref() == "Bun"
-                    && !ctx.shadows_unqualified_global("Bun")
-                    && ctx.lookup_native_module("Bun").is_none()
-                {
-                    if matches!(
-                        method_ident.sym.as_ref(),
-                        "stringWidth"
-                            | "plugin"
-                            | "hash"
-                            | "deepEquals"
-                            | "stripANSI"
-                            | "wrapAnsi"
-                            | "which"
-                            | "sleep"
-                            | "sleepSync"
-                            | "zstdDecompress"
-                            | "zstdDecompressSync"
-                            | "gc"
-                            | "generateHeapSnapshot"
-                            | "file"
-                            | "write"
-                            | "serve"
-                            | "pathToFileURL"
-                            | "fileURLToPath"
-                    ) {
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "bun".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: method_ident.sym.as_ref().to_string(),
-                            args,
-                        }));
-                    }
-
-                    let mut sequence = args;
-                    sequence.push(Expr::NativeMethodCall {
-                        byte_offset: crate::lower::call_token(call),
-                        module: "bun".to_string(),
-                        class_name: None,
-                        object: None,
-                        method: "unsupported".to_string(),
-                        args: vec![Expr::String(method_ident.sym.as_ref().to_string())],
-                    });
-                    return Ok(Ok(Expr::Sequence(sequence)));
-                }
+            && obj_ident.sym.as_ref() == "Bun"
+            && !ctx.shadows_unqualified_global("Bun")
+            && ctx.lookup_native_module("Bun").is_none()
+        {
+            if matches!(
+                method_ident.sym.as_ref(),
+                "stringWidth"
+                    | "plugin"
+                    | "hash"
+                    | "deepEquals"
+                    | "stripANSI"
+                    | "wrapAnsi"
+                    | "which"
+                    | "sleep"
+                    | "sleepSync"
+                    | "zstdDecompress"
+                    | "zstdDecompressSync"
+                    | "gc"
+                    | "generateHeapSnapshot"
+                    | "file"
+                    | "write"
+                    | "serve"
+                    | "pathToFileURL"
+                    | "fileURLToPath"
+            ) {
+                return Ok(Ok(Expr::NativeMethodCall {
+                    byte_offset: crate::lower::call_token(call),
+                    module: "bun".to_string(),
+                    class_name: None,
+                    object: None,
+                    method: method_ident.sym.as_ref().to_string(),
+                    args,
+                }));
             }
+
+            let mut sequence = args;
+            sequence.push(Expr::NativeMethodCall {
+                byte_offset: crate::lower::call_token(call),
+                module: "bun".to_string(),
+                class_name: None,
+                object: None,
+                method: "unsupported".to_string(),
+                args: vec![Expr::String(method_ident.sym.as_ref().to_string())],
+            });
+            return Ok(Ok(Expr::Sequence(sequence)));
         }
 
         // WebAssembly.Module.* metadata statics. This is intentionally a
@@ -128,246 +125,236 @@ pub(super) fn try_module_static_methods(
         // descriptor work handled separately in #3635.
         if let (ast::Expr::Member(class_member), ast::MemberProp::Ident(method_ident)) =
             (member.obj.as_ref(), &member.prop)
+            && let ast::MemberProp::Ident(class_ident) = &class_member.prop
+            && class_ident.sym.as_ref() == "Module"
+            && is_webassembly_namespace_receiver(ctx, class_member.obj.as_ref())
         {
-            if let ast::MemberProp::Ident(class_ident) = &class_member.prop {
-                if class_ident.sym.as_ref() == "Module"
-                    && is_webassembly_namespace_receiver(ctx, class_member.obj.as_ref())
-                {
-                    match method_ident.sym.as_ref() {
-                        "exports" if !args.is_empty() => {
-                            ctx.uses_webassembly = true;
-                            return Ok(Ok(Expr::WebAssemblyModuleExports(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "imports" if !args.is_empty() => {
-                            ctx.uses_webassembly = true;
-                            return Ok(Ok(Expr::WebAssemblyModuleImports(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "customSections" if args.len() >= 2 => {
-                            ctx.uses_webassembly = true;
-                            let mut it = args.into_iter();
-                            let module = it.next().unwrap();
-                            let name = it.next().unwrap();
-                            return Ok(Ok(Expr::WebAssemblyModuleCustomSections {
-                                module: Box::new(module),
-                                name: Box::new(name),
-                            }));
-                        }
-                        _ => {}
-                    }
+            match method_ident.sym.as_ref() {
+                "exports" if !args.is_empty() => {
+                    ctx.uses_webassembly = true;
+                    return Ok(Ok(Expr::WebAssemblyModuleExports(Box::new(
+                        args.into_iter().next().unwrap(),
+                    ))));
                 }
+                "imports" if !args.is_empty() => {
+                    ctx.uses_webassembly = true;
+                    return Ok(Ok(Expr::WebAssemblyModuleImports(Box::new(
+                        args.into_iter().next().unwrap(),
+                    ))));
+                }
+                "customSections" if args.len() >= 2 => {
+                    ctx.uses_webassembly = true;
+                    let mut it = args.into_iter();
+                    let module = it.next().unwrap();
+                    let name = it.next().unwrap();
+                    return Ok(Ok(Expr::WebAssemblyModuleCustomSections {
+                        module: Box::new(module),
+                        name: Box::new(name),
+                    }));
+                }
+                _ => {}
             }
         }
 
-        if is_webassembly_namespace_receiver(ctx, member.obj.as_ref()) {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                match method_name {
-                    "validate" if !args.is_empty() => {
-                        ctx.uses_webassembly = true;
-                        return Ok(Ok(Expr::WebAssemblyValidate(Box::new(
-                            args.into_iter().next().unwrap(),
-                        ))));
-                    }
-                    "instantiate" if !args.is_empty() => {
-                        ctx.uses_webassembly = true;
-                        let mut args = args.into_iter();
-                        return Ok(Ok(Expr::WebAssemblyInstantiate {
-                            bytes: Box::new(args.next().unwrap()),
-                            imports: args.next().map(Box::new),
-                        }));
-                    }
-                    "callExport" if args.len() >= 2 => {
-                        ctx.uses_webassembly = true;
-                        let mut it = args.into_iter();
-                        let instance = it.next().unwrap();
-                        let name = it.next().unwrap();
-                        let rest: Vec<Expr> = it.collect();
-                        return Ok(Ok(Expr::WebAssemblyCallExport {
-                            instance: Box::new(instance),
-                            name: Box::new(name),
-                            args: rest,
-                        }));
-                    }
-                    _ => {}
+        if is_webassembly_namespace_receiver(ctx, member.obj.as_ref())
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.as_ref();
+            match method_name {
+                "validate" if !args.is_empty() => {
+                    ctx.uses_webassembly = true;
+                    return Ok(Ok(Expr::WebAssemblyValidate(Box::new(
+                        args.into_iter().next().unwrap(),
+                    ))));
                 }
+                "instantiate" if !args.is_empty() => {
+                    ctx.uses_webassembly = true;
+                    let mut args = args.into_iter();
+                    return Ok(Ok(Expr::WebAssemblyInstantiate {
+                        bytes: Box::new(args.next().unwrap()),
+                        imports: args.next().map(Box::new),
+                    }));
+                }
+                "callExport" if args.len() >= 2 => {
+                    ctx.uses_webassembly = true;
+                    let mut it = args.into_iter();
+                    let instance = it.next().unwrap();
+                    let name = it.next().unwrap();
+                    let rest: Vec<Expr> = it.collect();
+                    return Ok(Ok(Expr::WebAssemblyCallExport {
+                        instance: Box::new(instance),
+                        name: Box::new(name),
+                        args: rest,
+                    }));
+                }
+                _ => {}
             }
         }
 
         if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
             let obj_name = obj_ident.sym.as_ref();
             let is_fs_module = ctx.is_builtin_module_namespace(obj_name, "fs");
-            if is_fs_module {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "readFileSync" if args.len() == 1 => {
-                            // readFileSync(path) without encoding — returns Buffer (Node parity)
-                            return Ok(Ok(Expr::FsReadFileBinary(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "writeFileSync" if args.len() == 2 => {
-                            let mut iter = args.into_iter();
-                            let path = iter.next().unwrap();
-                            let content = iter.next().unwrap();
-                            return Ok(Ok(Expr::FsWriteFileSync(
-                                Box::new(path),
-                                Box::new(content),
-                            )));
-                        }
-                        "appendFileSync" if args.len() == 2 => {
-                            let mut iter = args.into_iter();
-                            let path = iter.next().unwrap();
-                            let content = iter.next().unwrap();
-                            return Ok(Ok(Expr::FsAppendFileSync(
-                                Box::new(path),
-                                Box::new(content),
-                            )));
-                        }
-                        "existsSync" if !args.is_empty() => {
-                            return Ok(Ok(Expr::FsExistsSync(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "mkdirSync" if args.len() == 1 => {
-                            return Ok(Ok(Expr::FsMkdirSync(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "unlinkSync" if !args.is_empty() => {
-                            return Ok(Ok(Expr::FsUnlinkSync(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "readFileBuffer" if !args.is_empty() => {
-                            return Ok(Ok(Expr::FsReadFileBinary(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "rmRecursive" if !args.is_empty() => {
-                            return Ok(Ok(Expr::FsRmRecursive(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        // `fs.rmSync(path, opts?)` takes the generic path: codegen's `rmSync` arm
-                        // passes the options to `js_fs_rm_recursive_options`, which honors
-                        // `recursive` and `force`.
-                        "rmSync" => {}
-                        _ => {} // Fall through to generic handling
+            if is_fs_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "readFileSync" if args.len() == 1 => {
+                        // readFileSync(path) without encoding — returns Buffer (Node parity)
+                        return Ok(Ok(Expr::FsReadFileBinary(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
                     }
+                    "writeFileSync" if args.len() == 2 => {
+                        let mut iter = args.into_iter();
+                        let path = iter.next().unwrap();
+                        let content = iter.next().unwrap();
+                        return Ok(Ok(Expr::FsWriteFileSync(Box::new(path), Box::new(content))));
+                    }
+                    "appendFileSync" if args.len() == 2 => {
+                        let mut iter = args.into_iter();
+                        let path = iter.next().unwrap();
+                        let content = iter.next().unwrap();
+                        return Ok(Ok(Expr::FsAppendFileSync(
+                            Box::new(path),
+                            Box::new(content),
+                        )));
+                    }
+                    "existsSync" if !args.is_empty() => {
+                        return Ok(Ok(Expr::FsExistsSync(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "mkdirSync" if args.len() == 1 => {
+                        return Ok(Ok(Expr::FsMkdirSync(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "unlinkSync" if !args.is_empty() => {
+                        return Ok(Ok(Expr::FsUnlinkSync(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "readFileBuffer" if !args.is_empty() => {
+                        return Ok(Ok(Expr::FsReadFileBinary(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "rmRecursive" if !args.is_empty() => {
+                        return Ok(Ok(Expr::FsRmRecursive(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    // `fs.rmSync(path, opts?)` takes the generic path: codegen's `rmSync` arm
+                    // passes the options to `js_fs_rm_recursive_options`, which honors
+                    // `recursive` and `force`.
+                    "rmSync" => {}
+                    _ => {} // Fall through to generic handling
                 }
             }
 
             // Check for path.methodName() calls (including require('path') aliases)
             let is_path_module = ctx.is_builtin_module_namespace(obj_name, "path");
-            if is_path_module {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "join" => {
-                            if args.is_empty() {
-                                return Ok(Ok(Expr::String(".".to_string())));
-                            }
-                            if args.len() == 1 {
-                                return Ok(Ok(Expr::PathNormalize(Box::new(
-                                    args.into_iter().next().unwrap(),
-                                ))));
-                            }
-                            return Ok(Ok(Expr::PathJoin(args)));
+            if is_path_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "join" => {
+                        if args.is_empty() {
+                            return Ok(Ok(Expr::String(".".to_string())));
                         }
-                        "dirname" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathDirname(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "basename" => {
-                            if args.len() >= 2 {
-                                let mut iter = args.into_iter();
-                                let path_arg = iter.next().unwrap();
-                                let ext_arg = iter.next().unwrap();
-                                return Ok(Ok(Expr::PathBasenameExt(
-                                    Box::new(path_arg),
-                                    Box::new(ext_arg),
-                                )));
-                            }
-                            if !args.is_empty() {
-                                return Ok(Ok(Expr::PathBasename(Box::new(
-                                    args.into_iter().next().unwrap(),
-                                ))));
-                            }
-                        }
-                        "extname" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathExtname(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "resolve" => {
-                            if args.is_empty() {
-                                return Ok(Ok(Expr::PathResolve(Box::new(Expr::String(
-                                    String::new(),
-                                )))));
-                            }
-                            if !args.is_empty() {
-                                // path.resolve(a, b, c): per Node, a later
-                                // absolute segment resets the accumulation —
-                                // distinct from path.join. Use PathResolveJoin
-                                // (reset-on-absolute) for the chain.
-                                let mut iter = args.into_iter();
-                                let first = iter.next().unwrap();
-                                let mut joined = first;
-                                for next_arg in iter {
-                                    joined =
-                                        Expr::PathResolveJoin(Box::new(joined), Box::new(next_arg));
-                                }
-                                return Ok(Ok(Expr::PathResolve(Box::new(joined))));
-                            }
-                        }
-                        "isAbsolute" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathIsAbsolute(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "relative" if args.len() >= 2 => {
-                            let mut iter = args.into_iter();
-                            let from = iter.next().unwrap();
-                            let to = iter.next().unwrap();
-                            return Ok(Ok(Expr::PathRelative(Box::new(from), Box::new(to))));
-                        }
-                        "normalize" if !args.is_empty() => {
+                        if args.len() == 1 {
                             return Ok(Ok(Expr::PathNormalize(Box::new(
                                 args.into_iter().next().unwrap(),
                             ))));
                         }
-                        "parse" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathParse(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "format" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathFormat(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "toNamespacedPath" | "_makeLong" if !args.is_empty() => {
-                            return Ok(Ok(Expr::PathToNamespacedPath(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "matchesGlob" if args.len() >= 2 => {
+                        return Ok(Ok(Expr::PathJoin(args)));
+                    }
+                    "dirname" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathDirname(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "basename" => {
+                        if args.len() >= 2 {
                             let mut iter = args.into_iter();
                             let path_arg = iter.next().unwrap();
-                            let pattern = iter.next().unwrap();
-                            return Ok(Ok(Expr::PathMatchesGlob(
+                            let ext_arg = iter.next().unwrap();
+                            return Ok(Ok(Expr::PathBasenameExt(
                                 Box::new(path_arg),
-                                Box::new(pattern),
+                                Box::new(ext_arg),
                             )));
                         }
-                        _ => {} // Fall through to generic handling
+                        if !args.is_empty() {
+                            return Ok(Ok(Expr::PathBasename(Box::new(
+                                args.into_iter().next().unwrap(),
+                            ))));
+                        }
                     }
+                    "extname" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathExtname(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "resolve" => {
+                        if args.is_empty() {
+                            return Ok(Ok(Expr::PathResolve(Box::new(
+                                Expr::String(String::new()),
+                            ))));
+                        }
+                        if !args.is_empty() {
+                            // path.resolve(a, b, c): per Node, a later
+                            // absolute segment resets the accumulation —
+                            // distinct from path.join. Use PathResolveJoin
+                            // (reset-on-absolute) for the chain.
+                            let mut iter = args.into_iter();
+                            let first = iter.next().unwrap();
+                            let mut joined = first;
+                            for next_arg in iter {
+                                joined =
+                                    Expr::PathResolveJoin(Box::new(joined), Box::new(next_arg));
+                            }
+                            return Ok(Ok(Expr::PathResolve(Box::new(joined))));
+                        }
+                    }
+                    "isAbsolute" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathIsAbsolute(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "relative" if args.len() >= 2 => {
+                        let mut iter = args.into_iter();
+                        let from = iter.next().unwrap();
+                        let to = iter.next().unwrap();
+                        return Ok(Ok(Expr::PathRelative(Box::new(from), Box::new(to))));
+                    }
+                    "normalize" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathNormalize(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "parse" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathParse(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "format" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathFormat(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "toNamespacedPath" | "_makeLong" if !args.is_empty() => {
+                        return Ok(Ok(Expr::PathToNamespacedPath(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "matchesGlob" if args.len() >= 2 => {
+                        let mut iter = args.into_iter();
+                        let path_arg = iter.next().unwrap();
+                        let pattern = iter.next().unwrap();
+                        return Ok(Ok(Expr::PathMatchesGlob(
+                            Box::new(path_arg),
+                            Box::new(pattern),
+                        )));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
@@ -379,9 +366,9 @@ pub(super) fn try_module_static_methods(
             if obj_ident.sym.as_ref() == "JSON"
                 && !ctx.shadows_unqualified_global("JSON")
                 && !has_spread
+                && let Some(method_name) = super::static_call_prop_name(&member.prop)
             {
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    match method_name {
+                match method_name {
                         "parse" => {
                             if args.len() >= 2 {
                                 let mut iter = args.into_iter();
@@ -403,8 +390,8 @@ pub(super) fn try_module_static_methods(
                                 // so codegen can emit a specialized parse path.
                                 // Semantically identical to JsonParse at runtime
                                 // (the `<T>` erases — Node-compatible).
-                                if let Some(type_args) = call.type_args.as_ref() {
-                                    if let Some(ts_type) = type_args.params.first() {
+                                if let Some(type_args) = call.type_args.as_ref()
+                                    && let Some(ts_type) = type_args.params.first() {
                                         let ty = extract_ts_type_with_ctx(ts_type, Some(ctx));
                                         // Resolve Named → structural (interface)
                                         // aliases so codegen sees the full
@@ -427,7 +414,6 @@ pub(super) fn try_module_static_methods(
                                             }));
                                         }
                                     }
-                                }
                                 return Ok(Ok(Expr::JsonParse(Box::new(text))));
                             }
                         }
@@ -495,7 +481,6 @@ pub(super) fn try_module_static_methods(
                             }
                         _ => {} // Fall through to generic handling
                     }
-                }
             }
 
             // The W3C User Timing calls on the global `performance`
@@ -518,50 +503,50 @@ pub(super) fn try_module_static_methods(
             if ctx.lookup_local(obj_name).is_none()
                 && (ctx.lookup_builtin_module_alias(obj_name) == Some("events")
                     || matches!(ctx.lookup_native_module(obj_name), Some(("events", _))))
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
             {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let m = method_ident.sym.as_ref();
-                    if matches!(
-                        m,
-                        "once"
-                            | "on"
-                            | "listenerCount"
-                            | "getMaxListeners"
-                            | "setMaxListeners"
-                            | "getEventListeners"
-                            | "addAbortListener"
-                    ) {
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "events".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: m.to_string(),
-                            args,
-                        }));
-                    }
+                let m = method_ident.sym.as_ref();
+                if matches!(
+                    m,
+                    "once"
+                        | "on"
+                        | "listenerCount"
+                        | "getMaxListeners"
+                        | "setMaxListeners"
+                        | "getEventListeners"
+                        | "addAbortListener"
+                ) {
+                    return Ok(Ok(Expr::NativeMethodCall {
+                        byte_offset: crate::lower::call_token(call),
+                        module: "events".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: m.to_string(),
+                        args,
+                    }));
                 }
             }
 
             // Check for Response.json(value) / Response.redirect(url, status?) /
             // Response.error() static factories.
-            if obj_ident.sym.as_ref() == "Response" && !ctx.shadows_unqualified_global("Response") {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "json" | "redirect" | "error" => {
-                            ctx.uses_fetch = true;
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: "fetch".to_string(),
-                                class_name: Some("Response".to_string()),
-                                object: None,
-                                method: format!("static_{}", method_name),
-                                args,
-                            }));
-                        }
-                        _ => {}
+            if obj_ident.sym.as_ref() == "Response"
+                && !ctx.shadows_unqualified_global("Response")
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "json" | "redirect" | "error" => {
+                        ctx.uses_fetch = true;
+                        return Ok(Ok(Expr::NativeMethodCall {
+                            byte_offset: crate::lower::call_token(call),
+                            module: "fetch".to_string(),
+                            class_name: Some("Response".to_string()),
+                            object: None,
+                            method: format!("static_{}", method_name),
+                            args,
+                        }));
                     }
+                    _ => {}
                 }
             }
 
@@ -575,44 +560,43 @@ pub(super) fn try_module_static_methods(
             if !cfg!(feature = "native-frontend-host")
                 && obj_ident.sym.as_ref() == "WebAssembly"
                 && !ctx.shadows_unqualified_global("WebAssembly")
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
             {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "validate" if !args.is_empty() => {
-                            ctx.uses_webassembly = true;
-                            return Ok(Ok(Expr::WebAssemblyValidate(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "compile" if !args.is_empty() => {
-                            ctx.uses_webassembly = true;
-                            return Ok(Ok(Expr::WebAssemblyCompile(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "instantiate" if !args.is_empty() => {
-                            ctx.uses_webassembly = true;
-                            let mut args = args.into_iter();
-                            return Ok(Ok(Expr::WebAssemblyInstantiate {
-                                bytes: Box::new(args.next().unwrap()),
-                                imports: args.next().map(Box::new),
-                            }));
-                        }
-                        "callExport" if args.len() >= 2 => {
-                            ctx.uses_webassembly = true;
-                            let mut it = args.into_iter();
-                            let instance = it.next().unwrap();
-                            let name = it.next().unwrap();
-                            let rest: Vec<Expr> = it.collect();
-                            return Ok(Ok(Expr::WebAssemblyCallExport {
-                                instance: Box::new(instance),
-                                name: Box::new(name),
-                                args: rest,
-                            }));
-                        }
-                        _ => {}
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "validate" if !args.is_empty() => {
+                        ctx.uses_webassembly = true;
+                        return Ok(Ok(Expr::WebAssemblyValidate(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
                     }
+                    "compile" if !args.is_empty() => {
+                        ctx.uses_webassembly = true;
+                        return Ok(Ok(Expr::WebAssemblyCompile(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "instantiate" if !args.is_empty() => {
+                        ctx.uses_webassembly = true;
+                        let mut args = args.into_iter();
+                        return Ok(Ok(Expr::WebAssemblyInstantiate {
+                            bytes: Box::new(args.next().unwrap()),
+                            imports: args.next().map(Box::new),
+                        }));
+                    }
+                    "callExport" if args.len() >= 2 => {
+                        ctx.uses_webassembly = true;
+                        let mut it = args.into_iter();
+                        let instance = it.next().unwrap();
+                        let name = it.next().unwrap();
+                        let rest: Vec<Expr> = it.collect();
+                        return Ok(Ok(Expr::WebAssemblyCallExport {
+                            instance: Box::new(instance),
+                            name: Box::new(name),
+                            args: rest,
+                        }));
+                    }
+                    _ => {}
                 }
             }
 
@@ -623,38 +607,37 @@ pub(super) fn try_module_static_methods(
 
             // Check for Math.methodName() calls. #6677: match BOTH the dot form
             // and the string-literal computed form (`Math["max"](...)`).
-            if obj_ident.sym.as_ref() == "Math" && !ctx.shadows_unqualified_global("Math") {
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    match math_intrinsic(method_name, args, has_spread) {
-                        Ok(e) => return Ok(Ok(e)),
-                        Err(a) if has_spread => return Ok(Err(a)),
-                        // A member the intrinsic declined (a count of arguments
-                        // other than its arity): the ordinary property-get-then-call
-                        // on the live `Math` object, `this` = Math, every argument
-                        // already evaluated in order (13.3.6.1). The bare
-                        // `GlobalGet(0).<m>` receiver of the fall-through below would
-                        // read `globalThis.<m>`.
-                        Err(a)
-                            if super::super::array_fold::is_known_math_static_method(
-                                method_name,
-                            ) =>
-                        {
-                            let math = Expr::PropertyGet {
-                                byte_end: 0,
-                                byte_offset: call.span.lo.0,
-                                object: Box::new(Expr::GlobalThisExpr),
-                                property: "Math".to_string(),
-                            };
-                            return Ok(Ok(super::patched_builtin_call::dynamic_member_call(
-                                call,
-                                member,
-                                math,
-                                method_name.to_string(),
-                                a,
-                            )));
-                        }
-                        Err(a) => args = a, // Fall through to generic handling
+            if obj_ident.sym.as_ref() == "Math"
+                && !ctx.shadows_unqualified_global("Math")
+                && let Some(method_name) = super::static_call_prop_name(&member.prop)
+            {
+                match math_intrinsic(method_name, args, has_spread) {
+                    Ok(e) => return Ok(Ok(e)),
+                    Err(a) if has_spread => return Ok(Err(a)),
+                    // A member the intrinsic declined (a count of arguments
+                    // other than its arity): the ordinary property-get-then-call
+                    // on the live `Math` object, `this` = Math, every argument
+                    // already evaluated in order (13.3.6.1). The bare
+                    // `GlobalGet(0).<m>` receiver of the fall-through below would
+                    // read `globalThis.<m>`.
+                    Err(a)
+                        if super::super::array_fold::is_known_math_static_method(method_name) =>
+                    {
+                        let math = Expr::PropertyGet {
+                            byte_end: 0,
+                            byte_offset: call.span.lo.0,
+                            object: Box::new(Expr::GlobalThisExpr),
+                            property: "Math".to_string(),
+                        };
+                        return Ok(Ok(super::patched_builtin_call::dynamic_member_call(
+                            call,
+                            member,
+                            math,
+                            method_name.to_string(),
+                            a,
+                        )));
                     }
+                    Err(a) => args = a, // Fall through to generic handling
                 }
             }
 
@@ -670,18 +653,18 @@ pub(super) fn try_module_static_methods(
                 && !has_spread
             {
                 // #6677: accept the string-literal computed form too.
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    if method_name == "isView" {
-                        let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "util/types".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: "isArrayBufferView".to_string(),
-                            args: vec![arg],
-                        }));
-                    }
+                if let Some(method_name) = super::static_call_prop_name(&member.prop)
+                    && method_name == "isView"
+                {
+                    let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
+                    return Ok(Ok(Expr::NativeMethodCall {
+                        byte_offset: crate::lower::call_token(call),
+                        module: "util/types".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: "isArrayBufferView".to_string(),
+                        args: vec![arg],
+                    }));
                 }
             }
 
@@ -698,20 +681,20 @@ pub(super) fn try_module_static_methods(
                 && !has_spread
             {
                 // #6677: accept the string-literal computed form too.
-                if let Some(m) = super::static_call_prop_name(&member.prop) {
-                    if m == "asIntN" || m == "asUintN" {
-                        let mut it = args.into_iter();
-                        let bits = it.next().unwrap_or(Expr::Undefined);
-                        let value = it.next().unwrap_or(Expr::Undefined);
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "bigint".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: m.to_string(),
-                            args: vec![bits, value],
-                        }));
-                    }
+                if let Some(m) = super::static_call_prop_name(&member.prop)
+                    && (m == "asIntN" || m == "asUintN")
+                {
+                    let mut it = args.into_iter();
+                    let bits = it.next().unwrap_or(Expr::Undefined);
+                    let value = it.next().unwrap_or(Expr::Undefined);
+                    return Ok(Ok(Expr::NativeMethodCall {
+                        byte_offset: crate::lower::call_token(call),
+                        module: "bigint".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: m.to_string(),
+                        args: vec![bits, value],
+                    }));
                 }
             }
 
@@ -720,137 +703,134 @@ pub(super) fn try_module_static_methods(
             if obj_ident.sym.as_ref() == "Number"
                 && !ctx.shadows_unqualified_global("Number")
                 && !has_spread
+                && let Some(method_name) = super::static_call_prop_name(&member.prop)
             {
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    match method_name {
-                        // A missing argument is `undefined` (Type ≠ Number), so
-                        // each predicate is `false`. Fold the no-arg form to the
-                        // same HIR node with an `Undefined` operand — otherwise a
-                        // zero-arg call fell through to the generic dispatch where
-                        // the missing `f64` parameter defaulted to a real NaN,
-                        // making `Number.isNaN()` wrongly return `true`
-                        // (built-ins/Number/isNaN/arg-is-not-number.js "no arg").
-                        "isNaN" => {
-                            let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
-                            return Ok(Ok(Expr::NumberIsNaN(Box::new(arg))));
-                        }
-                        "isFinite" => {
-                            let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
-                            return Ok(Ok(Expr::NumberIsFinite(Box::new(arg))));
-                        }
-                        "isInteger" => {
-                            let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
-                            return Ok(Ok(Expr::NumberIsInteger(Box::new(arg))));
-                        }
-                        "isSafeInteger" => {
-                            let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
-                            return Ok(Ok(Expr::NumberIsSafeInteger(Box::new(arg))));
-                        }
-                        "parseFloat" => {
-                            // Number.parseFloat is the same as global parseFloat
-                            if !args.is_empty() {
-                                return Ok(Ok(Expr::ParseFloat(Box::new(
-                                    args.into_iter().next().unwrap(),
-                                ))));
-                            } else {
-                                return Ok(Ok(Expr::ParseFloat(Box::new(Expr::Undefined))));
-                            }
-                        }
-                        "parseInt" => {
-                            // Number.parseInt is the same as global parseInt
-                            let mut iter = args.into_iter();
-                            let string_arg = if let Some(s) = iter.next() {
-                                Box::new(s)
-                            } else {
-                                Box::new(Expr::Undefined)
-                            };
-                            let radix_arg = iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ParseInt {
-                                string: string_arg,
-                                radix: radix_arg,
-                            }));
-                        }
-                        _ => {} // Fall through to generic handling
+                match method_name {
+                    // A missing argument is `undefined` (Type ≠ Number), so
+                    // each predicate is `false`. Fold the no-arg form to the
+                    // same HIR node with an `Undefined` operand — otherwise a
+                    // zero-arg call fell through to the generic dispatch where
+                    // the missing `f64` parameter defaulted to a real NaN,
+                    // making `Number.isNaN()` wrongly return `true`
+                    // (built-ins/Number/isNaN/arg-is-not-number.js "no arg").
+                    "isNaN" => {
+                        let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
+                        return Ok(Ok(Expr::NumberIsNaN(Box::new(arg))));
                     }
+                    "isFinite" => {
+                        let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
+                        return Ok(Ok(Expr::NumberIsFinite(Box::new(arg))));
+                    }
+                    "isInteger" => {
+                        let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
+                        return Ok(Ok(Expr::NumberIsInteger(Box::new(arg))));
+                    }
+                    "isSafeInteger" => {
+                        let arg = args.into_iter().next().unwrap_or(Expr::Undefined);
+                        return Ok(Ok(Expr::NumberIsSafeInteger(Box::new(arg))));
+                    }
+                    "parseFloat" => {
+                        // Number.parseFloat is the same as global parseFloat
+                        if !args.is_empty() {
+                            return Ok(Ok(Expr::ParseFloat(Box::new(
+                                args.into_iter().next().unwrap(),
+                            ))));
+                        } else {
+                            return Ok(Ok(Expr::ParseFloat(Box::new(Expr::Undefined))));
+                        }
+                    }
+                    "parseInt" => {
+                        // Number.parseInt is the same as global parseInt
+                        let mut iter = args.into_iter();
+                        let string_arg = if let Some(s) = iter.next() {
+                            Box::new(s)
+                        } else {
+                            Box::new(Expr::Undefined)
+                        };
+                        let radix_arg = iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ParseInt {
+                            string: string_arg,
+                            radix: radix_arg,
+                        }));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
             // Check for String.methodName() static calls. #6677: computed form too.
-            if obj_ident.sym.as_ref() == "String" && !ctx.shadows_unqualified_global("String") {
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    // Scalar intrinsics receive flattened AST arguments, not
-                    // expanded values. Let CallSpread preserve every argument
-                    // boundary and invoke the reified variadic String static.
-                    // This also handles mixed spreads and iterable operands.
-                    if has_spread && matches!(method_name, "fromCharCode" | "fromCodePoint" | "raw")
-                    {
-                        return Ok(Err(args));
-                    }
-                    match method_name {
-                        "fromCharCode" => {
-                            if args.is_empty() {
-                                // #2788: String.fromCharCode() -> "".
-                                return Ok(Ok(Expr::String(String::new())));
-                            }
-                            if args.len() == 1 {
-                                return Ok(Ok(Expr::StringFromCharCode(Box::new(
-                                    args.into_iter().next().unwrap(),
-                                ))));
-                            } else if args.len() > 1 {
-                                // Multi-arg: concat each char as a separate fromCharCode call
-                                let mut iter = args.into_iter();
-                                let mut acc =
-                                    Expr::StringFromCharCode(Box::new(iter.next().unwrap()));
-                                for arg in iter {
-                                    acc = Expr::Binary {
-                                        byte_offset: call.span.lo.0,
-                                        op: crate::ir::BinaryOp::Add,
-                                        left: Box::new(acc),
-                                        right: Box::new(Expr::StringFromCharCode(Box::new(arg))),
-                                    };
-                                }
-                                return Ok(Ok(acc));
-                            }
+            if obj_ident.sym.as_ref() == "String"
+                && !ctx.shadows_unqualified_global("String")
+                && let Some(method_name) = super::static_call_prop_name(&member.prop)
+            {
+                // Scalar intrinsics receive flattened AST arguments, not
+                // expanded values. Let CallSpread preserve every argument
+                // boundary and invoke the reified variadic String static.
+                // This also handles mixed spreads and iterable operands.
+                if has_spread && matches!(method_name, "fromCharCode" | "fromCodePoint" | "raw") {
+                    return Ok(Err(args));
+                }
+                match method_name {
+                    "fromCharCode" => {
+                        if args.is_empty() {
+                            // #2788: String.fromCharCode() -> "".
+                            return Ok(Ok(Expr::String(String::new())));
                         }
-                        "fromCodePoint" => {
-                            if args.is_empty() {
-                                // #2788: String.fromCodePoint() -> "".
-                                return Ok(Ok(Expr::String(String::new())));
-                            }
-                            if args.len() == 1 {
-                                return Ok(Ok(Expr::StringFromCodePoint(Box::new(
-                                    args.into_iter().next().unwrap(),
-                                ))));
-                            } else if args.len() > 1 {
-                                let mut iter = args.into_iter();
-                                let mut acc =
-                                    Expr::StringFromCodePoint(Box::new(iter.next().unwrap()));
-                                for arg in iter {
-                                    acc = Expr::Binary {
-                                        byte_offset: call.span.lo.0,
-                                        op: crate::ir::BinaryOp::Add,
-                                        left: Box::new(acc),
-                                        right: Box::new(Expr::StringFromCodePoint(Box::new(arg))),
-                                    };
-                                }
-                                return Ok(Ok(acc));
-                            }
-                        }
-                        // Callable String.raw(callSite, ...subs) — the
-                        // non-tagged form. The tagged ``String.raw`...` ``
-                        // form is handled at the TaggedTpl lowering site.
-                        // (#2789)
-                        "raw" => {
+                        if args.len() == 1 {
+                            return Ok(Ok(Expr::StringFromCharCode(Box::new(
+                                args.into_iter().next().unwrap(),
+                            ))));
+                        } else if args.len() > 1 {
+                            // Multi-arg: concat each char as a separate fromCharCode call
                             let mut iter = args.into_iter();
-                            let call_site = iter.next().unwrap_or(Expr::Undefined);
-                            let substitutions: Vec<Expr> = iter.collect();
-                            return Ok(Ok(Expr::StringRaw {
-                                call_site: Box::new(call_site),
-                                substitutions,
-                            }));
+                            let mut acc = Expr::StringFromCharCode(Box::new(iter.next().unwrap()));
+                            for arg in iter {
+                                acc = Expr::Binary {
+                                    byte_offset: call.span.lo.0,
+                                    op: crate::ir::BinaryOp::Add,
+                                    left: Box::new(acc),
+                                    right: Box::new(Expr::StringFromCharCode(Box::new(arg))),
+                                };
+                            }
+                            return Ok(Ok(acc));
                         }
-                        _ => {} // Fall through to generic handling
                     }
+                    "fromCodePoint" => {
+                        if args.is_empty() {
+                            // #2788: String.fromCodePoint() -> "".
+                            return Ok(Ok(Expr::String(String::new())));
+                        }
+                        if args.len() == 1 {
+                            return Ok(Ok(Expr::StringFromCodePoint(Box::new(
+                                args.into_iter().next().unwrap(),
+                            ))));
+                        } else if args.len() > 1 {
+                            let mut iter = args.into_iter();
+                            let mut acc = Expr::StringFromCodePoint(Box::new(iter.next().unwrap()));
+                            for arg in iter {
+                                acc = Expr::Binary {
+                                    byte_offset: call.span.lo.0,
+                                    op: crate::ir::BinaryOp::Add,
+                                    left: Box::new(acc),
+                                    right: Box::new(Expr::StringFromCodePoint(Box::new(arg))),
+                                };
+                            }
+                            return Ok(Ok(acc));
+                        }
+                    }
+                    // Callable String.raw(callSite, ...subs) — the
+                    // non-tagged form. The tagged ``String.raw`...` ``
+                    // form is handled at the TaggedTpl lowering site.
+                    // (#2789)
+                    "raw" => {
+                        let mut iter = args.into_iter();
+                        let call_site = iter.next().unwrap_or(Expr::Undefined);
+                        let substitutions: Vec<Expr> = iter.collect();
+                        return Ok(Ok(Expr::StringRaw {
+                            call_site: Box::new(call_site),
+                            substitutions,
+                        }));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
@@ -880,14 +860,14 @@ pub(super) fn try_module_static_methods(
                     // #1434: keep the named-import + dotted form on one
                     // shared lowering path for the methods whose shape
                     // matches between sites.
-                    if super::crypto::is_passthrough_method(method_name) {
-                        if let Some(expr) = super::crypto::lower_crypto_passthrough(
+                    if super::crypto::is_passthrough_method(method_name)
+                        && let Some(expr) = super::crypto::lower_crypto_passthrough(
                             method_name,
                             std::mem::take(&mut args),
                             call.span.lo.0,
-                        ) {
-                            return Ok(Ok(expr));
-                        }
+                        )
+                    {
+                        return Ok(Ok(expr));
                     }
                     match method_name {
                         "sha256" if !args.is_empty() => {
@@ -922,76 +902,74 @@ pub(super) fn try_module_static_methods(
 
             // Check for os.methodName() calls (including require('os') aliases)
             let is_os_module = ctx.is_builtin_module_namespace(obj_name, "os");
-            if is_os_module {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "availableParallelism" => {
-                            return Ok(Ok(Expr::OsAvailableParallelism));
-                        }
-                        "platform" => {
-                            return Ok(Ok(Expr::OsPlatform));
-                        }
-                        "arch" => {
-                            return Ok(Ok(Expr::OsArch));
-                        }
-                        "endianness" => {
-                            return Ok(Ok(Expr::OsEndianness));
-                        }
-                        "hostname" => {
-                            return Ok(Ok(Expr::OsHostname));
-                        }
-                        "homedir" => {
-                            return Ok(Ok(Expr::OsHomedir));
-                        }
-                        "tmpdir" => {
-                            return Ok(Ok(Expr::OsTmpdir));
-                        }
-                        "loadavg" => {
-                            return Ok(Ok(Expr::OsLoadavg));
-                        }
-                        "machine" => {
-                            return Ok(Ok(Expr::OsMachine));
-                        }
-                        "totalmem" => {
-                            return Ok(Ok(Expr::OsTotalmem));
-                        }
-                        "freemem" => {
-                            return Ok(Ok(Expr::OsFreemem));
-                        }
-                        "uptime" => {
-                            return Ok(Ok(Expr::OsUptime));
-                        }
-                        "type" => {
-                            return Ok(Ok(Expr::OsType));
-                        }
-                        "release" => {
-                            return Ok(Ok(Expr::OsRelease));
-                        }
-                        "version" => {
-                            return Ok(Ok(Expr::OsVersion));
-                        }
-                        "cpus" => {
-                            return Ok(Ok(Expr::OsCpus));
-                        }
-                        "networkInterfaces" => {
-                            return Ok(Ok(Expr::OsNetworkInterfaces));
-                        }
-                        "userInfo" => {
-                            return Ok(Ok(user_info_expr_for_call(call, args)));
-                        }
-                        "getPriority" | "setPriority" => {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: "os".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: method_name.to_string(),
-                                args,
-                            }));
-                        }
-                        _ => {} // Fall through to generic handling
+            if is_os_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "availableParallelism" => {
+                        return Ok(Ok(Expr::OsAvailableParallelism));
                     }
+                    "platform" => {
+                        return Ok(Ok(Expr::OsPlatform));
+                    }
+                    "arch" => {
+                        return Ok(Ok(Expr::OsArch));
+                    }
+                    "endianness" => {
+                        return Ok(Ok(Expr::OsEndianness));
+                    }
+                    "hostname" => {
+                        return Ok(Ok(Expr::OsHostname));
+                    }
+                    "homedir" => {
+                        return Ok(Ok(Expr::OsHomedir));
+                    }
+                    "tmpdir" => {
+                        return Ok(Ok(Expr::OsTmpdir));
+                    }
+                    "loadavg" => {
+                        return Ok(Ok(Expr::OsLoadavg));
+                    }
+                    "machine" => {
+                        return Ok(Ok(Expr::OsMachine));
+                    }
+                    "totalmem" => {
+                        return Ok(Ok(Expr::OsTotalmem));
+                    }
+                    "freemem" => {
+                        return Ok(Ok(Expr::OsFreemem));
+                    }
+                    "uptime" => {
+                        return Ok(Ok(Expr::OsUptime));
+                    }
+                    "type" => {
+                        return Ok(Ok(Expr::OsType));
+                    }
+                    "release" => {
+                        return Ok(Ok(Expr::OsRelease));
+                    }
+                    "version" => {
+                        return Ok(Ok(Expr::OsVersion));
+                    }
+                    "cpus" => {
+                        return Ok(Ok(Expr::OsCpus));
+                    }
+                    "networkInterfaces" => {
+                        return Ok(Ok(Expr::OsNetworkInterfaces));
+                    }
+                    "userInfo" => {
+                        return Ok(Ok(user_info_expr_for_call(call, args)));
+                    }
+                    "getPriority" | "setPriority" => {
+                        return Ok(Ok(Expr::NativeMethodCall {
+                            byte_offset: crate::lower::call_token(call),
+                            module: "os".to_string(),
+                            class_name: None,
+                            object: None,
+                            method: method_name.to_string(),
+                            args,
+                        }));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
@@ -1004,128 +982,129 @@ pub(super) fn try_module_static_methods(
                     Some(("buffer", Some("Buffer")))
                 );
             // A spread call declines: see `call_has_spread_arg`.
-            if is_buffer_ref && !has_spread {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "from" => {
-                            let data = args.first().cloned().unwrap_or(Expr::Undefined);
-                            // See native_module.rs for the disambiguation rule
-                            // — issue #1273.
-                            let is_arraybuffer_form = args.len() >= 3
-                                || matches!(args.get(1), Some(Expr::Number(_) | Expr::Integer(_)));
-                            if args.len() >= 2 && is_arraybuffer_form {
-                                let byte_offset = args.get(1).cloned().unwrap_or(Expr::Number(0.0));
-                                let length = args.get(2).cloned().map(Box::new);
-                                return Ok(Ok(Expr::BufferFromArrayBuffer {
-                                    data: Box::new(data),
-                                    byte_offset: Box::new(byte_offset),
-                                    length,
-                                }));
-                            }
-                            let encoding = args.get(1).cloned().map(Box::new);
-                            return Ok(Ok(Expr::BufferFrom {
+            if is_buffer_ref
+                && !has_spread
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "from" => {
+                        let data = args.first().cloned().unwrap_or(Expr::Undefined);
+                        // See native_module.rs for the disambiguation rule
+                        // — issue #1273.
+                        let is_arraybuffer_form = args.len() >= 3
+                            || matches!(args.get(1), Some(Expr::Number(_) | Expr::Integer(_)));
+                        if args.len() >= 2 && is_arraybuffer_form {
+                            let byte_offset = args.get(1).cloned().unwrap_or(Expr::Number(0.0));
+                            let length = args.get(2).cloned().map(Box::new);
+                            return Ok(Ok(Expr::BufferFromArrayBuffer {
                                 data: Box::new(data),
-                                encoding,
+                                byte_offset: Box::new(byte_offset),
+                                length,
                             }));
                         }
-                        "alloc" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let size = args_iter.next().unwrap();
-                            let fill = args_iter.next().map(Box::new);
-                            let encoding = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::BufferAlloc {
-                                size: Box::new(size),
-                                fill,
-                                encoding,
-                            }));
-                        }
-                        "allocUnsafe" if !args.is_empty() => {
-                            return Ok(Ok(Expr::BufferAllocUnsafe(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "allocUnsafeSlow" => {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: "buffer".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: "allocUnsafeSlow".to_string(),
-                                args,
-                            }));
-                        }
-                        "concat" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let list = args_iter.next().unwrap();
-                            if let Some(total_length) = args_iter.next() {
-                                return Ok(Ok(Expr::BufferConcatWithLength {
-                                    list: Box::new(list),
-                                    total_length: Box::new(total_length),
-                                }));
-                            }
-                            return Ok(Ok(Expr::BufferConcat(Box::new(list))));
-                        }
-                        "copyBytesFrom" => {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: "buffer".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: "copyBytesFrom".to_string(),
-                                args,
-                            }));
-                        }
-                        "of" => {
-                            return Ok(Ok(Expr::BufferFrom {
-                                data: Box::new(Expr::Array(args, None)),
-                                encoding: None,
-                            }));
-                        }
-                        "isBuffer" if !args.is_empty() => {
-                            return Ok(Ok(Expr::BufferIsBuffer(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "isEncoding" if !args.is_empty() => {
-                            return Ok(Ok(Expr::BufferIsEncoding(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "byteLength" if !args.is_empty() => {
-                            let mut it = args.into_iter();
-                            let data = it.next().unwrap();
-                            let encoding = it.next().map(Box::new);
-                            return Ok(Ok(Expr::BufferByteLength {
-                                data: Box::new(data),
-                                encoding,
-                            }));
-                        }
-                        // `Buffer.compare(a, b)` returns -1/0/1. The runtime
-                        // dispatch already handles `a.compare(b)` as an
-                        // instance method routing through `js_buffer_compare`.
-                        // Synthesize that form so we don't need a dedicated
-                        // HIR variant or runtime entry point.
-                        "compare" if args.len() >= 2 => {
-                            let mut iter = args.into_iter();
-                            let a = iter.next().unwrap();
-                            let b = iter.next().unwrap();
-                            return Ok(Ok(Expr::Call {
-                                byte_end: 0,
-                                callee: Box::new(Expr::PropertyGet {
-                                    byte_end: 0,
-                                    byte_offset: crate::lower::call_token(call),
-                                    object: Box::new(a),
-                                    property: "compare".to_string(),
-                                }),
-                                args: vec![b],
-                                type_args: vec![],
-                                byte_offset: crate::lower::call_token(call),
-                                callee_text: None,
-                            }));
-                        }
-                        _ => {} // Fall through to generic handling
+                        let encoding = args.get(1).cloned().map(Box::new);
+                        return Ok(Ok(Expr::BufferFrom {
+                            data: Box::new(data),
+                            encoding,
+                        }));
                     }
+                    "alloc" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let size = args_iter.next().unwrap();
+                        let fill = args_iter.next().map(Box::new);
+                        let encoding = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::BufferAlloc {
+                            size: Box::new(size),
+                            fill,
+                            encoding,
+                        }));
+                    }
+                    "allocUnsafe" if !args.is_empty() => {
+                        return Ok(Ok(Expr::BufferAllocUnsafe(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "allocUnsafeSlow" => {
+                        return Ok(Ok(Expr::NativeMethodCall {
+                            byte_offset: crate::lower::call_token(call),
+                            module: "buffer".to_string(),
+                            class_name: None,
+                            object: None,
+                            method: "allocUnsafeSlow".to_string(),
+                            args,
+                        }));
+                    }
+                    "concat" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let list = args_iter.next().unwrap();
+                        if let Some(total_length) = args_iter.next() {
+                            return Ok(Ok(Expr::BufferConcatWithLength {
+                                list: Box::new(list),
+                                total_length: Box::new(total_length),
+                            }));
+                        }
+                        return Ok(Ok(Expr::BufferConcat(Box::new(list))));
+                    }
+                    "copyBytesFrom" => {
+                        return Ok(Ok(Expr::NativeMethodCall {
+                            byte_offset: crate::lower::call_token(call),
+                            module: "buffer".to_string(),
+                            class_name: None,
+                            object: None,
+                            method: "copyBytesFrom".to_string(),
+                            args,
+                        }));
+                    }
+                    "of" => {
+                        return Ok(Ok(Expr::BufferFrom {
+                            data: Box::new(Expr::Array(args, None)),
+                            encoding: None,
+                        }));
+                    }
+                    "isBuffer" if !args.is_empty() => {
+                        return Ok(Ok(Expr::BufferIsBuffer(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "isEncoding" if !args.is_empty() => {
+                        return Ok(Ok(Expr::BufferIsEncoding(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "byteLength" if !args.is_empty() => {
+                        let mut it = args.into_iter();
+                        let data = it.next().unwrap();
+                        let encoding = it.next().map(Box::new);
+                        return Ok(Ok(Expr::BufferByteLength {
+                            data: Box::new(data),
+                            encoding,
+                        }));
+                    }
+                    // `Buffer.compare(a, b)` returns -1/0/1. The runtime
+                    // dispatch already handles `a.compare(b)` as an
+                    // instance method routing through `js_buffer_compare`.
+                    // Synthesize that form so we don't need a dedicated
+                    // HIR variant or runtime entry point.
+                    "compare" if args.len() >= 2 => {
+                        let mut iter = args.into_iter();
+                        let a = iter.next().unwrap();
+                        let b = iter.next().unwrap();
+                        return Ok(Ok(Expr::Call {
+                            byte_end: 0,
+                            callee: Box::new(Expr::PropertyGet {
+                                byte_end: 0,
+                                byte_offset: crate::lower::call_token(call),
+                                object: Box::new(a),
+                                property: "compare".to_string(),
+                            }),
+                            args: vec![b],
+                            type_args: vec![],
+                            byte_offset: crate::lower::call_token(call),
+                            callee_text: None,
+                        }));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
@@ -1133,19 +1112,20 @@ pub(super) fn try_module_static_methods(
             // static factories. Perry aliases Uint8Array → Buffer; route these
             // through the buffer native-module dispatch table (no new HIR
             // variant) so the runtime decodes into a fresh BufferHeader.
-            if obj_name == "Uint8Array" && !ctx.shadows_unqualified_global("Uint8Array") {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    if matches!(method_name, "fromBase64" | "fromHex") {
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: "buffer".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: method_name.to_string(),
-                            args,
-                        }));
-                    }
+            if obj_name == "Uint8Array"
+                && !ctx.shadows_unqualified_global("Uint8Array")
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.as_ref();
+                if matches!(method_name, "fromBase64" | "fromHex") {
+                    return Ok(Ok(Expr::NativeMethodCall {
+                        byte_offset: crate::lower::call_token(call),
+                        module: "buffer".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: method_name.to_string(),
+                        args,
+                    }));
                 }
             }
 
@@ -1164,26 +1144,28 @@ pub(super) fn try_module_static_methods(
             if let Some(kind) = crate::ir::typed_array_kind_for_name(obj_name) {
                 let shadowed = ctx.shadows_unqualified_global(obj_name);
                 // A spread call declines: see `call_has_spread_arg`.
-                if !shadowed && obj_name != "Uint8Array" && !has_spread {
-                    if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                        let method_name = method_ident.sym.as_ref();
-                        match method_name {
-                            // `from(arrayLike)` with no map function: copy.
-                            "from" if args.len() == 1 => {
-                                return Ok(Ok(Expr::TypedArrayNew {
-                                    kind,
-                                    arg: Some(Box::new(args.into_iter().next().unwrap())),
-                                }));
-                            }
-                            // `of(...items)` is `from([...items])`.
-                            "of" => {
-                                return Ok(Ok(Expr::TypedArrayNew {
-                                    kind,
-                                    arg: Some(Box::new(Expr::Array(args, None))),
-                                }));
-                            }
-                            _ => {}
+                if !shadowed
+                    && obj_name != "Uint8Array"
+                    && !has_spread
+                    && let ast::MemberProp::Ident(method_ident) = &member.prop
+                {
+                    let method_name = method_ident.sym.as_ref();
+                    match method_name {
+                        // `from(arrayLike)` with no map function: copy.
+                        "from" if args.len() == 1 => {
+                            return Ok(Ok(Expr::TypedArrayNew {
+                                kind,
+                                arg: Some(Box::new(args.into_iter().next().unwrap())),
+                            }));
                         }
+                        // `of(...items)` is `from([...items])`.
+                        "of" => {
+                            return Ok(Ok(Expr::TypedArrayNew {
+                                kind,
+                                arg: Some(Box::new(Expr::Array(args, None))),
+                            }));
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -1191,161 +1173,154 @@ pub(super) fn try_module_static_methods(
             // Check for child_process named imports (execSync, spawnSync, spawn, exec)
             let is_child_process_module =
                 ctx.lookup_builtin_module_alias(obj_name) == Some("child_process");
-            if is_child_process_module {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "execSync" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let command = args_iter.next().unwrap();
-                            let options = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessExecSync {
-                                command: Box::new(command),
-                                options,
-                            }));
-                        }
-                        "spawnSync" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let command = args_iter.next().unwrap();
-                            let spawn_args = args_iter.next().map(Box::new);
-                            let options = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessSpawnSync {
-                                command: Box::new(command),
-                                args: spawn_args,
-                                options,
-                            }));
-                        }
-                        "spawn" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let command = args_iter.next().unwrap();
-                            let spawn_args = args_iter.next().map(Box::new);
-                            let options = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessSpawn {
-                                command: Box::new(command),
-                                args: spawn_args,
-                                options,
-                            }));
-                        }
-                        "fork" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let module = args_iter.next().unwrap();
-                            let fork_args = args_iter.next().map(Box::new);
-                            let options = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessFork {
-                                module: Box::new(module),
-                                args: fork_args,
-                                options,
-                            }));
-                        }
-                        "exec" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let command = args_iter.next().unwrap();
-                            let options = args_iter.next().map(Box::new);
-                            let callback = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessExec {
-                                command: Box::new(command),
-                                options,
-                                callback,
-                            }));
-                        }
-                        "execFile" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let file = args_iter.next().unwrap();
-                            let file_args = args_iter.next().map(Box::new);
-                            let options = args_iter.next().map(Box::new);
-                            let callback = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessExecFile {
-                                file: Box::new(file),
-                                args: file_args,
-                                options,
-                                callback,
-                            }));
-                        }
-                        "execFileSync" if !args.is_empty() => {
-                            let mut args_iter = args.into_iter();
-                            let file = args_iter.next().unwrap();
-                            let file_args = args_iter.next().map(Box::new);
-                            let options = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessExecFileSync {
-                                file: Box::new(file),
-                                args: file_args,
-                                options,
-                            }));
-                        }
-                        "spawnBackground" if args.len() >= 3 => {
-                            let mut args_iter = args.into_iter();
-                            let command = args_iter.next().unwrap();
-                            let spawn_args = args_iter.next().map(Box::new);
-                            let log_file = args_iter.next().unwrap();
-                            let env_json = args_iter.next().map(Box::new);
-                            return Ok(Ok(Expr::ChildProcessSpawnBackground {
-                                command: Box::new(command),
-                                args: spawn_args,
-                                log_file: Box::new(log_file),
-                                env_json,
-                            }));
-                        }
-                        "getProcessStatus" if !args.is_empty() => {
-                            return Ok(Ok(Expr::ChildProcessGetProcessStatus(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        "killProcess" if !args.is_empty() => {
-                            return Ok(Ok(Expr::ChildProcessKillProcess(Box::new(
-                                args.into_iter().next().unwrap(),
-                            ))));
-                        }
-                        _ => {} // Fall through to generic handling
+            if is_child_process_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "execSync" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let command = args_iter.next().unwrap();
+                        let options = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessExecSync {
+                            command: Box::new(command),
+                            options,
+                        }));
                     }
+                    "spawnSync" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let command = args_iter.next().unwrap();
+                        let spawn_args = args_iter.next().map(Box::new);
+                        let options = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessSpawnSync {
+                            command: Box::new(command),
+                            args: spawn_args,
+                            options,
+                        }));
+                    }
+                    "spawn" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let command = args_iter.next().unwrap();
+                        let spawn_args = args_iter.next().map(Box::new);
+                        let options = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessSpawn {
+                            command: Box::new(command),
+                            args: spawn_args,
+                            options,
+                        }));
+                    }
+                    "fork" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let module = args_iter.next().unwrap();
+                        let fork_args = args_iter.next().map(Box::new);
+                        let options = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessFork {
+                            module: Box::new(module),
+                            args: fork_args,
+                            options,
+                        }));
+                    }
+                    "exec" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let command = args_iter.next().unwrap();
+                        let options = args_iter.next().map(Box::new);
+                        let callback = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessExec {
+                            command: Box::new(command),
+                            options,
+                            callback,
+                        }));
+                    }
+                    "execFile" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let file = args_iter.next().unwrap();
+                        let file_args = args_iter.next().map(Box::new);
+                        let options = args_iter.next().map(Box::new);
+                        let callback = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessExecFile {
+                            file: Box::new(file),
+                            args: file_args,
+                            options,
+                            callback,
+                        }));
+                    }
+                    "execFileSync" if !args.is_empty() => {
+                        let mut args_iter = args.into_iter();
+                        let file = args_iter.next().unwrap();
+                        let file_args = args_iter.next().map(Box::new);
+                        let options = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessExecFileSync {
+                            file: Box::new(file),
+                            args: file_args,
+                            options,
+                        }));
+                    }
+                    "spawnBackground" if args.len() >= 3 => {
+                        let mut args_iter = args.into_iter();
+                        let command = args_iter.next().unwrap();
+                        let spawn_args = args_iter.next().map(Box::new);
+                        let log_file = args_iter.next().unwrap();
+                        let env_json = args_iter.next().map(Box::new);
+                        return Ok(Ok(Expr::ChildProcessSpawnBackground {
+                            command: Box::new(command),
+                            args: spawn_args,
+                            log_file: Box::new(log_file),
+                            env_json,
+                        }));
+                    }
+                    "getProcessStatus" if !args.is_empty() => {
+                        return Ok(Ok(Expr::ChildProcessGetProcessStatus(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    "killProcess" if !args.is_empty() => {
+                        return Ok(Ok(Expr::ChildProcessKillProcess(Box::new(
+                            args.into_iter().next().unwrap(),
+                        ))));
+                    }
+                    _ => {} // Fall through to generic handling
                 }
             }
 
             // Check for net.methodName() calls
             let is_net_module = ctx.is_builtin_module_namespace(obj_name, "net");
-            if is_net_module {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    match method_name {
-                        "createServer" => {
-                            let (options, connection_listener) = match args.as_slice() {
-                                [Expr::Closure { .. }] => {
-                                    (None, args.into_iter().next().map(Box::new))
-                                }
-                                _ => {
-                                    let mut args_iter = args.into_iter();
-                                    let options = args_iter.next().map(Box::new);
-                                    let connection_listener = args_iter.next().map(Box::new);
-                                    (options, connection_listener)
-                                }
-                            };
-                            return Ok(Ok(Expr::NetCreateServer {
-                                options,
-                                connection_listener,
-                            }));
-                        }
-                        // createConnection/connect: see sibling site above —
-                        // falls through to generic NativeMethodCall so the LLVM
-                        // backend's NATIVE_MODULE_TABLE dispatch can handle it.
-                        _ => {} // Fall through to generic handling
+            if is_net_module && let ast::MemberProp::Ident(method_ident) = &member.prop {
+                let method_name = method_ident.sym.as_ref();
+                match method_name {
+                    "createServer" => {
+                        let (options, connection_listener) = match args.as_slice() {
+                            [Expr::Closure { .. }] => (None, args.into_iter().next().map(Box::new)),
+                            _ => {
+                                let mut args_iter = args.into_iter();
+                                let options = args_iter.next().map(Box::new);
+                                let connection_listener = args_iter.next().map(Box::new);
+                                (options, connection_listener)
+                            }
+                        };
+                        return Ok(Ok(Expr::NetCreateServer {
+                            options,
+                            connection_listener,
+                        }));
                     }
+                    // createConnection/connect: see sibling site above —
+                    // falls through to generic NativeMethodCall so the LLVM
+                    // backend's NATIVE_MODULE_TABLE dispatch can handle it.
+                    _ => {} // Fall through to generic handling
                 }
             }
 
             // Check for AbortSignal static helpers: timeout / abort / any (#2582).
             if obj_ident.sym.as_ref() == "AbortSignal"
                 && !ctx.shadows_unqualified_global("AbortSignal")
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
             {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.as_ref();
-                    if matches!(method_name, "timeout" | "abort" | "any") {
-                        return Ok(Ok(Expr::StaticMethodCall {
-                            callee_text: None,
-                            byte_offset: crate::lower::call_token(call),
-                            class_name: "AbortSignal".to_string(),
-                            method_name: method_name.to_string(),
-                            args,
-                        }));
-                    }
+                let method_name = method_ident.sym.as_ref();
+                if matches!(method_name, "timeout" | "abort" | "any") {
+                    return Ok(Ok(Expr::StaticMethodCall {
+                        callee_text: None,
+                        byte_offset: crate::lower::call_token(call),
+                        class_name: "AbortSignal".to_string(),
+                        method_name: method_name.to_string(),
+                        args,
+                    }));
                 }
             }
 
@@ -1355,19 +1330,18 @@ pub(super) fn try_module_static_methods(
             if obj_ident.sym.as_ref() == "Date"
                 && !ctx.shadows_unqualified_global("Date")
                 && !has_spread
+                && let Some(method_name) = super::static_call_prop_name(&member.prop)
             {
-                if let Some(method_name) = super::static_call_prop_name(&member.prop) {
-                    if method_name == "now" {
-                        return Ok(Ok(Expr::DateNow));
-                    }
-                    if method_name == "parse" && !args.is_empty() {
-                        return Ok(Ok(Expr::DateParse(Box::new(
-                            args.into_iter().next().unwrap(),
-                        ))));
-                    }
-                    if method_name == "UTC" {
-                        return Ok(Ok(Expr::DateUtc(args)));
-                    }
+                if method_name == "now" {
+                    return Ok(Ok(Expr::DateNow));
+                }
+                if method_name == "parse" && !args.is_empty() {
+                    return Ok(Ok(Expr::DateParse(Box::new(
+                        args.into_iter().next().unwrap(),
+                    ))));
+                }
+                if method_name == "UTC" {
+                    return Ok(Ok(Expr::DateUtc(args)));
                 }
             }
 

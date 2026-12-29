@@ -132,15 +132,15 @@ pub(super) fn scan(module: &Module, producers: &Producers<'_>) -> Capabilities {
         if !matches!(types.local_type(id), Some(Type::Any | Type::Unknown)) {
             continue;
         }
-        if let Expr::New { class_name, .. } = init {
-            if module.classes.iter().any(|class| {
+        if let Expr::New { class_name, .. } = init
+            && module.classes.iter().any(|class| {
                 class.name == *class_name
                     && class.is_literal_shape()
                     && class.fields.iter().all(|field| !api_value_type(&field.ty))
-            }) && only_member_reads(module, id)
-            {
-                types.insert_local(id, Type::Named(class_name.clone()));
-            }
+            })
+            && only_member_reads(module, id)
+        {
+            types.insert_local(id, Type::Named(class_name.clone()));
         }
     }
     let origins = crate::commands::compile::cjs_wrap::capability_values::property_origins(module);
@@ -569,8 +569,8 @@ fn api_receiver(
     // Imported enums still look like external functions here. Their resolved
     // producer already carries the enum declaration used by fix_imported_enums
     // later in the pipeline; its members are scalar data, not native APIs.
-    if let Expr::ExternFuncRef { name, .. } = object {
-        if module.imports.iter().any(|import| {
+    if let Expr::ExternFuncRef { name, .. } = object
+        && module.imports.iter().any(|import| {
             let Some(producer) = import.resolved_path.as_deref() else {
                 return false;
             };
@@ -578,21 +578,21 @@ fn api_receiver(
                 matches!(specifier, ImportSpecifier::Named { imported, local }
                     if local == name && producers.exports_scalar_enum(producer, imported))
             })
-        }) {
-            return false;
-        }
+        })
+    {
+        return false;
     }
     let ty = infer_expr_type(object, types);
     if let Type::Named(name) = &ty {
         // Lowering also represents closed object literals as classes. Reuse
         // their existing shape proof; an arbitrary named/native class is not
         // evidence that its dynamic members are only primitive data.
-        if let Some(shape) = module.classes.iter().find(|class| class.name == *name) {
-            if shape.is_literal_shape() {
-                let closed = matches!(object, Expr::New { .. })
-                    || matches!(object, Expr::LocalGet(id) if only_member_reads(module, *id));
-                return !closed || shape.fields.iter().any(|field| api_value_type(&field.ty));
-            }
+        if let Some(shape) = module.classes.iter().find(|class| class.name == *name)
+            && shape.is_literal_shape()
+        {
+            let closed = matches!(object, Expr::New { .. })
+                || matches!(object, Expr::LocalGet(id) if only_member_reads(module, *id));
+            return !closed || shape.fields.iter().any(|field| api_value_type(&field.ty));
         }
     }
     if api_value_type(&ty) {
@@ -659,13 +659,12 @@ pub(super) fn for_each_expr(module: &Module, visit: &mut impl FnMut(&Expr)) {
             args,
             ..
         } = expr
+            && is_fs_namespace(object)
         {
-            if is_fs_namespace(object) {
-                for arg in args {
-                    expr_visit(arg, visit);
-                }
-                return;
+            for arg in args {
+                expr_visit(arg, visit);
             }
+            return;
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| expr_visit(child, visit));
     }

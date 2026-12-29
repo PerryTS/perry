@@ -11,16 +11,18 @@ pub extern "C" fn perry_ui_scrollview_create() -> i64 {
     unsafe {
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"perry_ui_scrollview_create: called\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"perry_ui_scrollview_create: called".as_ptr().cast(),
         );
     }
     let h = widgets::scrollview::create();
     unsafe {
         __android_log_print(
             3,
-            b"PerryJNI\0".as_ptr(),
-            b"perry_ui_scrollview_create: returned handle=%lld\0".as_ptr(),
+            c"PerryJNI".as_ptr().cast(),
+            c"perry_ui_scrollview_create: returned handle=%lld"
+                .as_ptr()
+                .cast(),
             h,
         );
     }

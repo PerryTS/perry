@@ -318,11 +318,10 @@ fn function_constructor_arguments_do_not_inherit_source_strictness() {
         if let Expr::Closure {
             params, is_strict, ..
         } = expr
+            && let Some(meta) = params.iter().find_map(|p| p.arguments_object.as_ref())
         {
-            if let Some(meta) = params.iter().find_map(|p| p.arguments_object.as_ref()) {
-                assert_eq!(meta.strict, *is_strict);
-                seen.push((meta.strict, meta.mapped_parameter_ids.len()));
-            }
+            assert_eq!(meta.strict, *is_strict);
+            seen.push((meta.strict, meta.mapped_parameter_ids.len()));
         }
         crate::walker::walk_expr_children(expr, &mut |child| visit(child, seen));
     }

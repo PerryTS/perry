@@ -16,7 +16,7 @@ pub(super) fn run(
     // DCE layer 2: modules only unreachable `import()` sites load.
     let mut roots = vec![entry_canonical.clone()];
     roots.extend(
-        super::super::program_facts::module_roots(&ctx)
+        super::super::program_facts::module_roots(ctx)
             .into_iter()
             .map(PathBuf::from),
     );
@@ -25,6 +25,6 @@ pub(super) fn run(
             roots.push(entry_path.canonicalize().unwrap_or(entry_path));
         }
     }
-    let activation = super::super::dynamic_reach::prune(ctx, &roots)?;
+    let activation = super::super::dynamic_reach::prune(ctx, &roots, args.target.as_deref())?;
     Ok((activation, roots))
 }

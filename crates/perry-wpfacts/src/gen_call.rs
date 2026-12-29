@@ -40,75 +40,75 @@ impl<'a> Gen<'a> {
             },
             [seed],
         ) = (callee, args)
+            && crate::decl_units::obj_literal_iife(params)
+            && literal_seed(seed)
         {
-            if crate::decl_units::obj_literal_iife(params) && literal_seed(seed) {
-                // An exported method literal's seed is its shape class,
-                // its constructor storing `undefined` into every field the
-                // defines then store, in order, before the object is
-                // returned: no code sees a placeholder (the value
-                // expressions cannot name the literal). The birth is the
-                // layout's object, born as a literal is, without running
-                // that constructor (design §18.9).
-                let shape = match seed {
-                    Expr::New { class_name, .. } => self.mods[fx.module as usize]
-                        .classes
-                        .get(class_name)
-                        .copied(),
-                    _ => None,
-                };
-                let lit = match shape {
-                    Some(tm) => {
-                        let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                        self.tok_node(t)
-                    }
-                    None => self.expr(fx, seed),
-                };
-                #[cfg(test)]
-                let direct_birth = self
-                    .m
-                    .packet_scope
-                    .as_ref()
-                    .map(|_| self.m.packet_direct_template(lit));
-                #[cfg(not(test))]
-                let direct_birth: Option<Option<TmplId>> = None;
-                let tm = direct_birth.unwrap_or_else(|| {
-                    self.m.nodes[lit as usize]
-                        .pts
-                        .to_sorted()
-                        .into_iter()
-                        .find_map(|t| self.m.tmpl_of(t))
-                });
-                if let Some(tm) = tm {
-                    // SITEW: register_fn must create the parameter in the
-                    // IIFE's own frame. Calling local here creates it in
-                    // the caller, so the IIFE summary installs each run's
-                    // getter on the union of every run's literal births.
-                    self.iife_birth.insert((fx.module, *func_id), tm);
+            // An exported method literal's seed is its shape class,
+            // its constructor storing `undefined` into every field the
+            // defines then store, in order, before the object is
+            // returned: no code sees a placeholder (the value
+            // expressions cannot name the literal). The birth is the
+            // layout's object, born as a literal is, without running
+            // that constructor (design §18.9).
+            let shape = match seed {
+                Expr::New { class_name, .. } => self.mods[fx.module as usize]
+                    .classes
+                    .get(class_name)
+                    .copied(),
+                _ => None,
+            };
+            let lit = match shape {
+                Some(tm) => {
+                    let t = self.m.tok(TokKind::Obj(tm, NO_CTX));
+                    self.tok_node(t)
                 }
-                #[cfg(test)]
-                if let Expr::Closure { func_id, .. } = callee {
-                    self.m
-                        .packet_shared_birth(self.modules[fx.module as usize].0, *func_id, lit);
-                }
-                let c = self.expr(fx, callee);
-                if let Expr::Closure { func_id, .. } = callee {
-                    // Its parameter is the literal's birth, not a call input
-                    // (`foreign_params`: its result is not bound as a
-                    // returned parameter). Rule SITEW: the IIFE is still
-                    // summarized: it runs once per evaluation of the
-                    // literal, in the run of the body that evaluates it,
-                    // and the call binds its parameter to that run's
-                    // birth; its defines are ordinary stores. So the
-                    // accessors it makes close over that run's frame
-                    // (ECMA-262 13.2.5.5, 15.4.4: a literal's get/set
-                    // closures are created in the running execution
-                    // context), and what they capture stays a term of the
-                    // run instead of one node every run shares.
-                    let f = self.fn_by_id(fx.module, *func_id);
-                    self.m.funcs[f as usize].foreign_params = true;
-                }
-                return self.call_value(c, ThisArg::Undef, vec![lit], vec![]);
+                None => self.expr(fx, seed),
+            };
+            #[cfg(test)]
+            let direct_birth = self
+                .m
+                .packet_scope
+                .as_ref()
+                .map(|_| self.m.packet_direct_template(lit));
+            #[cfg(not(test))]
+            let direct_birth: Option<Option<TmplId>> = None;
+            let tm = direct_birth.unwrap_or_else(|| {
+                self.m.nodes[lit as usize]
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .find_map(|t| self.m.tmpl_of(t))
+            });
+            if let Some(tm) = tm {
+                // SITEW: register_fn must create the parameter in the
+                // IIFE's own frame. Calling local here creates it in
+                // the caller, so the IIFE summary installs each run's
+                // getter on the union of every run's literal births.
+                self.iife_birth.insert((fx.module, *func_id), tm);
             }
+            #[cfg(test)]
+            if let Expr::Closure { func_id, .. } = callee {
+                self.m
+                    .packet_shared_birth(self.modules[fx.module as usize].0, *func_id, lit);
+            }
+            let c = self.expr(fx, callee);
+            if let Expr::Closure { func_id, .. } = callee {
+                // Its parameter is the literal's birth, not a call input
+                // (`foreign_params`: its result is not bound as a
+                // returned parameter). Rule SITEW: the IIFE is still
+                // summarized: it runs once per evaluation of the
+                // literal, in the run of the body that evaluates it,
+                // and the call binds its parameter to that run's
+                // birth; its defines are ordinary stores. So the
+                // accessors it makes close over that run's frame
+                // (ECMA-262 13.2.5.5, 15.4.4: a literal's get/set
+                // closures are created in the running execution
+                // context), and what they capture stays a term of the
+                // run instead of one node every run shares.
+                let f = self.fn_by_id(fx.module, *func_id);
+                self.m.funcs[f as usize].foreign_params = true;
+            }
+            return self.call_value(c, ThisArg::Undef, vec![lit], vec![]);
         }
         // Rule CU: decided on the text before the key is walked (a key
         // `i++` writes the counter its narrowing tested).
@@ -123,10 +123,10 @@ impl<'a> Gen<'a> {
         };
         // Call arguments: the callee classifies them (`zero_sign`).
         let a: Vec<NodeId> = args.iter().map(|x| self.expr_zs(fx, x)).collect();
-        if let Some((offset, _)) = site.filter(|_| self.int_ranges) {
-            if matches!(callee, Expr::PropertyGet { .. }) {
-                self.call_args_at.push((fx.module, offset, a.clone()));
-            }
+        if let Some((offset, _)) = site.filter(|_| self.int_ranges)
+            && matches!(callee, Expr::PropertyGet { .. })
+        {
+            self.call_args_at.push((fx.module, offset, a.clone()));
         }
         self.call_lit_arg = if matches!(callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. }) {
             args.first()
@@ -138,43 +138,42 @@ impl<'a> Gen<'a> {
                 _ => None,
             }
         };
-        if let Expr::ExternFuncRef { name, .. } = callee {
-            if self.is_runtime_extern(fx.module, name)
-                && (self.m.native_externs.is_empty()
-                    || !self
-                        .m
-                        .native_externs
-                        .contains_key(&(String::new(), name.clone())))
-            {
-                let lits: Vec<Option<String>> = args
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| match x {
-                        Expr::String(s) => Some(s.clone()),
-                        // Rule LIT-ACC-KEY: an object literal's accessor under
-                        // a computed key that names one property key (a
-                        // well-known symbol, a constant) is that key's
-                        // accessor, as a class's is (`accessor_key`).
-                        _ if i == 1
-                            && name == "js_object_define_accessor"
-                            && crate::r#gen::lit_acc_key_rule() =>
-                        {
-                            self.accessor_key(fx.module, x)
-                                .map(|a| self.m.atoms[a as usize].to_string())
-                        }
-                        _ if matches!(
-                            name.as_str(),
-                            "js_object_define_getter" | "js_object_define_setter"
-                        ) =>
-                        {
-                            self.const_property_key(fx.module, x)
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                self.zs_observe(&a);
-                return self.runtime_extern(fx, name, a, vec![], lits);
-            }
+        if let Expr::ExternFuncRef { name, .. } = callee
+            && self.is_runtime_extern(fx.module, name)
+            && (self.m.native_externs.is_empty()
+                || !self
+                    .m
+                    .native_externs
+                    .contains_key(&(String::new(), name.clone())))
+        {
+            let lits: Vec<Option<String>> = args
+                .iter()
+                .enumerate()
+                .map(|(i, x)| match x {
+                    Expr::String(s) => Some(s.clone()),
+                    // Rule LIT-ACC-KEY: an object literal's accessor under
+                    // a computed key that names one property key (a
+                    // well-known symbol, a constant) is that key's
+                    // accessor, as a class's is (`accessor_key`).
+                    _ if i == 1
+                        && name == "js_object_define_accessor"
+                        && crate::r#gen::lit_acc_key_rule() =>
+                    {
+                        self.accessor_key(fx.module, x)
+                            .map(|a| self.m.atoms[a as usize].to_string())
+                    }
+                    _ if matches!(
+                        name.as_str(),
+                        "js_object_define_getter" | "js_object_define_setter"
+                    ) =>
+                    {
+                        self.const_property_key(fx.module, x)
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.zs_observe(&a);
+            return self.runtime_extern(fx, name, a, vec![], lits);
         }
         let result = self.call_with(fx, callee, a, vec![], site);
         // Every call with a site: a method call, a direct call of a
@@ -205,23 +204,21 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         let lit = self.call_lit_arg.take();
         let code_unit = std::mem::take(&mut self.code_unit_arg);
-        if let Expr::ExternFuncRef { name, .. } = callee {
-            if let Some(sig) = self.native_signature(fx.module, name) {
-                if spread.is_empty() && args.len() <= sig.params.len() {
-                    return self.native_call(fx, args, site.map(|s| s.0), sig);
-                }
-                return self.native_foreign(fx.module, &sig, args, spread);
+        if let Expr::ExternFuncRef { name, .. } = callee
+            && let Some(sig) = self.native_signature(fx.module, name)
+        {
+            if spread.is_empty() && args.len() <= sig.params.len() {
+                return self.native_call(fx, args, site.map(|s| s.0), sig);
             }
+            return self.native_foreign(fx.module, &sig, args, spread);
         }
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
-        {
-            if let Some(member) =
+            && let Some(member) =
                 crypto_chain_member(object, property).filter(|_| !self.chain_call_sabotage)
-            {
-                return self.crypto_chain_call(fx, object, member, args, spread);
-            }
+        {
+            return self.crypto_chain_call(fx, object, member, args, spread);
         }
         match callee {
             // The HIR's fused member call on a Proxy local: the runtime reads
@@ -600,10 +597,8 @@ impl<'a> Gen<'a> {
         // With a manifest signature of a library that declares the premise
         // it is its own token (R-EXT-CALLEE); otherwise it stays unknown
         // code.
-        if declared_extern {
-            if let Some(sig) = self.native_signature(mi, name).filter(|s| s.handed) {
-                return self.native_fn_value(mi, &sig.symbol);
-            }
+        if declared_extern && let Some(sig) = self.native_signature(mi, name).filter(|s| s.handed) {
+            return self.native_fn_value(mi, &sig.symbol);
         }
         if declared_extern && !name.starts_with("js_") {
             self.m.foreign_fn_value = true;
@@ -676,8 +671,7 @@ impl<'a> Gen<'a> {
             self.m.born_proto_fns.insert(f);
         }
         self.feed_capture_writes(mi, e, canonical, f);
-        self.m.funcs[f as usize].ret_param =
-            crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);
+        self.split_ret(f, params, body, *is_async || *is_generator);
         let info = self.m.funcs[f as usize].clone();
         // An arrow captures the enclosing `this` only when its body (or an
         // arrow nested in it) reads `this` or `super` (design §14.2 rule
@@ -688,6 +682,9 @@ impl<'a> Gen<'a> {
             // patches): the enclosing `this` flows in.
             self.m.edge(fx.this, info.this);
             self.m.captures.insert((fx.this, f));
+            if fx.class.is_some() && perry_hir::calls_super(e) {
+                self.feed_arrow_super(fx, info.this, f);
+            }
         }
         let fn_ctor = !*is_arrow;
         let cfx = Fx {
@@ -697,7 +694,7 @@ impl<'a> Gen<'a> {
             module: mi,
             f,
             this: info.this,
-            ret: info.ret,
+            ret: info.rest_ret(),
             class: fx.class,
             ctor_of: None,
             new_target: if fn_ctor { Some(f) } else { fx.new_target },
@@ -707,6 +704,7 @@ impl<'a> Gen<'a> {
             if fn_ctor {
                 let ph = crate::ctor_phase::analyze_closure(params, body, self.m.ns_pairs);
                 self.note_fn_phase(f, ph);
+                self.note_fn_own(f, params, body);
             }
             // DECISIONS 225: its body is walked once the closure can run.
             let deferred = match self.emitted_closure(mi, *func_id) {
@@ -737,6 +735,19 @@ impl<'a> Gen<'a> {
             }
         }
         self.tok_node(info.token)
+    }
+
+    /// Closure `f` calls `super()`: what the parent constructor returned
+    /// becomes the `this` of the constructor around it (ECMA-262 13.3.7.1
+    /// SuperCall step 9, BindThisValue on its environment), and its result
+    /// (10.2.2 step 12), as it does for a call in the constructor's own code.
+    fn feed_arrow_super(&mut self, fx: &Fx, this: NodeId, f: FnIdx) {
+        self.m.edge(this, fx.this);
+        self.m.rest_front_watch(fx.this, NO_FN);
+        if fx.ctor_of.is_some() {
+            self.m.edge(this, fx.ret);
+            self.m.captures.insert((fx.ret, f));
+        }
     }
 
     /// The body of closure `e` in its context `cfx` (once per function).
@@ -797,13 +808,13 @@ impl<'a> Gen<'a> {
         );
         if plain_async {
             let (afx, rejected) = self.async_body(cfx);
-            let region = std::mem::replace(&mut self.m.gen_region, Some(rejected));
+            let region = self.m.gen_region.replace(rejected);
             self.walk_closure_body_region(&afx, e);
             self.m.gen_region = region;
             return;
         }
         let r = self.m.raise_of(cfx.f);
-        let region = std::mem::replace(&mut self.m.gen_region, Some(r));
+        let region = self.m.gen_region.replace(r);
         self.walk_closure_body_region(cfx, e);
         self.m.gen_region = region;
     }
@@ -969,10 +980,12 @@ impl<'a> Gen<'a> {
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
-        if let Some((n, offset)) = self.dv_buf_arg.take() {
-            if name == "DataView" && args.first() == Some(&n) && spread.is_empty() {
-                crate::dv_watch::watch(&mut self.m, n, fx.module, offset);
-            }
+        if let Some((n, offset)) = self.dv_buf_arg.take()
+            && name == "DataView"
+            && args.first() == Some(&n)
+            && spread.is_empty()
+        {
+            crate::dv_watch::watch(&mut self.m, n, fx.module, offset);
         }
         // `new Array(k)` of an integer literal: the length its birth has,
         // when the runtime backs it densely (`capacity >= k`, every slot a
@@ -1265,19 +1278,19 @@ impl<'a> Gen<'a> {
                 }
                 // U8: the literal's own key of computed name: an
                 // `Object.assign` copy of it may be a `__proto__` Set.
-                if name == "js_object_literal_set_computed" {
-                    if let Some(k) = arg(1) {
-                        let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
-                        let this = crate::model::NO_NODE;
-                        self.m.cons(
-                            o,
-                            Cons::OwnComputedKey {
-                                key: k,
-                                val: v,
-                                this,
-                            },
-                        );
-                    }
+                if name == "js_object_literal_set_computed"
+                    && let Some(k) = arg(1)
+                {
+                    let k = self.prop_key_of.get(&k).copied().unwrap_or(k);
+                    let this = crate::model::NO_NODE;
+                    self.m.cons(
+                        o,
+                        Cons::OwnComputedKey {
+                            key: k,
+                            val: v,
+                            this,
+                        },
+                    );
                 }
                 // Method closures see the object as `this`.
                 if name != "js_object_literal_define" && name != "js_object_literal_set_computed" {
@@ -1470,15 +1483,15 @@ impl<'a> Gen<'a> {
                 }
                 let out = self.tmp("rt-prim");
                 self.m.add_prim(out, prim::ALL);
-                if name == "js_object_literal_to_property_key" {
-                    if let Some(k) = arg(0) {
-                        self.prop_key_of.insert(out, k);
-                    }
+                if name == "js_object_literal_to_property_key"
+                    && let Some(k) = arg(0)
+                {
+                    self.prop_key_of.insert(out, k);
                 }
-                if name == "js_weakset_add" {
-                    if let Some(v) = arg(0) {
-                        self.m.edge(v, out);
-                    }
+                if name == "js_weakset_add"
+                    && let Some(v) = arg(0)
+                {
+                    self.m.edge(v, out);
                 }
                 out
             }

@@ -13,7 +13,7 @@
 //!   yielded, one per line when the same items inspected as an array would
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
-use super::array_layout::{STRING_PIECE_SEPARATOR, inspect_string_pieces, inspect_string_value};
+use super::array_layout::{STRING_PIECE_SEPARATOR, inspect_string_pieces, inspect_wtf8_value};
 use super::colors::styled;
 use super::inspect_settings;
 use super::value_repr::{ArrayEntry, array_body, hidden_length_entry};
@@ -145,9 +145,8 @@ fn array_of(items: &[String]) -> String {
 fn format_iterator(kind: i32, pairs: &[(f64, f64)], depth: usize) -> String {
     // Each item is `inspect(item)` with a fresh context, as Node's
     // `innerInspect` does.
-    let string = |value: f64| {
-        inspect_string_value(&super::jsvalue_string_content(value).unwrap_or_default(), 0)
-    };
+    let string =
+        |value: f64| inspect_wtf8_value(&super::jsvalue_string_wtf8(value).unwrap_or_default(), 0);
     let items: Vec<String> = pairs
         .iter()
         .map(|&(name, value)| match kind {

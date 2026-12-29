@@ -124,13 +124,13 @@ pub(crate) fn extract_ts_type_with_ctx(
             // `unknown`/`any`) fall through to `TypeVar(name)` as
             // before — preserving the existing native-instance tagging
             // / class-id propagation paths.
-            if let Some(context) = ctx {
-                if context.is_type_param(&name) {
-                    if let Some(resolved) = context.resolve_type_param_constraint(&name) {
-                        return resolved;
-                    }
-                    return Type::TypeVar(name);
+            if let Some(context) = ctx
+                && context.is_type_param(&name)
+            {
+                if let Some(resolved) = context.resolve_type_param_constraint(&name) {
+                    return resolved;
                 }
+                return Type::TypeVar(name);
             }
 
             // `perry/native` is a compiler-owned module, so its declaration
@@ -216,10 +216,10 @@ pub(crate) fn extract_ts_type_with_ctx(
             // Without this, `type BlockTag = 'latest' | number | string` stays as
             // Named("BlockTag") which the codegen treats as I64 (object pointer),
             // causing ABI mismatch when the actual value is a NaN-boxed union.
-            if let Some(context) = ctx {
-                if let Some(resolved) = context.resolve_type_alias(&name) {
-                    return resolved;
-                }
+            if let Some(context) = ctx
+                && let Some(resolved) = context.resolve_type_alias(&name)
+            {
+                return resolved;
             }
 
             Type::Named(name)
@@ -537,33 +537,30 @@ pub(crate) fn lower_decorators(
                 ast::Expr::Call(call) => {
                     // Get the callee name
                     if let ast::Callee::Expr(callee_expr) = &call.callee {
-                        if let ast::Expr::Member(member) = callee_expr.as_ref() {
-                            if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                                if obj.sym.as_ref() == "Reflect" {
-                                    if let ast::MemberProp::Ident(method) = &member.prop {
-                                        if method.sym.as_ref() == "metadata" {
-                                            let args: Vec<Expr> = call
-                                                .args
-                                                .iter()
-                                                .filter_map(|arg| {
-                                                    if arg.spread.is_some() {
-                                                        None
-                                                    } else {
-                                                        lower_decorator_arg(ctx, arg.expr.as_ref())
-                                                    }
-                                                })
-                                                .collect();
-                                            return Some(Decorator {
-                                                name: "Reflect.metadata".to_string(),
-                                                args,
-                                                is_factory: true,
-                                                is_reflect_metadata: true,
-                                                byte_offset: dec.span.lo.0,
-                                            });
-                                        }
+                        if let ast::Expr::Member(member) = callee_expr.as_ref()
+                            && let ast::Expr::Ident(obj) = member.obj.as_ref()
+                            && obj.sym.as_ref() == "Reflect"
+                            && let ast::MemberProp::Ident(method) = &member.prop
+                            && method.sym.as_ref() == "metadata"
+                        {
+                            let args: Vec<Expr> = call
+                                .args
+                                .iter()
+                                .filter_map(|arg| {
+                                    if arg.spread.is_some() {
+                                        None
+                                    } else {
+                                        lower_decorator_arg(ctx, arg.expr.as_ref())
                                     }
-                                }
-                            }
+                                })
+                                .collect();
+                            return Some(Decorator {
+                                name: "Reflect.metadata".to_string(),
+                                args,
+                                is_factory: true,
+                                is_reflect_metadata: true,
+                                byte_offset: dec.span.lo.0,
+                            });
                         }
                         if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
                             let args: Vec<Expr> = call
@@ -604,9 +601,7 @@ fn lower_decorator_arg(ctx: &mut LoweringContext, expr: &ast::Expr) -> Option<Ex
             // identity comparison `inst.constructor === Date` matches).
             // For decorator-arg use it's still a class ref.
             Some(Expr::PropertyGet {
-                object: ref obj,
-                property: _,
-                ..
+                object: ref obj, ..
             }) if matches!(obj.as_ref(), Expr::GlobalGet(0)) => {
                 Some(Expr::ClassRef(ident.sym.to_string()))
             }

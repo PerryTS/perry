@@ -110,13 +110,14 @@ pub(crate) unsafe fn positional_slot_answer(
     if let Some((keys, bound)) = super::shapes::plain_positional_key_words(
         super::shapes::ordinary_dir_addr(),
         LayoutWord(shape_id),
-    ) {
-        if bound > 0 {
-            let words = keys.words();
-            for i in 0..bound {
-                if *words.add(i) == key_bits {
-                    return Some(inline_slot(obj, i));
-                }
+    )
+        // A longer list is answered through its index.
+        && (1..=super::KEYS_INDEX_BUILD_THRESHOLD as usize).contains(&bound)
+    {
+        let words = keys.words();
+        for i in 0..bound {
+            if *words.add(i) == key_bits {
+                return Some(inline_slot(obj, i));
             }
         }
     }
@@ -225,10 +226,10 @@ pub extern "C" fn js_typed_feedback_object_get_field_by_key_f64(
     }
     let value =
         crate::typed_feedback::js_typed_feedback_object_get_field_by_value_f64(site_id, obj, key);
-    if let Prepass::Absent(token, content, terminal) = prepass {
-        if value.to_bits() == crate::value::TAG_UNDEFINED {
-            super::read_stub::read_stub_prime_absent(token, content, terminal);
-        }
+    if let Prepass::Absent(token, content, terminal) = prepass
+        && value.to_bits() == crate::value::TAG_UNDEFINED
+    {
+        super::read_stub::read_stub_prime_absent(token, content, terminal);
     }
     value
 }

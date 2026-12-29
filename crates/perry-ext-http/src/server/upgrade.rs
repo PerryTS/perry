@@ -97,6 +97,29 @@ fn _force_link() -> u64 {
     POINTER_TAG | (PTR_MASK & 0)
 }
 
+/// Read owned address metadata without allocating JS objects or introducing a
+/// reverse dependency from ws to HTTP.
+pub(crate) fn attached_address(handle: i64) -> Option<(String, u16)> {
+    perry_ffi::get_handle::<HttpServer>(handle)
+        .and_then(|s| s.listening.then(|| (s.bound_host.clone(), s.bound_port)))
+}
+
+/// Copy the upgrade request while keeping the ws → HTTP dependency one-way.
+pub(crate) fn upgrade_request(value: f64) -> Option<turnloop_http::http1::Head> {
+    let value = perry_ffi::JsValue::from_bits(value.to_bits());
+    if !value.is_handle() {
+        return None;
+    }
+    let handle = (value.bits() & PTR_MASK) as i64;
+    let request = perry_ffi::get_handle::<crate::server::request::IncomingMessage>(handle)?;
+    Some(perry_ext_ws::turnloop_link::request_head(
+        &request.method,
+        &request.url,
+        u8::from(request.http_version != "1.0"),
+        &request.raw_headers,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{POINTER_TAG, PTR_MASK, upgrade_head_arg};
@@ -147,27 +170,4 @@ mod tests {
     fn upgrade_head_preserves_binary_bytes() {
         assert_eq!(head_bytes(&[0xff, 0x00, 0x80]), &[0xff, 0x00, 0x80]);
     }
-}
-
-/// Read owned address metadata without allocating JS objects or introducing a
-/// reverse dependency from ws to HTTP.
-pub(crate) fn attached_address(handle: i64) -> Option<(String, u16)> {
-    perry_ffi::get_handle::<HttpServer>(handle)
-        .and_then(|s| s.listening.then(|| (s.bound_host.clone(), s.bound_port)))
-}
-
-/// Copy the upgrade request while keeping the ws → HTTP dependency one-way.
-pub(crate) fn upgrade_request(value: f64) -> Option<turnloop_http::http1::Head> {
-    let value = perry_ffi::JsValue::from_bits(value.to_bits());
-    if !value.is_handle() {
-        return None;
-    }
-    let handle = (value.bits() & PTR_MASK) as i64;
-    let request = perry_ffi::get_handle::<crate::server::request::IncomingMessage>(handle)?;
-    Some(perry_ext_ws::turnloop_link::request_head(
-        &request.method,
-        &request.url,
-        u8::from(request.http_version != "1.0"),
-        &request.raw_headers,
-    ))
 }

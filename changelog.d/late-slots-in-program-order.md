@@ -1,0 +1,1 @@
+- **Objects filled under computed names are built faster.** Where the compiler knows the names a store such as `row[names[i]] = value` can write, it reserves a slot for each. The slots were in alphabetical order, and an object whose keys come in another order changed its shape at almost every store. They are now in the order in which the program spells the names.

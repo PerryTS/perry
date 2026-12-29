@@ -115,26 +115,26 @@ pub(super) unsafe fn walk_to_key(
             return None;
         }
         let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-        if !keys.is_null() {
-            if let Some(s) = key.position(keys, shape.logical_key_count) {
-                // This exact slot, not another name walk, supplies the data
-                // admission proof kept by the existing holder memo. Its
-                // ShapeId compare invalidates it when the entry changes.
-                if crate::object::key_attrs::key_is_accessor_at(keys, s) {
-                    return None;
-                }
-                let s = holder_slot_word(
-                    next as usize,
-                    shape.keys as usize as *const crate::ArrayHeader,
-                    s,
-                    shape.live_inline_slot_count,
-                )?;
-                w.holder = next as usize;
-                w.holder_shape = LayoutWord(object_shape_stamp(next).0);
-                w.slot = Some(s);
-                w.depth = depth;
-                return Some(w);
+        if !keys.is_null()
+            && let Some(s) = key.position(keys, shape.logical_key_count)
+        {
+            // This exact slot, not another name walk, supplies the data
+            // admission proof kept by the existing holder memo. Its
+            // ShapeId compare invalidates it when the entry changes.
+            if crate::object::key_attrs::key_is_accessor_at(keys, s) {
+                return None;
             }
+            let s = holder_slot_word(
+                next as usize,
+                shape.keys as usize as *const crate::ArrayHeader,
+                s,
+                shape.live_inline_slot_count,
+            )?;
+            w.holder = next as usize;
+            w.holder_shape = LayoutWord(object_shape_stamp(next).0);
+            w.slot = Some(s);
+            w.depth = depth;
+            return Some(w);
         }
         if depth == max_depth {
             // One more object would be needed: either the holder or the null

@@ -306,6 +306,7 @@ fn should_enable_react_automatic_jsx(name: &str, ast_module: &ast::Module) -> bo
         return false;
     }
 
+    let name = name.replace('\\', "/");
     has_react_ecosystem_import
         || name.contains("node_modules/@tanstack/react-")
         || name.contains("node_modules/@tanstack/react-router/")
@@ -380,13 +381,13 @@ fn collect_module_var_binding_names(ast_module: &ast::Module) -> HashSet<String>
                 crate::lower_decl::collect_var_binding_names_from_stmt(stmt, &mut names);
             }
             ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(export_decl)) => {
-                if let ast::Decl::Var(var_decl) = &export_decl.decl {
-                    if var_decl.kind == ast::VarDeclKind::Var {
-                        for decl in &var_decl.decls {
-                            crate::lower_decl::collect_var_binding_names_from_pat(
-                                &decl.name, &mut names,
-                            );
-                        }
+                if let ast::Decl::Var(var_decl) = &export_decl.decl
+                    && var_decl.kind == ast::VarDeclKind::Var
+                {
+                    for decl in &var_decl.decls {
+                        crate::lower_decl::collect_var_binding_names_from_pat(
+                            &decl.name, &mut names,
+                        );
                     }
                 }
             }
@@ -649,7 +650,6 @@ pub fn lower_module_full_with_browser_context(
 
 /// Lower one module of a program, whose classes take their ids from the
 /// program's numbering.
-#[allow(clippy::too_many_arguments)]
 pub fn lower_module_full_with_class_ids(
     ast_module: &ast::Module,
     name: &str,
@@ -846,6 +846,7 @@ pub fn lower_module_full_with_class_ids(
     ctx.class_decl_names_any_depth
         .retain(|name| !names.contains(name));
     ctx.construct_only_fn_spans = super::pre_scan::construct_only_fn_spans(ast_module);
+    ctx.cjs_this_reads = super::top_level_receiver::cjs_this_reads(ast_module);
 
     // Enum IIFEs over a fresh object are born from one image.
     ctx.enum_image_sites = super::enum_image::enum_image_sites(ast_module).sites;
@@ -888,10 +889,10 @@ pub fn lower_module_full_with_class_ids(
             }
             _ => None,
         };
-        if let Some(fn_decl) = fn_decl {
-            if fn_decl.function.body.is_some() {
-                functions_with_bodies.insert(fn_decl.ident.sym.to_string());
-            }
+        if let Some(fn_decl) = fn_decl
+            && fn_decl.function.body.is_some()
+        {
+            functions_with_bodies.insert(fn_decl.ident.sym.to_string());
         }
     }
 
@@ -950,9 +951,7 @@ pub fn lower_module_full_with_class_ids(
                 // No implementation exists - treat as external FFI declaration
                 // Extract parameter types for FFI signature
                 let param_types: Vec<Type> =
-                    perry_parser::function_parameter_patterns(&fn_decl.function)
-                        .map(|pat| extract_param_type_with_ctx(&pat, None))
-                        .collect();
+                    super::ambient::declared_parameter_types(&fn_decl.function);
 
                 // Extract return type
                 let return_type = fn_decl
@@ -1015,29 +1014,26 @@ pub fn lower_module_full_with_class_ids(
     for item in &ast_module.body {
         if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDefaultDecl(export_default)) =
             item
+            && let ast::DefaultDecl::Fn(fn_expr) = &export_default.decl
+            && let Some(ident) = &fn_expr.ident
+            && fn_expr.function.body.is_some()
         {
-            if let ast::DefaultDecl::Fn(fn_expr) = &export_default.decl {
-                if let Some(ident) = &fn_expr.ident {
-                    if fn_expr.function.body.is_some() {
-                        let func_name = ident.sym.to_string();
-                        if ctx.lookup_func(&func_name).is_none() {
-                            let func_id = ctx.fresh_func();
-                            ctx.register_func(func_name.clone(), func_id);
-                            // The declaration binds `foo` like any other: an
-                            // assigned one lives in a mutable module local.
-                            if ctx.assigned_bindings.module.contains(&func_name) {
-                                seed_function_binding(
-                                    &mut ctx,
-                                    &mut module,
-                                    &func_name,
-                                    func_id,
-                                    ident.span,
-                                    fn_expr.function.span.lo.0,
-                                    false,
-                                );
-                            }
-                        }
-                    }
+            let func_name = ident.sym.to_string();
+            if ctx.lookup_func(&func_name).is_none() {
+                let func_id = ctx.fresh_func();
+                ctx.register_func(func_name.clone(), func_id);
+                // The declaration binds `foo` like any other: an
+                // assigned one lives in a mutable module local.
+                if ctx.assigned_bindings.module.contains(&func_name) {
+                    seed_function_binding(
+                        &mut ctx,
+                        &mut module,
+                        &func_name,
+                        func_id,
+                        ident.span,
+                        fn_expr.function.span.lo.0,
+                        false,
+                    );
                 }
             }
         }
@@ -1081,14 +1077,14 @@ pub fn lower_module_full_with_class_ids(
                         .as_ref()
                         .is_some_and(|init| ctx.assigned_bindings.is_rebound_class(init));
                 if decl_init_is_class_expr(decl) && !hoisted_class_var {
-                    if var_decl.kind != ast::VarDeclKind::Var {
-                        if let ast::Pat::Ident(ident) = &decl.name {
-                            let name = ident.id.sym.to_string();
-                            if ctx.lookup_local(&name).is_none() {
-                                let id = ctx.define_local(name.clone(), Type::Any);
-                                ctx.module_lexical_ids.insert(id);
-                                ctx.pre_registered_module_vars.insert(name);
-                            }
+                    if var_decl.kind != ast::VarDeclKind::Var
+                        && let ast::Pat::Ident(ident) = &decl.name
+                    {
+                        let name = ident.id.sym.to_string();
+                        if ctx.lookup_local(&name).is_none() {
+                            let id = ctx.define_local(name.clone(), Type::Any);
+                            ctx.module_lexical_ids.insert(id);
+                            ctx.pre_registered_module_vars.insert(name);
                         }
                     }
                     // Class-expression bindings also participate in the
@@ -1732,14 +1728,14 @@ pub fn lower_module_full_with_class_ids(
     for (local_name, module_name, class_name) in &ctx.native_instances {
         // Check if this native instance is exported
         for export in &module.exports {
-            if let Export::Named { local, exported } = export {
-                if local == local_name {
-                    module.exported_native_instances.push((
-                        exported.clone(),
-                        module_name.clone(),
-                        class_name.clone(),
-                    ));
-                }
+            if let Export::Named { local, exported } = export
+                && local == local_name
+            {
+                module.exported_native_instances.push((
+                    exported.clone(),
+                    module_name.clone(),
+                    class_name.clone(),
+                ));
             }
         }
     }
@@ -1760,14 +1756,14 @@ pub fn lower_module_full_with_class_ids(
         } else {
             // Also check named exports (e.g., `export { getRedis }`)
             for export in &module.exports {
-                if let Export::Named { local, exported } = export {
-                    if local == func_name {
-                        module.exported_func_return_native_instances.push((
-                            exported.clone(),
-                            native_module.clone(),
-                            native_class.clone(),
-                        ));
-                    }
+                if let Export::Named { local, exported } = export
+                    && local == func_name
+                {
+                    module.exported_func_return_native_instances.push((
+                        exported.clone(),
+                        native_module.clone(),
+                        native_class.clone(),
+                    ));
                 }
             }
         }

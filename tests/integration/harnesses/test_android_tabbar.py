@@ -78,7 +78,7 @@ debug = 0
         raise SystemExit("Install an NDK or set ANDROID_NDK_CLANG")
     env = dict(os.environ, ANDROID_HOME=str(sdk), CARGO_TARGET_DIR=str(native / "target"),
                CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=compiler)
-    subprocess.run(["cargo", "build", "--target", "aarch64-linux-android"], cwd=native, env=env, check=True)
+    subprocess.run(["cargo", "build", "--profile", "dev", "--target", "aarch64-linux-android"], cwd=native, env=env, check=True)
     library = project / "app/src/main/jniLibs/arm64-v8a/libperry_app.so"
     library.parent.mkdir(parents=True)
     shutil.copy(native / "target/aarch64-linux-android/debug/libperry_app.so", library)

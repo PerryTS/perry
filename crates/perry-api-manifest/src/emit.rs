@@ -290,6 +290,10 @@ fn entry_visible_in_markdown(entry: &ApiEntry) -> bool {
 }
 
 fn entry_visible_in_dts(entry: &ApiEntry) -> bool {
+    // `perry types` writes types/perry/updater, which an ambient module would hide.
+    if entry.module == "perry/updater" {
+        return false;
+    }
     match entry.kind {
         ApiKind::Method {
             has_receiver: false,

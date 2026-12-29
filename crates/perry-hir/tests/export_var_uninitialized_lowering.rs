@@ -49,7 +49,7 @@ fn uninitialized_export_var_registers_exported_binding() {
         module.exports
     );
     assert!(
-        module.exported_objects.contains(&"Color".to_string()),
+        module.exported_objects.iter().any(|i| i == "Color"),
         "uninitialized `export var Color;` must get an export global so the \
          value-getter is emitted (otherwise the consumer references an \
          undefined wrapper symbol): {:?}",
@@ -89,7 +89,7 @@ fn uninitialized_export_var_assigned_later_still_exports() {
             module.exports
         );
         assert!(
-            module.exported_objects.contains(&name.to_string()),
+            module.exported_objects.iter().any(|i| i == name),
             "`export var/let {name};` must get an export global: {:?}",
             module.exported_objects
         );
@@ -102,5 +102,5 @@ fn initialized_export_var_still_exports() {
     // `Some(init)` branch, not the new `else`).
     let module = lower_result("export var initialized = 1;");
     assert!(is_named_export(&module, "initialized"));
-    assert!(module.exported_objects.contains(&"initialized".to_string()));
+    assert!(module.exported_objects.iter().any(|i| i == "initialized"));
 }

@@ -43,7 +43,7 @@ unsafe fn elided_inline_push(arr: *mut ArrayHeader, value_bits: u64) {
         length < (*arr).capacity as usize,
         "the elided inline push models the in-capacity arm only"
     );
-    let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader);
     std::ptr::write(elements.add(length), value_bits);
     (*arr).length = length as u32 + 1;
 }
@@ -255,7 +255,7 @@ fn declared_elements_survive_relocation_by_a_copying_minor() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     assert!(
-        trace.copying_nursery.copied_objects >= ELEMENTS.len() + 1,
+        trace.copying_nursery.copied_objects > ELEMENTS.len(),
         "the cycle must actually have MOVED the array and all {} elements, \
          or this test proves nothing about relocation (copied_objects = {})",
         ELEMENTS.len(),

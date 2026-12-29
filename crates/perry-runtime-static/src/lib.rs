@@ -6,7 +6,7 @@
 //! the archive is produced exactly when requested (`cargo build -p
 //! perry-runtime-static`). Its `[lib] name = "perry_runtime"` keeps the output
 //! basename (`libperry_runtime.a` / `perry_runtime.lib`) that every consumer —
-//! `library_search.rs`, the auto-optimize linker, `stage-npm.sh`, the symbol
+//! `library_search.rs`, the auto-optimize linker, `stage_npm.sh`, the symbol
 //! guard — already resolves.
 //!
 //! Pulling `perry-runtime` in as a dependency links all of its object code

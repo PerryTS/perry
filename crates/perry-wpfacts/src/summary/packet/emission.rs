@@ -311,16 +311,14 @@ impl Model {
         {
             return Term::Intrinsic(origin.clone());
         }
-        if cell.is_none() {
-            if let Some((owner, role)) = self
+        if cell.is_none()
+            && let Some((owner, role)) = self
                 .nodes
                 .get(n as usize)
                 .and_then(|v| v.packet_interface.as_ref())
-            {
-                if owner != &b.packet.header.identity {
-                    return Term::Interface(owner.clone(), role.clone());
-                }
-            }
+            && owner != &b.packet.header.identity
+        {
+            return Term::Interface(owner.clone(), role.clone());
         }
         if let Some(field) = self
             .nodes

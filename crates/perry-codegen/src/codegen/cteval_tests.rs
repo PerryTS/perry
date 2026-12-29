@@ -34,7 +34,7 @@ fn a_module_reaching_only_declared_entries_is_a_candidate() {
             ("perry_global_a__1", &[]),
         ],
     );
-    let v = solve(&[a.clone()], &declared);
+    let v = solve(std::slice::from_ref(&a), &declared);
     assert!(verdict(&v, "a").candidate, "{v:?}");
     assert_eq!(a.module_globals(), ["perry_global_a__1"]);
 }

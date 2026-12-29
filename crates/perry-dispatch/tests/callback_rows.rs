@@ -224,10 +224,10 @@ fn every_callback_row_is_declared_and_passed_as_f64() {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                if let Ok(s) = std::fs::read_to_string(&p) {
-                    out.push((p, s));
-                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && let Ok(s) = std::fs::read_to_string(&p)
+            {
+                out.push((p, s));
             }
         }
     }

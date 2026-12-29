@@ -40,6 +40,7 @@ pub unsafe extern "C" fn js_wasm_eh_pad_enter(saved: *const WasmEhCheckpoint) {
     let s = &*saved;
     crate::closure::reset_throw_not_callable_counter();
     crate::gc::runtime_handle_stack_restore_to(depth(s.handles));
+    crate::object::field_get_set::accessor_receiver_override_clear();
     #[cfg(test)]
     if !crate::native_payload::callback_sabotage("wasm_checkpoint_async_context") {
         crate::async_context::restore_context_guard_depth(depth(s.async_context));

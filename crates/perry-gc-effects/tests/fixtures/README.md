@@ -1,5 +1,4 @@
-These are the C fixtures of the retired Python self-test, built
-with LLVM 22 on Linux. They need no SDK headers or link step. Checking in
+C fixtures for the tests of `perry-gc-effects`, built with LLVM 22 on Linux. They need no SDK headers or link step. Checking in
 these small archives keeps cargo test -p perry-gc-effects independent of
 Clang, llvm-ar, and cross SDK availability on CI.
 

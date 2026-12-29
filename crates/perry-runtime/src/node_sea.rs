@@ -187,18 +187,6 @@ pub extern "C" fn js_sea_get_asset_as_blob(key: f64, options: f64) -> f64 {
     throw_not_in_sea()
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn encodings_accept_only_labels_known_to_text_decoder() {
-        assert!(matches!(
-            crate::text::decode_bytes_with_label(b"hi", "utf-8"),
-            Some(Ok(_))
-        ));
-        assert!(crate::text::decode_bytes_with_label(b"hi", "this-is-not-an-encoding").is_none());
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sea_get_raw_asset(key: f64) -> f64 {
     validate_key(key);
@@ -232,4 +220,16 @@ pub extern "C" fn js_sea_get_asset_keys() -> f64 {
         array.set_nanbox_f64(crate::value::js_nanbox_pointer(grown as i64));
     }
     array.get_nanbox_f64()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn encodings_accept_only_labels_known_to_text_decoder() {
+        assert!(matches!(
+            crate::text::decode_bytes_with_label(b"hi", "utf-8"),
+            Some(Ok(_))
+        ));
+        assert!(crate::text::decode_bytes_with_label(b"hi", "this-is-not-an-encoding").is_none());
+    }
 }

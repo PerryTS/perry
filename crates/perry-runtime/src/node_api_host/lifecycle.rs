@@ -516,10 +516,10 @@ pub fn shutdown_current_env() {
     // A closed thread-safe function finalizes once its handle closes, after
     // the whole queue ran (Node closes the handles after draining it).
     super::process_pending();
-    if let Some(instance_data) = instance_data {
-        if let Some(finalizer) = instance_data.finalizer {
-            super::metadata::enqueue_finalizer(finalizer);
-        }
+    if let Some(instance_data) = instance_data
+        && let Some(finalizer) = instance_data.finalizer
+    {
+        super::metadata::enqueue_finalizer(finalizer);
     }
     crate::buffer::enqueue_all_foreign_finalizers();
     super::metadata::enqueue_all_object_finalizers();

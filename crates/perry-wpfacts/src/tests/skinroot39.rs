@@ -249,7 +249,7 @@ fn k1_json_key_reads_everything() {
          console.log(g.q);",
     );
     assert!(
-        got[0].contains(&"S".to_string()) && got[0].contains(&"N".to_string()),
+        got[0].iter().any(|i| i == "S") && got[0].iter().any(|i| i == "N"),
         "{got:?}"
     );
 }
@@ -267,7 +267,7 @@ fn k2_any_store_reaches_constant_read() {
          console.log(g.q);",
     );
     assert!(
-        got[0].contains(&"S".to_string()) && got[0].contains(&"Z".to_string()),
+        got[0].iter().any(|i| i == "S") && got[0].iter().any(|i| i == "Z"),
         "{got:?}"
     );
 }

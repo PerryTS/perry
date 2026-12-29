@@ -119,10 +119,10 @@ fn check_named_constraint(
     idx: &ModuleIndex,
 ) -> Result<(), ConstraintError> {
     // If the concrete type is the same named type, it satisfies
-    if let Type::Named(name) = concrete_type {
-        if name == constraint_name {
-            return Ok(());
-        }
+    if let Type::Named(name) = concrete_type
+        && name == constraint_name
+    {
+        return Ok(());
     }
 
     // Look up the interface to check structural compatibility
@@ -134,10 +134,10 @@ fn check_named_constraint(
     // Look up class constraints
     if let Some(&_ci) = idx.class_by_name.get(constraint_name) {
         // For class constraints, the concrete type must be that class or a subclass
-        if let Type::Named(name) = concrete_type {
-            if name == constraint_name {
-                return Ok(());
-            }
+        if let Type::Named(name) = concrete_type
+            && name == constraint_name
+        {
+            return Ok(());
         }
         return Err(ConstraintError::TypeMismatch {
             type_param: type_param.to_string(),
@@ -166,12 +166,13 @@ fn check_interface_satisfaction(
                 return Ok(());
             }
             // Check if interface only requires 'length: number'
-            if interface.properties.len() == 1 && interface.methods.is_empty() {
-                if let Some(prop) = interface.properties.first() {
-                    if prop.name == "length" && matches!(prop.ty, Type::Number | Type::Int32) {
-                        return Ok(());
-                    }
-                }
+            if interface.properties.len() == 1
+                && interface.methods.is_empty()
+                && let Some(prop) = interface.properties.first()
+                && prop.name == "length"
+                && matches!(prop.ty, Type::Number | Type::Int32)
+            {
+                return Ok(());
             }
         }
         Type::Array(_) => {
@@ -180,12 +181,13 @@ fn check_interface_satisfaction(
                 return Ok(());
             }
             // Check if interface only requires 'length: number'
-            if interface.properties.len() == 1 && interface.methods.is_empty() {
-                if let Some(prop) = interface.properties.first() {
-                    if prop.name == "length" && matches!(prop.ty, Type::Number | Type::Int32) {
-                        return Ok(());
-                    }
-                }
+            if interface.properties.len() == 1
+                && interface.methods.is_empty()
+                && let Some(prop) = interface.properties.first()
+                && prop.name == "length"
+                && matches!(prop.ty, Type::Number | Type::Int32)
+            {
+                return Ok(());
             }
         }
         Type::Object(obj_type) => {
@@ -310,10 +312,10 @@ pub(crate) fn check_function_constraints(
     let mut errors = Vec::new();
 
     for (param, arg) in func.type_params.iter().zip(type_args.iter()) {
-        if let Some(ref constraint) = param.constraint {
-            if let Err(e) = check_constraint(&param.name, arg, constraint, module, idx) {
-                errors.push(e);
-            }
+        if let Some(ref constraint) = param.constraint
+            && let Err(e) = check_constraint(&param.name, arg, constraint, module, idx)
+        {
+            errors.push(e);
         }
     }
 
@@ -334,10 +336,10 @@ pub(crate) fn check_class_constraints(
     let mut errors = Vec::new();
 
     for (param, arg) in class.type_params.iter().zip(type_args.iter()) {
-        if let Some(ref constraint) = param.constraint {
-            if let Err(e) = check_constraint(&param.name, arg, constraint, module, idx) {
-                errors.push(e);
-            }
+        if let Some(ref constraint) = param.constraint
+            && let Err(e) = check_constraint(&param.name, arg, constraint, module, idx)
+        {
+            errors.push(e);
         }
     }
 

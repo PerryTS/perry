@@ -164,8 +164,41 @@ pub(crate) fn worker_base_handoff_pending() -> bool {
 /// Shadow-stack targets (and the runtime's own tests) also keep the shadow
 /// frame depth here: compiled frames push shadow frames, and a shadow frame
 /// is restored by the frame that holds its handle — for a trap, this frame.
-#[inline]
+///
+/// The pad disarms the inherited-accessor receiver. A trap entered inside an
+/// armed prototype read goes on with that read, so it gets its receiver back.
+/// One copy: `trap_with` is compiled into every caller of [`trap`].
+#[inline(never)]
 unsafe fn trap_raw<const BASE: bool>(body: TrapBody, ctx: *mut core::ffi::c_void) -> bool {
+    if crate::object::field_get_set::accessor_receiver_override_armed() {
+        return trap_in_armed_read::<BASE>(body, ctx);
+    }
+    trap_shim::<BASE>(body, ctx)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn trap_in_armed_read<const BASE: bool>(
+    body: TrapBody,
+    ctx: *mut core::ffi::c_void,
+) -> bool {
+    use crate::object::field_get_set::{
+        accessor_receiver_override_begin as begin, accessor_receiver_override_take as take,
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let armed = take().map(|receiver| {
+        begin(receiver);
+        scope.root_nanbox_f64(receiver)
+    });
+    let returned = trap_shim::<BASE>(body, ctx);
+    if let (false, Some(receiver)) = (returned, armed) {
+        begin(receiver.get_nanbox_f64());
+    }
+    returned
+}
+
+#[inline(never)]
+unsafe fn trap_shim<const BASE: bool>(body: TrapBody, ctx: *mut core::ffi::c_void) -> bool {
     #[cfg(not(target_os = "wasi"))]
     {
         #[cfg(any(test, not(perry_native_stack_maps)))]

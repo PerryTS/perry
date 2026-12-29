@@ -331,20 +331,20 @@ impl NodeConstraints {
 
     /// Keeps the verdict `seen` of `test`, a test of a member guard here.
     pub(crate) fn set_guard_seen(&mut self, test: u8, seen: GuardSeen) {
-        if let Some(guards) = self.guards_mut() {
-            if let Some(t) = guards.tests.iter_mut().find(|t| t.test == test) {
-                t.seen = Some(seen);
-            }
+        if let Some(guards) = self.guards_mut()
+            && let Some(t) = guards.tests.iter_mut().find(|t| t.test == test)
+        {
+            t.seen = Some(seen);
         }
     }
 
     /// Negative control `guardonce-attach-fired`: the guard at `at` leaves
     /// its test's open guards without a pop having fired it.
     pub(crate) fn guard_close(&mut self, test: u8, at: u32) {
-        if let Some(guards) = self.guards_mut() {
-            if let Some(t) = guards.tests.iter_mut().find(|t| t.test == test) {
-                t.open.retain(|&x| x != at);
-            }
+        if let Some(guards) = self.guards_mut()
+            && let Some(t) = guards.tests.iter_mut().find(|t| t.test == test)
+        {
+            t.open.retain(|&x| x != at);
         }
     }
 

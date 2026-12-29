@@ -122,7 +122,6 @@ fn respond(out: *mut Buffer, result: Result<Vec<u8>>) -> i32 {
 /// A non-null buffer must be an unmodified allocation returned by this engine,
 /// still owned by the caller and not previously freed. No references to its
 /// bytes may be used after this call.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
     unsafe {
@@ -140,7 +139,6 @@ pub unsafe extern "C" fn perry_component_host_buffer_drop(buffer: Buffer) {
 /// Nonempty input spans must be valid initialized bytes for this call. `out`
 /// must be null or aligned, exclusively writable `Buffer` storage. Release any
 /// returned buffer exactly once with `perry_component_host_buffer_drop`.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_run_command(
     wasm: *const u8,
@@ -181,7 +179,6 @@ impl Drop for Reply {
 /// they must honor the ABI, return valid buffers for `free_callback`, and never
 /// unwind across the C boundary. Use the returned handle on its owning thread
 /// (except interrupt) and release it exactly once with the matching drop entry.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_new(
     wasm: *const u8,
@@ -198,15 +195,14 @@ pub unsafe extern "C" fn perry_component_host_new(
 ) -> *mut c_void {
     unsafe {
         new_bridge(
-            wasm,
-            wasm_len,
-            contract,
-            contract_len,
-            options,
-            options_len,
-            callback.map(ImportCallback::Legacy),
-            free_callback,
-            resource_callback.map(LifecycleCallback::Legacy),
+            Span(wasm, wasm_len),
+            Span(contract, contract_len),
+            Span(options, options_len),
+            Callbacks {
+                import: callback.map(ImportCallback::Legacy),
+                free: free_callback,
+                resource: resource_callback.map(LifecycleCallback::Legacy),
+            },
             context,
             false,
             error,
@@ -214,17 +210,22 @@ pub unsafe extern "C" fn perry_component_host_new(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Bytes of the embedder: start and length.
+#[derive(Clone, Copy)]
+struct Span(*const u8, usize);
+
+/// The functions of the embedder that a bridge calls.
+struct Callbacks {
+    import: Option<ImportCallback>,
+    free: Option<FreeCallback>,
+    resource: Option<LifecycleCallback>,
+}
+
 unsafe fn new_bridge(
-    wasm: *const u8,
-    wasm_len: usize,
-    contract: *const u8,
-    contract_len: usize,
-    options: *const u8,
-    options_len: usize,
-    callback: Option<ImportCallback>,
-    free_callback: Option<FreeCallback>,
-    resource_callback: Option<LifecycleCallback>,
+    wasm: Span,
+    contract: Span,
+    options: Span,
+    callbacks: Callbacks,
     context: u64,
     persistent: bool,
     error: *mut Buffer,
@@ -232,11 +233,16 @@ unsafe fn new_bridge(
     unsafe {
         let result = (|| -> Result<Bridge> {
             let _scope = crate::asynchronous::origin::Scope::enter(None);
-            let world: World = serde_json::from_slice(bytes(contract, contract_len)?)?;
-            let options: Options = if options_len == 0 {
+            let Callbacks {
+                import: callback,
+                free: free_callback,
+                resource: resource_callback,
+            } = callbacks;
+            let world: World = serde_json::from_slice(bytes(contract.0, contract.1)?)?;
+            let options: Options = if options.1 == 0 {
                 Options::default()
             } else {
-                serde_json::from_slice(bytes(options, options_len)?)?
+                serde_json::from_slice(bytes(options.0, options.1)?)?
             };
             let current = Arc::new(AtomicU64::new(context));
             let mut imports = Imports::new();
@@ -317,7 +323,7 @@ unsafe fn new_bridge(
             .then(|| Arc::new(crate::asynchronous::dispatch::Dispatcher::default()));
             let mut host = if persistent {
                 Host::new_for_driver(
-                    bytes(wasm, wasm_len)?,
+                    bytes(wasm.0, wasm.1)?,
                     &world,
                     &imports,
                     &async_imports,
@@ -326,7 +332,7 @@ unsafe fn new_bridge(
                 )?
             } else {
                 Host::new_with_dispatcher(
-                    bytes(wasm, wasm_len)?,
+                    bytes(wasm.0, wasm.1)?,
                     &world,
                     &imports,
                     &async_imports,
@@ -390,7 +396,6 @@ unsafe fn bridge<'a>(handle: *mut c_void) -> Result<&'a Bridge> {
 /// must be valid initialized bytes for this call; `out` must be null or aligned,
 /// exclusively writable `Buffer` storage. Callback context must be live. Free
 /// a returned buffer exactly once through this engine's buffer-drop entry.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_call(
     handle: *mut c_void,
@@ -428,7 +433,6 @@ pub unsafe extern "C" fn perry_component_host_call(
 /// without concurrent mutation or destruction. Callback context must remain
 /// valid through disposal. `out` must be null or aligned, exclusively writable
 /// `Buffer` storage; release returned buffers through this engine.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_dispose(
     handle: *mut c_void,
@@ -480,7 +484,6 @@ pub unsafe extern "C" fn perry_component_host_dispose(
 /// without concurrent mutation or destruction. The token span must be readable
 /// for `len` bytes, and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_drop(
     handle: *mut c_void,
@@ -515,7 +518,6 @@ pub unsafe extern "C" fn perry_component_host_resource_drop(
 /// `handle` must be null or a live handle returned by this engine and remain
 /// allocated until this call returns. This entry may run concurrently with
 /// execution; it must not race bridge destruction.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
     unsafe {
@@ -532,7 +534,6 @@ pub unsafe extern "C" fn perry_component_host_interrupt(handle: *mut c_void) {
 /// without concurrent mutation or destruction. The request span must be readable
 /// for `len` bytes and callback context must be live. `out` must be null or
 /// aligned, exclusively writable `Buffer` storage; free replies through this engine.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_resource_collect(
     handle: *mut c_void,
@@ -574,7 +575,6 @@ pub unsafe extern "C" fn perry_component_host_resource_collect(
 /// `handle` must be null or the unique, live handle returned by this engine.
 /// Call on its owning thread only after all calls and interrupts have returned.
 /// No pointer to the bridge may be used after this call.
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_host_drop(handle: *mut c_void) {
     unsafe {

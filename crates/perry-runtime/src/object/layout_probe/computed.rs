@@ -123,10 +123,8 @@ pub unsafe extern "C" fn perry_probe_get_value(
                 }
                 let mut hole = false;
                 if keys[pos as usize..].iter().any(|k| {
-                    let present = *crate::object::header::object_slot_at(
-                        obj as *mut ObjectHeader,
-                        u32::from(k.off),
-                    ) != TAG_HOLE;
+                    let present =
+                        *crate::object::header::object_slot_at(obj, u32::from(k.off)) != TAG_HOLE;
                     let after_hole = present && hole;
                     hole |= !present;
                     after_hole

@@ -173,7 +173,6 @@ impl<'a> FnCtx<'a> {
         );
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_lowered_value_with_native_abi_and_pod_layout(
         &mut self,
         expr_kind: impl Into<String>,
@@ -204,14 +203,13 @@ impl<'a> FnCtx<'a> {
             false,
             notes,
         );
-        if let Some(layout) = pod_layout {
-            if let Some(record) = self.native_rep_records.last_mut() {
-                record.pod_layout = Some(layout);
-            }
+        if let Some(layout) = pod_layout
+            && let Some(record) = self.native_rep_records.last_mut()
+        {
+            record.pod_layout = Some(layout);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn record_lowered_value_with_native_abi_and_pod_view(
         &mut self,
         expr_kind: impl Into<String>,
@@ -249,7 +247,6 @@ impl<'a> FnCtx<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn record_lowered_value_full(
         &mut self,
         expr_kind: impl Into<String>,

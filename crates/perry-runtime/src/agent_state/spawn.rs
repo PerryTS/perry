@@ -235,10 +235,10 @@ impl Drop for HostedChild {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|&(wait, _, _)| wait != self.wait);
-        if let Some(host) = super::host() {
-            if let Some(release) = host.child_release {
-                unsafe { release(host.data as *mut c_void, self.token as *mut c_void) };
-            }
+        if let Some(host) = super::host()
+            && let Some(release) = host.child_release
+        {
+            unsafe { release(host.data as *mut c_void, self.token as *mut c_void) };
         }
         #[cfg(windows)]
         unsafe {
@@ -283,7 +283,7 @@ pub(crate) fn kill_by_handle(handle: isize, signo: i32) -> Option<bool> {
         if module.is_null() {
             return None;
         }
-        GetProcAddress(module, b"CompareObjectHandles\0".as_ptr())
+        GetProcAddress(module, c"CompareObjectHandles".as_ptr().cast())
             .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Compare>(f))
     });
     let same = |a: isize, b: isize| {

@@ -317,10 +317,10 @@ pub(crate) fn object_literal_facts(
         published.insert(local.clone(), capability.clone());
     }
     for export in &hir.exports {
-        if let Export::Named { local, exported } = export {
-            if let Some(capability) = by_local.get(local) {
-                published.insert(exported.clone(), capability.clone());
-            }
+        if let Export::Named { local, exported } = export
+            && let Some(capability) = by_local.get(local)
+        {
+            published.insert(exported.clone(), capability.clone());
         }
     }
     (published, finals.imported_writes)

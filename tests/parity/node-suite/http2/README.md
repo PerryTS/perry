@@ -5,6 +5,24 @@ use plaintext HTTP/2 on `127.0.0.1` with ephemeral ports and explicit event
 barriers. Network fixtures close clients and servers in `finally`; the
 sequential-cleanup regression resolves only after both close callbacks run.
 
+## Cases on the wire
+
+A case named `http2-wire-*` talks HTTP/2 over a raw TCP socket, with the frames
+written by hand (`tests/fixtures/programs/_helpers/h2_wire.ts`). Use this form
+for SETTINGS, PING, GOAWAY and flow control: with Perry on both ends, a fault
+that both sides share stays hidden. A wait that ends without its event prints a
+line with `!!`.
+
+What Node does there is not always what RFC 9113 suggests:
+
+- A client's `goaway()` with an odd `lastStreamID` sends nothing, without an error.
+- Node ignores a stream that is opened after a graceful GOAWAY; it sends no RST_STREAM.
+- More streams than `maxConcurrentStreams` get REFUSED_STREAM only until the peer
+  has acknowledged the SETTINGS. After that the connection is closed.
+- `pendingSettingsAck` is true from the start, and `localSettings` changes only
+  when the acknowledgement arrives.
+- `destroy()` leaves `closed` false.
+
 ## Pinned sources
 
 - Node.js 26.5.0, commit `bebd1b8d92bf4cc917844d6335ed1ecf9c2a75fb`:

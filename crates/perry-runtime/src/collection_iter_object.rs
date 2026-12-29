@@ -342,7 +342,7 @@ unsafe fn dispatch_collection_iterator_method_emit(
             crate::iter_result::emit_iter_result(
                 target,
                 crate::iter_result::IterResultOrder::ValueDone,
-                value.unwrap_or(JSValue::undefined()),
+                value.unwrap_or_default(),
                 value.is_none(),
             )
         }

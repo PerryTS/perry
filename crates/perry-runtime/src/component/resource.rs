@@ -61,10 +61,10 @@ pub(super) fn decode(owner: f64, value: &Value, lifetime: f64) -> f64 {
         .as_str()
         .unwrap_or_else(|| fail("Invalid resource token"));
     let owned = value["owned"] == true;
-    if let Some(capability) = value.get("$borrow") {
-        if owned || capability.as_str() != Some(token) {
-            fail("Invalid component resource borrow capability");
-        }
+    if let Some(capability) = value.get("$borrow")
+        && (owned || capability.as_str() != Some(token))
+    {
+        fail("Invalid component resource borrow capability");
     }
     let resource = scope.root_nanbox_f64(wrap(owner.get_nanbox_f64(), token, owned));
     if value.get("$borrow").is_some() {

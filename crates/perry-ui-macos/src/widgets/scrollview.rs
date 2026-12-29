@@ -124,27 +124,27 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
             // If NSStackView, switch to GravityAreas, stretch children to fill width
             let content = super::get_widget(child_handle).unwrap();
             let stack_cls = AnyClass::get(c"NSStackView");
-            if let Some(cls) = stack_cls {
-                if (*content).isKindOfClass(cls) {
-                    // GravityAreas: children use intrinsic height
-                    let _: () = msg_send![&*content, setDistribution: -1_isize];
-                    // Change alignment from Leading to Width so children fill cross-axis
-                    // NSLayoutAttribute: Leading=5, Width=7 (fills cross-axis)
-                    let _: () = msg_send![&*content, setAlignment: 7_isize];
+            if let Some(cls) = stack_cls
+                && (*content).isKindOfClass(cls)
+            {
+                // GravityAreas: children use intrinsic height
+                let _: () = msg_send![&*content, setDistribution: -1_isize];
+                // Change alignment from Leading to Width so children fill cross-axis
+                // NSLayoutAttribute: Leading=5, Width=7 (fills cross-axis)
+                let _: () = msg_send![&*content, setAlignment: 7_isize];
 
-                    let arranged: Retained<AnyObject> = msg_send![&*content, arrangedSubviews];
-                    let n: usize = msg_send![&*arranged, count];
-                    for i in 0..n {
-                        let subview: *mut AnyObject = msg_send![&*arranged, objectAtIndex: i];
-                        if subview.is_null() {
-                            continue;
-                        }
-                        // Set minimum height 24px on each arranged subview
-                        let sub_h: Retained<AnyObject> = msg_send![subview, heightAnchor];
-                        let hc: Retained<AnyObject> =
-                            msg_send![&*sub_h, constraintGreaterThanOrEqualToConstant: 24.0_f64];
-                        let _: () = msg_send![&*hc, setActive: true];
+                let arranged: Retained<AnyObject> = msg_send![&*content, arrangedSubviews];
+                let n: usize = msg_send![&*arranged, count];
+                for i in 0..n {
+                    let subview: *mut AnyObject = msg_send![&*arranged, objectAtIndex: i];
+                    if subview.is_null() {
+                        continue;
                     }
+                    // Set minimum height 24px on each arranged subview
+                    let sub_h: Retained<AnyObject> = msg_send![subview, heightAnchor];
+                    let hc: Retained<AnyObject> =
+                        msg_send![&*sub_h, constraintGreaterThanOrEqualToConstant: 24.0_f64];
+                    let _: () = msg_send![&*hc, setActive: true];
                 }
             }
         }

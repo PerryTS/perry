@@ -168,7 +168,7 @@ fn content_types_let_the_page_stream_its_module() {
 }
 
 fn exchange(server: &StaticServer, request: &str) -> Vec<u8> {
-    let mut stream = TcpStream::connect(&server.addr).unwrap();
+    let mut stream = TcpStream::connect(server.addr).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
     let mut out = Vec::new();
     stream.read_to_end(&mut out).unwrap();

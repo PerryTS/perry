@@ -364,12 +364,11 @@ fn rewrite_default_param_tdz_refs(
 /// evaluate arbitrary expressions, which is enough for `*[Symbol.iterator]()`
 /// as emitted by SWC for user code.
 pub fn is_symbol_iterator_key(expr: &ast::Expr) -> bool {
-    if let ast::Expr::Member(member) = expr {
-        if let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
+    if let ast::Expr::Member(member) = expr
+        && let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
             (member.obj.as_ref(), &member.prop)
-        {
-            return obj.sym.as_ref() == "Symbol" && prop.sym.as_ref() == "iterator";
-        }
+    {
+        return obj.sym.as_ref() == "Symbol" && prop.sym.as_ref() == "iterator";
     }
     false
 }
@@ -393,26 +392,24 @@ pub fn is_inspect_custom_key(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
     }
     // Case A: `inspect.custom` where `inspect` is a named import from
     // `node:util`.
-    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-        if let Some((module_name, Some(method_name))) =
+    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        && let Some((module_name, Some(method_name))) =
             ctx.lookup_native_module(obj_ident.sym.as_ref())
-        {
-            if (module_name == "util" || module_name == "node:util") && method_name == "inspect" {
-                return true;
-            }
-        }
+        && (module_name == "util" || module_name == "node:util")
+        && method_name == "inspect"
+    {
+        return true;
     }
     // Case B: `util.inspect.custom` where `util` is a whole-module alias.
-    if let ast::Expr::Member(inner) = member.obj.as_ref() {
-        if let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(inner_prop)) =
+    if let ast::Expr::Member(inner) = member.obj.as_ref()
+        && let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(inner_prop)) =
             (inner.obj.as_ref(), &inner.prop)
-        {
-            let obj_name = obj_ident.sym.to_string();
-            let is_util_module =
-                obj_name == "util" || ctx.lookup_builtin_module_alias(&obj_name) == Some("util");
-            if is_util_module && inner_prop.sym.as_ref() == "inspect" {
-                return true;
-            }
+    {
+        let obj_name = obj_ident.sym.to_string();
+        let is_util_module =
+            obj_name == "util" || ctx.lookup_builtin_module_alias(&obj_name) == Some("util");
+        if is_util_module && inner_prop.sym.as_ref() == "inspect" {
+            return true;
         }
     }
     false
@@ -424,24 +421,23 @@ pub fn is_inspect_custom_key(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
 /// "dispose", "asyncDispose") if the expression matches `Symbol.X` for a
 /// supported well-known.
 pub fn symbol_well_known_key(expr: &ast::Expr) -> Option<&'static str> {
-    if let ast::Expr::Member(member) = expr {
-        if let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
+    if let ast::Expr::Member(member) = expr
+        && let (ast::Expr::Ident(obj), ast::MemberProp::Ident(prop)) =
             (member.obj.as_ref(), &member.prop)
-        {
-            if obj.sym.as_ref() != "Symbol" {
-                return None;
-            }
-            return match prop.sym.as_ref() {
-                "toPrimitive" => Some("toPrimitive"),
-                "hasInstance" => Some("hasInstance"),
-                "toStringTag" => Some("toStringTag"),
-                "iterator" => Some("iterator"),
-                "asyncIterator" => Some("asyncIterator"),
-                "dispose" => Some("dispose"),
-                "asyncDispose" => Some("asyncDispose"),
-                _ => None,
-            };
+    {
+        if obj.sym.as_ref() != "Symbol" {
+            return None;
         }
+        return match prop.sym.as_ref() {
+            "toPrimitive" => Some("toPrimitive"),
+            "hasInstance" => Some("hasInstance"),
+            "toStringTag" => Some("toStringTag"),
+            "iterator" => Some("iterator"),
+            "asyncIterator" => Some("asyncIterator"),
+            "dispose" => Some("dispose"),
+            "asyncDispose" => Some("asyncDispose"),
+            _ => None,
+        };
     }
     None
 }
@@ -782,7 +778,7 @@ pub fn append_synthetic_arguments_param(
     );
     let has_user_rest = params.iter().any(|p| p.is_rest);
     params.push(Param {
-        byte_offset: byte_offset,
+        byte_offset,
         id: arguments_id,
         name: "arguments".to_string(),
         ty: Type::Named("__perry_arguments_object".into()),

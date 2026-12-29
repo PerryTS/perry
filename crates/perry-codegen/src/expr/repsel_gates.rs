@@ -33,7 +33,7 @@
 //!
 //! **A knob may move only the sites of the representation it names.** Stated
 //! mechanically, and checked by
-//! `scripts/compiler_output_harness/repsel_knob_isolation.py` over the census
+//! `scripts/test/compiler_output_harness/repsel_knob_isolation.py` over the census
 //! corpus:
 //!
 //! 1. with knob `X=0` and everything else default, no census key outside `X`'s

@@ -57,7 +57,7 @@ fn runner_archive(archive: &Path) -> Result<PathBuf> {
 
 /// The runner archive this installation lacks, if it lacks one: the runner
 /// links `<runtime>_cteval` and `<stdlib>_cteval` beside the archives the
-/// program links (`scripts/build_cteval_runtime.sh`, shipped by the Linux
+/// program links (`scripts/build/cteval_runtime.sh`, shipped by the Linux
 /// x86_64 release packages).
 fn missing_runner_archive() -> Option<String> {
     let runtime = match super::find_runtime_library(None) {
@@ -185,14 +185,12 @@ pub(super) fn start(
     // A default build of an installation without the runner archives
     // compiles the program as with PERRY_CTEVAL=0 and says so; an explicit
     // one fails at the runner link (`runner_libs`).
-    if !explicit {
-        if let Some(missing) = missing_runner_archive() {
-            eprintln!(
-                "perry: CTEVAL off: the runner archive {missing} is not installed \
-                 (build it with scripts/build_cteval_runtime.sh; PERRY_CTEVAL=0 turns CTEVAL off)"
-            );
-            return Ok(None);
-        }
+    if !explicit && let Some(missing) = missing_runner_archive() {
+        eprintln!(
+            "perry: CTEVAL off: the runner archive {missing} is not installed \
+                 (build it with scripts/build/cteval_runtime.sh; PERRY_CTEVAL=0 turns CTEVAL off)"
+        );
+        return Ok(None);
     }
     let collector = Arc::new(Collector::default());
     let scope = cteval::install(Arc::clone(&collector))?;
@@ -221,7 +219,7 @@ impl Session {
 
     /// The archives the runner links in place of the program's `runtime` and
     /// `stdlib`: the same archives built as the runner's runtime
-    /// (`<name>_cteval.a` beside each, `scripts/build_cteval_runtime.sh`),
+    /// (`<name>_cteval.a` beside each, `scripts/build/cteval_runtime.sh`),
     /// whose call funnels check every callee a candidate init's runtime code
     /// calls. The program's own link keeps the ordinary archives, which have
     /// no check. A missing runner archive is an error: the runner never runs
@@ -244,7 +242,7 @@ impl Session {
             anyhow::ensure!(
                 path.is_file(),
                 "CTEVAL: the runner's runtime archive {} is missing. Build it with \
-                 scripts/build_cteval_runtime.sh from the perry workspace (with \
+                 scripts/build/cteval_runtime.sh from the perry workspace (with \
                  PERRY_RUNTIME_INSTRUMENTS=1 for an instrumented compile), or set PERRY_CTEVAL=0.",
                 path.display()
             );
@@ -467,10 +465,10 @@ fn global_symbols(exe: &Path) -> Result<(u64, Vec<(u64, u64, String)>)> {
             start = Some(addr);
         }
         let global = ty.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-        if let (true, Some(size)) = (global, size.and_then(|s| u64::from_str_radix(s, 16).ok())) {
-            if size > 0 {
-                syms.push((addr, size, name.to_owned()));
-            }
+        if let (true, Some(size)) = (global, size.and_then(|s| u64::from_str_radix(s, 16).ok()))
+            && size > 0
+        {
+            syms.push((addr, size, name.to_owned()));
         }
     }
     let start = start.context("the runner binary has no __executable_start")?;
@@ -573,10 +571,10 @@ fn plan(
             }
             match vals[i].as_ref().map(|v| (v, image_word(v, &mut exe_name))) {
                 Some((v, Ok(w))) => {
-                    if let Val::Cell { index, .. } = v {
-                        if seen.insert(*index) {
-                            work.push(*index);
-                        }
+                    if let Val::Cell { index, .. } = v
+                        && seen.insert(*index)
+                    {
+                        work.push(*index);
                     }
                     globals.push((g.clone(), w));
                 }
@@ -598,10 +596,10 @@ fn plan(
             for (off, v) in &cell.slots {
                 match image_word(v, &mut exe_name) {
                     Ok(w) => {
-                        if let Val::Cell { index, .. } = v {
-                            if seen.insert(*index) {
-                                work.push(*index);
-                            }
+                        if let Val::Cell { index, .. } = v
+                            && seen.insert(*index)
+                        {
+                            work.push(*index);
                         }
                         ws.push((*off, w));
                     }

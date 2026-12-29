@@ -78,7 +78,7 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
     let client = Client::new();
     let start_resp = client
         .execute(
-            Request::post(&format!("{}/api/cli/start", server_url))
+            Request::post(format!("{}/api/cli/start", server_url))
                 .json_body(serde_json::json!({ "device_code": device_code }).to_string()),
         )
         .context("Failed to connect to dashboard")?;
@@ -113,15 +113,15 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
         Err(std::io::Error::other("unsupported platform"))
     };
 
-    if open_result.is_err() {
-        if let OutputFormat::Text = format {
-            println!(
-                "  {} Could not open browser. Visit this URL manually:",
-                style("!").yellow()
-            );
-            println!("  {}", style(&authorize_url).underlined());
-            println!();
-        }
+    if open_result.is_err()
+        && let OutputFormat::Text = format
+    {
+        println!(
+            "  {} Could not open browser. Visit this URL manually:",
+            style("!").yellow()
+        );
+        println!("  {}", style(&authorize_url).underlined());
+        println!();
     }
 
     if let OutputFormat::Text = format {
@@ -141,7 +141,7 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
             bail!("Login timed out. Please try again.");
         }
 
-        let poll_resp = client.execute(Request::get(&format!(
+        let poll_resp = client.execute(Request::get(format!(
             "{}/api/cli/poll?code={}",
             server_url, device_code
         )));
@@ -187,11 +187,11 @@ pub fn run(args: LoginArgs, format: OutputFormat, _use_color: bool) -> Result<()
         }
 
         // Print a dot to show progress
-        if attempts % 5 == 0 {
-            if let OutputFormat::Text = format {
-                print!(".");
-                std::io::stdout().flush().ok();
-            }
+        if attempts % 5 == 0
+            && let OutputFormat::Text = format
+        {
+            print!(".");
+            std::io::stdout().flush().ok();
         }
     }
 }

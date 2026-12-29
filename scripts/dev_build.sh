@@ -24,7 +24,7 @@ case "${1:-}" in
   --incremental | --no-incremental) choice="$1"; shift ;;
 esac
 if [[ "${1:-}" == clone ]]; then
-  exec python3 scripts/dev_target_clone.py "${2:?usage: dev_build.sh clone <built worktree>}" ${choice:+"$choice"}
+  exec python3 scripts/build/dev_target_clone.py "${2:?usage: dev_build.sh clone <built worktree>}" ${choice:+"$choice"}
 fi
 
 # Cargo keys its artifacts on these: one value for every command. RUSTFLAGS
@@ -45,7 +45,7 @@ fi
 if [[ -z "${LLVM_SYS_231_PREFIX:-}" && -d /opt/homebrew/opt/llvm@23 ]]; then
   export LLVM_SYS_231_PREFIX=/opt/homebrew/opt/llvm@23
 fi
-export RUSTC_WRAPPER="$PWD/scripts/rustc_cutoff.py"
+export RUSTC_WRAPPER="$PWD/scripts/build/rustc_cutoff.py"
 archives=(-p perry-runtime-static -p perry-stdlib-static)
 
 # The analyzer takes about 25 s, and its result depends only on these files.
@@ -69,7 +69,7 @@ build() {
   # An optional archive that was built here once stays fresh. In this command:
   # alone, its features would build another runtime.
   local name optional=()
-  for name in wasm_host ext_{ads,argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
+  for name in wasm_host ext_{argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
     [[ ! -f "$out/libperry_$name.a" ]] || optional+=(-p "perry-${name//_/-}")
   done
   cargo build --profile perry-dev -p perry "${archives[@]}" ${optional[@]+"${optional[@]}"}
@@ -121,7 +121,7 @@ case "${1:-build}" in
       # CMake refuses a cache that names another directory.
       rm -f target-instr/perry-dev/build/*/*/out/build/CMakeCache.txt
     fi
-    # build_instr_runtime.sh copies every archive it finds there. The wrappers
+    # instr_runtime.sh copies every archive it finds there. The wrappers
     # hold no runtime, so theirs are the ordinary ones.
     mkdir -p target-instr/perry-dev
     rm -f target-instr/perry-dev/libperry_* "$out"/libperry_*_instr.a*
@@ -129,7 +129,7 @@ case "${1:-build}" in
       [[ ! -f "$wrapper" ]] || cp "$wrapper" target-instr/perry-dev/
     done
     PERRY_INSTR_PACKAGES=runtime GC_EFFECTS_BIN="$PWD/$out/perry-gc-effects" \
-      scripts/build_instr_runtime.sh '' perry-dev
+      scripts/build/instr_runtime.sh '' perry-dev
     ;;
   *)
     sed -n '2,17s/^# \{0,1\}//p' "$0" >&2

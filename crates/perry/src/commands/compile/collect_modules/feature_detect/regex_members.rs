@@ -15,10 +15,9 @@ fn user_method(module: &Module, receiver: &Expr, property: &str) -> bool {
                     init: Some(init @ Expr::New { .. }),
                     ..
                 } = stmt
+                    && binding == id
                 {
-                    if binding == id {
-                        known |= user_method(module, init, property);
-                    }
+                    known |= user_method(module, init, property);
                 }
             }
         });
@@ -68,10 +67,10 @@ fn mutable_class_surface(expr: &Expr) -> bool {
     if matches!(expr, Expr::ClassRef(_)) || perry_hir::analysis::expr_is_shape_barrier(expr) {
         return true;
     }
-    if let Expr::Closure { body, .. } = expr {
-        if super::stmts_any_expr(body, &mut |e| mutable_class_surface(e)) {
-            return true;
-        }
+    if let Expr::Closure { body, .. } = expr
+        && super::stmts_any_expr(body, &mut |e| mutable_class_surface(e))
+    {
+        return true;
     }
     let mut found = false;
     walk_expr_children(expr, &mut |child| found |= mutable_class_surface(child));

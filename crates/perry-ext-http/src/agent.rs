@@ -398,14 +398,7 @@ unsafe fn read_closure_field(obj_f64: f64, field: &str) -> i64 {
             Some(b) => b,
             None => return 0,
         };
-        let upper = bits >> 48;
-        if upper == 0x7FFD {
-            (bits & PTR_MASK) as i64
-        } else if upper == 0 && bits >= 0x10000 {
-            bits as i64
-        } else {
-            0
-        }
+        crate::client_outgoing::callback_from_bits(bits as i64)
     }
 }
 
@@ -1162,7 +1155,7 @@ mod tests {
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let agent = get_handle_mut::<AgentHandle>(handle).expect("handle should resolve");
         assert!(agent.protocol.is_none() && !agent.secure);
-        assert_eq!(agent.keep_alive, false);
+        assert!(!agent.keep_alive);
         assert_eq!(agent.keep_alive_msecs, 1000.0);
         assert_eq!(agent.agent_keep_alive_timeout_buffer, 1000.0);
         assert!(agent.max_sockets.is_infinite());

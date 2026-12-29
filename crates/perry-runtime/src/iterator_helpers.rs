@@ -520,13 +520,14 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
             }
             return;
         }
-        if op == OP_FLATMAP && is_object(inner) {
-            if let Err(error) = crate::exception::catch_thrown(|| close_normal(inner)) {
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let error = error.root(&scope);
-                close_quietly(field(h(), F_ITERATED));
-                crate::exception::rethrow_caught(error.caught());
-            }
+        if op == OP_FLATMAP
+            && is_object(inner)
+            && let Err(error) = crate::exception::catch_thrown(|| close_normal(inner))
+        {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let error = error.root(&scope);
+            close_quietly(field(h(), F_ITERATED));
+            crate::exception::rethrow_caught(error.caught());
         }
         close_normal(field(h(), F_ITERATED));
     });

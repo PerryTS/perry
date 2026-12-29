@@ -16,10 +16,8 @@ pub fn ligature(name: &str) -> Option<&'static str> {
         let stripped = [".fill", ".circle", ".square", ".rectangle", ".badge"]
             .iter()
             .find_map(|s| n.strip_suffix(s));
-        match stripped {
-            Some(s) => n = s,
-            None => return None,
-        }
+        let s = stripped?;
+        n = s
     }
 }
 

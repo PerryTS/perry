@@ -247,14 +247,12 @@ pub fn fix_break_continue_sentinels_in_stmt(
 pub fn fix_placeholder_state(stmts: &mut [Stmt], state_id: LocalId, target_state: u32) {
     fn fix_branch(branch: &mut [Stmt], state_id: LocalId, target_state: u32) {
         for inner in branch.iter_mut() {
-            if let Stmt::Expr(Expr::LocalSet(id, val)) = inner {
-                if *id == state_id {
-                    if let Expr::Number(n) = val.as_ref() {
-                        if *n == 0.0 {
-                            **val = Expr::Number(target_state as f64);
-                        }
-                    }
-                }
+            if let Stmt::Expr(Expr::LocalSet(id, val)) = inner
+                && *id == state_id
+                && let Expr::Number(n) = val.as_ref()
+                && *n == 0.0
+            {
+                **val = Expr::Number(target_state as f64);
             }
         }
     }
@@ -320,10 +318,10 @@ pub fn body_contains_yield(stmts: &[Stmt]) -> bool {
                 if body_contains_yield(then_branch) {
                     return true;
                 }
-                if let Some(eb) = else_branch {
-                    if body_contains_yield(eb) {
-                        return true;
-                    }
+                if let Some(eb) = else_branch
+                    && body_contains_yield(eb)
+                {
+                    return true;
                 }
             }
             // A yield in a loop HEADER (while / do-while condition, for
@@ -376,15 +374,15 @@ pub fn body_contains_yield(stmts: &[Stmt]) -> bool {
                 if body_contains_yield(body) {
                     return true;
                 }
-                if let Some(c) = catch {
-                    if body_contains_yield(&c.body) {
-                        return true;
-                    }
+                if let Some(c) = catch
+                    && body_contains_yield(&c.body)
+                {
+                    return true;
                 }
-                if let Some(f) = finally {
-                    if body_contains_yield(f) {
-                        return true;
-                    }
+                if let Some(f) = finally
+                    && body_contains_yield(f)
+                {
+                    return true;
                 }
             }
             Stmt::Switch { cases, .. } => {

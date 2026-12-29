@@ -63,7 +63,7 @@ pub(super) fn assert_marked_user_ptr(ptr: usize, label: &str) {
 
 pub(super) fn malloc_user_ptr_tracked(ptr: *mut u8) -> bool {
     let header = unsafe { header_from_user_ptr(ptr) };
-    MALLOC_STATE.with(|s| s.borrow().objects.iter().any(|&tracked| tracked == header))
+    MALLOC_STATE.with(|s| s.borrow().objects.contains(&header))
 }
 
 pub(super) unsafe fn alloc_old_test_promise() -> *mut crate::promise::Promise {
@@ -1159,8 +1159,7 @@ pub(crate) unsafe fn alloc_old_test_array(
     (*arr).length = length;
     (*arr).capacity = length;
     (*arr).named = std::ptr::null_mut();
-    let elements =
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
     for i in 0..length as usize {
         *elements.add(i) = 0;
     }
@@ -1168,7 +1167,7 @@ pub(crate) unsafe fn alloc_old_test_array(
 }
 
 pub(super) fn old_test_header_and_size(user: usize) -> (*mut GcHeader, usize) {
-    let header = unsafe { header_from_user_ptr(user as *const u8) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user as *const u8) };
     let total = unsafe { (*header).size as usize };
     (header, total)
 }

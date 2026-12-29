@@ -109,12 +109,11 @@ pub(crate) fn generator_function_proto_of(closure_ptr: usize) -> Option<f64> {
                 }
             })
         };
-        if let Some(family) = family {
-            if let Some(proto) =
+        if let Some(family) = family
+            && let Some(proto) =
                 super::host_function_kind_intrinsics::realm_intrinsic(closure_ptr, family)
-            {
-                return Some(proto);
-            }
+        {
+            return Some(proto);
         }
     }
     if is_plain_async_function(closure_ptr) {
@@ -397,10 +396,10 @@ pub(crate) fn generator_function_prototype_of(closure_ptr: usize) -> Option<f64>
         crate::closure::shape::refresh_closure_shape(closure);
         true
     });
-    if born {
-        if let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own) {
-            return Some(existing);
-        }
+    if born
+        && let Some(existing) = closure_h.with_const_ptr::<crate::closure::ClosureHeader, _>(own)
+    {
+        return Some(existing);
     }
     // A bag that exists without the slot (a native constructor's installed
     // bag): define the slot once, with its declared attributes.
@@ -531,14 +530,13 @@ pub(crate) fn set_intrinsic_to_string_tag(obj: *mut ObjectHeader, tag: &str) {
 
 /// Build a `TypeError` value for a `%Generator.prototype%` method invoked on a
 /// receiver that isn't a generator object (NaN-boxed pointer, not thrown). (#3664)
-
 fn generator_receiver_type_error(method: &[u8]) -> crate::error::CoreError {
     let mut msg = b"Generator.prototype.".to_vec();
     msg.extend_from_slice(method);
     msg.extend_from_slice(b" called on incompatible receiver");
     let h = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = crate::error::CoreError::type_error(h);
-    err
+
+    crate::error::CoreError::type_error(h)
 }
 
 /// Shared body for `%Generator.prototype%`/`%AsyncGenerator.prototype%`'s

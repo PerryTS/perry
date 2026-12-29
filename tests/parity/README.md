@@ -34,7 +34,7 @@ testing symlink layout, or running multiple compiler/GC configurations.
 ## Snapshots
 
 A pull request runs the subjects it owns: `parity-scoped` runs the cases it
-changes and the subjects its source maps to (`scripts/test_owners.py`) in auto
+changes and the subjects its source maps to (`scripts/ci/test_owners.py`) in auto
 mode, judged by `snapshots/linux-auto/<subject>.json`, and `gap-suite` runs
 `language/` and `typescript/` in fast mode, judged by `snapshots/linux-fast/`,
 when the change can reach every compiled program. Every sweep runs all folders
@@ -91,6 +91,10 @@ drive a background server, or an external service must declare a non-empty
 `// parity-skip: <reason>` header. The runner records it as `skipped`; compile
 smoke and the fixture's lifecycle-specific harness remain responsible for its
 coverage. Keep the reason concrete and name that harness when one exists.
+
+`// parity-rlimit-as-mb: 2048` limits the address space of the compiled program,
+not of Node or the compiler. It is not a limit on resident memory. If the
+machine cannot set it, the case exits with 125 instead of running without it.
 
 ### Triage fields (#797)
 

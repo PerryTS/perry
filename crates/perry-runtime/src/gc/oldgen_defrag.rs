@@ -72,7 +72,7 @@ pub(super) fn select_old_page_defrag_pages_from_snapshot(
     // first, makes the prediction achievable by construction: every selected
     // block ends the pass with no live occupant, which is exactly what the
     // reclaim tests.
-    if idle_compact_armed() && idle_compact_block_selection_enabled() {
+    if idle_compact_armed() {
         return select_whole_blocks(snapshot, selection);
     }
     let ranges = movable_old_ranges();
@@ -131,16 +131,6 @@ crate::perry_thread_local! {
     static IDLE_COMPACT_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Releasable block bytes the last idle selection promised (#9772).
     static LAST_IDLE_PREDICTED_RELEASE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// `PERRY_GC_IDLE_COMPACT_BLOCKS` — ON by default. `=0`/`off`/`false` restores
-/// the page-granular selection, which predicts releasable bytes it
-/// cannot return. Present so the two selections can be compared in one binary.
-fn idle_compact_block_selection_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        crate::gc::env_default_on_enabled("PERRY_GC_IDLE_COMPACT_BLOCKS")
-    })
 }
 
 /// Block bytes the most recent idle-compaction selection predicted it could

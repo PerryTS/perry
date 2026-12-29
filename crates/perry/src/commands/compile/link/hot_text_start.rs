@@ -120,10 +120,11 @@ pub(super) fn start_sections(objects: &[PathBuf], archives: &[&Path]) -> Option<
     let mut program: HashMap<&str, (usize, SectionIndex)> = HashMap::new();
     for (u, unit) in units.iter().enumerate() {
         for symbol in unit.file.symbols() {
-            if symbol.is_global() && !symbol.is_undefined() {
-                if let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index()) {
-                    program.entry(name).or_insert((u, section));
-                }
+            if symbol.is_global()
+                && !symbol.is_undefined()
+                && let (Ok(name), Some(section)) = (symbol.name(), symbol.section_index())
+            {
+                program.entry(name).or_insert((u, section));
             }
         }
     }

@@ -41,7 +41,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
                 rand::rng().fill_bytes(&mut bytes);
                 perry_runtime::census_inputs! {
                 perry_runtime::snap_census::record_input_value("crypto.random.bytes", &bytes); }
-                let hex_str = perry_hex::encode(&bytes);
+                let hex_str = perry_codec::hex::encode(&bytes);
 
                 js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
             },
@@ -61,7 +61,7 @@ pub extern "C" fn js_crypto_random_bytes_hex(size: f64) -> *mut StringHeader {
         rand::rng().fill_bytes(&mut bytes);
         perry_runtime::census_inputs! {
         perry_runtime::snap_census::record_input_value("crypto.random.bytes", &bytes); }
-        let hex_str = perry_hex::encode(&bytes);
+        let hex_str = perry_codec::hex::encode(&bytes);
 
         js_string_from_bytes(hex_str.as_ptr(), hex_str.len() as u32)
     }
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "randomBytes" => perry_runtime::object::native_module_crypto_random::random_bytes_call(
             arg(0),
             arg(1),
-            args_len as usize,
+            args_len,
         ),
         "generateKeyPair" => js_crypto_generate_key_pair_async(arg(0), arg(1), arg(2)),
         "generateKeyPairSync" => {

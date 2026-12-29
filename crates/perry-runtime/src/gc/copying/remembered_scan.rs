@@ -66,10 +66,8 @@ pub(in crate::gc) fn scan_remembered_dirty_slots_copying<const DIAGNOSTICS: bool
             stats,
             &mut visit_slot,
         );
-        if complete {
-            if let Some(covered) = covered.as_deref_mut() {
-                covered.insert(header as usize);
-            }
+        if complete && let Some(covered) = covered.as_deref_mut() {
+            covered.insert(header as usize);
         }
         if changed {
             run_gc_rewrite_hook((*header).obj_type, user);

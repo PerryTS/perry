@@ -6,14 +6,12 @@ use super::*;
 
 /// Each module's static shape ids and the class ids its births name,
 /// completed with the object-literal shapes it imports.
-#[allow(clippy::type_complexity)]
 pub(super) fn by_module(
     options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
     static_shape_started: Instant,
 ) -> Result<HashMap<PathBuf, (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>)>> {
-    #[allow(clippy::type_complexity)]
     let static_shape_ids_by_module: HashMap<
         PathBuf,
         (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
@@ -40,10 +38,10 @@ pub(super) fn by_module(
                 .iter()
                 .filter_map(|class| class.object_literal.as_ref())
             {
-                if let Some(shape) = &object.final_shape {
-                    if let Some(id) = static_shape_ids.get(shape) {
-                        ids.push((shape.clone(), *id));
-                    }
+                if let Some(shape) = &object.final_shape
+                    && let Some(id) = static_shape_ids.get(shape)
+                {
+                    ids.push((shape.clone(), *id));
                 }
             }
             ids.sort();
@@ -156,7 +154,6 @@ pub(super) fn complete(
     opts.program_layouts = std::sync::Arc::clone(program_layouts);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn assign<'a>(
     ctx: &'a CompilationContext,
     module_pool: &rayon::ThreadPool,
@@ -205,7 +202,7 @@ pub(super) fn assign<'a>(
                         program_layouts,
                     );
                     opts.program_facts = super::super::program_facts::view_for(
-                        &program_facts,
+                        program_facts,
                         path,
                         &accessor_symbol,
                     );
@@ -380,15 +377,14 @@ pub(super) fn assign<'a>(
     let mut class_final_shapes: BTreeMap<u32, Vec<(perry_codegen::BirthShape, u32)>> =
         BTreeMap::new();
     for (shape, &id) in &static_shape_ids {
-        if let perry_codegen::BirthProto::Class(cid)
-        | perry_codegen::BirthProto::Prototype(cid, _) = shape.proto
+        if let perry_codegen::BirthProto::Class(cid) | perry_codegen::BirthProto::Prototype(cid, _) =
+            shape.proto
+            && shape.is_completed()
         {
-            if shape.is_completed() {
-                class_final_shapes
-                    .entry(cid)
-                    .or_default()
-                    .push((shape.clone(), id));
-            }
+            class_final_shapes
+                .entry(cid)
+                .or_default()
+                .push((shape.clone(), id));
         }
     }
     Ok(StaticShapes {

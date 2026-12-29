@@ -29,6 +29,13 @@ pub(crate) struct ModuleGlobals {
     pub module_global_transfers: HashMap<u32, super::global_transfer::GlobalTransfer>,
 }
 
+/// A slot that is a thread-local because the program starts Workers.
+fn note_worker_slot(llmod: &mut LlModule, symbol: &str) {
+    if llmod.program_has_worker {
+        llmod.note_agent_slot(symbol, 0, 0);
+    }
+}
+
 fn guard_static(llmod: &mut LlModule, symbol: &str, class: &str, field: &str) {
     llmod.guard_slot(
         symbol,
@@ -160,6 +167,61 @@ fn module_shadows_shared_array_buffer_intrinsic(
             .any(|class| class.effective_name() == "SharedArrayBuffer")
 }
 
+/// The declarations of `stmts` that can get a slot of the module: top-level
+/// ones and those in a `try`, the iterator scaffolding of an array
+/// destructuring (`var [a, b] = pair`). A module runs such a body at most once.
+/// A `let` in a loop or an `if` is a fresh binding per iteration.
+fn collect_init_lets<'a>(stmts: &'a [perry_hir::Stmt], out: &mut Vec<&'a perry_hir::Stmt>) {
+    for s in stmts {
+        match s {
+            perry_hir::Stmt::Let { .. } => out.push(s),
+            perry_hir::Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                collect_init_lets(body, out);
+                if let Some(c) = catch {
+                    collect_init_lets(&c.body, out);
+                }
+                if let Some(f) = finally {
+                    collect_init_lets(f, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The file-level variables that the closure given to a perry/thread primitive
+/// may not read (`lower_call::hazardous_module_global_ids`), for the driver,
+/// which can name the source line.
+pub fn thread_refused_variables(hir: &HirModule) -> std::collections::HashSet<u32> {
+    let mut lets = Vec::new();
+    collect_init_lets(&hir.init, &mut lets);
+    let reassigned = crate::collectors::reassigned_locals_in_module(hir);
+    let mut allowed = HashMap::new();
+    for stmt in lets {
+        if let perry_hir::Stmt::Let { id, init, .. } = stmt {
+            let plain = !reassigned.contains(id)
+                && init
+                    .as_ref()
+                    .and_then(|init| module_global_runtime_type(init, true))
+                    .is_some_and(|ty| crate::lower_call::is_thread_transferable_global_type(&ty));
+            allowed
+                .entry(*id)
+                .and_modify(|allowed| *allowed = false)
+                .or_insert(plain);
+        }
+    }
+    allowed
+        .into_iter()
+        .filter(|(id, allowed)| !allowed && !hir.classic_for_lexical_bindings.contains(id))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// Emit module-level globals (with exported-var getters) and static-class-field
 /// globals. `compile_time_constants` supplies init values for known synthetic
 /// consts (`__platform__`, `__plugins__`).
@@ -227,6 +289,7 @@ pub(crate) fn emit_module_globals(
     llmod: &mut LlModule,
     hir: &HirModule,
     imported_classes: &[ImportedClass],
+    class_ids: &HashMap<String, u32>,
     compile_time_constants: &HashMap<u32, f64>,
     module_prefix: &str,
     cjs_property_exports: &super::cjs_exports::PropertyExports,
@@ -420,43 +483,6 @@ pub(crate) fn emit_module_globals(
             _ => None,
         })
         .collect();
-    // #6649: module-level array-destructuring declarations (`var [Prime, Size]
-    // = [BigInt(...), BigInt(...)]` — TypeBox's FNV-1a table in the pi bundle)
-    // lower their leaf `Stmt::Let`s inside the iterator-protocol `Stmt::Try`
-    // scaffolding (IteratorClose on abrupt completion), so the previous
-    // top-level-only scan never saw them. The leaves then stayed
-    // un-globalized and every function/method/closure reference compiled to
-    // the not-in-scope fallback (`undefined`): TypeBox's `Accumulator * Prime`
-    // saw `ToNumeric(undefined) = NaN` and threw a spurious "Cannot mix BigInt
-    // and other types" during pi-native init. Walk through Try scaffolding
-    // (body/catch/finally, transitively for nested patterns) when collecting
-    // candidate lets — a module-init try body runs at most once, so its
-    // bindings are single-instance and safe to promote. Loop and if bodies
-    // intentionally stay out of the walk: their `let`s are genuinely
-    // block-scoped (fresh binding per iteration) and remain handled by the
-    // boxed-capture machinery.
-    fn collect_init_lets<'a>(stmts: &'a [perry_hir::Stmt], out: &mut Vec<&'a perry_hir::Stmt>) {
-        for s in stmts {
-            match s {
-                perry_hir::Stmt::Let { .. } => out.push(s),
-                perry_hir::Stmt::Try {
-                    body,
-                    catch,
-                    finally,
-                    ..
-                } => {
-                    collect_init_lets(body, out);
-                    if let Some(c) = catch {
-                        collect_init_lets(&c.body, out);
-                    }
-                    if let Some(f) = finally {
-                        collect_init_lets(f, out);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
     let logical_entry = super::entry_outline::logical_entry_stmts(hir);
     // #10575: a CommonJS module's real top level is the `__perry_cjs_factory`
     // function body, not `hir.init`. When that body was outlined (see
@@ -606,6 +632,7 @@ pub(crate) fn emit_module_globals(
                         ReadGuard::Heap
                     },
                 );
+                note_worker_slot(llmod, &global_name);
                 if let Some(transfer) = &transfer {
                     transfer_slots.push(transfer.clone());
                     module_global_transfers.insert(*id, transfer.clone());
@@ -676,8 +703,7 @@ pub(crate) fn emit_module_globals(
                     // closure handle (matching status quo for non-renamed
                     // `export const f = aFunctionRef` exports).
                     for public_name in public_names {
-                        let getter_name =
-                            crate::symbol_names::function(&module_prefix, &public_name);
+                        let getter_name = crate::symbol_names::function(module_prefix, public_name);
                         if !llmod.has_function(&getter_name) {
                             if let Some((object_id, property)) = cjs_property_exports.get(name) {
                                 super::cjs_exports::emit_getter(
@@ -700,8 +726,7 @@ pub(crate) fn emit_module_globals(
                         // Re-export origin metadata can instead preserve the
                         // raw LOCAL spelling (`export { $i as filesFilter }`).
                         // Forward that spelling to the same public getter too.
-                        let local_getter_name =
-                            crate::symbol_names::function(&module_prefix, &name);
+                        let local_getter_name = crate::symbol_names::function(module_prefix, name);
                         if local_getter_name != getter_name
                             && !llmod.has_function(&local_getter_name)
                         {
@@ -753,7 +778,7 @@ pub(crate) fn emit_module_globals(
             if sf.key_expr.is_some() {
                 continue;
             }
-            let name = crate::symbol_names::static_member(&module_prefix, &c.name, &sf.name);
+            let name = crate::symbol_names::static_member(module_prefix, &c.name, &sf.name);
             // External linkage so importing modules can reference the same
             // global. Static class fields are spec-level shared state across
             // the whole program (same `Symbol.X` value seen everywhere); they
@@ -776,6 +801,7 @@ pub(crate) fn emit_module_globals(
                 // (`static a = C.b; static b = 1;`) finds no own property.
                 llmod.add_module_state_global(&name, DOUBLE, "0x7FFC000000000001");
                 guard_static(llmod, &name, &c.name, &sf.name);
+                note_worker_slot(llmod, &name);
             }
             static_field_globals.insert((c.name.clone(), sf.name.clone()), name);
         }
@@ -788,21 +814,37 @@ pub(crate) fn emit_module_globals(
     // constructor fill it.
     for c in &hir.classes {
         let (slots, guarded) = crate::expr::class_env::class_env_layout(c);
+        let class_id = class_ids.get(&c.name).copied().unwrap_or(0);
+        let captures = |name: &str| perry_hir::cap_fields::is_cap_field_name(name);
+        let constructor = c.constructor.iter().flat_map(|f| &f.params);
+        if slots > 0
+            || c.fields.iter().any(|f| captures(&f.name))
+            || constructor.into_iter().any(|p| captures(&p.name))
+        {
+            llmod.note_agent_slot("", class_id, -2);
+        }
         if guarded {
             // 0.0 = one evaluation so far; the runtime writes 1.0 on a second.
             let name = crate::symbol_names::class_environment(module_prefix, &c.name, "state");
             if external_globals_emitted.insert(name.clone()) {
-                llmod.add_module_state_global(&name, DOUBLE, "0.0");
+                llmod.add_agent_global(&name, DOUBLE, "0.0");
+                llmod.note_agent_slot(&name, class_id, -1);
             }
             static_field_globals.insert(
                 (c.name.clone(), perry_hir::cap_fields::class_env_state_key()),
                 name,
             );
         }
+        let slot = |index| crate::symbol_names::class_environment(module_prefix, &c.name, index);
+        llmod.guard_agent_slots(
+            (0..slots).map(slot).collect(),
+            &format!("a variable that class '{}' captured", c.name),
+        );
         for index in 0..slots {
-            let name = crate::symbol_names::class_environment(module_prefix, &c.name, index);
+            let name = slot(index);
             if external_globals_emitted.insert(name.clone()) {
-                llmod.add_module_state_global(&name, DOUBLE, "0x7FFC000000000001");
+                llmod.add_agent_global(&name, DOUBLE, "0x7FFC000000000001");
+                llmod.note_agent_slot(&name, class_id, index as i32);
             }
             static_field_globals.insert(
                 (
@@ -832,9 +874,7 @@ pub(crate) fn emit_module_globals(
             for sf_name in &ic.static_field_names {
                 let key = (effective_name.clone(), sf_name.clone());
                 static_field_globals.entry(key).or_insert_with(|| {
-                    let global_name =
-                        crate::symbol_names::static_member(&module_prefix, &ic.name, &sf_name);
-                    global_name
+                    crate::symbol_names::static_member(module_prefix, &ic.name, sf_name)
                 });
             }
             continue;
@@ -844,7 +884,7 @@ pub(crate) fn emit_module_globals(
         }
         for sf_name in &ic.static_field_names {
             let global_name =
-                crate::symbol_names::static_member(&ic.source_prefix, &ic.name, &sf_name);
+                crate::symbol_names::static_member(&ic.source_prefix, &ic.name, sf_name);
             // Declare external (not define) — the source module owns the
             // defining global. Skip if already declared (multiple imports of
             // the same class).

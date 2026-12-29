@@ -139,11 +139,11 @@ pub(super) fn bundle_for_macos(
         linked_exe,
         &info_plist(ctx, input, &layout.executable),
     )?;
-    if linked_exe != layout.executable {
-        if let Some(parent) = linked_exe.parent() {
-            super::resources::copy_standalone_resource_dirs(input, parent);
-            super::resources::stage_native_library_artifacts(ctx, parent, format)?;
-        }
+    if linked_exe != layout.executable
+        && let Some(parent) = linked_exe.parent()
+    {
+        super::resources::copy_standalone_resource_dirs(input, parent);
+        super::resources::stage_native_library_artifacts(ctx, parent, format)?;
     }
     let resources = layout.app_dir.join("Contents/Resources");
     super::resources::copy_standalone_resource_dirs(input, &resources);

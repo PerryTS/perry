@@ -33,7 +33,7 @@
 //! # Why this is a pass and not another fix
 //!
 //! Because the shape is not in one lowering. Measured over the two IR corpora
-//! (`scripts/gc_root_dominance_corpus.sh`, `scripts/gc_root_dominance_dep_corpus.sh`),
+//! (`scripts/gc/gc_root_dominance_corpus.sh`, `scripts/gc/gc_root_dominance_dep_corpus.sh`),
 //! `--stale-registers --moving-only` reports 116 and 370 stale uses; 102 and 271
 //! of them are this one shape, spread across the object-literal spread, the
 //! inline class-field store, the numeric element store, `new`, property
@@ -65,7 +65,7 @@
 //! > register is left alone.
 //!
 //! Both halves are path questions over the real CFG, not line order, and both
-//! are answered here the same way `scripts/gc_root_dominance_check.py` answers
+//! are answered here the same way `scripts/gc/gc_root_dominance_check.py` answers
 //! them — a back-edge round trip is not an intra-iteration path, because
 //! re-entering the load's block re-executes the load and produces a different
 //! dynamic value.
@@ -152,7 +152,7 @@ use crate::types::LlvmType;
 /// points would put a reload between every pair of instructions.
 ///
 /// **This list is deliberately a SUBSET of `NONCOLLECTING` in
-/// `scripts/gc_root_dominance_check.py`**, which is the authority and names the
+/// `scripts/gc/gc_root_dominance_check.py`**, which is the authority and names the
 /// runtime line proving each entry. A subset is the safe direction: a helper
 /// missing from here is treated as collecting, which inserts a reload the
 /// checker would not have demanded — a load, not a bug. A helper that is here
@@ -627,10 +627,10 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
             let mut out: Vec<usize> = Vec::new();
             for f in fb {
                 for s in &f.succs {
-                    if let Some(&i) = label_index.get(s.as_str()) {
-                        if !out.contains(&i) {
-                            out.push(i);
-                        }
+                    if let Some(&i) = label_index.get(s.as_str())
+                        && !out.contains(&i)
+                    {
+                        out.push(i);
                     }
                 }
             }
@@ -1097,10 +1097,10 @@ fn facts_of(
                     transparent = true;
                     capture_get_key = Some(capture_slot_key(idx));
                 }
-            } else if is_capture_set_callee(callee) {
-                if let Some(idx) = literal_capture_idx(args) {
-                    stores_to = Some(capture_slot_key(idx));
-                }
+            } else if is_capture_set_callee(callee)
+                && let Some(idx) = literal_capture_idx(args)
+            {
+                stores_to = Some(capture_slot_key(idx));
             }
         }
         LlInst::CallIndirect {
@@ -1200,22 +1200,22 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
                 .split(|c: char| c == ',' || c.is_whitespace())
                 .next()
                 .unwrap_or("");
-            if let (Some(d), Some(p)) = (result.clone(), reloadable_ptr(ptr, slots)) {
-                if let Some(t) = static_llvm_type(ty) {
-                    load_of = Some((d, t, p));
-                }
+            if let (Some(d), Some(p)) = (result.clone(), reloadable_ptr(ptr, slots))
+                && let Some(t) = static_llvm_type(ty)
+            {
+                load_of = Some((d, t, p));
             }
         }
     }
-    if rhs.starts_with("store ") {
-        if let Some((_, ptr_rest)) = rhs.rsplit_once(", ptr ") {
-            let ptr = ptr_rest
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .next()
-                .unwrap_or("");
-            if !ptr.is_empty() {
-                stores_to = Some(ptr.to_string());
-            }
+    if rhs.starts_with("store ")
+        && let Some((_, ptr_rest)) = rhs.rsplit_once(", ptr ")
+    {
+        let ptr = ptr_rest
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        if !ptr.is_empty() {
+            stores_to = Some(ptr.to_string());
         }
     }
     // A pure bit op, in rendered form. Opcode-anchored at the start of the RHS
@@ -1288,10 +1288,10 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
                         transparent = true;
                         capture_get_key = Some(capture_slot_key(&idx));
                     }
-                } else if is_capture_set_callee(&name) {
-                    if let Some(idx) = raw_call_literal_arg(rhs, &name, 1) {
-                        stores_to = Some(capture_slot_key(&idx));
-                    }
+                } else if is_capture_set_callee(&name)
+                    && let Some(idx) = raw_call_literal_arg(rhs, &name, 1)
+                {
+                    stores_to = Some(capture_slot_key(&idx));
                 }
                 is_collecting(gc, &name)
             }

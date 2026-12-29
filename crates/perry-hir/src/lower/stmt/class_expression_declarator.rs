@@ -63,7 +63,6 @@ pub(crate) fn lower_class_expression_declarator(
 /// registered under the binding's name, so `new BindName(..)` and `instanceof`
 /// resolve statically; `display_name` is its `.name` when that differs.
 /// `own_name` is the class's inner binding, visible only inside its body.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_class_value_binding(
     ctx: &mut LoweringContext,
     module: &mut Module,

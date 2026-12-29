@@ -36,21 +36,21 @@ pub(crate) fn try_lower_fetch_chain(
     } = object
     {
         // Chain `<Response>.headers.<method>(...)` where chain_method == "headers".
-        if chain_mod == "fetch" && chain_method == "headers" {
-            if let Some(val) =
+        if chain_mod == "fetch"
+            && chain_method == "headers"
+            && let Some(val) =
                 lower_fetch_native_method(ctx, "Headers", property, Some(object), args)?
-            {
-                return Ok(Some(val));
-            }
+        {
+            return Ok(Some(val));
         }
         // Chain `<Response>.clone().<method>(...)` — dispatch as a
         // fetch method on the cloned handle.
-        if chain_mod == "fetch" && chain_method == "clone" {
-            if let Some(val) =
+        if chain_mod == "fetch"
+            && chain_method == "clone"
+            && let Some(val) =
                 lower_fetch_native_method(ctx, "fetch", property, Some(object), args)?
-            {
-                return Ok(Some(val));
-            }
+        {
+            return Ok(Some(val));
         }
     }
     // Chain `new Response(...).text()` / `.json()` etc.

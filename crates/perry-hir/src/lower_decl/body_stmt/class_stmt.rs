@@ -427,13 +427,11 @@ pub(super) fn lower_class_decl_stmt(
                 ast::Expr::Member(_) => false,
                 _ => true,
             };
-            if dynamic_parent {
-                if let Ok(expr) = lower_expr(ctx, super_class) {
-                    result.push(Stmt::Expr(Expr::RegisterClassParentDynamic {
-                        class_name,
-                        parent_expr: Box::new(expr),
-                    }));
-                }
+            if dynamic_parent && let Ok(expr) = lower_expr(ctx, super_class) {
+                result.push(Stmt::Expr(Expr::RegisterClassParentDynamic {
+                    class_name,
+                    parent_expr: Box::new(expr),
+                }));
             }
         }
     }

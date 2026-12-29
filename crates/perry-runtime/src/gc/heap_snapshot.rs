@@ -199,7 +199,7 @@ unsafe fn node_label(rec: &NodeRec) -> (u32, String) {
         }
         crate::gc_object_type_pat!() => {
             let obj = rec.user as *const crate::object::ObjectHeader;
-            let class_id = (*obj).class_id;
+            let class_id = crate::object::member_class_id((*obj).class_id);
             let name = if class_id != 0 {
                 crate::object::class_name_for_id(class_id).unwrap_or_else(|| "Object".to_string())
             } else {
@@ -329,7 +329,7 @@ pub(crate) fn gc_build_v8_heap_snapshot_json_with_format(format: HeapSnapshotFor
     // forces a full GC).
     //
     // The collection runs on precise roots like every other one: a top-level local that
-    // is unrooted here is the bug `scripts/gc_root_dominance_check.py` gates.
+    // is unrooted here is the bug `scripts/gc/gc_root_dominance_check.py` gates.
     js_gc_collect();
 
     // Free-list slots are dead-but-unreclaimed space inside live

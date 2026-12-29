@@ -31,9 +31,10 @@ unsafe extern "C" {
         host_len: u32,
         port: i32,
         address_type: i32,
-        rr: i32,
+        mode: i32,
     ) -> i32;
     fn perry_cluster_worker_recv_fd(key_id: u32) -> i32;
+    #[cfg(unix)]
     fn perry_cluster_compute_key_id(
         host_ptr: *const u8,
         host_len: u32,
@@ -55,6 +56,7 @@ pub(crate) fn worker_query_listen(
     port: i32,
     address_type: i32,
     rr: bool,
+    ipv6_only: bool,
 ) -> Option<u16> {
     let resolved = unsafe {
         perry_cluster_worker_query_listen(
@@ -62,7 +64,7 @@ pub(crate) fn worker_query_listen(
             host.len() as u32,
             port,
             address_type,
-            if rr { 1 } else { 0 },
+            i32::from(rr) | i32::from(ipv6_only) << 1,
         )
     };
     if (0..=u16::MAX as i32).contains(&resolved) {
@@ -74,6 +76,7 @@ pub(crate) fn worker_query_listen(
 
 /// Routing key id for a resolved address — must match the primary's fd-frame
 /// tag for fds to land in this worker's queue.
+#[cfg(unix)]
 pub(crate) fn compute_key_id(host: &str, port: u16, address_type: i32) -> u32 {
     unsafe {
         perry_cluster_compute_key_id(host.as_ptr(), host.len() as u32, port as i32, address_type)

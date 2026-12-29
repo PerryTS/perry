@@ -158,10 +158,10 @@ fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
         let property = crate::array::js_array_get_f64(array(), i);
         let key = unsafe { crate::object::js_to_property_key(property) };
         // A symbol names no column.
-        if let Some(name) = jsvalue_string_content(key) {
-            if !names.contains(&name) {
-                names.push(name);
-            }
+        if let Some(name) = jsvalue_string_content(key)
+            && !names.contains(&name)
+        {
+            names.push(name);
         }
     }
     Some(names)
@@ -175,7 +175,7 @@ fn own_key_names(value: f64) -> Vec<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let keys = scope.root_raw_const_ptr(crate::object::js_object_keys_value(value));
     let key_at = |i| keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, i));
-    (0..keys.with_const_ptr(|keys| crate::array::js_array_length(keys)))
+    (0..keys.with_const_ptr(crate::array::js_array_length))
         .filter_map(|i| jsvalue_string_content(key_at(i)))
         .collect()
 }
@@ -204,7 +204,7 @@ fn is_row_object(value: f64) -> bool {
         return true;
     }
     let value = JSValue::from_bits(value.to_bits());
-    value.is_reference() && !crate::symbol::is_registered_symbol(value.reference_payload() as usize)
+    value.is_reference() && !crate::symbol::is_registered_symbol(value.reference_payload())
 }
 
 /// Node's walk of a table of rows: one line per own key of `data`, one column

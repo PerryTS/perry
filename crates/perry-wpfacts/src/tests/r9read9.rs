@@ -150,13 +150,13 @@ console.log(a.length, a.tag);",
 /// writer.
 #[test]
 fn r9read9_n7_index_setter_kept() {
-    let pf = facts(&format!(
-        "class W {{ x = 1; name = \"w\"; set 0(v: any) {{ this.name = String(v); }} }}
+    let pf = facts(
+        "class W { x = 1; name = \"w\"; set 0(v: any) { this.name = String(v); } }
 const o: any = new W();
 const n = Number(process.argv[2] ?? \"0\");
 o[n] = 7;
-console.log(o.name);"
-    ));
+console.log(o.name);",
+    );
     assert!(row(&pf, "W", "name").0 > 0);
 }
 

@@ -83,13 +83,11 @@ pub(crate) fn emit_stream_event_rooted(
             known_list = Some(handler);
         }
     }
-    if is_error {
-        if let Some(first) = arg_handles.with_live(|args| args.first().copied()) {
-            let first = scope.root_nanbox_f64(first);
-            let key = super::super::hidden_error_key();
-            super::super::set_hidden_value(stream_h.get_nanbox_f64(), key, first.get_nanbox_f64());
-            super::super::refresh_readable_aborted_flag(stream_h.get_nanbox_f64());
-        }
+    if is_error && let Some(first) = arg_handles.with_live(|args| args.first().copied()) {
+        let first = scope.root_nanbox_f64(first);
+        let key = super::super::hidden_error_key();
+        super::super::set_hidden_value(stream_h.get_nanbox_f64(), key, first.get_nanbox_f64());
+        super::super::refresh_readable_aborted_flag(stream_h.get_nanbox_f64());
     }
     if let Some(list) = known_list {
         return emit_to_list(scope, stream_h, event_h, arg_handles, list, false);

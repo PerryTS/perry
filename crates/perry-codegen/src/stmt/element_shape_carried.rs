@@ -168,7 +168,6 @@ pub(super) fn expr_reads_local(expr: &Expr, id: u32) -> bool {
 }
 
 /// Match the body's first statement as `carried = <affine over carried> % m`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn match_carried_update(
     ctx: &FnCtx<'_>,
     stmt: &Stmt,

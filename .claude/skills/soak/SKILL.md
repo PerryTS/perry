@@ -8,7 +8,7 @@ description: Manages the repo's supply-chain soak window (SOAK_DAYS) — checks 
 One rule: a release must be at least `SOAK_DAYS` old before this repo
 adopts it. The delay gives the ecosystem time to catch a malicious or
 yanked release before we ever install it. The window is defined exactly
-once — read the current value from `scripts/soak/constants.mts` and never
+once — read the current value from `scripts/deps/soak/constants.mts` and never
 hardcode it elsewhere. Every surface derives from or is parity-checked
 against it:
 
@@ -21,7 +21,7 @@ against it:
 | `external-tools.json` | `soakBypass` annotations | days |
 | `.github/dependabot.yml` | `cooldown.default-days` per update block | days |
 
-## Commands (package.json scripts — the code lives in `scripts/soak/`)
+## Commands (package.json scripts — the code lives in `scripts/deps/soak/`)
 
 - `npm run soak` — parity-check every surface (CI-gated: `soak-gate` job
   in security-audit.yml, always-run)
@@ -42,7 +42,7 @@ both exit 0 — the same gates CI runs. Re-run them after every fix.
 
 ## Change the window (one place)
 
-1. Edit `SOAK_DAYS` in `scripts/soak/constants.mts`.
+1. Edit `SOAK_DAYS` in `scripts/deps/soak/constants.mts`.
 2. `npm run soak:fix` (rewrites cargo/npmrc/yaml and drifted dependabot
    values; taze follows by import). A dependabot block with NO cooldown
    at all is a check finding fixed by hand — add the two lines where the
@@ -77,7 +77,7 @@ object in `external-tools.json`.
 
 ## Maintaining this skill
 
-`scripts/soak/` is the law; this file only documents it — when they
+`scripts/deps/soak/` is the law; this file only documents it — when they
 disagree, fix this file. When editing, follow Anthropic's guidance:
 
 - [Prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)

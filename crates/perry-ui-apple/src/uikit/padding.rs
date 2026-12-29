@@ -128,47 +128,47 @@ pub fn set_edge_insets(view: &UIView, top: f64, left: f64, bottom: f64, right: f
             return;
         }
 
-        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIStackView") {
-            if view.isKindOfClass(cls) {
-                let _: () = msg_send![view, setLayoutMarginsRelativeArrangement: true];
-                let _: () = msg_send![view, setDirectionalLayoutMargins: insets];
-                return;
-            }
+        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIStackView")
+            && view.isKindOfClass(cls)
+        {
+            let _: () = msg_send![view, setLayoutMarginsRelativeArrangement: true];
+            let _: () = msg_send![view, setDirectionalLayoutMargins: insets];
+            return;
         }
 
         // UITextView is a UIScrollView subclass, so it must be tested first:
         // textContainerInset pads the text while contentInset moves scrolling.
-        if let Some(cls) = objc2::runtime::AnyClass::get(c"UITextView") {
-            if view.isKindOfClass(cls) {
-                let _: () = msg_send![view, setTextContainerInset: insets];
-                return;
-            }
+        if let Some(cls) = objc2::runtime::AnyClass::get(c"UITextView")
+            && view.isKindOfClass(cls)
+        {
+            let _: () = msg_send![view, setTextContainerInset: insets];
+            return;
         }
 
-        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIButton") {
-            if view.isKindOfClass(cls) {
-                let button = &*(view as *const UIView as *const UIButton);
-                if button.respondsToSelector(sel!(configuration)) {
-                    if let Some(configuration) = button.configuration() {
-                        configuration.setContentInsets(NSDirectionalEdgeInsets {
-                            top,
-                            leading: left,
-                            bottom,
-                            trailing: right,
-                        });
-                        button.setConfiguration(Some(&configuration));
-                        return;
-                    }
-                }
-                let _: () = msg_send![view, setContentEdgeInsets: insets];
+        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIButton")
+            && view.isKindOfClass(cls)
+        {
+            let button = &*(view as *const UIView as *const UIButton);
+            if button.respondsToSelector(sel!(configuration))
+                && let Some(configuration) = button.configuration()
+            {
+                configuration.setContentInsets(NSDirectionalEdgeInsets {
+                    top,
+                    leading: left,
+                    bottom,
+                    trailing: right,
+                });
+                button.setConfiguration(Some(&configuration));
                 return;
             }
+            let _: () = msg_send![view, setContentEdgeInsets: insets];
+            return;
         }
 
-        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIScrollView") {
-            if view.isKindOfClass(cls) {
-                let _: () = msg_send![view, setContentInset: insets];
-            }
+        if let Some(cls) = objc2::runtime::AnyClass::get(c"UIScrollView")
+            && view.isKindOfClass(cls)
+        {
+            let _: () = msg_send![view, setContentInset: insets];
         }
     }
 }

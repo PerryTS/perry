@@ -39,7 +39,7 @@
 //! no scanner to rewrite. So the latch's completeness is load-bearing and is
 //! enforced three ways, not asserted in prose:
 //!
-//! * **Statically, at every write site.** `scripts/gc_pin_sites.py` (run in
+//! * **Statically, at every write site.** `scripts/check/gc_pin_sites.py` (run in
 //!   `lint`) fails on any source line that sets the pinned bit outside
 //!   [`pin_object`], and equally on an allowlist entry that no longer matches
 //!   anything. It deliberately matches both the named-constant form
@@ -392,7 +392,7 @@ pub(super) fn header_incoherence(obj_type: u8, size: u32, flags: u8) -> Option<S
         ));
     }
     let total = size as usize;
-    if total < GC_HEADER_SIZE || total > super::copying::MAX_YOUNG_MOVE_BYTES {
+    if !(GC_HEADER_SIZE..=super::copying::MAX_YOUNG_MOVE_BYTES).contains(&total) {
         return Some(format!(
             "size={total} is outside the range a nursery-resident object can \
              have ({GC_HEADER_SIZE}..={})",
@@ -410,7 +410,7 @@ pub(super) fn header_incoherence(obj_type: u8, size: u32, flags: u8) -> Option<S
 ///
 /// It was, and the cause it named was wrong. #7645's original text asserted
 /// "some site sets `GC_FLAG_PINNED` without going through `gc::pin_object`"
-/// and told the reader to run `scripts/gc_pin_sites.py`. On the tree where the
+/// and told the reader to run `scripts/check/gc_pin_sites.py`. On the tree where the
 /// abort was next observed (#7990, zod dep-corpus, ~1 run in 16) that tool
 /// reports **OK** — every pin does originate in `pin_object`, and both of its
 /// allowlisted exceptions are test-only and unreachable from a user program.
@@ -588,7 +588,7 @@ pub(super) fn pinned_young_move_report(
             now. `gc/pin.rs` rests on spaces never flowing backwards.\n   \
          4. the preflight-skip decision (`preflight_walks_decided`, gc/copying.rs) is \
             wrong even though the latch is complete.\n   \
-         5. LAST: a pin site outside `gc::pin_object`. `python3 scripts/gc_pin_sites.py` \
+         5. LAST: a pin site outside `gc::pin_object`. `python3 scripts/check/gc_pin_sites.py` \
             decides this one, and on a clean tree it answers OK — which is why #7645's \
             original text naming it as THE cause was misleading (#7990).",
     );

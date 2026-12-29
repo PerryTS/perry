@@ -35,10 +35,11 @@ pub(crate) fn forward_referenced_nested_generators(
 ) -> std::collections::HashSet<String> {
     let mut declared: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for (index, stmt) in stmts.iter().enumerate() {
-        if let ast::Stmt::Decl(ast::Decl::Fn(decl)) = stmt {
-            if decl.function.is_generator && decl.function.body.is_some() {
-                declared.insert(decl.ident.sym.as_ref(), index);
-            }
+        if let ast::Stmt::Decl(ast::Decl::Fn(decl)) = stmt
+            && decl.function.is_generator
+            && decl.function.body.is_some()
+        {
+            declared.insert(decl.ident.sym.as_ref(), index);
         }
     }
     let mut forward = std::collections::HashSet::new();

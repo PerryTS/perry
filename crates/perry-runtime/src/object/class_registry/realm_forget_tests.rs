@@ -26,7 +26,7 @@ fn register(cid: u32, name: &[u8]) {
         crate::object::js_register_class_name(cid, name.as_ptr(), name.len() as u32);
         crate::object::js_register_class_length(cid, 0);
         let info = crate::fn_info!(entry_a, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE))
-            as *const crate::closure::JsFunctionInfo as usize;
+            as usize;
         super::js_register_class_method_with_entry(
             cid as i64,
             b"m".as_ptr(),

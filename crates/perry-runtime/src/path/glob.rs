@@ -440,11 +440,11 @@ fn nesting(s: &str, open_byte: u8, close_byte: u8) -> usize {
     for (i, &c) in b.iter().enumerate() {
         if c == open_byte {
             open.push(i);
-        } else if c == close_byte {
-            if let Some(j) = open.pop() {
-                matched[i] = true;
-                matched[j] = true;
-            }
+        } else if c == close_byte
+            && let Some(j) = open.pop()
+        {
+            matched[i] = true;
+            matched[j] = true;
         }
     }
     let (mut depth, mut max) = (0usize, 0);

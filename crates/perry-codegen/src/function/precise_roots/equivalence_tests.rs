@@ -117,36 +117,36 @@ pub(super) fn reference_lower_roots_for_rs4gc(
 
         let mut handled = false;
         for ptr in root_ptrs {
-            if let Some(rest) = trimmed.strip_prefix("store i64 ") {
-                if let Some(value) = rest.strip_suffix(&format!(", ptr {ptr}")) {
-                    let value = value.trim();
-                    if value == "0" {
-                        out.push_str(&format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
-                    } else {
-                        cast_counter += 1;
-                        out.push_str(&format!(
-                            "  %rs4gc.b{cast_counter} = or i64 {value}, 9222527611924643840\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
-                        ));
-                    }
-                    handled = true;
-                    break;
-                }
-            }
-            if let Some(rest) = trimmed.strip_prefix("store double ") {
-                if let Some(value) = rest.strip_suffix(&format!(", ptr {ptr}")) {
-                    let value = value.trim();
-                    if value == "0.0" {
-                        out.push_str(&format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
-                        handled = true;
-                        break;
-                    }
+            if let Some(rest) = trimmed.strip_prefix("store i64 ")
+                && let Some(value) = rest.strip_suffix(&format!(", ptr {ptr}"))
+            {
+                let value = value.trim();
+                if value == "0" {
+                    out.push_str(&format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
+                } else {
                     cast_counter += 1;
                     out.push_str(&format!(
-                        "  %rs4gc.b{cast_counter} = bitcast double {value} to i64\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
-                    ));
+                            "  %rs4gc.b{cast_counter} = or i64 {value}, 9222527611924643840\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
+                        ));
+                }
+                handled = true;
+                break;
+            }
+            if let Some(rest) = trimmed.strip_prefix("store double ")
+                && let Some(value) = rest.strip_suffix(&format!(", ptr {ptr}"))
+            {
+                let value = value.trim();
+                if value == "0.0" {
+                    out.push_str(&format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
                     handled = true;
                     break;
                 }
+                cast_counter += 1;
+                out.push_str(&format!(
+                        "  %rs4gc.b{cast_counter} = bitcast double {value} to i64\n  %rs4gc.s{cast_counter} = call ptr addrspace(1) asm \"\", \"=r,0\"(i64 %rs4gc.b{cast_counter}) nounwind \"gc-leaf-function\"\n  store ptr addrspace(1) %rs4gc.s{cast_counter}, ptr {ptr}\n"
+                    ));
+                handled = true;
+                break;
             }
             if trimmed
                 == format!(
@@ -208,20 +208,22 @@ pub(super) fn reference_lower_roots_for_rs4gc(
             out.push_str(" \"gc-leaf-function\"\n");
             continue;
         }
-        if is_call && trimmed.ends_with(')') && !trimmed.contains(" asm ") {
-            if let Some(callee) = direct_callee_name(line) {
-                let leaf = match gc.classify_direct_callee(callee) {
-                    crate::gc_call_effects::GcCallEffect::CannotCollect => true,
-                    crate::gc_call_effects::GcCallEffect::AllocNoReentry => {
-                        crate::codegen::helpers::gc_safepoint_only_contract_enabled()
-                    }
-                    crate::gc_call_effects::GcCallEffect::Unknown => false,
-                };
-                if leaf && !callee.starts_with("llvm.") {
-                    out.push_str(line.trim_end());
-                    out.push_str(" \"gc-leaf-function\"\n");
-                    continue;
+        if is_call
+            && trimmed.ends_with(')')
+            && !trimmed.contains(" asm ")
+            && let Some(callee) = direct_callee_name(line)
+        {
+            let leaf = match gc.classify_direct_callee(callee) {
+                crate::gc_call_effects::GcCallEffect::CannotCollect => true,
+                crate::gc_call_effects::GcCallEffect::AllocNoReentry => {
+                    crate::codegen::helpers::gc_safepoint_only_contract_enabled()
                 }
+                crate::gc_call_effects::GcCallEffect::Unknown => false,
+            };
+            if leaf && !callee.starts_with("llvm.") {
+                out.push_str(line.trim_end());
+                out.push_str(" \"gc-leaf-function\"\n");
+                continue;
             }
         }
 

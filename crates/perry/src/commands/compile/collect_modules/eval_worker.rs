@@ -35,11 +35,11 @@ pub(super) fn materialize_eval_worker_source(source: &str) -> Result<String> {
     let path = dir.join(format!("perry-eval-worker-{hex}.js"));
 
     // Reuse only if the existing file's bytes match exactly.
-    if let Ok(existing) = fs::read(&path) {
-        if existing == source.as_bytes() {
-            reads::note_written(&path);
-            return Ok(path.to_string_lossy().into_owned());
-        }
+    if let Ok(existing) = fs::read(&path)
+        && existing == source.as_bytes()
+    {
+        reads::note_written(&path);
+        return Ok(path.to_string_lossy().into_owned());
     }
 
     // Write to a unique temp file, then atomically rename into place.

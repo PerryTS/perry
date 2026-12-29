@@ -140,7 +140,7 @@ pub(super) fn contains(desc: *const PerryLayoutDesc) -> bool {
     let address = desc as usize;
     address >= start
         && address < end
-        && (address - start) % std::mem::size_of::<PerryLayoutDesc>() == 0
+        && (address - start).is_multiple_of(std::mem::size_of::<PerryLayoutDesc>())
 }
 
 #[inline]
@@ -148,7 +148,7 @@ pub(super) fn literal_index(desc: *const PerryLayoutDesc) -> Option<u32> {
     let (start, end) = bounds();
     let address = desc as usize;
     let size = std::mem::size_of::<PerryLayoutDesc>();
-    if address < start || address >= end || (address - start) % size != 0 {
+    if address < start || address >= end || !(address - start).is_multiple_of(size) {
         return None;
     }
     let eager = count(layout_bounds());
@@ -177,10 +177,10 @@ pub(super) fn check_image_indices() {
 pub(super) unsafe fn registered_for_birth(desc: *const PerryLayoutDesc) -> Option<u32> {
     let index = literal_index(desc)?;
     let current = registered_layout_id(load_layout_id(desc));
-    if let Some(id) = current {
-        if super::super::shapes::shape_descriptor_for_word(LayoutWord(id)).is_some() {
-            return Some(id);
-        }
+    if let Some(id) = current
+        && super::super::shapes::shape_descriptor_for_word(LayoutWord(id)).is_some()
+    {
+        return Some(id);
     }
     first_birth(desc, index)
 }
@@ -242,6 +242,15 @@ extern "C" fn perry_alloc_literal_layout_from(
     fp: usize,
 ) -> *mut ObjectHeader {
     unsafe { perry_alloc_literal_layout_body(desc, Some(crate::gc::WalkOrigin { pc, sp, fp })) }
+}
+
+/// [`perry_alloc_literal_layout`] for a caller in the runtime, whose frame is
+/// no compiled code's: a collection finds its roots by the ordinary walk.
+///
+/// # Safety
+/// As [`perry_alloc_literal_layout`].
+pub(crate) unsafe fn alloc_literal_layout(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
+    unsafe { perry_alloc_literal_layout_body(desc, None) }
 }
 
 unsafe fn perry_alloc_literal_layout_body(

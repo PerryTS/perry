@@ -548,6 +548,42 @@ pub(crate) fn forget_for_tests() {
     IMAGE_REMEMBERED.with(|set| set.borrow_mut().clear());
 }
 
+pub(super) unsafe fn visit_leaf_service_roots(mut visit: impl FnMut(u64)) {
+    for header in image_remembered_headers() {
+        visit_cell_slots(header, &mut |slot| visit(slot.read()));
+    }
+}
+
+/// Visit only the words owned by the image cell, by offset from its header.
+/// Shape and prototype roots live outside the bytes copied into the image.
+///
+/// # Safety
+/// `header` addresses a live cell and the visitor must not collect.
+pub(crate) unsafe fn visit_own_slots(header: usize, mut visit: impl FnMut(usize, u64)) {
+    unsafe {
+        visit_cell_slots_raw(header as *mut GcHeader, &mut |slot, bits, own| {
+            if own {
+                visit(slot - header, bits);
+            }
+        });
+    }
+}
+
+/// The traced slots of `header` as (slot address, word, parent owned), for
+/// the image run. A slot that is not parent owned is a runtime root the
+/// receiver's tracing also emits (its shape record's keys and prototype
+/// words): it lives in that record, outside the cell.
+pub(crate) unsafe fn visit_cell_slots_raw(
+    header: *mut GcHeader,
+    visit: &mut dyn FnMut(usize, u64, bool),
+) {
+    unsafe {
+        visit_cell_slots(header, &mut |slot| {
+            visit(slot.slot as usize, slot.read(), slot.is_parent_owned())
+        })
+    }
+}
+
 /// Test-only knockouts: each disables one clause of the image contract so its
 /// test can show the failure the clause prevents (a test must be able to
 /// fail).
@@ -612,41 +648,5 @@ pub(crate) mod sabotage {
             let prior = self.0;
             KNOCKED.with(|k| k.set(prior));
         }
-    }
-}
-
-pub(super) unsafe fn visit_leaf_service_roots(mut visit: impl FnMut(u64)) {
-    for header in image_remembered_headers() {
-        visit_cell_slots(header, &mut |slot| visit(slot.read()));
-    }
-}
-
-/// Visit only the words owned by the image cell, by offset from its header.
-/// Shape and prototype roots live outside the bytes copied into the image.
-///
-/// # Safety
-/// `header` addresses a live cell and the visitor must not collect.
-pub(crate) unsafe fn visit_own_slots(header: usize, mut visit: impl FnMut(usize, u64)) {
-    unsafe {
-        visit_cell_slots_raw(header as *mut GcHeader, &mut |slot, bits, own| {
-            if own {
-                visit(slot - header, bits);
-            }
-        });
-    }
-}
-
-/// The traced slots of `header` as (slot address, word, parent owned), for
-/// the image run. A slot that is not parent owned is a runtime root the
-/// receiver's tracing also emits (its shape record's keys and prototype
-/// words): it lives in that record, outside the cell.
-pub(crate) unsafe fn visit_cell_slots_raw(
-    header: *mut GcHeader,
-    visit: &mut dyn FnMut(usize, u64, bool),
-) {
-    unsafe {
-        visit_cell_slots(header, &mut |slot| {
-            visit(slot.slot as usize, slot.read(), slot.is_parent_owned())
-        })
     }
 }

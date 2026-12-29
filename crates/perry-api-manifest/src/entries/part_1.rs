@@ -40,6 +40,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     method("better-sqlite3", "close", true, None),
     method("better-sqlite3", "pragma", true, None),
     method("better-sqlite3", "transaction", true, None),
+    method("better-sqlite3", "function", true, None),
+    method("better-sqlite3", "aggregate", true, None),
     method("better-sqlite3", "serialize", true, None),
     method("better-sqlite3", "loadExtension", true, None),
     method("better-sqlite3", "defaultSafeIntegers", true, None),

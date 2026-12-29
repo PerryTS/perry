@@ -7,7 +7,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { SOAK_DAYS, addDaysIso, todayIso } from '../../../scripts/soak/constants.mts'
+import { SOAK_DAYS, addDaysIso, todayIso } from '../../../scripts/deps/soak/constants.mts'
 import {
   checkDockerPrebake,
   checkPins,
@@ -18,8 +18,8 @@ import {
   main,
   pruneExpiredSoakBypasses,
   staleBypasses,
-} from '../../../scripts/soak/external-tools.mts'
-import { DOCKER_PREBAKE, EXTERNAL_TOOLS_JSON, REPO_ROOT, SURFACES } from '../../../scripts/soak/paths.mts'
+} from '../../../scripts/deps/soak/external-tools.mts'
+import { DOCKER_PREBAKE, EXTERNAL_TOOLS_JSON, REPO_ROOT, SURFACES } from '../../../scripts/deps/soak/paths.mts'
 
 const GOOD_SRI =
   'sha512-waLrsPG2a7EOv0XuvXDQZGgCZ4MTtOfZh8TmGbM6gn2B6Nh6HI+15jaoKdAS9wgdTyIqTuqU+O+NtVYd+kuFaA=='
@@ -268,7 +268,7 @@ test('main --print-bin and --check are read-only and exit 0', async () => {
 // End to end through the entrypoint guard: the CLI must resolve as main
 // (realpath + file URL) and exit 0 on the tracked manifest.
 test('CLI: node external-tools.mts --check exits 0', () => {
-  const script = fileURLToPath(new URL('../../../scripts/soak/external-tools.mts', import.meta.url))
+  const script = fileURLToPath(new URL('../../../scripts/deps/soak/external-tools.mts', import.meta.url))
   const res = spawnSync(process.execPath, [script, '--check'], { encoding: 'utf8' })
   assert.equal(res.status, 0, res.stderr)
 })

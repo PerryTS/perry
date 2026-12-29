@@ -12,7 +12,7 @@
 // `define-properties-key-rooting.ts` — deliberately a separate
 // program, see the note at the bottom of that file.)
 //
-// Why this class needs a hand-built probe: `scripts/gc_root_dominance_check.py`
+// Why this class needs a hand-built probe: `scripts/gc/gc_root_dominance_check.py`
 // reads emitted LLVM IR, and a Rust-side container is structurally invisible to
 // it. Nothing faults at the collection either — the nursery recycles the bytes
 // and the stale word reads a valid but unrelated object, so the failure surfaces

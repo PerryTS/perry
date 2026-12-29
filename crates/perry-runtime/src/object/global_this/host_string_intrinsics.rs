@@ -216,9 +216,9 @@ fn converted(args: &[f64], plain_call: bool) -> f64 {
         return text("");
     };
     if plain_call && unsafe { crate::symbol::js_is_symbol(value) } != 0 {
-        return crate::value::js_nanbox_string(
-            unsafe { crate::symbol::js_symbol_to_string(value) } as i64,
-        );
+        return crate::value::js_nanbox_string(unsafe {
+            crate::symbol::js_symbol_to_string(value)
+        });
     }
     to_string(value)
 }

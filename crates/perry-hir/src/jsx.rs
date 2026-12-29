@@ -125,14 +125,13 @@ fn react_create_element_call(
     // a shadowing local wins, otherwise the imported-function registration.
     let object = if let Some(id) = ctx.lookup_local(&react_local) {
         Expr::LocalGet(id)
-    } else if let Some(orig) = ctx.lookup_imported_func(&react_local) {
+    } else {
+        let orig = ctx.lookup_imported_func(&react_local)?;
         Expr::ExternFuncRef {
             name: orig.to_string(),
             param_types: Vec::new(),
             return_type: Type::Any,
         }
-    } else {
-        return None;
     };
     Some(Expr::Call {
         byte_end: 0,

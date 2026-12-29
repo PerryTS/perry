@@ -263,10 +263,10 @@ pub extern "C" fn js_string_concat_box(l_value: f64, r_value: f64) -> f64 {
     // Two short ASCII strings whose join fits inline: built from the bits,
     // the same value the general path would build (see `short_pair`). The
     // general path sits behind a call so this arm pays none of its frame.
-    if super::short_pair::short_pairs_enabled() {
-        if let Some(joined) = super::short_pair::concat_short_pair(l_value, r_value) {
-            return joined;
-        }
+    if super::short_pair::short_pairs_enabled()
+        && let Some(joined) = super::short_pair::concat_short_pair(l_value, r_value)
+    {
+        return joined;
     }
     if let Some(joined) = super::growing::switched_append(l_value, r_value) {
         return joined;
@@ -776,7 +776,7 @@ fn concat_byte_parts(mut l: ConcatPart, mut r: ConcatPart) -> f64 {
                 l.data = string_data(left_now);
             }
             if !r.owner.is_null() {
-                r.data = right.with_const_ptr::<StringHeader, _>(|right| string_data(right));
+                r.data = right.with_const_ptr::<StringHeader, _>(string_data);
             }
             storage
         }
@@ -1133,10 +1133,9 @@ fn concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
     if (-9_999.0..=99_999.0).contains(&value)
         && is_valid_string_ptr(prefix)
         && unsafe { (*prefix).byte_len } == 0
+        && let Some(sso) = crate::string::small_integer_sso_bits(value)
     {
-        if let Some(sso) = crate::string::small_integer_sso_bits(value) {
-            return f64::from_bits(sso);
-        }
+        return f64::from_bits(sso);
     }
     // The range test plus the `as u32` round trip replace `fract() == 0.0`,
     // which on the baseline x86-64 target is a libm `trunc` call (#10762). NaN
@@ -1608,8 +1607,7 @@ fn concat_primitive_rooted_copy<const MAX_PARTS: usize>(
                 continue;
             }
             if let Some(handle) = handles[i] {
-                piece_ptrs[i] =
-                    handle.with_const_ptr::<StringHeader, _>(|piece| string_data(piece));
+                piece_ptrs[i] = handle.with_const_ptr::<StringHeader, _>(string_data);
             }
             ptr::copy_nonoverlapping(piece_ptrs[i], cursor, len);
             cursor = cursor.add(len);

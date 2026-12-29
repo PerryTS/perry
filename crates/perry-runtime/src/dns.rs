@@ -279,11 +279,11 @@ fn normalize_dns_server(server: &str) -> Option<String> {
         return Some(format_ipv6_server(ip, port));
     }
 
-    if let Some((host, port)) = server.rsplit_once(':') {
-        if !host.contains(':') {
-            let ip = host.parse::<Ipv4Addr>().ok()?;
-            return Some(format_ipv4_server(ip, Some(parse_port(port)?)));
-        }
+    if let Some((host, port)) = server.rsplit_once(':')
+        && !host.contains(':')
+    {
+        let ip = host.parse::<Ipv4Addr>().ok()?;
+        return Some(format_ipv4_server(ip, Some(parse_port(port)?)));
     }
 
     None
@@ -401,22 +401,22 @@ fn invalid_arg_value_received(value: f64) -> String {
 fn type_error_value(message: &str, code: &'static str) -> crate::error::CoreError {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
-    let err = crate::error::CoreError::type_error(msg);
-    err
+
+    crate::error::CoreError::type_error(msg)
 }
 
 fn range_error_value(message: &str, code: &'static str) -> crate::error::CoreError {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
-    let err = crate::error::CoreError::range_error(msg);
-    err
+
+    crate::error::CoreError::range_error(msg)
 }
 
 fn plain_error_value(message: &str, code: &'static str) -> crate::error::CoreError {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, code);
-    let err = crate::error::CoreError::error(msg);
-    err
+
+    crate::error::CoreError::error(msg)
 }
 
 fn throw_error_value(value: crate::error::CoreError) -> ! {
@@ -739,8 +739,8 @@ fn dns_query_error_value(
     crate::node_submodules::register_error_code_pub(msg, code);
     crate::node_submodules::register_error_syscall(msg, syscall);
     crate::node_submodules::register_error_hostname(msg, hostname.to_string());
-    let err = crate::error::CoreError::error(msg);
-    err
+
+    crate::error::CoreError::error(msg)
 }
 
 fn resolve_error_value(kind: RecordKind, host: &str, err: DnsError) -> crate::error::CoreError {
@@ -883,7 +883,7 @@ fn parse_lookup_options(value: f64) -> Result<LookupOptions, crate::error::CoreE
 fn lookup_preserves_an_ipv6_zone_without_resolving_the_interface() {
     let literal = "fe80::1%lo0";
     for lookup in [lookup_addresses, deterministic_lookup_addresses] {
-        let addresses = lookup(literal, 0).ok().expect("scoped literal");
+        let addresses = lookup(literal, 0).expect("scoped literal");
         assert_eq!(addresses.len(), 1);
         assert_eq!(addresses[0].family, 6);
         assert_eq!(addresses[0].address, literal);
@@ -902,13 +902,11 @@ fn deterministic_lookup_addresses(
         });
     }
     let resolved_family = crate::net_validate::classify_ip(hostname);
-    if resolved_family != 0 {
-        if family == 0 || family == resolved_family {
-            return Ok(vec![ResolvedAddress {
-                address: hostname.to_string(),
-                family: resolved_family,
-            }]);
-        }
+    if resolved_family != 0 && (family == 0 || family == resolved_family) {
+        return Ok(vec![ResolvedAddress {
+            address: hostname.to_string(),
+            family: resolved_family,
+        }]);
     }
     Err(dns_not_found_error(hostname))
 }

@@ -439,8 +439,8 @@ fn seeds_with_the_same_keys_share_one_linkable_list_cell() {
         .filter(|line| line.starts_with("@perry_seed_list_") && !line.contains("_node = "))
     {
         let init = line
-            .splitn(2, "{ i8 ")
-            .nth(1)
+            .split_once("{ i8 ")
+            .map(|x| x.1)
             .unwrap_or_else(|| panic!("{line}"));
         let fields: Vec<&str> = init.split(", ").take(6).collect();
         assert_eq!(fields[4], fields[5], "length == capacity: {line}");
@@ -596,15 +596,12 @@ fn the_seed_image_links_each_prefix_once_in_first_use_order() {
     // The row's facts key is the shared fold of its born node (ordinal
     // 1 is node 2), two keys, two live slots.
     let want = perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_scalars(
-        perry_abi::facts::LIST_NODE_DOMAIN | 2,
-        2,
-        2,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
+        perry_abi::facts::ScalarFacts {
+            list: perry_abi::facts::LIST_NODE_DOMAIN | 2,
+            logical_key_count: 2,
+            live_inline_slot_count: 2,
+            ..Default::default()
+        },
     ));
     assert!(
         entries.contains(&format!("i32 1, i32 3, i64 {}, ", want as i64)),

@@ -42,7 +42,7 @@ mbx-deps:
 # unchanged dependencies. Explicit Cargo incremental mode disables that sharing.
 .PHONY: build-dev build-fast build-prod
 build-dev:
-	LLVM_SYS_231_PREFIX="$(LLVM_SYS_231_PREFIX)" RUSTFLAGS="$(PERRY_DEV_RUSTFLAGS)" sh scripts/setup-blaze.sh cargo build -p perry
+	LLVM_SYS_231_PREFIX="$(LLVM_SYS_231_PREFIX)" RUSTFLAGS="$(PERRY_DEV_RUSTFLAGS)" CARGO_BUILD_PROFILE=dev sh scripts/build/setup_blaze.sh cargo build -p perry
 
 build-fast: build-dev
 
@@ -53,5 +53,5 @@ build-prod:
 # before building. Both paths are explicit to avoid using the root filesystem.
 .PHONY: build-agent
 build-agent:
-	python3 scripts/check_zfs_build_storage.py
+	python3 scripts/build/zfs_storage.py
 	$(MAKE) build-dev

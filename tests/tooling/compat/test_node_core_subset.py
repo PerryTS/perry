@@ -9,7 +9,11 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "node_core_subset.py"
+TOOLING = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLING))
+from fake_program import write_program  # noqa: E402
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/test" / "node_core_subset.py"
 SPEC = importlib.util.spec_from_file_location("node_core_subset", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
@@ -47,19 +51,17 @@ class RunnerTests(unittest.TestCase):
             parallel.mkdir(parents=True)
             (parallel / "test-path-audit.js").write_text(source)
             calls = root / "compile-calls"
-            compiler = root / "perry"
             # The compiler double runs the same staged JS with Node. These
             # tests exercise runner classification, not compiler parity.
-            compiler.write_text(
-                f"#!{sys.executable}\n"
-                "import pathlib, shlex, sys\n"
+            compiler = write_program(root / "perry", (
+                "import pathlib, sys\n"
+                f"sys.path.insert(0, {str(TOOLING)!r})\n"
+                "from fake_program import write_program\n"
                 f"pathlib.Path({str(calls)!r}).touch()\n"
                 "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
-                "out.write_text('#!/bin/sh\\nexec node ' + "
-                "shlex.quote(sys.argv[2]) + '\\n')\n"
-                "out.chmod(0o755)\n"
-            )
-            compiler.chmod(0o755)
+                "write_program(out, 'import subprocess, sys\\n'\n"
+                "              f'sys.exit(subprocess.run([\"node\", {sys.argv[2]!r}]).returncode)')\n"
+            ))
             report = root / "report.json"
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--root", str(root),

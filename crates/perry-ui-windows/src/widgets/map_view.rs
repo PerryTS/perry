@@ -266,11 +266,11 @@ pub fn set_region(handle: i64, lat: f64, lon: f64, lat_span: f64, lon_span: f64)
         state.backend.as_ref().map(|backend| backend.map.clone())
     });
 
-    if let Some(map) = map {
-        if let Ok(center) = geopoint(lat, lon) {
-            let _ = map.SetCenter(center);
-            let _ = map.SetZoomLevel(zoom_from_span(lat_span, lon_span));
-        }
+    if let Some(map) = map
+        && let Ok(center) = geopoint(lat, lon)
+    {
+        let _ = map.SetCenter(center);
+        let _ = map.SetZoomLevel(zoom_from_span(lat_span, lon_span));
     }
     refresh_placeholder(handle);
 }
@@ -284,15 +284,14 @@ pub fn add_pin(handle: i64, lat: f64, lon: f64, title_ptr: *const u8) {
         state.backend.as_ref().map(|backend| backend.map.clone())
     });
 
-    if let Some(map) = map {
-        if let (Ok(location), Ok(icon), Ok(elements)) =
+    if let Some(map) = map
+        && let (Ok(location), Ok(icon), Ok(elements)) =
             (geopoint(lat, lon), MapIcon::new(), map.MapElements())
-        {
-            let _ = icon.SetLocation(location);
-            let _ = icon.SetTitle(HSTRING::from(title));
-            let element = MapElement::from(&icon);
-            let _ = elements.Append(element);
-        }
+    {
+        let _ = icon.SetLocation(location);
+        let _ = icon.SetTitle(HSTRING::from(title));
+        let element = MapElement::from(&icon);
+        let _ = elements.Append(element);
     }
     refresh_placeholder(handle);
 }
@@ -305,10 +304,10 @@ pub fn clear_pins(handle: i64) {
         state.backend.as_ref().map(|backend| backend.map.clone())
     });
 
-    if let Some(map) = map {
-        if let Ok(elements) = map.MapElements() {
-            let _ = elements.Clear();
-        }
+    if let Some(map) = map
+        && let Ok(elements) = map.MapElements()
+    {
+        let _ = elements.Clear();
     }
     refresh_placeholder(handle);
 }

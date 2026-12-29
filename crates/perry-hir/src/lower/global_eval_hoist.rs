@@ -380,11 +380,9 @@ fn rename_ident_in_stmt(stmt: &mut ast::Stmt, from: &str, to: &str) {
                 rename_ident_in_stmt(&mut s.body, from, to);
             }
         }
-        Stmt::ForOf(s) => {
-            if !for_head_binds(&s.left, from) {
-                rename_ident_in_expr(&mut s.right, from, to);
-                rename_ident_in_stmt(&mut s.body, from, to);
-            }
+        Stmt::ForOf(s) if !for_head_binds(&s.left, from) => {
+            rename_ident_in_expr(&mut s.right, from, to);
+            rename_ident_in_stmt(&mut s.body, from, to);
         }
         // Remaining forms (`with`, empty, debugger, break/continue) have no
         // renamable self-reference, or open a dynamic scope we don't model.
@@ -416,10 +414,10 @@ fn rename_ident_in_expr(expr: &mut ast::Expr, from: &str, to: &str) {
             }
         }
         Expr::Assign(a) => {
-            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) = &mut a.left {
-                if b.id.sym.as_ref() == from {
-                    b.id.sym = to.into();
-                }
+            if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) = &mut a.left
+                && b.id.sym.as_ref() == from
+            {
+                b.id.sym = to.into();
             }
             rename_ident_in_expr(&mut a.right, from, to);
         }
@@ -471,10 +469,10 @@ fn rename_ident_in_expr(expr: &mut ast::Expr, from: &str, to: &str) {
         }
         Expr::Object(o) => {
             for prop in &mut o.props {
-                if let ast::PropOrSpread::Prop(p) = prop {
-                    if let ast::Prop::KeyValue(kv) = p.as_mut() {
-                        rename_ident_in_expr(&mut kv.value, from, to);
-                    }
+                if let ast::PropOrSpread::Prop(p) = prop
+                    && let ast::Prop::KeyValue(kv) = p.as_mut()
+                {
+                    rename_ident_in_expr(&mut kv.value, from, to);
                 }
             }
         }
@@ -803,10 +801,8 @@ impl GlobalEvalHoist {
                             .as_ref()
                             .is_some_and(|b| binds_at_function_scope(&b.stmts, &orig));
                     fn_decl.ident.sym = hidden.as_str().into();
-                    if !body_shadows {
-                        if let Some(body) = fn_decl.function.body.as_mut() {
-                            rename_ident_in_stmts(&mut body.stmts, &orig, &hidden);
-                        }
+                    if !body_shadows && let Some(body) = fn_decl.function.body.as_mut() {
+                        rename_ident_in_stmts(&mut body.stmts, &orig, &hidden);
                     }
                     let Some(assign) = synth_ident_assign_stmt(&orig, &hidden) else {
                         self.ok = false;
@@ -1198,12 +1194,11 @@ mod global_eval_hoist_tests {
         fn walk(stmt: &ast::Stmt, out: &mut Vec<String>) {
             match stmt {
                 ast::Stmt::Expr(e) => {
-                    if let ast::Expr::Assign(a) = e.expr.as_ref() {
-                        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) =
+                    if let ast::Expr::Assign(a) = e.expr.as_ref()
+                        && let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(b)) =
                             &a.left
-                        {
-                            out.push(b.id.sym.to_string());
-                        }
+                    {
+                        out.push(b.id.sym.to_string());
                     }
                 }
                 ast::Stmt::Block(b) => b.stmts.iter().for_each(|s| walk(s, out)),
@@ -1336,12 +1331,11 @@ mod global_eval_hoist_tests {
                 };
                 for d in &v.decls {
                     let Some(init) = &d.init else { continue };
-                    if let ast::Expr::Assign(a) = init.as_ref() {
-                        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(bind)) =
+                    if let ast::Expr::Assign(a) = init.as_ref()
+                        && let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(bind)) =
                             &a.left
-                        {
-                            out.push(bind.id.sym.to_string());
-                        }
+                    {
+                        out.push(bind.id.sym.to_string());
                     }
                 }
             }
@@ -1500,10 +1494,10 @@ mod global_eval_hoist_tests {
                 ast::Stmt::Decl(ast::Decl::Fn(f)) => {
                     if let Some(b) = &f.function.body {
                         for s in &b.stmts {
-                            if let ast::Stmt::Return(r) = s {
-                                if let Some(ast::Expr::Ident(i)) = r.arg.as_deref() {
-                                    out.push(i.sym.to_string());
-                                }
+                            if let ast::Stmt::Return(r) = s
+                                && let Some(ast::Expr::Ident(i)) = r.arg.as_deref()
+                            {
+                                out.push(i.sym.to_string());
                             }
                         }
                     }

@@ -36,6 +36,7 @@ fn constructor_resolve(
             site,
             region: m.thrown,
             fwd_of: None,
+            own_to: None,
         },
         move |m, target, call| {
             m.cons(

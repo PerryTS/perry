@@ -500,10 +500,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 f64::from_bits(JsValue::TRUE.bits())
             }
             "removeAllListeners" => {
-                let event_ptr = args
-                    .first()
-                    .map(|&a| string_arg(a))
-                    .unwrap_or(std::ptr::null());
+                let event_ptr = args.first().map(|&a| string_arg(a)).unwrap_or_default();
                 if is_h2 {
                     if let Some(server) = get_handle_mut::<Http2SecureServer>(handle) {
                         if event_ptr.is_null() {
@@ -724,10 +721,10 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             return undef;
         }
         let args = args_slice(args_ptr, args_len);
-        if super::request_payload::is_request(handle) {
-            if let Some(result) = super::request_payload::method(handle, &method, args) {
-                return result;
-            }
+        if super::request_payload::is_request(handle)
+            && let Some(result) = super::request_payload::method(handle, &method, args)
+        {
+            return result;
         }
         if let Some(value) = emitter::dispatch(handle, &method, args) {
             return value;
@@ -755,10 +752,10 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                     return self_ref;
                 }
                 js_node_http_im_once(handle, event_ptr, closure_arg(Some(args[1])));
-                if method == "prependOnceListener" {
-                    if let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0]) {
-                        crate::server::request::move_last_listener_first(handle, &event);
-                    }
+                if method == "prependOnceListener"
+                    && let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0])
+                {
+                    crate::server::request::move_last_listener_first(handle, &event);
                 }
                 self_ref
             }
@@ -776,7 +773,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             }
             "setEncoding" => {
                 let encoding = server_stream::encoding_arg(args.first().copied());
-                let encoding = encoding.map_or(std::ptr::null(), |name| string_value_arg(name));
+                let encoding = encoding.map_or(std::ptr::null(), string_value_arg);
                 js_node_http_im_set_encoding(handle, encoding);
                 self_ref
             }
@@ -913,7 +910,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             return undef;
         }
 
-        let result = match method.as_str() {
+        match method.as_str() {
             "setHeader" if !args.is_empty() => {
                 super::response_methods::set_header(response_root.get(), args)
             }
@@ -1093,8 +1090,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
                 response_socket_value(response_root.get())
             }
             _ => undef,
-        };
-        result
+        }
     }
 }
 
@@ -1299,7 +1295,7 @@ fn handle_constructor(handle: i64, fallback_name: &str) -> f64 {
 /// the corpus outgoing-message tests expect (#4909).
 fn constructor_object(name: &str) -> f64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
-    let obj = perry_ffi::runtime_layouts::RECORD_F13_0::rooted_record(&record_roots);
+    let obj = perry_ffi::runtime_layouts::RECORD_F13_0.rooted_record(&record_roots);
     if (obj.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -1383,12 +1379,10 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property_set(
         match property.as_str() {
             // Node's `connection` accessor writes `this.socket`; both aliases
             // land on the same slot.
-            "socket" | "connection" => {
-                if crate::server::request::incoming_socket_assign(handle, value) {
-                    1
-                } else {
-                    0
-                }
+            "socket" | "connection"
+                if crate::server::request::incoming_socket_assign(handle, value) =>
+            {
+                1
             }
             _ => 0,
         }
@@ -1443,20 +1437,20 @@ fn response_socket_value(handle: i64) -> f64 {
     }
     // #4904: a standalone response's socket is whatever `assignSocket`
     // installed (undefined reads as Node's pre-assignment `null`).
-    if let Some(sr) = super::response::response_state(handle) {
-        if sr.standalone {
-            let v = super::response::response_socket(handle);
-            return if JsValue::from_bits(v.to_bits()).is_undefined() {
-                f64::from_bits(TAG_NULL)
-            } else {
-                v
-            };
-        }
+    if let Some(sr) = super::response::response_state(handle)
+        && sr.standalone
+    {
+        let v = super::response::response_socket(handle);
+        return if JsValue::from_bits(v.to_bits()).is_undefined() {
+            f64::from_bits(TAG_NULL)
+        } else {
+            v
+        };
     }
-    if let Some(sr) = super::response::response_state(handle) {
-        if !JsValue::from_bits(sr.socket_value.to_bits()).is_undefined() {
-            return sr.socket_value;
-        }
+    if let Some(sr) = super::response::response_state(handle)
+        && !JsValue::from_bits(sr.socket_value.to_bits()).is_undefined()
+    {
+        return sr.socket_value;
     }
     let req_handle = unsafe { js_node_http_res_req_handle(handle) };
     if req_handle == 0 {
@@ -1798,7 +1792,7 @@ where
     if is_h2 {
         get_handle::<Http2SecureServer>(handle).map(|server| f(&server.base))
     } else {
-        get_handle::<HttpServer>(handle).map(|server| f(server))
+        get_handle::<HttpServer>(handle).map(f)
     }
 }
 

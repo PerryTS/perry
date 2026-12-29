@@ -1,8 +1,6 @@
 //! `ReadableStream.pipeTo` implementation details.
 
-use super::state::{
-    ReaderRef, RsRef, WriterRef, WsRef, remove_writer, rs_rec, with_reader, with_writer, ws_rec,
-};
+use super::state::{ReaderRef, RsRef, WriterRef, WsRef, rs_rec, with_reader, with_writer, ws_rec};
 use super::writable::acquire_writer;
 use super::{
     AcquireError, ReadableState, TAG_UNDEFINED, WritableState, acquire_reader, box_promise,
@@ -33,8 +31,7 @@ struct PipeState {
 
 /// pipeTo's AcquireReadableStreamDefaultReader + AcquireWritableStreamDefault-
 /// Writer: the same reader and writer records getReader() / getWriter() mint
-/// lock the pair for the pipe's life (`release_pipe_locks` releases them,
-/// drops the records and retires the ids). A writable that cannot be locked
+/// lock the pair for the pipe's life (`release_pipe_locks` releases them). A writable that cannot be locked
 /// releases the reader again.
 fn acquire_pipe_locks(readable_id: usize, writable_id: usize) -> Result<PipeLockIds, &'static str> {
     let reader = unsafe { acquire_reader(RsRef(readable_id), false) }.map_err(|e| match e {
@@ -56,15 +53,14 @@ fn acquire_pipe_locks(readable_id: usize, writable_id: usize) -> Result<PipeLock
     }
 }
 
-/// ReadableStreamDefaultReaderRelease for a pipe reader: unlock the readable,
-/// drop the record (no wrapper of it exists, so the quarantine has nothing to
-/// keep) and retire the bare id. A second release finds no record.
+/// ReadableStreamDefaultReaderRelease for a pipe reader: unlock the readable.
+/// A second release changes nothing.
 fn release_pipe_reader(readable_id: usize, reader_id: usize) {
-    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
-        if s.reader_handle() == Some(reader_id) {
-            s.set_reader_handle(None);
-            s.take_read_requests();
-        }
+    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut()
+        && s.reader_handle() == Some(reader_id)
+    {
+        s.set_reader_handle(None);
+        s.take_read_requests();
     }
     // The pipe's reader is never handed to JS: unlocking the stream drops
     // the last reference to it.
@@ -72,20 +68,19 @@ fn release_pipe_reader(readable_id: usize, reader_id: usize) {
 }
 
 /// Release the pipe's reader and writer (ReadableStreamDefaultReaderRelease /
-/// WritableStreamDefaultWriterRelease). Their records are removed at once and
-/// only the ids are retired: no wrapper of a pipe lock exists, so the
-/// quarantine has nothing to keep for them. A duplicate release
-/// (close-fulfilled then a late rejection) finds no record and does nothing.
+/// WritableStreamDefaultWriterRelease). A duplicate release (close-fulfilled
+/// then a late rejection) finds both unlocked and does nothing.
 fn release_pipe_locks(readable_id: usize, writable_id: usize, locks: PipeLockIds) {
     release_pipe_reader(readable_id, locks.reader_id);
-    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
-        if s.writer_handle == Some(locks.writer_id) {
-            s.writer_handle = None;
-        }
+    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut()
+        && s.writer_handle == Some(locks.writer_id)
+    {
+        s.writer_handle = None;
     }
-    if remove_writer(WriterRef(locks.writer_id)).is_some() {
-        idalloc::retire_unused_id(locks.writer_id);
-    }
+    with_writer(WriterRef(locks.writer_id), |w| {
+        w.locked = false;
+        w.shutting_down = true;
+    });
 }
 
 /// What a pipe step still needs after a call that runs JS (a sink's write,
@@ -133,6 +128,8 @@ impl<'s> HeldPipe<'s> {
         promise: *mut Promise,
         state: PipeState,
     ) -> Self {
+        // The writer names the writable.
+        idalloc::pin(scope, state.locks.writer_id);
         Self {
             readable: super::state::Held::new(scope, readable_id),
             reader: super::state::Held::new(scope, state.locks.reader_id),
@@ -1190,9 +1187,8 @@ mod tests {
 
     #[test]
     fn pipe_locks_are_real_reader_and_writer_records_released_once() {
-        use crate::streams::state::{with_reader, with_writer, writer_exists};
+        use crate::streams::state::{with_reader, with_writer};
         let _serial = crate::streams::tests::serial_guard();
-        idalloc::test_reset_pools();
         let readable = alloc_readable(0, 0, 0, 1.0);
         let writable = alloc_writable(0, 0, 0, 1.0);
         let locks = acquire_pipe_locks(readable, writable).unwrap();
@@ -1210,22 +1206,18 @@ mod tests {
         );
         release_pipe_locks(readable, writable, locks);
         // A stale duplicate release (close-fulfilled then a late rejection)
-        // finds both released and retires nothing twice.
+        // finds both released.
         release_pipe_locks(readable, writable, locks);
-        assert_eq!(idalloc::test_pool_occurrences(locks.writer_id), 1);
-        // No wrapper of a pipe lock exists: release unlocks the reader object
-        // (its stream no longer names it) and drops the writer record, whose
-        // bare id sits in the quarantine.
         assert_eq!(
             with_reader(ReaderRef(locks.reader_id), |r| r.locked),
             Some(false)
         );
-        assert!(!writer_exists(WriterRef(locks.writer_id)));
+        assert_eq!(
+            with_writer(WriterRef(locks.writer_id), |w| w.locked),
+            Some(false)
+        );
         assert!(rs_rec(RsRef(readable)).unwrap().reader_handle().is_none());
         assert!(ws_rec(WsRef(writable)).unwrap().writer_handle.is_none());
-        // The live streams themselves stay out of the pools.
-        assert_eq!(idalloc::test_pool_occurrences(readable), 0);
-        assert_eq!(idalloc::test_pool_occurrences(writable), 0);
     }
 
     #[test]

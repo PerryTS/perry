@@ -131,11 +131,11 @@ pub struct WidgetInfo {
 }
 
 thread_local! {
-    static WIDGETS: RefCell<Vec<WidgetEntry>> = RefCell::new(Vec::new());
-    static NEXT_CONTROL_ID: RefCell<u16> = RefCell::new(1000);
+    static WIDGETS: RefCell<Vec<WidgetEntry>> = const { RefCell::new(Vec::new()) };
+    static NEXT_CONTROL_ID: RefCell<u16> = const { RefCell::new(1000) };
     /// Hidden parking window used as a temporary parent for WS_CHILD widgets
     /// before they are reparented into the real window hierarchy.
-    static PARKING_HWND: RefCell<Option<HWND>> = RefCell::new(None);
+    static PARKING_HWND: RefCell<Option<HWND>> = const { RefCell::new(None) };
     /// Background color brushes keyed by widget handle
     static BG_BRUSHES: RefCell<HashMap<i64, HBRUSH>> = RefCell::new(HashMap::new());
     /// Background COLORREF values keyed by widget handle
@@ -256,12 +256,12 @@ unsafe extern "system" fn parking_subclass_proc(
         }
         _ => HWND(std::ptr::null_mut()),
     };
-    if !control.0.is_null() {
-        if let Ok(parent) = unsafe { GetParent(control) } {
-            if !parent.0.is_null() && parent != hwnd {
-                return unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
-            }
-        }
+    if !control.0.is_null()
+        && let Ok(parent) = unsafe { GetParent(control) }
+        && !parent.0.is_null()
+        && parent != hwnd
+    {
+        return unsafe { SendMessageW(parent, msg, Some(wparam), Some(lparam)) };
     }
     unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
@@ -1023,12 +1023,12 @@ pub fn get_shadow(handle: i64) -> Option<(f64, f64, f64, f64, f64, f64, f64)> {
 static PARENT_SHADOW_REGISTRY: std::sync::Mutex<Vec<(isize, Vec<i64>)>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Track which parent HWNDs already have the shadow paint subclass
-/// installed. Subclass id is fixed (`SHADOW_SUBCLASS_ID`) — uniqueness
-/// is per-HWND, not across HWNDs. Different from `BORDER_SUBCLASSED`
-/// because shadows install on PARENTS while borders install on the
-/// widget HWNDs themselves.
 thread_local! {
+    /// Track which parent HWNDs already have the shadow paint subclass
+    /// installed. Subclass id is fixed (`SHADOW_SUBCLASS_ID`) — uniqueness
+    /// is per-HWND, not across HWNDs. Different from `BORDER_SUBCLASSED`
+    /// because shadows install on PARENTS while borders install on the
+    /// widget HWNDs themselves.
     static SHADOW_SUBCLASSED_PARENTS: RefCell<std::collections::HashSet<isize>> =
         RefCell::new(std::collections::HashSet::new());
 }
@@ -1461,33 +1461,33 @@ pub fn apply_corner_radius(handle: i64) {
     } else {
         None
     };
-    if let Some(radius) = radius {
-        if let Some(hwnd) = get_hwnd_safe(handle) {
-            unsafe {
-                let mut rect = RECT::default();
-                let _ = GetClientRect(hwnd, &mut rect);
-                // Corner radius applied at layout time
-                if rect.right > 0 && rect.bottom > 0 {
-                    let rgn = CreateRoundRectRgn(
-                        0,
-                        0,
-                        rect.right + 1,
-                        rect.bottom + 1,
-                        radius as i32,
-                        radius as i32,
-                    );
-                    SetWindowRgn(hwnd, Some(rgn), true);
-                }
+    if let Some(radius) = radius
+        && let Some(hwnd) = get_hwnd_safe(handle)
+    {
+        unsafe {
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            // Corner radius applied at layout time
+            if rect.right > 0 && rect.bottom > 0 {
+                let rgn = CreateRoundRectRgn(
+                    0,
+                    0,
+                    rect.right + 1,
+                    rect.bottom + 1,
+                    radius as i32,
+                    radius as i32,
+                );
+                SetWindowRgn(hwnd, Some(rgn), true);
             }
         }
     }
 }
 
-/// Track which handles already have the border-paint subclass installed
-/// so `ensure_border_subclass` is idempotent. Subclass id is fixed
-/// (`BORDER_SUBCLASS_ID`) — uniqueness within a single HWND is what
-/// matters, not across HWNDs.
 thread_local! {
+    /// Track which handles already have the border-paint subclass installed
+    /// so `ensure_border_subclass` is idempotent. Subclass id is fixed
+    /// (`BORDER_SUBCLASS_ID`) — uniqueness within a single HWND is what
+    /// matters, not across HWNDs.
     static BORDER_SUBCLASSED: RefCell<std::collections::HashSet<i64>> =
         RefCell::new(std::collections::HashSet::new());
 }
@@ -1503,20 +1503,18 @@ fn ensure_border_subclass(handle: i64) {
     // is already enabled in Cargo.toml.
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let installed = BORDER_SUBCLASSED.with(|s| s.borrow().contains(&handle));
-    if !installed {
-        if let Some(hwnd) = get_hwnd_safe(handle) {
-            unsafe {
-                let _ = SetWindowSubclass(
-                    hwnd,
-                    Some(border_subclass_proc),
-                    BORDER_SUBCLASS_ID,
-                    handle as usize,
-                );
-            }
-            BORDER_SUBCLASSED.with(|s| {
-                s.borrow_mut().insert(handle);
-            });
+    if !installed && let Some(hwnd) = get_hwnd_safe(handle) {
+        unsafe {
+            let _ = SetWindowSubclass(
+                hwnd,
+                Some(border_subclass_proc),
+                BORDER_SUBCLASS_ID,
+                handle as usize,
+            );
         }
+        BORDER_SUBCLASSED.with(|s| {
+            s.borrow_mut().insert(handle);
+        });
     }
     if let Some(hwnd) = get_hwnd_safe(handle) {
         unsafe {
@@ -1662,7 +1660,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     // Alpha-blend semi-transparent colors against ancestor bg (or white)
     let shown = if a < 0.999 {
         let under = get_hwnd_safe(handle)
-            .and_then(|h| find_ancestor_hwnd_bg_color(h))
+            .and_then(find_ancestor_hwnd_bg_color)
             .map_or([1.0; 4], color::from_colorref);
         color::over([r, g, b, a], under)
     } else {

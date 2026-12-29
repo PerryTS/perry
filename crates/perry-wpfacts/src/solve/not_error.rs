@@ -105,7 +105,7 @@ impl Model {
     /// `GetMethod(Error, @@hasInstance)` finds when no program installed
     /// one: OrdinaryHasInstance. It is non-writable and non-configurable,
     /// so the slot holds the realm's own method.
-    fn is_function_has_instance(&self, t: Tok) -> bool {
+    pub(super) fn is_function_has_instance(&self, t: Tok) -> bool {
         matches!(
             self.toks[t as usize],
             TokKind::BuiltinFn(Native::Member {

@@ -11,9 +11,10 @@ use std::ffi::c_void;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Error, anyhow};
+use perry_ffi::agent_post::current_agent;
 use perry_ffi::{
     ArrayHeader, GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsValue, Promise,
     RawClosureHeader, StringHeader, TransientRootScope, alloc_closure, alloc_null_proto_object,
@@ -680,22 +681,19 @@ struct PluginHook {
     namespace: Option<String>,
 }
 
-#[derive(Default)]
 struct BuildHookSession {
+    /// The JS thread that builds, whose heap holds the hooks.
+    agent: u64,
     resolve: Vec<PluginHook>,
     load: Vec<PluginHook>,
 }
 
-static PLUGIN_GC_REGISTERED: Once = Once::new();
-
-fn ensure_build_runtime_registered() {
-    PLUGIN_GC_REGISTERED.call_once(|| {
-        gc_register_mutable_root_scanner_named("perry-ext-bun:bun-build", scan_build_hook_roots);
-    });
-}
-
 fn scan_build_hook_roots(visitor: &mut GcRootVisitor<'_>) {
+    let agent = current_agent();
     iter_handles_of_mut::<BuildHookSession, _>(|session| {
+        if session.agent != agent {
+            return;
+        }
         for hook in session.resolve.iter_mut().chain(session.load.iter_mut()) {
             visitor.visit_i64_slot(&mut hook.filter);
             visitor.visit_i64_slot(&mut hook.callback);
@@ -740,6 +738,8 @@ fn register_plugin_hook(
     let options = scope.root_nanbox(options);
     let callback = scope.root_nanbox(callback);
     let filter = scope.root_nanbox(f64::from_bits(field(options.get(), "filter").bits()));
+    // Reading `namespace` can run a getter, so the addresses come after it.
+    let namespace = string_value(field(options.get(), "namespace"));
     let filter = raw_heap_address(filter.get());
     let callback = raw_heap_address(callback.get());
     if filter == 0 || callback == 0 {
@@ -749,7 +749,6 @@ fn register_plugin_hook(
             perry_ffi::ErrorKind::TypeError,
         );
     }
-    let namespace = string_value(field(options.get(), "namespace"));
     let hook = PluginHook {
         filter,
         callback,
@@ -801,8 +800,13 @@ fn native_closure_value(info: &'static perry_ffi::JsFunctionInfo, session: Handl
 }
 
 fn configure_plugins(options: f64) -> Handle {
-    ensure_build_runtime_registered();
-    let session = register_handle(BuildHookSession::default());
+    // Each JS thread collects its own heap, so each registers the scanner.
+    gc_register_mutable_root_scanner_named("perry-ext-bun:bun-build", scan_build_hook_roots);
+    let session = register_handle(BuildHookSession {
+        agent: current_agent(),
+        resolve: Vec::new(),
+        load: Vec::new(),
+    });
     let scope = TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     let plugins = scope.root_nanbox(f64::from_bits(field(options.get(), "plugins").bits()));
@@ -853,7 +857,10 @@ fn configure_plugins(options: f64) -> Handle {
     session
 }
 
-fn hook_matches(hook: &PluginHook, path: &str, namespace: &str) -> bool {
+fn hook_matches(session: Handle, resolve: bool, index: usize, path: &str, namespace: &str) -> bool {
+    let Some(hook) = hook_at(session, resolve, index) else {
+        return false;
+    };
     if hook
         .namespace
         .as_deref()
@@ -867,36 +874,45 @@ fn hook_matches(hook: &PluginHook, path: &str, namespace: &str) -> bool {
     unsafe { js_regexp_test(filter.get() as *const c_void, path.as_raw()) != 0 }
 }
 
-fn hooks_for(session: Handle, resolve: bool) -> Vec<PluginHook> {
+/// The numbers of the hooks in order. A hook is read by its number whenever its
+/// addresses are needed: the collector updates the session's hooks while a hook
+/// or a filter runs, not a copy of them.
+fn hooks_for(session: Handle, resolve: bool) -> impl Iterator<Item = usize> {
+    (0usize..).take_while(move |&index| hook_at(session, resolve, index).is_some())
+}
+
+fn hook_at(session: Handle, resolve: bool, index: usize) -> Option<PluginHook> {
     with_handle::<BuildHookSession, _, _>(session, |hooks| {
-        if resolve {
-            hooks.resolve.clone()
-        } else {
-            hooks.load.clone()
-        }
+        let hooks = if resolve { &hooks.resolve } else { &hooks.load };
+        hooks.get(index).cloned()
     })
-    .unwrap_or_default()
+    .flatten()
 }
 
 fn callback_args(fields: &[(&str, &str)]) -> f64 {
+    let scope = TransientRootScope::enter();
     let values = fields
         .iter()
         .map(|(name, value)| {
-            (
-                *name,
-                JsValue::from_string_ptr(alloc_string(value).as_raw()),
-            )
+            let value = JsValue::from_string_ptr(alloc_string(value).as_raw());
+            (*name, scope.root_nanbox(f64::from_bits(value.bits())))
         })
+        .collect::<Vec<_>>();
+    let values = values
+        .iter()
+        .map(|(name, value)| (*name, JsValue::from_bits(value.get().to_bits())))
         .collect::<Vec<_>>();
     f64::from_bits(alloc_null_proto_object(&values).bits())
 }
 
-fn invoke_hook(hook: &PluginHook, args: f64) -> JsValue {
-    let scope = TransientRootScope::enter();
-    let callback = scope.root_addr(hook.callback);
-    let args = scope.root_nanbox(args);
-    let closure = unsafe { JsClosure::from_raw(callback.get() as *const RawClosureHeader) };
-    JsValue::from_bits(unsafe { closure.call1(perry_ffi::JsThis::UNDEFINED, args.get()) }.to_bits())
+/// Call the hook with `args`. Its address is read here: the filter that chose
+/// it can run the program's code, and `args` was allocated since.
+fn invoke_hook(session: Handle, resolve: bool, index: usize, args: f64) -> JsValue {
+    let Some(hook) = hook_at(session, resolve, index) else {
+        return JsValue::UNDEFINED;
+    };
+    let closure = unsafe { JsClosure::from_raw(hook.callback as *const RawClosureHeader) };
+    JsValue::from_bits(unsafe { closure.call1(perry_ffi::JsThis::UNDEFINED, args) }.to_bits())
 }
 
 fn file_parts(file: &FileName) -> (String, String) {
@@ -927,7 +943,7 @@ impl Resolve for BunResolver {
     fn resolve(&self, base: &FileName, specifier: &str) -> Result<Resolution, Error> {
         let (base_namespace, importer) = file_parts(base);
         for hook in hooks_for(self.session, true) {
-            if !hook_matches(&hook, specifier, &base_namespace) {
+            if !hook_matches(self.session, true, hook, specifier, &base_namespace) {
                 continue;
             }
             let resolve_dir = Path::new(&importer)
@@ -942,7 +958,9 @@ impl Resolve for BunResolver {
                 ("kind", "import-statement"),
             ]);
             let scope = TransientRootScope::enter();
-            let result = scope.root_nanbox(f64::from_bits(invoke_hook(&hook, args).bits()));
+            let result = scope.root_nanbox(f64::from_bits(
+                invoke_hook(self.session, true, hook, args).bits(),
+            ));
             let result_value = result.get();
             let Some(path) = string_value(field(result_value, "path")) else {
                 if JsValue::from_bits(result_value.to_bits()).is_undefined()
@@ -1019,12 +1037,14 @@ impl BunLoaderHost {
         namespace: &str,
     ) -> Result<Option<(String, BunLoader)>, Error> {
         for hook in hooks_for(self.session, false) {
-            if !hook_matches(&hook, path, namespace) {
+            if !hook_matches(self.session, false, hook, path, namespace) {
                 continue;
             }
             let args = callback_args(&[("path", path), ("namespace", namespace)]);
             let scope = TransientRootScope::enter();
-            let result = scope.root_nanbox(f64::from_bits(invoke_hook(&hook, args).bits()));
+            let result = scope.root_nanbox(f64::from_bits(
+                invoke_hook(self.session, false, hook, args).bits(),
+            ));
             let result_value = result.get();
             if JsValue::from_bits(result_value.to_bits()).is_undefined()
                 || JsValue::from_bits(result_value.to_bits()).is_null()
@@ -1140,19 +1160,19 @@ fn parse_build_options(options: f64) -> Result<BunBuildOptions, BunDiagnostic> {
             "Bun.build requires at least one entrypoint",
         ));
     }
-    if let Some(target) = string_value(object_field_by_name(value, "target")) {
-        if target != "bun" {
-            return Err(BunDiagnostic::message(format!(
-                "Bun.build target '{target}' is not supported; expected 'bun'"
-            )));
-        }
+    if let Some(target) = string_value(object_field_by_name(value, "target"))
+        && target != "bun"
+    {
+        return Err(BunDiagnostic::message(format!(
+            "Bun.build target '{target}' is not supported; expected 'bun'"
+        )));
     }
-    if let Some(format) = string_value(object_field_by_name(value, "format")) {
-        if format != "esm" {
-            return Err(BunDiagnostic::message(format!(
-                "Bun.build format '{format}' is not supported; expected 'esm'"
-            )));
-        }
+    if let Some(format) = string_value(object_field_by_name(value, "format"))
+        && format != "esm"
+    {
+        return Err(BunDiagnostic::message(format!(
+            "Bun.build format '{format}' is not supported; expected 'esm'"
+        )));
     }
     let external_value = object_field_by_name(value, "external");
     let external = if external_value.is_undefined() || external_value.is_null() {
@@ -1309,7 +1329,6 @@ extern "C" fn bun_build_output_text(
 }
 
 fn build_output_value(output: BuildOutput) -> JsValue {
-    ensure_build_runtime_registered();
     let scope = TransientRootScope::enter();
     let contents = scope.root_nanbox(f64::from_bits(
         JsValue::from_string_ptr(alloc_string(&output.contents).as_raw()).bits(),
@@ -1392,6 +1411,9 @@ pub extern "C" fn js_bun_build(options: f64) -> *mut Promise {
     promise.resolve(JsValue::from_bits(value.get().to_bits()));
     raw
 }
+
+static BUN_BUILD_OUTPUT_TEXT_INFO: perry_ffi::JsFunctionInfo =
+    perry_ffi::JsFunctionInfo::of(bun_build_output_text as perry_ffi::JsBody0).with_declared(0);
 
 #[cfg(test)]
 mod tests {
@@ -1541,6 +1563,3 @@ mod tests {
         assert!(BunLoader::parse("css").is_err());
     }
 }
-
-static BUN_BUILD_OUTPUT_TEXT_INFO: perry_ffi::JsFunctionInfo =
-    perry_ffi::JsFunctionInfo::of(bun_build_output_text as perry_ffi::JsBody0).with_declared(0);

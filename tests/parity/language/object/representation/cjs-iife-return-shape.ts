@@ -12,7 +12,7 @@
 // (#7170 §2/§6).
 //
 // Every case must be BYTE-EXACT against the pinned Node oracle. The promotions
-// are asserted structurally elsewhere (`benchmarks/repsel_census`'s
+// are asserted structurally elsewhere (`benchmarks/gates/repsel_census`'s
 // `fixture_ptr_shape_cjs_iife`, floors held in code); this file is the
 // behavioural guard, and a green run of it with zero promotions would be a
 // vacuous pass, which is why the two are separate.
@@ -105,7 +105,7 @@ const lines: string[] = (function () {
   // 3. GC movement. The churn must ESCAPE or scalar replacement deletes it and
   //    the arena never grows — a non-escaping loop drives ZERO collections and
   //    makes every GC arm inert against this file (#6942/#6946, the failure
-  //    mode scripts/gc_repsel_matrix.sh exists to report). Keep the budget in
+  //    mode scripts/gc/gc_repsel_matrix.sh exists to report). Keep the budget in
   //    sync with the matrix's liveness column.
   let churnSink: unknown[] = [];
 

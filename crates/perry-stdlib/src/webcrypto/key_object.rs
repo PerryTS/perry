@@ -83,8 +83,9 @@ unsafe fn okp_jwk_object(
     public: &[u8; 32],
     secret: Option<&[u8; 32]>,
 ) -> Option<*mut perry_runtime::ObjectHeader> {
-    use perry_base64::Engine;
-    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    use perry_codec::base64::Engine;
+    let b64u =
+        |bytes: &[u8]| perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     let x = b64u(public);
     let d = secret.map(|secret| b64u(secret));
     let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "OKP"), (b"crv", crv), (b"x", &x)];
@@ -295,7 +296,7 @@ mod rooting_tests {
 
     #[test]
     fn okp_jwk_members_survive_a_moving_collection() {
-        use perry_base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use perry_codec::base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
         let expected = vec![
             (&b"kty"[..], "OKP".to_string()),
             (b"crv", "X25519".into()),

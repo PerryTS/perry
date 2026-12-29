@@ -72,7 +72,7 @@ pub(crate) unsafe fn typed_array_method_tower(
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.
-            let cmp = if args.len() >= 1 {
+            let cmp = if !args.is_empty() {
                 crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
@@ -86,7 +86,7 @@ pub(crate) unsafe fn typed_array_method_tower(
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "toSorted" => {
-            let cmp = if args.len() >= 1 {
+            let cmp = if !args.is_empty() {
                 crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
@@ -329,39 +329,12 @@ pub(crate) unsafe fn typed_array_method_tower(
             }
         }
         "slice" => {
-            let len = crate::buffer::store::validated_length(ta as usize) as i32;
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let receiver = scope.root_raw_mut_ptr(ta);
-            let to_idx = |v: f64| -> i32 {
-                let n = crate::builtins::js_number_coerce(v);
-                if n.is_nan() {
-                    0
-                } else if n >= i32::MAX as f64 {
-                    i32::MAX
-                } else if n <= i32::MIN as f64 {
-                    i32::MIN
-                } else {
-                    n.trunc() as i32
-                }
-            };
-            let start = if args.len() >= 1 {
-                to_idx(args.at(0))
-            } else {
-                0
-            };
-            let end = args.at(1);
-            let end = if JSValue::from_bits(end.to_bits()).is_undefined() {
-                i32::MAX
-            } else {
-                to_idx(end)
-            };
-            let result = receiver.with_mut_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
-                crate::typedarray::slice_with_length(ta, len, start, end)
-            });
+            let (start, end) = (args.at(0), args.at(1));
+            let result = crate::typedarray::js_typed_array_slice_value(ta, start, end);
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "subarray" => {
-            let (has_begin, begin) = if args.len() >= 1 {
+            let (has_begin, begin) = if !args.is_empty() {
                 (1, args.at(0))
             } else {
                 (0, f64::NAN)

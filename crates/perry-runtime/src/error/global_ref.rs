@@ -373,10 +373,10 @@ fn accessor_global_slot(
         obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_WHOLE);
     }
     let obj = if obj.is_null() {
-        if !crate::object::global_this_is_materialized() {
-            if let Some(value) = untouched_accessor_global_value(key_bits) {
-                return AccessorGlobal::Untouched(value);
-            }
+        if !crate::object::global_this_is_materialized()
+            && let Some(value) = untouched_accessor_global_value(key_bits)
+        {
+            return AccessorGlobal::Untouched(value);
         }
         let global = crate::object::global_this::js_get_global_core();
         crate::value::js_nanbox_get_pointer(global) as *const crate::object::ObjectHeader

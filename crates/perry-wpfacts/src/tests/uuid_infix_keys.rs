@@ -298,7 +298,7 @@ fn digit_prefix_key_reads_numeric_key() {
         "'10', '12', '13', '14'",
         "'10' + process.argv[2]",
     )));
-    assert!(v.contains(&"B".to_string()), "{v:?}");
+    assert!(v.iter().any(|i| i == "B"), "{v:?}");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn digit_prefix_key_reads_elements() {
         "'10', '12', '13', '14'",
         "'10' + process.argv[2]",
     )));
-    assert!(v.contains(&"B".to_string()), "{v:?}");
+    assert!(v.iter().any(|i| i == "B"), "{v:?}");
 }
 
 #[test]
@@ -330,5 +330,5 @@ fn dash_infix_key_reads_numeric_key() {
     );
     assert!(p.contains("new B();"), "{p}");
     let v = recv(&facts(&p));
-    assert!(v.contains(&"B".to_string()), "{v:?}");
+    assert!(v.iter().any(|i| i == "B"), "{v:?}");
 }

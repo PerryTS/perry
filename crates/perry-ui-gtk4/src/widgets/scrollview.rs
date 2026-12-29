@@ -18,32 +18,31 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
     if let (Some(scroll_widget), Some(child)) = (
         super::get_widget(scroll_handle),
         super::get_widget(child_handle),
-    ) {
-        if let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>() {
-            // Ensure child fills the viewport width (matches macOS ScrollView behavior)
-            child.set_hexpand(true);
-            child.set_halign(gtk4::Align::Fill);
-            scrolled.set_child(Some(&child));
-        }
+    ) && let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>()
+    {
+        // Ensure child fills the viewport width (matches macOS ScrollView behavior)
+        child.set_hexpand(true);
+        child.set_halign(gtk4::Align::Fill);
+        scrolled.set_child(Some(&child));
     }
 }
 
 /// Get the vertical scroll offset.
 pub fn get_offset(scroll_handle: i64) -> f64 {
-    if let Some(scroll_widget) = super::get_widget(scroll_handle) {
-        if let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>() {
-            return scrolled.vadjustment().value();
-        }
+    if let Some(scroll_widget) = super::get_widget(scroll_handle)
+        && let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>()
+    {
+        return scrolled.vadjustment().value();
     }
     0.0
 }
 
 /// Set the vertical scroll offset.
 pub fn set_offset(scroll_handle: i64, offset: f64) {
-    if let Some(scroll_widget) = super::get_widget(scroll_handle) {
-        if let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>() {
-            scrolled.vadjustment().set_value(offset);
-        }
+    if let Some(scroll_widget) = super::get_widget(scroll_handle)
+        && let Some(scrolled) = scroll_widget.downcast_ref::<ScrolledWindow>()
+    {
+        scrolled.vadjustment().set_value(offset);
     }
 }
 

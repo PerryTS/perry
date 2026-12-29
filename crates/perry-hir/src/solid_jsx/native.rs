@@ -189,14 +189,14 @@ impl SolidJsx {
                 continue;
             }
             flush_text(self, &mut text, &mut result, &mut children);
-            if let ast::JSXElementChild::JSXElement(element) = child {
-                if self.element_name(&element.opening.name).1 {
-                    let mut child = self.native_parts(element);
-                    result.declarations.append(&mut child.declarations);
-                    result.dynamics.append(&mut child.dynamics);
-                    children.push((Some(child.node), child.statements, None));
-                    continue;
-                }
+            if let ast::JSXElementChild::JSXElement(element) = child
+                && self.element_name(&element.opening.name).1
+            {
+                let mut child = self.native_parts(element);
+                result.declarations.append(&mut child.declarations);
+                result.dynamics.append(&mut child.dynamics);
+                children.push((Some(child.node), child.statements, None));
+                continue;
             }
             if let Some(value) = self.child(child, true) {
                 children.push((None, Vec::new(), Some(value)));

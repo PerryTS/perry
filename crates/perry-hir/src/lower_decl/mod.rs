@@ -24,7 +24,7 @@ mod lexical_block;
 pub(crate) mod outer_private_names;
 mod private_members;
 mod static_init;
-mod super_arrow_this;
+pub(crate) mod super_arrow_this;
 mod switch_stmt;
 mod type_alias;
 mod typeof_narrow;

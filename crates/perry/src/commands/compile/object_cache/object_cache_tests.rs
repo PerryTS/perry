@@ -1671,6 +1671,13 @@ fn kept_entries_are_those_of_the_file_as_it_is() {
 
     // A write of the same length by another process.
     other_process.remember(1, &entry("b"));
+    // Only the time tells the two apart where a file has no inode.
+    let file = fs::File::options()
+        .write(true)
+        .open(cache.told_path_for(1).unwrap())
+        .unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(1);
+    file.set_modified(later).unwrap();
     assert_eq!(units(1), ["b"]);
 
     // Another key of the module, and the file gone.

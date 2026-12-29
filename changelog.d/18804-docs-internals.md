@@ -1,0 +1,1 @@
+Documentation: the pages about internals, contributing and testing, the crate READMEs, `llms.txt` and `AGENTS.md` are shorter, say what is true now, and no longer carry history, measurements or closed plans.

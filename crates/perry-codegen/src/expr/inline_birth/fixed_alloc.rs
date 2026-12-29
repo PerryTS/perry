@@ -217,7 +217,6 @@ const _: () = assert!(
 /// Writes a closure cell's whole image at `raw` (its GcHeader word) and
 /// returns the user address as an `i64`: the heap birth's (`arena`: the
 /// nursery cell) and the frame birth's.
-#[allow(clippy::too_many_arguments)]
 fn closure_image(
     ctx: &mut FnCtx<'_>,
     raw: &str,

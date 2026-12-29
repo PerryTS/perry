@@ -41,8 +41,8 @@ pub(crate) enum NativeFamily {
     /// realm made (`TmplKind::BObj { what: "TypedArray" }`; their kind is
     /// not kept, so their [[Prototype]] is one of the kinds' prototypes,
     /// each of whose [[Prototype]] is `%TypedArray%.prototype`, 23.2.7).
-    /// R9BIRTH7: reads only (`typed_array_read_member`); a call keeps its
-    /// other reason.
+    /// Reads: `typed_array_read_member` (R9BIRTH7). Calls: R-TA-MEMBER,
+    /// `typed_array_call_member`.
     TypedArray,
     /// DataView objects the realm made (`TmplKind::BObj { what: "DataView" }`,
     /// [[Prototype]] `%DataView.prototype%`, 25.3.4). Calls of its numeric
@@ -130,7 +130,10 @@ pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: b
         NativeFamily::Promise => members::intrinsic_member(Family::Promise, name),
         NativeFamily::Bool => members::intrinsic_member(Family::Bool, name),
         NativeFamily::BigInt => members::intrinsic_member(Family::BigInt, name),
-        NativeFamily::TypedArray => return !call && typed_array_read_member(name),
+        NativeFamily::TypedArray if call => {
+            return typed_array_call_member(name) || m.ta_member_off("2");
+        }
+        NativeFamily::TypedArray => return typed_array_read_member(name),
         NativeFamily::DataView => {
             return call && crate::builtins::collections::dataview_access(name).is_some();
         }
@@ -182,14 +185,38 @@ fn typed_array_read_member(name: &str) -> bool {
     if name == "constructor" {
         return true;
     }
+    typed_array_shared_member(name).is_some()
+}
+
+/// The property of `%TypedArray%.prototype` every typed array inherits under
+/// the String key `name`, whatever its kind: no kind's own prototype holds
+/// it (`Uint8Array.prototype` holds the most keys of all of them).
+fn typed_array_shared_member(
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmOwnValue> {
     if name.starts_with(WK_PREFIX) {
-        return false;
+        return None;
     }
-    let on = |e: &str| {
-        members::realm_entry(e)
-            .is_some_and(|e| e.own.iter().any(|p| members::realm_key_is(p, name)))
+    let own = |e: &str| {
+        members::realm_entry(e)?
+            .own
+            .iter()
+            .find(|p| members::realm_key_is(p, name))
     };
-    on("%TypedArray%.prototype") && !on("Uint8Array.prototype")
+    match own("Uint8Array.prototype") {
+        Some(_) => None,
+        None => own("%TypedArray%.prototype").map(|p| &p.value),
+    }
+}
+
+/// R-TA-MEMBER: a call of `name` on any typed array finds a function that
+/// `%TypedArray%.prototype` owns as a data property (23.2.3), not an
+/// accessor (`length`, `buffer`) and not a member only one kind has.
+fn typed_array_call_member(name: &str) -> bool {
+    matches!(
+        typed_array_shared_member(name),
+        Some(perry_hir::realm_manifest::RealmOwnValue::Reference(_))
+    )
 }
 
 /// A read-only accessor of `%RegExp.prototype%` whose getter reads only

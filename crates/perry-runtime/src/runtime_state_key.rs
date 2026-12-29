@@ -65,10 +65,9 @@ impl NamedStateKey {
     /// layout. Adds, accessors, and exotic receivers keep ordinary Set.
     pub(crate) fn write_value(self, target: f64, value: f64) {
         if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(target)
+            && unsafe { self.write_existing(obj, value) || self.add_family(obj, value) }
         {
-            if unsafe { self.write_existing(obj, value) || self.add_family(obj, value) } {
-                return;
-            }
+            return;
         }
         let scope = crate::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(target);

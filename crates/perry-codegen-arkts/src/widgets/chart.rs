@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #669 — `Chart(kind, width, height)` → ArkUI `Canvas` backed by a
@@ -17,8 +16,8 @@ use crate::*;
 /// - 0=line: stroke path connecting data points + point dots + x-axis labels
 /// - 1=bar:  filled rectangles + x-axis labels
 /// - 2=pie:  filled arcs + legend column on the left
-/// padding/colors copied 1:1 so the harmonyos rendering matches the
-/// other platforms.
+///   padding/colors copied 1:1 so the harmonyos rendering matches the
+///   other platforms.
 pub(crate) fn emit_chart(
     args: &[Expr],
     bindings: &HashMap<LocalId, Expr>,
@@ -39,11 +38,6 @@ pub(crate) fn emit_chart(
     let field_id = format!("{}", extras.chart_instances.len());
     extras.chart_instances.push(ChartInstance {
         field_id: field_id.clone(),
-        kind,
-        width,
-        height,
-        points: points.clone(),
-        title: title.clone(),
     });
 
     // Inline data + title literals so the draw closure doesn't need to

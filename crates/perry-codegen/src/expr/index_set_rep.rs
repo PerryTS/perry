@@ -431,7 +431,6 @@ pub(super) fn emit(
 /// layout, so it requires `_reserved & 0x2800 == 0` (all-pointer claim and
 /// element-shape proof both absent). Any other add
 /// (past the length, an index on the default chain) takes `cold_label`.
-#[allow(clippy::too_many_arguments)]
 fn emit_add(
     ctx: &mut FnCtx<'_>,
     handle: &str,

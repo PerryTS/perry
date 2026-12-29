@@ -33,7 +33,7 @@ pub(crate) fn class(e: &Expr) -> Node {
     match e {
         // The write of a `with` body whose name a variable also has.
         Expr::ExternFuncRef { name, .. } if name == "js_with_env_set" => Node::All("with"),
-        Expr::Undefined { .. } | Expr::Null { .. } | Expr::Bool { .. } | Expr::Number { .. }
+        Expr::Undefined | Expr::Null | Expr::Bool { .. } | Expr::Number { .. }
         | Expr::Integer { .. } | Expr::String { .. } | Expr::WtfString { .. }
         | Expr::I18nString { .. } | Expr::LocalGet { .. } | Expr::LocalSet { .. }
         | Expr::ScopedTemp { .. } | Expr::GlobalGet { .. } | Expr::GlobalSet { .. }
@@ -41,15 +41,15 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::Logical { .. } | Expr::Call { .. } | Expr::RegionCall { .. } | Expr::CallSpread { .. }
         | Expr::SuperCallSpread { .. } | Expr::FuncRef { .. } | Expr::ExternFuncRef { .. }
         | Expr::PropertyGet { .. } | Expr::PropertySet { .. } | Expr::PropertyUpdate { .. }
-        | Expr::Object { .. } | Expr::LiteralChunks { .. } | Expr::LiteralChunkObject { .. }
+        | Expr::Object { .. } | Expr::LiteralChunks { .. } | Expr::LiteralChunkObject
         | Expr::LiteralSlotInit { .. } | Expr::Array { .. } | Expr::ArraySpread { .. }
         | Expr::Conditional { .. } | Expr::TypeOf { .. } | Expr::Void { .. }
         | Expr::InstanceOf { .. } | Expr::PrivateLexicalBrand { .. }
-        | Expr::PrivateLexicalBrandPush { .. } | Expr::PrivateLexicalBrandPop { .. }
+        | Expr::PrivateLexicalBrandPush { .. } | Expr::PrivateLexicalBrandPop
         | Expr::ThisProvenClass { .. } | Expr::PrivateBrandCheck { .. }
         | Expr::PrivateGuard { .. } | Expr::Await { .. } | Expr::Yield { .. }
         | Expr::New { .. } | Expr::NewDynamic { .. } | Expr::NewDynamicSpread { .. }
-        | Expr::NewTarget { .. } | Expr::ClassRef { .. } | Expr::ClassMethodHome { .. }
+        | Expr::NewTarget | Expr::ClassRef { .. } | Expr::ClassMethodHome { .. }
         | Expr::EnumMember { .. } | Expr::EnumImage { .. } | Expr::StaticFieldGet { .. }
         | Expr::StaticFieldSet { .. } | Expr::ClassStaticSymbolSet { .. }
         | Expr::RegisterClassParentDynamic { .. } | Expr::RegisterClassCaptures { .. }
@@ -61,25 +61,25 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::SetFunctionPrototype { .. } | Expr::RegisterPrototypeMethod { .. }
         | Expr::RegisterFunctionPrototypeMethod { .. }
         | Expr::GetFunctionPrototypeMethod { .. } | Expr::StaticMethodCall { .. }
-        | Expr::This { .. } | Expr::SuperCall { .. } | Expr::SuperMethodCall { .. }
+        | Expr::This | Expr::SuperCall { .. } | Expr::SuperMethodCall { .. }
         | Expr::SuperMethodCallSpread { .. } | Expr::SuperPropertyGet { .. }
         | Expr::SuperPropertySet { .. } | Expr::ObjectSuperPropertyGet { .. }
         | Expr::ObjectSuperPropertySet { .. } | Expr::ObjectSuperMethodCall { .. }
-        | Expr::EnvGet { .. } | Expr::ProcessEnv { .. } | Expr::NamespacePatched { .. }
-        | Expr::ModuleTopThis { .. } | Expr::ProcessUptime { .. } | Expr::ProcessCwd { .. }
-        | Expr::ProcessArgv { .. } | Expr::ProcessMemoryUsage { .. } | Expr::ProcessPid { .. }
-        | Expr::ProcessPpid { .. } | Expr::ProcessVersion { .. } | Expr::ProcessVersions { .. }
+        | Expr::EnvGet { .. } | Expr::ProcessEnv | Expr::NamespacePatched { .. }
+        | Expr::ModuleTopThis | Expr::ProcessUptime | Expr::ProcessCwd
+        | Expr::ProcessArgv | Expr::ProcessMemoryUsage | Expr::ProcessPid
+        | Expr::ProcessPpid | Expr::ProcessVersion | Expr::ProcessVersions
         | Expr::ProcessHrtime { .. } | Expr::ProcessNextTick { .. } | Expr::ProcessChdir { .. }
-        | Expr::ProcessExit { .. } | Expr::ProcessAbort { .. } | Expr::ProcessUmask { .. }
-        | Expr::ProcessThreadCpuUsage { .. } | Expr::ProcessAvailableMemory { .. }
-        | Expr::ProcessConstrainedMemory { .. } | Expr::ProcessPosixCredential { .. }
+        | Expr::ProcessExit { .. } | Expr::ProcessAbort | Expr::ProcessUmask { .. }
+        | Expr::ProcessThreadCpuUsage { .. } | Expr::ProcessAvailableMemory
+        | Expr::ProcessConstrainedMemory | Expr::ProcessPosixCredential { .. }
         | Expr::ProcessEmitWarning { .. } | Expr::ProcessCpuUsage { .. }
-        | Expr::ProcessResourceUsage { .. } | Expr::ProcessActiveResourcesInfo { .. }
-        | Expr::ProcessTitle { .. } | Expr::ProcessSetTitle { .. } | Expr::PathJoin { .. }
+        | Expr::ProcessResourceUsage | Expr::ProcessActiveResourcesInfo
+        | Expr::ProcessTitle | Expr::ProcessSetTitle { .. } | Expr::PathJoin { .. }
         | Expr::PathDirname { .. } | Expr::PathBasename { .. } | Expr::PathBasenameExt { .. }
         | Expr::PathExtname { .. } | Expr::PathResolve { .. } | Expr::PathIsAbsolute { .. }
         | Expr::PathRelative { .. } | Expr::PathNormalize { .. } | Expr::PathParse { .. }
-        | Expr::PathFormat { .. } | Expr::PathSep { .. } | Expr::PathDelimiter { .. }
+        | Expr::PathFormat { .. } | Expr::PathSep | Expr::PathDelimiter
         | Expr::PathToNamespacedPath { .. } | Expr::PathMatchesGlob { .. }
         | Expr::PathResolveJoin { .. } | Expr::PathWin32Join { .. } | Expr::PathWin32 { .. }
         | Expr::WeakRefNew { .. } | Expr::WeakRefDeref { .. }
@@ -96,7 +96,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::MathAbs { .. } | Expr::MathSqrt { .. } | Expr::MathLog { .. }
         | Expr::MathLog2 { .. } | Expr::MathLog10 { .. } | Expr::MathPow { .. }
         | Expr::MathMin { .. } | Expr::MathMax { .. } | Expr::MathMinSpread { .. }
-        | Expr::MathMaxSpread { .. } | Expr::MathImul { .. } | Expr::MathRandom { .. }
+        | Expr::MathMaxSpread { .. } | Expr::MathImul { .. } | Expr::MathRandom
         | Expr::MathSin { .. } | Expr::MathCos { .. } | Expr::MathTan { .. }
         | Expr::MathAsin { .. } | Expr::MathAcos { .. } | Expr::MathAtan { .. }
         | Expr::MathAtan2 { .. } | Expr::MathCbrt { .. } | Expr::MathHypot { .. }
@@ -107,11 +107,11 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::EncodeURI { .. } | Expr::DecodeURI { .. } | Expr::EncodeURIComponent { .. }
         | Expr::DecodeURIComponent { .. } | Expr::LinkGeneratorPrototype { .. }
         | Expr::QueueMicrotask { .. } | Expr::IterResultSet { .. }
-        | Expr::IterResultGetValue { .. } | Expr::IterResultGetDone { .. }
+        | Expr::IterResultGetValue | Expr::IterResultGetDone
         | Expr::AsyncStepChain { .. } | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. } | Expr::AsyncStepDone { .. }
         | Expr::AwaitSite { .. } | Expr::AsyncStepAdmitted { .. }
-        | Expr::CurrentStepClosure { .. } | Expr::AsyncFirstCall { .. }
+        | Expr::CurrentStepClosure | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. } | Expr::ArrayPush { .. } | Expr::ArrayPushSpread { .. }
         | Expr::ArrayPop { .. } | Expr::ArrayShift { .. } | Expr::ArrayUnshift { .. }
         | Expr::ArrayIndexOf { .. } | Expr::ArrayLastIndexOf { .. }
@@ -128,10 +128,10 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::StringSplit { .. } | Expr::StringFromCharCode { .. }
         | Expr::StringFromCharCodeSpread { .. } | Expr::StringFromCodePoint { .. }
         | Expr::StringRaw { .. } | Expr::StringAt { .. } | Expr::StringCodePointAt { .. }
-        | Expr::MapNew { .. } | Expr::MapNewFromArray { .. } | Expr::MapSet { .. }
+        | Expr::MapNew | Expr::MapNewFromArray { .. } | Expr::MapSet { .. }
         | Expr::MapGet { .. } | Expr::MapHas { .. } | Expr::MapDelete { .. }
         | Expr::MapSize { .. } | Expr::MapClear { .. } | Expr::MapEntries { .. }
-        | Expr::MapKeys { .. } | Expr::MapValues { .. } | Expr::SetNew { .. }
+        | Expr::MapKeys { .. } | Expr::MapValues { .. } | Expr::SetNew
         | Expr::SetNewFromArray { .. }
         | Expr::SetAdd { .. } | Expr::SetHas { .. } | Expr::SetDelete { .. }
         | Expr::SetSize { .. } | Expr::SetClear { .. } | Expr::SetValues { .. }
@@ -146,7 +146,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ArrayFrom { .. } | Expr::ArrayFromArrayLikeHoley { .. }
         | Expr::IteratorFrom { .. } | Expr::TaggedTemplateStrings { .. }
         | Expr::TemplateRaw { .. } | Expr::IteratorToArray { .. } | Expr::GetIterator { .. }
-        | Expr::ArrayIterationPatched { .. } | Expr::GetAsyncIterator { .. }
+        | Expr::ArrayIterationPatched | Expr::GetAsyncIterator { .. }
         | Expr::ForOfToArray { .. } | Expr::ForAwaitToArray { .. }
         | Expr::ArrayFromMapped { .. } | Expr::ParseInt { .. } | Expr::ParseFloat { .. }
         | Expr::NumberCoerce { .. } | Expr::StringCoerce { .. }
@@ -162,7 +162,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ReflectHasMetadata { .. } | Expr::ReflectHasOwnMetadata { .. }
         | Expr::ReflectGetMetadataKeys { .. } | Expr::ReflectGetOwnMetadataKeys { .. }
         | Expr::ReflectDeleteMetadata { .. } => Node::Core,
-        Expr::BigInt { .. } | Expr::ProcessHrtimeBigint { .. } | Expr::BigIntCoerce { .. } => Node::Fam(&["bigint"]),
+        Expr::BigInt { .. } | Expr::ProcessHrtimeBigint | Expr::BigIntCoerce { .. } => Node::Fam(&["bigint"]),
         Expr::WithGet { .. } | Expr::WithSet { .. } => Node::All("with"),
         // NL-APPLY: the native-browser member call `recv[key](..)`, a key
         // that is a value names any member, as `IndexGet` (a constant key is
@@ -188,20 +188,20 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ReflectDelete { .. } | Expr::ReflectApply { .. }
         | Expr::ReflectConstruct { .. } | Expr::ReflectDefineProperty { .. }
         | Expr::ReflectGetOwnPropertyDescriptor { .. } => Node::Computed,
-        Expr::GlobalThisExpr { .. } => Node::Global,
+        Expr::GlobalThisExpr => Node::Global,
         Expr::ProcessOn { .. } | Expr::ProcessOnce { .. } | Expr::ProcessKill { .. }
-        | Expr::ProcessStdout { .. } | Expr::ProcessStderr { .. }
-        | Expr::ProcessStdoutOn { .. } | Expr::ProcessStdoutIsTTY { .. }
-        | Expr::ProcessStderrIsTTY { .. } | Expr::ProcessStdoutColumns { .. }
-        | Expr::ProcessStdoutRows { .. } | Expr::TtyIsAtty { .. } => Node::Fam(&["os"]),
-        Expr::ProcessStdin { .. } | Expr::ProcessStdinSetRawMode { .. }
+        | Expr::ProcessStdout | Expr::ProcessStderr
+        | Expr::ProcessStdoutOn { .. } | Expr::ProcessStdoutIsTTY
+        | Expr::ProcessStderrIsTTY | Expr::ProcessStdoutColumns
+        | Expr::ProcessStdoutRows | Expr::TtyIsAtty { .. } => Node::Fam(&["os"]),
+        Expr::ProcessStdin | Expr::ProcessStdinSetRawMode { .. }
         | Expr::ProcessStdinOn { .. } | Expr::ProcessStdinRemoveListener { .. }
-        | Expr::ProcessStdinLifecycle { .. } | Expr::ProcessStdinIsTTY { .. } => Node::Fam(&["os", "typedarray"]),
+        | Expr::ProcessStdinLifecycle { .. } | Expr::ProcessStdinIsTTY => Node::Fam(&["os", "typedarray"]),
         Expr::FsReadFileSync { .. } | Expr::FsWriteFileSync { .. } | Expr::FsExistsSync { .. }
         | Expr::FsMkdirSync { .. } | Expr::FsUnlinkSync { .. } | Expr::FsAppendFileSync { .. }
         | Expr::FsReadFileBinary { .. } | Expr::FsRmRecursive { .. } => Node::Spec("fs"),
-        Expr::RegExpEscape { .. } | Expr::RegExpExecIndex { .. }
-        | Expr::RegExpExecGroups { .. } | Expr::RegExp { .. } | Expr::RegExpDynamic { .. }
+        Expr::RegExpEscape { .. } | Expr::RegExpExecIndex
+        | Expr::RegExpExecGroups | Expr::RegExp { .. } | Expr::RegExpDynamic { .. }
         | Expr::StringMatch { .. } | Expr::StringMatchAll { .. } => Node::Entry("RegExp"),
         Expr::FileURLToPath { .. } | Expr::UrlNew { .. } | Expr::UrlPatternNew { .. }
         | Expr::UrlGetHref { .. } | Expr::UrlGetPathname { .. } | Expr::UrlGetProtocol { .. }
@@ -225,19 +225,19 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::JsonParseWithReviver { .. } | Expr::JsonStringify { .. }
         | Expr::JsonStringifyPretty { .. } | Expr::JsonStringifyFull { .. }
         | Expr::JsonRawJson { .. } | Expr::JsonIsRawJson { .. } => Node::Fam(&["json_engine"]),
-        Expr::PerformanceNow { .. } => Node::Entry("performance"),
+        Expr::PerformanceNow => Node::Entry("performance"),
         Expr::WebAssemblyValidate { .. } | Expr::WebAssemblyCompile { .. }
         | Expr::WebAssemblyModuleNew { .. } | Expr::WebAssemblyModuleExports { .. }
         | Expr::WebAssemblyModuleImports { .. } | Expr::WebAssemblyModuleCustomSections { .. }
         | Expr::WebAssemblyInstantiate { .. } | Expr::WebAssemblyCallExport { .. } => Node::Entry("WebAssembly"),
         Expr::Atob { .. } | Expr::Btoa { .. } => Node::Fam(&["event_target"]),
-        Expr::TextEncoderNew { .. } | Expr::TextEncoderEncode { .. }
+        Expr::TextEncoderNew | Expr::TextEncoderEncode { .. }
         | Expr::TextEncoderEncodeInto { .. } | Expr::TextDecoderNew { .. }
         | Expr::TextDecoderDecode { .. } | Expr::TextDecoderEncoding { .. }
         | Expr::TextDecoderFatal { .. } | Expr::TextDecoderIgnoreBom { .. } => Node::Entry("TextEncoder"),
         Expr::StructuredClone { .. } => Node::Entry("structuredClone"),
-        Expr::CryptoRandomBytes { .. } | Expr::CryptoRandomUUID { .. }
-        | Expr::CryptoRandomUUIDv7 { .. } | Expr::CryptoSha256 { .. } | Expr::CryptoMd5 { .. }
+        Expr::CryptoRandomBytes { .. } | Expr::CryptoRandomUUID
+        | Expr::CryptoRandomUUIDv7 | Expr::CryptoSha256 { .. } | Expr::CryptoMd5 { .. }
         | Expr::WebCryptoDigest { .. } | Expr::WebCryptoImportKey { .. }
         | Expr::WebCryptoExportKey { .. } | Expr::WebCryptoSign { .. }
         | Expr::WebCryptoVerify { .. } | Expr::WebCryptoDeriveBits { .. }
@@ -245,14 +245,14 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::WebCryptoDecrypt { .. } | Expr::WebCryptoGenerateKey { .. }
         | Expr::WebCryptoWrapKey { .. } | Expr::WebCryptoUnwrapKey { .. }
         | Expr::CryptoRandomFillSync { .. } => Node::Fam(&["global_webcrypto", "event_target", "typedarray", "turnloop", "bigint", "date"]),
-        Expr::OsPlatform { .. } | Expr::OsArch { .. } | Expr::OsHostname { .. }
-        | Expr::OsHomedir { .. } | Expr::OsTmpdir { .. } | Expr::OsTotalmem { .. }
-        | Expr::OsFreemem { .. } | Expr::OsUptime { .. } | Expr::OsType { .. }
-        | Expr::OsRelease { .. } | Expr::OsCpus { .. } | Expr::OsNetworkInterfaces { .. }
-        | Expr::OsUserInfo { .. } | Expr::OsUserInfoBuffer { .. } | Expr::OsEOL { .. }
-        | Expr::OsDevNull { .. } | Expr::OsAvailableParallelism { .. }
-        | Expr::OsEndianness { .. } | Expr::OsLoadavg { .. } | Expr::OsMachine { .. }
-        | Expr::OsVersion { .. } => Node::Spec("os"),
+        Expr::OsPlatform | Expr::OsArch | Expr::OsHostname
+        | Expr::OsHomedir | Expr::OsTmpdir | Expr::OsTotalmem
+        | Expr::OsFreemem | Expr::OsUptime | Expr::OsType
+        | Expr::OsRelease | Expr::OsCpus | Expr::OsNetworkInterfaces
+        | Expr::OsUserInfo | Expr::OsUserInfoBuffer | Expr::OsEOL
+        | Expr::OsDevNull | Expr::OsAvailableParallelism
+        | Expr::OsEndianness | Expr::OsLoadavg | Expr::OsMachine
+        | Expr::OsVersion => Node::Spec("os"),
         Expr::BufferFrom { .. } | Expr::BufferFromArrayBuffer { .. } | Expr::BufferAlloc { .. }
         | Expr::BufferAllocUnsafe { .. } | Expr::BufferConcat { .. }
         | Expr::BufferConcatWithLength { .. } | Expr::BufferIsBuffer { .. }
@@ -277,7 +277,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::FetchPostWithAuth { .. } => Node::Entry("fetch"),
         Expr::NetCreateServer { .. } | Expr::NetCreateConnection { .. }
         | Expr::NetConnect { .. } => Node::Spec("net"),
-        Expr::DateNow { .. } | Expr::DateNew { .. } | Expr::DateGetTime { .. }
+        Expr::DateNow | Expr::DateNew { .. } | Expr::DateGetTime { .. }
         | Expr::DateToISOString { .. } | Expr::DateGetFullYear { .. }
         | Expr::DateGetMonth { .. } | Expr::DateGetDate { .. } | Expr::DateGetDay { .. }
         | Expr::DateGetHours { .. } | Expr::DateGetMinutes { .. } | Expr::DateGetSeconds { .. }

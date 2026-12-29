@@ -974,13 +974,6 @@ static KEEP_TEXT_DECODER_FATAL: extern "C" fn(f64) -> f64 = js_text_decoder_fata
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_TEXT_DECODER_IGNORE_BOM: extern "C" fn(f64) -> f64 = js_text_decoder_ignore_bom;
-
-/// TextDecoder / TextEncoder registry-handle property surface for VALUE
-/// reads (`K.decode.bind(K)` — the shape a minified SDK's cached decodeText
-/// helper takes; pre-fix the read returned undefined and `.bind` threw
-/// "Bind must be called on a function"). Methods reify as bound methods —
-/// the dynamic-call arm in `native_call_method.rs` executes them on call —
-/// and accessors return their values directly.
 // ---------------------------------------------------------------------------
 // Prototype thunks.
 //
@@ -991,7 +984,6 @@ static KEEP_TEXT_DECODER_IGNORE_BOM: extern "C" fn(f64) -> f64 = js_text_decoder
 // `TextDecoder.prototype.decode.call({})` throws a TypeError exactly as node
 // does, instead of silently decoding as utf-8.
 // ---------------------------------------------------------------------------
-
 fn require_text_brand(value: f64, class_id: u32, message: &[u8]) {
     if text_native_state(value, class_id).is_none() {
         throw_type_error(message);

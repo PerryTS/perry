@@ -71,7 +71,7 @@ fn async_rejection_is_delivered_once_without_throwing_the_native_retirement_summ
         (*engine(component.get_nanbox_f64())).ready = vec![1];
     }
     assert_eq!(
-        crate::exception::catch_js_throw(|| poll::poll_components()),
+        crate::exception::catch_js_throw(poll::poll_components),
         Ok(1),
         "native retirement is already delivered to the rejected observer"
     );

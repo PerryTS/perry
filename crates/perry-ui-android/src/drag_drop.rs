@@ -45,8 +45,8 @@
 //!     key, assembles a `ClipData`, and calls
 //!     `view.startDragAndDrop(clip, new View.DragShadowBuilder(view), null,
 //!     0)` (`startDrag` pre-API-24).
-//! The three `nativeInvoke*` symbols below are the native counterparts those
-//! Java methods must call.
+//!     The three `nativeInvoke*` symbols below are the native counterparts those
+//!     Java methods must call.
 //!
 //! NOTE: like all `perry-ui-android` code, this module is **compile-unverified
 //! in CI** — PR CI does not build the cross-host UI crates (no Android NDK
@@ -183,7 +183,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDropCallback(
     files: jni::objects::JObjectArray,
     urls: jni::objects::JObjectArray,
 ) {
-    let Some(closure_f64) = callback::get(key as i64) else {
+    let Some(closure_f64) = callback::get(key) else {
         return;
     };
     jni_bridge::with_unowned_env(&mut env, |env| {
@@ -210,7 +210,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDragProvider<'local
     _class: jni::objects::JClass<'local>,
     key: jni::sys::jlong,
 ) -> jni::objects::JString<'local> {
-    let payload = drag_provider_payload(key as i64).unwrap_or_default();
+    let payload = drag_provider_payload(key).unwrap_or_default();
     pump_microtasks();
     jni_bridge::with_unowned_env(&mut env, |env| env.new_string(payload).unwrap_or_default())
 }

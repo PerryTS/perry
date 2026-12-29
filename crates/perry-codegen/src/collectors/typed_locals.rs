@@ -36,13 +36,6 @@ use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp};
 
 use super::read_before_write::reads_before_write;
 
-/// `PERRY_TYPED_LOCALS=0` turns the analysis off (A/B control).
-pub(crate) fn enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TYPED_LOCALS"))
-}
-
 /// The result: body locals proven String or Number at every read.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct TypedLocals {
@@ -596,10 +589,12 @@ pub(crate) fn int32_writer_range(expr: &Expr) -> Option<(i64, i64)> {
     };
     if *op == BinaryOp::BitAnd {
         let mask = int32_writer_range(left).or_else(|| int32_writer_range(right));
-        if let Some((lo, hi)) = mask {
-            if lo == hi && lo >= 0 && hi <= i64::from(i32::MAX) {
-                return Some((0, hi));
-            }
+        if let Some((lo, hi)) = mask
+            && lo == hi
+            && lo >= 0
+            && hi <= i64::from(i32::MAX)
+        {
+            return Some((0, hi));
         }
     }
     let (lo, hi) = int32_writer_range(left)?;
@@ -730,9 +725,6 @@ pub(crate) fn collect_typed_locals(
     boxed_vars: &HashSet<u32>,
     module_globals: &HashMap<u32, String>,
 ) -> TypedLocals {
-    if !enabled() {
-        return TypedLocals::default();
-    }
     let mut writes: HashMap<u32, Vec<Option<&Expr>>> = HashMap::new();
     let mut let_bound: HashSet<u32> = HashSet::new();
     collect_live_writes(body, proofs, &mut writes, &mut let_bound);
@@ -1128,9 +1120,6 @@ pub(crate) fn capture_proofs(
     module_globals: &HashMap<u32, String>,
 ) -> HashMap<u32, HashMap<u32, HirType>> {
     let mut out = HashMap::new();
-    if !enabled() {
-        return out;
-    }
     fn visit_body(
         body: &[Stmt],
         outer: &HashMap<u32, HirType>,

@@ -192,7 +192,6 @@ fn lower(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_loop<'a>(
     ctx: &mut FnCtx<'_>,
     group: &mut RootedGroup<'a>,

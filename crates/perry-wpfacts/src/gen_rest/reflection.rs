@@ -404,7 +404,7 @@ impl<'a> Gen<'a> {
                 if let Some(o) = options {
                     let o = self.expr(fx, o);
                     let thrown = self.tmp("import options throw");
-                    let region = std::mem::replace(&mut self.m.gen_region, Some(thrown));
+                    let region = self.m.gen_region.replace(thrown);
                     let with = self.m.atom("with");
                     let attributes = self.load(o, Key::Named(with));
                     let _ = self.own_values(attributes);

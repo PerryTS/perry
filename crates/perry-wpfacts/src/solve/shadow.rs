@@ -132,6 +132,13 @@ impl Model {
     /// on a builtin prototype or through ⊤ (`reshaped_keys`), where a setter
     /// or a read-only value would intercept the store that makes the key.
     pub(crate) fn shadows(&self, t: Tok, a: Atom) -> bool {
+        self.shadows_with(t, a, |m, tm| {
+            m.tmpls[tm as usize].definite.contains(&a) || m.spread_sure(tm, a)
+        })
+    }
+
+    /// [`Self::shadows`], `own` saying which templates hold `a` from birth.
+    fn shadows_with(&self, t: Tok, a: Atom, own: impl Fn(&Self, TmplId) -> bool) -> bool {
         if t != TOP && self.regexp_last_index(t, a) {
             return true;
         }
@@ -165,7 +172,7 @@ impl Model {
                     && !self.keys_unsure.contains(&tm)
                     && !self.inst_lose.contains(&tm)
                     && !(top && self.inst_escaped.contains(&tm))
-                    && (self.tmpls[tm as usize].definite.contains(&a) || self.spread_sure(tm, a))
+                    && own(self, tm)
             }
             None => false,
         }
@@ -278,7 +285,37 @@ impl Model {
                     && (tp.definite.contains(&a) || self.spread_sure(tm, a));
             }
         }
-        self.shadows(t, a) && !self.chain_takes_set(t, a)
+        (self.shadows(t, a) || self.shadows_with(t, a, |m, tm| m.fn_own_sure(tm, a)))
+            && !self.chain_takes_set(t, a)
+    }
+
+    /// Rule FN-OWN: every object of constructor function layout `tm` owns `a`
+    /// once `new` hands it out (`ctor_phase::own_keys`). Without it
+    /// `new x.constructor()` in a method also makes `Object`s, whose
+    /// constructors make more kinds, and the solve of decimal.js has no end.
+    /// It holds while no accessor sits under a key the body reads through the
+    /// chain, no `@@hasInstance` of the program or unknown code receives an
+    /// instance, and `Object.prototype` refuses no store of `a`. Only lookups
+    /// `settle_own_stopped` checks again rely on it.
+    fn fn_own_sure(&self, tm: TmplId, a: Atom) -> bool {
+        let TmplKind::FnInst { func } = self.tmpls[tm as usize].kind else {
+            return false;
+        };
+        let Some((keys, reads)) = self.fn_own.get(&func) else {
+            return false;
+        };
+        keys.contains(&a)
+            && !self.objproto_set_fails(tm, a)
+            && !reads
+                .iter()
+                .any(|&k| self.needs_accessor_walk(Key::Named(k)))
+            && !self.has_instance_hooks.iter().any(|&n| {
+                self.nodes[n as usize]
+                    .pts
+                    .to_sorted()
+                    .into_iter()
+                    .any(|t| t == TOP || self.tmpl_of(t) == Some(tm))
+            })
     }
 
     /// ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor: the [[Set]] that
@@ -444,10 +481,10 @@ impl Model {
         if self.shadowed_keyed.insert((t, a)) {
             self.shadowed_by_key.entry(a).or_default().push(t);
         }
-        if self.shadowed_classed.insert(t) {
-            if let Some(c) = self.tmpl_of(t) {
-                self.shadowed_by_class.entry(c).or_default().push(t);
-            }
+        if self.shadowed_classed.insert(t)
+            && let Some(c) = self.tmpl_of(t)
+        {
+            self.shadowed_by_class.entry(c).or_default().push(t);
         }
     }
 

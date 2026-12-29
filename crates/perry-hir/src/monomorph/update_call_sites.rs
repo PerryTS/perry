@@ -590,19 +590,19 @@ fn infer_type_args_from_lookup(
                 .skip(param_idx)
                 .map(|arg| infer_expr_type_from_lookup(arg, lookup))
                 .collect();
-            if let Some(arg_tys) = arg_tys {
-                if !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_tys) = arg_tys
+                && !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings)
+            {
+                return None;
             }
             break;
         }
 
         if let Some(arg) = args.get(param_idx) {
-            if let Some(arg_ty) = infer_expr_type_from_lookup(arg, lookup) {
-                if !unify_types(&param.ty, &arg_ty, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_ty) = infer_expr_type_from_lookup(arg, lookup)
+                && !unify_types(&param.ty, &arg_ty, &mut bindings)
+            {
+                return None;
             }
         } else {
             break;
@@ -613,10 +613,8 @@ fn infer_type_args_from_lookup(
     for type_param in &func_info.type_params {
         if let Some(ty) = bindings.get(&type_param.name) {
             inferred_args.push(ty.clone());
-        } else if let Some(ref default) = type_param.default {
-            inferred_args.push((**default).clone());
         } else {
-            return None;
+            inferred_args.push((**type_param.default.as_ref()?).clone());
         }
     }
 
@@ -648,19 +646,19 @@ fn infer_type_args_for_class_from_lookup(
                 .skip(param_idx)
                 .map(|arg| infer_expr_type_from_lookup(arg, lookup))
                 .collect();
-            if let Some(arg_tys) = arg_tys {
-                if !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_tys) = arg_tys
+                && !unify_rest_param_types(&param.ty, &arg_tys, &mut bindings)
+            {
+                return None;
             }
             break;
         }
 
         if let Some(arg) = args.get(param_idx) {
-            if let Some(arg_ty) = infer_expr_type_from_lookup(arg, lookup) {
-                if !unify_types(&param.ty, &arg_ty, &mut bindings) {
-                    return None;
-                }
+            if let Some(arg_ty) = infer_expr_type_from_lookup(arg, lookup)
+                && !unify_types(&param.ty, &arg_ty, &mut bindings)
+            {
+                return None;
             }
         } else {
             break;
@@ -671,10 +669,8 @@ fn infer_type_args_for_class_from_lookup(
     for type_param in &class_info.type_params {
         if let Some(ty) = bindings.get(&type_param.name) {
             inferred_args.push(ty.clone());
-        } else if let Some(ref default) = type_param.default {
-            inferred_args.push((**default).clone());
         } else {
-            return None;
+            inferred_args.push((**type_param.default.as_ref()?).clone());
         }
     }
 
@@ -696,10 +692,10 @@ fn infer_expr_type_from_lookup(expr: &Expr, lookup: &InferenceLookup) -> Option<
         Expr::BigInt(_) => Some(Type::BigInt),
 
         Expr::Array(elems, _) => {
-            if let Some(first) = elems.first() {
-                if let Some(elem_ty) = infer_expr_type_from_lookup(first, lookup) {
-                    return Some(Type::Array(Box::new(elem_ty)));
-                }
+            if let Some(first) = elems.first()
+                && let Some(elem_ty) = infer_expr_type_from_lookup(first, lookup)
+            {
+                return Some(Type::Array(Box::new(elem_ty)));
             }
             Some(Type::Array(Box::new(Type::Any)))
         }
@@ -709,19 +705,19 @@ fn infer_expr_type_from_lookup(expr: &Expr, lookup: &InferenceLookup) -> Option<
         Expr::Call {
             callee, type_args, ..
         } => {
-            if let Expr::FuncRef(func_id) = callee.as_ref() {
-                if let Some(func_info) = lookup.funcs.get(func_id) {
-                    if !type_args.is_empty() && !func_info.type_params.is_empty() {
-                        let subs: HashMap<String, Type> = func_info
-                            .type_params
-                            .iter()
-                            .zip(type_args.iter())
-                            .map(|(p, t)| (p.name.clone(), t.clone()))
-                            .collect();
-                        return Some(substitute_type(&func_info.return_type, &subs));
-                    }
-                    return Some(func_info.return_type.clone());
+            if let Expr::FuncRef(func_id) = callee.as_ref()
+                && let Some(func_info) = lookup.funcs.get(func_id)
+            {
+                if !type_args.is_empty() && !func_info.type_params.is_empty() {
+                    let subs: HashMap<String, Type> = func_info
+                        .type_params
+                        .iter()
+                        .zip(type_args.iter())
+                        .map(|(p, t)| (p.name.clone(), t.clone()))
+                        .collect();
+                    return Some(substitute_type(&func_info.return_type, &subs));
                 }
+                return Some(func_info.return_type.clone());
             }
             None
         }

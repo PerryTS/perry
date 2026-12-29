@@ -1,0 +1,1 @@
+- Perry keeps the result of the whole-program analysis in the compile cache and uses it again if nothing that the analysis reads has changed. A rebuild of a program with zod after a comment at the end of the file takes 4 seconds instead of 38. A change of code still analyses the program again.

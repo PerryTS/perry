@@ -10,7 +10,7 @@
 //! instead ([`super::dev_session`]), and a module whose record is taken over is
 //! not parsed. Only a session without records keeps the ASTs across rebuilds.
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -117,8 +117,7 @@ pub(super) fn parse_cached<'a>(
         cache.hits += 1;
     } else {
         let mut warnings = Vec::new();
-        let parsed = perry_parser::parse_typescript_with_warnings(source, filename, &mut warnings)
-            .map_err(|e| anyhow!("Failed to parse {}: {}", path.display(), e))?;
+        let parsed = perry_parser::parse_typescript_with_warnings(source, filename, &mut warnings)?;
 
         let path_buf = path.to_path_buf();
         // If the path already had an older entry with stale source,
@@ -128,10 +127,11 @@ pub(super) fn parse_cached<'a>(
         // Tier 4.5 eviction: enforce the configured cap before
         // inserting a brand-new path. Same-path re-inserts (above) bypass
         // eviction since the entry count is unchanged.
-        if !was_present && cache.entries.len() >= cache.max_entries {
-            if let Some(victim) = cache.order.pop_front() {
-                cache.entries.remove(&victim);
-            }
+        if !was_present
+            && cache.entries.len() >= cache.max_entries
+            && let Some(victim) = cache.order.pop_front()
+        {
+            cache.entries.remove(&victim);
         }
         if !was_present {
             cache.order.push_back(path_buf.clone());

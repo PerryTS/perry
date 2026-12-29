@@ -36,7 +36,7 @@ pub(super) use p521::ecdsa::{
     VerifyingKey as P521EcdsaVerifyingKey,
 };
 pub(super) use p521::{PublicKey as P521PublicKey, SecretKey as P521SecretKey};
-pub(super) use perry_base64::Engine as _;
+pub(super) use perry_codec::base64::Engine as _;
 pub(super) use rsa::pkcs1v15::{
     Signature as RsaPkcs1v15Signature, SigningKey as RsaPkcs1v15SigningKey,
     VerifyingKey as RsaPkcs1v15VerifyingKey,
@@ -84,7 +84,7 @@ fn throw_not_bytes(bits: u64) -> ! {
 /// Runs a `SubtleCrypto` method: what it throws rejects its promise.
 pub(super) unsafe fn rejecting(method: impl FnOnce() -> *mut Promise) -> *mut Promise {
     perry_runtime::exception::catch_js_throw(method)
-        .unwrap_or_else(|error| perry_runtime::js_promise_rejected(error))
+        .unwrap_or_else(perry_runtime::js_promise_rejected)
 }
 
 // #854: NaN-boxing tag contract — see CLAUDE.md. `POINTER_TAG`,

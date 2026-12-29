@@ -238,7 +238,7 @@ fn own_constructor(m: &Model, rtm: TmplId) -> bool {
 pub(crate) fn kinds(
     m: &Model,
     kind_of: &dyn Fn(&HashMap<TmplId, u8>, TmplId) -> Option<u8>,
-    mut probe: Option<&mut Vec<String>>,
+    probe: Option<&mut Vec<String>>,
 ) -> HashMap<TmplId, u8> {
     let mut out: HashMap<TmplId, u8> = HashMap::new();
     if m.ta_slices.is_empty() {
@@ -397,7 +397,7 @@ pub(crate) fn kinds(
             break;
         }
     }
-    if let Some(p) = probe.as_deref_mut() {
+    if let Some(p) = probe {
         for &tm in &order {
             let at = &m.tmpls[tm as usize].display;
             p.push(match out.get(&tm) {
