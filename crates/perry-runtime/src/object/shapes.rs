@@ -6936,7 +6936,7 @@ fn shape_keys_entry_is_minor_relevant(
         return false;
     }
     let addr = keys as usize;
-    match crate::arena::classify_heap_space(addr) {
+    match crate::gc::young_log::minor_space(addr) {
         crate::arena::HeapSpace::NurseryEden
         | crate::arena::HeapSpace::Survivor0
         | crate::arena::HeapSpace::Survivor1

@@ -165,6 +165,72 @@ fn test_copied_minor_handle_band_key_not_false_tombstoned() {
     );
 }
 
+/// A handle id names a registry's object, not a cell: no collection of this
+/// heap can prove it dead, whichever tag boxes it. All four weak holders keep
+/// it, after a young and after a full collection.
+fn weak_holders_keep_handle_ids(collect: fn()) {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let slot = |i: u32| f64::from_bits(js_shadow_slot_get(i));
+    for id in [
+        crate::value::addr_class::FETCH_HANDLE_BAND_START,
+        crate::value::addr_class::STREAM_ID_BAND_START,
+    ] {
+        for word in [ptr_bits(id), crate::value::JSValue::handle(id).bits()] {
+            let key = f64::from_bits(word);
+            js_shadow_slot_set(0, obj_bits(crate::weakref::js_weakmap_new()));
+            crate::weakref::js_weakmap_set(slot(0), key, f64::from_bits(crate::value::TAG_TRUE));
+            js_shadow_slot_set(1, obj_bits(crate::weakref::js_weakset_new()));
+            crate::weakref::js_weakset_add(slot(1), key);
+            js_shadow_slot_set(2, obj_bits(crate::weakref::js_weakref_new(key)));
+            let callback = crate::closure::js_closure_alloc(
+                crate::fn_info!(finreg_registry_test_callback, 1),
+                0,
+            );
+            let registry =
+                crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(callback as usize)));
+            js_shadow_slot_set(3, obj_bits(registry));
+            crate::weakref::js_finreg_register(slot(3), key, undefined, undefined);
+            let jobs = crate::weakref::pending_finalization_jobs_count();
+
+            collect();
+
+            let is_true = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
+            assert!(
+                is_true(crate::weakref::js_weakmap_has(slot(0), key)),
+                "WeakMap {word:#x}"
+            );
+            assert!(
+                is_true(crate::weakref::js_weakset_has(slot(1), key)),
+                "WeakSet {word:#x}"
+            );
+            assert_eq!(
+                crate::weakref::js_weakref_deref(slot(2)).to_bits(),
+                word,
+                "WeakRef {word:#x}"
+            );
+            assert_eq!(
+                crate::weakref::pending_finalization_jobs_count(),
+                jobs,
+                "FinalizationRegistry {word:#x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn weak_holders_keep_handle_ids_through_a_young_collection() {
+    weak_holders_keep_handle_ids(|| {
+        let _ = young_collection_trace();
+    });
+}
+
+#[test]
+fn weak_holders_keep_handle_ids_through_a_full_collection() {
+    weak_holders_keep_handle_ids(full_collection_precise);
+}
+
 /// A WeakMap's owned cell never enters the WeakRef/finalization registry,
 /// even while it is populated; discovering its ephemerons is collector work.
 #[test]

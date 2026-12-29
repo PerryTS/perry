@@ -2250,8 +2250,7 @@ pub fn begin_end() -> Vec<usize> {
     let h = heap();
     assert!(h.mode == Mode::Idle && ends_by_row());
     lap("begin");
-    super::note_peak();
-    super::alloc::retire_all();
+    let window = super::pass::close_window();
     // The log is finished: every reference the program dropped since the
     // marker's stack ran empty.
     crate::gc::cmark_log_flush();
@@ -2282,7 +2281,7 @@ pub fn begin_end() -> Vec<usize> {
         }
     });
     let h = heap();
-    h.window_at_full = h.young_bytes;
+    h.window_at_full = window;
     h.mode = Mode::Full;
     h.judge = true;
     lap("log_and_seeds");

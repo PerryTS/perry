@@ -180,6 +180,11 @@ pub fn remset_len() -> usize {
     heap().remset.len()
 }
 
+/// The listed parents, for the verifiers.
+pub(crate) fn listed_parents() -> Vec<usize> {
+    heap().remset.clone()
+}
+
 /// Forget every remembered parent (a full collection leaves no young cell).
 /// A dirty bit is set only with its run on the list (`list`), so the listed
 /// runs are all that hold one.

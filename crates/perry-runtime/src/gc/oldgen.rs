@@ -235,6 +235,7 @@ pub(super) fn clear_malloc_mark_bits() {
 /// `objects[..unvisited]` is exactly what the sweep has left, and the entry a
 /// `swap_remove` moves down is one already visited or born since the start.
 struct MallocSweepCycleState {
+    /// The sweep frees; otherwise it only clears marks.
     sweep_malloc: bool,
     unvisited: usize,
     visited: usize,
@@ -245,6 +246,10 @@ struct MallocSweepCycleState {
 
 impl MallocSweepCycleState {
     fn new(sweep_malloc: bool) -> Self {
+        if sweep_malloc {
+            super::pheap_cycle::unlist_dead_malloc_parents();
+            super::pheap_cycle::verify_listed_parents(true);
+        }
         Self {
             sweep_malloc,
             unvisited: MALLOC_STATE.with(|s| s.borrow().objects.len()),
@@ -892,6 +897,7 @@ impl IncrementalSweepState {
             }
             SweepCycleSubphase::Malloc => {
                 if self.malloc.step(budget) {
+                    super::pheap_cycle::verify_listed_parents(false);
                     self.subphase = SweepCycleSubphase::ArenaObjects;
                 }
                 false

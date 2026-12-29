@@ -384,29 +384,37 @@ pub(super) fn age_bit(header: *mut u8) -> bool {
     }
 }
 
+/// The window a collection ends: the bytes handed out since the last one, the
+/// unused tails of the open runs included, which is what the trigger compared.
+/// Closes the open runs.
+pub(super) fn close_window() -> usize {
+    super::note_peak();
+    let handed_out = heap().young_bytes;
+    retire_all();
+    handed_out
+}
+
 /// Start a young collection: close the open runs.
 pub fn begin_young() {
     assert!(
         heap().mode == Mode::Idle,
         "pheap: collection inside a collection"
     );
-    super::note_peak();
+    let window = close_window();
     let h = heap();
     h.read_env();
-    // The trigger compared the bytes handed out, unused run tails included.
     h.outcome = super::YoungOutcome {
-        allocated_bytes: h.young_bytes,
+        allocated_bytes: window,
         entry_survivor_bytes: h.outcome.new_live_bytes,
         remset_len: h.remset.len(),
         ..super::YoungOutcome::NONE
     };
     h.old_at_begin = h.old_bytes;
     h.remset_max = h.remset_max.max(h.remset.len());
-    retire_all();
-    if heap().cm.on {
-        super::cmark::at_begin_young(heap());
+    if h.cm.on {
+        super::cmark::at_begin_young(h);
     }
-    heap().mode = Mode::Young;
+    h.mode = Mode::Young;
 }
 
 /// Start a full collection: close the open runs, clear every mark, forget
@@ -416,13 +424,12 @@ pub fn begin_full() {
         heap().mode == Mode::Idle,
         "pheap: collection inside a collection"
     );
-    super::note_peak();
-    retire_all();
+    let window = close_window();
     remset::clear_all();
     let h = heap();
     assert!(!h.sweeping(), "pheap: a full collection over unswept pages");
     h.read_env();
-    h.window_at_full = h.young_bytes;
+    h.window_at_full = window;
     super::cmark::close(h);
     h.mode = Mode::Full;
     for s in h.regions.iter() {
