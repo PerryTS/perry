@@ -157,6 +157,8 @@ macro_rules! closure_call_entry {
                     return unsafe { crate::closure::body_call::call_entry_cells(closure, entry, this, &[$(std::cell::UnsafeCell::new($a)),*]) };
                 }
                 if enters_builtin_body(info, $n) {
+                    // As in `$slow`: the body may create a native handle.
+                    crate::gc::value_call_point();
                     crate::stack_guard::check_native_stack();
                     let absent = f64::from_bits(crate::value::TAG_UNDEFINED);
                     // SAFETY: a fixed-parameter body of the live function
