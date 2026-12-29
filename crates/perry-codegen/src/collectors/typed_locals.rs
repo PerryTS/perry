@@ -36,13 +36,6 @@ use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp};
 
 use super::read_before_write::reads_before_write;
 
-/// `PERRY_TYPED_LOCALS=0` turns the analysis off (A/B control).
-pub(crate) fn enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TYPED_LOCALS"))
-}
-
 /// The result: body locals proven String or Number at every read.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct TypedLocals {
@@ -730,9 +723,6 @@ pub(crate) fn collect_typed_locals(
     boxed_vars: &HashSet<u32>,
     module_globals: &HashMap<u32, String>,
 ) -> TypedLocals {
-    if !enabled() {
-        return TypedLocals::default();
-    }
     let mut writes: HashMap<u32, Vec<Option<&Expr>>> = HashMap::new();
     let mut let_bound: HashSet<u32> = HashSet::new();
     collect_live_writes(body, proofs, &mut writes, &mut let_bound);
@@ -1128,9 +1118,6 @@ pub(crate) fn capture_proofs(
     module_globals: &HashMap<u32, String>,
 ) -> HashMap<u32, HashMap<u32, HirType>> {
     let mut out = HashMap::new();
-    if !enabled() {
-        return out;
-    }
     fn visit_body(
         body: &[Stmt],
         outer: &HashMap<u32, HirType>,

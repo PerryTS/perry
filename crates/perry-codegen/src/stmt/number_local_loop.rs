@@ -80,11 +80,6 @@ use crate::types::I1;
 /// Expression nodes beyond which the clone's code size is not worth it.
 const MAX_LOOP_NODES: usize = 4000;
 
-/// `PERRY_NUMBER_LOCAL_LOOP=0` keeps every loop on the ordinary lowering.
-fn enabled() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_NUMBER_LOCAL_LOOP")
-}
-
 fn trace(what: &str) {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
@@ -611,9 +606,6 @@ pub(super) fn lower(
     update: Option<&Expr>,
     body: &[Stmt],
 ) -> Result<bool> {
-    if !enabled() {
-        return Ok(false);
-    }
     let Some((
         numbers,
         byte_receivers,

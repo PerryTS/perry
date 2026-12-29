@@ -361,10 +361,7 @@ pub(super) fn select_spec_abi_entries(
     // a normal-CC caller saves ~20 CSRs once per entry, which amortizes
     // under a recursive tree and pessimizes a cheap non-recursive callee
     // in a hot loop.
-    if spec_abi::spec_preserve_none_enabled()
-        && spec_abi::preserve_none_target_ok(&triple)
-        && !cross_module.spec_abi_functions.is_empty()
-    {
+    if spec_abi::preserve_none_target_ok(&triple) && !cross_module.spec_abi_functions.is_empty() {
         let recursive = crate::collectors::collect_recursion_participants(hir);
         let mut preserve_none: Vec<String> = hir
             .functions

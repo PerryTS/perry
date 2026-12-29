@@ -147,12 +147,8 @@ pub(crate) fn executable_tls(triple: &str) -> bool {
     elf_executable_target(triple) && OUTPUT_IS_EXECUTABLE.with(|c| c.get())
 }
 
-/// How this compile reaches the block. `PERRY_AGENT_PTR_ACCESS=call` forces
-/// the call (A/B knob).
+/// How this compile reaches the block.
 pub(crate) fn agent_ptr_access(ctx: &FnCtx<'_>) -> AgentPtrAccess {
-    if std::env::var("PERRY_AGENT_PTR_ACCESS").as_deref() == Ok("call") {
-        return AgentPtrAccess::Call;
-    }
     let triple = ctx.target_triple;
     if (elf_executable_target(triple) && OUTPUT_IS_EXECUTABLE.with(|c| c.get()))
         || android_native_tls(triple)
