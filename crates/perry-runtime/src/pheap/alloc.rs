@@ -93,6 +93,7 @@ pub fn next_run_of_page(id: usize) -> bool {
             || (*st).offset < (*st).limit
             || h.trigger_owed
             || h.stress_every_slow
+            || h.stress_every_alloc
             || h.mode != super::Mode::Idle
         {
             return false;
