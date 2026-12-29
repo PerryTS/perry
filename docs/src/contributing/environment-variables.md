@@ -346,6 +346,11 @@ row: the test that reads one says what it does.
 |---|---|---|
 | `PERRY_SAVE_LL` | directory | Writes the LLVM text of every module here. |
 | `PERRY_LLVM_KEEP_IR` | `1` | Keeps the temporary LLVM files. |
+| `PERRY_KEEP_UNIT_OBJECTS` | directory | Writes every compiled piece of the program here, to compare two compiles. |
+| `PERRY_INLINE_FRAMES_STDPIPE` | set | Leaves inlined functions out of stack traces, to compare the rest of the object files. |
+| `PERRY_KEEP_LSR` | set | Lets LLVM replace the base address of an object in a loop; the collector can then miss the object. For a test of the pass list. |
+| `PERRY_CODEGEN_UNIT_SABOTAGE` | `fail` | Makes the compile of every unit fail, to test the error path. |
+| `PERRY_B4_SABOTAGE` | name of a fault | Builds one known fault into the program, to test that a check finds it. |
 | `PERRY_LLVM_DIFF_DIR` | directory | Writes both versions here when `PERRY_LLVM_INPROCESS=diff` finds a difference. |
 | `PERRY_LLVM_INPROCESS` | `0`, `1`, `native`, `diff` (chosen by size) | Selects whether LLVM runs inside Perry or as a separate program, or compares the two. |
 | `PERRY_DIALECT_DUMP` | directory | Writes a function here that LLVM rejects. |
@@ -659,6 +664,13 @@ row: the test that reads one says what it does.
 | `PERRY_GC_MOVING_SAFEPOINT` | `0` | Moves objects between two turns of the event loop. |
 | `PERRY_GC_RESTORE_DIRTY_PAGES` | `0` off, `verify` compares (on) | Visits only changed pages after a collection. |
 | `PERRY_GC_SCAVENGE` | `0` | Uses the fast way to collect new objects. |
+| `PERRY_EXP_LAYAREA` | see the code | Experiment with one memory area per object layout; generated code does not use it now. |
+| `PERRY_EXP_LAYAREA_MODE` | `L`, `K`, `J`, `P`, `O`, `N`, `B` (`L`) | The same experiment: how an area grows. |
+| `PERRY_EXP_LAYAREA_FIRST` | bytes | The same experiment: size of the first area. |
+| `PERRY_EXP_LAYAREA_MAX` | bytes | The same experiment: size of the largest area. |
+| `PERRY_EXP_LAYAREA_PREFILL` | `0`, `1` | The same experiment: whether a new area is filled first. |
+| `PERRY_EXP_LAYAREA_STAT` | set | The same experiment: prints its counts at exit. |
+| `PERRY_EXP_LAYAREA_STAT_STATES` | set | The same experiment: prints one line per layout too. |
 | `PERRY_CONSERVATIVE_STACK_SCAN` | `auto`, `1`, `0` (`auto`) | Treats every stack value that looks like an address as one. |
 
 ## Runtime: tools
