@@ -236,10 +236,6 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// Consumers differ in how they describe a missing method. Probing for it
 /// before GetIterator would run a getter or Proxy trap twice.
 pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 {
-    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
-    if let Some(iterator) = crate::web_ffi::members::iterator(val_f64) {
-        return iterator;
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
     let val_h = scope.root_nanbox_f64(val_f64);
@@ -253,6 +249,10 @@ pub fn iterator_of(value: f64) -> Option<f64> {
 }
 
 fn find_iterator(val_h: &crate::gc::RuntimeHandle<'_>) -> Option<f64> {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(iterator) = crate::web_ffi::members::iterator(val_h.get_nanbox_f64()) {
+        return Some(iterator);
+    }
     // IsArray unwraps proxies. GetMethod must instead use [[Get]] on the
     // original receiver, before any target or backing-store classification.
     if crate::proxy_hooks::proxy_is_proxy(val_h.get_nanbox_f64()) != 0 {

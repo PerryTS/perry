@@ -80,6 +80,8 @@ const usageLists: [string, any][] = [
   ["null", null],
   ["a string", "sign"],
   ["an object", {}],
+  ["a class", class { static *[Symbol.iterator]() { yield "sign"; } }],
+  ["a class without an iterator", class {}],
   ["an iterator that throws", { [Symbol.iterator]() { throw new RangeError("mine"); } }],
 ];
 // A generator is read once, so each method gets its own list.
