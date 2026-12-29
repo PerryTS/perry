@@ -768,8 +768,8 @@ pub(crate) unsafe fn unwrap_bound_construct_chain(
         }
         let bound_args = crate::closure::bound_function_args(ptr);
         if !bound_args.is_empty() {
-            let mut prefix = Vec::with_capacity(bound_args.len() + args.len());
-            prefix.extend_from_slice(bound_args);
+            let mut prefix = crate::gc::HeldValues::with_capacity(bound_args.len() + args.len());
+            prefix.extend(bound_args.iter().copied());
             prefix.extend(args);
             args = prefix;
         }

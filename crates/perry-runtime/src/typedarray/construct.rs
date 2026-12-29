@@ -409,7 +409,7 @@ unsafe fn materialized_source_values(val: f64) -> crate::gc::HeldValues {
 
 /// Coerce a snapshot of raw element values per `kind` (observable, may throw)
 /// and store them into a freshly allocated typed array.
-unsafe fn typed_array_from_snapshot(kind: u8, raw: Vec<f64>) -> *mut TypedArrayHeader {
+unsafe fn typed_array_from_snapshot(kind: u8, raw: crate::gc::HeldValues) -> *mut TypedArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64_slice(&raw);
     typed_array_from_rooted_snapshot(kind, &rooted)
