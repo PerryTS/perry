@@ -719,7 +719,8 @@ mod ledger;
 // stays `pub(crate)` in `group.rs`, where the functions that produce it live.
 pub(crate) use group::{
     AccArray, EmittedValue, RootedAcc, RootedGroup, new_target_restore, new_target_save,
-    new_target_save_for_super, open_rooted_group, with_rooted_accumulator, with_rooted_group,
+    new_target_save_for_imported, new_target_save_for_super, open_rooted_group,
+    with_rooted_accumulator, with_rooted_group,
 };
 
 // ---------------------------------------------------------------------------

@@ -1829,17 +1829,15 @@ fn lower_new_impl_inner<'a>(
                 // 'type')`, or silently set `type = undefined` → the auth error
                 // was mis-categorized and the login redirect fell back to
                 // `?error=Configuration`.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
                 let bound =
                     call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
                 ctx.block().store(DOUBLE, &bound, &this_slot);
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
                 // doesn't read garbage from stale registers, and pack the rest
@@ -1863,11 +1861,7 @@ fn lower_new_impl_inner<'a>(
                 // new.target cross-module: bind the runtime cell to the leaf
                 // class ref around the imported ctor call (see the ANCESTOR arm
                 // above for why). This is the direct `new ImportedClass()` case.
-                let nt_ref = match ctx.class_ids.get(class_name).copied() {
-                    Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
-                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                };
-                let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
+                let nt_save = crate::rooting::new_target_save_for_imported(ctx, class_name, &ctor);
                 // Read after every collecting preparation step, immediately
                 // before dispatch; obj_box still holds the allocation address.
                 let ctor_this = ctx.block().load(DOUBLE, &this_slot);
@@ -1878,7 +1872,9 @@ fn lower_new_impl_inner<'a>(
                 let mut ctor_args = vec![(DOUBLE, ctor_this.as_str())];
                 ctor_args.extend(marshalled.iter().map(|arg| (DOUBLE, arg.as_str())));
                 let ctor_ret = ctx.block().call(DOUBLE, &ctor.symbol, &ctor_args);
-                crate::rooting::new_target_restore(ctx, &nt_save);
+                if let Some(save) = &nt_save {
+                    crate::rooting::new_target_restore(ctx, save);
+                }
                 ctx.block().store(DOUBLE, &ctor_ret, &ctor_result_slot);
                 found_inherited_ctor = true;
             }

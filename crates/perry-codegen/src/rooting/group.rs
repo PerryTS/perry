@@ -472,6 +472,23 @@ pub(crate) fn new_target_save_for_super(ctx: &mut FnCtx<'_>) -> Option<NewTarget
     Some(new_target_save(ctx, &target))
 }
 
+/// Publish class `class_name` as `new.target` for a call of the imported
+/// constructor `ctor`, unless no constructor that runs in it reads the target.
+pub(crate) fn new_target_save_for_imported(
+    ctx: &mut FnCtx<'_>,
+    class_name: &str,
+    ctor: &crate::codegen::ImportedCtor,
+) -> Option<NewTargetSave> {
+    if !ctor.reads_new_target {
+        return None;
+    }
+    let target = match ctx.class_ids.get(class_name).copied() {
+        Some(cid) => crate::expr::emit_class_value_cached(ctx, cid),
+        None => crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
+    Some(new_target_save(ctx, &target))
+}
+
 /// End the bridge: restore the `new.target` the save displaced.
 ///
 /// Takes the save by REFERENCE: `new.rs` emits this restore on several

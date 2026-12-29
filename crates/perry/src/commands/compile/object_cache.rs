@@ -989,6 +989,9 @@ fn compute_object_cache_key_with_env(
                 buf.push_str(if c.constructor_has_rest { "1" } else { "0" });
                 buf.push('|');
             }
+            if !c.constructor_reads_new_target {
+                buf.push_str(":ctor_new_target=0|");
+            }
             buf.push_str("method_rest=");
             buf.push_str(
                 &c.method_has_rest

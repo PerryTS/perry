@@ -117,7 +117,7 @@ pub(super) fn compute(
             constructor_contracts.record(&prefix, module, imported);
         }
     }
-    let constructor_contracts = constructor_contracts.resolve();
+    let constructor_contracts = constructor_contracts.resolve(facts.map(|f| &f.super_unrelinked));
     // Object model case 2c: the program's static class families and global
     // key colouring, one value for every module (its digest keys the object
     // cache). `PERRY_LAYOUT_REPORT=1` prints the colouring's slot cost.
