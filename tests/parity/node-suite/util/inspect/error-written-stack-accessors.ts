@@ -47,5 +47,5 @@ for (const make of [() => new Error("boom") as any, () => new Failure("boom") as
   console.log(again);
   Error.captureStackTrace(again);
   const text = inspect(again);
-  console.log(text.split("\n")[0], /stack: /.test(text), text.includes("code: 1"));
+  console.log(/^(Failure \[Error\]|Error): later/.test(text), /stack: /.test(text), text.includes("code: 1"));
 }
