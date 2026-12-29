@@ -265,6 +265,29 @@ fn a_call_of_a_builtin_function_value_runs_owed_foreign_releases_first() {
     assert_eq!(DROPS.load(Ordering::SeqCst), 1);
 }
 
+/// The same through `f.apply(this, list)`, which enters the body directly.
+#[test]
+fn an_apply_of_a_builtin_function_value_runs_owed_foreign_releases_first() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    let info = crate::fn_info!(native_body, 1; with_flags(crate::closure::FN_BUILTIN));
+    let closure = crate::closure::js_closure_alloc(info, 0);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let target = f64::from_bits(crate::value::JSValue::pointer(closure as *const u8).bits());
+    let apply = || unsafe { crate::closure::try_native_apply(target, undefined, undefined) };
+    owe_one_release(&DROPS);
+    test_sabotage_scan_service(true);
+    assert!(
+        apply().is_some(),
+        "premise: the direct entry serves the call"
+    );
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+    test_sabotage_scan_service(false);
+    assert!(apply().is_some());
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+}
+
 unsafe extern "C" fn collect_and_churn(resource: *mut c_void, _hint: *mut c_void) {
     (*(resource as *const AtomicUsize)).fetch_add(1, Ordering::SeqCst);
     crate::gc::js_gc_collect();
