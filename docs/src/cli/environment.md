@@ -178,7 +178,7 @@ release.
 |---|---|---|---|
 | `PERRY_CONTAINER_BACKEND` | names, separated by commas | The container programs to try, in this order, such as `podman,docker`. | `setBackends()` |
 | `PERRY_CONTAINER_OP_TIMEOUT_SECS` | seconds (300) | How long one container command may take. |  |
-| `PERRY_CONTAINER_VERIFY_IMAGES` | `enforce`, `warn`, `off` (`off`) | Sets whether the signature of an image is checked before it runs. |  |
+| `PERRY_CONTAINER_VERIFY_IMAGES` | `1`, `0` (`0`) | `1` refuses every image whose signature `cosign` does not confirm. |  |
 | `PERRY_ALLOW_UNTRUSTED_SHARED_KERNEL` | `1` | Lets a workload marked as untrusted run in a container that shares the kernel of the host. |  |
 | `PERRY_NO_INSTALL_PROMPT` | `1` | Does not offer to install a container program when none is found. |  |
 | `PERRY_NO_DEFAULT_SIGINT_CLEANUP` | `1` | Leaves the containers running when the user stops the program with Ctrl+C. |  |

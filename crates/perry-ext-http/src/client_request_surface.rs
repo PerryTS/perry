@@ -390,7 +390,7 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
 fn string_arg(args: &[f64], index: usize) -> Option<String> {
     args.get(index)
         .copied()
-        .and_then(|value| unsafe { extract_string_value(value) })
+        .and_then(|value| extract_string_value(value))
 }
 
 #[unsafe(no_mangle)]

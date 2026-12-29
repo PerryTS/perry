@@ -6,7 +6,6 @@
     "crates/perry-ext-net/src/classes.rs": 1,
     "crates/perry-stdlib/src/events/module_helpers.rs": 1,
     "crates/perry-stdlib/src/events/once_helpers.rs": 1,
-    "crates/perry-stdlib/src/querystring.rs": 2,
     "crates/perry-stdlib/src/sqlite/better.rs": 2,
     "crates/perry-stdlib/src/sqlite/bind.rs": 4,
     "crates/perry-stdlib/src/streams/pipe.rs": 3,
@@ -18,5 +17,5 @@
     "crates/perry-stdlib/src/worker_threads/worker_surface.rs": 1
   },
   "schema_version": 3,
-  "total": 51
+  "total": 49
 }

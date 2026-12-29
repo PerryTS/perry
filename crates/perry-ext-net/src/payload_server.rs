@@ -218,6 +218,7 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
                 host,
                 port as u16,
                 listen_args::backlog(backlog),
+                tl::BindOptions::from_node_flags(flags),
             )
         };
         match result {
@@ -331,7 +332,7 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
                 &address,
                 port as u16,
                 backlog,
-                flags as i32 & 2 != 0,
+                tl::BindOptions::from_node_flags(flags as i32),
                 true,
             )
         }
@@ -371,7 +372,7 @@ pub(crate) fn listen_tcp(
     host: &str,
     port: u16,
     backlog: u32,
-    reuse_port: bool,
+    options: tl::BindOptions,
     no_delay: bool,
     tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
@@ -384,9 +385,7 @@ pub(crate) fn listen_tcp(
     // field/core access ends before allocation or JS.
     let endpoint = unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
-        tl::link_tcp_listen(
-            &mut *core, server, host, port, backlog, reuse_port, no_delay,
-        )?;
+        tl::link_tcp_listen(&mut *core, server, host, port, backlog, options, no_delay)?;
         start_accepting(server, None)?;
         tl::link_local_address(&mut *core, server).ok_or_else(|| tl::NetError {
             code: "EBADF".into(),

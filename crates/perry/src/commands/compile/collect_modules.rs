@@ -155,6 +155,17 @@ pub(crate) struct PreparedModule {
     hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
+/// Is this one of the modules Perry writes itself, the CommonJS support or the
+/// namespace of a builtin module? What reaches them is judged where they are
+/// imported. A module next to them can hold a text of the program.
+fn is_compiler_helper(module: &Path, cache_dir: &Path) -> bool {
+    let name = module.file_name().and_then(|name| name.to_str());
+    let helper =
+        name.is_some_and(|name| name.starts_with("perry-cjs-") || name.starts_with("native-esm-"));
+    let written_to = cache_dir.join("synthetic-modules").canonicalize();
+    helper && written_to.is_ok_and(|written_to| module.parent() == Some(&*written_to))
+}
+
 /// The CommonJS support module's path: under the cache dir, named by the
 /// entry, so one program always compiles it at the same path.
 fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
@@ -835,6 +846,12 @@ fn collect_module_one(
         .as_ref()
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
     perry_hir::eval_refusal::scan(dynamic_ast, &source_file_path, wrapper_lines);
+    if ctx.config.checks_stdlib_uses && !is_compiler_helper(&canonical, ctx.config.cache_dir) {
+        ctx.out.stdlib_uses.insert(
+            canonical.clone(),
+            perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines),
+        );
+    }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
     if reach.names.contains("node:events")
         || reach

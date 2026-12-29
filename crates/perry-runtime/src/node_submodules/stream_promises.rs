@@ -122,9 +122,12 @@ extern "C" fn stream_promises_abort_listener(
 ) -> f64 {
     let promise_value = js_closure_get_capture_f64(closure, 0);
     let signal = js_closure_get_capture_f64(closure, 1);
-    let promise =
-        crate::value::js_nanbox_get_pointer(promise_value) as *mut crate::promise::Promise;
-    crate::promise::js_promise_reject(promise, signal_reason(signal));
+    // The birth of the error can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(promise_value);
+    let reason = signal_reason(signal);
+    let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64());
+    crate::promise::js_promise_reject(promise as *mut crate::promise::Promise, reason);
     undefined_value()
 }
 

@@ -383,7 +383,7 @@
   "crates/perry-runtime/src/cluster_sched.rs::KEYS": {
     "claim": "Function-local OnceLock in primary_keys. Its name is not accessible from assertions outside that function.",
     "source_sha256": {
-      "crates/perry-runtime/src/cluster_sched.rs": "2cbc7c3403eb8be8793f82393f4299ce2f45c1f4609eee59426b71e1f6c3d035"
+      "crates/perry-runtime/src/cluster_sched.rs": "d4ec02abac05d90c62ef8df4e2c0fb2f0fefea4c6558cac1a4319c7e35db55ea"
     }
   },
   "crates/perry-runtime/src/contracts.rs::CLAIMS": {
