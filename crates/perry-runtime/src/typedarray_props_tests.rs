@@ -409,6 +409,7 @@ fn native_memory_fill_writes_only_what_the_conversion_left() {
 fn native_memory_fill_writes_the_whole_view_after_a_collection() {
     // The view is read after the conversion, which can collect. The caller holds
     // the view and the value in roots, as compiled code does.
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     // 16 bytes in the cell, and 8192 bytes outside it.

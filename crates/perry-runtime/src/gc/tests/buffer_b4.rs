@@ -184,6 +184,14 @@ fn typed_lane_copies_preserve_bits_and_retain_their_source() {
     });
 }
 
+/// The runtime's handles are stack words, which only a collection reads.
+fn assert_live_user_ptr(at: usize, label: &str) {
+    assert!(
+        crate::gc::mark::heap_objects().contains(&at),
+        "{label} should be live"
+    );
+}
+
 extern "C" fn collect_in_typed_find(
     callback: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -191,20 +199,14 @@ extern "C" fn collect_in_typed_find(
     index: f64,
     receiver: f64,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(receiver.to_bits()).as_pointer::<u8>() as usize;
-    assert_marked_user_ptr(owner, "find receiver across its callback");
-    assert_marked_user_ptr(callback as usize, "find callback across its body");
     let candidate = (candidate.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_marked_user_ptr(candidate, "BigInt find candidate across its callback");
-    clear_marks();
-    clear_mark_seeds();
     let before = gc_total_collection_count();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(owner, "find receiver across its callback");
+    assert_live_user_ptr(callback as usize, "find callback across its body");
+    assert_live_user_ptr(candidate, "BigInt find candidate across its callback");
     assert!(gc_total_collection_count() > before);
     f64::from_bits(if index == 1.0 {
         crate::value::TAG_TRUE
@@ -263,21 +265,15 @@ extern "C" fn collect_in_typed_loop(
     _index: f64,
     receiver: f64,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(receiver.to_bits()).as_pointer::<u8>() as usize;
-    assert_marked_user_ptr(owner, "typed callback-loop receiver across its callback");
-    assert_marked_user_ptr(
-        callback as usize,
-        "typed callback-loop callback across its body",
-    );
-    clear_marks();
-    clear_mark_seeds();
     let before = gc_total_collection_count();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(owner, "typed callback-loop receiver across its callback");
+    assert_live_user_ptr(
+        callback as usize,
+        "typed callback-loop callback across its body",
+    );
     assert!(gc_total_collection_count() > before);
     // Recycle whatever the sweep freed, so a reclaimed result is overwritten
     // rather than read back intact by luck.
@@ -295,6 +291,7 @@ extern "C" fn collect_in_typed_loop(
 /// back as the same live TypedArray.
 #[test]
 fn typed_callback_loops_retain_receiver_callback_and_result() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
     let (source, callback) = {
@@ -332,6 +329,7 @@ fn typed_callback_loops_retain_receiver_callback_and_result() {
 
 #[test]
 fn typed_find_retains_receiver_callback_and_bigint_candidate() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
@@ -420,22 +418,17 @@ extern "C" fn collect_in_value_of(
     _callback: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    clear_marks();
-    clear_mark_seeds();
-    let valid = build_valid_pointer_set();
-    mark_mutable_registered_roots(&valid);
     let [target, source] = SET_OPERANDS.get();
-    assert_marked_user_ptr(target, "set receiver across an element conversion");
-    assert_marked_user_ptr(source, "set source across an element conversion");
-    clear_marks();
-    clear_mark_seeds();
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_live_user_ptr(target, "set receiver across an element conversion");
+    assert_live_user_ptr(source, "set source across an element conversion");
     7.0
 }
 
 #[test]
 fn typed_set_retains_receiver_and_source_across_collecting_conversions() {
+    crate::pheap::scan::test_force_scan();
     use crate::typedarray as ta;
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();

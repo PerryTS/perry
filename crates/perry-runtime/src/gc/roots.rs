@@ -1101,11 +1101,13 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// word keeps alive on the thread stack.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn visit_held_word(&mut self, word: u64) {
-        // The tests' planted fault: read the word as a boxed value only, which
-        // leaves a raw address unrooted.
+        // The tests' planted faults. `1`: read the word as a boxed value only,
+        // which leaves a raw address unrooted. `skip`: do not read it.
         #[cfg(test)]
-        if std::env::var_os("PERRY_HELD_WORD_SABOTAGE").is_some() {
-            self.visit_nanbox_u64_slot(&mut { word });
+        if let Some(fault) = std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
+            if fault != "skip" {
+                self.visit_nanbox_u64_slot(&mut { word });
+            }
             return;
         }
         let named = match &mut self.mode {

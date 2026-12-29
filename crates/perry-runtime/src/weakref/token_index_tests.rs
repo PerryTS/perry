@@ -53,9 +53,12 @@ fn unregister_visits_the_records_of_its_token_only() {
 #[test]
 fn a_token_keeps_all_its_records_across_moves_and_rebuilds() {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let registry = scope.root_nanbox_f64(registry());
-    let targets: Vec<_> = (0..300).map(|_| scope.root_nanbox_f64(object())).collect();
-    let tokens: Vec<_> = (0..3).map(|_| scope.root_nanbox_f64(object())).collect();
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(registry()));
+    let registry = &held[0];
+    let targets: crate::gc::RootedSlice =
+        (0..300).map(|_| scope.root_nanbox_f64(object())).collect();
+    let tokens: crate::gc::RootedSlice = (0..3).map(|_| scope.root_nanbox_f64(object())).collect();
     let register = |i: usize| {
         js_finreg_register(
             registry.get_nanbox_f64(),
@@ -117,9 +120,11 @@ fn a_dead_token_leaves_the_index() {
 #[test]
 fn delivered_cells_drop_the_index() {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let registry = scope.root_nanbox_f64(registry());
-    let token = scope.root_nanbox_f64(object());
-    let kept: Vec<_> = (0..50).map(|_| scope.root_nanbox_f64(object())).collect();
+    let mut held = crate::gc::RootedSlice::new();
+    held.push(scope.root_nanbox_f64(registry()));
+    held.push(scope.root_nanbox_f64(object()));
+    let (registry, token) = (&held[0], &held[1]);
+    let kept: crate::gc::RootedSlice = (0..50).map(|_| scope.root_nanbox_f64(object())).collect();
     let register = |target: f64| {
         js_finreg_register(
             registry.get_nanbox_f64(),
@@ -128,7 +133,7 @@ fn delivered_cells_drop_the_index() {
             token.get_nanbox_f64(),
         )
     };
-    for target in &kept {
+    for target in kept.iter() {
         register(target.get_nanbox_f64());
     }
     js_finreg_unregister(registry.get_nanbox_f64(), object());

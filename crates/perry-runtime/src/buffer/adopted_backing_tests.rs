@@ -87,6 +87,7 @@ fn adopted_response_bytes_survive_views_transfer_gc_and_worker_exit() {
         crate::gc::js_gc_collect();
         assert_eq!(backing::LIVE_BACKINGS.load(Ordering::SeqCst), before + 1);
         std::thread::spawn(move || {
+            crate::pheap::scan::test_force_scan();
             crate::gc::register_runtime_handle_root_scanner_for_tests();
             let scope = RuntimeHandleScope::new();
             let bits = deserialize_nanbox_on_current_thread(&message);

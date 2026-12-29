@@ -389,6 +389,7 @@ fn each_skipped_unwind_turns_its_witness_red() {
         )
     })
     .collect();
+    #[cfg(target_arch = "wasm32")]
     cases.push((
         "unwind_runtime_handles".into(),
         "exception::marks::tests::runtime_handles_restore_to_the_trap_height".into(),

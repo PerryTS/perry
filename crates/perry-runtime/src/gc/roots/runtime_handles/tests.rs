@@ -111,6 +111,15 @@ fn ffi_indices_and_kind_checks_survive_growth_and_restore() {
     assert_eq!(js_ffi_root_scope_enter(), base);
     assert_eq!(js_ffi_root_get_nanbox(nanbox), 0);
 
+    handle_kind_checks(base);
+}
+
+/// The native handle is the word itself and has no kind to check.
+#[cfg(not(target_arch = "wasm32"))]
+fn handle_kind_checks(_: usize) {}
+
+#[cfg(target_arch = "wasm32")]
+fn handle_kind_checks(base: usize) {
     let scope = RuntimeHandleScope::new();
     let root = scope.root_raw_mut_ptr(std::ptr::null_mut::<u8>());
     assert!(
@@ -170,8 +179,10 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
             drop(self.0.get_mut().take());
             assert_eq!(runtime_handle_stack().len(), 0);
             eprintln!("{ATTEMPT}");
+            // A list names its buffer on the released stack.
             let scope = RuntimeHandleScope::new();
-            let _ = scope.root_nanbox_f64(1.0);
+            let mut list = crate::gc::RootedSlice::new();
+            list.push(scope.root_nanbox_f64(1.0));
             panic!("{RESURRECTED}");
         }
     }
@@ -183,8 +194,10 @@ fn handle_storage_teardown_clears_cache_before_late_scope_drop() {
         let scope = RuntimeHandleScope::new();
         let root = scope.root_nanbox_f64(7.0);
         assert_eq!(root.get_nanbox_f64(), 7.0);
+        let mut list = crate::gc::RootedSlice::new();
+        list.push(root.dup());
         assert!(!crate::tls_hot::hot().runtime_handle_stack.get().is_null());
-        drop(root);
+        drop((list, root));
         BEFORE_BUFFER.with(|late| *late.0.borrow_mut() = Some(scope));
     })
     .join()
@@ -371,6 +384,14 @@ fn a_handle_roots_its_value_until_it_is_dropped() {
     let scope = RuntimeHandleScope::new();
     let mut at = 0;
     let handle = born(&scope, &mut at);
+    // The planted fault: a handle without its drop is dead after its last use.
+    let handle = match std::env::var_os("PERRY_HELD_WORD_SABOTAGE") {
+        Some(_) => {
+            std::mem::forget(handle);
+            None
+        }
+        None => Some(handle),
+    };
     crate::gc::gc_collect_minor();
     crate::gc::js_gc_collect();
     assert!(alive(at));
