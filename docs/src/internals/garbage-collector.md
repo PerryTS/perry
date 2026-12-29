@@ -94,8 +94,8 @@ collection, when it is old.
 
 ### The stack, on native targets {#roots-by-target}
 
-On arm64 and x86-64 Apple platforms, Linux and x86-64 Windows, the collector
-reads the thread's stack and callee-saved registers
+On arm64 and x86-64 Apple platforms, Linux, Android, OpenHarmony and Windows,
+the collector reads the thread's stack and callee-saved registers
 (`crates/perry-runtime/src/pheap/scan.rs`). Compiled code keeps no record of its
 live values.
 <!-- gc-symbol: for_each_word in crates/perry-runtime/src/pheap/scan.rs -->
