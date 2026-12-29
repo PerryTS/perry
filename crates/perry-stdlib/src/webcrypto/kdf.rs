@@ -147,14 +147,7 @@ unsafe fn derive_key(
             Some(h) => h,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
-        let length = object_field_value(derived_algo_bits.get_nanbox_u64(), b"length");
-        let length = if !length.is_undefined() {
-            enforce_range_u32(length, "length")
-        } else if matches!(hash, HashAlgo::Sha1 | HashAlgo::Sha256) {
-            512
-        } else {
-            1024
-        };
+        let length = hmac_key_length(&derived_algo_bits, hash);
         (KeyAlgo::Hmac, hash, length)
     } else if derived_upper == "AES-GCM" {
         let length = aes_key_length(&derived_algo_bits, "AesDerivedKeyParams");

@@ -51,6 +51,21 @@ pub(super) unsafe fn aes_key_length(
     enforce_range(length, "length", u16::MAX.into())
 }
 
+/// The `length` of an HMAC key: the block size of `hash` when it is missing.
+pub(super) unsafe fn hmac_key_length(
+    algorithm: &perry_runtime::gc::RuntimeHandle<'_>,
+    hash: HashAlgo,
+) -> u32 {
+    let length = object_field_value(algorithm.get_nanbox_u64(), b"length");
+    if !length.is_undefined() {
+        return enforce_range_u32(length, "length");
+    }
+    match hash {
+        HashAlgo::Sha1 | HashAlgo::Sha256 => 512,
+        HashAlgo::Sha384 | HashAlgo::Sha512 => 1024,
+    }
+}
+
 /// Web IDL's `[EnforceRange] unsigned long`.
 pub(super) unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
     enforce_range(value, name, u32::MAX)
@@ -429,14 +444,7 @@ unsafe fn generate_key(algo_bits: f64, extractable_bits: f64, usages_bits: f64) 
             Ok(u) => u,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
-        let length = object_field_value(algorithm.get_nanbox_u64(), b"length");
-        let bit_len = if !length.is_undefined() {
-            enforce_range_u32(length, "length")
-        } else if matches!(hash, HashAlgo::Sha1 | HashAlgo::Sha256) {
-            512
-        } else {
-            1024
-        };
+        let bit_len = hmac_key_length(&algorithm, hash);
         if bit_len == 0 {
             return reject_with_dom_exception("OperationError", "The operation failed");
         }
