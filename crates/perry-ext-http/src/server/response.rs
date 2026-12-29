@@ -943,6 +943,14 @@ fn store_encoded_head(handle: i64) {
     }
 }
 
+/// [`store_encoded_head`] with the text the caller already rendered.
+fn store_rendered_head(handle: i64, text: Option<Vec<u8>>) {
+    match text {
+        Some(head) => heap::set_header_text(handle, &head),
+        None => store_encoded_head(handle),
+    }
+}
+
 unsafe extern "C" {
     fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64;
 }
@@ -1399,7 +1407,13 @@ pub(crate) fn finalize_buffered_end(
         jsvalue_to_body_bytes(chunk)
     };
 
-    let original_headers = header_values::snapshot(response_root.get());
+    // A streamed response has its head already: its values are not read again.
+    let streamed = response_state(response_root.get()).is_some_and(|sr| sr.turnloop_streaming);
+    let original_headers = if streamed {
+        Vec::new()
+    } else {
+        header_values::snapshot(response_root.get())
+    };
     let has_explicit_length = original_headers.iter().any(|(n, _)| {
         n.eq_ignore_ascii_case("content-length") || n.eq_ignore_ascii_case("transfer-encoding")
     });
@@ -1476,8 +1490,14 @@ pub(crate) fn finalize_buffered_end(
     let body = std::mem::take(&mut sr.buffered_body);
     let has_data = !body.is_empty();
     let mut headers = original_headers;
-    if auto_content_length {
-        headers.push(("Content-Length".into(), body.len().to_string()));
+    let length = auto_content_length.then(|| body.len().to_string());
+    let head_text = if heap::is_response(response_root.get()) {
+        header_values::header_text(sr, &mut headers, length.as_deref())
+    } else {
+        None
+    };
+    if let Some(length) = length {
+        headers.push(("Content-Length".into(), length));
     }
     let trailers = sr.snapshot_trailers();
     let shape = ResponseShape {
@@ -1491,7 +1511,7 @@ pub(crate) fn finalize_buffered_end(
         first: sr.first,
     };
     let turnloop = sr.turnloop;
-    store_encoded_head(response_root.get());
+    store_rendered_head(response_root.get(), head_text);
     // P5: the handler, the codec and the socket are on the same thread, so
     // the response is encoded and submitted here. A response with no
     // connection (the connection's request was never delivered) has nowhere
@@ -1570,6 +1590,11 @@ pub(crate) fn begin_streaming(handle: i64) -> bool {
 pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
+    if response_state(response_root.get())
+        .is_some_and(|sr| sr.turnloop_streaming && !sr.writable_ended)
+    {
+        return true;
+    }
     let heap_head = heap::is_response(response_root.get())
         && response_state(response_root.get()).is_some_and(|sr| {
             sr.turnloop.is_some() && !(sr.turnloop_streaming || sr.standalone || sr.writable_ended)
@@ -1578,7 +1603,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         // The streamed head is the object's committed head, as in `end`.
         heap_implicit_head(response_root.get());
     }
-    let headers = header_values::snapshot(response_root.get());
+    let mut headers = header_values::snapshot(response_root.get());
     let Some(sr) = response_state_mut(response_root.get()) else {
         return false;
     };
@@ -1593,6 +1618,11 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
     }
     let Some((conn, seq)) = sr.turnloop else {
         return false;
+    };
+    let head_text = if heap_head {
+        header_values::header_text(sr, &mut headers, None)
+    } else {
+        None
     };
     let shape = ResponseShape {
         status: sr.status_code,
@@ -1618,7 +1648,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         let _ = crate::server::turnloop_route::send_body(&conn, seq, &first);
     }
     if heap_head {
-        store_encoded_head(response_root.get());
+        store_rendered_head(response_root.get(), head_text);
         heap::mark_header_sent(response_root.get());
     }
     true
