@@ -252,10 +252,8 @@ pub(crate) unsafe fn object_from_json_fields_preinstalled(
         // GC_STORE_AUDIT(INIT): physical slack is not a live shape field.
         slots.add(index).write(JSValue::undefined());
     }
-    if saw_pointer {
-        if let Some(batch) = batch {
-            batch.finish_json_slots(obj.cast(), slots.cast(), count);
-        }
+    if saw_pointer && let Some(batch) = batch {
+        batch.finish_json_slots(obj.cast(), slots.cast(), count);
     }
     obj
 }

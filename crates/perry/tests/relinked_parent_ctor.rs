@@ -68,7 +68,8 @@ fn a_relinked_parent_constructor_runs_on_the_subclass_instance() {
                  const ap: any = new ActualParent();\n\
                  console.log(ap.parentSaw, ap.dynamic);\n"
             );
-            for whole in [true] {
+            {
+                let whole = true;
                 assert_eq!(
                     compile_and_run(&dir, &source, whole),
                     " parentSaw,dynamic,own\n 1\n",

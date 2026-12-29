@@ -406,15 +406,15 @@ unsafe fn parse_result_slow(
         return Ok(super::parse_empty::allocate_empty_object());
     }
     if len <= super::parse_inline_object::MAX_BYTES {
-        if let Some(field) = super::parse_inline_object::decode_one_field(bytes) {
-            if let Some(value) = super::parse_inline_object::allocate_one_field(field) {
-                return Ok(value);
-            }
+        if let Some(field) = super::parse_inline_object::decode_one_field(bytes)
+            && let Some(value) = super::parse_inline_object::allocate_one_field(field)
+        {
+            return Ok(value);
         }
-        if let Some(plan) = super::parse_inline_object::decode(bytes) {
-            if let Some(value) = super::parse_inline_object::allocate(&plan) {
-                return Ok(value);
-            }
+        if let Some(plan) = super::parse_inline_object::decode(bytes)
+            && let Some(value) = super::parse_inline_object::allocate(&plan)
+        {
+            return Ok(value);
         }
     }
 
@@ -559,15 +559,15 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
         return super::parse_empty::allocate_empty_object();
     }
     if len <= super::parse_inline_object::MAX_BYTES {
-        if let Some(field) = super::parse_inline_object::decode_one_field(bytes) {
-            if let Some(value) = super::parse_inline_object::allocate_one_field(field) {
-                return value;
-            }
+        if let Some(field) = super::parse_inline_object::decode_one_field(bytes)
+            && let Some(value) = super::parse_inline_object::allocate_one_field(field)
+        {
+            return value;
         }
-        if let Some(plan) = super::parse_inline_object::decode(bytes) {
-            if let Some(value) = super::parse_inline_object::allocate(&plan) {
-                return value;
-            }
+        if let Some(plan) = super::parse_inline_object::decode(bytes)
+            && let Some(value) = super::parse_inline_object::allocate(&plan)
+        {
+            return value;
         }
     }
     // Eligible top-level arrays stay lazy unless this thread's lazy arrays have
@@ -626,15 +626,13 @@ unsafe fn parse_slow(text_ptr: *const StringHeader, len: usize) -> JSValue {
     // Escape hatch via PERRY_JSON_TAPE=1 (force lazy regardless
     // of size, useful for testing) / =0 (force direct, useful as
     // a correctness fallback).
-    if use_tape {
-        if let Some(result) = try_parse_via_tape(text_root, len) {
-            parse_root_restore(text_root);
-            return result;
-        }
-        // A declined tape (malformed, or past the iterative budget) falls
-        // through to the direct parser, whose own depth accounting hands deep
-        // input to the heap-stack parser after the failed descent.
+    if use_tape && let Some(result) = try_parse_via_tape(text_root, len) {
+        parse_root_restore(text_root);
+        return result;
     }
+    // A declined tape (malformed, or past the iterative budget) falls
+    // through to the direct parser, whose own depth accounting hands deep
+    // input to the heap-stack parser after the failed descent.
 
     // #64 follow-up: opportunistic pre-parse cleanup. When parse runs in a
     // tight loop (e.g. `for (let i=0; i<N; i++) JSON.parse(blob);`), each

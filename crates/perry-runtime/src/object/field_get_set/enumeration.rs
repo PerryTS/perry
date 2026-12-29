@@ -123,10 +123,10 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
     let jv = JSValue::from_bits(value.to_bits());
     // An ordinary object answers from its structure first (E2); every other
     // receiver, deferred namespaces included (a synthetic class), declines.
-    if jv.is_pointer() {
-        if let Some(keys) = ordinary_keys::own_enumerable_keys_of_value(value.to_bits()) {
-            return keys;
-        }
+    if jv.is_pointer()
+        && let Some(keys) = ordinary_keys::own_enumerable_keys_of_value(value.to_bits())
+    {
+        return keys;
     }
     if let Some(result) = super::super::deferred_namespace::enumerable_keys(value) {
         return result;
@@ -384,14 +384,12 @@ pub(crate) fn for_in_keys_with(value: f64, proxy_subject: bool) -> *mut ArrayHea
     let key_string = |kv: JSValue, scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN]| {
         let made = unsafe { crate::string::js_string_key_bytes(kv, scratch) }
             .and_then(|b| std::str::from_utf8(b).ok().map(|s| s.to_string()));
-        if diag {
-            if let Some(ref s) = made {
-                let n = s.len() as u64;
-                crate::hot_diag::enum_with(|d| {
-                    d.for_in_key_strings += 1;
-                    d.for_in_key_string_bytes += n;
-                });
-            }
+        if diag && let Some(ref s) = made {
+            let n = s.len() as u64;
+            crate::hot_diag::enum_with(|d| {
+                d.for_in_key_strings += 1;
+                d.for_in_key_string_bytes += n;
+            });
         }
         made
     };
@@ -752,10 +750,10 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
     let value = crate::process::refresh_process_env(value);
-    if JSValue::from_bits(value.to_bits()).is_pointer() {
-        if let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), false) {
-            return out;
-        }
+    if JSValue::from_bits(value.to_bits()).is_pointer()
+        && let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), false)
+    {
+        return out;
     }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
@@ -971,10 +969,10 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
     // An ordinary object answers from its structure first (KEYSARR); every
     // other receiver declines. process.env refreshes before any read.
     let value = crate::process::refresh_process_env(value);
-    if JSValue::from_bits(value.to_bits()).is_pointer() {
-        if let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), true) {
-            return out;
-        }
+    if JSValue::from_bits(value.to_bits()).is_pointer()
+        && let Some(out) = ordinary_keys::own_enumerable_values_of_value(value.to_bits(), true)
+    {
+        return out;
     }
     let jv = JSValue::from_bits(value.to_bits());
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
@@ -1381,12 +1379,11 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
                     // 0..=99999 (≤5 bytes), and a length-100k array hits the
                     // sanity-cap above so we never need a heap StringHeader.
                     let s = i.to_string();
-                    if has_idx_descriptors {
-                        if let Some(attrs) = get_property_attrs(owner, &s) {
-                            if !attrs.enumerable() {
-                                continue;
-                            }
-                        }
+                    if has_idx_descriptors
+                        && let Some(attrs) = get_property_attrs(owner, &s)
+                        && !attrs.enumerable()
+                    {
+                        continue;
                     }
                     let key_box = crate::string::js_string_new_sso(s.as_ptr(), s.len() as u32);
                     crate::array::js_array_push_f64(result, key_box);
@@ -1429,10 +1426,10 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
             // Relocated to native_module.rs::vt_own_keys_array so the
             // module key tables are reachable only through the vtable
             // (linker-strippable when no namespace object exists).
-            if let Some(vt) = super::super::native_module::native_module_vtable() {
-                if let Some(out) = (vt.own_keys_array)(obj) {
-                    return out;
-                }
+            if let Some(vt) = super::super::native_module::native_module_vtable()
+                && let Some(out) = (vt.own_keys_array)(obj)
+            {
+                return out;
             }
         }
         let keys_view = crate::object::object_keys(obj);
@@ -1786,10 +1783,10 @@ fn js_object_values_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
         ) {
             return result;
         }
-        if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
-            if let Some(result) = native_module_enum(obj, MapSetEnum::Values) {
-                return result;
-            }
+        if (*obj).class_id == NATIVE_MODULE_CLASS_ID
+            && let Some(result) = native_module_enum(obj, MapSetEnum::Values)
+        {
+            return result;
         }
         // Iterate up to keys_len (logical property count), not
         // field_count — same fix as Object.entries above. Without

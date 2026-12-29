@@ -387,7 +387,7 @@ f(process.argv[2]);
 f({ slice: (a) => a, length: 2, charCodeAt: (i) => 47 });
 f(Number(process.argv.length));
 "#;
-    let module = perry_parser::parse_typescript(&src, "a.ts").expect("parses");
+    let module = perry_parser::parse_typescript(src, "a.ts").expect("parses");
     let mut hir = perry_hir::lower_module(&module, "a", "a.ts").expect("lowers");
     let e = std::collections::HashMap::new();
     let e2 = std::collections::HashMap::new();

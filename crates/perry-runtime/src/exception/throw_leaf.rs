@@ -177,6 +177,57 @@ pub fn throw_open(v: f64) -> ! {
     super::raise_thrown(v, ThrowKind::Open)
 }
 
+/// A core error retained in an existing GC root across further allocation.
+#[must_use = "a runtime error is handled or thrown"]
+pub struct RootedCoreError<'scope>(crate::gc::RuntimeHandle<'scope>);
+
+impl CoreError {
+    #[inline]
+    pub fn root<'scope>(
+        self,
+        scope: &'scope crate::gc::RuntimeHandleScope,
+    ) -> RootedCoreError<'scope> {
+        RootedCoreError(scope.root_nanbox_f64(self.0))
+    }
+}
+impl RootedCoreError<'_> {
+    #[inline]
+    pub fn value(&self) -> f64 {
+        self.0.get_nanbox_f64()
+    }
+    #[inline]
+    pub fn error(&self) -> CoreError {
+        CoreError(self.value())
+    }
+}
+
+/// An existing traced slot owned by a caught-value carrier. Implementations
+/// read/write only that slot; writes must not allocate or invoke program code.
+pub(crate) trait CaughtSlot {
+    fn get(&self) -> f64;
+    fn put(&self, value: f64);
+}
+
+/// A caught value kept in an existing traced slot rather than a new handle.
+pub(crate) struct StoredCaught<T: CaughtSlot>(T);
+impl Caught {
+    pub(crate) fn store<T: CaughtSlot>(self, slot: T) -> StoredCaught<T> {
+        slot.put(self.0);
+        StoredCaught(slot)
+    }
+}
+impl<T: CaughtSlot> StoredCaught<T> {
+    pub(crate) fn slot(&self) -> &T {
+        &self.0
+    }
+    pub(crate) fn value(&self) -> f64 {
+        self.0.get()
+    }
+    pub(crate) fn caught(&self) -> Caught {
+        Caught(self.value())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,56 +294,5 @@ mod tests {
                 crate::error::ERROR_KIND_RANGE_ERROR
             );
         }
-    }
-}
-
-/// A core error retained in an existing GC root across further allocation.
-#[must_use = "a runtime error is handled or thrown"]
-pub struct RootedCoreError<'scope>(crate::gc::RuntimeHandle<'scope>);
-
-impl CoreError {
-    #[inline]
-    pub fn root<'scope>(
-        self,
-        scope: &'scope crate::gc::RuntimeHandleScope,
-    ) -> RootedCoreError<'scope> {
-        RootedCoreError(scope.root_nanbox_f64(self.0))
-    }
-}
-impl RootedCoreError<'_> {
-    #[inline]
-    pub fn value(&self) -> f64 {
-        self.0.get_nanbox_f64()
-    }
-    #[inline]
-    pub fn error(&self) -> CoreError {
-        CoreError(self.value())
-    }
-}
-
-/// An existing traced slot owned by a caught-value carrier. Implementations
-/// read/write only that slot; writes must not allocate or invoke program code.
-pub(crate) trait CaughtSlot {
-    fn get(&self) -> f64;
-    fn put(&self, value: f64);
-}
-
-/// A caught value kept in an existing traced slot rather than a new handle.
-pub(crate) struct StoredCaught<T: CaughtSlot>(T);
-impl Caught {
-    pub(crate) fn store<T: CaughtSlot>(self, slot: T) -> StoredCaught<T> {
-        slot.put(self.0);
-        StoredCaught(slot)
-    }
-}
-impl<T: CaughtSlot> StoredCaught<T> {
-    pub(crate) fn slot(&self) -> &T {
-        &self.0
-    }
-    pub(crate) fn value(&self) -> f64 {
-        self.0.get()
-    }
-    pub(crate) fn caught(&self) -> Caught {
-        Caught(self.value())
     }
 }

@@ -105,14 +105,14 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                 continue;
             }
             let specifier = cap.name("spec").map(|m| m.as_str()).unwrap_or_default();
-            if let Some(target) = resolve_static_require(module_dir, specifier, bunfs_root) {
-                if discovered_side_effects.insert(target.clone()) {
-                    let binding = unique_lazy_require_name(source, &mut next_id);
-                    imports.push(format!(
-                        "import {binding} from {:?};",
-                        target.to_string_lossy()
-                    ));
-                }
+            if let Some(target) = resolve_static_require(module_dir, specifier, bunfs_root)
+                && discovered_side_effects.insert(target.clone())
+            {
+                let binding = unique_lazy_require_name(source, &mut next_id);
+                imports.push(format!(
+                    "import {binding} from {:?};",
+                    target.to_string_lossy()
+                ));
             }
         }
         let call_re = literal_require_call_re(&alias);
@@ -149,14 +149,14 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
             }
             let require_target = resolve_static_require(module_dir, specifier, bunfs_root);
             if should_leave_runtime_require(specifier, compile_packages) {
-                if let Some(target) = require_target.as_ref() {
-                    if discovered_side_effects.insert(target.clone()) {
-                        let binding = unique_lazy_require_name(source, &mut next_id);
-                        imports.push(format!(
-                            "import {binding} from {:?};",
-                            target.to_string_lossy()
-                        ));
-                    }
+                if let Some(target) = require_target.as_ref()
+                    && discovered_side_effects.insert(target.clone())
+                {
+                    let binding = unique_lazy_require_name(source, &mut next_id);
+                    imports.push(format!(
+                        "import {binding} from {:?};",
+                        target.to_string_lossy()
+                    ));
                 }
                 continue;
             }
@@ -248,16 +248,15 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                     if replace_json_requires
                         && alias == "require"
                         && !require_is_create_require_bound
-                    {
-                        if let Some(edge_target) =
+                        && let Some(edge_target) =
                             crate::commands::compile::cjs_wrap::static_edge_target(
                                 specifier,
                                 source_path,
                                 Some(compile_packages.into()),
                                 None,
                             )
-                        {
-                            let edge = edges
+                    {
+                        let edge = edges
                                 .entry(edge_target.clone())
                                 .or_insert_with(|| {
                                     let (record, edge) = unique_static_edge_names(source, &mut next_id);
@@ -273,8 +272,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                                     edge
                                 })
                                 .clone();
-                            replacements.push((full.start(), full.end(), format!("{edge}()")));
-                        }
+                        replacements.push((full.start(), full.end(), format!("{edge}()")));
                     }
                     continue;
                 }
@@ -361,10 +359,10 @@ pub(in crate::commands::compile) fn resolve_static_require(
             if let Some(subpath) = subpath.as_deref() {
                 return resolve_require_path(&package_dir.join(subpath));
             }
-            if let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str) {
-                if let Some(path) = resolve_require_path(&package_dir.join(main)) {
-                    return Some(path);
-                }
+            if let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str)
+                && let Some(path) = resolve_require_path(&package_dir.join(main))
+            {
+                return Some(path);
             }
         }
         return resolve_require_path(&package_dir);
@@ -414,14 +412,12 @@ fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
         }
     }
     if path.ask_is_dir() {
-        if let Ok(text) = reads::read_to_string(path.join("package.json")) {
-            if let Ok(manifest) = serde_json::from_str::<PackageManifest>(&text) {
-                if let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str) {
-                    if let Some(found) = resolve_require_path(&path.join(main)) {
-                        return Some(found);
-                    }
-                }
-            }
+        if let Ok(text) = reads::read_to_string(path.join("package.json"))
+            && let Ok(manifest) = serde_json::from_str::<PackageManifest>(&text)
+            && let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str)
+            && let Some(found) = resolve_require_path(&path.join(main))
+        {
+            return Some(found);
         }
         for ext in ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"] {
             let candidate = path.join(format!("index.{ext}"));
@@ -526,10 +522,10 @@ fn resolve_require_exports(exports: &OrderedJson, key: &str) -> Option<String> {
                 return resolve_require_exports(target, key);
             }
             for (condition, target) in map {
-                if matches!(condition.as_str(), "node" | "require" | "default") {
-                    if let Some(resolved) = resolve_require_exports(target, key) {
-                        return Some(resolved);
-                    }
+                if matches!(condition.as_str(), "node" | "require" | "default")
+                    && let Some(resolved) = resolve_require_exports(target, key)
+                {
+                    return Some(resolved);
                 }
             }
             None

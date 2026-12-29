@@ -28,10 +28,10 @@ fn hello_and_full_realm_atoms_verify_on_each_target() {
                     } else {
                         atoms.string(&property.key).unwrap();
                     }
-                    if let Some(value) = &property.value {
-                        if !matches!(value, RealmValue::Dynamic(_)) {
-                            atoms.value(value).unwrap();
-                        }
+                    if let Some(value) = &property.value
+                        && !matches!(value, RealmValue::Dynamic(_))
+                    {
+                        atoms.value(value).unwrap();
                     }
                 }
                 for value in &cell.captures {

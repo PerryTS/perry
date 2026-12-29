@@ -574,7 +574,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         // `gc::types`: an object the allocator admits to the nursery but this
         // refuses to move would silently stay in from-space across a copying
         // minor. `pointer_bearing_large_object_threshold_is_movable` pins that.
-        if total < GC_HEADER_SIZE || total > MAX_YOUNG_MOVE_BYTES {
+        if !(GC_HEADER_SIZE..=MAX_YOUNG_MOVE_BYTES).contains(&total) {
             if DIAGNOSTICS && crate::gc::gc_diag_enabled() {
                 eprintln!(
                     "[gc-move-guard] refusing wild young move user={:#x} obj_type={} size={}",
@@ -747,11 +747,12 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// promoted run born coloured into an open full (`OpenFullScan`).
     #[inline]
     fn close_run(&mut self, promote: bool, run: (usize, usize)) {
-        if promote && self.heap.open_full_colour {
-            if let Some(open) = self.open_full.as_mut() {
-                open.coloured_runs.push(run);
-                return;
-            }
+        if promote
+            && self.heap.open_full_colour
+            && let Some(open) = self.open_full.as_mut()
+        {
+            open.coloured_runs.push(run);
+            return;
         }
         self.copy_runs.push(run);
     }
@@ -1770,9 +1771,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
                 })
             } else {
                 (
-                    (|| {
+                    {
                         (entry.scanner)(&mut visitor);
-                    })(),
+                    },
                     0,
                 )
             };
@@ -1946,9 +1947,9 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
                 })
             } else {
                 (
-                    (|| {
+                    {
                         (entry.scanner)(&mut visitor);
-                    })(),
+                    },
                     0,
                 )
             };

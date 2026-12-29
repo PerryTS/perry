@@ -23,7 +23,7 @@ pub fn intrinsic_written(m: &mut Model, a: Atom) -> bool {
 pub(in crate::builtins) fn intrinsic_miss(m: &mut Model, a: Atom, miss: NativeMiss) -> bool {
     if m.diagnostic.as_ref().is_some_and(|d| d.census.is_some()) {
         let op = m.tok(TokKind::ObjectProto);
-        m.census_native_read(op, a, miss.clone());
+        m.census_native_read(op, a, miss);
     }
     let op = m.tok(TokKind::ObjectProto);
     let written = match miss {
@@ -117,11 +117,11 @@ pub(super) fn miss_on_holders(m: &mut Model, names: &[String], a: Atom, miss: &N
             _ => native_written(m, np, a),
         };
         if written {
-            if !native_protocol::answer_stored(m, np, a, miss.clone()) {
+            if !native_protocol::answer_stored(m, np, a, *miss) {
                 return false;
             }
         } else {
-            m.native_missing.push((np, a, miss.clone()));
+            m.native_missing.push((np, a, *miss));
         }
     }
     true

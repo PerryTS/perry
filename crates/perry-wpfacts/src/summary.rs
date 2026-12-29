@@ -517,7 +517,7 @@ pub(crate) const RUN_FREE_OUTER: u8 = 2;
 /// run-free (8.6.3, 10.4.4.6/10.4.4.7; `call_filled`).
 pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
     let n = s.nslots as usize;
-    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
+    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then_some((x & !SLOT) as usize);
     let mut outer = vec![false; n];
     for &o in &s.outer {
         outer[o as usize] = true;
@@ -569,7 +569,7 @@ pub(crate) fn free_births(s: &Summary) -> Vec<u8> {
 
 pub(crate) fn sink_calls(s: &Summary) -> Vec<SinkCall> {
     let n = s.nslots as usize;
-    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
+    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then_some((x & !SLOT) as usize);
     let mut outer = vec![false; n];
     for &o in &s.outer {
         outer[o as usize] = true;

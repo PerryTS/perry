@@ -751,10 +751,11 @@ impl Drop for Arena {
         if self.space == HeapSpace::NurseryEden {
             let _ = INLINE_STATE.try_with(|cell| unsafe {
                 let state = &*cell.get();
-                if let Some(block) = self.blocks.get_mut(self.current) {
-                    if !state.data.is_null() && state.data == block.data {
-                        block.offset = state.offset;
-                    }
+                if let Some(block) = self.blocks.get_mut(self.current)
+                    && !state.data.is_null()
+                    && state.data == block.data
+                {
+                    block.offset = state.offset;
                 }
             });
         }

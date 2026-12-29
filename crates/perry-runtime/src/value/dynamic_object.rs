@@ -329,15 +329,15 @@ pub(crate) fn object_length_property(value: f64) -> f64 {
         // The live prototype shapes prove absence. A user-installed length
         // or accessor still takes ordinary Get with the primitive as `this`.
         let prototype = crate::array::primitive_wrapper_prototype_addr(value);
-        if prototype != 0 {
-            if let Some(value) = unsafe {
+        if prototype != 0
+            && let Some(value) = unsafe {
                 crate::object::native_get::try_data_lookup_bytes(
                     JSValue::pointer(prototype as *mut u8),
                     b"length",
                 )
-            } {
-                return f64::from_bits(value.unwrap_or_else(JSValue::undefined).bits());
             }
+        {
+            return f64::from_bits(value.unwrap_or_else(JSValue::undefined).bits());
         }
         // The dynamic-object dispatcher does not implement primitive
         // prototype Get. Declined proofs must use the named getter, which
@@ -346,13 +346,13 @@ pub(crate) fn object_length_property(value: f64) -> f64 {
         return crate::object::field_get_set::get_field_by_name_of_value(value, key);
     }
 
-    if let Some((_, payload)) = crate::builtins::boxed_primitive_payload(value) {
-        if matches!(
+    if let Some((_, payload)) = crate::builtins::boxed_primitive_payload(value)
+        && matches!(
             crate::builtins::boxed_primitive_to_string_tag(value),
             Some("String")
-        ) {
-            return value_length_property(payload);
-        }
+        )
+    {
+        return value_length_property(payload);
     }
 
     if let Some(length) = lazy_array_length(value) {
@@ -565,19 +565,18 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         return f64::from_bits(TAG_UNDEFINED);
     }
 
-    if crate::typedarray_named::is_metadata_name(name_slice) {
-        if let Some(header) = crate::value::addr_class::try_read_gc_header(ptr as usize) {
-            if crate::gc::is_byte_family_type(header.obj_type) {
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let receiver = scope.root_nanbox_f64(obj_value);
-                let key = crate::string::intern_ascii_literal(name_slice);
-                let bits = receiver.get_nanbox_f64().to_bits();
-                return crate::object::js_object_get_field_by_name_f64(
-                    bits as *const crate::object::ObjectHeader,
-                    key,
-                );
-            }
-        }
+    if crate::typedarray_named::is_metadata_name(name_slice)
+        && let Some(header) = crate::value::addr_class::try_read_gc_header(ptr as usize)
+        && crate::gc::is_byte_family_type(header.obj_type)
+    {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(obj_value);
+        let key = crate::string::intern_ascii_literal(name_slice);
+        let bits = receiver.get_nanbox_f64().to_bits();
+        return crate::object::js_object_get_field_by_name_f64(
+            bits as *const crate::object::ObjectHeader,
+            key,
+        );
     }
 
     let property_name = match std::str::from_utf8(name_slice) {
@@ -628,10 +627,9 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
                 ptr as *const crate::closure::ClosureHeader,
             )
             && !crate::closure::props::has_store(ptr as usize)
+            && let Some(prototype) = crate::object::generator_function_prototype_of(ptr as usize)
         {
-            if let Some(prototype) = crate::object::generator_function_prototype_of(ptr as usize) {
-                return prototype;
-            }
+            return prototype;
         }
         return crate::closure::closure_get_dynamic_prop(ptr as usize, property_name);
     }
@@ -711,13 +709,13 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
             ) {
                 return v;
             }
-            if matches!(property_name, "then" | "catch" | "finally") {
-                if let Some(v) = crate::promise::js_promise_bound_method(
+            if matches!(property_name, "then" | "catch" | "finally")
+                && let Some(v) = crate::promise::js_promise_bound_method(
                     ptr as *mut crate::promise::Promise,
                     property_name,
-                ) {
-                    return v;
-                }
+                )
+            {
+                return v;
             }
             // A Promise is a `GC_TYPE_PROMISE` cell, not an `ObjectHeader`;
             // never fall through to the field/vtable path below (it would

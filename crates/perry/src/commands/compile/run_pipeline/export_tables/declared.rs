@@ -5,8 +5,8 @@ use super::super::super::pass_results::FactsOf;
 use super::super::*;
 use super::{ClassAt, Tables};
 
-pub(super) fn module_exports<'a>(
-    native_modules: &'a perry_hir::ModuleMap,
+pub(super) fn module_exports(
+    native_modules: &perry_hir::ModuleMap,
     all_module_export_origin_names: &mut BTreeMap<String, BTreeMap<String, String>>,
     all_module_exports: &mut BTreeMap<String, BTreeMap<String, String>>,
 ) {
@@ -100,8 +100,8 @@ pub(super) fn module_exports<'a>(
     }
 }
 
-pub(super) fn variables<'a>(
-    native_modules: &'a perry_hir::ModuleMap,
+pub(super) fn variables(
+    native_modules: &perry_hir::ModuleMap,
     exported_var_names: &mut BTreeSet<(String, String)>,
 ) {
     // Populate exported_var_names: closures-assigned-to-const are in BOTH
@@ -289,27 +289,26 @@ pub(super) fn functions<'a>(
                 init: Some(expr),
                 ..
             } = stmt
+                && exported_set.contains(name)
             {
-                if exported_set.contains(name) {
-                    if let (false, Some(receiver)) = (
-                        *mutable,
-                        perry_codegen::ExportReceiver::of_initializer(expr),
-                    ) {
-                        exported_func_receivers.insert((path_str.clone(), name.clone()), receiver);
-                    }
-                    if let perry_hir::ir::Expr::Closure {
-                        params,
-                        return_type,
-                        ..
-                    } = expr
-                    {
-                        exported_func_param_counts
-                            .insert((path_str.clone(), name.clone()), params.len());
-                        exported_func_return_types
-                            .insert((path_str.clone(), name.clone()), return_type.clone());
-                        if params.last().is_some_and(|p| p.is_rest) {
-                            exported_func_has_rest.insert((path_str.clone(), name.clone()), true);
-                        }
+                if let (false, Some(receiver)) = (
+                    *mutable,
+                    perry_codegen::ExportReceiver::of_initializer(expr),
+                ) {
+                    exported_func_receivers.insert((path_str.clone(), name.clone()), receiver);
+                }
+                if let perry_hir::ir::Expr::Closure {
+                    params,
+                    return_type,
+                    ..
+                } = expr
+                {
+                    exported_func_param_counts
+                        .insert((path_str.clone(), name.clone()), params.len());
+                    exported_func_return_types
+                        .insert((path_str.clone(), name.clone()), return_type.clone());
+                    if params.last().is_some_and(|p| p.is_rest) {
+                        exported_func_has_rest.insert((path_str.clone(), name.clone()), true);
                     }
                 }
             }

@@ -48,21 +48,20 @@ pub fn create(url_ptr: *const u8, _width: f64, _height: f64, ephemeral_hint: f64
             jni::jni_str!("getSettings"),
             jni::jni_sig!("()Landroid/webkit/WebSettings;"),
             &[],
-        ) {
-            if let Ok(s) = settings.l() {
-                let _ = env.call_method(
-                    &s,
-                    jni::jni_str!("setJavaScriptEnabled"),
-                    jni::jni_sig!("(Z)V"),
-                    &[JValue::Bool(true)],
-                );
-                let _ = env.call_method(
-                    &s,
-                    jni::jni_str!("setDomStorageEnabled"),
-                    jni::jni_sig!("(Z)V"),
-                    &[JValue::Bool(true)],
-                );
-            }
+        ) && let Ok(s) = settings.l()
+        {
+            let _ = env.call_method(
+                &s,
+                jni::jni_str!("setJavaScriptEnabled"),
+                jni::jni_sig!("(Z)V"),
+                &[JValue::Bool(true)],
+            );
+            let _ = env.call_method(
+                &s,
+                jni::jni_str!("setDomStorageEnabled"),
+                jni::jni_sig!("(Z)V"),
+                &[JValue::Bool(true)],
+            );
         }
 
         // Construct PerryWebViewClient(widgetHandle) — wires shouldOverrideUrlLoading
@@ -73,15 +72,15 @@ pub fn create(url_ptr: *const u8, _width: f64, _height: f64, ephemeral_hint: f64
         // NOTE: this two-pass shape avoids a chicken-and-egg between handle
         // allocation and client construction — see `attach_perry_client` below.
 
-        if !url.is_empty() {
-            if let Ok(jurl) = env.new_string(&url) {
-                let _ = env.call_method(
-                    &webview,
-                    jni::jni_str!("loadUrl"),
-                    jni::jni_sig!("(Ljava/lang/String;)V"),
-                    &[JValue::Object(&jurl)],
-                );
-            }
+        if !url.is_empty()
+            && let Ok(jurl) = env.new_string(&url)
+        {
+            let _ = env.call_method(
+                &webview,
+                jni::jni_str!("loadUrl"),
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&jurl)],
+            );
         }
 
         let global_ref = match jni_bridge::new_global_ref(env, &webview) {
@@ -360,23 +359,22 @@ pub fn clear_cookies(_handle: i64) {
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 8);
         // CookieManager.getInstance().removeAllCookies(null) — process-wide.
-        if let Ok(mgr_class) = env.find_class(jni::jni_str!("android/webkit/CookieManager")) {
-            if let Ok(mgr) = env.call_static_method(
+        if let Ok(mgr_class) = env.find_class(jni::jni_str!("android/webkit/CookieManager"))
+            && let Ok(mgr) = env.call_static_method(
                 &mgr_class,
                 jni::jni_str!("getInstance"),
                 jni::jni_sig!("()Landroid/webkit/CookieManager;"),
                 &[],
-            ) {
-                if let Ok(mgr_obj) = mgr.l() {
-                    let null_cb = jni::objects::JObject::null();
-                    let _ = env.call_method(
-                        &mgr_obj,
-                        jni::jni_str!("removeAllCookies"),
-                        jni::jni_sig!("(Landroid/webkit/ValueCallback;)V"),
-                        &[JValue::Object(&null_cb)],
-                    );
-                }
-            }
+            )
+            && let Ok(mgr_obj) = mgr.l()
+        {
+            let null_cb = jni::objects::JObject::null();
+            let _ = env.call_method(
+                &mgr_obj,
+                jni::jni_str!("removeAllCookies"),
+                jni::jni_sig!("(Landroid/webkit/ValueCallback;)V"),
+                &[JValue::Object(&null_cb)],
+            );
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
@@ -397,17 +395,15 @@ pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
             jni::jni_str!("getSettings"),
             jni::jni_sig!("()Landroid/webkit/WebSettings;"),
             &[],
-        ) {
-            if let Ok(s) = settings.l() {
-                if let Ok(jua) = env.new_string(ua) {
-                    let _ = env.call_method(
-                        &s,
-                        jni::jni_str!("setUserAgentString"),
-                        jni::jni_sig!("(Ljava/lang/String;)V"),
-                        &[JValue::Object(&jua)],
-                    );
-                }
-            }
+        ) && let Ok(s) = settings.l()
+            && let Ok(jua) = env.new_string(ua)
+        {
+            let _ = env.call_method(
+                &s,
+                jni::jni_str!("setUserAgentString"),
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&jua)],
+            );
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
@@ -428,40 +424,38 @@ pub fn set_ephemeral(_handle: i64, ephemeral: i64) {
 fn wipe_process_storage() {
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 8);
-        if let Ok(mgr_class) = env.find_class(jni::jni_str!("android/webkit/CookieManager")) {
-            if let Ok(mgr) = env.call_static_method(
+        if let Ok(mgr_class) = env.find_class(jni::jni_str!("android/webkit/CookieManager"))
+            && let Ok(mgr) = env.call_static_method(
                 &mgr_class,
                 jni::jni_str!("getInstance"),
                 jni::jni_sig!("()Landroid/webkit/CookieManager;"),
                 &[],
-            ) {
-                if let Ok(mgr_obj) = mgr.l() {
-                    let null_cb = jni::objects::JObject::null();
-                    let _ = env.call_method(
-                        &mgr_obj,
-                        jni::jni_str!("removeAllCookies"),
-                        jni::jni_sig!("(Landroid/webkit/ValueCallback;)V"),
-                        &[JValue::Object(&null_cb)],
-                    );
-                }
-            }
+            )
+            && let Ok(mgr_obj) = mgr.l()
+        {
+            let null_cb = jni::objects::JObject::null();
+            let _ = env.call_method(
+                &mgr_obj,
+                jni::jni_str!("removeAllCookies"),
+                jni::jni_sig!("(Landroid/webkit/ValueCallback;)V"),
+                &[JValue::Object(&null_cb)],
+            );
         }
-        if let Ok(storage_class) = env.find_class(jni::jni_str!("android/webkit/WebStorage")) {
-            if let Ok(s) = env.call_static_method(
+        if let Ok(storage_class) = env.find_class(jni::jni_str!("android/webkit/WebStorage"))
+            && let Ok(s) = env.call_static_method(
                 &storage_class,
                 jni::jni_str!("getInstance"),
                 jni::jni_sig!("()Landroid/webkit/WebStorage;"),
                 &[],
-            ) {
-                if let Ok(storage) = s.l() {
-                    let _ = env.call_method(
-                        &storage,
-                        jni::jni_str!("deleteAllData"),
-                        jni::jni_sig!("()V"),
-                        &[],
-                    );
-                }
-            }
+            )
+            && let Ok(storage) = s.l()
+        {
+            let _ = env.call_method(
+                &storage,
+                jni::jni_str!("deleteAllData"),
+                jni::jni_sig!("()V"),
+                &[],
+            );
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());

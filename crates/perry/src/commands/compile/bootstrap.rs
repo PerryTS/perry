@@ -549,19 +549,17 @@ fn module_provides_export(
             } if exported == export_name => {
                 if let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
                     super::cached_resolve_import(&source, module_path, ctx)
+                    && module_provides_export(ctx, &resolved, &imported, seen)
                 {
-                    if module_provides_export(ctx, &resolved, &imported, seen) {
-                        return true;
-                    }
+                    return true;
                 }
             }
             perry_hir::Export::ExportAll { source } if export_name != "default" => {
                 if let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
                     super::cached_resolve_import(&source, module_path, ctx)
+                    && module_provides_export(ctx, &resolved, export_name, seen)
                 {
-                    if module_provides_export(ctx, &resolved, export_name, seen) {
-                        return true;
-                    }
+                    return true;
                 }
             }
             _ => {}
@@ -766,24 +764,24 @@ pub(super) fn recompute_common_project_root(ctx: &mut CompilationContext) {
                 }
             }
         }
-        if let Some(new_root) = common {
-            if !new_root.as_os_str().is_empty() {
-                ctx.project_root = new_root;
-                // Re-set module names based on the new project root
-                let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-                for path in paths {
-                    if let Some(module) = ctx.native_modules.get_mut(&path) {
-                        let filename = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("module.ts");
-                        module.name = path
-                            .strip_prefix(&ctx.project_root)
-                            .ok()
-                            .and_then(|p| p.to_str())
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| filename.to_string());
-                    }
+        if let Some(new_root) = common
+            && !new_root.as_os_str().is_empty()
+        {
+            ctx.project_root = new_root;
+            // Re-set module names based on the new project root
+            let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
+            for path in paths {
+                if let Some(module) = ctx.native_modules.get_mut(&path) {
+                    let filename = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("module.ts");
+                    module.name = path
+                        .strip_prefix(&ctx.project_root)
+                        .ok()
+                        .and_then(|p| p.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| filename.to_string());
                 }
             }
         }
@@ -1067,14 +1065,13 @@ pub(super) fn validate_windows_subsystem(
 
     // 2. CLI left at default — consult perry.toml [windows] subsystem.
     let project_root = find_project_root_for_resources(&args.input, true);
-    if let Ok(content) = std::fs::read_to_string(project_root.join("perry.toml")) {
-        if let Ok(doc) = content.parse::<toml::Table>() {
-            if let Some(sub) = super::app_metadata::toml_string(&doc, "windows", "subsystem") {
-                check(&sub, "perry.toml [windows] subsystem")?;
-                ctx.windows_subsystem = sub;
-                return Ok(());
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(project_root.join("perry.toml"))
+        && let Ok(doc) = content.parse::<toml::Table>()
+        && let Some(sub) = super::app_metadata::toml_string(&doc, "windows", "subsystem")
+    {
+        check(&sub, "perry.toml [windows] subsystem")?;
+        ctx.windows_subsystem = sub;
+        return Ok(());
     }
 
     // 3. Stays "auto" (ctx default) — import heuristic decides.

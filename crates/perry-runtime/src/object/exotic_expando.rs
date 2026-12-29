@@ -305,14 +305,14 @@ pub(crate) unsafe fn exotic_set_property(
         let proto_bits = proto.to_bits();
         if (proto_bits >> 48) == 0x7FFD {
             let proto_addr = (proto_bits & crate::value::POINTER_MASK) as usize;
-            if proto_addr != 0 {
-                if let Some(acc) = super::get_accessor_descriptor(proto_addr, name) {
-                    if acc.set == 0 {
-                        return false;
-                    }
-                    super::invoke_accessor_setter(acc.set, receiver, value);
-                    return true;
+            if proto_addr != 0
+                && let Some(acc) = super::get_accessor_descriptor(proto_addr, name)
+            {
+                if acc.set == 0 {
+                    return false;
                 }
+                super::invoke_accessor_setter(acc.set, receiver, value);
+                return true;
             }
         }
     }
@@ -630,6 +630,19 @@ pub(crate) fn exotic_put_value_set(
     ))
 }
 
+/// Every exotic owner carries its property bag through its own metadata.
+pub(crate) unsafe fn property_bag(addr: usize) -> *mut super::ObjectHeader {
+    if crate::value::addr_class::try_read_tracked_gc_header(addr).is_none() {
+        return std::ptr::null_mut();
+    }
+    super::cell_expando_get(addr).unwrap_or_default()
+}
+
+pub(crate) unsafe fn property_bag_ensure(addr: usize) -> *mut super::ObjectHeader {
+    assert!(crate::value::addr_class::try_read_tracked_gc_header(addr).is_some());
+    super::cell_expando_ensure(addr).expect("exotic cell must own a metadata edge")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -787,19 +800,6 @@ mod tests {
         assert!(exotic_expando_kind_of_receiver_word(1.5f64.to_bits()).is_none());
         assert!(exotic_expando_kind_of_receiver_word(crate::value::TAG_UNDEFINED).is_none());
     }
-}
-
-/// Every exotic owner carries its property bag through its own metadata.
-pub(crate) unsafe fn property_bag(addr: usize) -> *mut super::ObjectHeader {
-    if crate::value::addr_class::try_read_tracked_gc_header(addr).is_none() {
-        return std::ptr::null_mut();
-    }
-    super::cell_expando_get(addr).unwrap_or(std::ptr::null_mut())
-}
-
-pub(crate) unsafe fn property_bag_ensure(addr: usize) -> *mut super::ObjectHeader {
-    assert!(crate::value::addr_class::try_read_tracked_gc_header(addr).is_some());
-    super::cell_expando_ensure(addr).expect("exotic cell must own a metadata edge")
 }
 
 #[cfg(feature = "native-host-objects")]

@@ -531,10 +531,10 @@ extern "C" fn port_post_message(
 
 fn start_port(self_ptr: usize) {
     with_port_states(|map| {
-        if let Some(state) = map.get_mut(&self_ptr) {
-            if port_transport::alive(state.lease) {
-                state.started = true;
-            }
+        if let Some(state) = map.get_mut(&self_ptr)
+            && port_transport::alive(state.lease)
+        {
+            state.started = true;
         }
     });
 }

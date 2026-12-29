@@ -132,7 +132,7 @@ pub(super) fn compute(
                 | perry_hir::Export::NamespaceReExport { source, .. } => source,
                 _ => continue,
             };
-            if let Some((resolved, _)) = resolve_import_with_context(source, path, &ctx) {
+            if let Some((resolved, _)) = resolve_import_with_context(source, path, ctx) {
                 layout_reexports.insert(
                     (path.to_string_lossy().into_owned(), source.clone()),
                     resolved.to_string_lossy().into_owned(),

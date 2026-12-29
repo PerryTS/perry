@@ -227,10 +227,10 @@ pub(crate) fn lower_expr(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<
 }
 
 fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> {
-    if matches!(expr, ast::Expr::Object(_) | ast::Expr::Array(_)) {
-        if let Some(value) = json_literal::lower_large_json_literal(expr) {
-            return Ok(value);
-        }
+    if matches!(expr, ast::Expr::Object(_) | ast::Expr::Array(_))
+        && let Some(value) = json_literal::lower_large_json_literal(expr)
+    {
+        return Ok(value);
     }
     match expr {
         ast::Expr::Lit(lit) => lower_lit(lit),
@@ -300,10 +300,10 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         }
         ast::Expr::Object(obj) => expr_object::lower_object(ctx, obj),
         ast::Expr::This(this) => {
-            if ctx.cjs_this_reads.contains(&this.span.lo.0) {
-                if let Some(id) = ctx.lookup_local(super::CJS_THIS) {
-                    return Ok(Expr::LocalGet(id));
-                }
+            if ctx.cjs_this_reads.contains(&this.span.lo.0)
+                && let Some(id) = ctx.lookup_local(super::CJS_THIS)
+            {
+                return Ok(Expr::LocalGet(id));
             }
             if ctx.browser_code_type == Some(crate::BrowserCodeType::Script)
                 && ctx.scope_depth == 0
@@ -515,12 +515,11 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
 
             if let ast::Expr::SuperProp(super_prop) =
                 expr_call::unwrap_call_callee_ts_wrappers(&tagged.tag)
+                && let Some(home) = expr_call::super_call_home(ctx, &super_prop.prop)
             {
-                if let Some(home) = expr_call::super_call_home(ctx, &super_prop.prop) {
-                    let args = call_args.into_iter().map(CallArg::Expr).collect();
-                    let at = tagged.span.lo.0;
-                    return expr_call::lower_super_member_call(ctx, super_prop, home, args, at);
-                }
+                let args = call_args.into_iter().map(CallArg::Expr).collect();
+                let at = tagged.span.lo.0;
+                return expr_call::lower_super_member_call(ctx, super_prop, home, args, at);
             }
 
             if let Some(chain) = parenthesized_chain_member(&tagged.tag) {

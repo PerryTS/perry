@@ -27,15 +27,14 @@ pub(super) fn invalidate_buffer_alias_for_read(ctx: &mut FnCtx<'_>, object: &Exp
     // the compile-time proof that skips that check entirely, so the hazard has
     // to be recorded where the alias is created rather than where it is used.
     // `MutableAlias` is exactly what this is.
-    if property == "buffer" {
-        if let Expr::LocalGet(id) = object {
-            if ctx.receiver_descriptors.contains_buffer_view(id) {
-                super::super::invalidate_buffer_view_pointer(
-                    ctx,
-                    *id,
-                    crate::native_value::MaterializationReason::MutableAlias,
-                );
-            }
-        }
+    if property == "buffer"
+        && let Expr::LocalGet(id) = object
+        && ctx.receiver_descriptors.contains_buffer_view(id)
+    {
+        super::super::invalidate_buffer_view_pointer(
+            ctx,
+            *id,
+            crate::native_value::MaterializationReason::MutableAlias,
+        );
     }
 }

@@ -253,8 +253,8 @@ fn ui_build_embeds_manifest_via_lld_link() {
         .get_args()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    assert!(args.contains(&"/MANIFEST:EMBED".to_string()));
-    assert!(args.contains(&"/MANIFESTUAC:NO".to_string()));
+    assert!(args.iter().any(|i| i == "/MANIFEST:EMBED"));
+    assert!(args.iter().any(|i| i == "/MANIFESTUAC:NO"));
     assert!(
         args.iter().any(|a| a.starts_with("/MANIFESTINPUT:")),
         "manifest input file must be passed: {args:?}"

@@ -86,7 +86,7 @@ pub(crate) fn prepare_ordered_class_computed_names(
                 byte_end: 0,
                 object: Box::new(Expr::ClassRef(registration_class_name.to_string())),
                 property: name,
-                byte_offset: byte_offset,
+                byte_offset,
             },
         ));
     }

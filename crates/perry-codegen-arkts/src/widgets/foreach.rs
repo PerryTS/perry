@@ -95,11 +95,11 @@ pub(crate) fn arkts_array_source(e: &Expr, bindings: &HashMap<LocalId, Expr>) ->
         Expr::LocalGet(_id) => {
             // Look up the binding's init expr; if it's an Array literal,
             // serialize. Otherwise fall through to empty.
-            if let Expr::LocalGet(id) = e {
-                if let Some(Expr::Array(items, _)) = bindings.get(id) {
-                    let parts: Vec<String> = items.iter().map(arkts_value_literal).collect();
-                    return format!("[{}]", parts.join(", "));
-                }
+            if let Expr::LocalGet(id) = e
+                && let Some(Expr::Array(items, _)) = bindings.get(id)
+            {
+                let parts: Vec<String> = items.iter().map(arkts_value_literal).collect();
+                return format!("[{}]", parts.join(", "));
             }
             // Phase 2 v5 limitation: complex array sources need real
             // ArkTS-side state binding. Emit a placeholder.

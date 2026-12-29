@@ -590,10 +590,10 @@ pub(super) fn cp_exec_collect(handle: u64, stderr: bool, chunk: f64) {
             exec.run_options.kill_signal()
         })
     });
-    if let Some(Some(signal)) = kill {
-        if let Some(cp_bits) = cp_live_kill_signum(handle, signal) {
-            cp_set_field(f64::from_bits(cp_bits), b"killed", TAG_TRUE_F64);
-        }
+    if let Some(Some(signal)) = kill
+        && let Some(cp_bits) = cp_live_kill_signum(handle, signal)
+    {
+        cp_set_field(f64::from_bits(cp_bits), b"killed", TAG_TRUE_F64);
     }
 }
 

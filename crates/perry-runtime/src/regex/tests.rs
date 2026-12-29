@@ -166,7 +166,7 @@ mod test_symbol_to_string {
             receiver,
             argument_value,
         );
-        assert_eq!(result.unwrap(), false);
+        assert!(!result.unwrap());
         assert_eq!(
             LOOKUPS_SEEN_DURING_COERCION.load(Ordering::SeqCst),
             lookups_before,
@@ -193,29 +193,27 @@ mod test_symbol_to_string {
                 crate::value::js_nanbox_string(input as i64),
             )
         });
-        assert_eq!(result.unwrap(), true);
+        assert!(result.unwrap());
 
         let short_match =
             f64::from_bits(crate::value::JSValue::short_string_unchecked(b"x").bits());
-        assert_eq!(
+        assert!(
             crate::regex::perex_dispatch::test_value(
                 crate::closure::JsThis::from_f64(receiver),
                 receiver,
                 short_match,
             )
-            .unwrap(),
-            true
+            .unwrap()
         );
 
         let short_miss = f64::from_bits(crate::value::JSValue::short_string_unchecked(b"z").bits());
-        assert_eq!(
-            crate::regex::perex_dispatch::test_value(
+        assert!(
+            !crate::regex::perex_dispatch::test_value(
                 crate::closure::JsThis::from_f64(receiver),
                 receiver,
                 short_miss,
             )
-            .unwrap(),
-            false
+            .unwrap()
         );
     }
 }

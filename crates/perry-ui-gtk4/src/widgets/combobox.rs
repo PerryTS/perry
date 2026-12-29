@@ -71,11 +71,11 @@ pub fn add_item(handle: i64, value_ptr: *const u8) {
 
 pub fn set_value(handle: i64, value_ptr: *const u8) {
     let value = unsafe { str_from_header(value_ptr) };
-    if let Some(widget) = super::get_widget(handle) {
-        if let Some(entry) = widget.downcast_ref::<gtk4::Entry>() {
-            entry.set_text(&value);
-            entry.set_position(-1);
-        }
+    if let Some(widget) = super::get_widget(handle)
+        && let Some(entry) = widget.downcast_ref::<gtk4::Entry>()
+    {
+        entry.set_text(&value);
+        entry.set_position(-1);
     }
 }
 

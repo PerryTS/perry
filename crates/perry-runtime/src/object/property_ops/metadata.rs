@@ -16,20 +16,20 @@ pub extern "C" fn js_reflect_define_metadata(
     let value = scope.root_nanbox_f64(value);
     let target = scope.root_nanbox_f64(target);
     let property_key = scope.root_nanbox_f64(property_key);
-    if let Some(key) = metadata_key_part(key.get_nanbox_f64()) {
-        if let Some(property_key) = metadata_property_key_part(property_key.get_nanbox_f64()) {
-            let _no_move = crate::gc::GcSuppressScope::new();
-            unsafe {
-                let record = metadata_record(target.get_nanbox_f64(), true);
-                if !record.is_null() {
-                    let name = storage_key(&key, property_key.as_deref());
-                    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                    crate::object::object_ops::define_property_force_store_value(
-                        record,
-                        key,
-                        value.get_nanbox_f64(),
-                    );
-                }
+    if let Some(key) = metadata_key_part(key.get_nanbox_f64())
+        && let Some(property_key) = metadata_property_key_part(property_key.get_nanbox_f64())
+    {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let record = metadata_record(target.get_nanbox_f64(), true);
+            if !record.is_null() {
+                let name = storage_key(&key, property_key.as_deref());
+                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+                crate::object::object_ops::define_property_force_store_value(
+                    record,
+                    key,
+                    value.get_nanbox_f64(),
+                );
             }
         }
     }
@@ -237,14 +237,14 @@ fn metadata_key_part(value: f64) -> Option<String> {
         if !str_ptr.is_null() {
             let nb =
                 f64::from_bits(crate::value::STRING_TAG | (str_ptr as u64 & 0x0000_FFFF_FFFF_FFFF));
-            if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch) {
-                if !ptr.is_null() {
-                    if len == 0 {
-                        return Some(String::new());
-                    }
-                    let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-                    return Some(String::from_utf8_lossy(bytes).into_owned());
+            if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch)
+                && !ptr.is_null()
+            {
+                if len == 0 {
+                    return Some(String::new());
                 }
+                let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+                return Some(String::from_utf8_lossy(bytes).into_owned());
             }
         }
     }

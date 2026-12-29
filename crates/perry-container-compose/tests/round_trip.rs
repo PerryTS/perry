@@ -213,11 +213,11 @@ proptest! {
 
         // Manual verification of some fields since we don't have a full inverse parser yet
         if let Some(name) = &spec.name {
-            prop_assert!(args.contains(&"--name".to_string()));
+            prop_assert!(args.iter().any(|i: &String| i == "--name"));
             prop_assert!(args.contains(name));
         }
         if spec.read_only.unwrap_or(false) {
-            prop_assert!(args.contains(&"--read-only".to_string()));
+            prop_assert!(args.iter().any(|i: &String| i == "--read-only"));
         }
         prop_assert!(args.contains(&spec.image));
     }
@@ -417,7 +417,7 @@ proptest! {
         spec_a.services.insert(common_svc.clone(), svc_a_common);
 
         let mut svc_a_only = ComposeService::default();
-        svc_a_only.image = Some(format!("onlya-{}", &common_svc));
+        svc_a_only.image = Some(format!("onlya-{}", common_svc));
         spec_a.services.insert(only_a_svc.clone(), svc_a_only);
 
         let mut spec_b = ComposeSpec::default();

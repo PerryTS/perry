@@ -676,8 +676,7 @@ pub(crate) fn emit_module_globals(
                     // closure handle (matching status quo for non-renamed
                     // `export const f = aFunctionRef` exports).
                     for public_name in public_names {
-                        let getter_name =
-                            crate::symbol_names::function(&module_prefix, &public_name);
+                        let getter_name = crate::symbol_names::function(module_prefix, public_name);
                         if !llmod.has_function(&getter_name) {
                             if let Some((object_id, property)) = cjs_property_exports.get(name) {
                                 super::cjs_exports::emit_getter(
@@ -700,8 +699,7 @@ pub(crate) fn emit_module_globals(
                         // Re-export origin metadata can instead preserve the
                         // raw LOCAL spelling (`export { $i as filesFilter }`).
                         // Forward that spelling to the same public getter too.
-                        let local_getter_name =
-                            crate::symbol_names::function(&module_prefix, &name);
+                        let local_getter_name = crate::symbol_names::function(module_prefix, name);
                         if local_getter_name != getter_name
                             && !llmod.has_function(&local_getter_name)
                         {
@@ -753,7 +751,7 @@ pub(crate) fn emit_module_globals(
             if sf.key_expr.is_some() {
                 continue;
             }
-            let name = crate::symbol_names::static_member(&module_prefix, &c.name, &sf.name);
+            let name = crate::symbol_names::static_member(module_prefix, &c.name, &sf.name);
             // External linkage so importing modules can reference the same
             // global. Static class fields are spec-level shared state across
             // the whole program (same `Symbol.X` value seen everywhere); they
@@ -832,9 +830,7 @@ pub(crate) fn emit_module_globals(
             for sf_name in &ic.static_field_names {
                 let key = (effective_name.clone(), sf_name.clone());
                 static_field_globals.entry(key).or_insert_with(|| {
-                    let global_name =
-                        crate::symbol_names::static_member(&module_prefix, &ic.name, &sf_name);
-                    global_name
+                    crate::symbol_names::static_member(module_prefix, &ic.name, sf_name)
                 });
             }
             continue;
@@ -844,7 +840,7 @@ pub(crate) fn emit_module_globals(
         }
         for sf_name in &ic.static_field_names {
             let global_name =
-                crate::symbol_names::static_member(&ic.source_prefix, &ic.name, &sf_name);
+                crate::symbol_names::static_member(&ic.source_prefix, &ic.name, sf_name);
             // Declare external (not define) — the source module owns the
             // defining global. Skip if already declared (multiple imports of
             // the same class).

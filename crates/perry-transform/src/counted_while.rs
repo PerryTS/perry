@@ -118,33 +118,34 @@ fn list(stmts: &mut Vec<Stmt>, cx: &Cx, private: &HashMap<LocalId, usize>) {
     }
     let mut i = 0;
     while i < stmts.len() {
-        if cx.coerced && i + 1 < stmts.len() {
-            if let Some(joined) = coerced_store(&stmts[i], &stmts[i + 1], private) {
-                stmts[i] = joined;
-                stmts.remove(i + 1);
-            }
+        if cx.coerced
+            && i + 1 < stmts.len()
+            && let Some(joined) = coerced_store(&stmts[i], &stmts[i + 1], private)
+        {
+            stmts[i] = joined;
+            stmts.remove(i + 1);
         }
-        if cx.counted {
-            if let Some(decl) = counted_while(stmts, i, cx) {
-                let Stmt::While {
-                    condition,
-                    mut body,
-                } = std::mem::replace(&mut stmts[i], Stmt::Break)
-                else {
-                    unreachable!("counted_while matched a while");
-                };
-                let Some(Stmt::Expr(update)) = body.pop() else {
-                    unreachable!("counted_while matched the update");
-                };
-                let init = stmts.remove(decl);
-                i -= 1;
-                stmts[i] = Stmt::For {
-                    init: Some(Box::new(init)),
-                    condition: Some(condition),
-                    update: Some(update),
-                    body,
-                };
-            }
+        if cx.counted
+            && let Some(decl) = counted_while(stmts, i, cx)
+        {
+            let Stmt::While {
+                condition,
+                mut body,
+            } = std::mem::replace(&mut stmts[i], Stmt::Break)
+            else {
+                unreachable!("counted_while matched a while");
+            };
+            let Some(Stmt::Expr(update)) = body.pop() else {
+                unreachable!("counted_while matched the update");
+            };
+            let init = stmts.remove(decl);
+            i -= 1;
+            stmts[i] = Stmt::For {
+                init: Some(Box::new(init)),
+                condition: Some(condition),
+                update: Some(update),
+                body,
+            };
         }
         i += 1;
     }

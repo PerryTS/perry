@@ -19,9 +19,9 @@ impl Model {
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),
             Cons::OwnDescs { map, rest, dst } => format!("owndescs {map} {rest} {dst}"),
-            Cons::IndexHole => format!("IndexHole"),
+            Cons::IndexHole => "IndexHole".to_string(),
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
-            Cons::IndexKept => format!("IndexKept"),
+            Cons::IndexKept => "IndexKept".to_string(),
             Cons::Identity { route } => format!("Identity route={}", route.name()),
             Cons::SameObject {
                 left,
@@ -41,7 +41,7 @@ impl Model {
                 proxy,
             } => format!("ProxyArmTarget {owner} {index} {proxy}"),
             Cons::DeclaredArm { index, kind, dst } => format!("DeclaredArm {index} {kind:?} {dst}"),
-            Cons::Detached => format!("Detached"),
+            Cons::Detached => "Detached".to_string(),
             Cons::HasProp { key, idx, dst } => {
                 format!("HasProp key={:?} idx={idx} dst={dst}", self.packet_key(key))
             }
@@ -242,7 +242,7 @@ impl Model {
                 self.stores.get(site as usize).map(|s| (&s.desc, s.birth)),
                 self.reasons.get(reason as usize)
             ),
-            Cons::AddsKeys => format!("AddsKeys"),
+            Cons::AddsKeys => "AddsKeys".to_string(),
             Cons::Implicit { reason, proto, .. } => format!(
                 "Implicit reason={:?} proto={:?}",
                 self.reasons.get(reason as usize),
@@ -705,7 +705,7 @@ impl Model {
                 call,
                 self.packet_token(f, packet)
             ),
-            Cons::BuiltinCallee => format!("BuiltinCallee"),
+            Cons::BuiltinCallee => "BuiltinCallee".to_string(),
             Cons::ProxyCallee { p } => format!("ProxyCallee p={p}"),
             Cons::HolderStep { key, pass, stop } => format!(
                 "HolderStep key={:?} pass={:?} stop={:?}",

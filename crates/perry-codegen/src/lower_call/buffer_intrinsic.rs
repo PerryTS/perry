@@ -176,7 +176,8 @@ fn emit_numeric_load(
         }
         _ => raw,
     };
-    let result = if spec.is_float {
+
+    if spec.is_float {
         // Float/double: bitcast int bits → native float bits. readFloat*
         // stays region-local as f32; JS boundaries fpext it explicitly.
         let float_ty = if spec.width_bytes == 4 { F32 } else { "double" };
@@ -222,8 +223,7 @@ fn emit_numeric_load(
         } else {
             LoweredValue::u32(i32_val)
         }
-    };
-    result
+    }
 }
 
 /// The ordinary dispatch call of a Buffer reader, `recv.<method>(index)`:
@@ -361,12 +361,11 @@ pub(super) fn try_emit_buffer_read_intrinsic(
     if args.len() != 1 {
         return Ok(None);
     }
-    if let Expr::LocalGet(id) = object {
-        if ctx.receiver_descriptors.byte_view_param(*id).is_some()
-            && crate::expr::numeric_index_has_integer_array_index_proof(ctx, &args[0])
-        {
-            return emit_guarded_param_read(ctx, object, method, &args[0], &spec, proven).map(Some);
-        }
+    if let Expr::LocalGet(id) = object
+        && ctx.receiver_descriptors.byte_view_param(*id).is_some()
+        && crate::expr::numeric_index_has_integer_array_index_proof(ctx, &args[0])
+    {
+        return emit_guarded_param_read(ctx, object, method, &args[0], &spec, proven).map(Some);
     }
     if !proven {
         return Ok(None);

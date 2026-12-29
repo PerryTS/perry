@@ -128,7 +128,7 @@ pub unsafe extern "C" fn perry_set_wake_callback(
     // Order matters: store the context first so any racing notifier that
     // observes the new cb pointer also sees a fresh ctx.
     WAKE_CONTEXT.store(ctx, Ordering::Release);
-    let cb_ptr = cb.map(|f| f as *mut ()).unwrap_or(std::ptr::null_mut());
+    let cb_ptr = cb.map(|f| f as *mut ()).unwrap_or_default();
     WAKE_CALLBACK.store(cb_ptr, Ordering::Release);
 }
 

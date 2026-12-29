@@ -32,10 +32,10 @@ pub(super) fn region_handle(ctx: &mut FnCtx<'_>, r: Recv) -> Result<String> {
         .region_loop_facts
         .last()
         .and_then(|a| a.handles.iter().find(|h| h.0 == r).cloned());
-    if let Some((_, h, b0, i0)) = cached {
-        if nothing_collects_since(ctx, b0, i0) {
-            return Ok(h);
-        }
+    if let Some((_, h, b0, i0)) = cached
+        && nothing_collects_since(ctx, b0, i0)
+    {
+        return Ok(h);
     }
     let recv_box = lower_recv(ctx, r)?;
     let h = handle_of(ctx, &recv_box);

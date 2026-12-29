@@ -80,7 +80,7 @@ mod tests {
             let svc = svc_with_image("alpine");
             let result = orchestrate_service(&svc, "web", &mock).await.unwrap();
             assert!(
-                matches!(result, None),
+                result.is_none(),
                 "running service should skip and return None"
             );
             let calls = mock.calls().await;
@@ -105,7 +105,7 @@ mod tests {
             let svc = svc_with_image("alpine");
             let result = orchestrate_service(&svc, "web", &mock).await.unwrap();
             assert!(
-                matches!(result, None),
+                result.is_none(),
                 "start path returns None (no fresh handle)"
             );
             let calls = mock.calls().await;
@@ -129,7 +129,7 @@ mod tests {
             mock.set_inspect_not_found().await;
             let svc = svc_with_build(".");
             let result = orchestrate_service(&svc, "api", &mock).await.unwrap();
-            assert!(matches!(result, Some(_)), "fresh run returns a handle");
+            assert!(result.is_some(), "fresh run returns a handle");
             let calls = mock.calls().await;
             let build_idx = calls
                 .iter()

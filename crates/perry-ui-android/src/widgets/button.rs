@@ -29,8 +29,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
                     b"create: PENDING EXCEPTION before get_activity!\0".as_ptr(),
                 );
             }
-            let _ = env.exception_describe();
-            let _ = env.exception_clear();
+            env.exception_describe();
+            env.exception_clear();
         }
 
         // Ensure we have local ref space
@@ -73,8 +73,8 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
                     );
                 }
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 unsafe {
                     let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());

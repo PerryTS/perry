@@ -141,10 +141,10 @@ impl Model {
             if let Some(v) = tp.get_mut(&b) {
                 v.push(a);
             }
-            if let Some(&(f, r)) = self.open_rets.get(&b) {
-                if !self.callers_own(f, a) {
-                    self.sink_node(a, r);
-                }
+            if let Some(&(f, r)) = self.open_rets.get(&b)
+                && !self.callers_own(f, a)
+            {
+                self.sink_node(a, r);
             }
         }
         if self.prov.is_some() {
@@ -500,13 +500,13 @@ impl Model {
             && !self.nodes[dst as usize].pts.contains_tok(TOP);
         if self.relations.is_some() {
             // `rel_generic_fn_arrival` for an adopted set (no `add_tokens_s`).
-            if let Some(&bf) = self.tok_index.get(&TokKind::BuiltinFn(Native::Any)) {
-                if pts.contains_tok(bf) && !self.nodes[dst as usize].pts.contains_tok(bf) {
-                    let line =
-                        format!("A addbf {dst} {bf} src={src} @solve/copy.rs:adopt_delivery");
-                    if let Some(r) = self.relations.as_mut() {
-                        r.push(line);
-                    }
+            if let Some(&bf) = self.tok_index.get(&TokKind::BuiltinFn(Native::Any))
+                && pts.contains_tok(bf)
+                && !self.nodes[dst as usize].pts.contains_tok(bf)
+            {
+                let line = format!("A addbf {dst} {bf} src={src} @solve/copy.rs:adopt_delivery");
+                if let Some(r) = self.relations.as_mut() {
+                    r.push(line);
                 }
             }
         }
@@ -549,14 +549,13 @@ impl Model {
                 l.top_seed(dst, self.cur_why, std::panic::Location::caller());
             }
         }
-        if before >> 20 != self.pts_entries >> 20 {
-            if self
+        if before >> 20 != self.pts_entries >> 20
+            && (self
                 .budget
                 .is_some_and(|(start, limit)| start.elapsed() > limit)
-                || (self.max_pts != 0 && self.pts_entries > self.max_pts)
-            {
-                self.aborted = true;
-            }
+                || (self.max_pts != 0 && self.pts_entries > self.max_pts))
+        {
+            self.aborted = true;
         }
         self.add_syd(dst, &[], prim, strs, sdelta, syms);
         let node = &mut self.nodes[dst as usize];

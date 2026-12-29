@@ -25,7 +25,7 @@ impl Model {
                 let strip = prim::NULL | prim::UNDEF;
                 let mut kinds = prim & !strip;
                 while kinds != 0 {
-                    let k = kinds & kinds.wrapping_neg();
+                    let k = kinds.isolate_lowest_one();
                     kinds &= !k;
                     let one = self.node_l("field-truthy-prim");
                     let strs = self.nodes[n as usize].strs;

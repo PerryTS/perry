@@ -22,15 +22,14 @@ pub(crate) fn is_set_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Some(cls_name) = receiver_class_name(ctx, object) {
-                if let Some(cls) = ctx.classes.get(&cls_name) {
-                    if let Some(field) = cls.fields.iter().find(|f| f.name == *property) {
-                        return matches!(
-                            field.ty,
-                            HirType::Generic { ref base, .. } if base == "Set"
-                        );
-                    }
-                }
+            if let Some(cls_name) = receiver_class_name(ctx, object)
+                && let Some(cls) = ctx.classes.get(&cls_name)
+                && let Some(field) = cls.fields.iter().find(|f| f.name == *property)
+            {
+                return matches!(
+                    field.ty,
+                    HirType::Generic { ref base, .. } if base == "Set"
+                );
             }
             false
         }
@@ -294,15 +293,14 @@ pub(crate) fn is_map_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Some(cls_name) = receiver_class_name(ctx, object) {
-                if let Some(cls) = ctx.classes.get(&cls_name) {
-                    if let Some(field) = cls.fields.iter().find(|f| f.name == *property) {
-                        return matches!(
-                            field.ty,
-                            HirType::Generic { ref base, .. } if base == "Map"
-                        );
-                    }
-                }
+            if let Some(cls_name) = receiver_class_name(ctx, object)
+                && let Some(cls) = ctx.classes.get(&cls_name)
+                && let Some(field) = cls.fields.iter().find(|f| f.name == *property)
+            {
+                return matches!(
+                    field.ty,
+                    HirType::Generic { ref base, .. } if base == "Map"
+                );
             }
             false
         }
@@ -503,13 +501,12 @@ pub(crate) fn is_declared_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     if let Expr::PropertyGet {
         object, property, ..
     } = e
-    {
-        if matches!(
+        && matches!(
             super::refine::declared_property_type_from_annotation(ctx, object, property),
             Some(HirType::String | HirType::StringLiteral(_))
-        ) {
-            return true;
-        }
+        )
+    {
+        return true;
     }
     matches!(
         e,

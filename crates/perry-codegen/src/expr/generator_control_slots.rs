@@ -20,10 +20,10 @@ pub(super) fn address(ctx: &mut FnCtx<'_>, id: u32) -> Result<String> {
     }
     // The private operation parameter stays in its ordinary DOUBLE alloca.
     // Its explicit transform control id and protocol ABI prove the scalar.
-    if let Some(slot) = ctx.locals.get(&id).cloned() {
-        if !ctx.closure_captures.contains_key(&id) {
-            return Ok(slot);
-        }
+    if let Some(slot) = ctx.locals.get(&id).cloned()
+        && !ctx.closure_captures.contains_key(&id)
+    {
+        return Ok(slot);
     }
     let index = ctx.closure_captures[&id];
     let closure = current_closure_ptr_value(ctx, "fixed generator control")?;

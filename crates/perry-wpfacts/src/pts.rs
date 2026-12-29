@@ -116,10 +116,10 @@ impl SetData {
         if new {
             self.hash = self.hash.wrapping_add(mix(t));
             self.name.set(0);
-            if let Items::Sorted(v) = &mut self.items {
-                if v.len() > SMALL_MAX {
-                    self.items = Items::Words(std::mem::take(v).into_iter().collect());
-                }
+            if let Items::Sorted(v) = &mut self.items
+                && v.len() > SMALL_MAX
+            {
+                self.items = Items::Words(std::mem::take(v).into_iter().collect());
             }
         }
         new
@@ -391,10 +391,11 @@ impl SetTable {
     /// A node no longer holds `p`: a set only the table still holds leaves
     /// it (and its storage is freed).
     pub(crate) fn release(&mut self, p: Pts) {
-        if let Pts::Set(s) = &p {
-            if s.id.get() != 0 && Rc::strong_count(s) == 2 {
-                self.remove(s);
-            }
+        if let Pts::Set(s) = &p
+            && s.id.get() != 0
+            && Rc::strong_count(s) == 2
+        {
+            self.remove(s);
         }
     }
 
@@ -455,7 +456,7 @@ impl SetTable {
                 if len == 1 {
                     return Pts::Small(Some(new[0]));
                 }
-                let hash = v.iter().fold(hash, |h, &t| h.wrapping_add(mix(t)));
+                let hash = v.as_ref().map_or(hash, |&t| hash.wrapping_add(mix(t)));
                 let eq = |o: &SetData| v.iter().chain(new).all(|&t| o.contains(t));
                 if let Some(found) = self.find(hash, len, eq) {
                     return Pts::Set(found);
@@ -484,12 +485,12 @@ impl SetTable {
                     // The grown content enters the table under a new id.
                     let grown = Rc::as_ptr(&s);
                     let p = self.intern(Pts::Set(s));
-                    if self.stale_id_sabotage && held != 0 {
-                        if let Pts::Set(r) = &p {
-                            if Rc::as_ptr(r) == grown {
-                                r.id.set(held);
-                            }
-                        }
+                    if self.stale_id_sabotage
+                        && held != 0
+                        && let Pts::Set(r) = &p
+                        && Rc::as_ptr(r) == grown
+                    {
+                        r.id.set(held);
                     }
                     if let Pts::Set(r) = &p {
                         self.grown_learn(grown_name, r);

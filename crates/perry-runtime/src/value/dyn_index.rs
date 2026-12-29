@@ -238,10 +238,9 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
         let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
         if let Some(bytes) = unsafe {
             crate::string::js_string_key_bytes(JSValue::from_bits(index.to_bits()), &mut scratch)
-        } {
-            if let Some(value) = unsafe { crate::typedarray_named::try_get(jsval, bytes) } {
-                return value;
-            }
+        } && let Some(value) = unsafe { crate::typedarray_named::try_get(jsval, bytes) }
+        {
+            return value;
         }
     }
     // #5525 hot fast path: `obj[i]` where `obj` is dynamically an owning numeric
@@ -255,12 +254,11 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
         let raw_ptr = (bits & POINTER_MASK) as usize;
         // One ownership proof per read (R-ONE-PROBE): the admitted cell is
         // what the fast read takes.
-        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr) {
-            if let Some(v) =
+        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr)
+            && let Some(v) =
                 crate::typedarray_hook_slots::typed_array_fast_index_get_cell(cell, index)
-            {
-                return v;
-            }
+        {
+            return v;
         }
     }
     // Class-ref value (INT32-tagged, top16 == 0x7FFE): `C[key]` where `C` is a
@@ -373,10 +371,10 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // canonical in-bounds index answers from the inline-access cache instead
     // of the buffer-registry probes below. Placed where buffers are handled so
     // no other receiver pays for it.
-    if crate::buffer::is_admitted_u8_cell(raw_ptr) {
-        if let Some(byte) = cached_u8_index_get(raw_ptr, index) {
-            return byte;
-        }
+    if crate::buffer::is_admitted_u8_cell(raw_ptr)
+        && let Some(byte) = cached_u8_index_get(raw_ptr, index)
+    {
+        return byte;
     }
     // #8149: an `ArrayBuffer` / `SharedArrayBuffer` / `DataView` is a registered
     // buffer too, but it is NOT an integer-indexed exotic object — node answers
@@ -386,11 +384,10 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // `js_object_set_index_polymorphic`), so consult it before giving up.
     if crate::buffer::is_registered_buffer(raw_ptr)
         && crate::buffer::is_non_indexed_buffer_view(raw_ptr)
+        && let Some(key) = crate::buffer::canonical_index_key(index)
     {
-        if let Some(key) = crate::buffer::canonical_index_key(index) {
-            return crate::buffer::buffer_read_own_prop(raw_ptr, &key)
-                .unwrap_or_else(|| crate::buffer::buffer_inherited_get(raw_ptr, &key));
-        }
+        return crate::buffer::buffer_read_own_prop(raw_ptr, &key)
+            .unwrap_or_else(|| crate::buffer::buffer_inherited_get(raw_ptr, &key));
     }
     if crate::buffer::is_registered_buffer(raw_ptr) {
         let buf = raw_ptr as *const crate::buffer::BufferHeader;
@@ -551,15 +548,14 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // whose header lacks it is no arguments object.
     if idx_i32 >= 0
         && receiver_tag.is_some_and(|(_, _, flags)| flags & crate::gc::OBJ_FLAG_ARGUMENTS != 0)
-    {
-        if let Some(value) = unsafe {
+        && let Some(value) = unsafe {
             crate::object::arguments_object_get_index(
                 raw_ptr as *const crate::object::ObjectHeader,
                 idx_i32 as u32,
             )
-        } {
-            return value;
         }
+    {
+        return value;
     }
     if let Some((obj_type, gc_flags, _)) = receiver_tag {
         if obj_type == crate::gc::GC_TYPE_LAZY_ARRAY
@@ -754,10 +750,10 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     if jsval.is_pointer() {
         let raw_ptr = (bits & POINTER_MASK) as usize;
         // One ownership proof per store (R-ONE-PROBE).
-        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr) {
-            if crate::typedarray_hook_slots::typed_array_fast_index_set_cell(cell, index, value) {
-                return value;
-            }
+        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr)
+            && crate::typedarray_hook_slots::typed_array_fast_index_set_cell(cell, index, value)
+        {
+            return value;
         }
     }
     // `Object.prototype[i] = v` (computed write) makes the index visible
@@ -875,17 +871,16 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // byte-store arm, which writes unconditionally.
     if crate::buffer::is_registered_buffer(raw_ptr)
         && crate::buffer::is_non_indexed_buffer_view(raw_ptr)
+        && let Some(key) = crate::buffer::canonical_index_key(index)
     {
-        if let Some(key) = crate::buffer::canonical_index_key(index) {
-            return crate::typedarray_props::store_keeping_value(value, |value| {
-                crate::object::property_ops::set::set_buffer_index_property(
-                    raw_ptr,
-                    &key,
-                    value(),
-                    strict != 0,
-                );
-            });
-        }
+        return crate::typedarray_props::store_keeping_value(value, |value| {
+            crate::object::property_ops::set::set_buffer_index_property(
+                raw_ptr,
+                &key,
+                value(),
+                strict != 0,
+            );
+        });
     }
     if crate::buffer::is_registered_buffer(raw_ptr) {
         // The value converts before the bound is read and for an invalid

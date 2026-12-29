@@ -82,10 +82,9 @@ impl<'a> Gen<'a> {
                                     init: Some(e),
                                     ..
                                 } = s
+                                    && j == id
                                 {
-                                    if j == id {
-                                        found = Some(e.clone());
-                                    }
+                                    found = Some(e.clone());
                                 }
                             });
                             found?
@@ -398,14 +397,15 @@ impl<'a> Gen<'a> {
             let mut lets: Vec<(u32, ConstInit)> = Vec::new();
             let mut decls: FxHashMap<u32, u32> = FxHashMap::default();
             {
-                let mut note = |s: &Stmt| match s {
-                    Stmt::Let {
+                let mut note = |s: &Stmt| {
+                    if let Stmt::Let {
                         id,
                         mutable,
                         lexical,
                         init,
                         ..
-                    } => {
+                    } = s
+                    {
                         *decls.entry(*id).or_default() += 1;
                         if let Some(c) = init.as_ref().and_then(ConstInit::of) {
                             match (*mutable, *lexical) {
@@ -415,7 +415,6 @@ impl<'a> Gen<'a> {
                             }
                         }
                     }
-                    _ => {}
                 };
                 // Each declaration once (`Walked::each_stmt`): a `let` in
                 // a closure is one declaration, however deep the closure.

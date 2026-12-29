@@ -389,10 +389,11 @@ pub(super) fn binary(op: Op, left: Value, right: Value) -> Value {
 
 /// `+`, `-` or `*` of two integers whose exact result has the range `exact`.
 fn exact_integer(op: Op, left: Typed, right: Typed, exact: Range) -> Value {
-    if let Some(value) = exact.single() {
-        if left.constant().is_some() && right.constant().is_some() {
-            return Value::Int(exact.machine(), value);
-        }
+    if let Some(value) = exact.single()
+        && left.constant().is_some()
+        && right.constant().is_some()
+    {
+        return Value::Int(exact.machine(), value);
     }
     let (a, b) = (
         left.range().expect("an integer"),
@@ -428,10 +429,10 @@ fn exact_range(op: Op, a: Range, b: Range) -> Option<Range> {
 pub(super) fn arithmetic(op: Op, left: Typed, right: Typed, zero_sign: bool) -> Typed {
     if let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) {
         let may_be_minus_zero = op == Op::Mul && ((a.has(0) && b.lo < 0) || (b.has(0) && a.lo < 0));
-        if let Some(exact) = exact_range(op, a, b).filter(|range| range.is_in(Range::EXACT)) {
-            if !(zero_sign && may_be_minus_zero) {
-                return Typed::int(exact_integer(op, left, right, exact), exact);
-            }
+        if let Some(exact) = exact_range(op, a, b).filter(|range| range.is_in(Range::EXACT))
+            && !(zero_sign && may_be_minus_zero)
+        {
+            return Typed::int(exact_integer(op, left, right, exact), exact);
         }
     }
     let (a, b) = (left.to_double(), right.to_double());
@@ -598,10 +599,11 @@ pub(super) fn integer_division(
 /// `%` as JavaScript defines it.
 pub(super) fn remainder(left: Typed, right: Typed, zero_sign: bool) -> Typed {
     if let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) {
-        if !b.has(0) && (a.lo >= 0 || !zero_sign) {
-            if let Some(result) = whole_division(false, left.clone(), right.clone()) {
-                return result;
-            }
+        if !b.has(0)
+            && (a.lo >= 0 || !zero_sign)
+            && let Some(result) = whole_division(false, left.clone(), right.clone())
+        {
+            return result;
         }
         if a.lo >= 0 && b.lo >= 0 && a.fits_32() && b.fits_32() {
             let ty = right.value.machine();

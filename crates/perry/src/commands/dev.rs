@@ -298,12 +298,11 @@ fn is_relevant(res: &notify::Result<Event>) -> bool {
 
 fn is_trigger_path(path: &Path) -> bool {
     for comp in path.components() {
-        if let Component::Normal(name) = comp {
-            if let Some(s) = name.to_str() {
-                if IGNORED_DIRS.contains(&s) {
-                    return false;
-                }
-            }
+        if let Component::Normal(name) = comp
+            && let Some(s) = name.to_str()
+            && IGNORED_DIRS.contains(&s)
+        {
+            return false;
         }
     }
     match path.extension().and_then(|e| e.to_str()) {

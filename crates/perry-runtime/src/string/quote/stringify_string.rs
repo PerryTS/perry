@@ -71,8 +71,8 @@ unsafe fn quote_heap_string(source: *const StringHeader) -> Option<*mut StringHe
 pub(crate) fn has_incomplete_tail(bytes: &[u8]) -> bool {
     for remaining in 1..=bytes.len().min(3) {
         let b = bytes[bytes.len() - remaining];
-        if (b >= 0xc0 && b < 0xe0 && remaining < 2)
-            || (b >= 0xe0 && b < 0xf0 && remaining < 3)
+        if ((0xc0..0xe0).contains(&b) && remaining < 2)
+            || ((0xe0..0xf0).contains(&b) && remaining < 3)
             || (b >= 0xf0 && remaining < 4)
         {
             return true;

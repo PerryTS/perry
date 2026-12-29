@@ -448,7 +448,7 @@ fn many_appends_to_one_base_start_one_buffer() {
         for i in 1..4 {
             let v = plus(base, heap(&i.to_string()));
             assert!(!is_growing(v));
-            assert_eq!(text(v), format!("{}{i}", &text(base)));
+            assert_eq!(text(v), format!("{}{i}", text(base)));
             assert_eq!(text(v).len(), len + 1);
         }
     }

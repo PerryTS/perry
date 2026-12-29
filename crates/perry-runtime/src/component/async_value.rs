@@ -242,11 +242,11 @@ pub(super) fn pending_read_live(wrapper: f64) -> bool {
 }
 
 pub(super) fn transferred(wrapper: f64) {
-    if let Some(state) = fields(wrapper) {
-        if get(state, STATE) == OPEN {
-            set(state, STATE, CLOSED);
-            cleanup::unregister(get(state, OWNER), wrapper);
-        }
+    if let Some(state) = fields(wrapper)
+        && get(state, STATE) == OPEN
+    {
+        set(state, STATE, CLOSED);
+        cleanup::unregister(get(state, OWNER), wrapper);
     }
 }
 

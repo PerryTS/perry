@@ -14,13 +14,14 @@ pub(crate) fn find_and_strip_app(init: &mut [Stmt], classes: &[Class]) -> Option
             args,
             ..
         }) = stmt
+            && m == "perry/ui"
+            && method == "App"
+            && args.len() == 1
         {
-            if m == "perry/ui" && method == "App" && args.len() == 1 {
-                let body = extract_body_field(&mut args[0], classes);
-                if body.is_some() {
-                    *stmt = Stmt::Expr(Expr::Number(0.0));
-                    return body;
-                }
+            let body = extract_body_field(&mut args[0], classes);
+            if body.is_some() {
+                *stmt = Stmt::Expr(Expr::Number(0.0));
+                return body;
             }
         }
     }

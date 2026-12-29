@@ -211,10 +211,9 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
         | Type::Generic {
             base: type_name, ..
         } = &param.ty
+            && let Some(widget) = ctx.resolve_perry_ui_widget_type(type_name)
         {
-            if let Some(widget) = ctx.resolve_perry_ui_widget_type(type_name) {
-                ctx.register_native_instance(param.name.clone(), "perry/ui".to_string(), widget);
-            }
+            ctx.register_native_instance(param.name.clone(), "perry/ui".to_string(), widget);
         }
     }
 
@@ -334,16 +333,14 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     if !has_explicit_return_annotation
         && matches!(return_type, Type::Any)
         && !fn_decl.function.is_generator
+        && let Some(ref block) = fn_decl.function.body
+        && let Some(inferred) = infer_body_return_type(&block.stmts, ctx)
     {
-        if let Some(ref block) = fn_decl.function.body {
-            if let Some(inferred) = infer_body_return_type(&block.stmts, ctx) {
-                return_type = if fn_decl.function.is_async {
-                    Type::Promise(Box::new(inferred))
-                } else {
-                    inferred
-                };
-            }
-        }
+        return_type = if fn_decl.function.is_async {
+            Type::Promise(Box::new(inferred))
+        } else {
+            inferred
+        };
     }
 
     ctx.exit_strict_mode();

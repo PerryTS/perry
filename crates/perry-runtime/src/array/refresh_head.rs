@@ -32,10 +32,10 @@ pub extern "C" fn js_array_refresh_local_head(value: f64) -> f64 {
     if !crate::value::addr_class::is_plausible_heap_addr(raw) {
         return value;
     }
-    if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(raw) } {
-        if header.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY {
-            return value;
-        }
+    if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(raw) }
+        && header.obj_type == crate::gc::GC_TYPE_LAZY_ARRAY
+    {
+        return value;
     }
     let cleaned = clean_arr_ptr(raw as *const ArrayHeader);
     if cleaned.is_null() || cleaned as usize == raw {

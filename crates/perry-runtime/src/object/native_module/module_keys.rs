@@ -1056,76 +1056,6 @@ fn deprecated_constants_namespace_keys() -> &'static [&'static [u8]] {
         .as_slice()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        deprecated_constants_keys, node_constants_table_keys, readonly_constant_enumerability,
-    };
-
-    #[test]
-    fn node_constants_tables_keep_only_keys_their_value_tables_answer() {
-        let fs = node_constants_table_keys("fs.constants").unwrap();
-        assert_eq!(
-            &fs[..3],
-            &[
-                &b"UV_FS_SYMLINK_DIR"[..],
-                b"UV_FS_SYMLINK_JUNCTION",
-                b"O_RDONLY"
-            ]
-        );
-        assert!(fs.contains(&&b"UV_FS_O_TEMPORARY"[..]));
-        assert_eq!(
-            fs.contains(&&b"O_SYMLINK"[..]),
-            cfg!(any(target_os = "macos", target_os = "ios"))
-        );
-        assert_eq!(fs.contains(&&b"O_DIRECT"[..]), cfg!(target_os = "linux"));
-        let signals = node_constants_table_keys("os.constants.signals").unwrap();
-        assert_eq!(
-            signals.contains(&&b"SIGINFO"[..]),
-            cfg!(target_os = "macos")
-        );
-        assert!(!signals.contains(&&b"SIGUNUSED"[..]));
-        for module in [
-            "fs.constants",
-            "os.constants.errno",
-            "os.constants.priority",
-        ] {
-            let keys = node_constants_table_keys(module).unwrap();
-            assert!(
-                !keys.is_empty() && !keys.contains(&&b"__module__"[..]),
-                "{module}"
-            );
-            for key in keys {
-                let key = std::str::from_utf8(key).unwrap();
-                assert_eq!(
-                    readonly_constant_enumerability(module, key),
-                    Some(true),
-                    "{module}.{key}"
-                );
-            }
-        }
-        assert_eq!(
-            readonly_constant_enumerability("os.constants", "UV_UDP_REUSEADDR"),
-            Some(true)
-        );
-        assert_eq!(
-            readonly_constant_enumerability("os.constants", "signals"),
-            None
-        );
-    }
-
-    #[test]
-    fn rtld_deepbind_key_is_platform_gated() {
-        let has_rtld_deepbind = deprecated_constants_keys()
-            .iter()
-            .any(|key| *key == b"RTLD_DEEPBIND");
-        assert_eq!(
-            has_rtld_deepbind,
-            cfg!(all(target_os = "linux", target_env = "gnu"))
-        );
-    }
-}
-
 // Node 26.5.1 enumerable exports; deprecated top-level constants are
 // non-enumerable. All enumeration and interop copies use this surface.
 const ZLIB_NAMESPACE_EXPORT_KEYS: &[&[u8]] = &[
@@ -1858,4 +1788,74 @@ pub(super) fn installed_has_enumerable_key(module_name: &str, key: &str) -> bool
         return crate::process::process_permission_enabled();
     }
     native_module_enumerable_keys(module_name).is_some_and(|keys| keys.contains(&key.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        deprecated_constants_keys, node_constants_table_keys, readonly_constant_enumerability,
+    };
+
+    #[test]
+    fn node_constants_tables_keep_only_keys_their_value_tables_answer() {
+        let fs = node_constants_table_keys("fs.constants").unwrap();
+        assert_eq!(
+            &fs[..3],
+            &[
+                &b"UV_FS_SYMLINK_DIR"[..],
+                b"UV_FS_SYMLINK_JUNCTION",
+                b"O_RDONLY"
+            ]
+        );
+        assert!(fs.contains(&&b"UV_FS_O_TEMPORARY"[..]));
+        assert_eq!(
+            fs.contains(&&b"O_SYMLINK"[..]),
+            cfg!(any(target_os = "macos", target_os = "ios"))
+        );
+        assert_eq!(fs.contains(&&b"O_DIRECT"[..]), cfg!(target_os = "linux"));
+        let signals = node_constants_table_keys("os.constants.signals").unwrap();
+        assert_eq!(
+            signals.contains(&&b"SIGINFO"[..]),
+            cfg!(target_os = "macos")
+        );
+        assert!(!signals.contains(&&b"SIGUNUSED"[..]));
+        for module in [
+            "fs.constants",
+            "os.constants.errno",
+            "os.constants.priority",
+        ] {
+            let keys = node_constants_table_keys(module).unwrap();
+            assert!(
+                !keys.is_empty() && !keys.contains(&&b"__module__"[..]),
+                "{module}"
+            );
+            for key in keys {
+                let key = std::str::from_utf8(key).unwrap();
+                assert_eq!(
+                    readonly_constant_enumerability(module, key),
+                    Some(true),
+                    "{module}.{key}"
+                );
+            }
+        }
+        assert_eq!(
+            readonly_constant_enumerability("os.constants", "UV_UDP_REUSEADDR"),
+            Some(true)
+        );
+        assert_eq!(
+            readonly_constant_enumerability("os.constants", "signals"),
+            None
+        );
+    }
+
+    #[test]
+    fn rtld_deepbind_key_is_platform_gated() {
+        let has_rtld_deepbind = deprecated_constants_keys()
+            .iter()
+            .any(|key| *key == b"RTLD_DEEPBIND");
+        assert_eq!(
+            has_rtld_deepbind,
+            cfg!(all(target_os = "linux", target_env = "gnu"))
+        );
+    }
 }

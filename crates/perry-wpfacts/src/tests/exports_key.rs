@@ -32,10 +32,9 @@ fn binding(src: &str, name: &str) -> crate::BindingFacts {
             init: Some(_),
             ..
         } = s
+            && n == name
         {
-            if n == name {
-                id = Some(*i);
-            }
+            id = Some(*i);
         }
     });
     let pf = compute(

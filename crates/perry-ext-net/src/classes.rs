@@ -608,10 +608,10 @@ pub unsafe extern "C" fn js_net_block_list_from_json(handle: i64, value: f64) ->
         let mut index = 0;
         while index < length() {
             let value = scope.root_nanbox(element(index));
-            if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string() {
-                if let Some(rule) = parse_rule_string(&text) {
-                    block_list_insert(receiver.get(), rule);
-                }
+            if let Some(text) = JsValue::from_bits(value.get().to_bits()).to_owned_string()
+                && let Some(rule) = parse_rule_string(&text)
+            {
+                block_list_insert(receiver.get(), rule);
             }
             index += 1;
         }

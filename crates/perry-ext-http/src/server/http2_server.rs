@@ -653,12 +653,12 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
         listen_args::close_on_abort(handle_to_pointer_f64(server_handle), &args());
         let callback = listen_args::listen_callback(&args())
             .filter(|cb| crate::server::types::js_value_is_closure(cb.to_bits() as i64) != 0);
-        if let Some(callback) = callback {
-            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
-                let callback = callback.as_pointer::<u8>() as i64;
-                crate::server::server::register_listen_callback(&mut s.base, callback);
-            }
+        if let Some(callback) = callback
+            && let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle)
+        {
+            let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
+            let callback = callback.as_pointer::<u8>() as i64;
+            crate::server::server::register_listen_callback(&mut s.base, callback);
         }
         if listening() {
             return server_handle;

@@ -46,8 +46,8 @@ pub fn open_url(url_ptr: *const u8) {
         unsafe {
             // No app may handle the URL; a pending exception aborts the next JNI call.
             if env.exception_check() {
-                let _ = env.exception_describe();
-                let _ = env.exception_clear();
+                env.exception_describe();
+                env.exception_clear();
             }
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
@@ -131,7 +131,7 @@ pub fn haptic_play(type_ptr: *const u8) {
         // service, missing VIBRATE permission, exotic OEM builds) degrades
         // to the documented no-op instead of panicking the runtime.
         if haptic_play_inner(env, effect_id, fallback_ms).is_none() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         unsafe {

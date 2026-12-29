@@ -128,10 +128,10 @@ pub(crate) fn select_versioned_loop_callbacks(
             // otherwise-unused callback argument. Reusing the public ABI keeps
             // the context out of an extra live argument on every iteration.
             let scratch_param = params.first()?;
-            if let Some(value) = value {
-                if versioned_loop_expr_uses_local(value, scratch_param.id) {
-                    return None;
-                }
+            if let Some(value) = value
+                && versioned_loop_expr_uses_local(value, scratch_param.id)
+            {
+                return None;
             }
             let param_ids: std::collections::HashSet<u32> =
                 params.iter().map(|param| param.id).collect();

@@ -63,11 +63,12 @@ pub(crate) fn build_func_registry(hir: &HirModule, module_prefix: &str) -> FuncR
     // (`function f() {}; f = g; export { f as h }`): its body must not take
     // the symbol its own binding's getter is published under.
     for export in &hir.exports {
-        if let perry_hir::Export::Named { local, exported } = export {
-            if local != exported && hir.exported_objects.contains(local) {
-                for sym in export_symbol_spellings(module_prefix, local) {
-                    used_fn_symbols.entry(sym).or_insert(1);
-                }
+        if let perry_hir::Export::Named { local, exported } = export
+            && local != exported
+            && hir.exported_objects.contains(local)
+        {
+            for sym in export_symbol_spellings(module_prefix, local) {
+                used_fn_symbols.entry(sym).or_insert(1);
             }
         }
     }

@@ -138,16 +138,14 @@ fn sidecar_root() -> Result<PathBuf, String> {
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == "MacOS")
-    {
-        if let Some(contents) = executable
+        && let Some(contents) = executable
             .parent()
             .and_then(Path::parent)
             .filter(|path| path.file_name().is_some_and(|name| name == "Contents"))
-        {
-            return Ok(contents
-                .join("Frameworks")
-                .join(format!("{file_name}.perry-native")));
-        }
+    {
+        return Ok(contents
+            .join("Frameworks")
+            .join(format!("{file_name}.perry-native")));
     }
     Ok(executable.with_file_name(format!("{file_name}.perry-native")))
 }
@@ -286,14 +284,13 @@ fn manifest_entry_for<'a>(
     {
         return Ok(addon);
     }
-    if let Some((_, package_path)) = request.rsplit_once("/node_modules/") {
-        if let Some(addon) = manifest
+    if let Some((_, package_path)) = request.rsplit_once("/node_modules/")
+        && let Some(addon) = manifest
             .addons
             .iter()
             .find(|addon| addon.logical_id == package_path)
-        {
-            return Ok(addon);
-        }
+    {
+        return Ok(addon);
     }
     let mut suffix_matches = manifest.addons.iter().filter(|addon| {
         request == addon.entry
@@ -809,6 +806,55 @@ pub(crate) unsafe fn js_string_value(value: f64) -> Option<String> {
         .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
 }
 
+/// `process.dlopen(module, filename, flags)`: load an approved addon into
+/// `module.exports` (`js_process_dlopen` reaches it through `hooks`).
+pub(crate) fn process_dlopen(module: f64, filename: f64, flags: f64) -> f64 {
+    use crate::string::js_string_from_bytes;
+    use crate::value::JSValue;
+    unsafe {
+        let Some(filename) = js_string_value(filename) else {
+            crate::fs::validate::throw_type_error_with_code(
+                "process.dlopen(module, filename) expects filename to be a string",
+                "ERR_INVALID_ARG_TYPE",
+            );
+        };
+        let flags_value = JSValue::from_bits(flags.to_bits());
+        let mut binding = SymbolBinding::Lazy;
+        if !flags_value.is_undefined() && !flags_value.is_null() {
+            if !flags_value.is_number() || !matches!(flags_value.as_number() as i64, 0..=2) {
+                crate::fs::validate::throw_error_with_code(
+                    "process.dlopen only supports RTLD_LAZY or RTLD_NOW with local symbol scope",
+                    "ERR_DLOPEN_FAILED",
+                );
+            }
+            binding = SymbolBinding::from_dlopen_flags(flags_value.as_number() as i64);
+        }
+        let module_value = JSValue::from_bits(module.to_bits());
+        if !crate::object::object_ops::value_is_object_like(module) {
+            crate::fs::validate::throw_type_error_with_code(
+                "process.dlopen(module, filename) expects module to be an object",
+                "ERR_INVALID_ARG_TYPE",
+            );
+        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let module = scope
+            .root_raw_mut_ptr(module_value.as_pointer::<crate::object::ObjectHeader>()
+                as *mut crate::object::ObjectHeader);
+        let exports = scope.root_nanbox_f64(load_addon_with_binding_or_throw(&filename, binding));
+        let key = scope.root_string_ptr(js_string_from_bytes(b"exports".as_ptr(), 7));
+        module.with_mut_ptr(|module| {
+            key.with_const_ptr(|key| {
+                crate::object::js_object_set_field_by_name(module, key, exports.get_nanbox_f64())
+            })
+        });
+        exports.get_nanbox_f64()
+    }
+}
+
+pub(super) fn install_legacy_storage() {
+    crate::native_finalizer_hook::set_legacy_storage(legacy_storage::resolve);
+}
+
 #[cfg(test)]
 mod request_tests {
     use super::*;
@@ -931,53 +977,4 @@ mod request_tests {
         assert!(manifest_entry_for(&manifest, "/gone/sub/native/addon.node").is_err());
         assert!(manifest_entry_for(&manifest, "$project/sub/native/addon.node").is_ok());
     }
-}
-
-/// `process.dlopen(module, filename, flags)`: load an approved addon into
-/// `module.exports` (`js_process_dlopen` reaches it through `hooks`).
-pub(crate) fn process_dlopen(module: f64, filename: f64, flags: f64) -> f64 {
-    use crate::string::js_string_from_bytes;
-    use crate::value::JSValue;
-    unsafe {
-        let Some(filename) = js_string_value(filename) else {
-            crate::fs::validate::throw_type_error_with_code(
-                "process.dlopen(module, filename) expects filename to be a string",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        };
-        let flags_value = JSValue::from_bits(flags.to_bits());
-        let mut binding = SymbolBinding::Lazy;
-        if !flags_value.is_undefined() && !flags_value.is_null() {
-            if !flags_value.is_number() || !matches!(flags_value.as_number() as i64, 0 | 1 | 2) {
-                crate::fs::validate::throw_error_with_code(
-                    "process.dlopen only supports RTLD_LAZY or RTLD_NOW with local symbol scope",
-                    "ERR_DLOPEN_FAILED",
-                );
-            }
-            binding = SymbolBinding::from_dlopen_flags(flags_value.as_number() as i64);
-        }
-        let module_value = JSValue::from_bits(module.to_bits());
-        if !crate::object::object_ops::value_is_object_like(module) {
-            crate::fs::validate::throw_type_error_with_code(
-                "process.dlopen(module, filename) expects module to be an object",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let module = scope
-            .root_raw_mut_ptr(module_value.as_pointer::<crate::object::ObjectHeader>()
-                as *mut crate::object::ObjectHeader);
-        let exports = scope.root_nanbox_f64(load_addon_with_binding_or_throw(&filename, binding));
-        let key = scope.root_string_ptr(js_string_from_bytes(b"exports".as_ptr(), 7));
-        module.with_mut_ptr(|module| {
-            key.with_const_ptr(|key| {
-                crate::object::js_object_set_field_by_name(module, key, exports.get_nanbox_f64())
-            })
-        });
-        exports.get_nanbox_f64()
-    }
-}
-
-pub(super) fn install_legacy_storage() {
-    crate::native_finalizer_hook::set_legacy_storage(legacy_storage::resolve);
 }

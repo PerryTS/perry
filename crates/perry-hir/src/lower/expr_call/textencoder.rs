@@ -64,60 +64,56 @@ pub(super) fn try_textencoder_decoder(
     }
     // TextEncoder.encode() / TextDecoder.decode() on inline expressions
     // e.g., new TextEncoder().encode("hello"), new TextDecoder().decode(buf)
-    if let ast::Callee::Expr(expr) = &call.callee {
-        if let ast::Expr::Member(member) = expr.as_ref() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                // Check if the receiver is new TextEncoder() or new TextDecoder()
-                if let ast::Expr::New(new_expr) = member.obj.as_ref() {
-                    if let Some(class_name) = new_callee_name(ctx, new_expr) {
-                        if class_name == "TextEncoder"
-                            && matches!(method_name, "encode" | "encodeInto")
-                        {
-                            let receiver = lower_expr(ctx, &member.obj)?;
-                            return Ok(Ok(encoder_call(receiver, method_name, args, call)));
-                        }
-                        if class_name == "TextDecoder" && method_name == "decode" && args.len() <= 1
-                        {
-                            if let Some(decoder) = super::super::expr_new::lower_text_decoder_new(
-                                ctx,
-                                new_expr.args.as_deref(),
-                            )? {
-                                let input = if !args.is_empty() {
-                                    args.into_iter().next().unwrap()
-                                } else {
-                                    Expr::Undefined
-                                };
-                                return Ok(Ok(Expr::TextDecoderDecode {
-                                    decoder: Box::new(decoder),
-                                    input: Box::new(input),
-                                }));
-                            }
-                        }
-                    }
-                }
-                // Also check for local variable typed as TextEncoder/TextDecoder
-                if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                    let obj_name = obj_ident.sym.to_string();
-                    let is_text_encoder = ctx.local_is_builtin_instance(&obj_name, "TextEncoder");
-                    if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
-                        let receiver = lower_expr(ctx, &member.obj)?;
-                        return Ok(Ok(encoder_call(receiver, method_name, args, call)));
-                    }
-                    let is_text_decoder = ctx.local_is_builtin_instance(&obj_name, "TextDecoder");
-                    if is_text_decoder && method_name == "decode" && args.len() <= 1 {
-                        let decoder = lower_expr(ctx, &member.obj)?;
-                        let input = if !args.is_empty() {
-                            args.into_iter().next().unwrap()
-                        } else {
-                            Expr::Undefined
-                        };
-                        return Ok(Ok(Expr::TextDecoderDecode {
-                            decoder: Box::new(decoder),
-                            input: Box::new(input),
-                        }));
-                    }
-                }
+    if let ast::Callee::Expr(expr) = &call.callee
+        && let ast::Expr::Member(member) = expr.as_ref()
+        && let ast::MemberProp::Ident(method_ident) = &member.prop
+    {
+        let method_name = method_ident.sym.as_ref();
+        // Check if the receiver is new TextEncoder() or new TextDecoder()
+        if let ast::Expr::New(new_expr) = member.obj.as_ref()
+            && let Some(class_name) = new_callee_name(ctx, new_expr)
+        {
+            if class_name == "TextEncoder" && matches!(method_name, "encode" | "encodeInto") {
+                let receiver = lower_expr(ctx, &member.obj)?;
+                return Ok(Ok(encoder_call(receiver, method_name, args, call)));
+            }
+            if class_name == "TextDecoder"
+                && method_name == "decode"
+                && args.len() <= 1
+                && let Some(decoder) =
+                    super::super::expr_new::lower_text_decoder_new(ctx, new_expr.args.as_deref())?
+            {
+                let input = if !args.is_empty() {
+                    args.into_iter().next().unwrap()
+                } else {
+                    Expr::Undefined
+                };
+                return Ok(Ok(Expr::TextDecoderDecode {
+                    decoder: Box::new(decoder),
+                    input: Box::new(input),
+                }));
+            }
+        }
+        // Also check for local variable typed as TextEncoder/TextDecoder
+        if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
+            let obj_name = obj_ident.sym.to_string();
+            let is_text_encoder = ctx.local_is_builtin_instance(&obj_name, "TextEncoder");
+            if is_text_encoder && matches!(method_name, "encode" | "encodeInto") {
+                let receiver = lower_expr(ctx, &member.obj)?;
+                return Ok(Ok(encoder_call(receiver, method_name, args, call)));
+            }
+            let is_text_decoder = ctx.local_is_builtin_instance(&obj_name, "TextDecoder");
+            if is_text_decoder && method_name == "decode" && args.len() <= 1 {
+                let decoder = lower_expr(ctx, &member.obj)?;
+                let input = if !args.is_empty() {
+                    args.into_iter().next().unwrap()
+                } else {
+                    Expr::Undefined
+                };
+                return Ok(Ok(Expr::TextDecoderDecode {
+                    decoder: Box::new(decoder),
+                    input: Box::new(input),
+                }));
             }
         }
     }

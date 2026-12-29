@@ -485,11 +485,11 @@ pub(super) fn write_record(stream: f64, chunk: f64, enc: f64, len: f64, callback
 /// in flight, the stream is corked or a write failed, otherwise write now.
 fn write_or_buffer(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
     #[cfg(test)]
-    if super::native_hooks::stream_sabotage("pipe_bypass_writing") {
-        if let Some(hooks) = super::native_hooks::native_write_target(stream) {
-            super::native_hooks::begin_write(stream, hooks, chunk, enc, len, callback);
-            return;
-        }
+    if super::native_hooks::stream_sabotage("pipe_bypass_writing")
+        && let Some(hooks) = super::native_hooks::native_write_target(stream)
+    {
+        super::native_hooks::begin_write(stream, hooks, chunk, enc, len, callback);
+        return;
     }
     let waits = [
         WRITABLE_WRITING_KEY,

@@ -10,22 +10,18 @@ pub(crate) fn abort_dom_exception_value() -> f64 {
         .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
 }
 static INSTALL_WEB_EVENT_PROTO_METHODS: Hook<fn(&str, *mut ObjectHeader) -> ()> = Hook::empty();
-pub(crate) fn install_web_event_proto_methods(name: &str, proto_obj: *mut ObjectHeader) -> () {
+pub(crate) fn install_web_event_proto_methods(name: &str, proto_obj: *mut ObjectHeader) {
     INSTALL_WEB_EVENT_PROTO_METHODS
         .get()
-        .map_or_else(|| (), |run| run(name, proto_obj))
+        .map_or((), |run| run(name, proto_obj))
 }
 static IS_DOM_EXCEPTION_ERROR: Hook<fn(*const crate::error::ErrorHeader) -> bool> = Hook::empty();
 pub(crate) fn is_dom_exception_error(err: *const crate::error::ErrorHeader) -> bool {
-    IS_DOM_EXCEPTION_ERROR
-        .get()
-        .map_or_else(|| false, |run| run(err))
+    IS_DOM_EXCEPTION_ERROR.get().is_some_and(|run| run(err))
 }
 static IS_DOM_EXCEPTION_OBJECT: Hook<fn(*const ObjectHeader) -> bool> = Hook::empty();
 pub(crate) fn is_dom_exception_object(obj: *const ObjectHeader) -> bool {
-    IS_DOM_EXCEPTION_OBJECT
-        .get()
-        .map_or_else(|| false, |run| run(obj))
+    IS_DOM_EXCEPTION_OBJECT.get().is_some_and(|run| run(obj))
 }
 static CONSTRUCT_MESSAGE_EVENT: Hook<fn(&[f64]) -> f64> = Hook::empty();
 pub(crate) fn construct_message_event(args: &[f64]) -> f64 {
@@ -101,10 +97,10 @@ pub fn with_message_event_dispatch(event: f64, target: f64, call: impl FnOnce())
     let scope = crate::gc::RuntimeHandleScope::new();
     let event = scope.root_nanbox_f64(event);
     let target = scope.root_nanbox_f64(target);
-    if let Some(run) = MESSAGE_DISPATCH_STATE.get() {
-        if !run(event.get_nanbox_f64(), target.get_nanbox_f64(), true) {
-            return;
-        }
+    if let Some(run) = MESSAGE_DISPATCH_STATE.get()
+        && !run(event.get_nanbox_f64(), target.get_nanbox_f64(), true)
+    {
+        return;
     }
     let result = crate::exception::catch_thrown(call);
     let error = result.err().map(|caught| caught.root(&scope));
@@ -121,17 +117,16 @@ pub(crate) extern "C" fn js_custom_event_new(
     options: f64,
     argc: u32,
 ) -> *mut ObjectHeader {
-    JS_CUSTOM_EVENT_NEW.get().map_or_else(
-        || std::ptr::null_mut(),
-        |run| run(type_value, options, argc),
-    )
+    JS_CUSTOM_EVENT_NEW
+        .get()
+        .map_or(std::ptr::null_mut(), |run| run(type_value, options, argc))
 }
 static JS_DOM_EXCEPTION_NEW: Hook<extern "C" fn(f64, f64) -> *mut crate::error::ErrorHeader> =
     Hook::empty();
 pub extern "C" fn js_dom_exception_new(message: f64, name: f64) -> *mut crate::error::ErrorHeader {
     JS_DOM_EXCEPTION_NEW
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(message, name))
+        .map_or(std::ptr::null_mut(), |run| run(message, name))
 }
 static JS_DOM_EXCEPTION_SUBCLASS_INIT: Hook<extern "C" fn(f64, f64, f64) -> f64> = Hook::empty();
 pub(crate) extern "C" fn js_dom_exception_subclass_init(
@@ -146,10 +141,9 @@ pub(crate) extern "C" fn js_dom_exception_subclass_init(
 }
 static JS_EVENT_NEW: Hook<extern "C" fn(f64, f64, u32) -> *mut ObjectHeader> = Hook::empty();
 pub extern "C" fn js_event_new(type_value: f64, options: f64, argc: u32) -> *mut ObjectHeader {
-    JS_EVENT_NEW.get().map_or_else(
-        || std::ptr::null_mut(),
-        |run| run(type_value, options, argc),
-    )
+    JS_EVENT_NEW
+        .get()
+        .map_or(std::ptr::null_mut(), |run| run(type_value, options, argc))
 }
 static JS_EVENT_SUBCLASS_INIT: Hook<extern "C" fn(f64, f64, f64, u32, u32) -> f64> = Hook::empty();
 pub(crate) extern "C" fn js_event_subclass_init(
@@ -171,11 +165,12 @@ pub unsafe extern "C" fn js_event_target_add_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
-) -> () {
-    JS_EVENT_TARGET_ADD_EVENT_LISTENER.get().map_or_else(
-        || (),
-        |run| unsafe { run(target, event_name_ptr, callback_ptr) },
-    )
+) {
+    JS_EVENT_TARGET_ADD_EVENT_LISTENER
+        .get()
+        .map_or((), |run| unsafe {
+            run(target, event_name_ptr, callback_ptr)
+        })
 }
 static JS_EVENT_TARGET_GET_EVENT_LISTENERS: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, *const StringHeader) -> *mut ArrayHeader,
@@ -184,10 +179,11 @@ pub unsafe extern "C" fn js_event_target_get_event_listeners(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
 ) -> *mut ArrayHeader {
-    JS_EVENT_TARGET_GET_EVENT_LISTENERS.get().map_or_else(
-        || std::ptr::null_mut(),
-        |run| unsafe { run(target, event_name_ptr) },
-    )
+    JS_EVENT_TARGET_GET_EVENT_LISTENERS
+        .get()
+        .map_or(std::ptr::null_mut(), |run| unsafe {
+            run(target, event_name_ptr)
+        })
 }
 static JS_EVENT_TARGET_GET_MAX_LISTENERS: Hook<unsafe extern "C" fn(*mut ObjectHeader) -> f64> =
     Hook::empty();
@@ -202,7 +198,7 @@ static JS_EVENT_TARGET_IS_EVENT_TARGET: Hook<unsafe extern "C" fn(*const ObjectH
 pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHeader) -> i32 {
     JS_EVENT_TARGET_IS_EVENT_TARGET
         .get()
-        .map_or_else(|| 0, |run| unsafe { run(target) })
+        .map_or(0, |run| unsafe { run(target) })
 }
 static INITIALIZE_TARGET: Hook<fn(*mut ObjectHeader, bool)> = Hook::empty();
 pub fn initialize_target(target: *mut ObjectHeader, signal: bool) {
@@ -221,7 +217,7 @@ static JS_EVENT_TARGET_NEW: Hook<extern "C" fn() -> *mut ObjectHeader> = Hook::e
 pub(crate) extern "C" fn js_event_target_new() -> *mut ObjectHeader {
     JS_EVENT_TARGET_NEW
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run())
+        .map_or(std::ptr::null_mut(), |run| run())
 }
 static JS_EVENT_TARGET_REMOVE_EVENT_LISTENER: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, *const StringHeader, i64) -> (),
@@ -230,11 +226,12 @@ pub unsafe extern "C" fn js_event_target_remove_event_listener(
     target: *mut ObjectHeader,
     event_name_ptr: *const StringHeader,
     callback_ptr: i64,
-) -> () {
-    JS_EVENT_TARGET_REMOVE_EVENT_LISTENER.get().map_or_else(
-        || (),
-        |run| unsafe { run(target, event_name_ptr, callback_ptr) },
-    )
+) {
+    JS_EVENT_TARGET_REMOVE_EVENT_LISTENER
+        .get()
+        .map_or((), |run| unsafe {
+            run(target, event_name_ptr, callback_ptr)
+        })
 }
 static JS_EVENT_TARGET_SET_MAX_LISTENERS: Hook<
     unsafe extern "C" fn(*mut ObjectHeader, f64) -> i32,
@@ -245,7 +242,7 @@ pub unsafe extern "C" fn js_event_target_set_max_listeners(
 ) -> i32 {
     JS_EVENT_TARGET_SET_MAX_LISTENERS
         .get()
-        .map_or_else(|| 0, |run| unsafe { run(target, n) })
+        .map_or(0, |run| unsafe { run(target, n) })
 }
 static JS_EVENT_TARGET_SUBCLASS_INIT: Hook<extern "C" fn(f64, u32) -> f64> = Hook::empty();
 pub(crate) extern "C" fn js_event_target_subclass_init(this: f64, kind: u32) -> f64 {
@@ -256,34 +253,28 @@ pub(crate) extern "C" fn js_event_target_subclass_init(this: f64, kind: u32) -> 
 }
 static NATIVE_CLASS_NAME: Hook<fn(u32) -> Option<&'static str>> = Hook::empty();
 pub(crate) fn native_class_name(class: u32) -> Option<&'static str> {
-    NATIVE_CLASS_NAME
-        .get()
-        .map_or_else(|| None, |run| run(class))
+    NATIVE_CLASS_NAME.get().and_then(|run| run(class))
 }
 static ABORT_SIGNAL_PTR_FROM_VALUE: Hook<fn(f64) -> Option<*mut ObjectHeader>> = Hook::empty();
 pub(crate) fn abort_signal_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
-    ABORT_SIGNAL_PTR_FROM_VALUE
-        .get()
-        .map_or_else(|| None, |run| run(value))
+    ABORT_SIGNAL_PTR_FROM_VALUE.get().and_then(|run| run(value))
 }
 static IS_ABORT_SIGNAL_VALUE: Hook<fn(f64) -> bool> = Hook::empty();
 pub(crate) fn is_abort_signal_value(value: f64) -> bool {
-    IS_ABORT_SIGNAL_VALUE
-        .get()
-        .map_or_else(|| false, |run| run(value))
+    IS_ABORT_SIGNAL_VALUE.get().is_some_and(|run| run(value))
 }
 static JS_ABORT_CONTROLLER_NEW: Hook<extern "C" fn() -> *mut ObjectHeader> = Hook::empty();
 pub extern "C" fn js_abort_controller_new() -> *mut ObjectHeader {
     JS_ABORT_CONTROLLER_NEW
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run())
+        .map_or(std::ptr::null_mut(), |run| run())
 }
 static JS_ABORT_CONTROLLER_SIGNAL: Hook<extern "C" fn(*mut ObjectHeader) -> *mut ObjectHeader> =
     Hook::empty();
 pub extern "C" fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader {
     JS_ABORT_CONTROLLER_SIGNAL
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(controller))
+        .map_or(std::ptr::null_mut(), |run| run(controller))
 }
 static JS_ABORT_ERROR_VALUE: Hook<extern "C" fn() -> f64> = Hook::empty();
 pub extern "C" fn js_abort_error_value() -> f64 {
@@ -295,7 +286,7 @@ static JS_ABORT_SIGNAL_ABORT: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Ho
 pub(crate) extern "C" fn js_abort_signal_abort(reason: f64) -> *mut ObjectHeader {
     JS_ABORT_SIGNAL_ABORT
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(reason))
+        .map_or(std::ptr::null_mut(), |run| run(reason))
 }
 static JS_ABORT_SIGNAL_ADD_LISTENER: Hook<extern "C" fn(*mut ObjectHeader, f64, f64) -> ()> =
     Hook::empty();
@@ -303,16 +294,16 @@ pub extern "C" fn js_abort_signal_add_listener(
     signal: *mut ObjectHeader,
     event_type: f64,
     listener: f64,
-) -> () {
+) {
     JS_ABORT_SIGNAL_ADD_LISTENER
         .get()
-        .map_or_else(|| (), |run| run(signal, event_type, listener))
+        .map_or((), |run| run(signal, event_type, listener))
 }
 static JS_ABORT_SIGNAL_ANY: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Hook::empty();
 pub(crate) extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
     JS_ABORT_SIGNAL_ANY
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(signals))
+        .map_or(std::ptr::null_mut(), |run| run(signals))
 }
 static JS_ABORT_SIGNAL_REASON: Hook<extern "C" fn(*mut ObjectHeader) -> f64> = Hook::empty();
 /// An aborted signal's `reason` (`undefined` before it aborts).
@@ -326,7 +317,7 @@ static JS_ABORT_SIGNAL_IS_ABORTED: Hook<extern "C" fn(*mut ObjectHeader) -> i32>
 pub extern "C" fn js_abort_signal_is_aborted(signal: *mut ObjectHeader) -> i32 {
     JS_ABORT_SIGNAL_IS_ABORTED
         .get()
-        .map_or_else(|| 0, |run| run(signal))
+        .map_or(0, |run| run(signal))
 }
 static JS_ABORT_SIGNAL_LISTENER_COUNT: Hook<extern "C" fn(*mut ObjectHeader) -> f64> =
     Hook::empty();
@@ -344,7 +335,7 @@ pub extern "C" fn js_abort_signal_listeners_copy(
 ) -> *mut crate::array::ArrayHeader {
     JS_ABORT_SIGNAL_LISTENERS_COPY
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(signal))
+        .map_or(std::ptr::null_mut(), |run| run(signal))
 }
 static JS_ABORT_SIGNAL_REMOVE_LISTENER: Hook<extern "C" fn(*mut ObjectHeader, f64, f64) -> ()> =
     Hook::empty();
@@ -352,38 +343,33 @@ pub extern "C" fn js_abort_signal_remove_listener(
     signal: *mut ObjectHeader,
     event_type: f64,
     listener: f64,
-) -> () {
+) {
     JS_ABORT_SIGNAL_REMOVE_LISTENER
         .get()
-        .map_or_else(|| (), |run| run(signal, event_type, listener))
+        .map_or((), |run| run(signal, event_type, listener))
 }
 static JS_ABORT_SIGNAL_RESOLVE_PTR: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Hook::empty();
 pub extern "C" fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader {
     JS_ABORT_SIGNAL_RESOLVE_PTR
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(value))
+        .map_or(std::ptr::null_mut(), |run| run(value))
 }
 static JS_ABORT_SIGNAL_TIMEOUT: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Hook::empty();
 pub(crate) extern "C" fn js_abort_signal_timeout(ms: f64) -> *mut ObjectHeader {
     JS_ABORT_SIGNAL_TIMEOUT
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(ms))
+        .map_or(std::ptr::null_mut(), |run| run(ms))
 }
 static PROTOTYPE_INSTALL_CONSTRUCTOR_CONSTANTS: Hook<fn(&str, *mut ObjectHeader) -> ()> =
     Hook::empty();
-pub(crate) fn prototype_install_constructor_constants(
-    name: &str,
-    constructor: *mut ObjectHeader,
-) -> () {
+pub(crate) fn prototype_install_constructor_constants(name: &str, constructor: *mut ObjectHeader) {
     PROTOTYPE_INSTALL_CONSTRUCTOR_CONSTANTS
         .get()
-        .map_or_else(|| (), |run| run(name, constructor))
+        .map_or((), |run| run(name, constructor))
 }
 static STATE_TRANSFER_FAMILY: Hook<fn(*mut ObjectHeader) -> Option<&'static str>> = Hook::empty();
 pub(crate) fn state_transfer_family(owner: *mut ObjectHeader) -> Option<&'static str> {
-    STATE_TRANSFER_FAMILY
-        .get()
-        .map_or_else(|| None, |run| run(owner))
+    STATE_TRANSFER_FAMILY.get().and_then(|run| run(owner))
 }
 static REGISTER_ROOTS: Hook<fn()> = Hook::empty();
 pub(crate) fn register_installed_roots() {

@@ -15,56 +15,57 @@ pub(super) fn try_inline_array_methods(
     args: Vec<Expr>,
 ) -> Result<Result<Expr, Vec<Expr>>> {
     // Check for array methods on inline array literals (e.g., ['a', 'b'].join('-'))
-    if let ast::Callee::Expr(expr) = &call.callee {
-        if let ast::Expr::Member(member) = expr.as_ref() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                // #6718: the `args` vector these fast paths receive holds the
-                // EVALUATED spread expression with the spread token dropped, so
-                // any arm that reads a positional slot (`args[0]` as the callback,
-                // comparator, index, search value, …) would bind the spread SOURCE
-                // array itself — `[1,2].map(...[fn])` → "object is not a function",
-                // `[1,2].slice(...[1,3])` → the whole array. Decline on ANY spread
-                // so the generic tail builds an `Expr::CallSpread`, whose
-                // member-callee arm flattens the spread into one argument array and
-                // dispatches the array method by name with `this` bound to the
-                // receiver (`js_native_call_method_apply_by_id`). Inline literals
-                // have no dedicated spread-aware arm, so every method declines.
-                if call.args.iter().any(|a| a.spread.is_some()) {
-                    return Ok(Err(args));
-                }
-                if let ast::Expr::Array(_arr_lit) = member.obj.as_ref() {
-                    // Lower the array literal
-                    let array_expr = lower_expr(ctx, &member.obj)?;
-                    // thisArg routing: the dense `Expr::Array<Method>` fast
-                    // paths drop a 2nd positional `thisArg`, so
-                    // `[x].map(cb, thisArg)` ran the callback with
-                    // `this === undefined`. Route the callback iterators
-                    // through the spec-complete `Expr::ArrayLikeMethod`
-                    // lowering (which binds the callback `this`) when an
-                    // explicit thisArg is supplied with no spread.
-                    if matches!(
-                        method_name,
-                        "map"
-                            | "filter"
-                            | "forEach"
-                            | "find"
-                            | "findIndex"
-                            | "findLast"
-                            | "findLastIndex"
-                            | "some"
-                            | "every"
-                    ) && call.args.len() >= 2
-                        && call.args.iter().all(|a| a.spread.is_none())
-                    {
-                        return Ok(Ok(Expr::ArrayLikeMethod {
-                            method: method_name.to_string(),
-                            receiver: Box::new(array_expr),
-                            args,
-                            source: crate::ir::ArrayLikeSource::Receiver,
-                        }));
-                    }
-                    match method_name {
+    if let ast::Callee::Expr(expr) = &call.callee
+        && let ast::Expr::Member(member) = expr.as_ref()
+        && let ast::MemberProp::Ident(method_ident) = &member.prop
+    {
+        let method_name = method_ident.sym.as_ref();
+        // #6718: the `args` vector these fast paths receive holds the
+        // EVALUATED spread expression with the spread token dropped, so
+        // any arm that reads a positional slot (`args[0]` as the callback,
+        // comparator, index, search value, …) would bind the spread SOURCE
+        // array itself — `[1,2].map(...[fn])` → "object is not a function",
+        // `[1,2].slice(...[1,3])` → the whole array. Decline on ANY spread
+        // so the generic tail builds an `Expr::CallSpread`, whose
+        // member-callee arm flattens the spread into one argument array and
+        // dispatches the array method by name with `this` bound to the
+        // receiver (`js_native_call_method_apply_by_id`). Inline literals
+        // have no dedicated spread-aware arm, so every method declines.
+        if call.args.iter().any(|a| a.spread.is_some()) {
+            return Ok(Err(args));
+        }
+        if let ast::Expr::Array(_arr_lit) = member.obj.as_ref() {
+            // Lower the array literal
+            let array_expr = lower_expr(ctx, &member.obj)?;
+            // thisArg routing: the dense `Expr::Array<Method>` fast
+            // paths drop a 2nd positional `thisArg`, so
+            // `[x].map(cb, thisArg)` ran the callback with
+            // `this === undefined`. Route the callback iterators
+            // through the spec-complete `Expr::ArrayLikeMethod`
+            // lowering (which binds the callback `this`) when an
+            // explicit thisArg is supplied with no spread.
+            if matches!(
+                method_name,
+                "map"
+                    | "filter"
+                    | "forEach"
+                    | "find"
+                    | "findIndex"
+                    | "findLast"
+                    | "findLastIndex"
+                    | "some"
+                    | "every"
+            ) && call.args.len() >= 2
+                && call.args.iter().all(|a| a.spread.is_none())
+            {
+                return Ok(Ok(Expr::ArrayLikeMethod {
+                    method: method_name.to_string(),
+                    receiver: Box::new(array_expr),
+                    args,
+                    source: crate::ir::ArrayLikeSource::Receiver,
+                }));
+            }
+            match method_name {
                         "join" => {
                             // ['a', 'b'].join(separator?) -> string
                             let separator = args.into_iter().next().map(Box::new);
@@ -231,8 +232,6 @@ pub(super) fn try_inline_array_methods(
                         }
                         _ => {} // Fall through for other methods
                     }
-                }
-            }
         }
     }
 

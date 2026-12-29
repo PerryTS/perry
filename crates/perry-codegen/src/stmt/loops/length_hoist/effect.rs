@@ -406,15 +406,15 @@ pub(super) fn expr_array_length_effect(
             value,
             ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if aliases.local_may_be(ctx, arr_id, *id) {
-                    if has_strict_bound
-                        && matches!(index.as_ref(), Expr::LocalGet(idx_id) if *idx_id == bounded_idx_id)
-                    {
-                        return walk(value);
-                    }
-                    return LoopArrayLengthEffect::ArrayLengthMutation;
+            if let Expr::LocalGet(id) = object.as_ref()
+                && aliases.local_may_be(ctx, arr_id, *id)
+            {
+                if has_strict_bound
+                    && matches!(index.as_ref(), Expr::LocalGet(idx_id) if *idx_id == bounded_idx_id)
+                {
+                    return walk(value);
                 }
+                return LoopArrayLengthEffect::ArrayLengthMutation;
             }
             if aliases.store_may_reach(ctx, arr_id, object) {
                 return LoopArrayLengthEffect::AliasLengthMutation;

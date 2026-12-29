@@ -390,12 +390,11 @@ fn collect_return_record_assignments(
     assigned_shapes: &mut Vec<String>,
 ) {
     for stmt in stmts {
-        if let Stmt::Expr(Expr::LocalSet(id, value)) = stmt {
-            if *id == record_id {
-                if let Expr::New { class_name, .. } = value.as_ref() {
-                    assigned_shapes.push(class_name.clone());
-                }
-            }
+        if let Stmt::Expr(Expr::LocalSet(id, value)) = stmt
+            && *id == record_id
+            && let Expr::New { class_name, .. } = value.as_ref()
+        {
+            assigned_shapes.push(class_name.clone());
         }
         match stmt {
             Stmt::If {
@@ -509,12 +508,12 @@ fn merge_body_ends_with_record_assignment(
                     return false;
                 }
             }
-            Stmt::Switch { cases, .. } => {
+            Stmt::Switch { cases, .. }
                 if cases.iter().any(|case| {
                     !merge_nested_breaks_follow_assignment(&case.body, record_id, admitted_shapes)
-                }) {
-                    return false;
-                }
+                }) =>
+            {
+                return false;
             }
             // Breaks in a nested loop target that loop rather than this
             // synthetic wrapper and are deliberately not inspected here.
@@ -603,10 +602,9 @@ fn return_record_stmts_are_safe(
         if let Expr::PropertyGet {
             object, property, ..
         } = expr
+            && matches!(object.as_ref(), Expr::LocalGet(id) if *id == record_id)
         {
-            if matches!(object.as_ref(), Expr::LocalGet(id) if *id == record_id) {
-                return allow_reads && field_order.contains(property);
-            }
+            return allow_reads && field_order.contains(property);
         }
         if matches!(expr, Expr::LocalGet(id) if *id == record_id)
             || matches!(expr, Expr::LocalSet(id, _) if *id == record_id)
@@ -789,7 +787,7 @@ fn return_record_stmts_are_safe(
                     }
                 }
             }
-            Stmt::Labeled { body, .. } => {
+            Stmt::Labeled { body, .. }
                 if !return_record_stmts_are_safe(
                     std::slice::from_ref(body.as_ref()),
                     record_id,
@@ -797,9 +795,9 @@ fn return_record_stmts_are_safe(
                     field_order,
                     allow_assignments,
                     allow_reads,
-                ) {
-                    return false;
-                }
+                ) =>
+            {
+                return false;
             }
             _ => {}
         }
@@ -1007,13 +1005,11 @@ fn rewrite_return_record_expr(
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && matches!(object.as_ref(), Expr::LocalGet(id) if *id == record_id)
+        && let Some(field_id) = field_locals.get(property)
     {
-        if matches!(object.as_ref(), Expr::LocalGet(id) if *id == record_id) {
-            if let Some(field_id) = field_locals.get(property) {
-                *expr = Expr::LocalGet(*field_id);
-                return;
-            }
-        }
+        *expr = Expr::LocalGet(*field_id);
+        return;
     }
     if let Expr::Closure { body, .. } = expr {
         // Safety analysis permits closure reads only when they remain within
@@ -1175,12 +1171,10 @@ fn collect_aliases(
             init: Some(Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }),
             ..
         } = stmt
+            && matches!(object.as_ref(), Expr::LocalGet(candidate) if *candidate == array_id)
+            && let Some(index) = const_index(index).filter(|index| *index < len)
         {
-            if matches!(object.as_ref(), Expr::LocalGet(candidate) if *candidate == array_id) {
-                if let Some(index) = const_index(index).filter(|index| *index < len) {
-                    aliases.insert(*id, index);
-                }
-            }
+            aliases.insert(*id, index);
         }
         match stmt {
             Stmt::If {

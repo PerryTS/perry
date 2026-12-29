@@ -481,10 +481,10 @@ impl Model {
         if self.shadowed_keyed.insert((t, a)) {
             self.shadowed_by_key.entry(a).or_default().push(t);
         }
-        if self.shadowed_classed.insert(t) {
-            if let Some(c) = self.tmpl_of(t) {
-                self.shadowed_by_class.entry(c).or_default().push(t);
-            }
+        if self.shadowed_classed.insert(t)
+            && let Some(c) = self.tmpl_of(t)
+        {
+            self.shadowed_by_class.entry(c).or_default().push(t);
         }
     }
 

@@ -209,7 +209,7 @@ pub(super) unsafe fn unpipe(handle: i64, dest: f64) {
             .iter()
             .position(|p| p.dest.to_bits() == dest.to_bits());
         let removed: Vec<Pipe> = match first {
-            _ if all => pipes.drain(..).collect(),
+            _ if all => std::mem::take(pipes),
             Some(first) => vec![pipes.remove(first)],
             None => Vec::new(),
         };

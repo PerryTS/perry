@@ -219,12 +219,12 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     .cloned(),
                 _ => None,
             };
-            if let Some(cn) = class_name {
-                if let Some(class) = ctx.classes.get(cn.as_str()).copied() {
-                    let bits = ctx.block().bitcast_double_to_i64(&result);
-                    let inst_handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-                    crate::lower_call::emit_class_capture_writeback(ctx, class, &inst_handle, &[])?;
-                }
+            if let Some(cn) = class_name
+                && let Some(class) = ctx.classes.get(cn.as_str()).copied()
+            {
+                let bits = ctx.block().bitcast_double_to_i64(&result);
+                let inst_handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
+                crate::lower_call::emit_class_capture_writeback(ctx, class, &inst_handle, &[])?;
             }
             Ok(result)
         }
@@ -346,19 +346,17 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && property == "constructor"
+                && let Expr::LocalGet(id) = object.as_ref()
             {
-                if property == "constructor" {
-                    if let Expr::LocalGet(id) = object.as_ref() {
-                        let is_date = matches!(
-                            ctx.stable_local_type_proof(id),
-                            Some(HirType::Named(name))
-                                if name == "Date" && !ctx.classes.contains_key(name)
-                        );
-                        if is_date {
-                            let synth = Expr::DateNew(args.to_vec());
-                            return lower_expr(ctx, &synth);
-                        }
-                    }
+                let is_date = matches!(
+                    ctx.stable_local_type_proof(id),
+                    Some(HirType::Named(name))
+                        if name == "Date" && !ctx.classes.contains_key(name)
+                );
+                if is_date {
+                    let synth = Expr::DateNew(args.to_vec());
+                    return lower_expr(ctx, &synth);
                 }
             }
 
@@ -370,31 +368,25 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && matches!(property.as_str(), "BlockList" | "SocketAddress")
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && (mod_name == "net" || mod_name == "node:net")
             {
-                if matches!(property.as_str(), "BlockList" | "SocketAddress") {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "net" || mod_name == "node:net" {
-                            // NewDynamic reroute of a native-module builtin ctor
-                            // export: no HIR cap forwards are appended here.
-                            return lower_new(ctx, property, args, 0);
-                        }
-                    }
-                }
+                // NewDynamic reroute of a native-module builtin ctor
+                // export: no HIR cap forwards are appended here.
+                return lower_new(ctx, property, args, 0);
             }
 
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && property == "WebSocket"
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && (mod_name == "http" || mod_name == "node:http")
             {
-                if property == "WebSocket" {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "http" || mod_name == "node:http" {
-                            // NewDynamic reroute of a native-module builtin ctor
-                            // export: no HIR cap forwards are appended here.
-                            return lower_new(ctx, property, args, 0);
-                        }
-                    }
-                }
+                // NewDynamic reroute of a native-module builtin ctor
+                // export: no HIR cap forwards are appended here.
+                return lower_new(ctx, property, args, 0);
             }
 
             // `new v8.GCProfiler()` (#3142) — allocate a fresh native-module
@@ -403,30 +395,27 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && property == "GCProfiler"
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && mod_name == "v8"
             {
-                if property == "GCProfiler" {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "v8" {
-                            for a in args {
-                                let _ = lower_expr(ctx, a)?;
-                            }
-                            // #3142: the profiler's `start()`/`stop()` instance
-                            // methods dispatch through the generic native-module
-                            // registry (`dispatch_native_module_method` →
-                            // `("v8.GCProfiler", …)`), which only resolves once
-                            // `js_nm_install_v8()` has populated the V8 dispatch
-                            // slot. A program whose other `v8.*` calls are all
-                            // direct-lowered never emits that install, so without
-                            // this `p.start()`/`p.stop()` fall through to
-                            // `undefined`. Emit it here (mirrors the sibling
-                            // `crypto.Certificate` new-branch).
-                            if let Some(s) = crate::nm_install::nm_install_symbol("v8.GCProfiler") {
-                                ctx.block().call_void(s, &[]);
-                            }
-                            return Ok(ctx.block().call(DOUBLE, "js_v8_gc_profiler_new", &[]));
-                        }
-                    }
+                for a in args {
+                    let _ = lower_expr(ctx, a)?;
                 }
+                // #3142: the profiler's `start()`/`stop()` instance
+                // methods dispatch through the generic native-module
+                // registry (`dispatch_native_module_method` →
+                // `("v8.GCProfiler", …)`), which only resolves once
+                // `js_nm_install_v8()` has populated the V8 dispatch
+                // slot. A program whose other `v8.*` calls are all
+                // direct-lowered never emits that install, so without
+                // this `p.start()`/`p.stop()` fall through to
+                // `undefined`. Emit it here (mirrors the sibling
+                // `crypto.Certificate` new-branch).
+                if let Some(s) = crate::nm_install::nm_install_symbol("v8.GCProfiler") {
+                    ctx.block().call_void(s, &[]);
+                }
+                return Ok(ctx.block().call(DOUBLE, "js_v8_gc_profiler_new", &[]));
             }
 
             // `new stream.Readable(opts)` / `new stream.Writable(opts)` /
@@ -444,19 +433,16 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && mod_name == "stream"
+                && matches!(
+                    property.as_str(),
+                    "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
+                )
             {
-                if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                    if mod_name == "stream"
-                        && matches!(
-                            property.as_str(),
-                            "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                        )
-                    {
-                        // NewDynamic reroute of a native-module stream ctor
-                        // export: no HIR cap forwards are appended here.
-                        return lower_new(ctx, property, args, 0);
-                    }
-                }
+                // NewDynamic reroute of a native-module stream ctor
+                // export: no HIR cap forwards are appended here.
+                return lower_new(ctx, property, args, 0);
             }
 
             // `new v8.Serializer()` / `new v8.Deserializer(buf)` (and the
@@ -469,65 +455,58 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && mod_name == "v8"
             {
-                if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                    if mod_name == "v8" {
-                        if matches!(
-                            property.as_str(),
-                            "Serializer"
-                                | "DefaultSerializer"
-                                | "Deserializer"
-                                | "DefaultDeserializer"
-                        ) {
-                            if let Some(s) = crate::nm_install::nm_install_symbol("v8.Serializer") {
-                                ctx.block().call_void(s, &[]);
-                            }
+                if matches!(
+                    property.as_str(),
+                    "Serializer" | "DefaultSerializer" | "Deserializer" | "DefaultDeserializer"
+                ) && let Some(s) = crate::nm_install::nm_install_symbol("v8.Serializer")
+                {
+                    ctx.block().call_void(s, &[]);
+                }
+                match property.as_str() {
+                    "Serializer" | "DefaultSerializer" => {
+                        for a in args {
+                            let _ = lower_expr(ctx, a)?;
                         }
-                        match property.as_str() {
-                            "Serializer" | "DefaultSerializer" => {
-                                for a in args {
-                                    let _ = lower_expr(ctx, a)?;
-                                }
-                                let is_default = property == "DefaultSerializer";
-                                let flag =
-                                    crate::nanbox::double_literal(f64::from_bits(if is_default {
-                                        0x7FFC_0000_0000_0004 // TAG_TRUE
-                                    } else {
-                                        crate::nanbox::TAG_UNDEFINED
-                                    }));
-                                return Ok(ctx.block().call(
-                                    DOUBLE,
-                                    "js_v8_serializer_new",
-                                    &[(DOUBLE, &flag)],
-                                ));
-                            }
-                            "Deserializer" | "DefaultDeserializer" => {
-                                let buf = if let Some(first) = args.first() {
-                                    lower_expr(ctx, first)?
-                                } else {
-                                    crate::nanbox::double_literal(f64::from_bits(
-                                        crate::nanbox::TAG_UNDEFINED,
-                                    ))
-                                };
-                                for extra in args.iter().skip(1) {
-                                    let _ = lower_expr(ctx, extra)?;
-                                }
-                                let flag = crate::nanbox::double_literal(f64::from_bits(
-                                    if property == "DefaultDeserializer" {
-                                        crate::nanbox::TAG_TRUE
-                                    } else {
-                                        crate::nanbox::TAG_UNDEFINED
-                                    },
-                                ));
-                                return Ok(ctx.block().call(
-                                    DOUBLE,
-                                    "js_v8_deserializer_new",
-                                    &[(DOUBLE, &buf), (DOUBLE, &flag)],
-                                ));
-                            }
-                            _ => {}
-                        }
+                        let is_default = property == "DefaultSerializer";
+                        let flag = crate::nanbox::double_literal(f64::from_bits(if is_default {
+                            0x7FFC_0000_0000_0004 // TAG_TRUE
+                        } else {
+                            crate::nanbox::TAG_UNDEFINED
+                        }));
+                        return Ok(ctx.block().call(
+                            DOUBLE,
+                            "js_v8_serializer_new",
+                            &[(DOUBLE, &flag)],
+                        ));
                     }
+                    "Deserializer" | "DefaultDeserializer" => {
+                        let buf = if let Some(first) = args.first() {
+                            lower_expr(ctx, first)?
+                        } else {
+                            crate::nanbox::double_literal(f64::from_bits(
+                                crate::nanbox::TAG_UNDEFINED,
+                            ))
+                        };
+                        for extra in args.iter().skip(1) {
+                            let _ = lower_expr(ctx, extra)?;
+                        }
+                        let flag = crate::nanbox::double_literal(f64::from_bits(
+                            if property == "DefaultDeserializer" {
+                                crate::nanbox::TAG_TRUE
+                            } else {
+                                crate::nanbox::TAG_UNDEFINED
+                            },
+                        ));
+                        return Ok(ctx.block().call(
+                            DOUBLE,
+                            "js_v8_deserializer_new",
+                            &[(DOUBLE, &buf), (DOUBLE, &flag)],
+                        ));
+                    }
+                    _ => {}
                 }
             }
 
@@ -542,25 +521,18 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && property == "PerformanceObserver"
+                && let Expr::NativeModuleRef(mod_name) = object.as_ref()
+                && mod_name == "perf_hooks"
             {
-                if property == "PerformanceObserver" {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "perf_hooks" {
-                            let cb = if args.is_empty() {
-                                crate::nanbox::double_literal(f64::from_bits(
-                                    crate::nanbox::TAG_UNDEFINED,
-                                ))
-                            } else {
-                                lower_expr(ctx, &args[0])?
-                            };
-                            return Ok(ctx.block().call(
-                                DOUBLE,
-                                "js_perf_observer_new",
-                                &[(DOUBLE, &cb)],
-                            ));
-                        }
-                    }
-                }
+                let cb = if args.is_empty() {
+                    crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                } else {
+                    lower_expr(ctx, &args[0])?
+                };
+                return Ok(ctx
+                    .block()
+                    .call(DOUBLE, "js_perf_observer_new", &[(DOUBLE, &cb)]));
             }
 
             // Refs #740: `new O.Inner(args)` where `O` is an object
@@ -580,21 +552,14 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if let Expr::PropertyGet {
                 object, property, ..
             } = callee.as_ref()
+                && let Expr::LocalGet(obj_id) = object.as_ref()
+                && let Some(class_name) = ctx
+                    .local_class_field_aliases
+                    .get(obj_id)
+                    .and_then(|f| f.get(property))
+                    .cloned()
             {
-                if let Expr::LocalGet(obj_id) = object.as_ref() {
-                    if let Some(class_name) = ctx
-                        .local_class_field_aliases
-                        .get(obj_id)
-                        .and_then(|f| f.get(property))
-                        .cloned()
-                    {
-                        return crate::lower_call::lower_new_member_captured(
-                            ctx,
-                            &class_name,
-                            args,
-                        );
-                    }
-                }
+                return crate::lower_call::lower_new_member_captured(ctx, &class_name, args);
             }
 
             // Case 3: callee is a ternary. Synthesize a NewDynamic for

@@ -50,68 +50,67 @@ pub(crate) fn set_interceptor(
         // ordinary data-descriptor flow (create on receiver); an invalid
         // canonical index is a silent no-op `true`.
         let cur_addr = extract_pointer(current.to_bits()) as usize;
-        if crate::typedarray_props::is_typed_array_owner(cur_addr) {
-            if let Some(name) = property_key_to_rust_string(key) {
-                match crate::typedarray_props::typed_array_canonical_index_validity(cur_addr, &name)
-                {
-                    Some(valid) => {
-                        let recv_addr = extract_pointer(receiver.to_bits()) as usize;
-                        if recv_addr == cur_addr {
-                            return Some(unsafe {
-                                crate::typedarray_props::typed_array_set_property_by_name(
-                                    cur_addr, &name, value,
-                                )
-                            });
-                        }
-                        if !valid {
-                            return Some(true);
-                        }
-                        // The receiver may itself be a typed array: the
-                        // CreateDataProperty lands in ITS [[DefineOwnProperty]],
-                        // which rejects an index that is invalid FOR THE
-                        // RECEIVER (`Reflect.set(ta, "0", v, emptyTa)` → false).
-                        if crate::typedarray_props::is_typed_array_owner(recv_addr) {
-                            return match crate::typedarray_props::
-                                typed_array_canonical_index_validity(recv_addr, &name)
-                            {
-                                Some(true) => Some(unsafe {
-                                    crate::typedarray_props::typed_array_set_property_by_name(
-                                        recv_addr, &name, value,
-                                    )
-                                }),
-                                Some(false) => Some(false),
-                                None => None,
-                            };
-                        }
-                        return None;
+        if crate::typedarray_props::is_typed_array_owner(cur_addr)
+            && let Some(name) = property_key_to_rust_string(key)
+        {
+            match crate::typedarray_props::typed_array_canonical_index_validity(cur_addr, &name) {
+                Some(valid) => {
+                    let recv_addr = extract_pointer(receiver.to_bits()) as usize;
+                    if recv_addr == cur_addr {
+                        return Some(unsafe {
+                            crate::typedarray_props::typed_array_set_property_by_name(
+                                cur_addr, &name, value,
+                            )
+                        });
                     }
-                    None => {
-                        if current.to_bits() == receiver.to_bits() {
-                            return Some(unsafe {
-                                crate::typedarray_props::typed_array_set_property_by_name(
-                                    cur_addr, &name, value,
-                                )
-                            });
-                        }
-                        // With a distinct receiver only the descriptor
-                        // belongs to the view. Keep the receiver through
-                        // every subsequent hop, including proxy traps.
-                        if let Some(desc) = own_set_descriptor(current, key) {
-                            return match desc {
-                                OwnSetDescriptor::Data { writable } => (!writable).then_some(false),
-                                OwnSetDescriptor::Accessor { setter_bits } => {
-                                    Some(call_setter_with_receiver(setter_bits, receiver, value))
-                                }
-                            };
-                        }
-                        // Materializing a lazy prototype can collect: the
-                        // next hop reads the operands through their roots.
-                        let scope = crate::gc::RuntimeHandleScope::new();
-                        let rooted = [key, value, receiver].map(|v| scope.root_nanbox_f64(v));
-                        current = crate::typedarray_props::typed_array_prototype_for_set(current)?;
-                        [key, value, receiver] = rooted.each_ref().map(|h| h.get_nanbox_f64());
-                        continue;
+                    if !valid {
+                        return Some(true);
                     }
+                    // The receiver may itself be a typed array: the
+                    // CreateDataProperty lands in ITS [[DefineOwnProperty]],
+                    // which rejects an index that is invalid FOR THE
+                    // RECEIVER (`Reflect.set(ta, "0", v, emptyTa)` → false).
+                    if crate::typedarray_props::is_typed_array_owner(recv_addr) {
+                        return match crate::typedarray_props::typed_array_canonical_index_validity(
+                            recv_addr, &name,
+                        ) {
+                            Some(true) => Some(unsafe {
+                                crate::typedarray_props::typed_array_set_property_by_name(
+                                    recv_addr, &name, value,
+                                )
+                            }),
+                            Some(false) => Some(false),
+                            None => None,
+                        };
+                    }
+                    return None;
+                }
+                None => {
+                    if current.to_bits() == receiver.to_bits() {
+                        return Some(unsafe {
+                            crate::typedarray_props::typed_array_set_property_by_name(
+                                cur_addr, &name, value,
+                            )
+                        });
+                    }
+                    // With a distinct receiver only the descriptor
+                    // belongs to the view. Keep the receiver through
+                    // every subsequent hop, including proxy traps.
+                    if let Some(desc) = own_set_descriptor(current, key) {
+                        return match desc {
+                            OwnSetDescriptor::Data { writable } => (!writable).then_some(false),
+                            OwnSetDescriptor::Accessor { setter_bits } => {
+                                Some(call_setter_with_receiver(setter_bits, receiver, value))
+                            }
+                        };
+                    }
+                    // Materializing a lazy prototype can collect: the
+                    // next hop reads the operands through their roots.
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    let rooted = [key, value, receiver].map(|v| scope.root_nanbox_f64(v));
+                    current = crate::typedarray_props::typed_array_prototype_for_set(current)?;
+                    [key, value, receiver] = rooted.each_ref().map(|h| h.get_nanbox_f64());
+                    continue;
                 }
             }
         }
@@ -169,30 +168,29 @@ pub(crate) fn set_interceptor(
             // own data prop (defineProperty round-trip) still wins via the
             // descriptor arm above.
             let cur_ptr = extract_pointer(current.to_bits()) as usize;
-            if let Some(name) = key_to_rust_string(key) {
-                if matches!(name.as_str(), "caller" | "arguments")
-                    && !crate::closure::closure_has_own_dynamic_prop(cur_ptr, &name)
-                {
-                    let closure = cur_ptr as *const crate::closure::ClosureHeader;
-                    let is_non_strict_ordinary_function = crate::closure::closure_info(closure)
-                        .is_some_and(|info| {
-                            // A permanent compiled body carries its kind in
-                            // the info whether or not its text was retained.
-                            const PERMANENT_COMPILED: u32 = crate::codegen_abi::FN_PERMANENT_IMAGE
-                                | crate::codegen_abi::FN_COMPILED_BODY;
-                            if info.flags & crate::codegen_abi::FN_HAS_SOURCE != 0
-                                || info.flags & PERMANENT_COMPILED == PERMANENT_COMPILED
-                            {
-                                info.flags & crate::codegen_abi::FN_NON_STRICT_ORDINARY != 0
-                            } else {
-                                crate::builtins::function_is_non_strict_ordinary_for_info(info)
-                            }
-                        });
-                    if is_non_strict_ordinary_function {
-                        return Some(false);
-                    }
-                    throw_type_error("Restricted function property assignment");
+            if let Some(name) = key_to_rust_string(key)
+                && matches!(name.as_str(), "caller" | "arguments")
+                && !crate::closure::closure_has_own_dynamic_prop(cur_ptr, &name)
+            {
+                let closure = cur_ptr as *const crate::closure::ClosureHeader;
+                let is_non_strict_ordinary_function = crate::closure::closure_info(closure)
+                    .is_some_and(|info| {
+                        // A permanent compiled body carries its kind in
+                        // the info whether or not its text was retained.
+                        const PERMANENT_COMPILED: u32 = crate::codegen_abi::FN_PERMANENT_IMAGE
+                            | crate::codegen_abi::FN_COMPILED_BODY;
+                        if info.flags & crate::codegen_abi::FN_HAS_SOURCE != 0
+                            || info.flags & PERMANENT_COMPILED == PERMANENT_COMPILED
+                        {
+                            info.flags & crate::codegen_abi::FN_NON_STRICT_ORDINARY != 0
+                        } else {
+                            crate::builtins::function_is_non_strict_ordinary_for_info(info)
+                        }
+                    });
+                if is_non_strict_ordinary_function {
+                    return Some(false);
                 }
+                throw_type_error("Restricted function property assignment");
             }
             // Functions continue through the same descriptor walk: a
             // handled readonly write is a failure, not a successful store.

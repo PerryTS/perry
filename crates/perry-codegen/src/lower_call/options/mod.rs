@@ -302,7 +302,7 @@ pub(crate) fn branch_values(
         .enumerate()
         .map(|(i, ty)| {
             ctx.block()
-                .phi(*ty, &[(&then_v[i], &then_end), (&else_v[i], &else_end)])
+                .phi(ty, &[(&then_v[i], &then_end), (&else_v[i], &else_end)])
         })
         .collect())
 }

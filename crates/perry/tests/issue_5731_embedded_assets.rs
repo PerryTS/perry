@@ -281,7 +281,7 @@ catch (error) { console.log((error as any).code); }
     std::fs::rename(&output, &moved).expect("relocate executable");
     drop(dir);
     let run = Command::new(&moved)
-        .current_dir(&relocated)
+        .current_dir(relocated)
         .output()
         .expect("run relocated SEA app");
     assert!(

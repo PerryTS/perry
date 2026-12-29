@@ -281,10 +281,8 @@ pub fn compile_ll_to_object_inprocess(
     // rewrite-statepoints-for-gc crashes on WinEH funclet pads, and here the
     // pass runs inside THIS process — the crash would take the compiler down
     // with it, not just a child.
-    if native_roots {
-        if let Some(refusal) = crate::linker::rs4gc_funclet_refusal(ll_text.as_ref()) {
-            return Err(anyhow!(refusal));
-        }
+    if native_roots && let Some(refusal) = crate::linker::rs4gc_funclet_refusal(ll_text.as_ref()) {
+        return Err(anyhow!(refusal));
     }
     let context = Context::create();
     let module = parse_ir_text(&context, ll_text.as_ref(), module_name)?;

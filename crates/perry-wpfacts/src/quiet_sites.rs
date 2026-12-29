@@ -407,7 +407,7 @@ pub(crate) fn collect(
             }
         }
     }
-    if let Some(p) = probe.as_deref_mut() {
+    if let Some(p) = probe {
         p.push(format!(
             "# quiet strings elements={} elemvalues={}",
             string_elements.values().filter(|all| **all).count(),

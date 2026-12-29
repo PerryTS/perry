@@ -161,20 +161,20 @@ fn governing_config(source_path: &Path) -> Option<TsConfig> {
 /// machinery).
 fn resolve_with_config(import_source: &str, config: &TsConfig) -> Option<PathBuf> {
     // 1. paths patterns (best-match wins).
-    if let Some(paths_cfg) = &config.paths {
-        if let Some(candidates) = best_match_targets(import_source, &paths_cfg.paths) {
-            for target in candidates {
-                if let Some(resolved) = resolve_target(&paths_cfg.base_dir, &target) {
-                    return Some(resolved);
-                }
+    if let Some(paths_cfg) = &config.paths
+        && let Some(candidates) = best_match_targets(import_source, &paths_cfg.paths)
+    {
+        for target in candidates {
+            if let Some(resolved) = resolve_target(&paths_cfg.base_dir, &target) {
+                return Some(resolved);
             }
         }
     }
     // 2. classic baseUrl resolution: bare specifier relative to baseUrl.
-    if let Some(base_url) = &config.base_url {
-        if let Some(resolved) = resolve_target(base_url, import_source) {
-            return Some(resolved);
-        }
+    if let Some(base_url) = &config.base_url
+        && let Some(resolved) = resolve_target(base_url, import_source)
+    {
+        return Some(resolved);
     }
     None
 }
@@ -189,10 +189,10 @@ fn resolve_target(base_dir: &Path, target: &str) -> Option<PathBuf> {
         return resolved.ask_canonicalize().ok().or(Some(resolved));
     }
     // Directory target: resolve via package.json entry / index files.
-    if candidate.ask_is_dir() {
-        if let Some(resolved) = resolve_package_entry(&candidate, None) {
-            return resolved.ask_canonicalize().ok().or(Some(resolved));
-        }
+    if candidate.ask_is_dir()
+        && let Some(resolved) = resolve_package_entry(&candidate, None)
+    {
+        return resolved.ask_canonicalize().ok().or(Some(resolved));
     }
     None
 }
@@ -207,10 +207,10 @@ fn best_match_targets(
     paths: &HashMap<String, Vec<String>>,
 ) -> Option<Vec<String>> {
     // Exact match first.
-    if let Some(targets) = paths.get(specifier) {
-        if !targets.iter().any(|t| t.contains('*')) {
-            return Some(targets.clone());
-        }
+    if let Some(targets) = paths.get(specifier)
+        && !targets.iter().any(|t| t.contains('*'))
+    {
+        return Some(targets.clone());
     }
 
     // Wildcard match: longest non-wildcard prefix wins.
@@ -407,14 +407,13 @@ fn resolve_extends_package(extends_ref: &str, config_dir: &Path) -> Option<PathB
             // else default to `tsconfig.json`.
             if pkg_path.ask_is_dir() {
                 let pkg_json = pkg_path.join("package.json");
-                if let Ok(content) = reads::read_to_string(&pkg_json) {
-                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-                        if let Some(tc) = json.get("tsconfig").and_then(|v| v.as_str()) {
-                            let p = pkg_path.join(tc);
-                            if p.ask_is_file() {
-                                return Some(p);
-                            }
-                        }
+                if let Ok(content) = reads::read_to_string(&pkg_json)
+                    && let Ok(json) = serde_json::from_str::<serde_json::Value>(&content)
+                    && let Some(tc) = json.get("tsconfig").and_then(|v| v.as_str())
+                {
+                    let p = pkg_path.join(tc);
+                    if p.ask_is_file() {
+                        return Some(p);
                     }
                 }
                 let default_tc = pkg_path.join("tsconfig.json");

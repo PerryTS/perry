@@ -115,22 +115,21 @@ pub unsafe extern "C-unwind" fn js_method_call_slow_text(
                 (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader,
             );
         }
-        if let Some(h) = crate::value::addr_class::try_read_gc_header(addr) {
-            if crate::gc_type_is_object!(h.obj_type)
-                && crate::native_class_ids::is_native_payload_class_id(
-                    (*(addr as *const ObjectHeader)).class_id,
-                )
+        if let Some(h) = crate::value::addr_class::try_read_gc_header(addr)
+            && crate::gc_type_is_object!(h.obj_type)
+            && crate::native_class_ids::is_native_payload_class_id(
+                (*(addr as *const ObjectHeader)).class_id,
+            )
+        {
+            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            if let Some(name_ref) =
+                crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
             {
-                let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-                if let Some(name_ref) =
-                    crate::string::perry_string_ref_from_dispatch_id(method_id, &mut scratch)
-                {
-                    let name = std::slice::from_raw_parts(name_ref.ptr, name_ref.len);
-                    if let Some(result) = crate::native_payload::try_payload_method_fast_dispatch(
-                        recv, name, args_ptr, argc,
-                    ) {
-                        return result;
-                    }
+                let name = std::slice::from_raw_parts(name_ref.ptr, name_ref.len);
+                if let Some(result) = crate::native_payload::try_payload_method_fast_dispatch(
+                    recv, name, args_ptr, argc,
+                ) {
+                    return result;
                 }
             }
         }
@@ -542,12 +541,11 @@ pub(crate) unsafe fn member_read_code(recv: f64, name: &[u8]) -> Option<ReadCode
                 || crate::array::array_has_named_properties_resolved(
                     addr as *const crate::array::ArrayHeader,
                 );
-            if owns_names {
-                if let Some(acc) =
+            if owns_names
+                && let Some(acc) =
                     super::descriptor_state::get_accessor_descriptor_bytes(addr, name)
-                {
-                    return Some(own_accessor_code(&acc));
-                }
+            {
+                return Some(own_accessor_code(&acc));
             }
             cell_chain_has_accessor(recv, Some(h.obj_type), name).then_some(ReadCode::Chain)
         }
@@ -661,12 +659,12 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
 ) -> f64 {
     match value.to_bits() {
         by_name @ (METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT) => {
-            if by_name == METHOD_SITE_BY_NAME_DIRECT {
-                if let Some(result) = super::typed_array_chain::written::looked_up_builtin_call(
+            if by_name == METHOD_SITE_BY_NAME_DIRECT
+                && let Some(result) = super::typed_array_chain::written::looked_up_builtin_call(
                     recv, method_id, args_ptr, argc,
-                ) {
-                    return result;
-                }
+                )
+            {
+                return result;
             }
             crate::typed_feedback::guards::native_call_method_at_site_by_id(
                 site_id,
@@ -1398,7 +1396,7 @@ pub unsafe extern "C-unwind" fn js_array_slice_method(
     {
         let addr = (recv.to_bits() & crate::value::POINTER_MASK) as usize;
         if crate::value::addr_class::try_read_gc_header(addr)
-            .is_some_and(|h| crate::gc_type_is_array!((*h).obj_type))
+            .is_some_and(|h| crate::gc_type_is_array!(h.obj_type))
         {
             let array = crate::array::clean_arr_ptr(addr as *const crate::array::ArrayHeader);
             if !array.is_null() && crate::array::array_has_plain_shape_resolved(array) {
@@ -1435,12 +1433,11 @@ unsafe fn slice_named_array(recv: f64, start: f64, end: f64, argc: usize) -> f64
 /// [`js_array_slice_method`]'s ordinary dispatcher.
 unsafe fn slice_by_name(recv: f64, start: f64, end: f64, argc: usize) -> f64 {
     let args = [start, end];
-    if !crate::object::builtin_proto::receiver_pristine(recv) {
-        if let Some(value) =
+    if !crate::object::builtin_proto::receiver_pristine(recv)
+        && let Some(value) =
             crate::object::builtin_proto::redirect_call(recv, b"slice", args.as_ptr(), argc)
-        {
-            return value;
-        }
+    {
+        return value;
     }
     crate::object::js_native_call_method(recv, b"slice".as_ptr().cast(), 5, args.as_ptr(), argc)
 }

@@ -1529,10 +1529,10 @@ pub(crate) fn v8_class_deserializer_new(bytes: Vec<u8>) -> usize {
 
 pub(crate) fn v8_class_deserializer_read_header(id: usize) {
     DESERIALIZERS.with(|d| {
-        if let Some(de) = d.borrow_mut().get_mut(id) {
-            if let Some(version) = de.with(|inner| inner.read_header()) {
-                de.version = u32::try_from(version).unwrap_or(u32::MAX);
-            }
+        if let Some(de) = d.borrow_mut().get_mut(id)
+            && let Some(version) = de.with(|inner| inner.read_header())
+        {
+            de.version = u32::try_from(version).unwrap_or(u32::MAX);
         }
     });
 }

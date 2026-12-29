@@ -583,16 +583,16 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 }
             }
             let lowered = lower_enum_decl(ctx, enum_decl, false)?;
-            if !enum_decl.declare {
-                if let Some((_, bind)) = crate::lower_decl::enum_value_binding(
+            if !enum_decl.declare
+                && let Some((_, bind)) = crate::lower_decl::enum_value_binding(
                     ctx,
                     &lowered.name,
                     false,
                     &lowered.members,
                     enum_decl,
-                )? {
-                    result.push(bind);
-                }
+                )?
+            {
+                result.push(bind);
             }
             // Only park it once — a function lowered more than once (or a
             // second identical declaration) must not duplicate the entry.
@@ -698,10 +698,10 @@ pub fn find_native_return_in_stmts(
                 if let ast::Stmt::Block(ref block) = *if_stmt.cons {
                     find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
                 }
-                if let Some(ref alt) = if_stmt.alt {
-                    if let ast::Stmt::Block(ref block) = **alt {
-                        find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
-                    }
+                if let Some(ref alt) = if_stmt.alt
+                    && let ast::Stmt::Block(ref block) = **alt
+                {
+                    find_native_return_in_stmts(&block.stmts, ctx, func_name, ni_start);
                 }
             }
             ast::Stmt::Try(try_stmt) => {

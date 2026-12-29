@@ -762,10 +762,22 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let callees = installer_callees(&wasi_stdlib_installs(&features));
-        assert!(callees.contains(&"js_stdlib_install_external_zlib_pump".to_string()));
-        assert!(callees.contains(&"js_stdlib_install_web_fetch".to_string()));
-        assert!(!callees.contains(&"js_stdlib_install_compression_gzip".to_string()));
-        assert!(!callees.contains(&"js_stdlib_install_database_sqlite".to_string()));
+        assert!(
+            callees
+                .iter()
+                .any(|i| i == "js_stdlib_install_external_zlib_pump")
+        );
+        assert!(callees.iter().any(|i| i == "js_stdlib_install_web_fetch"));
+        assert!(
+            !callees
+                .iter()
+                .any(|i| i == "js_stdlib_install_compression_gzip")
+        );
+        assert!(
+            !callees
+                .iter()
+                .any(|i| i == "js_stdlib_install_database_sqlite")
+        );
     }
 
     #[test]

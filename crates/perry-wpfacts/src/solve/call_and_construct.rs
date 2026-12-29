@@ -40,10 +40,8 @@ impl Model {
                 .is_some()
         });
         let r = f(self);
-        if pushed {
-            if let Some(s) = self.stop_top.as_mut() {
-                s.natives.pop();
-            }
+        if pushed && let Some(s) = self.stop_top.as_mut() {
+            s.natives.pop();
         }
         self.cur_native_callee = saved;
         self.cur_native_call = prev;
@@ -85,21 +83,20 @@ impl Model {
         // (`Gen::namespace_pair`). Interpreted code replaces no namespace
         // member (R-INTERP-NS, owner 2026-12-13; the runtime refuses it); a
         // host object's (`console`, CWN Q2; the stdio streams) it may patch.
-        if let Some((ns, key)) = self.ns_pair_of(call) {
-            if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] {
-                if identity.rsplit_once('.').is_some_and(|(n, k)| {
-                    crate::builtins::ns_by_name(n) == Some(ns) && k == self.atoms[key as usize]
-                }) {
-                    if crate::derive::callee::interp_patchable_host(ns, &self.atoms[key as usize]) {
-                        if self.interp_reachable() {
-                            crate::builtins::interp_replaced_pair_call(self, call);
-                        } else if self.interp_linked {
-                            self.ns_pair_replay.push(call);
-                        }
-                    }
-                    return;
+        if let Some((ns, key)) = self.ns_pair_of(call)
+            && let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize]
+            && identity.rsplit_once('.').is_some_and(|(n, k)| {
+                crate::builtins::ns_by_name(n) == Some(ns) && k == self.atoms[key as usize]
+            })
+        {
+            if crate::derive::callee::interp_patchable_host(ns, &self.atoms[key as usize]) {
+                if self.interp_reachable() {
+                    crate::builtins::interp_replaced_pair_call(self, call);
+                } else if self.interp_linked {
+                    self.ns_pair_replay.push(call);
                 }
             }
+            return;
         }
         if self.is_native_value(t) {
             return self.foreign_call(call, t, this_tok);
@@ -137,10 +134,10 @@ impl Model {
         };
         // A summarized parent's realm member called on a receiver: the
         // parent's summary (`summarized_member_call`).
-        if let Some(o) = this_tok {
-            if self.with_b(|m| builtins::summarized_member_call(m, t, o, call)) {
-                return;
-            }
+        if let Some(o) = this_tok
+            && self.with_b(|m| builtins::summarized_member_call(m, t, o, call))
+        {
+            return;
         }
         let native = self.native_frame(call, Some(t), |m| m.native_call(call, t, this_tok));
         if native {
@@ -420,14 +417,14 @@ impl Model {
             return;
         };
         self.activate(f, "call");
-        if let Some(pat) = crate::model::why_act() {
-            if self.funcs[f as usize].name.contains(pat.as_str()) {
-                let c = &self.calls[call as usize];
-                eprintln!(
-                    "perry: wpfacts: call {call} (result n{}, region n{}) binds {}",
-                    c.ret, c.region, self.funcs[f as usize].name
-                );
-            }
+        if let Some(pat) = crate::model::why_act()
+            && self.funcs[f as usize].name.contains(pat.as_str())
+        {
+            let c = &self.calls[call as usize];
+            eprintln!(
+                "perry: wpfacts: call {call} (result n{}, region n{}) binds {}",
+                c.ret, c.region, self.funcs[f as usize].name
+            );
         }
         if self.diagnostic.is_some() {
             self.diagnostic_reach(f, "call", call);
@@ -1326,14 +1323,13 @@ impl Model {
                     identity,
                     holder: None,
                 }) = self.toks[t as usize]
+                    && builtins::realm_global_constructor(identity)
                 {
-                    if builtins::realm_global_constructor(identity) {
-                        self.diagnostic_callee(call, t);
-                        self.with_native(call, |m, call| {
-                            builtins::construct_realm(m, identity, call, false)
-                        });
-                        return;
-                    }
+                    self.diagnostic_callee(call, t);
+                    self.with_native(call, |m, call| {
+                        builtins::construct_realm(m, identity, call, false)
+                    });
+                    return;
                 }
                 if t == TOP {
                     self.top_calls += 1;
@@ -1990,14 +1986,12 @@ impl Model {
         // A name-keyed fold's dispatch (`Gen::name_fold_call`): the helper
         // serves a receiver of its own kind itself, with no lookup: the body
         // the prototype method calls too (`name_fold_own`).
-        if let Some(&brand) = self.name_fold_calls.get(&call) {
-            if let TokKind::Obj(tm, _) = self.toks[t as usize] {
-                if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == brand)
-                {
-                    crate::builtins::name_fold_own(self, t, brand, key, call);
-                    return;
-                }
-            }
+        if let Some(&brand) = self.name_fold_calls.get(&call)
+            && let TokKind::Obj(tm, _) = self.toks[t as usize]
+            && matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == brand)
+        {
+            crate::builtins::name_fold_own(self, t, brand, key, call);
+            return;
         }
         // An array is never the iterator the iteration protocol steps or
         // closes: the step of the iterated value itself (`v.next()`,
@@ -2046,21 +2040,19 @@ impl Model {
         // called with its receiver. Its aliases use the very same model.
         // (A host object's key no rule describes: `builtins::ns_method`'s
         // last arm, `call_read_member`.)
-        if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
-            if builtins::namespace_native(self, t, *ns, &self.atoms[a as usize]).is_some()
-                || builtins::namespace_receiver_getter(self, t, &self.atoms[a as usize])
-            {
-                let callee = self.member_value(t, key);
-                self.bind_via(callee, call, t);
-                return;
-            }
+        if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key)
+            && (builtins::namespace_native(self, t, *ns, &self.atoms[a as usize]).is_some()
+                || builtins::namespace_receiver_getter(self, t, &self.atoms[a as usize]))
+        {
+            let callee = self.member_value(t, key);
+            self.bind_via(callee, call, t);
+            return;
         }
-        if self.ns_prim_call_wrong {
-            if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
-                if builtins::ns_prim_member(*ns, &self.atoms[a as usize]) {
-                    return;
-                }
-            }
+        if self.ns_prim_call_wrong
+            && let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key)
+            && builtins::ns_prim_member(*ns, &self.atoms[a as usize])
+        {
+            return;
         }
         // The formatter's `[util.inspect.custom]` hook on a realm object
         // (`format_jsvalue`, perry-runtime builtins/formatting.rs): an own
@@ -2071,29 +2063,28 @@ impl Model {
         // object under a key that may name it (a String key never does,
         // `key_shape`), the ordinary read's values. With none, nothing runs:
         // the runtime prints the object.
-        if let Key::Named(a) = key {
-            if self.protocol_calls.contains(&call)
-                && self.atoms[a as usize] == crate::model::INSPECT_CUSTOM_METHOD
-                && matches!(self.toks[t as usize], TokKind::Builtin(_))
-            {
-                let callee = self.node_l("builtin-inspect-hook");
-                self.load_from(t, t, key, callee);
-                self.bind_via(callee, call, t);
-                return;
-            }
+        if let Key::Named(a) = key
+            && self.protocol_calls.contains(&call)
+            && self.atoms[a as usize] == crate::model::INSPECT_CUSTOM_METHOD
+            && matches!(self.toks[t as usize], TokKind::Builtin(_))
+        {
+            let callee = self.node_l("builtin-inspect-hook");
+            self.load_from(t, t, key, callee);
+            self.bind_via(callee, call, t);
+            return;
         }
         // A missing intrinsic member calls exactly the ordinary read's
         // values, including program fields, getters and reopened chains.
         // No callable value means a TypeError, with no argument escape. The
         // global object under a key the program owns is such a member too
         // (`global_user_method`).
-        if let Key::Named(a) = key {
-            if builtins::undeclared(self, t, a) || builtins::global_user_method(self, t, a) {
-                let callee = self.node_l("builtin-member-read");
-                self.load_from(t, t, key, callee);
-                self.bind_via(callee, call, t);
-                return;
-            }
+        if let Key::Named(a) = key
+            && (builtins::undeclared(self, t, a) || builtins::global_user_method(self, t, a))
+        {
+            let callee = self.node_l("builtin-member-read");
+            self.load_from(t, t, key, callee);
+            self.bind_via(callee, call, t);
+            return;
         }
         // Own function-valued fields, then the prototype chain.
         let own = match key {
@@ -2109,11 +2100,11 @@ impl Model {
         // no longer shadows them (`flush_shadowed`).
         // ECMA-262 10.1.8.1 OrdinaryGet: a sure own data property is the
         // callee; the lookup ends at the object (`surely_own_data`).
-        if let Key::Named(a) = key {
-            if self.surely_own_data(t, a) {
-                self.note_own_stopped(t, t, a, ChainAct::Call(call));
-                return;
-            }
+        if let Key::Named(a) = key
+            && self.surely_own_data(t, a)
+        {
+            self.note_own_stopped(t, t, a, ChainAct::Call(call));
+            return;
         }
         match self.shadow_key(t, key) {
             Some(a) => {

@@ -173,63 +173,59 @@ fn net_block_list_method_name(prop: &str) -> Option<&'static [u8]> {
     not(target_os = "android")
 ))]
 pub(crate) fn dispatch_property(handle: i64, property_name: &str) -> Option<f64> {
-    if let Some(name) = net_socket_method_name(property_name) {
-        if unsafe { js_ext_net_is_socket_handle(handle) } != 0 {
-            return Some(bind_handle_method(handle, name));
-        }
+    if let Some(name) = net_socket_method_name(property_name)
+        && unsafe { js_ext_net_is_socket_handle(handle) } != 0
+    {
+        return Some(bind_handle_method(handle, name));
     }
 
-    if let Some(name) = net_server_method_name(property_name) {
-        if unsafe { js_ext_net_is_server_handle(handle) } != 0 {
-            return Some(bind_handle_method(handle, name));
-        }
+    if let Some(name) = net_server_method_name(property_name)
+        && unsafe { js_ext_net_is_server_handle(handle) } != 0
+    {
+        return Some(bind_handle_method(handle, name));
     }
 
-    if let Some(name) = net_block_list_method_name(property_name) {
-        if unsafe { js_ext_net_is_block_list_handle(handle) } != 0 {
-            return Some(bind_handle_method(handle, name));
-        }
+    if let Some(name) = net_block_list_method_name(property_name)
+        && unsafe { js_ext_net_is_block_list_handle(handle) } != 0
+    {
+        return Some(bind_handle_method(handle, name));
     }
 
-    if property_name == "listening" {
-        if unsafe { js_ext_net_is_server_handle(handle) } != 0 {
-            return Some(unsafe { js_net_server_get_listening(handle) });
-        }
+    if property_name == "listening" && unsafe { js_ext_net_is_server_handle(handle) } != 0 {
+        return Some(unsafe { js_net_server_get_listening(handle) });
     }
 
-    if matches!(property_name, "maxConnections" | "dropMaxConnection") {
-        if unsafe { js_ext_net_is_server_handle(handle) } != 0 {
-            return Some(match property_name {
-                "maxConnections" => unsafe { js_net_server_get_max_connections(handle) },
-                _ => unsafe { js_net_server_get_drop_max_connection(handle) },
-            });
-        }
+    if matches!(property_name, "maxConnections" | "dropMaxConnection")
+        && unsafe { js_ext_net_is_server_handle(handle) } != 0
+    {
+        return Some(match property_name {
+            "maxConnections" => unsafe { js_net_server_get_max_connections(handle) },
+            _ => unsafe { js_net_server_get_drop_max_connection(handle) },
+        });
     }
 
-    if property_name == "rules" {
-        if unsafe { js_ext_net_is_block_list_handle(handle) } != 0 {
-            let arr = unsafe { js_net_block_list_rules(handle) };
-            return Some(perry_runtime::js_nanbox_pointer(arr as i64));
-        }
+    if property_name == "rules" && unsafe { js_ext_net_is_block_list_handle(handle) } != 0 {
+        let arr = unsafe { js_net_block_list_rules(handle) };
+        return Some(perry_runtime::js_nanbox_pointer(arr as i64));
     }
 
-    if matches!(property_name, "address" | "family" | "port" | "flowlabel") {
-        if unsafe { js_ext_net_is_socket_address_handle(handle) } != 0 {
-            return Some(match property_name {
-                "address" => unsafe {
-                    perry_runtime::value::js_nanbox_string(
-                        js_net_socket_address_get_address(handle) as i64,
-                    )
-                },
-                "family" => unsafe {
-                    perry_runtime::value::js_nanbox_string(
-                        js_net_socket_address_get_family(handle) as i64
-                    )
-                },
-                "port" => unsafe { js_net_socket_address_get_port(handle) },
-                _ => unsafe { js_net_socket_address_get_flowlabel(handle) },
-            });
-        }
+    if matches!(property_name, "address" | "family" | "port" | "flowlabel")
+        && unsafe { js_ext_net_is_socket_address_handle(handle) } != 0
+    {
+        return Some(match property_name {
+            "address" => unsafe {
+                perry_runtime::value::js_nanbox_string(
+                    js_net_socket_address_get_address(handle) as i64
+                )
+            },
+            "family" => unsafe {
+                perry_runtime::value::js_nanbox_string(
+                    js_net_socket_address_get_family(handle) as i64
+                )
+            },
+            "port" => unsafe { js_net_socket_address_get_port(handle) },
+            _ => unsafe { js_net_socket_address_get_flowlabel(handle) },
+        });
     }
 
     None
@@ -323,9 +319,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
     method: &str,
     args: &[f64],
 ) -> Option<f64> {
-    if net_server_method_name(method).is_none() {
-        return None;
-    }
+    net_server_method_name(method)?;
 
     if js_ext_net_is_server_handle(handle) == 0 {
         return None;
@@ -375,15 +369,15 @@ pub(crate) unsafe fn dispatch_external_server_method(
         }
         "ref" | "unref" => nanbox_handle(handle),
         "getConnections" => {
-            if let Some(callback) = args.first().copied().map(unbox_to_i64) {
-                if callback >= 0x1000 {
-                    perry_runtime::closure::js_closure_call2(
-                        callback as *const perry_runtime::ClosureHeader,
-                        perry_runtime::closure::plain_call_receiver(),
-                        null(),
-                        js_net_server_get_connections(handle),
-                    );
-                }
+            if let Some(callback) = args.first().copied().map(unbox_to_i64)
+                && callback >= 0x1000
+            {
+                perry_runtime::closure::js_closure_call2(
+                    callback as *const perry_runtime::ClosureHeader,
+                    perry_runtime::closure::plain_call_receiver(),
+                    null(),
+                    js_net_server_get_connections(handle),
+                );
             }
             undefined()
         }

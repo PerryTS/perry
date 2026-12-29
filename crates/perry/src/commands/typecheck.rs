@@ -450,10 +450,11 @@ fn collect_untyped_from_stmt(stmt: &swc_ecma_ast::Stmt, positions: &mut Vec<(u32
             if let ast::Decl::Var(var_decl) = decl {
                 collect_untyped_from_var_decl(var_decl, positions);
             }
-            if let ast::Decl::Fn(fn_decl) = decl {
-                if fn_decl.function.return_type.is_none() && fn_decl.function.body.is_some() {
-                    positions.push((fn_decl.ident.span.lo.0, fn_decl.ident.sym.to_string()));
-                }
+            if let ast::Decl::Fn(fn_decl) = decl
+                && fn_decl.function.return_type.is_none()
+                && fn_decl.function.body.is_some()
+            {
+                positions.push((fn_decl.ident.span.lo.0, fn_decl.ident.sym.to_string()));
             }
         }
         ast::Stmt::Block(block) => {

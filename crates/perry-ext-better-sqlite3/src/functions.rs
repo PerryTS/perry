@@ -205,6 +205,10 @@ impl Function {
 
     /// The accumulator of a callback and its value, unless an error ended it.
     /// The first use sets the value of `start`.
+    #[allow(
+        clippy::mut_from_ref,
+        reason = "SQLite owns the memory of the accumulator, not `self`"
+    )]
     unsafe fn accumulator(
         &self,
         context: *mut sqlite3_context,
