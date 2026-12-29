@@ -45,8 +45,12 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
         callback.get_nanbox_f64(),
     ) as i64));
     let owner = crate::async_context::job_domain::JobDomain::new();
+    // The targets stay alive: only the seeded records are pending.
+    let mut targets = crate::gc::RootedSlice::new();
     for held in [41.0, 42.0] {
-        let target = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+        let target = scope
+            .root_raw_mut_ptr(crate::object::js_object_alloc(0, 0))
+            .held(&mut targets);
         js_finreg_register(
             registry.get_nanbox_f64(),
             crate::value::js_nanbox_pointer(target.get_raw_mut_ptr::<ObjectHeader>() as i64),

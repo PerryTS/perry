@@ -13,11 +13,14 @@ fn handle_stack_growth_preserves_every_moving_root_including_last() {
     for i in 0..count {
         let text = format!("moving handle payload number {i}");
         let ptr = crate::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-        roots.push(match i % 3 {
+        // A list of one: it has an entry on the handle stack on every target.
+        let mut list = crate::gc::RootedSlice::new();
+        list.push(match i % 3 {
             0 => scope.root_string_ptr(ptr),
             1 => scope.root_nanbox_u64(string_bits(ptr as usize)),
             _ => scope.root_raw_const_ptr(ptr),
         });
+        roots.push(list);
     }
     assert!(RuntimeHandleScope::capacity_for_tests() > capacity_before);
     let address = |i: usize, root: &RuntimeHandle<'_>| match i % 3 {
@@ -28,11 +31,11 @@ fn handle_stack_growth_preserves_every_moving_root_including_last() {
     let before: Vec<_> = roots
         .iter()
         .enumerate()
-        .map(|(i, h)| address(i, h))
+        .map(|(i, list)| address(i, &list[0]))
         .collect();
     gc_collect_minor();
     for (i, root) in roots.iter().enumerate() {
-        let after = address(i, root);
+        let after = address(i, &root[0]);
         assert!(
             crate::gc::kept_in_place(before[i], after),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"
@@ -46,15 +49,15 @@ fn handle_stack_growth_preserves_every_moving_root_including_last() {
     }
     // Grow again while these relocated handles remain live, then collect again.
     let capacity = RuntimeHandleScope::capacity_for_tests();
-    for i in 0..=capacity {
-        let _ = scope.root_nanbox_f64(i as f64);
-    }
+    let _grown: Vec<_> = (0..=capacity)
+        .map(|i| scope.root_nanbox_f64_slice(&[i as f64]))
+        .collect();
     assert!(RuntimeHandleScope::capacity_for_tests() > capacity);
     gc_collect_minor();
     for (i, root) in roots.iter().enumerate() {
         unsafe {
             assert_string_bytes(
-                address(i, root) as *const crate::StringHeader,
+                address(i, &root[0]) as *const crate::StringHeader,
                 format!("moving handle payload number {i}").as_bytes(),
             );
         }
@@ -97,8 +100,8 @@ fn handle_stack_real_throw_restores_live_outer_scope_and_ffi_roots() {
 );
         unsafe { assert_string_bytes(after, b"outer root across caught throw") };
     });
-    let tail = scope.root_nanbox_f64(23.0);
-    assert_eq!(tail.get_nanbox_f64(), 23.0);
+    let tail = scope.root_nanbox_f64_slice(&[23.0]);
+    assert_eq!(tail[0].get_nanbox_f64(), 23.0);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), base + 1);
 }
 

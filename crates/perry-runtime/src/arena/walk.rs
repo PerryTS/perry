@@ -965,39 +965,18 @@ pub(crate) fn nursery_tenured_bytes() -> usize {
     bytes
 }
 
-/// Walk only objects physically allocated in the old-generation arena.
-/// Dirty-page remembered scanning uses this to process old-gen modbuf
-/// pages without touching nursery or longlived blocks.
+/// Every old cell of the page heap with a written header of a walkable kind.
+/// The header says "old" (`pheap::is_old`), so the answer also holds inside a
+/// collection: a cell the running collection made old is one. `callback` must
+/// not allocate or collect.
 pub fn old_arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
-    use crate::gc::GcHeader;
-
-    OLD_ARENA.with(|arena| {
-        let arena = unsafe { &*arena.get() };
-        for block in &arena.blocks {
-            let mut offset = 0usize;
-            while offset < block.offset {
-                let aligned = (offset + 7) & !7;
-                if aligned >= block.offset {
-                    break;
-                }
-
-                let header_ptr = unsafe { block.data.add(aligned) };
-                let header = header_ptr as *const GcHeader;
-
-                unsafe {
-                    let total_size = (*header).size as usize;
-                    if total_size == 0 || total_size > block.size {
-                        break;
-                    }
-
-                    let obj_type = (*header).obj_type;
-                    if crate::gc::gc_type_is_arena_walkable(obj_type) {
-                        callback(header_ptr);
-                    }
-
-                    offset = aligned + total_size;
-                }
-            }
+    crate::pheap::for_each_cell(&mut |cell| unsafe {
+        let header = cell.header as *const crate::gc::GcHeader;
+        if *(cell.header as *const u64) != 0
+            && crate::pheap::is_old(cell.header)
+            && crate::gc::gc_type_is_arena_walkable((*header).obj_type)
+        {
+            callback(cell.header);
         }
     });
 }

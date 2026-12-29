@@ -217,6 +217,9 @@ impl Drop for MallocState {
                 .collect();
             crate::arena::thread_exit::release_freed_ranges(&ranges);
         }
+        // The page heap may still list some of these as remembered parents.
+        // Its state has no destructor, so it is there in either order.
+        crate::pheap::remset_retain(&mut |parent| crate::pheap::contains(parent as usize));
         self.free_all_tracked_objects();
     }
 }

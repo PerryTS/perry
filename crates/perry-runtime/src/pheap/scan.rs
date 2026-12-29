@@ -281,7 +281,7 @@ pub const NOHANDLES: u16 = 1024;
 pub const NOSHADOW: u16 = 2048;
 
 /// Every `PHEAP_SABOTAGE` word. The scan, the cycle and the heap each decode their own words from it.
-pub const SABOTAGE_WORDS: [&str; 21] = [
+pub const SABOTAGE_WORDS: [&str; 22] = [
     "noregs",
     "halfstack",
     "noheader",
@@ -303,6 +303,7 @@ pub const SABOTAGE_WORDS: [&str; 21] = [
     "fullread",
     "heldbound",
     "committed",
+    "deadparent",
 ];
 
 /// The words `PHEAP_SABOTAGE` names. A word that is not in `SABOTAGE_WORDS` ends the process: a run

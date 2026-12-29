@@ -543,23 +543,46 @@ fn arena_meta(arena: &crate::arena::Arena) -> Vec<(bool, usize, usize)> {
         .collect()
 }
 
-/// The arena walk names blocks in the order they were opened, and the system
-/// may map a later block below an earlier one.
+/// The forward verifier reads old page cells: a young child stored without a
+/// barrier is a missing edge, the same store with one is not.
 #[test]
-fn the_verifier_finds_an_owner_in_blocks_walked_in_any_address_order() {
-    let walked = vec![
-        (0x9000, 0x40),
-        (0x9040, 0x20),
-        (0x5000, 0x2020),
-        (0x7000, 0x18),
-    ];
-    let extents = crate::gc::verify::LiveExtents::new(walked);
-    assert_eq!(extents.enclosing(0x5228), Some(0x5000));
-    assert_eq!(extents.enclosing(0x7010), Some(0x7000));
-    assert_eq!(extents.enclosing(0x9058), Some(0x9040));
-    for outside in [0x4ff8, 0x7020, 0x7018, 0x9060] {
-        assert_eq!(extents.enclosing(outside), None, "{outside:#x}");
-    }
+fn the_verifier_sees_an_unrecorded_edge_of_an_old_page_cell() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _roots = ShadowAndGlobalRootResetGuard;
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    js_shadow_slot_set(0, ptr_bits(parent as usize));
+    let child = ptr_bits(young_leaf());
+    unsafe { *fields = child };
+    let missing = || crate::gc::verify::verify_old_to_young_edges_collect().missing_edges;
+    assert_eq!(missing(), 1, "the unrecorded edge must be reported");
+    js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, child);
+    assert_eq!(missing(), 0, "the recorded edge is covered");
+}
+
+/// A listed malloc parent that dies leaves the list before the malloc sweep
+/// frees it: the page pass that follows writes the header of every listed
+/// parent.
+#[test]
+fn a_dead_malloc_parent_leaves_the_remembered_list_before_it_is_freed() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let header = {
+        let parent = crate::gc::gc_malloc(std::mem::size_of::<u64>(), GC_TYPE_STRING);
+        unsafe { header_from_user_ptr(parent) }
+    };
+    crate::pheap::remember(header as *mut u8, header as usize);
+    assert!(crate::pheap::listed_parents().contains(&(header as usize)));
+    crate::gc::oldgen::sweep_malloc_objects();
+    assert!(
+        !crate::gc::malloc::gc_malloc_header_is_tracked(header as *const GcHeader),
+        "fixture: the sweep frees the parent"
+    );
+    assert!(
+        !crate::pheap::listed_parents().contains(&(header as usize)),
+        "the list names a freed malloc object"
+    );
 }
 
 /// `length = n` on an old array keeps the remembered edges of the survivors:

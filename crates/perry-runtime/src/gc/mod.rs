@@ -490,6 +490,11 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
 pub fn gen_gc_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
+    // The program was compiled without write barriers: its stores record no
+    // old-to-young edge, whatever this process's environment says.
+    if !barrier::generated_write_barriers_emitted() {
+        return false;
+    }
     *crate::once_init::get_or_init(&CACHED, || {
         // Generational minors are only sound with runtime write barriers:
         // minors black-leaf old parents and trust the remembered set for

@@ -48,6 +48,7 @@ pub use pass::{
     finish_full, finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark,
     test_mark,
 };
+pub(crate) use remset::listed_parents;
 pub use remset::{
     for_each_remembered, reads_slot, record_store, remember, remember_all, remset_keep, remset_len,
     remset_moved, remset_retain,
@@ -873,6 +874,14 @@ pub fn is_young_cell(addr: usize) -> bool {
 #[inline]
 pub fn is_old(header: *mut u8) -> bool {
     unsafe { *flags_of(header) & GC_FLAG_TENURED != 0 }
+}
+
+/// A full collection is running and the cell with this header is old at its
+/// end. `begin_full` cleared the marks, so the bit rows cannot say it for a
+/// cell the trace has not reached yet; the header does.
+#[inline]
+pub fn old_in_full(header: usize) -> bool {
+    heap().mode == Mode::Full && is_old(header as *mut u8)
 }
 
 /// The first page of the large run whose cell has this header, if it is one.

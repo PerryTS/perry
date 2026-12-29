@@ -23,8 +23,7 @@ struct Fixture {
     /// The `args` array whose element the getter overwrites.
     args: usize,
     /// The watched values: `a`'s default, `c`'s array and its element, the
-    /// non-string argument (complemented: a scan of the stack must not find it
-    /// in a copy of this struct).
+    /// non-string argument (complemented).
     default: usize,
     array: usize,
     element: usize,
@@ -45,6 +44,8 @@ struct Kept {
 thread_local! {
     static FIXTURE: Cell<Fixture> = Cell::new(Fixture::default());
     static KEPT: Cell<Kept> = Cell::new(Kept::default());
+    /// The getter's collection reads no stack word, and the getter throws.
+    static BLIND: Cell<bool> = const { Cell::new(false) };
 }
 
 fn object_value(obj: *mut crate::object::ObjectHeader) -> f64 {
@@ -73,7 +74,7 @@ extern "C" fn inert_getter(
 }
 
 /// `b.type`: drop the config's references to the watched values, then collect.
-extern "C" fn collecting_type_getter(
+extern "C-unwind" fn collecting_type_getter(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
@@ -88,7 +89,10 @@ extern "C" fn collecting_type_getter(
         crate::array::js_array_set_f64(fixture.args as *mut _, 0, undefined);
     }
     let dead = young_leaf();
-    crate::gc::cycle::scrub_dead_stack_below();
+    #[cfg(not(target_arch = "wasm32"))]
+    if BLIND.get() {
+        crate::pheap::scan::test_blind_scan();
+    }
     let before = gc_collection_count();
     let _ = gc_collect_minor();
     let alive = |addr| cell_generation(addr).is_some();
@@ -101,6 +105,9 @@ extern "C" fn collecting_type_getter(
             argument: alive(!fixture.argument),
         })
     });
+    if BLIND.get() {
+        crate::exception::test_throw(undefined);
+    }
     string_value("boolean")
 }
 
@@ -190,7 +197,8 @@ unsafe fn collecting_config() -> f64 {
     fixture.element = addr_of(element);
 
     let b = new_object(scope);
-    let getter = crate::closure::js_closure_alloc(crate::fn_info!(collecting_type_getter, 0), 0);
+    let getter =
+        crate::closure::js_closure_alloc(crate::fn_info!(unwind collecting_type_getter, 0), 0);
     define_getter(&b, "type", getter);
 
     let options = new_object(scope);
@@ -260,17 +268,33 @@ fn parse_args_alone_keeps_its_values_across_a_collecting_getter() {
     );
 }
 
-/// The same as a compiled program runs it: the stack is scanned and no list of
-/// live handles is visited. The parsed arguments are a list on the Rust heap,
-/// which only a held list makes a root.
+/// The parsed arguments are a list on the Rust heap, which only a held list
+/// makes a root: here the getter's collection reads no stack word and visits
+/// no list of live handles. The getter then throws, because the frames above
+/// it have lost their own handles.
 ///
 /// Red control: `PERRY_HELD_WORD_SABOTAGE=skip` (held words are not read).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn parse_args_keeps_a_parsed_argument_under_the_stack_scan() {
-    crate::pheap::scan::test_force_scan();
-    let kept = unsafe { run(false) };
-    assert!(kept.argument, "the parsed argument was freed: {kept:?}");
+fn parse_args_holds_its_parsed_arguments_in_a_list() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let config: crate::gc::HeldValues = std::iter::once(unsafe { collecting_config() }).collect();
+    BLIND.set(true);
+    let thrown =
+        crate::exception::catch_thrown(|| crate::util_parse_args::js_util_parse_args(config[0]));
+    assert!(thrown.is_err());
+    assert_eq!(
+        KEPT.get(),
+        Kept {
+            collected: true,
+            default: true,
+            array: true,
+            element: true,
+            argument: true,
+        }
+    );
 }
 
 #[test]
