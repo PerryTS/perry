@@ -155,6 +155,29 @@ fn nopromoslots_loses_the_old_child_of_a_promoted_cell() {
     });
 }
 
+/// A large cell born in the cycle and promoted there, named by an old object
+/// the marker has scanned already: only its promotion marks it.
+#[test]
+fn nobornmark_loses_a_large_cell_promoted_in_the_cycle() {
+    bites("nobornmark", cmark::SAB_NOBORNMARK, |sab| {
+        let _fixture = fixture();
+        start(0, sab);
+        assert!(cmark::step_words(usize::MAX));
+        let elements = LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8 + 64;
+        let large = ptr_bits(crate::array::js_array_alloc(elements as u32) as usize);
+        assert!(
+            crate::pheap::is_large_cell(header(large) as *mut u8),
+            "premise: large"
+        );
+        store(KEEP, large);
+        grow_old();
+        assert!(is_old(large), "promoted inside the cycle");
+        assert!(cmark::phase() == cmark::Phase::Marking);
+        end();
+        alive(large)
+    });
+}
+
 /// `Object.create(prototype)`, old, with the prototype named by its shape row
 /// only.
 fn object_of_an_unnamed_prototype() -> u64 {

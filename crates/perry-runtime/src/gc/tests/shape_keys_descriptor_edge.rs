@@ -544,40 +544,6 @@ fn synchronous_full_trace_retires_only_uncarried_semantic_shapes() {
     shapes::test_clear_shape_table();
 }
 
-/// Incremental full marking is sliced across mutator turns, so its receiver
-/// notes are deliberately not an exact liveness census. It may rotate the
-/// epoch, but it must leave uncarried retirement to a synchronous full trace.
-#[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: shape_found_again_in_a_cycle"]
-fn budgeted_full_trace_does_not_retire_from_a_partial_carrier_census() {
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    shapes::test_clear_shape_table();
-    crate::arena::arena_reset_all_blocks_to_zero();
-
-    let shape_id = build_unrooted_keyless_semantic_shape(0);
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    let mut first = JsGcStepResult::default();
-    assert_eq!(
-        js_gc_step_work_units(1, &mut first),
-        JS_GC_STEP_STATUS_ACTIVE
-    );
-    assert_eq!(first.collection_kind, GcCollectionKind::Full.ffi_code());
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert!(
-        shapes::test_descriptor_for_retained_word(LayoutWord(shape_id)).is_some(),
-        "#9726: a budgeted trace must not retire from its partial carrier notes"
-    );
-
-    collect_synchronous_full_trace();
-    assert!(
-        shapes::shape_is_retired(LayoutWord(shape_id)),
-        "the next complete full trace must retire the same uncarried descriptor"
-    );
-    shapes::test_clear_shape_table();
-}
-
 fn build_transition_cache_target_then_drop(slot: u32) -> (u32, u32) {
     // Model the process-lifetime module global that can birth the predecessor
     // again after no receiver currently carries it.

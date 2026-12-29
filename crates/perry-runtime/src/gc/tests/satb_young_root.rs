@@ -100,88 +100,11 @@ fn young_parent_cut_during_mark(sabotaged: bool) -> bool {
 }
 
 #[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
-fn a_young_parent_store_during_a_cycle_loses_no_snapshot_object() {
-    assert!(
-        young_parent_cut_during_mark(false),
-        "the young root region must keep `x`"
-    );
-}
-
-#[test]
 fn sabotaged_young_root_region_loses_the_object_the_young_parent_dropped() {
     assert!(
         !young_parent_cut_during_mark(true),
         "without the region scan nothing keeps `x`: the fixture must bite"
     );
-}
-
-/// Item (i): an old parent still logs the young words it drops while a cycle
-/// marks, and the drain shades them. A minor requested inside an open cycle
-/// finishes the cycle first (`gc_collect_minor_with_diagnostics`), whose end
-/// empties the log, so no logged young word outlives a copy.
-#[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nolog_is_caught and sabotage_noyoungsnap_is_caught"]
-fn an_old_parent_logs_the_young_words_it_drops_and_the_drain_shades_them() {
-    std::thread::spawn(|| unsafe {
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        reset_global_roots();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (p, p_fields) = alloc_old_test_object(2);
-        let (c, _) = alloc_nursery_test_object(0);
-        let (d, _) = alloc_old_test_object(0);
-        p_fields.write(ptr_bits(c as usize));
-        p_fields.add(1).write(ptr_bits(d as usize));
-        let mut next = ptr_bits(p as usize);
-        for _ in 0..64 {
-            let (o, o_fields) = alloc_old_test_object(1);
-            o_fields.write(next);
-            next = ptr_bits(o as usize);
-        }
-        let p_root = Box::into_raw(Box::new(next));
-        js_gc_register_global_root(p_root as i64);
-
-        let mut state = GcCycleState::new_full(trace_snapshot());
-        state.set_progress_kind(GcProgressKind::NormalIncremental);
-        for _ in 0..1000 {
-            if state.phase() != GcCyclePhase::BuildValidPointerSet {
-                break;
-            }
-            state.step(GcWorkBudget::bounded(1));
-        }
-        assert!(satb_marking());
-        // The young space is outside the budgeted full (R-YOUNG-OUT): the young
-        // `c` reads live from the snapshot on. Its old sibling `d` is the white
-        // word the drain must shade.
-        assert!(
-            is_marked(c as usize),
-            "premise: the young `c` is outside the cycle"
-        );
-        assert!(
-            !is_marked(d as usize),
-            "premise: the mark has not reached `d`"
-        );
-        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, NUMBER);
-        p_fields.write(NUMBER);
-        js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, NUMBER);
-        p_fields.add(1).write(NUMBER);
-        assert_eq!(
-            satb_logged_for_tests(),
-            vec![ptr_bits(c as usize), ptr_bits(d as usize)],
-            "an old parent logs every word it drops, young ones included"
-        );
-        assert_eq!(satb_drain(), 2);
-        assert!(
-            is_marked(d as usize),
-            "the drain shades the logged old word"
-        );
-        assert!(is_marked(c as usize), "the logged young word stays live");
-        let _ = state.run_to_completion();
-        drop(Box::from_raw(p_root));
-    })
-    .join()
-    .expect("young-log fixture thread must not panic")
 }
 
 /// Item (vii): a native id dropped from a slot is logged, so its provider

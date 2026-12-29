@@ -392,49 +392,6 @@ fn mutator_assist_work_units_scale_with_debt() {
     );
 }
 
-/// Allocate-black lifecycle: runtime-path allocations made while a budgeted
-/// cycle is in flight are born MARKED (from the FIRST build slice, not just
-/// the barrier window), and birth flags reset once the cycle completes.
-#[test]
-#[ignore = "opens a budgeted full, which the page heap has not; successor on the full marker branch: pheap sabotage_nobornmark_is_caught_by_an_old_birth and _by_a_promotion"]
-fn budgeted_cycle_allocations_are_born_marked_for_the_whole_cycle() {
-    let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
-    let _guard = CopyingNurseryTestGuard::new(1);
-    let trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_old_reclaim_pressure();
-
-    let live = live_test_string(b"birth_flags_live");
-    js_shadow_slot_set(0, string_bits(live));
-    for _ in 0..(GC_MUTATOR_ASSIST_WORK_UNITS * 4) {
-        let _ = young_leaf();
-    }
-    trigger_guard.make_arena_trigger_due();
-
-    // Start the budgeted cycle; it parks in BuildValidPointerSet after one
-    // bounded assist — BEFORE the mark barrier enables.
-    gc_check_trigger();
-    let mut status = JsGcStepResult::default();
-    assert_eq!(js_gc_step_status(&mut status), JS_GC_STEP_STATUS_ACTIVE);
-
-    let mid_cycle = young_leaf();
-    let header = unsafe { header_from_user_ptr(mid_cycle as *const u8) };
-    assert!(
-        unsafe { crate::gc::mark_state::flags(header) } & GC_FLAG_MARKED != 0,
-        "allocation during an active budgeted cycle must be born marked \
-         (raw-installed runtime buffers would otherwise be swept live)"
-    );
-
-    let completed = complete_budgeted_gc_cycle();
-    assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    let post_cycle = young_leaf();
-    let post_header = unsafe { header_from_user_ptr(post_cycle as *const u8) };
-    assert_eq!(
-        unsafe { crate::gc::mark_state::flags(post_header) } & GC_FLAG_MARKED,
-        0,
-        "birth flags must reset once the cycle completes"
-    );
-}
-
 /// #6228: array growth installs a PERMANENT forwarding stub at the old
 /// address; a stale pre-growth pointer held as the ONLY reference (the
 /// deforestation pass manufactures exactly this for direct calls) must keep
