@@ -384,23 +384,21 @@ pub(crate) fn build_and_run_link(
     } else {
         // MSVC link.exe / lld-link equivalents:
         //   /OPT:REF — drop unreferenced functions/data (= --gc-sections)
-        //   /OPT:ICF — fold identical COMDATs (= --icf=safe)
-        // These are documented as defaults under /RELEASE, but Perry doesn't
+        //   /OPT:NOICF — keep every COMDAT. The table of a function's landing pads is
+        //     its own `.xdata` section, found only because it follows the unwind info.
+        //     Folding two equal unwind infos gives both functions one table, and a
+        //     `catch` then resumes in the middle of an instruction.
+        // /OPT:REF is documented as a default under /RELEASE, but Perry does not
         // pass /RELEASE so the linker falls back to /OPT:NOREF, pulling in the
         // entire perry-stdlib archive even when only a fraction is used.
-        cmd.arg("/OPT:REF");
+        cmd.args(["/OPT:REF", "/OPT:NOICF"]);
         if debug_symbols {
             // `/DEBUG` makes lld-link emit a PDB next to the .exe from the
             // debug info already present in the input objects/libs. Without
             // it, perry binaries have no symbol table and a RUST_BACKTRACE
             // panic is an unreadable list of `<unknown>` — there is no other
             // way to diagnose a runtime crash in a compiled Windows app.
-            // Skip /OPT:ICF here: COMDAT folding collapses distinct
-            // identical-bodied functions to one symbol, which would make the
-            // very backtrace this flag exists to produce ambiguous.
             cmd.arg("/DEBUG");
-        } else {
-            cmd.arg("/OPT:ICF");
         }
     }
 
