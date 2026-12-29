@@ -287,6 +287,7 @@ pub(crate) fn register_runtime_handle_root_scanner_for_tests() {
 /// object, hiding a missing precise mark.
 pub(super) struct ConservativeScanDisabledGuard {
     prev: Option<crate::gc::ConservativeStackScanMode>,
+    _no_stack: crate::pheap::scan::NoStackGuard,
 }
 
 impl ConservativeScanDisabledGuard {
@@ -295,6 +296,7 @@ impl ConservativeScanDisabledGuard {
             prev: crate::gc::set_conservative_stack_scan_override(Some(
                 crate::gc::ConservativeStackScanMode::Disabled,
             )),
+            _no_stack: crate::pheap::scan::NoStackGuard::new(),
         }
     }
 }

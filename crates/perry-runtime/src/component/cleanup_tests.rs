@@ -159,6 +159,7 @@ fn a_live_borrow_keeps_its_owner_and_collection_queues_only_identity_after_movin
 
 #[test]
 fn finalization_registry_does_not_keep_an_unreachable_component_cycle_alive() {
+    let _no_stack = crate::pheap::scan::NoStackGuard::new();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

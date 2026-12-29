@@ -199,6 +199,14 @@ fn refill_slow(id: usize) {
                     // (`finish_full` writes its TENURED). Independent of main's birth colour.
                     let birth_in_gc = h.mode != super::Mode::Idle;
                     let e = if birth_in_gc { s + 1 } else { e };
+                    #[cfg(feature = "pheap-audit")]
+                    let e = if super::audit::every_alloc() {
+                        s + 1
+                    } else {
+                        e
+                    };
+                    #[cfg(feature = "pheap-audit")]
+                    super::audit::note_refill();
                     (*st).offset = hb + s * bytes;
                     (*st).run_start = (*st).offset;
                     (*st).limit = hb + e * bytes;

@@ -479,8 +479,15 @@ fn web_locks_reject_stolen(promises: Vec<*mut crate::promise::Promise>) {
     if promises.is_empty() {
         return;
     }
+    // The locks are out of the table: nothing else need name their promises.
+    let promises: crate::gc::HeldValues = promises
+        .into_iter()
+        .map(|promise| crate::value::js_nanbox_pointer(promise as i64))
+        .collect();
     let reason = web_locks_steal_reason();
-    for promise in promises {
+    let _reason = crate::gc::PinnedValue::new(reason);
+    for &promise in &promises {
+        let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
         crate::promise::js_promise_reject(promise, reason);
     }
 }
