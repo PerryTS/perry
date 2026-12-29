@@ -16,6 +16,8 @@ pub const CLASS_WORDS: [u16; SMALL_CLASSES] = [
     2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96,
     112, 128, 160, 192, 224, 256,
 ];
+/// Bytes from the bump state of one class to the next (`PERRY_PHEAP_STATES`).
+pub const STATE_BYTES: usize = 64;
 /// Class of an object by its size in words (index 0..=256).
 pub const CLASS_BY_WORDS: [u8; MAX_SMALL_BYTES / 8 + 1] = {
     let mut t = [0u8; MAX_SMALL_BYTES / 8 + 1];
