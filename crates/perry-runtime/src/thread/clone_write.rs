@@ -1370,7 +1370,7 @@ impl Writer<'_> {
     /// The parent `bits` of a class, or `None` when the receiving agent finds the
     /// same one by itself.
     unsafe fn class_parent(&mut self, bits: u64) -> Option<Box<SerializedValue>> {
-        let own = !JSValue::from_bits(bits).is_pointer()
+        let own = !crate::value::is_reference_bits(bits)
             || crate::object::is_function_prototype_object_value(f64::from_bits(bits));
         (!own).then(|| Box::new(self.value(bits)))
     }

@@ -631,7 +631,9 @@ impl<'s, 'm> Reader<'s, 'm> {
             let array = self.scope.root_raw_mut_ptr(array);
             for capture in captures {
                 let value = f64::from_bits(self.value(capture));
-                let grown = crate::array::js_array_push_f64(array.get_raw_mut_ptr(), value);
+                let grown = array.with_mut_ptr(|array: *mut crate::array::ArrayHeader| {
+                    crate::array::js_array_push_f64(array, value)
+                });
                 array.set_raw_mut_ptr(grown);
             }
             let caps = || {
