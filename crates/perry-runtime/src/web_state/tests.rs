@@ -88,6 +88,10 @@ fn visibility_reloads_between_sinks_on_nested_write_and_disposal() {
             "12: hidden=1"
         ]
     );
+    #[allow(
+        clippy::redundant_closure,
+        reason = "the callee is extern \"C\" and the slot holds a Rust fn"
+    )]
     ON_HIDDEN.set(Some(|| perry_web_dispose()));
     perry_ui_state_set(state, 0.0);
     assert_eq!(EVENTS.take(), ["11: hidden=1"]);

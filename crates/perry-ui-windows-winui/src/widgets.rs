@@ -749,7 +749,6 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_background_gradient(
     handle: i64,
     r1: f64,
@@ -814,7 +813,6 @@ pub fn set_border_width(handle: i64, value: f64) {
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_shadow(
     handle: i64,
     r: f64,

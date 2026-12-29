@@ -312,7 +312,7 @@ pub(crate) fn lower_worker_messaging_new(
     if class_name == "BroadcastChannel" {
         let callee = Box::new(Expr::PropertyGet {
             byte_end: 0,
-            byte_offset: byte_offset,
+            byte_offset,
             object: Box::new(Expr::NativeModuleRef("worker_threads".to_string())),
             property: class_name.to_string(),
         });
@@ -335,7 +335,7 @@ pub(crate) fn lower_worker_messaging_new(
         });
     }
     Ok(Expr::NativeMethodCall {
-        byte_offset: byte_offset,
+        byte_offset,
         module: "worker_threads".to_string(),
         class_name: None,
         object: None,
@@ -459,7 +459,7 @@ pub(crate) fn global_property_new_dynamic(name: &str, args: Vec<Expr>, byte_offs
         byte_end: 0,
         callee: Box::new(Expr::PropertyGet {
             byte_end: 0,
-            byte_offset: byte_offset,
+            byte_offset,
             object: Box::new(Expr::GlobalGet(0)),
             property: name.to_string(),
         }),

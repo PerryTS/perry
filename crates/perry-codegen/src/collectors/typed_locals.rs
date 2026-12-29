@@ -589,10 +589,12 @@ pub(crate) fn int32_writer_range(expr: &Expr) -> Option<(i64, i64)> {
     };
     if *op == BinaryOp::BitAnd {
         let mask = int32_writer_range(left).or_else(|| int32_writer_range(right));
-        if let Some((lo, hi)) = mask {
-            if lo == hi && lo >= 0 && hi <= i64::from(i32::MAX) {
-                return Some((0, hi));
-            }
+        if let Some((lo, hi)) = mask
+            && lo == hi
+            && lo >= 0
+            && hi <= i64::from(i32::MAX)
+        {
+            return Some((0, hi));
         }
     }
     let (lo, hi) = int32_writer_range(left)?;

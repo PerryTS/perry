@@ -545,6 +545,23 @@ pub unsafe extern "C" fn js_object_spread_fresh_leading(
     js_object_spread_fresh(f64::from_bits(crate::value::TAG_UNDEFINED), source, tail)
 }
 
+/// Does an `Object.assign` of `source` into a new object, with no prototype in
+/// the way, copy what a leading spread copies? The layout proves plain data
+/// keys only, so nothing the program wrote runs, and no key is `__proto__`,
+/// which an assignment does not define.
+pub(super) unsafe fn assigns_as_spread(source: f64) -> bool {
+    let Some((object, _, record)) = source_record(source) else {
+        return false;
+    };
+    let keys = ObjectKeys::new(
+        record.keys() as usize as *mut ArrayHeader,
+        record.logical_key_count(),
+    );
+    !overflow::has_overflow(object)
+        && !(0..keys.count())
+            .any(|at| crate::proto_key_guard::key_is_proto(f64::from_bits(keys.get(at).bits())))
+}
+
 /// The most keys [`accessor_spread`] collects before its result is born.
 const ACCESSOR_SPREAD_MAX_KEYS: u32 = 4096;
 

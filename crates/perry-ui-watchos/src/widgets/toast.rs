@@ -39,10 +39,10 @@ pub fn show(message: String) {
 /// either.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_active_text() -> *const std::ffi::c_char {
-    if let Ok(q) = TOAST_QUEUE.lock() {
-        if let Some(front) = q.front() {
-            return front.text.as_ptr();
-        }
+    if let Ok(q) = TOAST_QUEUE.lock()
+        && let Some(front) = q.front()
+    {
+        return front.text.as_ptr();
     }
     std::ptr::null()
 }
@@ -50,10 +50,10 @@ pub extern "C" fn perry_watchos_toast_active_text() -> *const std::ffi::c_char {
 /// Duration in ms of the front toast (0 if none).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toast_active_duration_ms() -> u32 {
-    if let Ok(q) = TOAST_QUEUE.lock() {
-        if let Some(front) = q.front() {
-            return front.duration_ms;
-        }
+    if let Ok(q) = TOAST_QUEUE.lock()
+        && let Some(front) = q.front()
+    {
+        return front.duration_ms;
     }
     0
 }

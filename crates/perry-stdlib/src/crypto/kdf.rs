@@ -866,7 +866,7 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
         return f64::from_bits(JSValue::undefined().bits());
     };
 
-    if key_length.is_some_and(|length| length as f64 != info.key_len as f64) {
+    if key_length.is_some_and(|length| length as f64 != info.key_len) {
         return f64::from_bits(JSValue::undefined().bits());
     }
     let mut iv_len = info.iv_len;
@@ -1404,7 +1404,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_sync(
     // Cap at the largest HKDF output across supported digests (255*64 for
     // sha512); per-digest over-length is rejected by `expand` below.
     let make = |bytes: &[u8]| -> *mut perry_runtime::buffer::BufferHeader {
-        let buf = perry_runtime::JSValue::from_bits(
+        perry_runtime::JSValue::from_bits(
             perry_runtime::buffer::bytes::from_slice(
                 perry_runtime::buffer::bytes::Brand::ArrayBuffer,
                 bytes,
@@ -1412,8 +1412,7 @@ pub unsafe extern "C" fn js_crypto_hkdf_sync(
             .to_bits(),
         )
         .as_pointer::<perry_runtime::buffer::BufferHeader>()
-        .cast_mut();
-        buf
+        .cast_mut()
     };
     if out_len == 0 || out_len > 255 * 64 {
         return make(&[]);

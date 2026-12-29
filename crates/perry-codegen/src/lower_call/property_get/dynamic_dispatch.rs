@@ -692,12 +692,12 @@ fn lower_instance_method_call(
         if let Some((map, _)) = proven.as_mut() {
             let reps: Vec<usize> = map.iter().map(|&(_, i)| i).collect();
             for (_, i) in map.iter_mut() {
-                if impl_owner[*i].is_none() {
-                    if let Some(&r) = reps.iter().find(|&&r| {
+                if impl_owner[*i].is_none()
+                    && let Some(&r) = reps.iter().find(|&&r| {
                         impl_owner[r].is_none() && implementors[r].1 == implementors[*i].1
-                    }) {
-                        *i = r;
-                    }
+                    })
+                {
+                    *i = r;
                 }
             }
         }
@@ -706,12 +706,12 @@ fn lower_instance_method_call(
         // below is unchanged.
         let typed_closed =
             typed_candidate && !crate::codegen::full_outline_ic_enabled() && proven.is_some();
-        if proven.is_none() && spread.is_none() {
-            if let Some(value) =
+        if proven.is_none()
+            && spread.is_none()
+            && let Some(value) =
                 class_switch::try_lower(ctx, object, property, args, call_byte_offset, member)?
-            {
-                return Ok(Some(value));
-            }
+        {
+            return Ok(Some(value));
         }
         if !implementors.is_empty() && (needs_dynamic_dispatch || typed_closed) {
             // #9417: the receiver is lowered FIRST — JS evaluation order requires
@@ -876,10 +876,10 @@ fn lower_instance_method_call(
                 .enumerate()
                 .filter(|&(i, _)| {
                     cased[i]
-                        && arms.as_ref().map_or(true, |a| a.contains(&i))
+                        && arms.as_ref().is_none_or(|a| a.contains(&i))
                         && proven
                             .as_ref()
-                            .map_or(true, |(map, _)| map.iter().any(|&(_, j)| j == i))
+                            .is_none_or(|(map, _)| map.iter().any(|&(_, j)| j == i))
                 })
                 .map(|(i, _)| (i, ctx.new_block(&format!("idispatch.case{i}"))))
                 .collect();
@@ -1148,12 +1148,13 @@ fn lower_instance_method_call(
     if spread.is_some() {
         return Ok(None);
     }
-    if !is_global && !is_builtin_receiver && !(needs_dynamic_dispatch || typed_candidate) {
-        if let Some(value) =
+    if !is_global
+        && !is_builtin_receiver
+        && !(needs_dynamic_dispatch || typed_candidate)
+        && let Some(value) =
             class_switch::try_lower(ctx, object, property, args, call_byte_offset, member)?
-        {
-            return Ok(Some(value));
-        }
+    {
+        return Ok(Some(value));
     }
     if let Some(class_name) = receiver_class {
         // Step 1: walk parent chain for the static method name.
@@ -1341,10 +1342,9 @@ fn lower_instance_method_call(
                     if let Some(&n) = ctx
                         .method_param_counts
                         .get(&(sub_name.clone(), property.to_string()))
+                        && n > max_explicit_arity
                     {
-                        if n > max_explicit_arity {
-                            max_explicit_arity = n;
-                        }
+                        max_explicit_arity = n;
                     }
                 }
             }

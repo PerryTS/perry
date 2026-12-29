@@ -10,7 +10,7 @@
 //!
 //! - `notification.rs` — perry/system `notificationSchedule({...})`
 //! - `fetch.rs`         — Web Fetch family (fetch / axios / Headers /
-//!                        Request / Response / blob / readable_stream)
+//!   Request / Response / blob / readable_stream)
 //!
 //! All three sub-modules + the core helpers are re-exported from the
 //! parent `lower_call` module so the existing `super::<name>` /
@@ -302,7 +302,7 @@ pub(crate) fn branch_values(
         .enumerate()
         .map(|(i, ty)| {
             ctx.block()
-                .phi(*ty, &[(&then_v[i], &then_end), (&else_v[i], &else_end)])
+                .phi(ty, &[(&then_v[i], &then_end), (&else_v[i], &else_end)])
         })
         .collect())
 }

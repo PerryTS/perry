@@ -257,10 +257,8 @@ pub(super) unsafe fn invoke_for(
             .expect("component value is JSON")
         }
     });
-    if !pending {
-        if let Some(array) = array_pointer(lifetime.get_nanbox_f64()) {
-            crate::array::js_array_set_f64(array, 0, 0.0);
-        }
+    if !pending && let Some(array) = array_pointer(lifetime.get_nanbox_f64()) {
+        crate::array::js_array_set_f64(array, 0, 0.0);
     }
     drop((input, request));
     match outcome {

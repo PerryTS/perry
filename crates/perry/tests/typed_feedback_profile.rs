@@ -1,5 +1,8 @@
 //! #8504: exercise real capture/replay, stale-input isolation and JS parity.
 #![cfg(unix)]
+#[path = "support/python.rs"]
+mod python;
+
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -62,7 +65,7 @@ fn capture_replay_guard_failure_and_semantic_parity() {
     let script =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/debug/typed_feedback_profile.py");
     success(
-        Command::new("python3")
+        python::command()
             .arg(&script)
             .current_dir(dir)
             .args([
@@ -78,7 +81,7 @@ fn capture_replay_guard_failure_and_semantic_parity() {
     );
     // Conversion is deterministic too, independent of output path.
     success(
-        Command::new("python3")
+        python::command()
             .arg(script)
             .current_dir(dir)
             .args([

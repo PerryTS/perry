@@ -600,17 +600,12 @@ fn born_seed_record(
         node: 1,
         flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
         facts: f::integrity_facts_key(
-            f::facts_finish(f::facts_fold_scalars(
-                f::list_identity(2, 0),
-                2,
-                2,
-                0,
-                0,
-                0,
-                0,
-                0,
-                0,
-            )),
+            f::facts_finish(f::facts_fold_scalars(perry_abi::facts::ScalarFacts {
+                list: f::list_identity(2, 0),
+                logical_key_count: 2,
+                live_inline_slot_count: 2,
+                ..Default::default()
+            })),
             0,
         ),
         // A bit this agent did not seed: birth must drop it.
@@ -945,17 +940,15 @@ fn born_constfn_seed_record(
         node: 1,
         flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
         facts: perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_constfn(
-            perry_abi::facts::facts_fold_scalars(
-                perry_abi::facts::list_identity(2, 0),
-                2,
-                2,
-                0,
-                perry_abi::ShapeObjectKind::Ordinary.code(),
-                0,
-                perry_abi::facts::PROTO_ID_DEFAULT,
-                0,
-                row.rep,
-            ),
+            perry_abi::facts::facts_fold_scalars(perry_abi::facts::ScalarFacts {
+                list: perry_abi::facts::list_identity(2, 0),
+                logical_key_count: 2,
+                live_inline_slot_count: 2,
+                kind_code: perry_abi::ShapeObjectKind::Ordinary.code(),
+                proto_id: perry_abi::facts::PROTO_ID_DEFAULT,
+                rep: row.rep,
+                ..Default::default()
+            }),
             [(1, 0)].into_iter(),
         )),
         colour_mask: [0; 2],
@@ -1432,17 +1425,12 @@ fn value_done_nodes(
 fn value_done_facts() -> u64 {
     use perry_abi::facts as f;
     f::integrity_facts_key(
-        f::facts_finish(f::facts_fold_scalars(
-            f::list_identity(2, 0),
-            2,
-            2,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        )),
+        f::facts_finish(f::facts_fold_scalars(perry_abi::facts::ScalarFacts {
+            list: f::list_identity(2, 0),
+            logical_key_count: 2,
+            live_inline_slot_count: 2,
+            ..Default::default()
+        })),
         0,
     )
 }

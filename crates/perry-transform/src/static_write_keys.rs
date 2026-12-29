@@ -283,10 +283,10 @@ fn rewrite(e: &mut Expr, unnamed: &BTreeSet<String>, constants: &Constants) {
         _ => return,
     };
     // A program's own `(undefined, k)` states nothing about `k`.
-    if is_named_key(key) {
-        if let Expr::Sequence(parts) = key.as_mut() {
-            **key = parts.pop().expect("a named key has two parts");
-        }
+    if is_named_key(key)
+        && let Expr::Sequence(parts) = key.as_mut()
+    {
+        **key = parts.pop().expect("a named key has two parts");
     }
     let unread = matches!(&**key, Expr::LocalGet(id) if constants.unread.contains(id));
     match constants.strings(key) {

@@ -111,6 +111,7 @@ fn protocol_step(
             site,
             region,
             fwd_of: None,
+            own_to: None,
         },
         move |m, tg, c| {
             m.protocol_calls.insert(c);

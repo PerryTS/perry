@@ -495,7 +495,6 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
 }
 
 #[inline]
-
 pub fn gen_gc_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
@@ -793,10 +792,10 @@ fn gc_collect_emergency_full() -> GcCollectOutcome {
 ///
 /// It is instead made *measurable* (`ConservativeScanSite::EmergencyReclaim`
 /// + a `PERRY_GC_DIAG` line), so "emergency reclaim never fires in practice"
-/// stops being an assumption. The long-term plan for this site is the
-/// statepoint work: with native stack maps a precise root set exists at *any* mapped PC, so an OOM-time
-/// collection would not need the scan at all. That is the only mechanism that
-/// removes this site, and it is not a deferral.
+///   stops being an assumption. The long-term plan for this site is the
+///   statepoint work: with native stack maps a precise root set exists at *any* mapped PC, so an OOM-time
+///   collection would not need the scan at all. That is the only mechanism that
+///   removes this site, and it is not a deferral.
 // Named in scripts/gc_call_effects/seeds.txt: must stay a symbol of its own.
 #[inline(never)]
 pub(crate) fn gc_try_emergency_reclaim() -> bool {
@@ -1283,7 +1282,7 @@ fn emit_gc_time_share_diag() {
 ///   reported separately so a heap-sized pause cannot hide inside the general
 ///   maximum.
 /// * `weak_records` / `weak_max_records_per_step` — FinalizationRegistry
-/// records scanned, and the worst single step's share of them (#7903).
+///   records scanned, and the worst single step's share of them (#7903).
 /// * `weak_steps_sliced` — steps that ended PARTWAY THROUGH a registry. **This
 ///   is the subject-was-live counter**: a run reporting zero has not exercised
 ///   the sliced path, whatever else it reports. A NONZERO value proves less

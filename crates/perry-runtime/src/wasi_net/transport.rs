@@ -113,13 +113,13 @@ pub unsafe fn tcp_listen(
     link: OwnerLink,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<super::abi::BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
     let core = bind(core, link, "listen")?;
     idle(core, "listen")?;
     let id = next_id();
-    let local = super::tcp_listen(id, core.route, addr, backlog, reuse_port, nodelay)?;
+    let local = super::tcp_listen(id, core.route, addr, backlog, options, nodelay)?;
     attach(core, link, id);
     Ok(local)
 }

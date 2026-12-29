@@ -384,23 +384,21 @@ pub(crate) fn build_and_run_link(
     } else {
         // MSVC link.exe / lld-link equivalents:
         //   /OPT:REF — drop unreferenced functions/data (= --gc-sections)
-        //   /OPT:ICF — fold identical COMDATs (= --icf=safe)
-        // These are documented as defaults under /RELEASE, but Perry doesn't
+        //   /OPT:NOICF — keep every COMDAT. The table of a function's landing pads is
+        //     its own `.xdata` section, found only because it follows the unwind info.
+        //     Folding two equal unwind infos gives both functions one table, and a
+        //     `catch` then resumes in the middle of an instruction.
+        // /OPT:REF is documented as a default under /RELEASE, but Perry does not
         // pass /RELEASE so the linker falls back to /OPT:NOREF, pulling in the
         // entire perry-stdlib archive even when only a fraction is used.
-        cmd.arg("/OPT:REF");
+        cmd.args(["/OPT:REF", "/OPT:NOICF"]);
         if debug_symbols {
             // `/DEBUG` makes lld-link emit a PDB next to the .exe from the
             // debug info already present in the input objects/libs. Without
             // it, perry binaries have no symbol table and a RUST_BACKTRACE
             // panic is an unreadable list of `<unknown>` — there is no other
             // way to diagnose a runtime crash in a compiled Windows app.
-            // Skip /OPT:ICF here: COMDAT folding collapses distinct
-            // identical-bodied functions to one symbol, which would make the
-            // very backtrace this flag exists to produce ambiguous.
             cmd.arg("/DEBUG");
-        } else {
-            cmd.arg("/OPT:ICF");
         }
     }
 
@@ -763,38 +761,37 @@ pub(crate) fn build_and_run_link(
                             .args(["--extern-only", "--defined-only"])
                             .arg(lib)
                             .output()
+                            && out.status.success()
                         {
-                            if out.status.success() {
-                                let text = String::from_utf8_lossy(&out.stdout);
-                                for line in text.lines() {
-                                    // llvm-nm format: "<addr> <type> <name>" e.g.
-                                    //   "00000000 T _js_array_alloc"
-                                    //   "00000000 B PERRY_CLASS_FIELD_INLINE_GUARD_DISABLED"
-                                    //   "00000000 D __imp_PERRY_CLASS_FIELD_INLINE_GUARD_DISABLED"
-                                    // We capture T (text), B (BSS), D (data), R (rodata) and
-                                    // skip the __imp_ PE-import stubs (the leading-underscore
-                                    // non-prefixed name is the actual export).
-                                    let mut parts = line.split_whitespace();
-                                    let _addr = parts.next();
-                                    let ty = parts.next();
-                                    let name_field = parts.next();
-                                    if let (Some(ty), Some(rest)) = (ty, name_field) {
-                                        if !matches!(ty, "T" | "B" | "D" | "R") {
-                                            continue;
-                                        }
-                                        let bare = rest.strip_prefix('_').unwrap_or(rest);
-                                        let export_name =
-                                            if let Some(stripped) = bare.strip_prefix("__imp_") {
-                                                stripped
-                                            } else {
-                                                bare
-                                            };
-                                        if export_name.starts_with("js_")
-                                            || export_name.starts_with("perry_")
-                                            || export_name.starts_with("PERRY_")
-                                        {
-                                            all_syms.insert(export_name.to_string());
-                                        }
+                            let text = String::from_utf8_lossy(&out.stdout);
+                            for line in text.lines() {
+                                // llvm-nm format: "<addr> <type> <name>" e.g.
+                                //   "00000000 T _js_array_alloc"
+                                //   "00000000 B PERRY_CLASS_FIELD_INLINE_GUARD_DISABLED"
+                                //   "00000000 D __imp_PERRY_CLASS_FIELD_INLINE_GUARD_DISABLED"
+                                // We capture T (text), B (BSS), D (data), R (rodata) and
+                                // skip the __imp_ PE-import stubs (the leading-underscore
+                                // non-prefixed name is the actual export).
+                                let mut parts = line.split_whitespace();
+                                let _addr = parts.next();
+                                let ty = parts.next();
+                                let name_field = parts.next();
+                                if let (Some(ty), Some(rest)) = (ty, name_field) {
+                                    if !matches!(ty, "T" | "B" | "D" | "R") {
+                                        continue;
+                                    }
+                                    let bare = rest.strip_prefix('_').unwrap_or(rest);
+                                    let export_name =
+                                        if let Some(stripped) = bare.strip_prefix("__imp_") {
+                                            stripped
+                                        } else {
+                                            bare
+                                        };
+                                    if export_name.starts_with("js_")
+                                        || export_name.starts_with("perry_")
+                                        || export_name.starts_with("PERRY_")
+                                    {
+                                        all_syms.insert(export_name.to_string());
                                     }
                                 }
                             }
@@ -1357,13 +1354,13 @@ pub(crate) fn build_and_run_link(
                     // For HarmonyOS, point cargo at the OHOS SDK's clang + sysroot
                     // so cc-rs and rustc's linker invocation actually use the
                     // cross-toolchain instead of falling back to the host `cc`.
-                    if is_harmonyos {
-                        if let Some(sdk) = super::super::library_search::find_harmonyos_sdk() {
-                            for (k, v) in
-                                super::super::library_search::harmonyos_cross_env(&sdk, target)
-                            {
-                                cargo_cmd.env(k, v);
-                            }
+                    if is_harmonyos
+                        && let Some(sdk) = super::super::library_search::find_harmonyos_sdk()
+                    {
+                        for (k, v) in
+                            super::super::library_search::harmonyos_cross_env(&sdk, target)
+                        {
+                            cargo_cmd.env(k, v);
                         }
                     }
                     // #1508: For Android, do the same with the NDK so cc-rs can
@@ -1372,14 +1369,12 @@ pub(crate) fn build_and_run_link(
                     // back to the host `cc` and fails with
                     // `failed to find tool "clang.exe"` on Windows (and
                     // architecturally-mismatched objects on Unix).
-                    if is_android {
-                        if let Some(ndk) = std::env::var_os("ANDROID_NDK_HOME") {
-                            for (k, v) in super::super::library_search::android_cross_env(
-                                std::path::Path::new(&ndk),
-                                target,
-                            ) {
-                                cargo_cmd.env(k, v);
-                            }
+                    if is_android && let Some(ndk) = std::env::var_os("ANDROID_NDK_HOME") {
+                        for (k, v) in super::super::library_search::android_cross_env(
+                            std::path::Path::new(&ndk),
+                            target,
+                        ) {
+                            cargo_cmd.env(k, v);
                         }
                     }
 
@@ -1392,12 +1387,11 @@ pub(crate) fn build_and_run_link(
                     // worker (where the dev's shell env doesn't transfer, but
                     // the uploaded perry.toml + dir do). If the env var is
                     // already set we re-export the same value — idempotent.
-                    if let Some(env_name) = target_config.frameworks_env.as_deref() {
-                        if let Some(dir) = resolve_optional_framework_dir(env_name, args_input) {
-                            if dir.is_dir() {
-                                cargo_cmd.env(env_name, &dir);
-                            }
-                        }
+                    if let Some(env_name) = target_config.frameworks_env.as_deref()
+                        && let Some(dir) = resolve_optional_framework_dir(env_name, args_input)
+                        && dir.is_dir()
+                    {
+                        cargo_cmd.env(env_name, &dir);
                     }
 
                     crate::commands::cargo_paths::remap_paths(
@@ -1512,36 +1506,36 @@ pub(crate) fn build_and_run_link(
             // var (local) or, when unset, the project-relative
             // `perry.toml [google_auth].framework_dir` (so a `perry publish`
             // worker build links the real SDK instead of the stub).
-            if let Some(env_name) = target_config.frameworks_env.as_deref() {
-                if !target_config.optional_frameworks.is_empty() {
-                    match resolve_optional_framework_dir(env_name, args_input) {
-                        Some(dir) if dir.is_dir() => {
-                            cmd.arg("-F").arg(&dir);
-                            for framework in &target_config.optional_frameworks {
-                                cmd.arg("-framework").arg(framework);
-                            }
-                            if let OutputFormat::Text = format {
-                                println!(
-                                    "Linking {} optional framework(s) for {} ({})",
-                                    target_config.optional_frameworks.len(),
-                                    native_lib.module,
-                                    dir.display()
-                                );
-                            }
+            if let Some(env_name) = target_config.frameworks_env.as_deref()
+                && !target_config.optional_frameworks.is_empty()
+            {
+                match resolve_optional_framework_dir(env_name, args_input) {
+                    Some(dir) if dir.is_dir() => {
+                        cmd.arg("-F").arg(&dir);
+                        for framework in &target_config.optional_frameworks {
+                            cmd.arg("-framework").arg(framework);
                         }
-                        Some(dir) => {
-                            if let OutputFormat::Text = format {
-                                println!(
-                                    "Skipping optional frameworks for {}: {:?} is not a directory",
-                                    native_lib.module,
-                                    dir.display()
-                                );
-                            }
+                        if let OutputFormat::Text = format {
+                            println!(
+                                "Linking {} optional framework(s) for {} ({})",
+                                target_config.optional_frameworks.len(),
+                                native_lib.module,
+                                dir.display()
+                            );
                         }
-                        None => {
-                            // Neither env var nor framework_dir → silent skip
-                            // (the wrapper's canImport fallback keeps linking).
+                    }
+                    Some(dir) => {
+                        if let OutputFormat::Text = format {
+                            println!(
+                                "Skipping optional frameworks for {}: {:?} is not a directory",
+                                native_lib.module,
+                                dir.display()
+                            );
                         }
+                    }
+                    None => {
+                        // Neither env var nor framework_dir → silent skip
+                        // (the wrapper's canImport fallback keeps linking).
                     }
                 }
             }
@@ -1572,28 +1566,27 @@ pub(crate) fn build_and_run_link(
             // Add pkg-config libraries
             for pkg in &target_config.pkg_config {
                 pkg_config::validate_pkg_config_name(pkg)?;
-                if let Ok(output) = Command::new("pkg-config").args(["--libs", pkg]).output() {
-                    if output.status.success() {
-                        let libs = String::from_utf8_lossy(&output.stdout);
-                        for flag in libs.split_whitespace() {
-                            cmd.arg(flag);
-                        }
+                if let Ok(output) = Command::new("pkg-config").args(["--libs", pkg]).output()
+                    && output.status.success()
+                {
+                    let libs = String::from_utf8_lossy(&output.stdout);
+                    for flag in libs.split_whitespace() {
+                        cmd.arg(flag);
                     }
                 }
             }
 
             for backend in &target_config.backends {
-                if !backend.available {
-                    if let (OutputFormat::Text, Some(reason)) =
+                if !backend.available
+                    && let (OutputFormat::Text, Some(reason)) =
                         (format, backend.unavailable_reason.as_deref())
-                    {
-                        println!(
-                            "Skipping {} backend for {}: {}",
-                            backend.backend.as_str(),
-                            native_lib.module,
-                            reason
-                        );
-                    }
+                {
+                    println!(
+                        "Skipping {} backend for {}: {}",
+                        backend.backend.as_str(),
+                        native_lib.module,
+                        reason
+                    );
                 }
             }
 
@@ -1640,12 +1633,12 @@ pub(crate) fn build_and_run_link(
                 }
                 for pkg in &backend.pkg_config {
                     pkg_config::validate_pkg_config_name(pkg)?;
-                    if let Ok(output) = Command::new("pkg-config").args(["--libs", pkg]).output() {
-                        if output.status.success() {
-                            let libs = String::from_utf8_lossy(&output.stdout);
-                            for flag in libs.split_whitespace() {
-                                cmd.arg(flag);
-                            }
+                    if let Ok(output) = Command::new("pkg-config").args(["--libs", pkg]).output()
+                        && output.status.success()
+                    {
+                        let libs = String::from_utf8_lossy(&output.stdout);
+                        for flag in libs.split_whitespace() {
+                            cmd.arg(flag);
                         }
                     }
                 }
@@ -1822,10 +1815,10 @@ pub(crate) fn build_and_run_link(
         }
     }
 
-    if let Some(script) = &android_exports_script {
-        if !android_companion_imports.is_empty() {
-            fs::write(script, android_exports_map(&android_companion_imports))?;
-        }
+    if let Some(script) = &android_exports_script
+        && !android_companion_imports.is_empty()
+    {
+        fs::write(script, android_exports_map(&android_companion_imports))?;
     }
 
     let mut link_cache_status = prepare_link_cache_status(

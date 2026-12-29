@@ -339,13 +339,13 @@ fn eval_unary(ctx: &Ctx, u: &ast::UnaryExpr, env_idx: usize) -> f64 {
     match u.op {
         TypeOf => {
             // `typeof missingIdent` must not throw.
-            if let ast::Expr::Ident(i) = u.arg.as_ref() {
-                if !env::is_bound(root_get(env_idx), &i.sym) && !global_has_own(ctx, &i.sym) {
-                    let special =
-                        matches!(&*i.sym, "undefined" | "NaN" | "Infinity" | "globalThis");
-                    if !special {
-                        return bridge::make_string("undefined");
-                    }
+            if let ast::Expr::Ident(i) = u.arg.as_ref()
+                && !env::is_bound(root_get(env_idx), &i.sym)
+                && !global_has_own(ctx, &i.sym)
+            {
+                let special = matches!(&*i.sym, "undefined" | "NaN" | "Infinity" | "globalThis");
+                if !special {
+                    return bridge::make_string("undefined");
                 }
             }
             let v = eval_expr(ctx, &u.arg, env_idx);
@@ -765,37 +765,37 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
         ast::Callee::Super(_) => throw_unsupported("super(…) call"),
         ast::Callee::Import(_) => throw_unsupported("dynamic import in interpreted code"),
     };
-    if let ast::Expr::Ident(ident) = callee.as_ref() {
-        if ident.sym.as_ref() == "eval" {
-            let resolved = eval_ident(ctx, "eval", env_idx);
-            let resolved_idx = root_push(resolved);
-            let intrinsic_eval = bridge::get_member(root_get(ctx.intrinsics_idx), "eval");
-            if root_get(resolved_idx).to_bits() != intrinsic_eval.to_bits() {
+    if let ast::Expr::Ident(ident) = callee.as_ref()
+        && ident.sym.as_ref() == "eval"
+    {
+        let resolved = eval_ident(ctx, "eval", env_idx);
+        let resolved_idx = root_push(resolved);
+        let intrinsic_eval = bridge::get_member(root_get(ctx.intrinsics_idx), "eval");
+        if root_get(resolved_idx).to_bits() != intrinsic_eval.to_bits() {
+            roots_truncate(resolved_idx);
+        } else {
+            let args = eval_args(ctx, &c.args, env_idx);
+            let source = args.first().copied().unwrap_or_else(bridge::undefined);
+            let Some(source) = bridge::read_string(source) else {
                 roots_truncate(resolved_idx);
-            } else {
-                let args = eval_args(ctx, &c.args, env_idx);
-                let source = args.first().copied().unwrap_or_else(bridge::undefined);
-                let Some(source) = bridge::read_string(source) else {
-                    roots_truncate(resolved_idx);
-                    return source;
-                };
-                if !ctx.strings_allowed {
-                    bridge::throw_eval_error(
-                        "Code generation from strings disallowed for this context",
-                    );
-                }
-                let result = super::eval_direct_in(
-                    &source,
-                    root_get(ctx.global_idx),
-                    root_get(ctx.intrinsics_idx),
-                    root_get(env_idx),
-                    root_get(ctx.variable_env_idx),
-                    ctx.strings_allowed,
-                    ctx.wasm_allowed,
+                return source;
+            };
+            if !ctx.strings_allowed {
+                bridge::throw_eval_error(
+                    "Code generation from strings disallowed for this context",
                 );
-                roots_truncate(resolved_idx);
-                return result;
             }
+            let result = super::eval_direct_in(
+                &source,
+                root_get(ctx.global_idx),
+                root_get(ctx.intrinsics_idx),
+                root_get(env_idx),
+                root_get(ctx.variable_env_idx),
+                ctx.strings_allowed,
+                ctx.wasm_allowed,
+            );
+            roots_truncate(resolved_idx);
+            return result;
         }
     }
     match callee.as_ref() {

@@ -247,12 +247,12 @@ fn perex_public_exec_and_test_share_lastindex_and_empty_match_behavior() {
     let receiver = regex(&scope, "a", "g");
     assert_eq!(test(&receiver, &input), 1);
     assert_eq!(
-        receiver.with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+        receiver.with_const_ptr(crate::regex::regex_last_index_offset),
         2
     );
     assert_eq!(test(&receiver, &input), 0);
     assert_eq!(
-        receiver.with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+        receiver.with_const_ptr(crate::regex::regex_last_index_offset),
         0
     );
     let result = exec(&receiver, &input);
@@ -271,7 +271,7 @@ fn perex_public_exec_and_test_share_lastindex_and_empty_match_behavior() {
     assert_eq!(bytes(item(&result, 0)), b"");
     assert_eq!(named(&result, "index"), 1.0);
     assert_eq!(
-        receiver.with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+        receiver.with_const_ptr(crate::regex::regex_last_index_offset),
         1
     );
 }
@@ -307,7 +307,7 @@ fn perex_public_throwing_lastindex_write_releases_native_scratch_and_roots() {
     let thrown = scope.root_nanbox_f64(thrown);
     assert_eq!(bytes(field(&thrown, "name")), b"TypeError");
     assert_eq!(
-        receiver.with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+        receiver.with_const_ptr(crate::regex::regex_last_index_offset),
         0
     );
 }

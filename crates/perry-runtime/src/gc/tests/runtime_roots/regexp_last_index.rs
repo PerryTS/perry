@@ -148,7 +148,7 @@ fn regexp_exec_survives_a_moving_minor_inside_the_lastindex_coercion() {
         );
     }
     let last_index =
-        re_handle.with_const_ptr::<RegExpHeader, _>(|p| crate::regex::regex_last_index_offset(p));
+        re_handle.with_const_ptr::<RegExpHeader, _>(crate::regex::regex_last_index_offset);
     assert_eq!(
         last_index, 15,
         "lastIndex must advance past the relocated match"

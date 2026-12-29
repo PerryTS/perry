@@ -73,7 +73,7 @@ fn build_two_key_object(slot: u32, prefix: &[u8]) {
         slot,
         ptr_bits(crate::object::js_object_alloc(0, 2) as usize),
     );
-    for suffix in [b'a', b'b'] {
+    for suffix in *b"ab" {
         let mut name = prefix.to_vec();
         name.push(suffix);
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
@@ -739,11 +739,8 @@ fn canonical_prefix_and_full_list_survive_element_rewrites() {
         crate::gc::kept_in_place(first_before, first_after),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
-    assert_eq!(
-        prefix.with_const_ptr(|a| crate::array::js_array_length(a)),
-        2
-    );
-    assert_eq!(full.with_const_ptr(|a| crate::array::js_array_length(a)), 3);
+    assert_eq!(prefix.with_const_ptr(crate::array::js_array_length), 2);
+    assert_eq!(full.with_const_ptr(crate::array::js_array_length), 3);
     for (i, expected) in ["moving_prefix_first", "moving_prefix_second"]
         .iter()
         .enumerate()

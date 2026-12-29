@@ -451,7 +451,7 @@ fn an_unreachable_key_exchange_object_is_dropped() {
                 crate::crypto::js_crypto_get_diffie_hellman(string("modp5")),
             ]
         };
-        let ids = objects.map(|object| perry_runtime::js_nanbox_get_pointer(object));
+        let ids = objects.map(perry_runtime::js_nanbox_get_pointer);
         for id in ids {
             assert!(handle_exists(id));
         }

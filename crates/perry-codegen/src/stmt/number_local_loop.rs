@@ -131,16 +131,15 @@ impl<'a> LoopFacts<'a> {
             Stmt::Let {
                 id, init, mutable, ..
             } => {
-                if !mutable {
-                    if let Some(
+                if !mutable
+                    && let Some(
                         init @ (Expr::IndexGet { .. }
                         | Expr::RegionOut { .. }
                         | Expr::Uint8ArrayGet { .. }
                         | Expr::BufferIndexGet { .. }),
                     ) = init
-                    {
-                        self.byte_results.push((*id, init));
-                    }
+                {
+                    self.byte_results.push((*id, init));
                 }
                 self.declared.insert(*id);
                 init.as_ref().is_none_or(|init| self.walk_expr(ctx, init))
@@ -381,14 +380,13 @@ fn admit_string_receivers(
         |e: &Expr| string_receiver_call(e).is_some_and(|(r, _)| receivers.contains(&r));
     // Read-only operand locals the function scope does not prove Numbers.
     for operand in &facts.number_operands {
-        if let Expr::LocalGet(id) = operand {
-            if !numbers.contains(id)
-                && plain(id)
-                && numeric_callbacks::plain_local(ctx, *id)
-                && !crate::type_analysis::is_numeric_expr(ctx, operand)
-            {
-                inputs.insert(*id);
-            }
+        if let Expr::LocalGet(id) = operand
+            && !numbers.contains(id)
+            && plain(id)
+            && numeric_callbacks::plain_local(ctx, *id)
+            && !crate::type_analysis::is_numeric_expr(ctx, operand)
+        {
+            inputs.insert(*id);
         }
     }
     let assumed: BTreeSet<u32> = numbers.union(inputs).copied().collect();

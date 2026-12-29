@@ -594,7 +594,7 @@ fn jsvalue_to_number(v: f64) -> f64 {
 ///   - a leading `undefined` (e.g. `setHours()`) coerces to NaN and makes
 ///     the Date Invalid;
 ///   - any supplied component that coerces to NaN makes the Date Invalid.
-/// The receiver cell is mutated in place; the numeric ms result is returned.
+///     The receiver cell is mutated in place; the numeric ms result is returned.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_date_apply_setter(
     date: f64,
@@ -955,7 +955,6 @@ pub extern "C" fn js_date_get_timezone_offset(timestamp: f64) -> f64 {
 /// Each override is an `Option<f64>`: `None` keeps the current field, `Some`
 /// replaces it (and a `Some(NaN)` makes the whole Date Invalid). `month` is
 /// **0-based** (JS convention), consistent with `js_date_apply_setter`.
-#[allow(clippy::too_many_arguments)]
 fn rebuild_with(
     date: f64,
     timestamp: f64,
@@ -1029,7 +1028,6 @@ fn rebuild_with(
 
 /// Local-time analogue of [`rebuild_with`]. Same `Option<f64>` override
 /// contract; `month` is 0-based.
-#[allow(clippy::too_many_arguments)]
 fn rebuild_local_with(
     date: f64,
     timestamp: f64,

@@ -59,7 +59,7 @@ pub(crate) fn namespace_callee(
     dropped: bool,
 ) -> Option<IntrinsicCallee> {
     use crate::model::BuiltinNs;
-    let named: Vec<Tok> = toks.iter().copied().collect();
+    let named: Vec<Tok> = toks.to_vec();
     // The namespace and member the site names.
     let (ns, member): (BuiltinNs, String) = if s.value_call {
         let mut ids = named.iter().filter_map(|&t| match m.toks[t as usize] {
@@ -143,7 +143,7 @@ pub(crate) fn namespace_callee(
     if a.is_some_and(|a| !crate::builtins::ns_chain_unstored(m, ns, a)) {
         return no("a store on the namespace's chain may reach the member");
     }
-    for (&(t, k), _) in m.native_writes.iter() {
+    for &(t, k) in m.native_writes.keys() {
         if t == TOP || !crate::builtins::global_object(m, t) {
             continue;
         }

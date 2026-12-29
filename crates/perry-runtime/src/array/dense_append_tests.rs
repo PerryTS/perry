@@ -1,8 +1,8 @@
 //! The bulk append states what element-by-element pushes state.
 
 use super::dense_append::{
-    append_dense_run, append_if_plain, dense_spread_birth, js_array_literal_push,
-    js_array_push_spread,
+    append_dense_run, append_if_plain, append_part, append_value, dense_spread_birth,
+    js_array_literal_push, js_array_push_spread,
 };
 use super::*;
 use crate::gc::{
@@ -293,5 +293,211 @@ fn an_array_that_is_not_plain_declines_the_run() {
             assert!(append_if_plain(list, source).is_none());
             assert_eq!(words(list), [7.0f64.to_bits()]);
         }
+    }
+}
+
+/// A copy of `values` whose layout is derived from its slots alone, by the
+/// funnel of the bulk mutators.
+unsafe fn derived(values: &[u64]) -> *mut ArrayHeader {
+    let array = js_array_alloc_with_length(values.len() as u32);
+    let elements = array_elements_ptr(array) as *mut u64;
+    for (i, &bits) in values.iter().enumerate() {
+        elements.add(i).write(bits);
+    }
+    rebuild_array_layout(array);
+    array
+}
+
+/// The words and the claims of `copy` are those of [`derived`], and its dense
+/// prefix is one it can prove.
+unsafe fn assert_copy(copy: *const ArrayHeader, values: &[u64], label: &str) {
+    let (words, claims, _) = state(copy);
+    let (twin, derived_claims, _) = state(derived(values));
+    assert_eq!((words, claims), (twin, derived_claims), "{label}");
+    super::element_kind::ek_verify(copy);
+}
+
+#[test]
+fn a_part_of_an_array_has_the_layout_of_its_own_slots() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    for run in &kinds() {
+        unsafe {
+            for prefix in [u32::MAX, 0] {
+                let source = build(run, 0);
+                (*source).ek_prefix = (*source).ek_prefix.min(prefix);
+                let len = (*source).length as i32;
+                for start in 0..=len {
+                    for end in start..=len {
+                        let part = js_array_slice(source, start, end);
+                        let values = &words(source)[start as usize..end as usize];
+                        assert_copy(part, values, &format!("{run:?} {start}..{end}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_part_keeps_the_dense_prefix_that_its_source_proves() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let source = build(&[object(), 1.0, object(), f64::from_bits(TAG_HOLE), 2.0], 0);
+        assert_eq!((*source).ek_prefix, 3);
+        assert_eq!((*js_array_slice(source, 1, 3)).ek_prefix, 2);
+        assert_eq!((*js_array_slice(source, 1, 5)).ek_prefix, 2);
+        assert_eq!((*js_array_slice(source, 3, 5)).ek_prefix, 0);
+        assert_eq!((*js_array_slice(source, 4, 5)).ek_prefix, 1);
+    }
+}
+
+#[test]
+fn a_concat_has_the_layout_of_its_own_slots() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let kinds = kinds();
+    for a in &kinds {
+        for b in &kinds {
+            for single in [f64::NAN, string(), f64::from_bits(TAG_UNDEFINED)] {
+                unsafe {
+                    let (x, y) = (build(a, 0), build(b, 0));
+                    let args = [
+                        crate::value::js_nanbox_pointer(y as i64),
+                        single,
+                        crate::value::js_nanbox_pointer(x as i64),
+                    ];
+                    for count in 0..=3 {
+                        let joined = js_array_concat_variadic(x, args.as_ptr(), count);
+                        let mut values = words(x);
+                        for &arg in &args[..count as usize] {
+                            if arg.to_bits() == single.to_bits() {
+                                values.push(arg.to_bits());
+                            } else {
+                                let part = (arg.to_bits() & crate::value::POINTER_MASK) as usize;
+                                values.extend(words(part as *const ArrayHeader));
+                            }
+                        }
+                        assert_copy(joined, &values, &format!("{a:?} {b:?} {single} {count}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn long_copies_state_the_same_and_leave_no_slack_unfilled() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        for value in [1.5, object(), f64::from_bits(TAG_NULL)] {
+            let source = build(&vec![value; 5000], 0);
+            let part = js_array_slice(source, 1, i32::MAX);
+            assert_copy(part, &words(source)[1..], "part");
+            assert_eq!((*part).ek_prefix, 4999);
+            let args = [crate::value::js_nanbox_pointer(source as i64)];
+            let joined = js_array_concat_variadic(part, args.as_ptr(), 1);
+            assert_copy(
+                joined,
+                &[&words(source)[1..], &words(source)].concat(),
+                "joined",
+            );
+            for copy in [part, joined] {
+                let slack = array_elements_ptr(copy) as *const u64;
+                for i in (*copy).length..(*copy).capacity {
+                    assert_eq!(*slack.add(i as usize), TAG_HOLE);
+                }
+            }
+        }
+    }
+}
+
+/// An old destination remembers the young elements of each kind of append.
+#[test]
+fn an_old_array_that_takes_a_run_keeps_its_young_elements() {
+    type Append = unsafe fn(*mut ArrayHeader, *const ArrayHeader);
+    let appends: [Append; 3] = [
+        |dest, source| unsafe { append_dense_run(dest, source, (*source).length) },
+        |dest, source| unsafe { append_part(dest, source, 0, (*source).length) },
+        |dest, source| unsafe {
+            for word in words(source).into_iter().filter(|&word| word != TAG_HOLE) {
+                append_value(dest, f64::from_bits(word));
+            }
+        },
+    ];
+    let sources: [fn(f64) -> Vec<f64>; 3] = [
+        |child| vec![child],
+        |child| vec![1.5, child],
+        |child| vec![child, f64::from_bits(TAG_HOLE), 1.5],
+    ];
+    for append in appends {
+        for source in sources {
+            let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+            let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            crate::gc::register_runtime_handle_root_scanner_for_tests();
+            let bytes = array_byte_size(4);
+            let kind = crate::gc::GC_TYPE_ARRAY;
+            let old =
+                crate::arena::arena_alloc_gc_old_born_tenured(bytes, 8, kind) as *mut ArrayHeader;
+            unsafe {
+                (*old).length = 0;
+                (*old).capacity = 4;
+                (*old).named = std::ptr::null_mut();
+                (*old).ek_prefix = 0;
+                (*old).ek_kind = 0;
+                for i in 0..4 {
+                    // GC_STORE_AUDIT(INIT): an unpublished array starts with holes.
+                    array_elements_ptr(old).add(i).write(TAG_HOLE);
+                }
+                set_array_numeric_layout(old, NumericArrayLayout::RawF64);
+                crate::gc::layout_init_pointer_free(old.cast());
+                assert!(crate::arena::pointer_in_old_gen(old as usize));
+                let child = js_array_push_f64(js_array_alloc(1), 42.0);
+                let young = source(crate::value::js_nanbox_pointer(child as i64));
+                let at = young.iter().position(|v| v.to_bits() >> 48 == 0x7FFD);
+                append(old, build(&young, 0));
+                let before = crate::gc::collections_run();
+                crate::gc::gc_collect_minor();
+                assert!(crate::gc::collections_run() > before);
+                let word = words(old)[at.expect("one element is an array")];
+                let kept = (word & crate::value::POINTER_MASK) as *const ArrayHeader;
+                assert!(
+                    crate::gc::kept_in_place(kept, child.cast_const()),
+                    "page heap: the element must name the same cell, and a collection must have reached it"
+                );
+                assert_eq!(js_array_get_f64(kept, 0), 42.0);
+            }
+        }
+    }
+}
+
+/// Only a plain array gives its slots to a copy: the rest answers through its
+/// own reads.
+#[test]
+fn a_source_that_is_not_plain_is_read_by_its_own_rules() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let whole = |source: *mut ArrayHeader| {
+            let argument = crate::value::js_nanbox_pointer(source as i64);
+            [
+                words(js_array_slice(source, 0, i32::MAX)),
+                words(js_array_concat_variadic(source, std::ptr::null(), 0)),
+                words(js_array_concat_variadic(js_array_alloc(0), &argument, 1)),
+            ]
+        };
+        // A list that moved to grow is read at its present head.
+        let (old, head) = moved(2);
+        for copy in whole(old) {
+            assert_eq!(copy, words(head));
+        }
+        // An array longer than its store keeps far elements by name.
+        let far = js_array_set_f64_extend(build(&[1.0], 0), 5_000_000, 2.0);
+        assert!((*far).length > (*far).capacity, "a sparse array");
+        let part = js_array_slice(far, 4_999_999, i32::MAX);
+        assert_eq!(words(part), [TAG_HOLE, 2.0f64.to_bits()]);
+        // A plain object is an array-like for `slice`, one element of `concat`.
+        let object = instance();
+        let joined = js_array_concat_variadic(build(&[1.0], 0), &object, 1);
+        assert_eq!(words(joined), [1.0f64.to_bits(), object.to_bits()]);
+        let raw = (object.to_bits() & crate::value::POINTER_MASK) as *const ArrayHeader;
+        assert_eq!((*js_array_slice(raw, 0, i32::MAX)).length, 0);
     }
 }

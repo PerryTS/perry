@@ -909,10 +909,10 @@ pub(super) fn call_method(
 }
 
 fn emit_via_method(target: f64, args: &[f64]) {
-    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none() {
-        if let Some((event, rest)) = args.split_first() {
-            let _ = emit_stream_event(target, *event, rest);
-        }
+    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none()
+        && let Some((event, rest)) = args.split_first()
+    {
+        let _ = emit_stream_event(target, *event, rest);
     }
 }
 
@@ -2098,7 +2098,6 @@ fn layout_symbol_set(
         let Some(layout) = super::instance_birth::instance_layout(obj) else {
             return false;
         };
-        let obj = obj as *mut crate::object::ObjectHeader;
         sym::store_own_data(obj, symbol, value.to_bits(), false)
             || sym::listed_slot(obj, symbol).is_some_and(|slot| {
                 super::instance_birth::create_absent(obj, (*layout).layout_id, slot, value)

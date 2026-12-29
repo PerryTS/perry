@@ -231,10 +231,10 @@ pub(crate) unsafe fn array_set_length_from_descriptor(
         if has_writable && new_writable {
             return false; // can't re-enable writability on a non-configurable prop
         }
-        if let Some(n) = new_len {
-            if n != old_len {
-                return false; // can't change the value of a non-writable length
-            }
+        if let Some(n) = new_len
+            && n != old_len
+        {
+            return false; // can't change the value of a non-writable length
         }
     }
 
@@ -419,22 +419,22 @@ pub(crate) unsafe fn define_array_property(
         } else {
             None
         };
-        if let Some(cur) = cur_attrs {
-            if !cur.configurable() {
-                let cur_accessor = super::get_accessor_descriptor(current_arr() as usize, key_name);
-                let cur_value = if cur_accessor.is_none() {
-                    crate::array::js_array_get_f64(current_arr(), index)
-                } else {
-                    f64::from_bits(crate::value::TAG_UNDEFINED)
-                };
-                if !super::object_ops::nonconfigurable_redefine_allowed(
-                    cur,
-                    cur_accessor,
-                    cur_value,
-                    descriptor,
-                ) {
-                    return Some(false);
-                }
+        if let Some(cur) = cur_attrs
+            && !cur.configurable()
+        {
+            let cur_accessor = super::get_accessor_descriptor(current_arr() as usize, key_name);
+            let cur_value = if cur_accessor.is_none() {
+                crate::array::js_array_get_f64(current_arr(), index)
+            } else {
+                f64::from_bits(crate::value::TAG_UNDEFINED)
+            };
+            if !super::object_ops::nonconfigurable_redefine_allowed(
+                cur,
+                cur_accessor,
+                cur_value,
+                descriptor,
+            ) {
+                return Some(false);
             }
         }
         if desc_has_get || desc_has_set {

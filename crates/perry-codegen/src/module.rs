@@ -128,6 +128,9 @@ pub struct LlModule {
     /// The compilation's runtime call-effect table, installed on every
     /// function this module defines. `None` outside a compilation (tests).
     thread_guards: Option<crate::codegen::thread_guard::ThreadGuards>,
+    /// This module's slots of which every agent has its own, for its walker
+    /// (`codegen::thread_guard`).
+    pub(crate) agent_slots: Vec<crate::codegen::thread_guard::AgentSlot>,
     gc_effects: Option<Arc<crate::gc_call_effects::GcEffects>>,
     /// Whether this module's own thread-locals use the local-exec model
     /// ([`Self::use_local_exec_tls`]). Module state: the output kind of the
@@ -223,6 +226,7 @@ impl LlModule {
             fn_infos: Rc::new(RefCell::new(crate::fn_info::FnInfoState::default())),
             gc_effects: None,
             thread_guards: None,
+            agent_slots: Vec::new(),
             local_exec_tls: false,
             function_spool: None,
             spool_finalizing: Rc::new(Cell::new(false)),
@@ -362,6 +366,10 @@ impl LlModule {
         self.thread_guards = Some(Default::default());
     }
 
+    pub(crate) fn has_thread_guards(&self) -> bool {
+        self.thread_guards.is_some()
+    }
+
     /// Guard slot `symbol` (without `@`), called `what` in its error. Nothing
     /// in a module without guards.
     pub(crate) fn guard_slot(
@@ -373,11 +381,44 @@ impl LlModule {
         let Some(guards) = self.thread_guards.clone() else {
             return;
         };
-        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read);
+        use crate::codegen::thread_guard::ReadGuard;
+        let read = if self.program_has_worker && read != ReadGuard::Free {
+            ReadGuard::Copy
+        } else {
+            read
+        };
+        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read, false);
         guards
             .borrow_mut()
             .entry(format!("@{symbol}"))
             .or_insert(guard);
+    }
+
+    /// Guard slots of which every agent has its own.
+    pub(crate) fn guard_agent_slots(&mut self, symbols: Vec<String>, what: &str) {
+        let Some(guards) = self.thread_guards.clone().filter(|_| !symbols.is_empty()) else {
+            return;
+        };
+        let read = crate::codegen::thread_guard::ReadGuard::Copy;
+        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read, true);
+        for symbol in symbols {
+            guards
+                .borrow_mut()
+                .insert(format!("@{symbol}"), guard.clone());
+        }
+    }
+
+    /// Note a slot this module defines that is a thread-local, so a perry/thread
+    /// worker starts with a copy in it. Nothing in a module without guards.
+    pub(crate) fn note_agent_slot(&mut self, symbol: &str, class_id: u32, index: i32) {
+        if self.thread_guards.is_some() {
+            self.agent_slots
+                .push(crate::codegen::thread_guard::AgentSlot {
+                    symbol: symbol.to_string(),
+                    class_id,
+                    index,
+                });
+        }
     }
 
     /// The call-effect table this module is compiled under.
@@ -985,6 +1026,31 @@ impl LlModule {
         }
     }
 
+    /// Has every agent its own instance of the slots that hold objects of its
+    /// heap and that code of any agent fills?
+    pub(crate) fn slots_per_agent(&self) -> bool {
+        self.program_has_worker || self.thread_guards.is_some()
+    }
+
+    /// A global of [`Self::slots_per_agent`].
+    pub(crate) fn add_agent_global(&mut self, name: &str, ty: LlvmType, init: &str) {
+        if self.slots_per_agent() {
+            self.add_thread_local_global(name, ty, init);
+        } else {
+            self.add_global(name, ty, init);
+        }
+    }
+
+    /// Declare an [`Self::add_agent_global`] that another module defines.
+    pub(crate) fn add_external_agent_global(&mut self, name: &str, ty: LlvmType) {
+        let tls = if self.slots_per_agent() {
+            "thread_local "
+        } else {
+            ""
+        };
+        self.add_external_declaration(format!("@{name} = external {tls}global {ty}"));
+    }
+
     /// `internal`-linkage sibling of [`Self::add_module_state_global`].
     pub fn add_internal_module_state_global(&mut self, name: &str, ty: LlvmType, init: &str) {
         if self.program_has_worker {
@@ -1113,7 +1179,7 @@ impl LlModule {
         });
         let known = global_symbol_name(&line)
             .is_some_and(|name| self.may_be_declared_external(name.trim_start_matches('@')));
-        if !defined && !(known && self.globals.iter().any(|existing| *existing == line)) {
+        if !defined && !(known && self.globals.contains(&line)) {
             self.globals.push(line);
         }
     }
@@ -1209,37 +1275,38 @@ impl LlModule {
     }
 
     fn push_global_definition(&self, ir: &mut String, line: &str) {
-        if let Some((name, rhs)) = line.split_once(" = ") {
-            if self.comdat_globals.contains(name) && !rhs.starts_with("external ") {
-                ir.push_str(&format!("${} = comdat any\n", &name[1..]));
-                // Wasm section bounds do not keep otherwise-unreferenced
-                // COMDAT atoms. Iteration is a real use; this directive marks
-                // the resolved symbol live without adding linear-memory data.
-                if self.target_triple.contains("wasm")
-                    && rhs
-                        .split_once(", section \"")
-                        .is_some_and(|(_, attrs)| attrs.starts_with("perry_atoms\""))
-                {
-                    ir.push_str(&format!("module asm \".no_dead_strip {}\"\n", &name[1..]));
-                }
-                // COFF section bounds do not retain unreferenced COMDATs.
-                // Atom iteration is a real use: retain one resolved symbol
-                // with a linker directive, without adding runtime data.
-                let image_atom = rhs.starts_with("weak_odr constant ")
-                    && rhs
-                        .split_once(", section \"")
-                        .is_some_and(|(_, attrs)| attrs.starts_with(".perryatm$m\""));
-                if self.target_triple.contains("windows")
-                    && (rhs.starts_with("weak_odr global ") || image_atom)
-                {
-                    ir.push_str(&format!(
-                        concat!(
-                            "module asm \".section .drectve,\\22yni\\22\\0A.ascii ",
-                            "\\22 /INCLUDE:{}\\22\\0A.text\"\n"
-                        ),
-                        &name[1..]
-                    ));
-                }
+        if let Some((name, rhs)) = line.split_once(" = ")
+            && self.comdat_globals.contains(name)
+            && !rhs.starts_with("external ")
+        {
+            ir.push_str(&format!("${} = comdat any\n", &name[1..]));
+            // Wasm section bounds do not keep otherwise-unreferenced
+            // COMDAT atoms. Iteration is a real use; this directive marks
+            // the resolved symbol live without adding linear-memory data.
+            if self.target_triple.contains("wasm")
+                && rhs
+                    .split_once(", section \"")
+                    .is_some_and(|(_, attrs)| attrs.starts_with("perry_atoms\""))
+            {
+                ir.push_str(&format!("module asm \".no_dead_strip {}\"\n", &name[1..]));
+            }
+            // COFF section bounds do not retain unreferenced COMDATs.
+            // Atom iteration is a real use: retain one resolved symbol
+            // with a linker directive, without adding runtime data.
+            let image_atom = rhs.starts_with("weak_odr constant ")
+                && rhs
+                    .split_once(", section \"")
+                    .is_some_and(|(_, attrs)| attrs.starts_with(".perryatm$m\""));
+            if self.target_triple.contains("windows")
+                && (rhs.starts_with("weak_odr global ") || image_atom)
+            {
+                ir.push_str(&format!(
+                    concat!(
+                        "module asm \".section .drectve,\\22yni\\22\\0A.ascii ",
+                        "\\22 /INCLUDE:{}\\22\\0A.text\"\n"
+                    ),
+                    &name[1..]
+                ));
             }
         }
         ir.push_str(line);
@@ -1865,10 +1932,10 @@ impl LlModule {
                     continue;
                 }
                 for nm in &global_refs[gi] {
-                    if let Some(&next) = global_index.get(nm.as_str()) {
-                        if need.insert(next) {
-                            work.push(next);
-                        }
+                    if let Some(&next) = global_index.get(nm.as_str())
+                        && need.insert(next)
+                    {
+                        work.push(next);
                     }
                 }
             }
@@ -1925,10 +1992,10 @@ impl LlModule {
         // must be in one object, or each object would hold a different group
         // of the same name and the linker would keep only one of them.
         for gi in 0..all_globals.len() {
-            if let Some(leader) = comdat_leader(all_globals[gi]) {
-                if let Some(&li) = global_index.get(leader.as_str()) {
-                    global_owners[gi] = global_owners[li];
-                }
+            if let Some(leader) = comdat_leader(all_globals[gi])
+                && let Some(&li) = global_index.get(leader.as_str())
+            {
+                global_owners[gi] = global_owners[li];
             }
         }
         // A function record (`crate::fn_record`) is tied to its body's own
@@ -1950,10 +2017,10 @@ impl LlModule {
             bucket_needs[bi].insert(gi);
             while let Some(gj) = work.pop() {
                 for nm in &global_refs[gj] {
-                    if let Some(&next) = global_index.get(nm.as_str()) {
-                        if bucket_needs[bi].insert(next) {
-                            work.push(next);
-                        }
+                    if let Some(&next) = global_index.get(nm.as_str())
+                        && bucket_needs[bi].insert(next)
+                    {
+                        work.push(next);
                     }
                 }
             }
@@ -1971,10 +2038,10 @@ impl LlModule {
             .collect();
         while let Some(gi) = work.pop() {
             for nm in &global_refs[gi] {
-                if let Some(&next) = global_index.get(nm.as_str()) {
-                    if bucket_needs[0].insert(next) {
-                        work.push(next);
-                    }
+                if let Some(&next) = global_index.get(nm.as_str())
+                    && bucket_needs[0].insert(next)
+                {
+                    work.push(next);
                 }
             }
         }

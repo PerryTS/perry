@@ -33,21 +33,20 @@ pub(crate) fn lower_let(
     let immutable = !mutable && !ctx.reassigned_locals.contains(&id);
     // R-U8-ARITH: a `const` of lane arithmetic read only inside lanes keeps
     // the integer pair; this declaration then stores the pair's value.
-    if ctx.u8_lane_let.take() == Some(id) && immutable {
-        if let Some(init) = init {
-            if crate::expr::u8_arith::lower_let(ctx, id, name, init, ty, mutable)? {
-                return Ok(());
-            }
-        }
+    if ctx.u8_lane_let.take() == Some(id)
+        && immutable
+        && let Some(init) = init
+        && crate::expr::u8_arith::lower_let(ctx, id, name, init, ty, mutable)?
+    {
+        return Ok(());
     }
     // R-U32-LANE: a `const` of an exact integer wider than int32 keeps the
     // integer in an i64 slot beside its own.
-    if immutable {
-        if let Some(init) = init {
-            if crate::expr::exact_local::lower_let(ctx, id, name, init, ty, mutable)? {
-                return Ok(());
-            }
-        }
+    if immutable
+        && let Some(init) = init
+        && crate::expr::exact_local::lower_let(ctx, id, name, init, ty, mutable)?
+    {
+        return Ok(());
     }
     // R-INT-OR-MISS: a binding whose every write is an integer-or-miss node
     // keeps the pair beside its own slot.
@@ -59,13 +58,13 @@ pub(crate) fn lower_let(
     // place are read with the offset and mask of this activation's slots, so a
     // loop that a suspension splits (its keys are a capture of the resumed
     // body) takes a snapshot instead.
-    if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
-        if let (perry_hir::Expr::LocalGet(recv), true) = (
+    if let Some(perry_hir::Expr::ForInKeys(recv)) = init
+        && let (perry_hir::Expr::LocalGet(recv), true) = (
             recv.as_ref(),
             immutable && !ctx.closure_captures.contains_key(&id),
-        ) {
-            ctx.for_in_keys_locals.insert(id, *recv);
-        }
+        )
+    {
+        ctx.for_in_keys_locals.insert(id, *recv);
     }
     // DYNP2 R4: the receiver copy and the loop key a body `o[k]` names.
     crate::expr::logical_collections::for_in_slot::note_let(ctx, id, init, immutable);
@@ -90,12 +89,12 @@ pub(crate) fn lower_let(
     // in a plain F64 alloca: no root slot, no barrier. Accumulators, the
     // map's other entries, are declared outside the clone, so a `Let` found
     // here is always one of those bindings.
-    if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned() {
-        if let Some(init) = init {
-            let value = crate::expr::lower_expr(ctx, init)?;
-            ctx.block().store(crate::types::DOUBLE, &value, &slot);
-            return Ok(());
-        }
+    if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned()
+        && let Some(init) = init
+    {
+        let value = crate::expr::lower_expr(ctx, init)?;
+        ctx.block().store(crate::types::DOUBLE, &value, &slot);
+        return Ok(());
     }
     // `let C = SomeClass` aliases the local `C` to the class
     // `SomeClass` for `new C()` site rerouting. The HIR lowers
@@ -125,48 +124,47 @@ pub(crate) fn lower_let(
             ctx.method_home_local = Some((id, false));
         }
     }
-    if !mutable && !ctx.reassigned_locals.contains(&id) {
-        if let Some(perry_hir::Expr::FuncRef(func_id)) = init {
-            ctx.local_func_ref_ids.insert(id, *func_id);
-        }
+    if !mutable
+        && !ctx.reassigned_locals.contains(&id)
+        && let Some(perry_hir::Expr::FuncRef(func_id)) = init
+    {
+        ctx.local_func_ref_ids.insert(id, *func_id);
     }
     record_imported_object_alias(ctx, id, init, mutable);
     // Record immutable literal metadata before the module-global and boxed
     // storage paths return. The loop/PIC matchers reason from the HIR local id,
     // so the storage representation does not change the const proof.
-    if !mutable {
-        if let Some(init_expr) = init {
-            if let perry_hir::Expr::String(value) = init_expr {
-                ctx.const_string_locals.insert(id, value.clone());
-            }
-            if let Some(value) = match init_expr {
-                perry_hir::Expr::Integer(value) => Some(*value as f64),
-                perry_hir::Expr::Number(value) if value.is_finite() => Some(*value),
-                _ => None,
-            } {
-                ctx.const_number_locals.insert(id, value);
-            }
-            // A bound option literal: its fields when no code can write the
-            // object before a call reads it, else `None` (an alias of one is
-            // the same object).
-            let bound = match init_expr {
-                perry_hir::Expr::LocalGet(other) => ctx.option_object_locals.get(other).cloned(),
-                e => crate::lower_call::extract_options_fields(ctx, e).map(Some),
-            };
-            if let Some(props) = bound {
-                let stable = ctx.option_stable_bindings.contains(&id);
-                ctx.option_object_locals
-                    .insert(id, props.filter(|_| stable));
-            }
-            // Structural allocation provenance, independent of annotations.
-            // Do not recognize factories by a parameter name or first argument:
-            // an arbitrary factory can return an array or other forwarded value.
-            if crate::expr::ordinary_object_allocation(ctx, init_expr) {
-                ctx.object_literal_locals.insert(id);
-            }
-            if let Some(kind) = crate::expr::collection_receiver::constructed_kind(ctx, init_expr) {
-                ctx.constructed_kind_locals.insert(id, kind);
-            }
+    if !mutable && let Some(init_expr) = init {
+        if let perry_hir::Expr::String(value) = init_expr {
+            ctx.const_string_locals.insert(id, value.clone());
+        }
+        if let Some(value) = match init_expr {
+            perry_hir::Expr::Integer(value) => Some(*value as f64),
+            perry_hir::Expr::Number(value) if value.is_finite() => Some(*value),
+            _ => None,
+        } {
+            ctx.const_number_locals.insert(id, value);
+        }
+        // A bound option literal: its fields when no code can write the
+        // object before a call reads it, else `None` (an alias of one is
+        // the same object).
+        let bound = match init_expr {
+            perry_hir::Expr::LocalGet(other) => ctx.option_object_locals.get(other).cloned(),
+            e => crate::lower_call::extract_options_fields(ctx, e).map(Some),
+        };
+        if let Some(props) = bound {
+            let stable = ctx.option_stable_bindings.contains(&id);
+            ctx.option_object_locals
+                .insert(id, props.filter(|_| stable));
+        }
+        // Structural allocation provenance, independent of annotations.
+        // Do not recognize factories by a parameter name or first argument:
+        // an arbitrary factory can return an array or other forwarded value.
+        if crate::expr::ordinary_object_allocation(ctx, init_expr) {
+            ctx.object_literal_locals.insert(id);
+        }
+        if let Some(kind) = crate::expr::collection_receiver::constructed_kind(ctx, init_expr) {
+            ctx.constructed_kind_locals.insert(id, kind);
         }
     }
     if let Some(init_expr) = init {
@@ -174,16 +172,15 @@ pub(crate) fn lower_let(
         crate::expr::record_local_value_alias_for_write(ctx, id, init_expr);
         record_array_length_snapshot(ctx, id, init_expr);
         ctx.guarded_discriminant_aliases.remove(&id);
-        if !mutable && !ctx.reassigned_locals.contains(&id) {
-            if let perry_hir::Expr::PropertyGet {
+        if !mutable
+            && !ctx.reassigned_locals.contains(&id)
+            && let perry_hir::Expr::PropertyGet {
                 object, property, ..
             } = init_expr
-            {
-                if let perry_hir::Expr::LocalGet(owner_id) = object.as_ref() {
-                    ctx.guarded_discriminant_aliases
-                        .insert(id, (*owner_id, property.clone()));
-                }
-            }
+            && let perry_hir::Expr::LocalGet(owner_id) = object.as_ref()
+        {
+            ctx.guarded_discriminant_aliases
+                .insert(id, (*owner_id, property.clone()));
         }
         if let Some(source_id) = native_i32_alias_source(init_expr) {
             ctx.native_i32_aliases.insert(id, source_id);
@@ -232,10 +229,10 @@ pub(crate) fn lower_let(
                 .insert(name.to_string(), template.clone());
         }
         Some(perry_hir::Expr::LocalGet(other_id)) => {
-            if let Some(other_name) = ctx.local_id_to_name.get(other_id).cloned() {
-                if let Some(resolved) = ctx.local_class_aliases.get(&other_name).cloned() {
-                    ctx.local_class_aliases.insert(name.to_string(), resolved);
-                }
+            if let Some(other_name) = ctx.local_id_to_name.get(other_id).cloned()
+                && let Some(resolved) = ctx.local_class_aliases.get(&other_name).cloned()
+            {
+                ctx.local_class_aliases.insert(name.to_string(), resolved);
             }
             // Also propagate the per-object field-class map: `let
             // O2 = O` should carry `O`'s known field→class
@@ -271,13 +268,12 @@ pub(crate) fn lower_let(
                 ctx.local_class_aliases
                     .insert(name.to_string(), property.clone());
             }
-            if let perry_hir::Expr::LocalGet(other_id) = object.as_ref() {
-                if let Some(fields) = ctx.local_class_field_aliases.get(other_id) {
-                    if let Some(class_name) = fields.get(property) {
-                        ctx.local_class_aliases
-                            .insert(name.to_string(), class_name.clone());
-                    }
-                }
+            if let perry_hir::Expr::LocalGet(other_id) = object.as_ref()
+                && let Some(fields) = ctx.local_class_field_aliases.get(other_id)
+                && let Some(class_name) = fields.get(property)
+            {
+                ctx.local_class_aliases
+                    .insert(name.to_string(), class_name.clone());
             }
         }
         _ => {}
@@ -296,18 +292,17 @@ pub(crate) fn lower_let(
         args,
         ..
     }) = init
+        && let Some(class) = ctx.classes.get(shape_name).copied()
     {
-        if let Some(class) = ctx.classes.get(shape_name).copied() {
-            let mut field_map: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            for (field, arg) in class.fields.iter().zip(args.iter()) {
-                if let perry_hir::Expr::ClassRef(class_name_ref) = arg {
-                    field_map.insert(field.name.clone(), class_name_ref.clone());
-                }
+        let mut field_map: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        for (field, arg) in class.fields.iter().zip(args.iter()) {
+            if let perry_hir::Expr::ClassRef(class_name_ref) = arg {
+                field_map.insert(field.name.clone(), class_name_ref.clone());
             }
-            if !field_map.is_empty() {
-                ctx.local_class_field_aliases.insert(id, field_map);
-            }
+        }
+        if !field_map.is_empty() {
+            ctx.local_class_field_aliases.insert(id, field_map);
         }
     }
 
@@ -318,18 +313,15 @@ pub(crate) fn lower_let(
     // through the same flat `[N x i32]` load path as an inline
     // `X[i][j]`. Only fires for non-mutable lets (reassignment would
     // invalidate the alias relationship).
-    if !mutable {
-        if let Some(
+    if !mutable
+        && let Some(
             perry_hir::Expr::IndexGet { object, index, .. }
             | perry_hir::Expr::RegionOut { object, index, .. },
         ) = init
-        {
-            if let perry_hir::Expr::LocalGet(const_id) = object.as_ref() {
-                if ctx.flat_const_arrays.contains_key(const_id) {
-                    crate::expr::bind_flat_const_row(ctx, id, *const_id, index)?;
-                }
-            }
-        }
+        && let perry_hir::Expr::LocalGet(const_id) = object.as_ref()
+        && ctx.flat_const_arrays.contains_key(const_id)
+    {
+        crate::expr::bind_flat_const_row(ctx, id, *const_id, index)?;
     }
     // Refine the declared type from the initializer when the
     // declared type is Any. The HIR's destructuring lowering
@@ -431,13 +423,11 @@ pub(crate) fn lower_let(
     if matches!(
         refined_ty,
         perry_hir::types::Type::Number | perry_hir::types::Type::Int32
-    ) {
-        if init.is_some_and(|e| {
-            !crate::type_analysis::is_numeric_expr(ctx, e)
-                || crate::type_analysis::numeric_proof_is_declared_only(ctx, e)
-        }) {
-            ctx.declared_only_numeric_locals.insert(id);
-        }
+    ) && init.is_some_and(|e| {
+        !crate::type_analysis::is_numeric_expr(ctx, e)
+            || crate::type_analysis::numeric_proof_is_declared_only(ctx, e)
+    }) {
+        ctx.declared_only_numeric_locals.insert(id);
     }
 
     // (#7854 also recorded the array/string half of this — a local whose
@@ -675,44 +665,42 @@ pub(crate) fn lower_let(
         perry_hir::Expr::Call { callee, args, .. }
         | perry_hir::Expr::RegionCall { callee, args, .. },
     ) = init
+        && ctx.fusible_uppercase_locals.contains(&id)
+        && args.is_empty()
+        && matches!(
+            callee.as_ref(),
+            perry_hir::Expr::PropertyGet { object, property, .. }
+                if is_string_expr(ctx, object) && property == "toUpperCase"
+        )
     {
-        if ctx.fusible_uppercase_locals.contains(&id)
-            && args.is_empty()
-            && matches!(
-                callee.as_ref(),
-                perry_hir::Expr::PropertyGet { object, property, .. }
-                    if is_string_expr(ctx, object) && property == "toUpperCase"
-            )
-        {
-            let perry_hir::Expr::PropertyGet { object, .. } = callee.as_ref() else {
-                unreachable!();
-            };
-            let source = lower_expr(ctx, object)?;
-            let source_slot = ctx.func.alloca_entry(DOUBLE);
-            // See the array-element slots below: the root bind is hoisted to
-            // function entry, so this alloca is a live root before the store
-            // below runs. Give it a decodable `undefined` first.
-            let source_undef =
-                crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-            ctx.func
-                .entry_allocas_push_store(DOUBLE, &source_undef, &source_slot);
-            ctx.block().store(DOUBLE, &source, &source_slot);
-            // #6968: the whole point of capturing the receiver here is that the
-            // source local may be overwritten afterwards — at which moment this
-            // alloca holds the ONLY reference to that string, across every
-            // collection until the fused consumer reads it. Same unrooted-alloca
-            // hole as the object/array field slots below.
-            crate::expr::root_scalar_replaced_slot(ctx, &source_slot, object);
-            let dummy_slot = ctx.func.alloca_entry(DOUBLE);
-            let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-            ctx.func
-                .entry_allocas_push_store(DOUBLE, &undef, &dummy_slot);
-            ctx.scalar_replaced_uppercase_sources
-                .insert(id, source_slot);
-            ctx.local_types.insert(id, refined_ty);
-            ctx.locals.insert(id, dummy_slot);
-            return Ok(());
-        }
+        let perry_hir::Expr::PropertyGet { object, .. } = callee.as_ref() else {
+            unreachable!();
+        };
+        let source = lower_expr(ctx, object)?;
+        let source_slot = ctx.func.alloca_entry(DOUBLE);
+        // See the array-element slots below: the root bind is hoisted to
+        // function entry, so this alloca is a live root before the store
+        // below runs. Give it a decodable `undefined` first.
+        let source_undef =
+            crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        ctx.func
+            .entry_allocas_push_store(DOUBLE, &source_undef, &source_slot);
+        ctx.block().store(DOUBLE, &source, &source_slot);
+        // #6968: the whole point of capturing the receiver here is that the
+        // source local may be overwritten afterwards — at which moment this
+        // alloca holds the ONLY reference to that string, across every
+        // collection until the fused consumer reads it. Same unrooted-alloca
+        // hole as the object/array field slots below.
+        crate::expr::root_scalar_replaced_slot(ctx, &source_slot, object);
+        let dummy_slot = ctx.func.alloca_entry(DOUBLE);
+        let undef = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        ctx.func
+            .entry_allocas_push_store(DOUBLE, &undef, &dummy_slot);
+        ctx.scalar_replaced_uppercase_sources
+            .insert(id, source_slot);
+        ctx.local_types.insert(id, refined_ty);
+        ctx.locals.insert(id, dummy_slot);
+        return Ok(());
     }
 
     // Scalar replacement: a literal-separator split whose result only has
@@ -723,112 +711,110 @@ pub(crate) fn lower_let(
         perry_hir::Expr::Call { callee, args, .. }
         | perry_hir::Expr::RegionCall { callee, args, .. },
     ) = init
+        && ctx.non_escaping_arrays.contains_key(&id)
+        && is_scalar_split(ctx, callee, args)
     {
-        if ctx.non_escaping_arrays.contains_key(&id) && is_scalar_split(ctx, callee, args) {
-            let perry_hir::Expr::PropertyGet { object, .. } = callee.as_ref() else {
-                unreachable!();
-            };
-            let used_indices = ctx
-                .non_escaping_array_used_indices
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            let slot_count = used_indices
-                .iter()
-                .max()
-                .map_or(0usize, |index| *index as usize + 1);
-            let existing = ctx.scalar_replaced_arrays.get(&id).cloned();
-            let mut slots = Vec::with_capacity(slot_count);
-            for i in 0..slot_count {
-                let slot = scalar_slot(ctx, existing.as_ref().and_then(|v| v.get(i)));
-                slots.push(slot);
-            }
-
-            let uppercase_source_slot = match object.as_ref() {
-                perry_hir::Expr::LocalGet(id) => {
-                    ctx.scalar_replaced_uppercase_sources.get(id).cloned()
-                }
-                _ => None,
-            };
-            let receiver_box = if let Some(source_slot) = &uppercase_source_slot {
-                ctx.block().load(DOUBLE, source_slot)
-            } else {
-                lower_expr(ctx, object)?
-            };
-            let delimiter_box = lower_expr(ctx, &args[0])?;
-            let receiver = {
-                let blk = ctx.block();
-                unbox_str_handle(blk, &receiver_box)
-            };
-            let delimiter = {
-                let blk = ctx.block();
-                unbox_str_handle(blk, &delimiter_box)
-            };
-            let length_only_indices = ctx
-                .non_escaping_array_length_only_indices
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            debug_assert!(
-                uppercase_source_slot.is_none()
-                    || used_indices
-                        .iter()
-                        .all(|index| length_only_indices.contains(index)),
-                "virtual uppercase split may only feed direct part-length reads"
-            );
-            let mut length_slots = std::collections::HashMap::new();
-            for index in used_indices {
-                if length_only_indices.contains(&index) {
-                    let runtime_fn = if uppercase_source_slot.is_some() {
-                        "js_string_to_upper_case_split_part_utf16_length"
-                    } else {
-                        "js_string_split_part_utf16_length"
-                    };
-                    let length = ctx.block().call(
-                        DOUBLE,
-                        runtime_fn,
-                        &[
-                            (I64, &receiver),
-                            (I64, &delimiter),
-                            (I32, &index.to_string()),
-                        ],
-                    );
-                    let length_slot = ctx.func.alloca_entry(DOUBLE);
-                    ctx.block().store(DOUBLE, &length, &length_slot);
-                    length_slots.insert(index, length_slot);
-                } else {
-                    let value = ctx.block().call(
-                        DOUBLE,
-                        "js_string_split_part_value",
-                        &[
-                            (I64, &receiver),
-                            (I64, &delimiter),
-                            (I32, &index.to_string()),
-                        ],
-                    );
-                    let part_slot = slots[index as usize].clone();
-                    ctx.block().store(DOUBLE, &value, &part_slot);
-                    // #6968: `js_string_split_part_value` hands back a fresh
-                    // heap string whose only reference is this alloca. There
-                    // is no HIR expression to gate on — the value is
-                    // synthesized by codegen — and it is always a string.
-                    crate::expr::root_scalar_replaced_slot_unconditional(ctx, &part_slot);
-                }
-            }
-            ctx.scalar_replaced_arrays.insert(id, slots);
-            if !length_slots.is_empty() {
-                ctx.scalar_replaced_split_part_lengths
-                    .insert(id, length_slots);
-            }
-            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
-            ctx.local_types
-                .insert(id, replaced_type(refined_ty, actual));
-            if !ctx.locals.contains_key(&id) {
-                let dummy_slot = ctx.func.alloca_entry(DOUBLE);
-                ctx.locals.insert(id, dummy_slot);
-            }
-            return Ok(());
+        let perry_hir::Expr::PropertyGet { object, .. } = callee.as_ref() else {
+            unreachable!();
+        };
+        let used_indices = ctx
+            .non_escaping_array_used_indices
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        let slot_count = used_indices
+            .iter()
+            .max()
+            .map_or(0usize, |index| *index as usize + 1);
+        let existing = ctx.scalar_replaced_arrays.get(&id).cloned();
+        let mut slots = Vec::with_capacity(slot_count);
+        for i in 0..slot_count {
+            let slot = scalar_slot(ctx, existing.as_ref().and_then(|v| v.get(i)));
+            slots.push(slot);
         }
+
+        let uppercase_source_slot = match object.as_ref() {
+            perry_hir::Expr::LocalGet(id) => ctx.scalar_replaced_uppercase_sources.get(id).cloned(),
+            _ => None,
+        };
+        let receiver_box = if let Some(source_slot) = &uppercase_source_slot {
+            ctx.block().load(DOUBLE, source_slot)
+        } else {
+            lower_expr(ctx, object)?
+        };
+        let delimiter_box = lower_expr(ctx, &args[0])?;
+        let receiver = {
+            let blk = ctx.block();
+            unbox_str_handle(blk, &receiver_box)
+        };
+        let delimiter = {
+            let blk = ctx.block();
+            unbox_str_handle(blk, &delimiter_box)
+        };
+        let length_only_indices = ctx
+            .non_escaping_array_length_only_indices
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        debug_assert!(
+            uppercase_source_slot.is_none()
+                || used_indices
+                    .iter()
+                    .all(|index| length_only_indices.contains(index)),
+            "virtual uppercase split may only feed direct part-length reads"
+        );
+        let mut length_slots = std::collections::HashMap::new();
+        for index in used_indices {
+            if length_only_indices.contains(&index) {
+                let runtime_fn = if uppercase_source_slot.is_some() {
+                    "js_string_to_upper_case_split_part_utf16_length"
+                } else {
+                    "js_string_split_part_utf16_length"
+                };
+                let length = ctx.block().call(
+                    DOUBLE,
+                    runtime_fn,
+                    &[
+                        (I64, &receiver),
+                        (I64, &delimiter),
+                        (I32, &index.to_string()),
+                    ],
+                );
+                let length_slot = ctx.func.alloca_entry(DOUBLE);
+                ctx.block().store(DOUBLE, &length, &length_slot);
+                length_slots.insert(index, length_slot);
+            } else {
+                let value = ctx.block().call(
+                    DOUBLE,
+                    "js_string_split_part_value",
+                    &[
+                        (I64, &receiver),
+                        (I64, &delimiter),
+                        (I32, &index.to_string()),
+                    ],
+                );
+                let part_slot = slots[index as usize].clone();
+                ctx.block().store(DOUBLE, &value, &part_slot);
+                // #6968: `js_string_split_part_value` hands back a fresh
+                // heap string whose only reference is this alloca. There
+                // is no HIR expression to gate on — the value is
+                // synthesized by codegen — and it is always a string.
+                crate::expr::root_scalar_replaced_slot_unconditional(ctx, &part_slot);
+            }
+        }
+        ctx.scalar_replaced_arrays.insert(id, slots);
+        if !length_slots.is_empty() {
+            ctx.scalar_replaced_split_part_lengths
+                .insert(id, length_slots);
+        }
+        let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+        ctx.local_types
+            .insert(id, replaced_type(refined_ty, actual));
+        if !ctx.locals.contains_key(&id) {
+            let dummy_slot = ctx.func.alloca_entry(DOUBLE);
+            ctx.locals.insert(id, dummy_slot);
+        }
+        return Ok(());
     }
 
     // Scalar replacement: if this Let binds a non-escaping array
@@ -837,86 +823,85 @@ pub(crate) fn lower_let(
     // load directly from the corresponding slot. See the
     // `collect_non_escaping_arrays` pass in collectors.rs for the
     // escape criteria.
-    if let Some(literal @ perry_hir::Expr::Array(elements, _)) = init {
-        if ctx.non_escaping_arrays.contains_key(&id) {
-            let n = elements.len();
-            let mut slots: Vec<String> = Vec::with_capacity(n);
-            // Initialize to `undefined` in the entry block, like the
-            // object-literal field slots below. `root_scalar_replaced_slot`
-            // binds a pointer-capable element's alloca as a GC root once at
-            // function entry, which makes the collector dereference it from
-            // entry onward — before the element store runs, and on paths where
-            // it never runs at all. An uninitialized alloca would feed the
-            // root-word decoder stack garbage.
-            let existing = ctx.scalar_replaced_arrays.get(&id).cloned();
-            for i in 0..n {
-                let slot = scalar_slot(ctx, existing.as_ref().and_then(|v| v.get(i)));
-                slots.push(slot);
-            }
-            // Evaluate each element expression first; store the
-            // result into its slot. Order matches source, so any
-            // side effects stay observable in the same sequence the
-            // heap-allocating path would have produced.
-            let used_indices = ctx
-                .non_escaping_array_used_indices
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            for (i, elem) in elements.iter().enumerate() {
-                let index_is_observed = used_indices.contains(&(i as u32));
-                // SNAP census: the element's parent is the literal.
-                let unused = !index_is_observed
-                    && crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
-                        lower_unused_expr(ctx, elem)
-                    })?;
-                if unused {
-                    continue;
-                }
-                let v = crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
-                    lower_expr(ctx, elem)
-                })?;
-                ctx.block().store(DOUBLE, &v, &slots[i]);
-                // #6968: same rooting hole as the object-literal fields —
-                // the element alloca is the only reference to a heap value
-                // stored here, and no HIR local names it.
-                let elem_slot = slots[i].clone();
-                crate::expr::root_scalar_replaced_slot(ctx, &elem_slot, elem);
-                let lowered = LoweredValue {
-                    semantic: SemanticKind::JsValue,
-                    rep: NativeRep::JsValue,
-                    llvm_ty: DOUBLE,
-                    value: v,
-                };
-                ctx.record_lowered_value_with_access_mode(
-                    "ScalarArrayLiteralInit",
-                    Some(id),
-                    "scalar_array_element_store",
-                    &lowered,
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    vec![format!("index={}", i)],
-                );
-            }
-            ctx.scalar_replaced_arrays.insert(id, slots);
-
-            // Register the local's type + a dummy slot so any surviving
-            // LocalGet (e.g. debug instrumentation, unrecognized
-            // expression shapes the collector conservatively rejected)
-            // still resolves; the actual scalar-replaced reads short-
-            // circuit before hitting this slot.
-            let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
-            ctx.local_types
-                .insert(id, replaced_type(refined_ty, actual));
-            if !ctx.locals.contains_key(&id) {
-                let dummy_slot = ctx.func.alloca_entry(DOUBLE);
-                ctx.locals.insert(id, dummy_slot);
-            }
-            return Ok(());
+    if let Some(literal @ perry_hir::Expr::Array(elements, _)) = init
+        && ctx.non_escaping_arrays.contains_key(&id)
+    {
+        let n = elements.len();
+        let mut slots: Vec<String> = Vec::with_capacity(n);
+        // Initialize to `undefined` in the entry block, like the
+        // object-literal field slots below. `root_scalar_replaced_slot`
+        // binds a pointer-capable element's alloca as a GC root once at
+        // function entry, which makes the collector dereference it from
+        // entry onward — before the element store runs, and on paths where
+        // it never runs at all. An uninitialized alloca would feed the
+        // root-word decoder stack garbage.
+        let existing = ctx.scalar_replaced_arrays.get(&id).cloned();
+        for i in 0..n {
+            let slot = scalar_slot(ctx, existing.as_ref().and_then(|v| v.get(i)));
+            slots.push(slot);
         }
+        // Evaluate each element expression first; store the
+        // result into its slot. Order matches source, so any
+        // side effects stay observable in the same sequence the
+        // heap-allocating path would have produced.
+        let used_indices = ctx
+            .non_escaping_array_used_indices
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        for (i, elem) in elements.iter().enumerate() {
+            let index_is_observed = used_indices.contains(&(i as u32));
+            // SNAP census: the element's parent is the literal.
+            let unused = !index_is_observed
+                && crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
+                    lower_unused_expr(ctx, elem)
+                })?;
+            if unused {
+                continue;
+            }
+            let v =
+                crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| lower_expr(ctx, elem))?;
+            ctx.block().store(DOUBLE, &v, &slots[i]);
+            // #6968: same rooting hole as the object-literal fields —
+            // the element alloca is the only reference to a heap value
+            // stored here, and no HIR local names it.
+            let elem_slot = slots[i].clone();
+            crate::expr::root_scalar_replaced_slot(ctx, &elem_slot, elem);
+            let lowered = LoweredValue {
+                semantic: SemanticKind::JsValue,
+                rep: NativeRep::JsValue,
+                llvm_ty: DOUBLE,
+                value: v,
+            };
+            ctx.record_lowered_value_with_access_mode(
+                "ScalarArrayLiteralInit",
+                Some(id),
+                "scalar_array_element_store",
+                &lowered,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+                vec![format!("index={}", i)],
+            );
+        }
+        ctx.scalar_replaced_arrays.insert(id, slots);
+
+        // Register the local's type + a dummy slot so any surviving
+        // LocalGet (e.g. debug instrumentation, unrecognized
+        // expression shapes the collector conservatively rejected)
+        // still resolves; the actual scalar-replaced reads short-
+        // circuit before hitting this slot.
+        let actual = perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Any));
+        ctx.local_types
+            .insert(id, replaced_type(refined_ty, actual));
+        if !ctx.locals.contains_key(&id) {
+            let dummy_slot = ctx.func.alloca_entry(DOUBLE);
+            ctx.locals.insert(id, dummy_slot);
+        }
+        return Ok(());
     }
 
     // Scalar replacement: if this Let binds a non-escaping object
@@ -924,80 +909,80 @@ pub(crate) fn lower_let(
     // unique field; PropertyGet/Set already resolve through
     // `ctx.scalar_replaced`, so no additional read path is needed.
     // See `collect_non_escaping_object_literals` in collectors.rs.
-    if let Some(literal @ perry_hir::Expr::Object(props)) = init {
-        if let Some(field_order) = ctx.non_escaping_object_literals.get(&id).cloned() {
-            let existing = ctx.scalar_replaced.get(&id).cloned();
-            let mut field_slots: std::collections::HashMap<String, String> =
-                std::collections::HashMap::with_capacity(field_order.len());
-            for fname in &field_order {
-                let slot = scalar_slot(ctx, existing.as_ref().and_then(|m| m.get(fname)));
-                field_slots.insert(fname.clone(), slot);
-            }
-
-            // Evaluate and store each property expression in source
-            // order — duplicate keys naturally do last-write-wins
-            // because they share a slot. Side effects of each value
-            // expression stay observable in declaration order.
-            let used_fields = ctx
-                .non_escaping_object_literal_used_fields
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            for (key, value_expr) in props {
-                // SNAP census: the field value's parent is the literal.
-                let unused = !used_fields.contains(key)
-                    && crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
-                        lower_unused_expr(ctx, value_expr)
-                    })?;
-                if unused {
-                    continue;
-                }
-                let v = crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
-                    lower_expr(ctx, value_expr)
-                })?;
-                if let Some(slot) = field_slots.get(key).cloned() {
-                    ctx.block().store(DOUBLE, &v, &slot);
-                    // #6968: the field alloca is this heap value's only
-                    // reference — there is no object for #6951/#6972's
-                    // handle rooting to cover — so bind it as a precise root.
-                    crate::expr::root_scalar_replaced_slot(ctx, &slot, value_expr);
-                    let lowered = LoweredValue {
-                        semantic: SemanticKind::JsValue,
-                        rep: NativeRep::JsValue,
-                        llvm_ty: DOUBLE,
-                        value: v,
-                    };
-                    ctx.record_lowered_value_with_access_mode(
-                        "ScalarObjectLiteralInit",
-                        Some(id),
-                        "scalar_object_field_store",
-                        &lowered,
-                        None,
-                        None,
-                        None,
-                        None,
-                        false,
-                        false,
-                        vec![format!("field={}", key)],
-                    );
-                }
-            }
-
-            ctx.scalar_replaced.insert(id, field_slots);
-
-            // Register type + dummy slot so any surviving LocalGet
-            // (conservative collector rejects are possible) resolves
-            // — the scalar-replaced PropertyGet/Set paths short-
-            // circuit before loading this slot.
-            let actual = perry_hir::types::Type::Object(Default::default());
-            ctx.local_types
-                .insert(id, replaced_type(refined_ty, actual));
-            if !ctx.locals.contains_key(&id) {
-                let dummy_slot = ctx.func.alloca_entry(DOUBLE);
-                ctx.locals.insert(id, dummy_slot);
-            }
-            return Ok(());
+    if let Some(literal @ perry_hir::Expr::Object(props)) = init
+        && let Some(field_order) = ctx.non_escaping_object_literals.get(&id).cloned()
+    {
+        let existing = ctx.scalar_replaced.get(&id).cloned();
+        let mut field_slots: std::collections::HashMap<String, String> =
+            std::collections::HashMap::with_capacity(field_order.len());
+        for fname in &field_order {
+            let slot = scalar_slot(ctx, existing.as_ref().and_then(|m| m.get(fname)));
+            field_slots.insert(fname.clone(), slot);
         }
+
+        // Evaluate and store each property expression in source
+        // order — duplicate keys naturally do last-write-wins
+        // because they share a slot. Side effects of each value
+        // expression stay observable in declaration order.
+        let used_fields = ctx
+            .non_escaping_object_literal_used_fields
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        for (key, value_expr) in props {
+            // SNAP census: the field value's parent is the literal.
+            let unused = !used_fields.contains(key)
+                && crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
+                    lower_unused_expr(ctx, value_expr)
+                })?;
+            if unused {
+                continue;
+            }
+            let v = crate::expr::snap_env_site::operand_of(ctx, literal, |ctx| {
+                lower_expr(ctx, value_expr)
+            })?;
+            if let Some(slot) = field_slots.get(key).cloned() {
+                ctx.block().store(DOUBLE, &v, &slot);
+                // #6968: the field alloca is this heap value's only
+                // reference — there is no object for #6951/#6972's
+                // handle rooting to cover — so bind it as a precise root.
+                crate::expr::root_scalar_replaced_slot(ctx, &slot, value_expr);
+                let lowered = LoweredValue {
+                    semantic: SemanticKind::JsValue,
+                    rep: NativeRep::JsValue,
+                    llvm_ty: DOUBLE,
+                    value: v,
+                };
+                ctx.record_lowered_value_with_access_mode(
+                    "ScalarObjectLiteralInit",
+                    Some(id),
+                    "scalar_object_field_store",
+                    &lowered,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    false,
+                    vec![format!("field={}", key)],
+                );
+            }
+        }
+
+        ctx.scalar_replaced.insert(id, field_slots);
+
+        // Register type + dummy slot so any surviving LocalGet
+        // (conservative collector rejects are possible) resolves
+        // — the scalar-replaced PropertyGet/Set paths short-
+        // circuit before loading this slot.
+        let actual = perry_hir::types::Type::Object(Default::default());
+        ctx.local_types
+            .insert(id, replaced_type(refined_ty, actual));
+        if !ctx.locals.contains_key(&id) {
+            let dummy_slot = ctx.func.alloca_entry(DOUBLE);
+            ctx.locals.insert(id, dummy_slot);
+        }
+        return Ok(());
     }
 
     if super::let_scalar_new::try_lower_scalar_replaced_new(ctx, id, name, init, &refined_ty)? {
@@ -1017,15 +1002,14 @@ pub(crate) fn lower_let(
         ctx.local_types.insert(id, refined_ty.clone());
         // A function binding initialized at link time already holds its
         // function, or whatever a cycle partner made the module assign since.
-        if let Some(perry_hir::Expr::FuncRef(func)) = init {
-            if ctx
+        if let Some(perry_hir::Expr::FuncRef(func)) = init
+            && ctx
                 .strings
                 .link_function_bindings
                 .get(&id)
                 .is_some_and(|(linked, _, _)| linked == func)
-            {
-                return Ok(());
-            }
+        {
+            return Ok(());
         }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
@@ -1364,14 +1348,14 @@ pub(crate) fn lower_let(
                 crate::expr::store_canonical_local_from_double(ctx, id, &v, Some(init_expr));
             }
         }
-        if !mutable {
-            if let Some(value) = init.and_then(|expr| match expr {
+        if !mutable
+            && let Some(value) = init.and_then(|expr| match expr {
                 perry_hir::Expr::Integer(value) => Some(*value as f64),
                 perry_hir::Expr::Number(value) if value.is_finite() => Some(*value),
                 _ => None,
-            }) {
-                ctx.const_number_locals.insert(id, value);
-            }
+            })
+        {
+            ctx.const_number_locals.insert(id, value);
         }
         return Ok(());
     }
@@ -1396,11 +1380,12 @@ pub(crate) fn lower_let(
         && !ctx.repsel_str_ineligible_locals.contains(&id)
         && !ctx.i32_counter_slots.contains_key(&id);
     let canonical_str = canonical_str_value_eligible && ctx.repsel_context_allows_canonical_str;
-    if canonical_str_value_eligible && !canonical_str && crate::expr::canonical_str_locals_enabled()
+    if canonical_str_value_eligible
+        && !canonical_str
+        && crate::expr::canonical_str_locals_enabled()
+        && let Some(rule) = ctx.repsel_context_denial
     {
-        if let Some(rule) = ctx.repsel_context_denial {
-            crate::expr::deny_canonical_context(ctx, id, name, rule, crate::expr::SlotRep::Str);
-        }
+        crate::expr::deny_canonical_context(ctx, id, name, rule, crate::expr::SlotRep::Str);
     }
     if canonical_str {
         ctx.local_slot_reps.insert(id, crate::expr::SlotRep::Str);
@@ -1429,10 +1414,8 @@ pub(crate) fn lower_let(
     }
     ctx.locals.insert(id, slot.clone());
     ctx.local_types.insert(id, refined_ty.clone());
-    if !mutable {
-        if let Some(init_expr) = init {
-            crate::expr::enable_persistent_shadow_slot_for_array_alias(ctx, id, init_expr);
-        }
+    if !mutable && let Some(init_expr) = init {
+        crate::expr::enable_persistent_shadow_slot_for_array_alias(ctx, id, init_expr);
     }
     // Int32 specialization (issue #48): if this local qualifies as
     // integer-valued (all writes are `| 0` / `>>> 0` / bitwise / int

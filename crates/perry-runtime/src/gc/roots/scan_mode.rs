@@ -168,10 +168,10 @@ pub(crate) fn resolve_conservative_stack_scan_mode(
     // Deleting the mode would delete a gate's only end-to-end proof. The suite is
     // green under `=full`.
     #[cfg(test)]
-    if matches!(env_mode, Some(ConservativeStackScanMode::Full)) {
-        if let Some(pinned) = pinned {
-            return pinned;
-        }
+    if matches!(env_mode, Some(ConservativeStackScanMode::Full))
+        && let Some(pinned) = pinned
+    {
+        return pinned;
     }
 
     if let Some(mode) = env_mode {

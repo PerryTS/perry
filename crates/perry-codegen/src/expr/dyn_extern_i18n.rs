@@ -989,13 +989,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // A synthetic deferred require evaluates its dependency at the
             // original call site. Do this before the class/namespace fast
             // paths too: those values can depend on module initialization.
-            if name.starts_with("_lazyreq_") {
-                if let Some(source_prefix) = ctx.import_function_prefixes.get(name) {
-                    let init_fn = format!("{}__init", source_prefix);
-                    ctx.pending_declares
-                        .push((init_fn.clone(), crate::types::VOID, vec![]));
-                    ctx.block().call_void(&init_fn, &[]);
-                }
+            if name.starts_with("_lazyreq_")
+                && let Some(source_prefix) = ctx.import_function_prefixes.get(name)
+            {
+                let init_fn = format!("{}__init", source_prefix);
+                ctx.pending_declares
+                    .push((init_fn.clone(), crate::types::VOID, vec![]));
+                ctx.block().call_void(&init_fn, &[]);
             }
             // Imported class references (refs #420 / drizzle): when `name`
             // resolves to a class registered in `ctx.class_ids` (populated
@@ -1047,10 +1047,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ],
                 ));
             }
-            if ctx.namespace_imports.contains(name) {
-                if let Some(namespace) = materialize_compiled_namespace(ctx, name)? {
-                    return Ok(namespace);
-                }
+            if ctx.namespace_imports.contains(name)
+                && let Some(namespace) = materialize_compiled_namespace(ctx, name)?
+            {
+                return Ok(namespace);
             }
             if let Some(source_prefix) = ctx.import_function_prefixes.get(name).cloned() {
                 // Issue #678 followup: a V8-fallback import used as a value
@@ -1077,9 +1077,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             .imported_vars
                             .contains(&crate::imported_append_key(name));
                     let fname = if unmarked {
-                        crate::symbol_names::unmarked_getter(&source_prefix, &origin_suffix)
+                        crate::symbol_names::unmarked_getter(&source_prefix, origin_suffix)
                     } else {
-                        crate::symbol_names::function(&source_prefix, &origin_suffix)
+                        crate::symbol_names::function(&source_prefix, origin_suffix)
                     };
                     ctx.pending_declares.push((fname.clone(), DOUBLE, vec![]));
                     return Ok(ctx.block().call(DOUBLE, &fname, &[]));
@@ -1113,7 +1113,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // `__perry_extern_closure_<src>__<name>` global is no
                 // longer referenced and link-time DCE strips it.
                 // Refs #645 deeper followup / #488 drizzle-sqlite.
-                let target_name = crate::symbol_names::function(&source_prefix, &origin_suffix);
+                let target_name = crate::symbol_names::function(&source_prefix, origin_suffix);
                 let wrap_name = format!("__perry_wrap_{}", target_name);
                 // Declare the source's wrapper so LLVM accepts the
                 // `@<wrap_name>` reference. Signature mirrors the
@@ -1281,7 +1281,7 @@ fn lower_i18n_string(
     crate::rooting::with_rooted_group(ctx, params.len(), |ctx, group| {
         let mut index = std::collections::HashMap::with_capacity(params.len());
         for (name, v) in params {
-            index.insert(name.clone(), group.lower(ctx, &**v, true)?);
+            index.insert(name.clone(), group.lower(ctx, v, true)?);
         }
         let lowered_params = I18nParams {
             group: &*group,
@@ -1301,7 +1301,6 @@ fn lower_i18n_string(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_i18n_rows(
     ctx: &mut FnCtx<'_>,
     key: &str,
@@ -1404,7 +1403,7 @@ fn lower_i18n_rows(
         &fb_templates,
         fb_default_idx,
         locale_idx_ref,
-        &lowered_params,
+        lowered_params,
     )?;
     let join_label = ctx.block_label(join_block_idx);
     let blk = ctx.block();

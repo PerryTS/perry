@@ -287,10 +287,10 @@ impl GuardState<'_> {
         if !value.is_pointer() {
             return None;
         }
-        if let Some((bits, cached)) = self.validated_object {
-            if bits == value.bits() {
-                return Some((cached.object, cached.address, cached.live_slots));
-            }
+        if let Some((bits, cached)) = self.validated_object
+            && bits == value.bits()
+        {
+            return Some((cached.object, cached.address, cached.live_slots));
         }
         let address = (value.bits() & POINTER_MASK) as usize;
         let header = crate::value::addr_class::try_read_gc_header(address)?;
@@ -561,8 +561,7 @@ impl GuardState<'_> {
                 if track && self.seen_or_insert(array as usize, node_id) {
                     return true;
                 }
-                let elements =
-                    crate::array::array_elements_ptr(array as *const ArrayHeader) as *const f64;
+                let elements = crate::array::array_elements_ptr(array) as *const f64;
                 for index in 0..length {
                     let element = JSValue::from_bits(std::ptr::read(elements.add(index)).to_bits());
                     if element.bits() == TAG_HOLE || !self.matches(element, child, depth + 1) {
@@ -587,8 +586,7 @@ impl GuardState<'_> {
                 if track && self.seen_or_insert(array as usize, node_id) {
                     return true;
                 }
-                let elements =
-                    crate::array::array_elements_ptr(array as *const ArrayHeader) as *const f64;
+                let elements = crate::array::array_elements_ptr(array) as *const f64;
                 for index in 0..count {
                     let Some(child) = read_u32(node, 5 + index * 4) else {
                         return false;
@@ -993,14 +991,14 @@ mod tests {
         };
         assert_eq!(guard(value(), &nominal), 1);
         assert_eq!(guard(value(), &structural), 1);
-        let before = receiver.with_const_ptr(|p| unsafe { *(p as *const u64) });
+        let before = receiver.with_const_ptr(|p: *const u64| unsafe { *p });
         crate::object::js_object_set_prototype_of(
             holder.get_nanbox_f64(),
             f64::from_bits(crate::value::TAG_NULL),
         );
         assert_eq!(
             before,
-            receiver.with_const_ptr(|p| unsafe { *(p as *const u64) })
+            receiver.with_const_ptr(|p: *const u64| unsafe { *p })
         );
         assert_eq!(guard(value(), &nominal), 0);
         assert_eq!(guard(value(), &structural), 0);

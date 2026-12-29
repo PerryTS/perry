@@ -102,12 +102,11 @@ fn update(hwnd: HWND, persist: bool) {
         };
         // Win32 fullscreen replaces the normal rect with the monitor rect.
         // Keep the pre-fullscreen placement so restore-down geometry survives.
-        if !saved.fullscreen {
-            if let Some(frame) =
+        if !saved.fullscreen
+            && let Some(frame) =
                 current.and_then(|value| frame_from_placement(&value, saved.frame.state))
-            {
-                saved.frame = frame;
-            }
+        {
+            saved.frame = frame;
         }
         if persist {
             let _ = saved.store.save(saved.frame);

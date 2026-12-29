@@ -107,16 +107,17 @@ fn validate_utf8_custom_fs(options_value: f64) -> f64 {
         b"mkdir".as_slice(),
         b"mkdirSync".as_slice(),
     ] {
-        if let Some(value) = object_field_value_by_name(fs_value, method) {
-            if !is_undefined_value(value) && !is_callable_value(value) {
-                let method_name = String::from_utf8_lossy(method);
-                let message = format!(
-                    "The \"options.fs.{}\" argument must be of type function. Received {}",
-                    method_name,
-                    crate::fs::validate::describe_received(value)
-                );
-                crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-            }
+        if let Some(value) = object_field_value_by_name(fs_value, method)
+            && !is_undefined_value(value)
+            && !is_callable_value(value)
+        {
+            let method_name = String::from_utf8_lossy(method);
+            let message = format!(
+                "The \"options.fs.{}\" argument must be of type function. Received {}",
+                method_name,
+                crate::fs::validate::describe_received(value)
+            );
+            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
         }
     }
     fs_value
@@ -280,38 +281,34 @@ fn utf8_open_path_result(
     let scope = RuntimeHandleScope::new();
     let path_value = scope.root_nanbox_f64(path_value);
     let custom_fs = scope.root_nanbox_f64(custom_fs);
-    if mkdir {
-        if let Some(parent) = utf8_stream_parent_dir(file) {
-            if let Some(parent_str) = parent.to_str() {
-                let parent_value = scope.root_nanbox_f64(string_value_str(parent_str));
-                let options_obj = crate::object::js_object_alloc(0, 1);
-                let options_obj = scope.root_raw_mut_ptr(options_obj);
-                let key_ptr = js_string_from_bytes(b"recursive".as_ptr(), 9);
-                let key =
-                    scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(key_ptr).bits()));
-                options_obj.with_mut_ptr(|options_obj_ptr| {
-                    crate::object::js_object_set_field_by_name(
-                        options_obj_ptr,
-                        JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr(),
-                        bool_value(true),
-                    )
-                });
-                let options_value = scope.root_nanbox_f64(
-                    options_obj.with_mut_ptr(|options_obj_ptr| object_value(options_obj_ptr)),
-                );
-                if utf8_call_custom_method(
-                    custom_fs.get_nanbox_f64(),
-                    b"mkdirSync",
-                    &[
-                        parent_value.get_nanbox_f64(),
-                        options_value.get_nanbox_f64(),
-                    ],
-                )
-                .is_none()
-                {
-                    let _ = crate::agent_state::fs::create_dir_all(parent);
-                }
-            }
+    if mkdir
+        && let Some(parent) = utf8_stream_parent_dir(file)
+        && let Some(parent_str) = parent.to_str()
+    {
+        let parent_value = scope.root_nanbox_f64(string_value_str(parent_str));
+        let options_obj = crate::object::js_object_alloc(0, 1);
+        let options_obj = scope.root_raw_mut_ptr(options_obj);
+        let key_ptr = js_string_from_bytes(b"recursive".as_ptr(), 9);
+        let key = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(key_ptr).bits()));
+        options_obj.with_mut_ptr(|options_obj_ptr| {
+            crate::object::js_object_set_field_by_name(
+                options_obj_ptr,
+                JSValue::from_bits(key.get_nanbox_f64().to_bits()).as_string_ptr(),
+                bool_value(true),
+            )
+        });
+        let options_value = scope.root_nanbox_f64(options_obj.with_mut_ptr(object_value));
+        if utf8_call_custom_method(
+            custom_fs.get_nanbox_f64(),
+            b"mkdirSync",
+            &[
+                parent_value.get_nanbox_f64(),
+                options_value.get_nanbox_f64(),
+            ],
+        )
+        .is_none()
+        {
+            let _ = crate::agent_state::fs::create_dir_all(parent);
         }
     }
 
@@ -325,10 +322,9 @@ fn utf8_open_path_result(
             flags_value.get_nanbox_f64(),
             undefined_value(),
         ],
-    ) {
-        if let Some(fd) = js_i32_number_value(value) {
-            return Ok(fd);
-        }
+    ) && let Some(fd) = js_i32_number_value(value)
+    {
+        return Ok(fd);
     }
     match unsafe { fs_open_sync_result(path_value.get_nanbox_f64(), flags_value.get_nanbox_f64()) }
     {
@@ -345,11 +341,11 @@ fn utf8_open_path(path_value: f64, file: &str, append: bool, mkdir: bool, custom
 }
 
 fn utf8_native_mkdir_result(file: &str) -> Result<(), crate::error::CoreError> {
-    if let Some(parent) = utf8_stream_parent_dir(file) {
-        if let Err(err) = crate::agent_state::fs::create_dir_all(parent) {
-            let path = parent.to_string_lossy();
-            return Err(unsafe { fs_error(&err, "mkdir", &path) });
-        }
+    if let Some(parent) = utf8_stream_parent_dir(file)
+        && let Err(err) = crate::agent_state::fs::create_dir_all(parent)
+    {
+        let path = parent.to_string_lossy();
+        return Err(unsafe { fs_error(&err, "mkdir", &path) });
     }
     Ok(())
 }
@@ -567,10 +563,10 @@ fn utf8_remove_listener(id: usize, event: &str, cb: f64) {
     UTF8_STREAM_REGISTRY.with(
         #[inline(never)]
         |registry| {
-            if let Some(state) = registry.borrow_mut().get_mut(&id) {
-                if let Some(listeners) = state.listeners.get_mut(event) {
-                    listeners.retain(|listener| listener.callback.to_bits() != cb.to_bits());
-                }
+            if let Some(state) = registry.borrow_mut().get_mut(&id)
+                && let Some(listeners) = state.listeners.get_mut(event)
+            {
+                listeners.retain(|listener| listener.callback.to_bits() != cb.to_bits());
             }
         },
     );
@@ -1531,15 +1527,15 @@ fn utf8_async_open_finish(id: usize, err: f64, fd_value: f64) -> f64 {
         return undefined_value();
     }
     utf8_emit_event0(id, "ready");
-    if let Some(old_fd) = old_fd {
-        if old_fd != fd {
-            utf8_close_raw_fd(old_fd, custom_fs.get_nanbox_f64());
-        }
+    if let Some(old_fd) = old_fd
+        && old_fd != fd
+    {
+        utf8_close_raw_fd(old_fd, custom_fs.get_nanbox_f64());
     }
-    if should_drain || should_end {
-        if let Err(err) = utf8_drain_buffers(id) {
-            utf8_emit_event1(id, "error", err.value());
-        }
+    if (should_drain || should_end)
+        && let Err(err) = utf8_drain_buffers(id)
+    {
+        utf8_emit_event1(id, "error", err.value());
     }
     if should_end {
         utf8_finish_and_close(id, true);
@@ -1651,8 +1647,7 @@ fn utf8_custom_mkdir_then_open(id: usize) -> bool {
             bool_value(true),
         )
     });
-    let options_value = scope
-        .root_nanbox_f64(options_obj.with_mut_ptr(|options_obj_ptr| object_value(options_obj_ptr)));
+    let options_value = scope.root_nanbox_f64(options_obj.with_mut_ptr(object_value));
     let cb = js_closure_alloc(
         crate::fn_info!(utf8_async_mkdir_done_impl, 1; with_declared(1)),
         1,

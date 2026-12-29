@@ -204,8 +204,8 @@ fn preinstalled_class_keys(
     shape_id: LayoutWord,
 ) -> crate::object::ObjectKeys {
     let descriptor = crate::object::shapes::shape_descriptor_for_word(shape_id);
-    if let Some(descriptor) = descriptor {
-        if descriptor.keys != keys_array as u64
+    if let Some(descriptor) = descriptor
+        && descriptor.keys != keys_array as u64
             && !keys_array.is_null()
             // The global can belong to the spawning arena. Check ownership
             // before reading its header; the ShapeId already names this
@@ -214,9 +214,8 @@ fn preinstalled_class_keys(
                 crate::value::addr_class::try_read_tracked_gc_header(keys_array as usize)
             }
             .is_none()
-        {
-            return descriptor.keys_view();
-        }
+    {
+        return descriptor.keys_view();
     }
     // SAFETY: a local module keys global is a live keys array (or null).
     let owned = unsafe { crate::object::ObjectKeys::owned(keys_array) };

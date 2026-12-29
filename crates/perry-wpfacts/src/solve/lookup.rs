@@ -107,12 +107,13 @@ impl Model {
         self.symbol_access(origin, t, key, ChainAct::Load(dst, self.read_region()));
         // A class private field on an object this unit does not own: what
         // the class's code stored (`private_field`).
-        if let Key::Named(a) = key {
-            if self.is_private_atom(a) && !self.owns_private(t) {
-                let p = self.private_field(a);
-                self.edge(p, dst);
-                return;
-            }
+        if let Key::Named(a) = key
+            && self.is_private_atom(a)
+            && !self.owns_private(t)
+        {
+            let p = self.private_field(a);
+            self.edge(p, dst);
+            return;
         }
         // HOSTINDEX: a legacy platform object's indexed and named
         // properties (WebIDL §3.9.1), beside the ordinary lookup below.
@@ -284,7 +285,8 @@ impl Model {
                 // `constructor` read is the handle readers' (perry-runtime
                 // ic_miss.rs, get_field_by_name_tail.rs,
                 // http_handle_prototype.rs `constructor_or_stub`): the
-                // registered constructor or dispatcher value, else the
+                // registered constructor or dispatcher value, else the one
+                // its prototype has (⊤ as the prototype is), else the
                 // realm's one empty stub object (`null_stub_value`).
                 let stub = builtins::unresolved_namespace(self);
                 self.add_tok(dst, stub);
@@ -743,12 +745,12 @@ impl Model {
         // global object, which is also its receiver (`global_holder`).
         let (origin, t) = (self.global_holder(origin), self.global_holder(t));
         self.symbol_access(origin, t, key, act);
-        if !self.symbol_descriptors.is_empty() {
-            if let Key::Named(a) = key {
-                if !self.accessor_atoms.contains(&a) && self.overlaps_global_symbol(key) {
-                    self.add_accessor_atom(a);
-                }
-            }
+        if !self.symbol_descriptors.is_empty()
+            && let Key::Named(a) = key
+            && !self.accessor_atoms.contains(&a)
+            && self.overlaps_global_symbol(key)
+        {
+            self.add_accessor_atom(a);
         }
         // A computed key keeps its shape: a [[Get]]/[[Set]] of key P runs
         // only an accessor defined under P (ECMA-262 10.1.8.1 OrdinaryGet,

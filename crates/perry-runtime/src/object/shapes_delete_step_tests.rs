@@ -352,7 +352,7 @@ fn rep_remove_slot_shifts_lanes_down() {
     assert_eq!(field_rep::rep_remove_slot(rep, 0), rep >> 2);
     assert_eq!(field_rep::rep_remove_slot(rep, 3), rep & 0b11_1111);
     assert_eq!(
-        field_rep::rep_remove_slot(u64::MAX & 0x5555_5555_5555_5555, 31) >> 62,
+        field_rep::rep_remove_slot(0x5555_5555_5555_5555, 31) >> 62,
         0
     );
 }

@@ -1439,20 +1439,17 @@ pub(crate) fn run_value(e: &Expr, keys: &[&str]) -> RunValue {
     if free(e, keys) {
         return RunValue::Free;
     }
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if property == "bind"
-                && args.len() <= 3
-                && matches!(object.as_ref(), Expr::PropertyGet { object: o, property: k, .. }
+        && property == "bind"
+        && args.len() <= 3
+        && matches!(object.as_ref(), Expr::PropertyGet { object: o, property: k, .. }
                     if matches!(o.as_ref(), Expr::This) && keys.contains(&k.as_str()))
-                && args.iter().all(|a| free(a, keys))
-            {
-                return RunValue::Bind;
-            }
-        }
+        && args.iter().all(|a| free(a, keys))
+    {
+        return RunValue::Bind;
     }
     RunValue::Runs
 }

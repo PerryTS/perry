@@ -1423,10 +1423,7 @@ fn new_async_resource_with_public_value(
     let scope = crate::gc::RuntimeHandleScope::new();
     let type_handle = scope.root_nanbox_f64(type_value);
     let options_handle = scope.root_nanbox_f64(options);
-    let public_resource = match public_resource {
-        Some(value) => Some(scope.root_nanbox_f64(value)),
-        None => None,
-    };
+    let public_resource = public_resource.map(|value| scope.root_nanbox_f64(value));
     let type_name = require_string_arg("type", type_handle.get_nanbox_f64());
     if type_name.is_empty() && hooks_active() {
         crate::fs::validate::throw_type_error_with_code(
@@ -1651,9 +1648,7 @@ pub extern "C" fn js_async_resource_run_in_async_scope(
                     }
                 } else {
                     let len = js_array_length(arr) as i64;
-                    let data = unsafe {
-                        crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-                    };
+                    let data = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };
                     unsafe {
                         crate::closure::js_closure_call_array(
                             callback as i64,

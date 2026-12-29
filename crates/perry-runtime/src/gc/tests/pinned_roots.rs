@@ -144,7 +144,7 @@ fn child_survives(birth: Birth, pin: bool, collection: Collection) -> bool {
     // The malloc-minor case below resets the remembered set on purpose (the
     // pin is the subject), so it opts out of the post-collection verifier.
     let _verify_off = (matches!(birth, Birth::Malloc) && matches!(collection, Collection::Minor))
-        .then(|| crate::gc::verify::PostCollectionVerifyOff::new());
+        .then(crate::gc::verify::PostCollectionVerifyOff::new);
     if matches!(birth, Birth::Malloc) && matches!(collection, Collection::Minor) {
         // Isolate the malloc parent's pin/shadow-root tracing in both positive
         // controls and sabotages. Its stores now correctly remember the child,

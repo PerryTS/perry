@@ -433,7 +433,7 @@ pub fn realm_string_array(items: &[&str], longlived: bool) -> f64 {
 /// # Safety
 /// `ptr` is a just-allocated, unpublished GC_TYPE_ARRAY whose `capacity` is set.
 unsafe fn fill_fresh_capacity_with_holes(ptr: *mut ArrayHeader) {
-    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(ptr as *const ArrayHeader);
     for i in 0..(*ptr).capacity as usize {
         // GC_STORE_AUDIT(INIT): a just-allocated array nothing references yet,
         // written with a non-pointer sentinel: no old value, no edge, no barrier.

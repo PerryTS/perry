@@ -342,7 +342,7 @@ pub(crate) const STRING_IMAGE_MARKER: u16 = 0x494d;
 pub(crate) const fn image_string_gc_size(byte_len: u32) -> usize {
     let payload_end =
         crate::gc::GC_HEADER_SIZE + std::mem::size_of::<StringHeader>() + byte_len as usize + 1;
-    (payload_end + 7) / 8 * 8 + 8
+    payload_end.div_ceil(8) * 8 + 8
 }
 
 /// A string image owns its address for the life of the executable. This is

@@ -775,7 +775,7 @@ struct Census<'a> {
 
 fn kind(e: &Expr) -> String {
     let text = format!("{e:?}");
-    text.split(|c: char| c == '(' || c == ' ' || c == '{')
+    text.split(['(', ' ', '{'])
         .next()
         .unwrap_or("?")
         .to_string()
@@ -1177,15 +1177,14 @@ impl Census<'_> {
             captures_new_target,
             ..
         } = e
+            && census
         {
-            if census {
-                self.frame_row(
-                    &key,
-                    *func_id,
-                    captures,
-                    *captures_this || *captures_new_target,
-                );
-            }
+            self.frame_row(
+                &key,
+                *func_id,
+                captures,
+                *captures_this || *captures_new_target,
+            );
         }
         if !measured {
             return;
@@ -1345,23 +1344,24 @@ impl Census<'_> {
                 _ => self.block(c, format!("call-kept:{callee}")),
             }
         } else if let Some((kind, class)) = birth(a) {
-            if let (Some(f), Some((start, end, name))) = (fate, self.call_site.clone()) {
-                if f.fate == Fate::Dropped && start != 0 {
-                    let offset = match (a, kind) {
-                        (Expr::New { byte_offset, .. }, Kind::New) => byte_offset.to_string(),
-                        _ => format!("#{}", self.ordinal + 1),
-                    };
-                    self.claims.dropped_args.insert(
-                        (start, end, i),
-                        ClaimBirth {
-                            kind: kind.word(),
-                            class,
-                            offset,
-                            proof: super::life_claims::proof_word(f.proof),
-                            fate: format!("{name}#{i}"),
-                        },
-                    );
-                }
+            if let (Some(f), Some((start, end, name))) = (fate, self.call_site.clone())
+                && f.fate == Fate::Dropped
+                && start != 0
+            {
+                let offset = match (a, kind) {
+                    (Expr::New { byte_offset, .. }, Kind::New) => byte_offset.to_string(),
+                    _ => format!("#{}", self.ordinal + 1),
+                };
+                self.claims.dropped_args.insert(
+                    (start, end, i),
+                    ClaimBirth {
+                        kind: kind.word(),
+                        class,
+                        offset,
+                        proof: super::life_claims::proof_word(f.proof),
+                        fate: format!("{name}#{i}"),
+                    },
+                );
             }
             let detail = fate.map_or(callee.to_string(), |f| format!("{callee}:{}", fate_word(f)));
             self.birth_site(a, "argument", detail, side, None);

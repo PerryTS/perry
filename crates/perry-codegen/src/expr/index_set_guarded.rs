@@ -215,7 +215,6 @@ fn number_arm_diag(ctx: &FnCtx<'_>, block_prefix: &str, tested: bool) {
 /// its capacity. A pair of plain doubles is stored here and leaves for
 /// `merge_label`; the block that is current on return holds every other
 /// pair, with nothing written.
-#[allow(clippy::too_many_arguments)]
 fn number_arm(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
@@ -281,7 +280,6 @@ fn number_arm(
 ///
 /// `idx_i32` must already be materialized in the *entry* block — it is used by
 /// the guard and by the fast arm, and both dominate.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_guarded_inbounds_array_store(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,
@@ -371,7 +369,6 @@ pub(super) enum StoreIndex<'a> {
 }
 
 /// [`emit_guarded_inbounds_array_store`] with a [`StoreIndex`] key.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_guarded_inbounds_array_store_keyed(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,

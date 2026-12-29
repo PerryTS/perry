@@ -451,35 +451,35 @@ unsafe fn ensure_key_in_keys_array_inner(
     } else {
         "publish: reached the edge site"
     });
-    if let (Some(handle), true) = (interned_handle.as_ref(), prev_shape_id != 0) {
-        if writes_value || new_index < inline_capacity {
-            let target_shape_id = super::super::shapes::object_shape_stamp(obj);
-            let published_keys = crate::object::object_keys(obj).arr();
-            #[cfg(feature = "shape-mint-diag")]
-            crate::object::shape_mint_census::note_define_outcome(if target_shape_id == 0 {
-                "no publish: target_shape_id == 0"
-            } else if target_shape_id == prev_shape_id {
-                "no publish: target == prev"
-            } else if published_keys.is_null() {
-                "no publish: published keys null"
-            } else {
-                "PUBLISHED an edge"
+    if let (Some(handle), true) = (interned_handle.as_ref(), prev_shape_id != 0)
+        && (writes_value || new_index < inline_capacity)
+    {
+        let target_shape_id = super::super::shapes::object_shape_stamp(obj);
+        let published_keys = crate::object::object_keys(obj).arr();
+        #[cfg(feature = "shape-mint-diag")]
+        crate::object::shape_mint_census::note_define_outcome(if target_shape_id == 0 {
+            "no publish: target_shape_id == 0"
+        } else if target_shape_id == prev_shape_id {
+            "no publish: target == prev"
+        } else if published_keys.is_null() {
+            "no publish: published keys null"
+        } else {
+            "PUBLISHED an edge"
+        });
+        if target_shape_id != LayoutWord(0)
+            && target_shape_id != LayoutWord(prev_shape_id)
+            && !published_keys.is_null()
+        {
+            handle.with_const_ptr::<crate::StringHeader, _>(|interned_key| {
+                super::super::transition_cache_insert(
+                    std::ptr::null(),
+                    LayoutWord(prev_shape_id),
+                    interned_key,
+                    published_keys as usize,
+                    new_index,
+                    target_shape_id,
+                )
             });
-            if target_shape_id != LayoutWord(0)
-                && target_shape_id != LayoutWord(prev_shape_id)
-                && !published_keys.is_null()
-            {
-                handle.with_const_ptr::<crate::StringHeader, _>(|interned_key| {
-                    super::super::transition_cache_insert(
-                        std::ptr::null(),
-                        LayoutWord(prev_shape_id),
-                        interned_key,
-                        published_keys as usize,
-                        new_index,
-                        target_shape_id,
-                    )
-                });
-            }
         }
     }
 }
@@ -619,108 +619,6 @@ unsafe fn define_append_transition_eligible(
         }
     });
     verdict
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn define_property_key_growth_does_not_mutate_a_shared_shape_sibling() {
-        let _lock = crate::gc::global_side_table_test_lock();
-        unsafe {
-            let packed = b"";
-            let first =
-                crate::object::js_object_alloc_with_shape(0x6B45_5901, 0, packed.as_ptr(), 0);
-            let sibling =
-                crate::object::js_object_alloc_with_shape(0x6B45_5901, 0, packed.as_ptr(), 0);
-            assert_eq!(
-                crate::object::object_keys(first).arr(),
-                crate::object::object_keys(sibling).arr()
-            );
-
-            // A logical-field/key-count mismatch is not evidence that the
-            // keys array is privately owned. This was the false assumption in
-            // the old clone condition.
-            set_object_live_slot_count(first, 1);
-            let sibling_shape = (*sibling).shape_word();
-            let key = crate::string::js_string_from_bytes(b"ALIAS_KEYS".as_ptr(), 10);
-            ensure_key_in_keys_array(first, key);
-
-            assert!(own_key_present(first, key));
-            assert!(!own_key_present(sibling, key));
-            assert_ne!(
-                crate::object::object_keys(first).arr(),
-                crate::object::object_keys(sibling).arr()
-            );
-            assert_ne!((*first).shape_word(), sibling_shape);
-            let sibling_descriptor =
-                crate::object::shapes::shape_descriptor_for_word(LayoutWord(sibling_shape))
-                    .expect("sibling descriptor must remain installed");
-            assert_eq!(
-                sibling_descriptor.keys,
-                crate::object::object_keys(sibling).arr() as u64
-            );
-            assert_eq!(sibling_descriptor.logical_key_count, 0);
-            let first_descriptor =
-                crate::object::shapes::shape_descriptor_of_receiver((*first).shape_word())
-                    .expect("defineProperty growth must install an exact descriptor");
-            assert_eq!(
-                first_descriptor.keys,
-                crate::object::object_keys(first).arr() as u64
-            );
-            assert_eq!(first_descriptor.logical_key_count, 1);
-            assert_eq!(first_descriptor.live_inline_slot_count, 1);
-        }
-    }
-
-    #[test]
-    fn shared_shape_key_clone_stays_all_pointer_without_a_side_mask() {
-        let _lock = crate::gc::global_side_table_test_lock();
-        unsafe {
-            const KEY_COUNT: usize = 32;
-            let mut packed = Vec::new();
-            for i in 0..KEY_COUNT {
-                packed.extend_from_slice(format!("field_{i:02}").as_bytes());
-                packed.push(0);
-            }
-            let first = crate::object::js_object_alloc_with_shape(
-                0x6B45_5902,
-                KEY_COUNT as u32,
-                packed.as_ptr(),
-                packed.len() as u32,
-            );
-            let sibling = crate::object::js_object_alloc_with_shape(
-                0x6B45_5902,
-                KEY_COUNT as u32,
-                packed.as_ptr(),
-                packed.len() as u32,
-            );
-            assert_eq!(
-                crate::object::object_keys(first).arr(),
-                crate::object::object_keys(sibling).arr()
-            );
-
-            // The canonical shape array may already own a permanent mask;
-            // cloning it must not add another per-object layout record.
-            let extra = crate::string::js_string_from_bytes(b"extra".as_ptr(), 5);
-            ensure_key_in_keys_array(first, extra);
-
-            let cloned = crate::object::object_keys(first).arr();
-            assert_ne!(cloned, crate::object::object_keys(sibling).arr());
-            assert_eq!((*cloned).length, KEY_COUNT as u32 + 1);
-            assert!(own_key_present(first, extra));
-            assert!(!own_key_present(sibling, extra));
-
-            let header =
-                (cloned as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-            assert_ne!(
-                (*header)._reserved & crate::gc::GC_LAYOUT_ALL_POINTERS,
-                0,
-                "the cloned keys array must retain its compact all-pointer layout"
-            );
-        }
-    }
 }
 
 /// Install a built-in *getter-only* accessor on a prototype object so that
@@ -943,10 +841,10 @@ unsafe fn own_key_via_index(
         keys_view, name_bytes, key_hash, key_count, true,
     ) {
         super::super::shapes::KeysIndexVerdict::Found(slot) => Some(
-            (!properties_only || !slot_is_private_entry(keys, slot as u32))
+            (!properties_only || !slot_is_private_entry(keys, slot))
                 // Object model §3.2: an optional key whose slot holds the
                 // hole is absent (`key_view`).
-                && !crate::object::key_view::position_is_hole(obj, keys_view, slot as u32),
+                && !crate::object::key_view::position_is_hole(obj, keys_view, slot),
         ),
         super::super::shapes::KeysIndexVerdict::Absent => Some(false),
         // A shortened or otherwise incomplete index cannot prove absence.
@@ -1051,4 +949,106 @@ unsafe fn own_key_lookup(
     // Object model §3.2: an optional key whose slot holds the hole is absent
     // (`key_view`).
     position.is_some_and(|p| !crate::object::key_view::position_is_hole(obj, keys_view, p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn define_property_key_growth_does_not_mutate_a_shared_shape_sibling() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        unsafe {
+            let packed = b"";
+            let first =
+                crate::object::js_object_alloc_with_shape(0x6B45_5901, 0, packed.as_ptr(), 0);
+            let sibling =
+                crate::object::js_object_alloc_with_shape(0x6B45_5901, 0, packed.as_ptr(), 0);
+            assert_eq!(
+                crate::object::object_keys(first).arr(),
+                crate::object::object_keys(sibling).arr()
+            );
+
+            // A logical-field/key-count mismatch is not evidence that the
+            // keys array is privately owned. This was the false assumption in
+            // the old clone condition.
+            set_object_live_slot_count(first, 1);
+            let sibling_shape = (*sibling).shape_word();
+            let key = crate::string::js_string_from_bytes(b"ALIAS_KEYS".as_ptr(), 10);
+            ensure_key_in_keys_array(first, key);
+
+            assert!(own_key_present(first, key));
+            assert!(!own_key_present(sibling, key));
+            assert_ne!(
+                crate::object::object_keys(first).arr(),
+                crate::object::object_keys(sibling).arr()
+            );
+            assert_ne!((*first).shape_word(), sibling_shape);
+            let sibling_descriptor =
+                crate::object::shapes::shape_descriptor_for_word(LayoutWord(sibling_shape))
+                    .expect("sibling descriptor must remain installed");
+            assert_eq!(
+                sibling_descriptor.keys,
+                crate::object::object_keys(sibling).arr() as u64
+            );
+            assert_eq!(sibling_descriptor.logical_key_count, 0);
+            let first_descriptor =
+                crate::object::shapes::shape_descriptor_of_receiver((*first).shape_word())
+                    .expect("defineProperty growth must install an exact descriptor");
+            assert_eq!(
+                first_descriptor.keys,
+                crate::object::object_keys(first).arr() as u64
+            );
+            assert_eq!(first_descriptor.logical_key_count, 1);
+            assert_eq!(first_descriptor.live_inline_slot_count, 1);
+        }
+    }
+
+    #[test]
+    fn shared_shape_key_clone_stays_all_pointer_without_a_side_mask() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        unsafe {
+            const KEY_COUNT: usize = 32;
+            let mut packed = Vec::new();
+            for i in 0..KEY_COUNT {
+                packed.extend_from_slice(format!("field_{i:02}").as_bytes());
+                packed.push(0);
+            }
+            let first = crate::object::js_object_alloc_with_shape(
+                0x6B45_5902,
+                KEY_COUNT as u32,
+                packed.as_ptr(),
+                packed.len() as u32,
+            );
+            let sibling = crate::object::js_object_alloc_with_shape(
+                0x6B45_5902,
+                KEY_COUNT as u32,
+                packed.as_ptr(),
+                packed.len() as u32,
+            );
+            assert_eq!(
+                crate::object::object_keys(first).arr(),
+                crate::object::object_keys(sibling).arr()
+            );
+
+            // The canonical shape array may already own a permanent mask;
+            // cloning it must not add another per-object layout record.
+            let extra = crate::string::js_string_from_bytes(b"extra".as_ptr(), 5);
+            ensure_key_in_keys_array(first, extra);
+
+            let cloned = crate::object::object_keys(first).arr();
+            assert_ne!(cloned, crate::object::object_keys(sibling).arr());
+            assert_eq!((*cloned).length, KEY_COUNT as u32 + 1);
+            assert!(own_key_present(first, extra));
+            assert!(!own_key_present(sibling, extra));
+
+            let header =
+                (cloned as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+            assert_ne!(
+                (*header)._reserved & crate::gc::GC_LAYOUT_ALL_POINTERS,
+                0,
+                "the cloned keys array must retain its compact all-pointer layout"
+            );
+        }
+    }
 }

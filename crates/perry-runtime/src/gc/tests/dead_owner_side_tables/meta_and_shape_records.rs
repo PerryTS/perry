@@ -491,8 +491,7 @@ fn test_dead_shape_descriptor_churn_returns_to_baseline_after_full_gc() {
         "weak descriptor table retained dead shape keys"
     );
     assert!(
-        ids.into_iter()
-            .all(|id| crate::object::shapes::shape_is_retired(id)),
+        ids.into_iter().all(crate::object::shapes::shape_is_retired),
         "a dead shape id still resolved after its keys array was reclaimed"
     );
 }
@@ -604,7 +603,7 @@ fn test_forwarded_keys_capacity_cannot_disturb_the_descriptor_rewrite() {
         (*owner).parent_class_id = id.0;
     }
 
-    let old_header = unsafe { header_from_user_ptr(old_keys.cast()) } as *mut GcHeader;
+    let old_header = unsafe { header_from_user_ptr(old_keys.cast()) };
     let old_flags = unsafe { (*old_header).gc_flags };
     let old_payload = unsafe { *(old_keys as *const u64) };
     unsafe {
@@ -616,7 +615,7 @@ fn test_forwarded_keys_capacity_cannot_disturb_the_descriptor_rewrite() {
         );
     }
 
-    let owner_header = unsafe { header_from_user_ptr(owner.cast()) } as *mut GcHeader;
+    let owner_header = unsafe { header_from_user_ptr(owner.cast()) };
     let descriptor_keys_slot = crate::object::shapes::shape_descriptor_keys_slot(id)
         .expect("a table-resident descriptor exposes its keys word");
     let mut rewritten = 0usize;

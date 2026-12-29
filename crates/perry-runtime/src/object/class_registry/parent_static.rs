@@ -106,11 +106,11 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 ///   2. POINTER-tagged Object instance (the value a `make<T>(...)`
 ///      factory might return when it constructs and returns an
 ///      object) — read `class_id` from the ObjectHeader.
-/// Anything else (closures, primitives, null/undefined) is a no-op:
-/// the class stays parentless.
-/// Self-registration (`parent_cid == class_id`) is rejected so a
-/// recursive helper that returns its receiver can't create a cycle — and the
-/// VALUE stash below applies the same rejection (`is_self_heritage_value`).
+///      Anything else (closures, primitives, null/undefined) is a no-op:
+///      the class stays parentless.
+///      Self-registration (`parent_cid == class_id`) is rejected so a
+///      recursive helper that returns its receiver can't create a cycle — and the
+///      VALUE stash below applies the same rejection (`is_self_heritage_value`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: f64) {
     // A re-entered body can evaluate the declaration before its first
@@ -839,7 +839,6 @@ fn property_key_bytes(property_key: f64) -> Option<Vec<u8>> {
 /// closure-convention entry (`<body>__clo`), the body of its own function object, whose `name` is the
 /// key.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn js_register_class_computed_method(
     class_id: i64,
     key: f64,
@@ -1272,21 +1271,21 @@ pub(crate) fn class_method_bind_length_bytes(class_id: u32, name: &[u8]) -> Opti
     // Static methods: prefer the default-aware spec length recorded by codegen
     // (params before the first default/rest), walking the parent chain; fall
     // back to the raw `CLASS_STATIC_METHODS` param_count otherwise.
-    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read() {
-        if let Some(map) = guard.as_ref() {
-            let mut cid = class_id;
-            let mut depth = 0usize;
-            while cid != 0 && depth < 32 {
-                if let Some(&len) = map.get(&(cid, name.to_vec())) {
-                    return Some(len);
+    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read()
+        && let Some(map) = guard.as_ref()
+    {
+        let mut cid = class_id;
+        let mut depth = 0usize;
+        while cid != 0 && depth < 32 {
+            if let Some(&len) = map.get(&(cid, name.to_vec())) {
+                return Some(len);
+            }
+            match get_parent_class_id(cid) {
+                Some(p) if p != 0 && p != cid => {
+                    cid = p;
+                    depth += 1;
                 }
-                match get_parent_class_id(cid) {
-                    Some(p) if p != 0 && p != cid => {
-                        cid = p;
-                        depth += 1;
-                    }
-                    _ => break,
-                }
+                _ => break,
             }
         }
     }
@@ -1853,9 +1852,9 @@ pub(crate) fn class_method_slot_value_bytes(class_id: u32, name: &[u8]) -> Optio
         if !v.is_pointer() {
             return None;
         }
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name);
     match unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) } {
@@ -1897,9 +1896,9 @@ pub(crate) fn class_method_slot_owner(class_id: u32, name: &str) -> Option<u32> 
         if !v.is_pointer() {
             return None;
         }
-        v.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        v.as_pointer::<ObjectHeader>()
     } else {
-        existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
+        existing.as_pointer::<ObjectHeader>()
     };
     if crate::object::native_call_method::class_holder::name_is_not_a_prototype_method(
         name.as_bytes(),

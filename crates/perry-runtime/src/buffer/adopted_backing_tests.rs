@@ -46,8 +46,7 @@ fn adopted_response_bytes_survive_views_transfer_gc_and_worker_exit() {
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     let before = backing::LIVE_BACKINGS.load(Ordering::SeqCst);
     let scope = RuntimeHandleScope::new();
-    let mut bytes = Vec::with_capacity(1024 * 1024);
-    bytes.resize(1024 * 1024, 0);
+    let mut bytes = vec![0; 1024 * 1024];
     bytes[..3].copy_from_slice(&[37, 91, 7]);
     let original = bytes.as_ptr() as usize;
     let (value, pin) = bytes::new_bytes(

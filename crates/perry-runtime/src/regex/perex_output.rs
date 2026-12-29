@@ -393,10 +393,10 @@ impl Output {
         #[cfg(test)]
         OUTPUTS.with(|n| n.set(n.get() + 1));
         let len = self.bytes.len();
-        if len == self.units {
-            if let Some(short) = JSValue::try_short_string(&self.bytes) {
-                return Ok(f64::from_bits(short.bits()));
-            }
+        if len == self.units
+            && let Some(short) = JSValue::try_short_string(&self.bytes)
+        {
+            return Ok(f64::from_bits(short.bits()));
         }
         let limit = api::OUTPUT_BYTES.min(
             u32::MAX as usize - crate::gc::GC_HEADER_SIZE - std::mem::size_of::<StringHeader>() - 7,

@@ -217,10 +217,10 @@ pub(crate) unsafe fn class_static_accessor_setter_apply_bytes(
     receiver: f64,
     value: f64,
 ) -> bool {
-    if let Ok(name_str) = std::str::from_utf8(name) {
-        if name_str.starts_with('#') {
-            return private_static_accessor_setter_apply(class_id, name_str, receiver, value);
-        }
+    if let Ok(name_str) = std::str::from_utf8(name)
+        && name_str.starts_with('#')
+    {
+        return private_static_accessor_setter_apply(class_id, name_str, receiver, value);
     }
     let mut cid = class_id;
     let mut depth = 0usize;

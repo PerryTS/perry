@@ -175,12 +175,12 @@ pub(crate) fn native_namespace_call(
         // (`from.call(C, ..)`) runs them once per value that reaches it
         // (`Cons::NativeThis`), as a method call does; a primitive is no
         // constructor (step 2 throws).
-        if let (None, ThisArg::Node(n)) = (this_tok, m.calls[call as usize].this.clone()) {
-            if constructs_this(m, t) {
-                m.diagnostic_callee(call, t);
-                m.cons(n, Cons::NativeThis { call, f: t });
-                return true;
-            }
+        if let (None, ThisArg::Node(n)) = (this_tok, m.calls[call as usize].this.clone())
+            && constructs_this(m, t)
+        {
+            m.diagnostic_callee(call, t);
+            m.cons(n, Cons::NativeThis { call, f: t });
+            return true;
         }
         m.diagnostic_callee(call, t);
         let prev = std::mem::replace(&mut m.cur_this, this_tok);

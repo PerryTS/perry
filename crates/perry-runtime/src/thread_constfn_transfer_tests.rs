@@ -48,7 +48,7 @@ unsafe fn wire() -> SerializedValue {
         BASE
     );
     let keys = static_shapes::canonical_keys_for_names(&[b"cfwire_method", b"cfwire_number"]);
-    let keys = scope.root_raw_mut_ptr(keys.arr() as *mut crate::array::ArrayHeader);
+    let keys = scope.root_raw_mut_ptr(keys.arr());
     let mut objects = Vec::new();
     for n in [17.0f64, 29.0] {
         let object = keys.with_mut_ptr(|keys_ptr| {
@@ -79,8 +79,7 @@ unsafe fn wire() -> SerializedValue {
             crate::object::store_object_field_slot(
                 object_ptr,
                 0,
-                c.with_mut_ptr::<u8, _>(|c_ptr| JSValue::object_ptr(c_ptr))
-                    .bits(),
+                c.with_mut_ptr::<u8, _>(JSValue::object_ptr).bits(),
             )
         });
         object.with_mut_ptr(|object_ptr| {
@@ -460,9 +459,7 @@ fn constfn_worker_seed_owns_names_across_source_key_relocation() {
             crate::object::store_object_field_slot(
                 object_ptr,
                 0,
-                closure
-                    .with_mut_ptr::<u8, _>(|closure_ptr| JSValue::object_ptr(closure_ptr))
-                    .bits(),
+                closure.with_mut_ptr::<u8, _>(JSValue::object_ptr).bits(),
             )
         });
         object.with_mut_ptr(|object_ptr| {

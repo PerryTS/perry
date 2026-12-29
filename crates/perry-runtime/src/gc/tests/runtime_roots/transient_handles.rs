@@ -70,7 +70,7 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
     clear_mark_seeds();
 
     let user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let header = unsafe { header_from_user_ptr(user) as *mut GcHeader };
+    let header = unsafe { header_from_user_ptr(user) };
     let valid_ptrs = build_valid_pointer_set();
 
     {
@@ -415,8 +415,7 @@ fn test_transient_runtime_handle_array_push_gc() {
     let grown = grown_root.get_raw_const_ptr::<crate::array::ArrayHeader>();
     unsafe {
         assert_eq!((*grown).length, 200_001);
-        let elements =
-            crate::array::array_elements_ptr(grown as *const crate::ArrayHeader) as *const u64;
+        let elements = crate::array::array_elements_ptr(grown) as *const u64;
         let stored = *elements.add(200_000);
         assert_eq!(stored & TAG_MASK, STRING_TAG);
         let stored_ptr = (stored & POINTER_MASK) as *const crate::StringHeader;
@@ -664,7 +663,7 @@ fn test_spill_store_past_length_ignores_tail_garbage_11550() {
         // The allocator's state: high-water mark just past the last written
         // key, and leftover pointer bits in the uninitialized tail.
         (*spill).length = tail_index as u32;
-        let elements = crate::array::array_elements_ptr(spill) as *mut u64;
+        let elements = crate::array::array_elements_ptr(spill);
         elements
             .add(tail_index)
             .write(string_bits(garbage as usize));

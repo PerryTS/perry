@@ -575,7 +575,7 @@ fn readable_full(stream: f64) -> bool {
 /// string's UTF-8 bytes. Borrowed for one step: the pointer is re-derived from
 /// the rooted chunk before every step, because a collection run by listeners
 /// may move the chunk.
-
+///
 /// The one step loop for every hooked stream (see the module docs).
 pub(crate) fn run_native_steps(stream: f64) {
     let Some(hooks) = hooks_of(stream) else {

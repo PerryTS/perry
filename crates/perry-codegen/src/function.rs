@@ -1634,13 +1634,13 @@ impl LlFunction {
         use crate::inst::LlInst;
         // Multi-line raw payloads split exactly like text rendering followed
         // by the line-based rewrite pass would.
-        if let LlInst::Raw(s) = inst {
-            if s.contains('\n') {
-                for l in s.split('\n') {
-                    self.text_item(l, rewrite_rets, seq, sink)?;
-                }
-                return Ok(());
+        if let LlInst::Raw(s) = inst
+            && s.contains('\n')
+        {
+            for l in s.split('\n') {
+                self.text_item(l, rewrite_rets, seq, sink)?;
             }
+            return Ok(());
         }
         if rewrite_rets {
             let is_rewritable_ret = match inst {

@@ -127,10 +127,10 @@ pub extern "C-unwind" fn js_object_get_field_slow(
         }
         if !atom {
             // A key that is no property atom: the walk asks its atom.
-            if let Some(acc) = crate::object::layout_probe::probe_accessor(obj, key) {
-                if let Some(value) = call_getter(obj, acc) {
-                    return value;
-                }
+            if let Some(acc) = crate::object::layout_probe::probe_accessor(obj, key)
+                && let Some(value) = call_getter(obj, acc)
+            {
+                return value;
             }
         }
     }
@@ -267,10 +267,10 @@ pub unsafe extern "C-unwind" fn js_object_get_keyed_slow(
         key.to_bits(),
     );
     let recv = super::runtime_read_site::object_receiver(obj_box);
-    if let Some(recv) = recv {
-        if let Some(value) = crate::object::overflow::own_get_key(recv, key.to_bits()) {
-            return f64::from_bits(value.bits());
-        }
+    if let Some(recv) = recv
+        && let Some(value) = crate::object::overflow::own_get_key(recv, key.to_bits())
+    {
+        return f64::from_bits(value.bits());
     }
     match recv {
         Some(recv) if dynamic == 0 => {

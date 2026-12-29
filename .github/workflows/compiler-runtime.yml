@@ -1334,6 +1334,7 @@ jobs:
               cargo test -p perry-container-compose \
                 --test fixtures_tests \
                 --test round_trip \
+                --test verified_images \
                 -- --test-threads=2
           - name: A.3 — Workspace invariants
             run: |

@@ -269,7 +269,6 @@ fn default_cpu_for_triple(triple: &str) -> &'static str {
 /// Interpret the plan argv. Unknown dash-flags are an error on purpose:
 /// silently ignoring a flag clang would have honored is how the two
 /// backends drift apart without anyone noticing.
-#[allow(clippy::type_complexity)]
 fn interpret_plan_args(
     clang_style_args: &[String],
 ) -> Result<(

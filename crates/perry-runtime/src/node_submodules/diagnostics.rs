@@ -73,11 +73,11 @@ pub(crate) enum DiagChannelKey {
 /// `TypeError: transform is not a function`. Discarding it (treating it like
 /// `undefined`) was the bug.
 #[derive(Clone, Copy)]
-pub(crate) enum StoreTransform {
+pub(crate) enum StoreTransform<V = f64> {
     /// No transform: context is the published `data` value.
     None,
     /// A callable transform closure.
-    Callable(f64),
+    Callable(V),
     /// A bound but non-callable transform value (triggers the Node TypeError).
     NonCallable,
 }
@@ -632,8 +632,8 @@ pub(crate) fn throw_type_error_no_code(message: &[u8]) -> ! {
 pub(crate) fn make_transform_not_a_function_error() -> crate::error::CoreError {
     let msg = b"transform is not a function";
     let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = crate::error::CoreError::type_error(s);
-    err
+
+    crate::error::CoreError::type_error(s)
 }
 
 pub(crate) fn next_diag_id() -> i64 {
@@ -655,17 +655,19 @@ pub(crate) fn closure_ptr(v: f64) -> *const ClosureHeader {
 }
 
 pub(crate) fn set_field_value(obj: *mut ObjectHeader, name: &str, value: f64) {
-    {
-        let key = js_string_from_bytes(name.as_bytes().as_ptr(), name.len() as u32);
-        js_object_set_field_by_name(obj, key, value);
-    }
+    // The birth of the key can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (obj, value) = (scope.root_raw_mut_ptr(obj), scope.root_nanbox_f64(value));
+    let key = js_string_from_bytes(name.as_bytes().as_ptr(), name.len() as u32);
+    obj.with_mut_ptr(|obj| js_object_set_field_by_name(obj, key, value.get_nanbox_f64()));
 }
 
 pub(crate) fn get_field_value(obj: *mut ObjectHeader, name: &str) -> f64 {
-    {
-        let key = js_string_from_bytes(name.as_bytes().as_ptr(), name.len() as u32);
-        js_object_get_field_by_name_f64(obj, key)
-    }
+    // The birth of the key can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
+    let key = js_string_from_bytes(name.as_bytes().as_ptr(), name.len() as u32);
+    obj.with_mut_ptr(|obj: *mut ObjectHeader| js_object_get_field_by_name_f64(obj, key))
 }
 
 /// A method closure capturing the channel `id`; `info` records the method
@@ -1010,15 +1012,21 @@ pub(crate) fn publish_channel_local(id: i64, data: f64) {
     if subscribers.is_empty() {
         return;
     }
-    // A subscriber can unsubscribe a later one, and each call can collect.
-    let _held = crate::gc::PinnedValues::new(subscribers.iter().copied());
-    for subscriber in subscribers {
+    // A subscriber can collect, and can unsubscribe the ones after it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (data, name) = (scope.root_nanbox_f64(data), scope.root_nanbox_f64(name));
+    let subscribers = scope.root_nanbox_f64_slice(&subscribers);
+    for subscriber in subscribers.iter() {
         // Match Node's safe subscriber behavior for the happy path; exceptions
         // propagate through Perry's exception mechanism and are catchable.
-        let cb = closure_ptr(subscriber);
-        if let Err(err) =
-            catch_js(|| js_closure_call2(cb, crate::closure::plain_call_receiver(), data, name))
-        {
+        if let Err(err) = catch_js(|| {
+            js_closure_call2(
+                closure_ptr(subscriber.get_nanbox_f64()),
+                crate::closure::plain_call_receiver(),
+                data.get_nanbox_f64(),
+                name.get_nanbox_f64(),
+            )
+        }) {
             schedule_uncaught(UncaughtError::Caught(err));
         }
     }
@@ -1036,12 +1044,15 @@ pub(crate) fn publish_channel(id: i64, data: f64) {
             None => (undefined(), 0, false),
         }
     });
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (data, name) = (scope.root_nanbox_f64(data), scope.root_nanbox_f64(name));
     if has_local_subscribers {
-        publish_channel_local(id, data);
+        publish_channel_local(id, data.get_nanbox_f64());
     }
-    let Some(key) = channel_key(name) else {
+    let Some(key) = channel_key(name.get_nanbox_f64()) else {
         return;
     };
+    let data = data.get_nanbox_f64();
     if global_active_count(&key) > local_active_count {
         crate::thread_hook_slots::enqueue_cross_thread_publish(key, data, has_local_subscribers);
     }
@@ -1133,23 +1144,16 @@ pub(crate) fn run_store_wrapped(
     this_arg: f64,
     args: &[f64],
 ) -> f64 {
-    publish_channel(id, data);
-    if !valid_closure_value(fn_value) {
-        crate::closure::throw_not_callable();
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
-    // The rebind clone allocates, so the receiver is re-read from a root.
-    let this_arg_handle = scope.root_nanbox_f64(this_arg);
-    let rebound = crate::closure::clone_closure_rebind_this(fn_value.to_bits(), this_arg);
-    let cb = (rebound & crate::value::POINTER_MASK) as *const ClosureHeader;
-    unsafe {
-        crate::closure::js_closure_call_array(
-            cb as i64,
-            crate::closure::JsThis::from_f64(this_arg_handle.get_nanbox_f64()),
-            args.as_ptr(),
-            args.len() as i64,
-        )
-    }
+    let fn_value = scope.root_nanbox_f64(fn_value);
+    let this_arg = scope.root_nanbox_f64(this_arg);
+    let args = scope.root_nanbox_f64_slice(args);
+    publish_channel(id, data);
+    call_fn_value(
+        fn_value.get_nanbox_f64(),
+        this_arg.get_nanbox_f64(),
+        &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
+    )
 }
 
 pub(crate) extern "C" fn diag_channel_subscribe(
@@ -1228,15 +1232,14 @@ pub(crate) extern "C" fn diag_channel_unbind_store(
 ) -> f64 {
     let id = method_id(closure);
     let removed = DIAG_CHANNELS.with(|m| {
-        if let Some(c) = m.borrow_mut().get_mut(&id) {
-            if let Some(pos) = c
+        if let Some(c) = m.borrow_mut().get_mut(&id)
+            && let Some(pos) = c
                 .stores
                 .iter()
                 .position(|(s, _)| s.to_bits() == store.to_bits())
-            {
-                c.stores.remove(pos);
-                return true;
-            }
+        {
+            c.stores.remove(pos);
+            return true;
         }
         false
     });
@@ -1334,9 +1337,11 @@ pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
 /// Allocates on the current thread's arena; callers must ensure the runtime
 /// is initialized (always true on the diagnostics_channel call path).
 unsafe fn build_arg_array(values: &[f64]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let values = scope.root_nanbox_f64_slice(values);
     let mut arr = js_array_alloc(values.len() as u32);
-    for &v in values {
-        arr = js_array_push_f64(arr, v);
+    for v in &values {
+        arr = js_array_push_f64(arr, v.get_nanbox_f64());
     }
     boxed_ptr(arr)
 }
@@ -1383,6 +1388,53 @@ pub(crate) fn channel_has_stores(id: i64) -> bool {
     DIAG_CHANNELS.with(|m| m.borrow().get(&id).is_some_and(|c| !c.stores.is_empty()))
 }
 
+/// A store bound to a channel and its transform, each in a root.
+type RootedStore<'scope> = (
+    crate::gc::RuntimeHandle<'scope>,
+    StoreTransform<crate::gc::RuntimeHandle<'scope>>,
+);
+
+pub(crate) fn root_stores(
+    scope: &crate::gc::RuntimeHandleScope,
+    stores: Vec<(f64, StoreTransform)>,
+) -> Vec<RootedStore<'_>> {
+    let root = |(store, transform)| {
+        let transform = match transform {
+            StoreTransform::None => StoreTransform::None,
+            StoreTransform::Callable(t) => StoreTransform::Callable(scope.root_nanbox_f64(t)),
+            StoreTransform::NonCallable => StoreTransform::NonCallable,
+        };
+        (scope.root_nanbox_f64(store), transform)
+    };
+    stores.into_iter().map(root).collect()
+}
+
+/// The context a store is entered with for `data`. `None` when its transform
+/// threw or is no function: the error is reported and the store left out.
+pub(crate) fn store_context(
+    transform: &StoreTransform<crate::gc::RuntimeHandle<'_>>,
+    data: &crate::gc::RuntimeHandle<'_>,
+) -> Option<f64> {
+    let error = match transform {
+        StoreTransform::None => return Some(data.get_nanbox_f64()),
+        StoreTransform::Callable(t) => match catch_js(|| {
+            js_closure_call1(
+                closure_ptr(t.get_nanbox_f64()),
+                crate::closure::plain_call_receiver(),
+                data.get_nanbox_f64(),
+            )
+        }) {
+            Ok(context) => return Some(context),
+            Err(err) => UncaughtError::Caught(err),
+        },
+        // Node calls the stored transform; a non-callable value throws
+        // `TypeError: transform is not a function`.
+        StoreTransform::NonCallable => UncaughtError::Core(make_transform_not_a_function_error()),
+    };
+    schedule_uncaught(error);
+    None
+}
+
 /// `channel.runStores(data, fn, thisArg, ...args)` of channel `id`: enter
 /// every bound store with its (transformed) context, then publish `data`
 /// and call `fn` with `thisArg` and `args` inside them (Node's
@@ -1397,50 +1449,41 @@ pub(crate) fn run_stores(id: i64, data: f64, fn_value: f64, this_arg: f64, cb_ar
     if stores.is_empty() {
         return run_store_wrapped(id, data, fn_value, this_arg, cb_args);
     }
+    // The births below and each transform can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    let fn_value = scope.root_nanbox_f64(fn_value);
+    let this_arg = scope.root_nanbox_f64(this_arg);
+    // The list of handles is no memory a collection reads.
+    let _held = hold_stores(&stores);
+    let stores = root_stores(&scope, stores);
     // Re-bundle the trailing callback arguments into a JS array so the chained
     // store-`run` thunk can forward the full list (closure captures are
     // fixed-width scalar slots, so the variadic tail rides in a single array
     // handle).
-    let cb_args_arr = unsafe { build_arg_array(cb_args) };
+    let cb_args_arr = scope.root_nanbox_f64(unsafe { build_arg_array(cb_args) });
     let next = js_closure_alloc(crate::fn_info!(store_next_thunk, 0; with_declared(0)), 5);
     crate::closure::closure_set_capture_word(next, 0, id);
-    js_closure_set_capture_ptr(next, 1, data.to_bits() as i64);
-    js_closure_set_capture_ptr(next, 2, fn_value.to_bits() as i64);
-    js_closure_set_capture_ptr(next, 3, this_arg.to_bits() as i64);
-    js_closure_set_capture_ptr(next, 4, cb_args_arr.to_bits() as i64);
-    let mut next_value = boxed_ptr(next);
-    let _held = hold_stores(&stores);
+    js_closure_set_capture_ptr(next, 1, data.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(next, 2, fn_value.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(next, 3, this_arg.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(next, 4, cb_args_arr.get_nanbox_u64() as i64);
+    let next_value = scope.root_nanbox_f64(boxed_ptr(next));
+    let context_root = scope.root_nanbox_u64(crate::value::TAG_UNDEFINED);
     for (store, transform) in stores.into_iter().rev() {
-        let context = match transform {
-            StoreTransform::Callable(t) => {
-                match catch_js(|| {
-                    js_closure_call1(closure_ptr(t), crate::closure::plain_call_receiver(), data)
-                }) {
-                    Ok(context) => context,
-                    Err(err) => {
-                        schedule_uncaught(UncaughtError::Caught(err));
-                        continue;
-                    }
-                }
-            }
-            StoreTransform::NonCallable => {
-                // Node calls the stored transform; a non-callable value
-                // throws `TypeError: transform is not a function`, reported
-                // uncaught, and the store is not entered (#3085).
-                schedule_uncaught(UncaughtError::Core(make_transform_not_a_function_error()));
-                continue;
-            }
-            StoreTransform::None => data,
+        let Some(context) = store_context(&transform, &data) else {
+            continue;
         };
+        context_root.set_nanbox_f64(context);
         let chain = js_closure_alloc(crate::fn_info!(store_chain_thunk, 0; with_declared(0)), 3);
-        js_closure_set_capture_ptr(chain, 0, store.to_bits() as i64);
-        js_closure_set_capture_ptr(chain, 1, context.to_bits() as i64);
-        js_closure_set_capture_ptr(chain, 2, next_value.to_bits() as i64);
-        next_value = boxed_ptr(chain);
+        js_closure_set_capture_ptr(chain, 0, store.get_nanbox_u64() as i64);
+        js_closure_set_capture_ptr(chain, 1, context_root.get_nanbox_u64() as i64);
+        js_closure_set_capture_ptr(chain, 2, next_value.get_nanbox_u64() as i64);
+        next_value.set_nanbox_f64(boxed_ptr(chain));
     }
     suppress_uncaught_drain(|| {
         js_closure_call0(
-            closure_ptr(next_value),
+            closure_ptr(next_value.get_nanbox_f64()),
             crate::closure::plain_call_receiver(),
         )
     })
@@ -1588,5 +1631,5 @@ mod diagnostics_tests;
 #[path = "diagnostics_trace.rs"]
 mod diagnostics_trace;
 pub(crate) use diagnostics_trace::{
-    call_fn_value, channel_from_object_property, tracing_event_name,
+    TracedCall, call_fn_value, channel_from_object_property, tracing_event_name,
 };

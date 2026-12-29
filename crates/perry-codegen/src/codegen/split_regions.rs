@@ -582,7 +582,7 @@ fn try_extract(
 
     // A class expression's evaluation owner is written by codegen where the
     // class is evaluated: it stays in one body with all its uses.
-    for (id, _) in &range_counts {
+    for id in range_counts.keys() {
         if ctx.facts.class_owners.contains(id) && (!inside_decl.contains(id) || outside(ctx, *id)) {
             reject(sh, ctx, "class-expression-owner", *id);
             return None;
@@ -806,10 +806,10 @@ fn try_extract(
     // The remap rewrites uses only; a live-out declared here is declared
     // under its fresh id inside the region.
     for s in body.iter_mut() {
-        if let Stmt::Let { id, .. } = s {
-            if let Some(new_id) = remap.get(id) {
-                *id = *new_id;
-            }
+        if let Stmt::Let { id, .. } = s
+            && let Some(new_id) = remap.get(id)
+        {
+            *id = *new_id;
         }
     }
     {
@@ -872,13 +872,11 @@ fn try_extract(
             .collect();
     }
     let outs: Vec<u32> = out_decl.iter().chain(out_outer.iter()).copied().collect();
-    if value {
-        if let Some(Stmt::Expr(e)) = body.pop() {
-            body.push(Stmt::Return(
-                Some(e),
-                0, /* compiler-split region plumbing, not a source site */
-            ));
-        }
+    if value && let Some(Stmt::Expr(e)) = body.pop() {
+        body.push(Stmt::Return(
+            Some(e),
+            0, /* compiler-split region plumbing, not a source site */
+        ));
     }
     match outs.len() {
         0 => {}
@@ -922,10 +920,10 @@ fn try_extract(
         let mut positions: Vec<u32> = Vec::new();
         for st in range {
             let mut pos = 0u32;
-            if let Stmt::Let { id, .. } = st {
-                if let Some(sp) = sh.spans.get(id) {
-                    pos = pos.max(sp.start);
-                }
+            if let Stmt::Let { id, .. } = st
+                && let Some(sp) = sh.spans.get(id)
+            {
+                pos = pos.max(sp.start);
             }
             visit_stmt(st, false, &mut |_| {}, &mut |e| match e {
                 Expr::Call { byte_offset, .. } | Expr::New { byte_offset, .. } => {
@@ -1261,11 +1259,11 @@ fn live_across(list: &[Stmt]) -> Vec<usize> {
     }
     let mut diff = vec![0i64; n + 2];
     for (id, d) in &decl_at {
-        if let Some(&u) = last_use.get(id) {
-            if u > *d {
-                diff[d + 1] += 1;
-                diff[u + 1] -= 1;
-            }
+        if let Some(&u) = last_use.get(id)
+            && u > *d
+        {
+            diff[d + 1] += 1;
+            diff[u + 1] -= 1;
         }
     }
     let mut out = vec![0usize; n + 1];
@@ -1317,10 +1315,10 @@ fn split_list(
                         None => *then_branch = arm,
                     }
                 }
-                if let Some(e) = else_branch {
-                    if sh.cost.body(e) > target {
-                        split_list(e, ctx, sh, &dom, proofs);
-                    }
+                if let Some(e) = else_branch
+                    && sh.cost.body(e) > target
+                {
+                    split_list(e, ctx, sh, &dom, proofs);
                 }
             }
             Stmt::Try {
@@ -1332,19 +1330,19 @@ fn split_list(
                 if sh.cost.body(body) > target {
                     split_list(body, ctx, sh, &dom, proofs);
                 }
-                if let Some(c) = catch {
-                    if sh.cost.body(&c.body) > target {
-                        let mut d = dom.clone();
-                        if let Some((id, _)) = &c.param {
-                            d.insert(*id);
-                        }
-                        split_list(&mut c.body, ctx, sh, &d, proofs);
+                if let Some(c) = catch
+                    && sh.cost.body(&c.body) > target
+                {
+                    let mut d = dom.clone();
+                    if let Some((id, _)) = &c.param {
+                        d.insert(*id);
                     }
+                    split_list(&mut c.body, ctx, sh, &d, proofs);
                 }
-                if let Some(f) = finally {
-                    if sh.cost.body(f) > target {
-                        split_list(f, ctx, sh, &dom, proofs);
-                    }
+                if let Some(f) = finally
+                    && sh.cost.body(f) > target
+                {
+                    split_list(f, ctx, sh, &dom, proofs);
                 }
             }
             Stmt::Switch { cases, .. } if weight > target => {
@@ -1359,10 +1357,10 @@ fn split_list(
                 // labeled `if (true)`-like block in some paths; only lists
                 // that run once per execution are split, so recurse into an
                 // `If` body only.
-                if let Stmt::If { then_branch, .. } = body.as_mut() {
-                    if sh.cost.body(then_branch) > target {
-                        split_list(then_branch, ctx, sh, &dom, proofs);
-                    }
+                if let Stmt::If { then_branch, .. } = body.as_mut()
+                    && sh.cost.body(then_branch) > target
+                {
+                    split_list(then_branch, ctx, sh, &dom, proofs);
                 }
             }
             _ => {}
@@ -1380,19 +1378,19 @@ fn split_list(
                 Stmt::Expr(Expr::LocalSet(_, e)) => Some(e.as_mut()),
                 _ => None,
             };
-            if let Some(e) = slot {
-                if sh.cost.body(&[Stmt::Expr(e.clone())]) >= ctx.facts.limits.chunk_min {
-                    let range = vec![Stmt::Expr(std::mem::replace(e, Expr::Undefined))];
-                    match try_extract(&range, ctx, sh, &dom, proofs, "value") {
-                        Some(mut x) => {
-                            if let Some(Stmt::Expr(call)) = x.calls.pop() {
-                                *e = call;
-                            }
+            if let Some(e) = slot
+                && sh.cost.body(&[Stmt::Expr(e.clone())]) >= ctx.facts.limits.chunk_min
+            {
+                let range = vec![Stmt::Expr(std::mem::replace(e, Expr::Undefined))];
+                match try_extract(&range, ctx, sh, &dom, proofs, "value") {
+                    Some(mut x) => {
+                        if let Some(Stmt::Expr(call)) = x.calls.pop() {
+                            *e = call;
                         }
-                        None => {
-                            if let Some(Stmt::Expr(orig)) = range.into_iter().next() {
-                                *e = orig;
-                            }
+                    }
+                    None => {
+                        if let Some(Stmt::Expr(orig)) = range.into_iter().next() {
+                            *e = orig;
                         }
                     }
                 }
@@ -1580,7 +1578,6 @@ fn sink_hoisted_functions(body: &mut Vec<Stmt>, facts: &ModuleFacts) {
 }
 
 /// Split one body (a function's or a closure's) when it is large enough.
-#[allow(clippy::too_many_arguments)]
 fn split_body(
     body: &mut Vec<Stmt>,
     params: &[Param],
@@ -1904,10 +1901,8 @@ pub(crate) fn split_large_bodies_with_cost(
                 break;
             }
             visit_stmts(body, true, &mut |_| {}, &mut |e| {
-                if !big {
-                    if let Expr::Closure { body, .. } = e {
-                        big |= cost.body(body) > min;
-                    }
+                if !big && let Expr::Closure { body, .. } = e {
+                    big |= cost.body(body) > min;
                 }
             });
         }

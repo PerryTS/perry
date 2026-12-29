@@ -382,7 +382,7 @@ fn holey_array_with_collecting_hole<'s>(
         source.set_raw_mut_ptr(grown);
     }
     source.with_mut_ptr(|arr: *mut crate::array::ArrayHeader| unsafe {
-        let slots = crate::array::array_elements_ptr(arr as *const _) as *mut u64;
+        let slots = crate::array::array_elements_ptr(arr as *const _);
         slots.add(1).write(crate::value::TAG_HOLE);
         crate::array::rebuild_array_layout_exact(arr);
     });

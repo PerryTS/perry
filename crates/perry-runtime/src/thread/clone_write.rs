@@ -49,17 +49,7 @@ enum CloneMode {
 /// `bits` must be a valid NaN-boxed JSValue of the current thread.
 #[optimize(size)]
 pub unsafe fn serialize_nanbox_for_thread(bits: u64) -> SerializedValue {
-    write_value(CloneMode::Thread, bits, None, false, &[], &[])
-}
-
-/// Serialize one closure capture slot for `perry/thread` (see
-/// `Writer::capture`).
-///
-/// # Safety
-/// `slot_bits` must be a capture slot of a live closure of this thread.
-#[optimize(size)]
-pub(super) unsafe fn serialize_capture_for_thread(slot_bits: u64) -> SerializedValue {
-    write_value(CloneMode::Thread, slot_bits, None, true, &[], &[])
+    write_value(CloneMode::Thread, bits, None, &[], &[])
 }
 
 fn require_attached_transfer_buffer(buffer: usize) -> Result<(), String> {
@@ -134,14 +124,7 @@ pub unsafe fn serialize_message_with_ports(
         .map(|&addr| crate::buffer::view::backing_of(addr))
         .collect();
     let outcome = crate::exception::catch_thrown(|| {
-        write_value(
-            CloneMode::Message,
-            bits,
-            uncloneable,
-            false,
-            &backings,
-            ports,
-        )
+        write_value(CloneMode::Message, bits, uncloneable, &backings, ports)
     });
     let mut value = match outcome {
         Ok(value) => value,
@@ -240,14 +223,11 @@ unsafe fn write_value(
     mode: CloneMode,
     bits: u64,
     uncloneable: Option<&dyn Fn(u64) -> bool>,
-    capture: bool,
     transfer: &[usize],
     ports: &[crate::messaging::port_transport::Lease],
 ) -> SerializedValue {
-    // A capture slot may hold a raw box pointer, not a value; such a slot
-    // is rooted by its closure, which the caller holds.
     let scope = gc::RuntimeHandleScope::new();
-    let root = (!capture).then(|| scope.root_nanbox_u64(bits));
+    let root = scope.root_nanbox_u64(bits);
     loop {
         let mut writer = Writer {
             mode,
@@ -267,10 +247,7 @@ unsafe fn write_value(
             next_index: 0,
             to_build: Vec::new(),
         };
-        let value = match &root {
-            Some(root) => writer.value(root.get_nanbox_u64()),
-            None => writer.capture(bits),
-        };
+        let value = writer.value(root.get_nanbox_u64());
         match &writer.failure {
             Some(Failure::Unsupported(name)) => return SerializedValue::Unsupported(name),
             Some(Failure::Thrown(thrown)) => {
@@ -595,10 +572,10 @@ impl Writer<'_> {
             }
             return SerializedValue::MessagePort(index as u32);
         }
-        if let Some(refuse) = self.uncloneable {
-            if refuse(bits) {
-                return self.unsupported("object");
-            }
+        if let Some(refuse) = self.uncloneable
+            && refuse(bits)
+        {
+            return self.unsupported("object");
         }
         // SharedArrayBuffer storage is process-global and never freed, so it
         // crosses by address and both threads see the same bytes (#4913).
@@ -1314,6 +1291,7 @@ impl Writer<'_> {
         // #6759 C3c: the header word may hold a ShapeId stamp; the parent
         // edge comes from the class registry.
         let parent_class_id = crate::object::get_parent_class_id(class_id).unwrap_or(0);
+        super::agent_slots::reach_class(class_id);
         let field_count = crate::object::object_live_slot_count(obj) as usize;
         let keys_view = crate::object::object_keys(obj);
         let keys_arr = keys_view.arr();
@@ -1375,6 +1353,10 @@ impl Writer<'_> {
             return seen;
         }
         let closure = addr as *const ClosureHeader;
+        let class_value = f64::from_bits(POINTER_TAG | addr as u64);
+        if let Some(class_id) = crate::object::class_ref_id(class_value) {
+            super::agent_slots::reach_class(class_id);
+        }
         let capture_count = (*closure).capture_count;
         let count = real_capture_count(capture_count) as usize;
         let base = (closure as *const u8).add(std::mem::size_of::<ClosureHeader>()) as *const u64;

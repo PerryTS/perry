@@ -111,7 +111,7 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
     );
     let local_count = if inherited_proxy { 10 } else { 0 };
     assert_eq!(
-        result.with_const_ptr(|array| crate::array::js_array_length(array)),
+        result.with_const_ptr(crate::array::js_array_length),
         local_count + 14
     );
     for index in 0..local_count + 14 {

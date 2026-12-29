@@ -163,24 +163,25 @@ pub(super) fn lower(
     } else {
         Ok(false)
     };
-    if matches!(result, Ok(false)) && ctx.pending_labels.is_empty() {
-        if let Expr::LocalSet(state, _) = &args[4] {
-            result = lower_array_arm(
-                ctx,
-                &values[0],
-                ArrayArm {
-                    condition: &candidate_condition,
-                    array,
-                    counter: *counter,
-                    output: *output,
-                    state: *state,
-                    length: &args[1],
-                    element: &values[2],
-                    body,
-                },
-                (condition.unwrap(), update.unwrap()),
-            );
-        }
+    if matches!(result, Ok(false))
+        && ctx.pending_labels.is_empty()
+        && let Expr::LocalSet(state, _) = &args[4]
+    {
+        result = lower_array_arm(
+            ctx,
+            &values[0],
+            ArrayArm {
+                condition: &candidate_condition,
+                array,
+                counter: *counter,
+                output: *output,
+                state: *state,
+                length: &args[1],
+                element: &values[2],
+                body,
+            },
+            (condition.unwrap(), update.unwrap()),
+        );
     }
     if !was_nonnegative {
         ctx.nonnegative_integer_locals.remove(counter);

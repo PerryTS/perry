@@ -69,7 +69,7 @@ build() {
   # An optional archive that was built here once stays fresh. In this command:
   # alone, its features would build another runtime.
   local name optional=()
-  for name in wasm_host ext_{ads,argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
+  for name in wasm_host ext_{argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
     [[ ! -f "$out/libperry_$name.a" ]] || optional+=(-p "perry-${name//_/-}")
   done
   cargo build --profile perry-dev -p perry "${archives[@]}" ${optional[@]+"${optional[@]}"}

@@ -586,7 +586,7 @@ pub extern "C" fn perry_host_core_constructor_new_v1(
             );
         } else {
             let holder = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-            holder.with_mut_ptr(|raw| super::proto_methods::populate_native_array_methods(raw));
+            holder.with_mut_ptr(super::proto_methods::populate_native_array_methods);
             let holder = f64::from_bits(object_bits(&holder));
             publish_own_descriptors(holder, prototype.get_nanbox_f64());
             for (name, info) in [
@@ -609,7 +609,7 @@ pub extern "C" fn perry_host_core_constructor_new_v1(
             }
         }
         if kind == 1 {
-            constructor.with_mut_ptr(|raw| super::install_builtin_species_accessor(raw));
+            constructor.with_mut_ptr(super::install_builtin_species_accessor);
         }
         if kind == 1 {
             super::host_array_intrinsics::install(

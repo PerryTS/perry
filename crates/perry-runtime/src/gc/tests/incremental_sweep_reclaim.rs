@@ -124,9 +124,7 @@ fn malloc_sweep_pauses_mid_list_and_eventually_frees_dead_malloc() {
     );
     unsafe {
         init_test_closure(live_malloc);
-        crate::gc::mark_state::set_marked(
-            header_from_user_ptr(live_malloc as *const u8) as *mut GcHeader
-        );
+        crate::gc::mark_state::set_marked(header_from_user_ptr(live_malloc as *const u8));
     }
     let dead_headers = allocate_dead_malloc_churn_headers(32);
 
@@ -238,7 +236,7 @@ fn arena_sweep_pauses_before_block_cleanup_and_preserves_live_objects() {
 
     let live = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_STRING) as usize;
     unsafe {
-        crate::gc::mark_state::set_marked(header_from_user_ptr(live as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(live as *const u8));
     }
     js_shadow_slot_set(0, ptr_bits(live));
 
@@ -297,7 +295,7 @@ fn full_sweep_frees_a_dead_young_object_once() {
     let dead_total = unsafe { (*dead_header).size as u64 };
     js_shadow_slot_set(0, ptr_bits(live));
     let mark_live = || unsafe {
-        crate::gc::mark_state::set_marked(header_from_user_ptr(live as *const u8) as *mut GcHeader);
+        crate::gc::mark_state::set_marked(header_from_user_ptr(live as *const u8));
     };
 
     mark_live();

@@ -110,10 +110,10 @@ fn init_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
 }
 
 fn arm_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
-    if let Expr::LocalGet(id) = e {
-        if let Some(b) = bits(ctx, *id) {
-            return Some(b);
-        }
+    if let Expr::LocalGet(id) = e
+        && let Some(b) = bits(ctx, *id)
+    {
+        return Some(b);
     }
     init_bits(ctx, e).or_else(|| super::i32_fast_path::exact::int_bits(ctx, e))
 }
@@ -220,11 +220,11 @@ pub(crate) fn end_lets(ctx: &mut FnCtx<'_>, ids: &[u32]) {
 pub(crate) fn load(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
     let slot = ctx.exact_lane_locals.get(&id)?.slot.clone();
     let int = ctx.block().load(I64, &slot);
-    if crate::verify_facts::enabled() {
-        if let Some(own) = ctx.locals.get(&id).cloned() {
-            let own = ctx.block().load(DOUBLE, &own);
-            witness(ctx, id, &int, &own);
-        }
+    if crate::verify_facts::enabled()
+        && let Some(own) = ctx.locals.get(&id).cloned()
+    {
+        let own = ctx.block().load(DOUBLE, &own);
+        witness(ctx, id, &int, &own);
     }
     Some(int)
 }
@@ -250,10 +250,10 @@ pub(crate) fn imul_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// The i32 of an [`imul_operand`]: the slot's low 32 bits, or ToInt32 of the
 /// read's Number, the `trunc` of the integer its lowering recorded.
 pub(crate) fn lower_imul_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
-    if let Expr::LocalGet(id) = e {
-        if let Some(low) = load_i32(ctx, *id) {
-            return Ok(low);
-        }
+    if let Expr::LocalGet(id) = e
+        && let Some(low) = load_i32(ctx, *id)
+    {
+        return Ok(low);
     }
     let d = super::lower_expr(ctx, e)?;
     Ok(ctx.toint32_wrap(&d))

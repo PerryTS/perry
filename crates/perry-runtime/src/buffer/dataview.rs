@@ -105,7 +105,7 @@ fn throw_dataview_detached() -> ! {
 /// Non-allocating `ToIndex` subset used by the numeric setter fast path.
 #[inline(always)]
 fn numeric_byte_offset(value: f64) -> Option<i64> {
-    (value >= 0.0 && value <= 9_007_199_254_740_991.0 && value.trunc() == value)
+    ((0.0..=9_007_199_254_740_991.0).contains(&value) && value.trunc() == value)
         .then_some(value as i64)
 }
 
@@ -375,12 +375,13 @@ pub fn js_data_view_set(
     // below can allocate, invoke JavaScript, collect, or move/reclaim `buf`.
     // Avoid publishing a transient GC root; the write resolves the data
     // pointer from the view cell and its current owner.
-    if !kind.is_bigint() && crate::value::JSValue::from_bits(value.to_bits()).is_number() {
-        if let Some(offset) = numeric_byte_offset(offset_value) {
-            let buf = unbox_buffer_ptr(buf_f64.to_bits()) as *mut BufferHeader;
-            unsafe { write_number(buf, offset, value, kind, little) };
-            return f64::from_bits(crate::value::TAG_UNDEFINED);
-        }
+    if !kind.is_bigint()
+        && crate::value::JSValue::from_bits(value.to_bits()).is_number()
+        && let Some(offset) = numeric_byte_offset(offset_value)
+    {
+        let buf = unbox_buffer_ptr(buf_f64.to_bits()) as *mut BufferHeader;
+        unsafe { write_number(buf, offset, value, kind, little) };
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
 
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -604,8 +605,7 @@ fn to_bigint_raw_or_throw(value: f64) -> u64 {
     // particular, object values must run @@toPrimitive/valueOf/toString and
     // propagate abrupt completion before the DataView bounds check.
     let coerced = crate::typedarray_hook_slots::bigint::to_bigint_for_store(value);
-    let bi = crate::value::JSValue::from_bits(coerced.to_bits()).as_bigint_ptr()
-        as *const crate::bigint::BigIntHeader;
+    let bi = crate::value::JSValue::from_bits(coerced.to_bits()).as_bigint_ptr();
     let bi = crate::bigint::clean_bigint_ptr(bi);
     if bi.is_null() {
         return 0;

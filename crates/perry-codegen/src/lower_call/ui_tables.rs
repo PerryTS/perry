@@ -81,7 +81,6 @@ pub(super) fn pad_declared_call(row: &UiSig, args: &[Expr]) -> Option<Vec<Expr>>
 
 /// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
 /// `(image, sx, sy, sw, sh, dx, dy, dw, dh)`; a size of -1 means the image's own.
-
 pub fn perry_ui_instance_method_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_INSTANCE_TABLE.iter().find(|s| s.method == method)
 }
@@ -522,7 +521,7 @@ pub fn lower_perry_ui_table_call(
     } else {
         ui_args_group = Some(lower_ui_args_by_kind(
             ctx,
-            &sig.args,
+            sig.args,
             &args[..declared_arg_count.min(args.len())],
             &mut llvm_args,
             &mut runtime_param_types,
@@ -559,10 +558,10 @@ pub fn lower_perry_ui_table_call(
             // Issue #185 Phase C step 4: apply inline style if a
             // trailing object literal was passed. Promise-returning helpers
             // are not widgets and must not receive styles.
-            if sig.ret == UiReturnKind::Widget {
-                if let Some(style_arg) = inline_style_arg {
-                    apply_inline_style(ctx, &handle, style_arg)?;
-                }
+            if sig.ret == UiReturnKind::Widget
+                && let Some(style_arg) = inline_style_arg
+            {
+                apply_inline_style(ctx, &handle, style_arg)?;
             }
             let blk = ctx.block();
             if sig.ret == UiReturnKind::Widget {

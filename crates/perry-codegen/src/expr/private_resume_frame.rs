@@ -256,13 +256,12 @@ pub(crate) fn record_entries(
             fixed_state: true,
             ..
         } = e
+            && let Expr::Closure { func_id, .. } = obj.as_ref()
         {
-            if let Expr::Closure { func_id, .. } = obj.as_ref() {
-                let name = crate::fn_info::closure_body_symbol(prefix, *func_id);
-                llmod.note_fn_info(&name, |facts| {
-                    facts.fixed_generator_state = true;
-                });
-            }
+            let name = crate::fn_info::closure_body_symbol(prefix, *func_id);
+            llmod.note_fn_info(&name, |facts| {
+                facts.fixed_generator_state = true;
+            });
         }
         if let Expr::NativeMethodCall {
             module,
@@ -271,34 +270,35 @@ pub(crate) fn record_entries(
             ..
         } = e
         {
-            if module == "__perry_runtime" && method == "privateAsyncResumeFrame" {
-                if let Some(Expr::Closure { func_id, .. }) = args.first() {
-                    for name in [
-                        crate::fn_info::closure_body_symbol(prefix, *func_id),
-                        symbol(prefix, *func_id),
-                    ] {
-                        llmod.note_fn_info(&name, |facts| {
-                            facts.fixed_generator_state = true;
-                            facts.private_resume_frame = true;
-                            facts.private_async_resume_frame = true;
-                            facts.set_strict();
-                        });
-                    }
+            if module == "__perry_runtime"
+                && method == "privateAsyncResumeFrame"
+                && let Some(Expr::Closure { func_id, .. }) = args.first()
+            {
+                for name in [
+                    crate::fn_info::closure_body_symbol(prefix, *func_id),
+                    symbol(prefix, *func_id),
+                ] {
+                    llmod.note_fn_info(&name, |facts| {
+                        facts.fixed_generator_state = true;
+                        facts.private_resume_frame = true;
+                        facts.private_async_resume_frame = true;
+                        facts.set_strict();
+                    });
                 }
             }
-            if module == "__perry_runtime" && method == "privateResumeFrame" {
-                if let Some(Expr::LinkGeneratorPrototype { obj, .. }) = args.first() {
-                    if let Expr::Closure { func_id, .. } = obj.as_ref() {
-                        for name in [
-                            crate::fn_info::closure_body_symbol(prefix, *func_id),
-                            symbol(prefix, *func_id),
-                        ] {
-                            llmod.note_fn_info(&name, |facts| {
-                                facts.fixed_generator_state = true;
-                                facts.private_resume_frame = true;
-                            });
-                        }
-                    }
+            if module == "__perry_runtime"
+                && method == "privateResumeFrame"
+                && let Some(Expr::LinkGeneratorPrototype { obj, .. }) = args.first()
+                && let Expr::Closure { func_id, .. } = obj.as_ref()
+            {
+                for name in [
+                    crate::fn_info::closure_body_symbol(prefix, *func_id),
+                    symbol(prefix, *func_id),
+                ] {
+                    llmod.note_fn_info(&name, |facts| {
+                        facts.fixed_generator_state = true;
+                        facts.private_resume_frame = true;
+                    });
                 }
             }
         }

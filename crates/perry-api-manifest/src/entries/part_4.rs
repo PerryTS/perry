@@ -1223,23 +1223,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("@perryts/pdf", "pdfAddLine", false, None),
     method("@perryts/pdf", "pdfNewPage", false, None),
     method("@perryts/pdf", "pdfSave", false, None),
-    // --- perry/ads (issue #867) ---
-    // Six FFI entry points exported by crates/perry-ext-ads.
-    // Promise-returning load / show pairs for interstitial and
-    // rewarded ads; sync handle-returning create + destroy pair
-    // for the banner widget. Listed here so the manifest's
-    // unimplemented-API check (#463) accepts them when a user
-    // writes `import { js_ads_interstitial_show } from "perry/ads"`.
-    // The MVP returns structured `{ error: "no-sdk-linked" }`
-    // placeholders; real Google Mobile Ads SDK integration is
-    // tracked under the same issue.
-    method("perry/ads", "js_ads_interstitial_load", false, None),
-    method("perry/ads", "js_ads_interstitial_show", false, None),
-    method("perry/ads", "js_ads_rewarded_load", false, None),
-    method("perry/ads", "js_ads_rewarded_show", false, None),
-    method("perry/ads", "js_ads_banner_create", false, None),
-    method("perry/ads", "js_ads_banner_destroy", false, None),
-    method("perry/ads", "js_ads_request_consent", false, None),
     // --- "bun" module / Bun globals shim pack (issue #6560) ---
     // Tier 0 of Bun-app support (driver: opencode). `Bun.stringWidth`,
     // `Bun.file` / `Bun.write`, `Bun.stdin/stdout/stderr`, `Bun.hash`

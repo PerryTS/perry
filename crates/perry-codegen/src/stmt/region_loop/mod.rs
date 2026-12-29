@@ -395,7 +395,6 @@ pub(crate) fn begin(
 }
 
 /// Which regions a `begin` may form.
-
 /// [`begin`] for a loop whose body binds an element receiver of the
 /// counter: only an element region is formed (see [`Admit::Elements`]). The
 /// region tier then owns the loop ahead of the array tiers that would load
@@ -405,10 +404,8 @@ pub(crate) fn begin(
 /// region's facts are active no loop forms a region of its own
 /// ([`begin_with`]), so in the element region's F copy the inner loop, which
 /// usually runs the most, would lose its region.
-
 /// [`begin`] for a loop a specialised tier versioned and whose slow copy
 /// still reads arrays: only a region with a bare element read is formed.
-
 fn begin_with(
     ctx: &mut FnCtx<'_>,
     cond: Option<&Expr>,
@@ -596,7 +593,7 @@ fn begin_with(
 /// A view run at the head of `stmts` (`arrays::view_run_plan`): lowered as
 /// a body region with no receiver of its own, its views guarded once at its
 /// top. Returns how many statements it lowered.
-
+///
 /// The body region of `body`: the first `const o = <expr>` whose binding the
 /// rest of the body reads or writes by static key, and its plan.
 ///
@@ -972,7 +969,6 @@ pub(crate) fn is_registered(ctx: &FnCtx<'_>, token: u64) -> bool {
 /// An array-prefix region with one shared per-element receiver tail. These
 /// regions already own a plain loop, so counter range admission belongs in
 /// that same entry decision rather than another pair of loop copies.
-
 pub(crate) fn end(ctx: &mut FnCtx<'_>, token: Option<u64>) {
     if let Some(t) = token {
         close_bound_scope(ctx, t);
@@ -1311,7 +1307,7 @@ pub(crate) fn lower_split(
         let scan_end = ctx.func.num_blocks();
         // The element reads are judged for JS like every bare access, and
         // for collections on their own (their base is an address).
-        let all_emitted: Vec<(usize, usize)> = active.emitted.iter().copied().collect();
+        let all_emitted: Vec<(usize, usize)> = active.emitted.to_vec();
         let ok = verify(ctx, fb, scan_start, scan_end, &all_emitted)
             && verify_exit_effects(
                 ctx,

@@ -259,11 +259,11 @@ pub fn bodies(manifest: &str) -> Result<Vec<Body>> {
         if let Some(symbol) = exports.get(&(module, key)) {
             symbols.push(format!("&{symbol}"));
             how = "export body";
-        } else if symbols.len() == 1 {
-            if let Some(bucket) = &bucket {
-                symbols.push(bucket.clone());
-                how = "module dispatch";
-            }
+        } else if symbols.len() == 1
+            && let Some(bucket) = &bucket
+        {
+            symbols.push(bucket.clone());
+            how = "module dispatch";
         }
         out.push(Body {
             name,
@@ -299,8 +299,8 @@ pub fn body_nodes(g: &Graph, natives: &[Body]) -> Vec<Option<Vec<usize>>> {
         .flat_map(|s| by_name.get(s).into_iter().flatten().map(move |&i| (i, s)))
         .collect();
     let mut taken_from: HashMap<&str, Vec<usize>> = HashMap::new();
-    for t in 0..nn {
-        for c in &g.taken_by[t] {
+    for (t, takers) in g.taken_by.iter().enumerate() {
+        for c in takers {
             if let Some(getter) = getters.get(c) {
                 taken_from.entry(getter).or_default().push(t);
             }
@@ -329,7 +329,7 @@ pub fn body_nodes(g: &Graph, natives: &[Body]) -> Vec<Option<Vec<usize>>> {
                 .map(|s| {
                     let mut nodes = find(s);
                     if nodes.is_empty() && s.starts_with('&') {
-                        nodes = n.bucket.as_deref().map(&find).unwrap_or_default();
+                        nodes = n.bucket.as_deref().map(find).unwrap_or_default();
                     }
                     if nodes.is_empty() {
                         let info = n.info.as_ref().and_then(|i| g.held_by_symbol.get(i));

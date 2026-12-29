@@ -71,7 +71,6 @@ use crate::codegen_abi::{LayoutWord, ShapeId};
 /// registration seeds these facts separately from its Any/F64 allocation
 /// shape, after all prototype registrations; `requested == 0` requests a dynamic id.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
     keys: u64,
     key_count: u32,
@@ -104,7 +103,6 @@ pub extern "C" fn js_object_final_shape_id_for_class_keys_static_constfn(
 /// object handle because minting/setup may move it. Keys, body infos and the
 /// requested id are compiler-owned permanent-image facts.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_finalize_constfn_static(
     object: u64,
     requested: u32,
@@ -135,7 +133,6 @@ pub extern "C" fn js_object_finalize_constfn_static(
 /// Thread reconstruction has completed all stores before this call. Unlike a
 /// compiled allocation, its ordinary base rep may be Any; every F64 lane is
 /// therefore validated from the current receiver before publishing final facts.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_constfn_static(
     object: u64,
     requested: u32,
@@ -237,16 +234,15 @@ pub(crate) fn finalize_constfn_static(
         finalized_constfn_facts(
             obj, packed, count, live, class_id, rep, infos, rebuilt, None,
         )
-    } {
-        if let Ok(id) = minted {
-            // Still check the complete record here, including learned
-            // deprecation, before publication.
-            if shapes::shape_descriptor_for_word(id)
-                .is_some_and(|d| final_record_names_receiver(&d, &current, count, live, rep, infos))
-            {
-                unsafe { shapes::stamp_object_shape_id_with_carrier_note(obj, id) };
-                note_static_request("finalized-constfn", requested.unwrap_or(0), id.0);
-            }
+    } && let Ok(id) = minted
+    {
+        // Still check the complete record here, including learned
+        // deprecation, before publication.
+        if shapes::shape_descriptor_for_word(id)
+            .is_some_and(|d| final_record_names_receiver(&d, &current, count, live, rep, infos))
+        {
+            unsafe { shapes::stamp_object_shape_id_with_carrier_note(obj, id) };
+            note_static_request("finalized-constfn", requested.unwrap_or(0), id.0);
         }
     }
     obj as usize as u64
@@ -706,12 +702,12 @@ fn install_image_seeds(
                         shapes.band_facts_adoptable(band)
                             && super::canonical_keys::band::adopt_static_band(band, nodes.len())
                     });
-                    if let (true, Some(band)) = (adopted, band) {
-                        if !shapes.adopt_band_facts(band) {
-                            super::canonical_keys::broken_seed_image(
-                                "the band's exact-facts index was refused after its trie was adopted",
-                            );
-                        }
+                    if let (true, Some(band)) = (adopted, band)
+                        && !shapes.adopt_band_facts(band)
+                    {
+                        super::canonical_keys::broken_seed_image(
+                            "the band's exact-facts index was refused after its trie was adopted",
+                        );
                     }
                     if adopted && verify {
                         if let Some(what) =
@@ -1260,12 +1256,11 @@ pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::O
     // R-STATIC-BAND S3 (R-FAMILY-CELLS): the program's image cell of this
     // list, linked without allocating; a program without one (or a cell the
     // link refuses) builds the list.
-    if let Some(cell) = program_family_list(constructing) {
-        if let Some(linked) =
+    if let Some(cell) = program_family_list(constructing)
+        && let Some(linked) =
             super::canonical_keys::static_seed::link_image_list(&shared, keys, cell)
-        {
-            return Some(linked.view());
-        }
+    {
+        return Some(linked.view());
     }
     super::canonical_keys::static_seed::from_static_layout(&shared, keys, false).map(|c| c.view())
 }
@@ -1381,7 +1376,6 @@ fn census_layout_request(
     word
 }
 
-#[allow(clippy::too_many_arguments)]
 fn publish_layout_facts(
     path: &str,
     list: shapes::ShapeKeys,
@@ -1504,7 +1498,6 @@ pub(crate) fn seed_plain_by_names(
     )
 }
 /// [`seed_plain_by_names`] for a completed ConstFn content.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn seed_plain_constfn_by_names(
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     packed: *const u8,
@@ -1542,7 +1535,6 @@ pub(crate) fn seed_plain_constfn_by_names(
     )
 }
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
     keys: u64,
     key_count: u32,
@@ -1567,7 +1559,6 @@ pub extern "C" fn js_object_final_layout_for_class_keys_static_constfn(
 
 /// [`js_object_final_layout_for_class_keys_static_constfn`] for a holder that
 /// may carry the list's trie node (a linked seed list).
-#[allow(clippy::too_many_arguments)]
 fn final_layout_constfn(
     list: shapes::ShapeKeys,
     key_count: u32,
@@ -1601,7 +1592,6 @@ fn final_layout_constfn(
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn js_object_final_layout_for_class_keys_static_private(
     keys: u64,
     key_count: u32,

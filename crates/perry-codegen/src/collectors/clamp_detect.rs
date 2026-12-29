@@ -241,12 +241,10 @@ fn returns_int_stmt(s: &Stmt) -> bool {
             then_branch,
             else_branch,
             ..
-        } => {
-            returns_int_stmts(then_branch) && else_branch.as_deref().map_or(true, returns_int_stmts)
-        }
+        } => returns_int_stmts(then_branch) && else_branch.as_deref().is_none_or(returns_int_stmts),
         Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => returns_int_stmts(body),
         Stmt::For { init, body, .. } => {
-            init.as_deref().map_or(true, returns_int_stmt) && returns_int_stmts(body)
+            init.as_deref().is_none_or(returns_int_stmt) && returns_int_stmts(body)
         }
         Stmt::Labeled { body, .. } => returns_int_stmt(body),
         Stmt::Try {
@@ -256,8 +254,8 @@ fn returns_int_stmt(s: &Stmt) -> bool {
             ..
         } => {
             returns_int_stmts(body)
-                && catch.as_ref().map_or(true, |c| returns_int_stmts(&c.body))
-                && finally.as_deref().map_or(true, returns_int_stmts)
+                && catch.as_ref().is_none_or(|c| returns_int_stmts(&c.body))
+                && finally.as_deref().is_none_or(returns_int_stmts)
         }
         Stmt::Switch { cases, .. } => cases.iter().all(|c| returns_int_stmts(&c.body)),
         // No nested statements, so no return of this function.
@@ -294,7 +292,7 @@ fn never_bigint(e: &Expr) -> bool {
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => true,
-        Expr::Binary { .. } => perry_hir::walker::any_expr_child(e, |child| never_bigint(child)),
+        Expr::Binary { .. } => perry_hir::walker::any_expr_child(e, never_bigint),
 
         Expr::Conditional {
             then_expr,

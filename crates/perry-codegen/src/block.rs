@@ -241,8 +241,11 @@ impl LlBlock {
                 *frame = self.counter.copied_frame();
             }
             crate::inst::LlInst::Store { ptr, .. } => {
-                if let Some(guard) = self.counter.thread_guard(ptr) {
-                    let (callee, args) = guard.before_store();
+                if let Some((callee, args)) = self
+                    .counter
+                    .thread_guard(ptr)
+                    .and_then(|guard| guard.before_store())
+                {
                     self.emit_thread_guard(callee, args);
                 }
             }
@@ -488,14 +491,14 @@ impl LlBlock {
     /// Returns whether that phi and incoming edge exist.
     pub(crate) fn set_phi_incoming(&mut self, dst: &str, pred: &str, value: &str) -> bool {
         for inst in &mut self.instructions {
-            if let crate::inst::LlInst::Phi { dst: d, pairs, .. } = inst {
-                if d == dst {
-                    if let Some(pair) = pairs.iter_mut().find(|(_, l)| l == pred) {
-                        pair.0 = value.to_string();
-                        return true;
-                    }
-                    return false;
+            if let crate::inst::LlInst::Phi { dst: d, pairs, .. } = inst
+                && d == dst
+            {
+                if let Some(pair) = pairs.iter_mut().find(|(_, l)| l == pred) {
+                    pair.0 = value.to_string();
+                    return true;
                 }
+                return false;
             }
         }
         false
@@ -1084,18 +1087,20 @@ impl LlBlock {
 
     pub fn fptosi(&mut self, from_ty: LlvmType, val: &str, to_ty: LlvmType) -> String {
         // INTSUM1: a double an exact integer chain made is its i64 exactly.
-        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I64 {
-            if let Some(int) = self.counter.exact_double_source(val) {
-                return int;
-            }
+        if from_ty == crate::types::DOUBLE
+            && to_ty == crate::types::I64
+            && let Some(int) = self.counter.exact_double_source(val)
+        {
+            return int;
         }
         // Where the conversion to i32 is defined (the double is an int32)
         // it is the low half of that i64. LLVM does not fold
         // `fptosi (sitofp i64)`.
-        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I32 {
-            if let Some(int) = self.counter.exact_double_source(val) {
-                return self.trunc(crate::types::I64, &int, crate::types::I32);
-            }
+        if from_ty == crate::types::DOUBLE
+            && to_ty == crate::types::I32
+            && let Some(int) = self.counter.exact_double_source(val)
+        {
+            return self.trunc(crate::types::I64, &int, crate::types::I32);
         }
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Cast {
@@ -2047,11 +2052,11 @@ impl LlBlock {
     /// edge into an earlier block). False when no such phi exists.
     pub fn add_phi_incoming(&mut self, dst: &str, value: &str, label: &str) -> bool {
         for inst in &mut self.instructions {
-            if let crate::inst::LlInst::Phi { dst: d, pairs, .. } = inst {
-                if d == dst {
-                    pairs.push((value.to_string(), label.to_string()));
-                    return true;
-                }
+            if let crate::inst::LlInst::Phi { dst: d, pairs, .. } = inst
+                && d == dst
+            {
+                pairs.push((value.to_string(), label.to_string()));
+                return true;
             }
         }
         false

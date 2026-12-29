@@ -117,6 +117,8 @@ mod tests {
             path.as_path().as_os_str().as_encoded_bytes(),
             b"/tmp/f\xff.t"
         );
+        // A Windows path is UTF-16, so there the bytes are already replaced.
+        #[cfg(unix)]
         assert!(FsPath::from_bytes(b"/tmp/\xc3").into_utf8().is_none());
         assert_eq!(
             FsPath::from_bytes(b"/tmp/ok").into_utf8().as_deref(),

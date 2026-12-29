@@ -261,7 +261,7 @@ fn compile_exclude_patterns_result<'s>(
         ));
     };
     let arr = scope.root_raw_const_ptr(arr);
-    let len = arr.with_const_ptr(|p| crate::array::js_array_length(p)) as usize;
+    let len = arr.with_const_ptr(crate::array::js_array_length) as usize;
     let mut patterns = Vec::with_capacity(len);
     for i in 0..len {
         // Re-read each iteration: decoding below may allocate.

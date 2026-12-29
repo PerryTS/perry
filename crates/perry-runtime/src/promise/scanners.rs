@@ -562,7 +562,7 @@ pub(crate) fn test_promise_scanner_snapshot() -> TestPromiseScannerSnapshot {
     let mut snapshot = TestPromiseScannerSnapshot::default();
     TASK_QUEUE.with(|q| {
         let q = q.borrow();
-        if let Some(Task::Promise(promise_ptr, value, _, context)) = q.get(0) {
+        if let Some(Task::Promise(promise_ptr, value, _, context)) = q.front() {
             snapshot.task_promise_ptr = *promise_ptr as usize;
             snapshot.task_value_bits = value.to_bits();
             snapshot.task_context_store_bits =

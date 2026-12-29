@@ -168,7 +168,7 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
         unsafe {
             libmimalloc_sys::mi_collect(force);
         }
-        return MallocTrimOutcome {
+        MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Executed,
             reason: if force {
                 AllocatorMaintenanceReason::ExplicitOrEmergency
@@ -176,7 +176,7 @@ pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome
                 AllocatorMaintenanceReason::OrdinaryBudgeted
             },
             elapsed_us: start.elapsed().as_micros() as u64,
-        };
+        }
     }
     #[cfg(not(all(target_pointer_width = "64", feature = "alloc-mimalloc")))]
     {
@@ -250,11 +250,11 @@ pub(super) fn run_malloc_trim(_progress_kind: GcProgressKind) -> MallocTrimOutco
             // NULL zone = all zones; goal 0 = release as much as possible.
             malloc_zone_pressure_relief(core::ptr::null_mut(), 0);
         }
-        return MallocTrimOutcome {
+        MallocTrimOutcome {
             status: AllocatorMaintenanceStatus::Executed,
             reason: AllocatorMaintenanceReason::ExplicitOrEmergency,
             elapsed_us: trim_start.elapsed().as_micros() as u64,
-        };
+        }
     }
 
     #[cfg(not(any(target_env = "gnu", target_os = "macos")))]

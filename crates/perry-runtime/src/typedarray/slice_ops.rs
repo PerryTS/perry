@@ -114,8 +114,42 @@ pub extern "C" fn js_typed_array_slice(
     }
 }
 
+/// `ta.slice(start, end)` on the arguments as the program gave them, an absent
+/// one as `undefined` (%TypedArray%.prototype.slice, 23.2.3.27): the receiver
+/// is validated and its length read, then `start` and `end` are converted.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_typed_array_slice_value(
+    ta: *const TypedArrayHeader,
+    start: f64,
+    end: f64,
+) -> *mut TypedArrayHeader {
+    let ta = clean_ta_ptr(ta);
+    if ta.is_null() {
+        return typed_array_alloc(KIND_FLOAT64, 0);
+    }
+    unsafe {
+        let len = crate::buffer::store::validated_length(ta as usize) as i32;
+        // The conversions run program code that can collect: `end` is read
+        // from its root, and the receiver stays alive.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let _receiver = scope.root_raw_const_ptr(ta);
+        let end = scope.root_nanbox_f64(end);
+        // ToIntegerOrInfinity: NaN is 0, and `as` ends at the bounds of i32,
+        // which no length passes.
+        let integer = |v: f64| crate::builtins::js_number_coerce(v) as i32;
+        let start = integer(start);
+        let end = end.get_nanbox_f64();
+        let end = if crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
+            i32::MAX
+        } else {
+            integer(end)
+        };
+        slice_with_length(ta, len, start, end)
+    }
+}
+
 /// The length witness precedes both observable index conversions.
-pub(crate) unsafe fn slice_with_length(
+unsafe fn slice_with_length(
     ta: *const TypedArrayHeader,
     len: i32,
     start: i32,
@@ -272,7 +306,7 @@ pub extern "C" fn js_typed_array_fill(
             }
             return ta;
         }
-        let size = crate::typedarray::elem_size_for_kind(kind) as usize;
+        let size = crate::typedarray::elem_size_for_kind(kind);
         let base = data_ptr_mut(ta).add(s * size);
         // Replicate the encoded element across one 64-bit word (the element
         // width divides 8, so every word write keeps the element phase), then

@@ -411,7 +411,7 @@ pub(crate) unsafe fn install_in<const META: bool>(
     meta: *mut ObjectMeta,
     t: *mut Table,
 ) {
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).overflow) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).overflow));
     (*meta).overflow = t as usize as u64;
     // The slot owner is the live metadata record, whose generation can
     // differ from the receiver's after a collection. Its header decides
@@ -669,10 +669,10 @@ unsafe fn copy_before_first_tombstone(owner: usize) -> *mut Table {
 #[inline(always)]
 pub(crate) unsafe fn delete_in<const META: bool>(owner: usize, key: &[u8]) -> bool {
     let hash = crate::object::key_bytes_hash(key.as_ptr(), key.len());
-    if Home::<META>::table(owner).is_null() {
-        if let Some(r) = Home::<META>::delete_untabled(owner, key) {
-            return r;
-        }
+    if Home::<META>::table(owner).is_null()
+        && let Some(r) = Home::<META>::delete_untabled(owner, key)
+    {
+        return r;
     }
     // A key that was never interned names no entry and no fixed slot.
     let Some(atom) = crate::string::atom_lookup(key, hash) else {

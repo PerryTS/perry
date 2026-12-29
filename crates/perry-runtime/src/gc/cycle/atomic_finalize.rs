@@ -236,11 +236,9 @@ impl GcCycleState {
                     ) {}
                 }
                 #[cfg(any(test, perry_check_contracts))]
-                if DIAGNOSTICS && crate::gc::gc_verify_mark_enabled() {
-                    if DIAGNOSTICS {
-                        super::verify_honest::verify_honest_pointers("full-sweep-start");
-                    };
-                }
+                if DIAGNOSTICS && crate::gc::gc_verify_mark_enabled() && DIAGNOSTICS {
+                    super::verify_honest::verify_honest_pointers("full-sweep-start");
+                };
                 if let Some(state) = self.atomic_finalize.as_mut() {
                     state.subphase = AtomicFinalizeSubphase::Done;
                 }

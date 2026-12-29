@@ -177,9 +177,8 @@ pub(crate) fn interp_refuse_nm_member(obj: usize, module: &str, name: &str, dele
     let own = (ops.member)(module, name).is_some();
     let added =
         !own && super::native_module::native_namespace_prop_override_get(module, name).is_some();
-    // `constructor` is exempt, as on every built-in (`perry_abi::lock`).
     if own == console
-        || console && (delete || name == "constructor")
+        || console && delete
         || added
         || !console && crate::dyn_eval_hooks::interp_write_is_indirect()
     {

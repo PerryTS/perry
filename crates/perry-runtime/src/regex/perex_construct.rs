@@ -142,13 +142,13 @@ pub(super) fn new_data<'s>(
     // Root both arguments before either default/canonical string allocates.
     let source = scope.root_string_ptr(source);
     let flags = scope.root_string_ptr(flags);
-    if !source.with_const_ptr::<StringHeader, _>(|p| super::is_valid_ptr(p)) {
+    if !source.with_const_ptr::<StringHeader, _>(super::is_valid_ptr) {
         source.set_raw_const_ptr(super::js_string_from_str(""));
     }
-    if !flags.with_const_ptr::<StringHeader, _>(|p| super::is_valid_ptr(p)) {
+    if !flags.with_const_ptr::<StringHeader, _>(super::is_valid_ptr) {
         flags.set_raw_const_ptr(super::js_string_from_str(""));
     }
-    let (canonical, flags) = canonical(&scope, flags)?;
+    let (canonical, flags) = canonical(scope, flags)?;
     match super::perex_cache::data_or_compile(scope, &source, canonical, || {
         compile_uncached(scope, source.dup(), canonical)
     })? {
@@ -212,9 +212,8 @@ fn new_data_miss<'s>(
 #[cfg(test)]
 pub(crate) unsafe fn test_install_program(receiver: &RuntimeHandle<'_>, program: &GcProgram<'_>) {
     let scope = RuntimeHandleScope::new();
-    let old = scope.root_raw_const_ptr(
-        receiver.with_const_ptr::<RegExpHeader, _>(|r| super::regexp_data_ptr(r)),
-    );
+    let old = scope
+        .root_raw_const_ptr(receiver.with_const_ptr::<RegExpHeader, _>(super::regexp_data_ptr));
     let data = crate::arena::arena_alloc_gc_realmless(
         std::mem::size_of::<RegExpData>(),
         std::mem::align_of::<RegExpData>(),

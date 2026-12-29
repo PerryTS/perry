@@ -82,10 +82,10 @@ pub(crate) fn shared_first_templates(hir: &perry_hir::Module) -> Vec<String> {
 
 fn templates_where(hir: &perry_hir::Module, wanted: fn(&Expr) -> bool) -> HashSet<String> {
     let visit_expr = &mut |e: &Expr, out: &mut HashSet<String>| {
-        if let Expr::ClassExprFresh { template, .. } = e {
-            if wanted(e) {
-                out.insert(template.clone());
-            }
+        if let Expr::ClassExprFresh { template, .. } = e
+            && wanted(e)
+        {
+            out.insert(template.clone());
         }
     };
     collect(hir, visit_expr)

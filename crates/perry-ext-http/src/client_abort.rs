@@ -115,12 +115,11 @@ pub(crate) unsafe fn handle_request_signal_abort(request_handle: Handle) {
         }
         if let Some((pooled, socket)) = get_handle_mut::<ClientRequestHandle>(request_handle)
             .map(|request| (request.agent_active, request.socket_handle))
+            && !pooled
+            && socket != 0
+            && let Some(socket) = crate::current_request_socket(request_handle)
         {
-            if !pooled && socket != 0 {
-                if let Some(socket) = crate::current_request_socket(request_handle) {
-                    perry_ext_net::native_transport::destroy(socket.value());
-                }
-            }
+            perry_ext_net::native_transport::destroy(socket.value());
         }
         agent::connect::discard(request_handle);
         end_request(request_handle);

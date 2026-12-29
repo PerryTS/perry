@@ -36,17 +36,15 @@ fn emit_trace_impl(trace: GcCycleTrace) {
 
 static SITE_TRIGGER_DECISION: Hook<fn(&'static str, &'static str)> = Hook::empty();
 pub(super) fn site_trigger_decision(site: &'static str, kind: &'static str) {
-    match SITE_TRIGGER_DECISION.get() {
-        Some(f) => f(site, kind),
-        None => (),
+    if let Some(f) = SITE_TRIGGER_DECISION.get() {
+        f(site, kind)
     }
 }
 
 static SITE_SET_FULL_SITE: Hook<fn(&'static str)> = Hook::empty();
 pub(super) fn site_set_full_site(site: &'static str) {
-    match SITE_SET_FULL_SITE.get() {
-        Some(f) => f(site),
-        None => (),
+    if let Some(f) = SITE_SET_FULL_SITE.get() {
+        f(site)
     }
 }
 
@@ -60,9 +58,8 @@ pub(super) fn site_take_full_site() -> &'static str {
 
 static SITE_FULL_STARTED: Hook<fn(&'static str, GcTriggerKind)> = Hook::empty();
 pub(super) fn site_full_started(site: &'static str, trigger: GcTriggerKind) {
-    match SITE_FULL_STARTED.get() {
-        Some(f) => f(site, trigger),
-        None => (),
+    if let Some(f) = SITE_FULL_STARTED.get() {
+        f(site, trigger)
     }
 }
 
@@ -73,49 +70,43 @@ pub(super) fn site_budgeted_started(
     collection: GcCollectionKind,
     progress: GcProgressKind,
 ) {
-    match SITE_BUDGETED_STARTED.get() {
-        Some(f) => f(trigger, collection, progress),
-        None => (),
+    if let Some(f) = SITE_BUDGETED_STARTED.get() {
+        f(trigger, collection, progress)
     }
 }
 
 static SITE_BUDGETED_STEP_DONE: Hook<fn(u32, u64, usize)> = Hook::empty();
 pub(super) fn site_budgeted_step_done(phase_code: u32, elapsed_us: u64, units: usize) {
-    match SITE_BUDGETED_STEP_DONE.get() {
-        Some(f) => f(phase_code, elapsed_us, units),
-        None => (),
+    if let Some(f) = SITE_BUDGETED_STEP_DONE.get() {
+        f(phase_code, elapsed_us, units)
     }
 }
 
 static SITE_BUDGETED_COMPLETED: Hook<fn(u64)> = Hook::empty();
 pub(super) fn site_budgeted_completed(freed_bytes: u64) {
-    match SITE_BUDGETED_COMPLETED.get() {
-        Some(f) => f(freed_bytes),
-        None => (),
+    if let Some(f) = SITE_BUDGETED_COMPLETED.get() {
+        f(freed_bytes)
     }
 }
 
 static SITE_REPORT_CHARGES: Hook<fn(&str)> = Hook::empty();
 pub(super) fn site_report_charges(label: &str) {
-    match SITE_REPORT_CHARGES.get() {
-        Some(f) => f(label),
-        None => (),
+    if let Some(f) = SITE_REPORT_CHARGES.get() {
+        f(label)
     }
 }
 
 static SITE_PRIMITIVE_DISPATCH: Hook<fn(&[u8], &str, u64)> = Hook::empty();
 pub(crate) fn site_primitive_dispatch(builtin: &[u8], method: &str, recv_chars: u64) {
-    match SITE_PRIMITIVE_DISPATCH.get() {
-        Some(f) => f(builtin, method, recv_chars),
-        None => (),
+    if let Some(f) = SITE_PRIMITIVE_DISPATCH.get() {
+        f(builtin, method, recv_chars)
     }
 }
 
 static SITE_REPORT_PRIMITIVE_DISPATCH: Hook<fn(&str)> = Hook::empty();
 pub(super) fn site_report_primitive_dispatch(label: &str) {
-    match SITE_REPORT_PRIMITIVE_DISPATCH.get() {
-        Some(f) => f(label),
-        None => (),
+    if let Some(f) = SITE_REPORT_PRIMITIVE_DISPATCH.get() {
+        f(label)
     }
 }
 
@@ -148,9 +139,8 @@ pub(super) fn start_trace(
 
 static BEFORE_COLLECTION: Hook<fn()> = Hook::empty();
 pub(super) fn before_collection() {
-    match BEFORE_COLLECTION.get() {
-        Some(f) => f(),
-        None => (),
+    if let Some(f) = BEFORE_COLLECTION.get() {
+        f()
     }
 }
 
@@ -178,9 +168,8 @@ pub(super) fn collection_log(
 
 static EMIT_TRACE: Hook<fn(GcCycleTrace)> = Hook::empty();
 pub(super) fn emit_trace(trace: GcCycleTrace) {
-    match EMIT_TRACE.get() {
-        Some(f) => f(trace),
-        None => (),
+    if let Some(f) = EMIT_TRACE.get() {
+        f(trace)
     }
 }
 
@@ -199,9 +188,8 @@ pub(super) fn end_charge(
     units: usize,
     kind: super::diag_sites::ChargeKind,
 ) {
-    match END_CHARGE.get() {
-        Some(f) => f(probe, units, kind),
-        None => (),
+    if let Some(f) = END_CHARGE.get() {
+        f(probe, units, kind)
     }
 }
 

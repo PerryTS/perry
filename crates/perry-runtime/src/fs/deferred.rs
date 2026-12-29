@@ -451,17 +451,17 @@ extern "C" fn perform_deferred_fs_op(
         let path = path_handle.get_nanbox_f64();
         let data = data_handle.get_nanbox_f64();
         let options = options_handle.get_nanbox_f64();
-        if is_write_mode(mode) {
-            if super::try_start_deferred_write_file(
+        if is_write_mode(mode)
+            && super::try_start_deferred_write_file(
                 path,
                 data,
                 options,
                 sink_handle.get_nanbox_f64(),
                 mode,
                 pending_path.clone(),
-            )? {
-                return Ok(true);
-            }
+            )?
+        {
+            return Ok(true);
         }
         perform_effect(mode, path, data, options, held.as_deref(), true).map(|()| false)
     });

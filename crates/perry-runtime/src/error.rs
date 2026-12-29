@@ -2066,12 +2066,12 @@ pub(crate) fn throw_refused_write(receiver: f64, key: f64) -> ! {
 /// `obj` is a live ordinary object.
 pub(crate) unsafe fn throw_frozen_write(obj: *const crate::ObjectHeader, key: &str) -> ! {
     let class_id = crate::object::object_member_class_id(obj);
-    if class_id != 0 {
-        if let Some(class_name) = crate::object::class_name_for_id(class_id) {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot assign to read only property '{key}' of object '#<{class_name}>'"
-            ));
-        }
+    if class_id != 0
+        && let Some(class_name) = crate::object::class_name_for_id(class_id)
+    {
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to read only property '{key}' of object '#<{class_name}>'"
+        ));
     }
     // A function-constructed instance has no class id; node names it by its
     // constructor (`'#<H>'` for `new H()`), read through the prototype link.

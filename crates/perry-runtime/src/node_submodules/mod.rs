@@ -193,7 +193,7 @@ static IMPORT_THUNK_TEST_TODO: &JsFunctionInfo = crate::fn_info!(reference impor
 
 // Shared with codegen through perry-dispatch; a module here so the realm
 // manifest reads its declarations as this crate's.
-#[allow(dead_code)]
+#[macro_use]
 mod native_submodule_exports;
 mod static_export_declarations;
 use static_export_declarations::*;
@@ -1224,10 +1224,11 @@ pub unsafe extern "C" fn js_node_submodule_export_as_function(
         let value = js_object_get_field_by_name_f64(obj as *const ObjectHeader, name_header);
         return value;
     }
-    if submod.key == "test_reporters" && name == "default" {
-        if let Some(value) = submodule_default_object_value(submod) {
-            return value;
-        }
+    if submod.key == "test_reporters"
+        && name == "default"
+        && let Some(value) = submodule_default_object_value(submod)
+    {
+        return value;
     }
     if name == "default" {
         if let Some(value) = submodule_default_object_value(submod) {
@@ -1309,10 +1310,11 @@ pub unsafe extern "C" fn js_node_submodule_namespace_member(
         let value = js_object_get_field_by_name_f64(obj as *const ObjectHeader, name_header);
         return value;
     }
-    if submod.key == "test_reporters" && name == "default" {
-        if let Some(value) = submodule_default_object_value(submod) {
-            return value;
-        }
+    if submod.key == "test_reporters"
+        && name == "default"
+        && let Some(value) = submodule_default_object_value(submod)
+    {
+        return value;
     }
     if name == "default" {
         if let Some(value) = submodule_default_object_value(submod) {

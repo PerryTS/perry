@@ -87,10 +87,10 @@ fn serve() {
                 Some(None) => return,
                 Some(Some(line)) if line.trim().is_empty() => {}
                 Some(Some(line)) => {
-                    if let Some(reply) = reply(&line) {
-                        if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
-                            return;
-                        }
+                    if let Some(reply) = reply(&line)
+                        && writeln!(out, "{reply}").and_then(|()| out.flush()).is_err()
+                    {
+                        return;
                     }
                 }
             }

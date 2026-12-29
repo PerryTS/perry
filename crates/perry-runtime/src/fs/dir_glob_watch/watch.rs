@@ -390,10 +390,10 @@ fn take_event_listeners(
     event: &str,
 ) -> Vec<WatchListener> {
     let snapshot = listeners.get(event).cloned().unwrap_or_default();
-    if snapshot.iter().any(|listener| listener.once) {
-        if let Some(list) = listeners.get_mut(event) {
-            list.retain(|listener| !listener.once);
-        }
+    if snapshot.iter().any(|listener| listener.once)
+        && let Some(list) = listeners.get_mut(event)
+    {
+        list.retain(|listener| !listener.once);
     }
     snapshot
 }

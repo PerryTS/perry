@@ -202,7 +202,9 @@ this way.
 - On Linux the build uses `ld.lld` if version 13 or newer is installed.
   `PERRY_LINK_LLD=off` keeps the system linker.
 - For a very large program the whole-program analysis stops at a fixed limit.
-  `--facts` and `--facts-budget` change that.
+  `--facts` and `--facts-budget` change that. In `perry dev` the limit is ten times
+  lower, for a faster rebuild; `PERRY_FACTS_MAX_WORK=0 perry dev src/main.ts` lets the
+  analysis finish.
 - `--debug` keeps no symbols. Add `--debug-symbols` for a debugger.
 
 ## Processors

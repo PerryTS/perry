@@ -41,8 +41,8 @@ pub fn create(kind: i64, width: f64, height: f64) -> i64 {
             },
             Err(_) => {
                 if env.exception_check() {
-                    let _ = env.exception_describe();
-                    let _ = env.exception_clear();
+                    env.exception_describe();
+                    env.exception_clear();
                 }
                 0
             }

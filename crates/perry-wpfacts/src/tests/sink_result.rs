@@ -9,7 +9,7 @@
 //!   which reaches the call's result;
 //! - a made call (`solver_call_raw`) whose maker's result is a sink gets a
 //!   result node of its own, which reaches the maker's and each joiner's.
-//! Both panicked before ("an edge out of a sink node").
+//!   Both panicked before ("an edge out of a sink node").
 use super::*;
 
 /// `JSON.parse` as `@@toPrimitive`: the protocol call hands it the hint

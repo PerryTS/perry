@@ -465,7 +465,7 @@ fn minor_inside_open_full(sabotage: InCycleSabotage) -> InCycle {
         let (x, _) = alloc_old_test_object(0);
         let (q, _) = alloc_old_test_object(0);
         let (p, p_fields) = alloc_old_test_object(2);
-        let c_early = (!sabotage.born_in_cycle).then(|| young_large_array());
+        let c_early = (!sabotage.born_in_cycle).then(young_large_array);
         let (y, y_fields) = alloc_nursery_test_object(1);
         y_fields.write(NUMBER);
         let (w, w_fields) = alloc_nursery_test_object(1);

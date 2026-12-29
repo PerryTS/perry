@@ -237,12 +237,13 @@ pub(crate) fn before_stmt(ctx: &mut FnCtx<'_>, stmts: &[Stmt], i: usize) {
         close(ctx);
         return;
     }
-    if let Some(window) = ctx.class_guard_window.as_mut() {
-        if window.list == list && window.next == i {
-            window.next = i + 1;
-            window.active = true;
-            return;
-        }
+    if let Some(window) = ctx.class_guard_window.as_mut()
+        && window.list == list
+        && window.next == i
+    {
+        window.next = i + 1;
+        window.active = true;
+        return;
     }
     close(ctx);
     let mut sites = BTreeMap::new();

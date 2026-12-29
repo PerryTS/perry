@@ -47,7 +47,7 @@ use crate::server::server::{HttpPendingRequest, limits, with_base_server, with_b
 
 #[path = "body_delivery.rs"]
 mod body_delivery;
-use body_delivery::{INCOMING_KEY, note_body, set_reading};
+use body_delivery::{INCOMING_KEY, release_input, set_reading, settle_input, settle_turn};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
 
 #[cfg(test)]
@@ -179,6 +179,9 @@ pub(crate) struct Conn {
     peer_port: u16,
     decoder: http1::Decoder,
     input: Vec<u8>,
+    /// The socket's read is stopped because `input` is full. It restarts once
+    /// the decoder has taken enough of it.
+    input_stopped: bool,
     building: Option<Building>,
     /// Present from a streamed dispatch until its body has been pushed.
     feed: Option<BodyFeed>,
@@ -503,6 +506,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 peer_port,
                 decoder: request_decoder(),
                 input: Vec::with_capacity(8 * 1024),
+                input_stopped: false,
                 building: None,
                 feed: None,
                 clock: if secure && announce {
@@ -669,6 +673,8 @@ struct Turn {
     /// A streamed body's feed holds bytes or its end for the pump, and
     /// whether it is full while the socket still reads. `None` without one.
     feed: Option<(bool, bool)>,
+    /// The socket's read must stop or restart for `input` ([`settle_input`]).
+    input_due: bool,
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
@@ -686,6 +692,7 @@ fn turn_of(c: &Conn, step: Step) -> Turn {
                 !feed.read_stopped && feed.bytes.len() >= FEED_HIGH_WATER,
             )
         }),
+        input_due: c.input_full() != c.input_stopped,
     }
 }
 
@@ -862,6 +869,7 @@ fn decode_step(c: &mut Conn) -> Step {
             }
         }
         c.input.drain(..consumed.min(c.input.len()));
+        c.shrink_input();
         if matches!(outcome, Step::Again) {
             continue;
         }
@@ -991,9 +999,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
         let (server, seq) = (turn.server, turn.seq);
         match turn.step {
             Step::Idle => {
-                if let Some((work, stop)) = turn.feed {
-                    note_body(id, server, work, stop);
-                }
+                settle_turn(id, server, turn.feed, turn.input_due);
                 return;
             }
             Step::Again => continue,
@@ -1069,17 +1075,20 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                     write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 }
                 if !streamed {
+                    settle_turn(id, server, turn.feed, turn.input_due);
                     return;
                 }
                 // A streamed request's body may already be in the input.
             }
             Step::Upgrade(building) => {
                 cancel_deadline(id);
+                release_input(id);
                 on_upgrade(id, building);
                 return;
             }
             Step::WebSocket(building) => {
                 cancel_deadline(id);
+                release_input(id);
                 on_websocket(id, building);
                 return;
             }
@@ -1093,6 +1102,8 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             }
             Step::Failed(error) => {
                 bad_request(id, error);
+                // Closing, or the program's: either way its bytes are not kept.
+                release_input(id);
                 return;
             }
         }
@@ -1787,6 +1798,7 @@ pub(crate) fn callback_threw(id: &RootedSocket, error: ThrownCallback) {
         return;
     };
     refresh_deadline(id);
+    settle_input(id);
     let Some(feed) = feed else { return };
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(net::state(id.value()));
@@ -1826,6 +1838,7 @@ fn await_next(id: &RootedSocket) {
         c.paused = false;
         c.clock = Clock::KeepAlive(Instant::now());
     });
+    settle_input(id);
     arm_idle_close(id);
 }
 
@@ -1866,6 +1879,9 @@ fn finish_and_close(conn_id: &RootedSocket) {
         hold_until_closed(conn_id);
     }
     with_conn(conn_id, |c| c.closing = true);
+    // What still arrives is dropped; left unread, it would turn the close
+    // into a reset that can take the response with it.
+    release_input(conn_id);
     if net::shutdown(conn_id.value(), 0).is_err() {
         net::destroy(conn_id.value());
     }
@@ -1956,6 +1972,7 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         }
         return;
     }
+    crate::socket_handover::hold(conn_id.value());
     cancel_deadline(conn_id);
     let request = with_conn(conn_id, |c| c.active.as_ref().map(|a| a.request_handle))
         .flatten()
@@ -2479,6 +2496,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         return;
     }
     unsafe { close_parser(id.value()) };
+    crate::socket_handover::hold(id.value());
 
     let mut im = IncomingMessage::new(
         building.method,

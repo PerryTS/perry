@@ -99,10 +99,10 @@ impl Visit for Collect<'_> {
     fn visit_var_decl(&mut self, v: &ast::VarDecl) {
         if v.kind == ast::VarDeclKind::Const {
             for d in &v.decls {
-                if let (ast::Pat::Ident(b), Some(init)) = (&d.name, &d.init) {
-                    if let Some(kind) = self.0.call_kind(init) {
-                        self.0.consts.insert(b.id.to_id(), kind);
-                    }
+                if let (ast::Pat::Ident(b), Some(init)) = (&d.name, &d.init)
+                    && let Some(kind) = self.0.call_kind(init)
+                {
+                    self.0.consts.insert(b.id.to_id(), kind);
                 }
             }
         }
@@ -124,25 +124,23 @@ fn named_symbol(e: &ast::Expr) -> bool {
 impl Visit for Hint {
     only_code!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let Some(ast::Expr::Call(call)) = d.init.as_deref().map(peel) {
-            if let ast::Callee::Expr(c) = &call.callee {
-                self.0 |= named_symbol(c)
-                    || matches!(peel(c), ast::Expr::Member(m) if named_symbol(&m.obj));
-            }
+        if let Some(ast::Expr::Call(call)) = d.init.as_deref().map(peel)
+            && let ast::Callee::Expr(c) = &call.callee
+        {
+            self.0 |=
+                named_symbol(c) || matches!(peel(c), ast::Expr::Member(m) if named_symbol(&m.obj));
         }
         d.visit_children_with(self);
     }
     fn visit_call_expr(&mut self, call: &ast::CallExpr) {
-        if let (ast::Callee::Expr(c), Some(k)) = (&call.callee, call.args.get(1)) {
-            if let ast::Expr::Member(m) = peel(c) {
-                if matches!(
-                    static_member_name(&m.prop).as_deref(),
-                    Some("defineProperty" | "set")
-                ) {
-                    self.0 |=
-                        matches!(peel(&k.expr), ast::Expr::Member(km) if named_symbol(&km.obj));
-                }
-            }
+        if let (ast::Callee::Expr(c), Some(k)) = (&call.callee, call.args.get(1))
+            && let ast::Expr::Member(m) = peel(c)
+            && matches!(
+                static_member_name(&m.prop).as_deref(),
+                Some("defineProperty" | "set")
+            )
+        {
+            self.0 |= matches!(peel(&k.expr), ast::Expr::Member(km) if named_symbol(&km.obj));
         }
         call.visit_children_with(self);
     }

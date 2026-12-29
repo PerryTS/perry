@@ -113,12 +113,7 @@ fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
         let w0 = fact as u32;
         let bits = |o: *mut ObjectHeader| JSValue::object_ptr(o as *mut u8).bits();
         let kb = JSValue::string_ptr(key(b"efp_b")).bits();
-        assert!(key_live_by_fact(
-            bits(h.with_mut_ptr(|o| o)),
-            kb,
-            1,
-            fact as u64
-        ));
+        assert!(key_live_by_fact(bits(h.with_mut_ptr(|o| o)), kb, 1, fact));
         h.with_mut_ptr(|o| crate::object::js_object_delete_field(o, key(b"efp_b")));
         let check = |when: &str| {
             let o = h.with_mut_ptr(|o: *mut ObjectHeader| o);
@@ -126,7 +121,7 @@ fn a_pruned_loop_word_is_never_reissued_to_the_receiver() {
             for i in 0..3 {
                 let kw = k0h.with_mut_ptr(|a: *mut ArrayHeader| crate::array::js_array_get(a, i));
                 assert!(
-                    !key_live_by_fact(bits(o), kw.bits(), i, fact as u64),
+                    !key_live_by_fact(bits(o), kw.bits(), i, fact),
                     "{when}: key {i} answered live by a stale word"
                 );
             }

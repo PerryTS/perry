@@ -602,12 +602,12 @@ fn push_path(
     string_limit: Option<usize>,
 ) -> Result<(), PathError> {
     spend(work)?;
-    if let Some(limit) = string_limit {
-        if path.len() > limit {
-            return Err(PathError::Invalid(format!(
-                "resolved path exceeds string length limit {limit}"
-            )));
-        }
+    if let Some(limit) = string_limit
+        && path.len() > limit
+    {
+        return Err(PathError::Invalid(format!(
+            "resolved path exceeds string length limit {limit}"
+        )));
     }
     if !paths.contains(&path) {
         if paths.len() == DYNAMIC_IMPORT_PATH_CAP {

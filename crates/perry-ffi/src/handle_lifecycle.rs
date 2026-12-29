@@ -302,12 +302,11 @@ fn park(id: Handle, kind: Kind, identity: NativeRegistrationIdentity, not_before
             if unproven < epoch.trigger_at || epoch.requested_pending {
                 return false;
             }
-            if unproven < MAX_PARKED {
-                if let Some(end) = epoch.last_end {
-                    if end.elapsed() < epoch.last_cost * AMORTIZE {
-                        return false;
-                    }
-                }
+            if unproven < MAX_PARKED
+                && let Some(end) = epoch.last_end
+                && end.elapsed() < epoch.last_cost * AMORTIZE
+            {
+                return false;
             }
             epoch.note_request();
             true
@@ -506,10 +505,10 @@ pub fn note_mutable_access(id: Handle) {
         return;
     };
     let _ = PARKED.try_with(|map| {
-        if let Some(parked) = map.borrow_mut().0.get_mut(&id) {
-            if matches!(parked.kind, Kind::Reclaimable(_)) {
-                parked.written = current;
-            }
+        if let Some(parked) = map.borrow_mut().0.get_mut(&id)
+            && matches!(parked.kind, Kind::Reclaimable(_))
+        {
+            parked.written = current;
         }
     });
 }

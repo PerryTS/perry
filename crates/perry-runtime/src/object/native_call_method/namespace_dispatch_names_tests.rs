@@ -30,6 +30,8 @@ const DISPATCHED_BUT_UNLISTED: &[(&str, &[&str])] = &[
             "setMaxListeners",
         ],
     ),
+    // Node's internal classes: a hash has them as `constructor`.
+    ("crypto", &["#Hash", "#Hmac"]),
     ("fs", &["isDirectory"]),
     ("os", &["eol"]),
     // `send` and `disconnect` exist only in a process with an IPC channel.
@@ -150,10 +152,11 @@ fn every_dispatched_name_reads_as_a_member_or_is_listed() {
         }
         // A default import is an object of its own, dispatched the same way.
         let default = perry_dispatch::cjs_default_namespace_name(module);
-        // Node leaves these two undefined where the system has no `lchmod`.
+        // Node leaves these undefined where the system has no such call.
         let undefined_here = module == "fs"
             && matches!(name, "lchmod" | "lchmodSync")
-            && !crate::fs::lchmod_is_callable_on_this_platform();
+            && !crate::fs::lchmod_is_callable_on_this_platform()
+            || module == "process" && crate::process::is_undefined_posix_identity(name);
         for module in std::iter::once(module).chain(default) {
             let undefined_here = undefined_here
                 || (module == "perf_hooks.default" && PERFORMANCE_ONLY.contains(&name));

@@ -340,12 +340,11 @@ fn require_base_filename(closure: *const ClosureHeader) -> String {
 // host realpath/symlink behavior when a file exists, and normalize only absent
 // absolute candidates before consulting the registry (#11448).
 fn resolve_file_candidate(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    if path.extension().and_then(|ext| ext.to_str()) == Some("node") {
-        if let Some(payload) =
+    if path.extension().and_then(|ext| ext.to_str()) == Some("node")
+        && let Some(payload) =
             crate::node_api_host::hooks::resolve_addon_request(&path.to_string_lossy())
-        {
-            return Some(payload);
-        }
+    {
+        return Some(payload);
     }
     if path.is_file() {
         return Some(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
@@ -399,16 +398,13 @@ fn resolve_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
             return Some(found);
         }
     }
-    if path.is_dir() {
-        if let Ok(text) = std::fs::read_to_string(path.join("package.json")) {
-            if let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(main) = manifest.get("main").and_then(|v| v.as_str()) {
-                    if let Some(found) = resolve_file(&path.join(main)) {
-                        return Some(found);
-                    }
-                }
-            }
-        }
+    if path.is_dir()
+        && let Ok(text) = std::fs::read_to_string(path.join("package.json"))
+        && let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(main) = manifest.get("main").and_then(|v| v.as_str())
+        && let Some(found) = resolve_file(&path.join(main))
+    {
+        return Some(found);
     }
     // A compiled directory index has no host directory after relocation.
     for ext in ["js", "json", "node", "cjs"] {
@@ -505,24 +501,24 @@ fn find_request(
         if !package_dir.is_dir() {
             continue;
         }
-        if let Ok(text) = std::fs::read_to_string(package_dir.join("package.json")) {
-            if let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(exports) = package_exports::manifest_exports(&text) {
-                    let key = subpath
-                        .map(|s| format!("./{s}"))
-                        .unwrap_or_else(|| ".".into());
-                    let target = package_exports::resolve_require(&exports, &key)
-                        .ok_or(ResolveError::NotExported)?;
-                    return resolve_file(&package_dir.join(target)).ok_or(ResolveError::NotFound);
-                }
-                if let Some(subpath) = subpath {
-                    return resolve_file(&package_dir.join(subpath)).ok_or(ResolveError::NotFound);
-                }
-                if let Some(main) = manifest.get("main").and_then(|v| v.as_str()) {
-                    if let Some(found) = resolve_file(&package_dir.join(main)) {
-                        return Ok(found);
-                    }
-                }
+        if let Ok(text) = std::fs::read_to_string(package_dir.join("package.json"))
+            && let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            if let Some(exports) = package_exports::manifest_exports(&text) {
+                let key = subpath
+                    .map(|s| format!("./{s}"))
+                    .unwrap_or_else(|| ".".into());
+                let target = package_exports::resolve_require(&exports, &key)
+                    .ok_or(ResolveError::NotExported)?;
+                return resolve_file(&package_dir.join(target)).ok_or(ResolveError::NotFound);
+            }
+            if let Some(subpath) = subpath {
+                return resolve_file(&package_dir.join(subpath)).ok_or(ResolveError::NotFound);
+            }
+            if let Some(main) = manifest.get("main").and_then(|v| v.as_str())
+                && let Some(found) = resolve_file(&package_dir.join(main))
+            {
+                return Ok(found);
             }
         }
         return resolve_file(&package_dir).ok_or(ResolveError::NotFound);
@@ -601,9 +597,7 @@ fn cjs_record_exports(value: f64) -> Option<f64> {
 }
 
 fn cjs_record_field(value: f64, name: &str) -> Option<f64> {
-    if cjs_record_exports(value).is_none() {
-        return None;
-    }
+    cjs_record_exports(value)?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let record_handle = scope.root_nanbox_f64(value);
     let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
@@ -858,7 +852,7 @@ fn run_custom_extension(path: &std::path::Path, record: f64, filename: &str) {
                         "Module._extensions[extension] is not a function",
                     );
                 }
-                let filename_value = string_value(&filename);
+                let filename_value = string_value(filename);
                 crate::closure::js_closure_call2(
                     handler_ptr as *mut ClosureHeader,
                     crate::closure::plain_call_receiver(),
@@ -1269,7 +1263,7 @@ pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
             MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, None));
         }
         Err(error) => {
-            crate::exception::rethrow_caught(failed_evaluation::leave_failed_body(boundary, error))
+            crate::exception::rethrow_caught(failed_evaluation::abandon_body(boundary, error))
         }
     }
 }
@@ -1360,15 +1354,14 @@ fn directory_module_candidates(key: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut candidates = Vec::new();
-    if let Ok(manifest) = std::fs::read_to_string(dir.join("package.json")) {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&manifest) {
-            if let Some(main) = parsed.get("main").and_then(|m| m.as_str()) {
-                let main_path = dir.join(main);
-                candidates.push(main_path.to_string_lossy().into_owned());
-                if main_path.extension().is_none() {
-                    candidates.push(format!("{}.js", main_path.to_string_lossy()));
-                }
-            }
+    if let Ok(manifest) = std::fs::read_to_string(dir.join("package.json"))
+        && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&manifest)
+        && let Some(main) = parsed.get("main").and_then(|m| m.as_str())
+    {
+        let main_path = dir.join(main);
+        candidates.push(main_path.to_string_lossy().into_owned());
+        if main_path.extension().is_none() {
+            candidates.push(format!("{}.js", main_path.to_string_lossy()));
         }
     }
     candidates.push(dir.join("index.js").to_string_lossy().into_owned());
@@ -1523,18 +1516,17 @@ pub extern "C" fn js_require_resolve_node_modules(from_dir: f64, specifier: f64)
         if base.is_file() {
             candidates.push(base.clone());
         } else if base.is_dir() {
-            if let Ok(manifest) = std::fs::read_to_string(base.join("package.json")) {
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&manifest) {
-                    if let Some(main) = parsed.get("main").and_then(|m| m.as_str()) {
-                        let main_path = base.join(main);
-                        candidates.push(main_path.clone());
-                        if main_path.extension().is_none() {
-                            candidates.push(std::path::PathBuf::from(format!(
-                                "{}.js",
-                                main_path.to_string_lossy()
-                            )));
-                        }
-                    }
+            if let Ok(manifest) = std::fs::read_to_string(base.join("package.json"))
+                && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&manifest)
+                && let Some(main) = parsed.get("main").and_then(|m| m.as_str())
+            {
+                let main_path = base.join(main);
+                candidates.push(main_path.clone());
+                if main_path.extension().is_none() {
+                    candidates.push(std::path::PathBuf::from(format!(
+                        "{}.js",
+                        main_path.to_string_lossy()
+                    )));
                 }
             }
             candidates.push(base.join("index.js"));

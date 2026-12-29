@@ -579,7 +579,7 @@ fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() 
         crate::fn_info!(unwind dispose_before_settlement,1),
         &[component.get_nanbox_f64()],
     ));
-    let result = crate::exception::catch_js_throw(|| poll::poll_components());
+    let result = crate::exception::catch_js_throw(poll::poll_components);
     crate::async_hooks::js_async_hook_disable(crate::value::js_nanbox_get_pointer(
         hook.get_nanbox_f64(),
     ));
@@ -830,7 +830,7 @@ fn calls_admitted_by_settlement_hooks_survive_the_older_retention_snapshot() {
     unsafe {
         (*engine(component.get_nanbox_f64())).ready = vec![1];
     }
-    let outcome = crate::exception::catch_js_throw(|| poll::poll_components());
+    let outcome = crate::exception::catch_js_throw(poll::poll_components);
     crate::async_hooks::js_async_hook_disable(crate::value::js_nanbox_get_pointer(
         hook.get_nanbox_f64(),
     ));

@@ -958,7 +958,7 @@ pub(crate) unsafe fn append_unfixed(obj: *mut ObjectHeader, key: u64, entry: u8)
     } else {
         key
     };
-    insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, entry.into());
+    insert_key_bits(obj, key, crate::value::TAG_UNDEFINED, entry);
 }
 
 /// A table key's positional field is its value or its fixed-slot reference.

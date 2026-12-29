@@ -33,17 +33,14 @@ fn fill_offsets(m: &Module) -> Vec<u32> {
             byte_offset,
             ..
         } = e
-        {
-            if let Expr::PropertyGet {
+            && let Expr::PropertyGet {
                 property,
                 byte_offset: member,
                 ..
             } = callee.as_ref()
-            {
-                if property == "fill" {
-                    out.push(if *member != 0 { *member } else { *byte_offset });
-                }
-            }
+            && property == "fill"
+        {
+            out.push(if *member != 0 { *member } else { *byte_offset });
         }
         perry_hir::walker::walk_expr_children(e, &mut |c| visit(c, out));
     }

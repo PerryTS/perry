@@ -1,4 +1,3 @@
-#![allow(clippy::missing_safety_doc)]
 //! Node-API host core (#8523).
 //!
 //! Addons see opaque `napi_value` tokens, never Perry heap addresses. A token

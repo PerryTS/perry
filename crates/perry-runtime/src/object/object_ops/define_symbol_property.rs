@@ -48,20 +48,19 @@ pub(super) unsafe fn define_symbol_property(
         crate::symbol::get_symbol_property_attrs(current_owner(), current_sym())
             .unwrap_or(PropertyAttrs::new(true, true, true))
     });
-    if let Some(attrs) = existing_attrs {
-        if !attrs.configurable()
-            && !nonconfigurable_redefine_allowed(
-                attrs,
-                existing_accessor_bits.map(|_| super::super::AccessorDescriptor {
-                    get: existing_get.get_nanbox_u64(),
-                    set: existing_set.get_nanbox_u64(),
-                }),
-                existing_data.get_nanbox_f64(),
-                descriptor,
-            )
-        {
-            return false;
-        }
+    if let Some(attrs) = existing_attrs
+        && !attrs.configurable()
+        && !nonconfigurable_redefine_allowed(
+            attrs,
+            existing_accessor_bits.map(|_| super::super::AccessorDescriptor {
+                get: existing_get.get_nanbox_u64(),
+                set: existing_set.get_nanbox_u64(),
+            }),
+            existing_data.get_nanbox_f64(),
+            descriptor,
+        )
+    {
+        return false;
     }
 
     let has_get = descriptor.has_named(b"get");
@@ -71,27 +70,31 @@ pub(super) unsafe fn define_symbol_property(
     if has_get || has_set {
         let get = scope.root_nanbox_u64(if has_get {
             let field = descriptor.read_named(b"get");
-            (!field.is_undefined())
-                .then(|| {
+            if !field.is_undefined() {
+                {
                     crate::closure::clone_closure_rebind_this(
                         field.bits(),
                         f64::from_bits(receiver_handle.get_nanbox_u64()),
                     )
-                })
-                .unwrap_or(0)
+                }
+            } else {
+                0
+            }
         } else {
             existing_get.get_nanbox_u64()
         });
         let set = if has_set {
             let field = descriptor.read_named(b"set");
-            (!field.is_undefined())
-                .then(|| {
+            if !field.is_undefined() {
+                {
                     crate::closure::clone_closure_rebind_this(
                         field.bits(),
                         f64::from_bits(receiver_handle.get_nanbox_u64()),
                     )
-                })
-                .unwrap_or(0)
+                }
+            } else {
+                0
+            }
         } else {
             existing_set.get_nanbox_u64()
         };

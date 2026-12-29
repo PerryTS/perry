@@ -163,10 +163,10 @@ fn compares_a_family_layout_id(text: &str) -> bool {
         };
         if layout_id_gep(rhs) {
             ptr_regs.push(reg.to_string());
-        } else if let Some(p) = rhs.strip_prefix("load i32, ptr ") {
-            if ptr_regs.iter().any(|r| r == p) {
-                id_regs.push(reg.to_string());
-            }
+        } else if let Some(p) = rhs.strip_prefix("load i32, ptr ")
+            && ptr_regs.iter().any(|r| r == p)
+        {
+            id_regs.push(reg.to_string());
         }
     }
     text.lines().map(str::trim).any(|l| {

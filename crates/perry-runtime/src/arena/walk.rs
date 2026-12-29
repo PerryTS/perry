@@ -599,8 +599,8 @@ pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
 
 /// Get total bytes reserved across all arena blocks (general + longlived
 /// + old-gen). Reads the running sum maintained via deltas at the four
-/// mutation sites — one TLS load instead of an O(blocks) walk on the
-/// gc-trigger hot path.
+///   mutation sites — one TLS load instead of an O(blocks) walk on the
+///   gc-trigger hot path.
 #[inline]
 pub fn arena_total_bytes() -> usize {
     // Plus the page heap's mapped bytes.

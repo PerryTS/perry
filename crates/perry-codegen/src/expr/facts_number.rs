@@ -157,16 +157,15 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     if let Expr::PropertyGet {
         object, property, ..
     } = e
+        && let Some(mask) = read_kinds(ctx, object, property)
     {
-        if let Some(mask) = read_kinds(ctx, object, property) {
-            if wpfacts_access::proves_number(ctx, e) {
-                return Some(Operand::Number);
-            }
-            if mask & !K_PRIMS == 0 {
-                return Some(Operand::Prim);
-            }
-            return None;
+        if wpfacts_access::proves_number(ctx, e) {
+            return Some(Operand::Number);
         }
+        if mask & !K_PRIMS == 0 {
+            return Some(Operand::Prim);
+        }
+        return None;
     }
     // A nested `+` is classified by this module alone. Routing it through
     // `expr_produces_canonical_raw_f64` re-enters `add_is_number` and, when
@@ -190,10 +189,10 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
         right,
         ..
     } = e
+        && operand(ctx, left).is_some()
+        && operand(ctx, right).is_some()
     {
-        if operand(ctx, left).is_some() && operand(ctx, right).is_some() {
-            return Some(Operand::Number);
-        }
+        return Some(Operand::Number);
     }
     if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e) {
         return Some(Operand::Number);
@@ -201,10 +200,10 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     // R-CONST-OPERAND: a read the facts prove one integer Number lowers to
     // that literal (`facts_const_number::read`, its check-mode witness
     // included), whatever cell or global holds the binding: a Number.
-    if let Expr::LocalGet(id) = e {
-        if crate::expr::literals_vars::facts_const_number::leaf(ctx, *id).is_some() {
-            return Some(Operand::Number);
-        }
+    if let Expr::LocalGet(id) = e
+        && crate::expr::literals_vars::facts_const_number::leaf(ctx, *id).is_some()
+    {
+        return Some(Operand::Number);
     }
     local_operand(ctx, e)
         .or_else(|| super::int_or_miss::number_operand(ctx, e).then_some(Operand::Pair))
@@ -419,10 +418,10 @@ fn lower_nan_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, bool)> {
 /// (`arith_to_number`). A shadowed local's conversion is its shadow, which
 /// makes reading the local itself unnecessary.
 pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
-    if k == Operand::Shadow {
-        if let Some(number) = super::number_shadow::load(ctx, e) {
-            return Ok(number);
-        }
+    if k == Operand::Shadow
+        && let Some(number) = super::number_shadow::load(ctx, e)
+    {
+        return Ok(number);
     }
     if k == Operand::Pair {
         return super::int_or_miss::lower_number_operand(ctx, e);

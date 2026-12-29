@@ -1066,15 +1066,14 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
 /// `module_cjs_extensions_value`, which the CommonJS support module's
 /// install replaces): what the program's require reaches there.
 pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
-    if let BuiltinNs::Module(display) = ns {
-        if m.declarations
+    if let BuiltinNs::Module(display) = ns
+        && m.declarations
             .named(display, m)
             .is_some_and(|i| m.declarations.shape(i).string_array)
-        {
-            let array = m.declared_string_array(display);
-            m.edge(array, dst);
-            return;
-        }
+    {
+        let array = m.declared_string_array(display);
+        m.edge(array, dst);
+        return;
     }
     match ns {
         BuiltinNs::Module("node:module._cache") => {
@@ -1569,13 +1568,13 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
     // (`localStorage.<get>`: one Storage object per kind, born on its first
     // read): the declared result of that getter on the global object,
     // unless the program wrote the key.
-    if ns == BuiltinNs::GlobalThis && !opaque_written(m, t, a, NativeMiss::Load(dst)) {
-        if let Some(e) =
+    if ns == BuiltinNs::GlobalThis
+        && !opaque_written(m, t, a, NativeMiss::Load(dst))
+        && let Some(e) =
             super::effects::declared_at(&name, "<get>").filter(|e| !e.effects.is_empty())
-        {
-            super::effects::getter_load(m, e, t, a, dst);
-            return;
-        }
+    {
+        super::effects::getter_load(m, e, t, a, dst);
+        return;
     }
     // STDOUT-CHAIN: a key the two layouts of `process.stdout` /
     // `process.stderr` do not hold alike reads each layout's value.

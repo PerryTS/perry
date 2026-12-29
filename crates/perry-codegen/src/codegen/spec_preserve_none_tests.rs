@@ -535,7 +535,8 @@ fn a_promoted_define_without_the_convention_is_rejected() {
 /// red here instead of quietly reverting the win. The recursive results are
 /// Numbers by the facts, as in a whole-program build; unproven, the first one
 /// is a root across the second call and the frame is its own.
-#[cfg(feature = "llvm-inprocess")]
+/// LLVM never shrink-wraps a function that carries Windows unwind info.
+#[cfg(all(feature = "llvm-inprocess", not(windows)))]
 #[test]
 fn the_clone_entry_is_shrink_wrapped_frameless() {
     let _pin = crate::codegen::helpers::NativeRootsPin::scan();

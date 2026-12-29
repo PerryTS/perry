@@ -33,7 +33,7 @@ fn collect(sabotaged: bool) -> (usize, usize, bool) {
             let stub = crate::arena::arena_alloc_gc_old(24, 8, GC_TYPE_STRING) as usize;
             let target = crate::arena::arena_alloc_gc_old(32, 8, GC_TYPE_STRING) as usize;
             crate::gc::set_forwarding_address(
-                header_from_user_ptr(stub as *const u8) as *mut GcHeader,
+                header_from_user_ptr(stub as *const u8),
                 target as *mut u8,
             );
             *elements.add(63) = string_bits(stub);

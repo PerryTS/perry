@@ -107,7 +107,7 @@ test('scoped CI prepares coherent providers for each standalone native consumer'
     const result = ciSetup(`perry-codegen typed_feedback 300\nperry ${suite} 1500`);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /prepared:1\n/, suite);
-    assert(result.stdout.includes(`runtime:${root}target/release\n`), result.stdout);
+    assert(result.stdout.includes(`runtime:${root.replaceAll('\\', '/')}target/release\n`), result.stdout);
     const calls = result.stdout.split('\n').filter(line => line.startsWith('cargo:'));
     assertCoherentBuild(calls);
     assert.match(result.stdout, /^sidecars:target\/release$/m);
@@ -165,7 +165,7 @@ test('full-tier shards prepare every bounded require consumer before executing f
     const result = shardSetup(['issue_10274_request_proxy_headers', suite]);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /prepared:1\n/, suite);
-    assert(result.stdout.includes(`runtime:${root}target/release\n`), result.stdout);
+    assert(result.stdout.includes(`runtime:${root.replaceAll('\\', '/')}target/release\n`), result.stdout);
     const calls = result.stdout.split('\n').filter(line => line.startsWith('cargo:'));
     assertCoherentBuild(calls);
     assert.match(result.stdout, /^sidecars:target\/release$/m);

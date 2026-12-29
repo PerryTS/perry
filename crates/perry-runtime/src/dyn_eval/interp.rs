@@ -135,31 +135,31 @@ fn collect_var_names_stmt(stmt: &ast::Stmt, out: &mut Vec<String>) {
             }
         }
         For(f) => {
-            if let Some(ast::VarDeclOrExpr::VarDecl(v)) = &f.init {
-                if v.kind == ast::VarDeclKind::Var {
-                    for d in &v.decls {
-                        collect_pat_names(&d.name, out);
-                    }
+            if let Some(ast::VarDeclOrExpr::VarDecl(v)) = &f.init
+                && v.kind == ast::VarDeclKind::Var
+            {
+                for d in &v.decls {
+                    collect_pat_names(&d.name, out);
                 }
             }
             collect_var_names_stmt(&f.body, out);
         }
         ForIn(f) => {
-            if let ast::ForHead::VarDecl(v) = &f.left {
-                if v.kind == ast::VarDeclKind::Var {
-                    for d in &v.decls {
-                        collect_pat_names(&d.name, out);
-                    }
+            if let ast::ForHead::VarDecl(v) = &f.left
+                && v.kind == ast::VarDeclKind::Var
+            {
+                for d in &v.decls {
+                    collect_pat_names(&d.name, out);
                 }
             }
             collect_var_names_stmt(&f.body, out);
         }
         ForOf(f) => {
-            if let ast::ForHead::VarDecl(v) = &f.left {
-                if v.kind == ast::VarDeclKind::Var {
-                    for d in &v.decls {
-                        collect_pat_names(&d.name, out);
-                    }
+            if let ast::ForHead::VarDecl(v) = &f.left
+                && v.kind == ast::VarDeclKind::Var
+            {
+                for d in &v.decls {
+                    collect_pat_names(&d.name, out);
                 }
             }
             collect_var_names_stmt(&f.body, out);
@@ -263,11 +263,7 @@ fn ensure_thunk_registered() {
     crate::perry_thread_local! {
         static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    REGISTERED.with(|registered| {
-        if registered.replace(true) {
-            return;
-        }
-    });
+    REGISTERED.with(|registered| if registered.replace(true) {});
 }
 
 /// The single native entry every interpreted closure shares. Reads its
@@ -339,7 +335,6 @@ fn interp_thunk_impl(
 /// bound (destructuring + defaults), vars hoisted, function declarations
 /// hoisted, body executed. An interpreter entry (`interp_entry`): a throw
 /// out of the call restores the interpreter's state before it propagates.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn invoke_interp_fn(
     fn_id: f64,
     def_env: f64,
@@ -366,7 +361,6 @@ pub(crate) fn invoke_interp_fn(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn invoke_interp_fn_entered(
     fn_id: f64,
     def_env: f64,
@@ -842,10 +836,10 @@ pub(crate) fn bind_pattern(ctx: &Ctx, pat: &ast::Pat, value: f64, env_idx: usize
                     ast::ObjectPatProp::Assign(a) => {
                         let name: &str = &a.key.id.sym;
                         let mut sub = bridge::get_member(root_get(src_idx), name);
-                        if bridge::is_undefined(sub) {
-                            if let Some(default) = &a.value {
-                                sub = eval_expr(ctx, default, env_idx);
-                            }
+                        if bridge::is_undefined(sub)
+                            && let Some(default) = &a.value
+                        {
+                            sub = eval_expr(ctx, default, env_idx);
                         }
                         let sub_idx = root_push(sub);
                         if declare {

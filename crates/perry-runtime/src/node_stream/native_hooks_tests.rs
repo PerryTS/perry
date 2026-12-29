@@ -75,13 +75,13 @@ unsafe extern "C" fn rot13_step(payload: *mut std::ffi::c_void, op: &StepIn, out
                 std::slice::from_raw_parts(op.input, op.len)
             };
             let take = (p.step_out / p.expand).max(1).min(input.len());
-            if let Some(bad) = p.fail_byte {
-                if input[..take].contains(&bad) {
-                    out.status = StepStatus::ERROR;
-                    out.code = 7;
-                    out.external_bytes = p.scratch.capacity();
-                    return;
-                }
+            if let Some(bad) = p.fail_byte
+                && input[..take].contains(&bad)
+            {
+                out.status = StepStatus::ERROR;
+                out.code = 7;
+                out.external_bytes = p.scratch.capacity();
+                return;
             }
             p.scratch.extend(rot13_bytes(&input[..take], p.expand));
             out.consumed = take;

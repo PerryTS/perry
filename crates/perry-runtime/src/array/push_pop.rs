@@ -1294,10 +1294,10 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     // Object-backed Array subclass: the dense append needs neither the tracked
     // resolver nor the exotic probe (both are classification misses for an
     // OBJECT header).
-    if crate::gc_type_is_object!(crate::array::array_receiver_gc_tag(arr).0) {
-        if crate::array::subclass::array_subclass_fast_push_one_raw(arr, value).is_some() {
-            return arr;
-        }
+    if crate::gc_type_is_object!(crate::array::array_receiver_gc_tag(arr).0)
+        && crate::array::subclass::array_subclass_fast_push_one_raw(arr, value).is_some()
+    {
+        return arr;
     }
     let cleaned = clean_arr_ptr_mut(arr);
     if cleaned.is_null() {
@@ -1697,7 +1697,7 @@ fn try_truncate_plain_array_to_zero(arr: *mut ArrayHeader) -> bool {
         if cur == 0 {
             return true;
         }
-        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader);
         // GCCONC slice 3 (SATB): every element leaves the object.
         crate::gc::satb_log_range(elements, cur as usize);
         for i in 0..cur {
@@ -2010,10 +2010,10 @@ pub extern "C" fn js_array_delete(arr: *mut ArrayHeader, index: u32) -> i32 {
             return 1; // delete on out-of-bounds always returns true in JS
         }
         let key = index.to_string();
-        if let Some(attrs) = crate::object::get_property_attrs(arr as usize, &key) {
-            if !attrs.configurable() {
-                return 0;
-            }
+        if let Some(attrs) = crate::object::get_property_attrs(arr as usize, &key)
+            && !attrs.configurable()
+        {
+            return 0;
         }
         if index < (*arr).capacity {
             note_array_slot(arr, index as usize, value::TAG_HOLE);

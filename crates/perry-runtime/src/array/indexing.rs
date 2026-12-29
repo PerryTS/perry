@@ -77,7 +77,7 @@ pub(crate) fn array_iteration_is_exotic(arr: *const ArrayHeader) -> bool {
     if arr.is_null() {
         return false;
     }
-    if super::header::receiver_may_be_registered_exotic(arr as *const ArrayHeader)
+    if super::header::receiver_may_be_registered_exotic(arr)
         && (crate::buffer::is_registered_buffer(arr as usize)
             || crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some())
     {
@@ -106,7 +106,7 @@ pub(crate) fn array_iteration_is_exotic(arr: *const ArrayHeader) -> bool {
 ///
 /// `arr` and `flags` must satisfy [`array_object_flags_resolved`]'s contract.
 pub(crate) unsafe fn array_iteration_is_exotic_cleaned(arr: *const ArrayHeader) -> bool {
-    if super::header::receiver_may_be_registered_exotic(arr as *const ArrayHeader)
+    if super::header::receiver_may_be_registered_exotic(arr)
         && (crate::buffer::is_registered_buffer(arr as usize)
             || crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some())
     {
@@ -163,7 +163,7 @@ pub(crate) unsafe fn array_has_own_index(arr: *const ArrayHeader, index: u32) ->
         return true;
     }
     if index < (*arr).length && index < (*arr).capacity {
-        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const u64;
+        let elements = crate::array::array_elements_ptr(arr) as *const u64;
         if ptr::read(elements.add(index as usize)) != crate::value::TAG_HOLE {
             return true;
         }
@@ -490,8 +490,7 @@ pub extern "C" fn js_array_get_f64_unchecked(arr: *const ArrayHeader, index: u32
             }
             return array_oob_prototype_get(arr as usize, index);
         }
-        let elements_ptr =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let elements_ptr = crate::array::array_elements_ptr(arr) as *const f64;
         let raw = *elements_ptr.add(index as usize);
         // Issue #323: translate HOLE sentinel (set by `new Array(n)`) back to
         // `undefined`. The sentinel is internal — user code only ever sees
@@ -675,10 +674,9 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     if matches!(
         receiver_tag.0,
         crate::gc::GC_TYPE_SET | crate::gc::GC_TYPE_MAP
-    ) {
-        if let Some(value) = host_collection_index_get(raw_ptr, index) {
-            return value;
-        }
+    ) && let Some(value) = host_collection_index_get(raw_ptr, index)
+    {
+        return value;
     }
     if receiver_tag.0 == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(raw_ptr as usize) {
         // #9462: go through the collection's own live-index accessor instead of
@@ -826,14 +824,14 @@ pub(super) unsafe fn array_get_resolved(arr: *const ArrayHeader, index: u32) -> 
     // `array_has_own_index`) — this probe allocated two Strings on EVERY
     // checked element read once any descriptor existed process-wide, which
     // taxed every internal keys_array walk (`in`, defineProperty, Object.keys).
-    if array_has_element_descriptors_resolved(arr) {
-        if let Some(value) = proto_chain::array_index_accessor_get(
+    if array_has_element_descriptors_resolved(arr)
+        && let Some(value) = proto_chain::array_index_accessor_get(
             arr,
             index,
             crate::value::js_nanbox_pointer(arr as i64),
-        ) {
-            return value;
-        }
+        )
+    {
+        return value;
     }
     // JS spec: out-of-bounds array access returns `undefined`, not NaN.
     // This matters for destructuring defaults (`const [a, b, c = 30] = [1, 2]`)
@@ -854,8 +852,7 @@ pub(super) unsafe fn array_get_resolved(arr: *const ArrayHeader, index: u32) -> 
             }
             return array_oob_prototype_get(arr as usize, index);
         }
-        let elements_ptr =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let elements_ptr = crate::array::array_elements_ptr(arr) as *const f64;
         let raw = *elements_ptr.add(index as usize);
         // Issue #323: translate HOLE sentinel back to `undefined` (see
         // `js_array_alloc_with_length` for context). Per OrdinaryGet a hole
@@ -1178,7 +1175,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
         // exactly like the stub. Anything else stays on the full resolver.
         let target = crate::gc::forwarding_address(header) as usize;
         if target < crate::gc::GC_HEADER_SIZE
-            || target % std::mem::align_of::<crate::gc::GcHeader>() != 0
+            || !target.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
             || !crate::value::addr_class::is_plausible_heap_addr(target)
             || matches!(
                 crate::arena::classify_heap_generation(target),
@@ -1264,7 +1261,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
 }
 
 /// Exercised by the unit tests: `true` when the fast lane answered the store.
-
+///
 /// The strict store's third exact lane: an in-range overwrite of a slot that
 /// holds a heap pointer with another heap pointer — `column[index] = record`
 /// on an ECS archetype's component column, once per command.
@@ -1337,7 +1334,6 @@ pub(crate) unsafe fn try_strict_dense_pointer_overwrite(
 
 /// Exercised by the unit tests: `true` when the pointer-overwrite lane
 /// answered the store.
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_set_f64_extend_strict(
     arr: *mut ArrayHeader,
@@ -1491,34 +1487,30 @@ pub(crate) fn try_strict_dense_index_set(
     // resolved path preserves every observable assignment case.  Forwarding,
     // growth, sparse holes, accessors and non-number values retain the complete
     // implementation below.
-    if number.is_some() {
-        if let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(arr as usize) }
-        {
-            if crate::gc_type_is_array!(header.obj_type)
-                && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-                && header._reserved & crate::gc::OBJ_FLAG_FROZEN == 0
-                && !unsafe { array_has_element_descriptors_resolved(arr) }
-                && !super::array_index_fast_path_invalid_for(header._reserved)
-            {
-                unsafe {
-                    let length = (*arr).length;
-                    let capacity = (*arr).capacity;
-                    if index < length && length <= capacity && length <= 100_000_000 {
-                        let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader)
-                            .cast::<f64>();
-                        let slot = elements.add(index as usize);
-                        let old = ptr::read(slot);
-                        let old_bits = old.to_bits();
-                        if let Some(new_number) = number.filter(|_| {
-                            old_bits != crate::value::TAG_HOLE
-                                && value_bits_to_number(old_bits).is_some()
-                        }) {
-                            // GC_STORE_AUDIT(POINTER_FREE): old and new were
-                            // constructively decoded as ECMAScript Numbers.
-                            ptr::write(slot, new_number);
-                            return Some(arr);
-                        }
-                    }
+    if number.is_some()
+        && let Some(header) = unsafe { crate::value::addr_class::try_read_gc_header(arr as usize) }
+        && crate::gc_type_is_array!(header.obj_type)
+        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && header._reserved & crate::gc::OBJ_FLAG_FROZEN == 0
+        && !unsafe { array_has_element_descriptors_resolved(arr) }
+        && !super::array_index_fast_path_invalid_for(header._reserved)
+    {
+        unsafe {
+            let length = (*arr).length;
+            let capacity = (*arr).capacity;
+            if index < length && length <= capacity && length <= 100_000_000 {
+                let elements =
+                    crate::array::array_elements_ptr(arr as *const ArrayHeader).cast::<f64>();
+                let slot = elements.add(index as usize);
+                let old = ptr::read(slot);
+                let old_bits = old.to_bits();
+                if let Some(new_number) = number.filter(|_| {
+                    old_bits != crate::value::TAG_HOLE && value_bits_to_number(old_bits).is_some()
+                }) {
+                    // GC_STORE_AUDIT(POINTER_FREE): old and new were
+                    // constructively decoded as ECMAScript Numbers.
+                    ptr::write(slot, new_number);
+                    return Some(arr);
                 }
             }
         }
@@ -1527,10 +1519,10 @@ pub(crate) fn try_strict_dense_index_set(
     // Object-backed Array subclasses are rejected by `clean_arr_ptr_mut`.
     // Ask their exact shape/descriptor proof first so a hit performs only its
     // one validated-object resolution rather than two failed Array cleans.
-    if let Some(number) = number {
-        if crate::array::subclass::array_subclass_fast_index_set_raw(arr, index, number) {
-            return Some(arr);
-        }
+    if let Some(number) = number
+        && crate::array::subclass::array_subclass_fast_index_set_raw(arr, index, number)
+    {
+        return Some(arr);
     }
 
     let resolved = clean_arr_ptr_mut(arr);
@@ -1551,15 +1543,15 @@ pub(crate) fn try_strict_dense_index_set(
             return None;
         }
         let elements = crate::array::array_elements_ptr(resolved as *const ArrayHeader) as *mut f64;
-        if flags & crate::gc::GC_ARRAY_RAW_F64_LAYOUT != 0 {
-            if let Some(number) = number {
-                // GC_STORE_AUDIT(POINTER_FREE): `GC_ARRAY_RAW_F64_LAYOUT`
-                // proves the retired value is a Number, and
-                // `value_bits_to_number` constructively produced its
-                // replacement above.
-                ptr::write(elements.add(index as usize), number);
-                return Some(resolved);
-            }
+        if flags & crate::gc::GC_ARRAY_RAW_F64_LAYOUT != 0
+            && let Some(number) = number
+        {
+            // GC_STORE_AUDIT(POINTER_FREE): `GC_ARRAY_RAW_F64_LAYOUT`
+            // proves the retired value is a Number, and
+            // `value_bits_to_number` constructively produced its
+            // replacement above.
+            ptr::write(elements.add(index as usize), number);
+            return Some(resolved);
         }
 
         // An in-range hole is not an existing own property: a prototype
@@ -1713,10 +1705,10 @@ unsafe fn js_array_set_f64_extend_resolved(
                 // exposed this). Resolve growth only after reloading the root.
                 return arr_handle.with_mut_ptr(clean_arr_ptr_mut);
             }
-            if let Some(attrs) = crate::object::get_property_attrs(arr as usize, &key) {
-                if !attrs.writable() {
-                    return arr;
-                }
+            if let Some(attrs) = crate::object::get_property_attrs(arr as usize, &key)
+                && !attrs.writable()
+            {
+                return arr;
             }
             // Extending past `length` requires a writable `length`.
             if index >= length {

@@ -405,12 +405,11 @@ pub(crate) unsafe fn get_object_number_field(obj_f64: f64, field_name: &str) -> 
             return Some(val.to_number());
         }
         // Some npm code passes `port` as a string — accept that too.
-        if val.is_any_string() {
-            if let Some(s) = jsvalue_to_owned_string(val_f64) {
-                if let Ok(n) = s.parse::<f64>() {
-                    return Some(n);
-                }
-            }
+        if val.is_any_string()
+            && let Some(s) = jsvalue_to_owned_string(val_f64)
+            && let Ok(n) = s.parse::<f64>()
+        {
+            return Some(n);
         }
         None
     }

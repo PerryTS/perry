@@ -136,9 +136,7 @@ pub(crate) fn runtime_store_jsvalue_slot(
 /// The minor-collection half of such an edge is the shape table's
 /// old-carrier gate, so no remembered-set entry is recorded.
 pub(crate) fn runtime_shade_external_edge(value_bits: u64) {
-    if barrier_scalar_child_skips(value_bits) {
-        return;
-    }
+    if barrier_scalar_child_skips(value_bits) {}
     // GCCONC slice 3: a record edge is written once, at the record's birth;
     // the value was reachable at the snapshot or born after it. Nothing owed.
 }
@@ -174,11 +172,9 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
     // gives the bitmap: one lookup, where the parent was classified here and
     // again for its bitmap.
     let pointer_field = super::barrier::child_may_name_pointer_field(child_bits);
-    if !pointer_field {
-        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-            super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
-            return;
-        }
+    if !pointer_field && let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+        super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+        return;
     }
     let parent_is_malloc_gc = matches!(
         crate::arena::classify_heap_generation(parent_addr),

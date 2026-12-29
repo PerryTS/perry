@@ -36,6 +36,12 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/intl/percent_pattern.rs",
+      "name": "LAST",
+      "verdict": "not_a_gc_pointer",
+      "why": "One memo of the last percent-pattern lookup: two Rust Strings for locale and numbering system, and affixes of &'static str part kinds with Rust Strings. No JSValue and no GC pointer."
+    },
+    {
       "file": "crates/perry-runtime/src/os_process_streams.rs",
       "name": "STDIO_ENDING",
       "verdict": "not_a_gc_pointer",
@@ -317,7 +323,7 @@
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "b7217c914653296fd6cc8878d90e244d378823b53fe6972135cd3af220be9283",
           "crates/perry-runtime/src/gc/ephemeron.rs": "b5aa615e671740b5a0e5fe09ec5318a449fbd080b451383e9f6c5c307f0c489b",
           "crates/perry-runtime/src/gc/cycle/weak_ephemerons.rs": "3e745077d48847cee3a8ae8cb362408dcf1597b29667ab465ed6f353a631e364",
-          "crates/perry-runtime/src/gc/verify_honest.rs": "35e5e2beadd219c9a058490fcc0dbe3ccfd1606a5adb37d6ff991eaf4c85fa5b",
+          "crates/perry-runtime/src/gc/verify_honest.rs": "114284196edefe0a5ff627faa61bb269f4e430b16dc38d6951062abc524b0ddd",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "239660f3484f6b5df7ace292ec4c3128367baa5ceaee8296fa0a50195eaa9041",
           "crates/perry-runtime/src/gc/policy/due_trigger.rs": "e3e883d71dd526a87f315807f5fb716a945bd2a2a8d1ac72cb4f8471cd208b1e",
           "crates/perry-runtime/src/gc/policy/external_side.rs": "784d0f573bae36304f655819f1ec28b985c7492309795efb8bb8dc163a20134a",
@@ -327,10 +333,10 @@
           "crates/perry-runtime/src/gc/policy/manual_collect.rs": "1ba9cbc8b58df757af6f2c6a054e6df810f2245b598d9fccdb68290b0c3a3994",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "932896554eb3efe66b0a9fe238664763d9fb1e41a71266b79179b5efc8016fe7",
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "14714198136a55103bf2d5c27de5e61d85dc1aa680041a226bc35504973086cd",
-          "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",
+          "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "72fa375ca3d3ce63f013fa2398e4ab9953abaaddd4688de067492baef86c2f65",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "b48043a7d9ba93ac0ca17dc83444356a2bd8f8810d456e03c182c739ddadfdff",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "b60cfba99de3e0a3e3bbb98c984e33c9973df4f20de9480427f639cdd7344345",
-          "crates/perry-runtime/src/gc/policy/suppress.rs": "686205100f2d614c73488a0adceae1ec9b443b168b67741197503a026c233fb7"
+          "crates/perry-runtime/src/gc/policy/suppress.rs": "65fb7adcb021411e4fdcf8c4c3bf041d538c525ca58871d49aaf1d22b17f0aaf"
         }
       }
     },
@@ -891,12 +897,6 @@
       "name": "CACHED",
       "verdict": "not_a_gc_pointer",
       "why": "Memoizes the sym_key of the Symbol.for('NextInternalRequestMeta') REGISTERED symbol. Registered / well-known symbols are Box::leak'd (symbol.rs's SYMBOL_REGISTRY / WELL_KNOWN_SYMBOLS), so they live outside the GC arena and their addresses are stable for the process. A FRESH Symbol() would not be — see #7246."
-    },
-    {
-      "file": "crates/perry-runtime/src/thread.rs",
-      "name": "ACTIVE_THREAD_JOBS",
-      "verdict": "not_a_gc_pointer",
-      "why": "In-flight job counter for perry/thread."
     },
     {
       "file": "crates/perry-runtime/src/timer/handle_object.rs",
@@ -1558,7 +1558,7 @@
       "verdict": "weak_heap_change_cache",
       "why": "HeapChange invalidates the weak string cache before collection or string realloc and publish_intern_entry refuses new entries while the change is open. PrefixPages growth rehashes existing live entries by the new width. Both ordinary intern and concat lookups use intern_slot. SATB transitions clear weak names, and atom hits pass through the same publication guard.",
       "sources": {
-        "crates/perry-runtime/src/string/intern.rs": "69512645a2012ad31c6299e44275b232f1fc292736edc6fa9ba144eec4a6e365",
+        "crates/perry-runtime/src/string/intern.rs": "42cd61c909b014033b993d846de30e1713d7e6fca0b0be5c166105a680595a62",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
         "crates/perry-runtime/src/string/concat.rs": "4348a1f8fce1d418b2ee8dcf5688e2066ef24d23c4b2a36825ba6768232a7e33",
         "crates/perry-runtime/src/gc/malloc.rs": "9bd50317f7f8057601dfb85a95e1678f4d449542717b1986f31631a7abdae8e9"

@@ -126,7 +126,7 @@ pub(crate) unsafe fn cell_expando_ensure(user_ptr: usize) -> Option<*mut ObjectH
 /// Hang `bag` off the metadata record `meta`.
 unsafe fn store_expando(meta: *mut ObjectMeta, bag: *mut ObjectHeader) {
     let boxed = crate::value::js_nanbox_pointer(bag as i64).to_bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).expando));
     // GC_STORE_AUDIT(BARRIERED): metadata-record slot store + object barrier.
     (*meta).expando = boxed;
     crate::gc::runtime_write_barrier_slot(

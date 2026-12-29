@@ -149,6 +149,19 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_typed_array_with", I64, &[I64, DOUBLE, DOUBLE]);
     module.declare_function("js_typed_array_find_last", DOUBLE, &[I64, I64]);
     module.declare_function("js_typed_array_find_last_index", DOUBLE, &[I64, I64]);
+    module.declare_function(
+        "js_typed_array_fill",
+        I64,
+        &[I64, DOUBLE, I32, DOUBLE, I32, DOUBLE],
+    );
+    module.declare_function(
+        "js_typed_array_copy_within",
+        I64,
+        &[I64, DOUBLE, DOUBLE, DOUBLE],
+    );
+    module.declare_function("js_typed_array_sort_default", I64, &[I64]);
+    module.declare_function("js_typed_array_slice_value", I64, &[I64, DOUBLE, DOUBLE]);
+    module.declare_function("js_typed_array_sort_with_comparator", I64, &[I64, I64]);
     // #3148: TypedArray.prototype.set(source, offset?) / subarray(begin?, end?).
     module.declare_function("js_typed_array_set_from", DOUBLE, &[I64, DOUBLE, DOUBLE]);
     module.declare_function(

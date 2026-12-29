@@ -516,6 +516,45 @@ impl Drop for BurstBoundaryGuard {
     }
 }
 
+/// Numeric pressure arms the existing poll, without tracing a partially
+/// initialized producer result or consulting the old-large major band.
+pub(crate) fn arm_young_after_large_birth() {
+    if super::policy::young_scavenge_cap_due()
+        && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
+    {
+        super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
+            .with(|base| base.set(crate::arena::arena_total_bytes()));
+        super::policy::set_safepoint_pending(true);
+    }
+}
+
+/// The legacy JSON output route is justified by a copying nursery's cost.
+/// Large non-moving owners count against the young budget, but cannot stand
+/// in for the moving tree this staged workaround was written for.
+pub(crate) fn moving_young_generation_holds_a_nursery() -> bool {
+    super::policy::young_generation_holds_a_nursery()
+        && crate::arena::moving_from_space_in_use_bytes() >= super::gc_scavenge_nursery_cap_bytes()
+}
+
+/// Installed reporting arm; the collector calls the coarse optional slot.
+pub(super) fn report_burst_boundary(arm: &'static str) {
+    if super::telemetry::gc_log_enabled() {
+        let debt = ACCOUNT.with(|account| account.0.get());
+        eprintln!(
+            "[gc-log] owed arm={arm} pressure={} allocated={} large={} burst={} live_after_full={} unpaid={} backoff={} burst_backoff={}",
+            super::policy::old_gen_reclaimable_pressure_bytes()
+                .saturating_add(super::policy::external_side_live_bytes()),
+            debt.allocated,
+            debt.large,
+            debt.burst,
+            debt.live_after_full,
+            debt.burst_unpaid_at_full,
+            debt.backoff,
+            debt.burst_backoff
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,44 +600,5 @@ mod tests {
         let _step = CollectorStepGuard::enter();
         drop(_step);
         forbid_throw_in_collection();
-    }
-}
-
-/// Numeric pressure arms the existing poll, without tracing a partially
-/// initialized producer result or consulting the old-large major band.
-pub(crate) fn arm_young_after_large_birth() {
-    if super::policy::young_scavenge_cap_due()
-        && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
-    {
-        super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
-            .with(|base| base.set(crate::arena::arena_total_bytes()));
-        super::policy::set_safepoint_pending(true);
-    }
-}
-
-/// The legacy JSON output route is justified by a copying nursery's cost.
-/// Large non-moving owners count against the young budget, but cannot stand
-/// in for the moving tree this staged workaround was written for.
-pub(crate) fn moving_young_generation_holds_a_nursery() -> bool {
-    super::policy::young_generation_holds_a_nursery()
-        && crate::arena::moving_from_space_in_use_bytes() >= super::gc_scavenge_nursery_cap_bytes()
-}
-
-/// Installed reporting arm; the collector calls the coarse optional slot.
-pub(super) fn report_burst_boundary(arm: &'static str) {
-    if super::telemetry::gc_log_enabled() {
-        let debt = ACCOUNT.with(|account| account.0.get());
-        eprintln!(
-            "[gc-log] owed arm={arm} pressure={} allocated={} large={} burst={} live_after_full={} unpaid={} backoff={} burst_backoff={}",
-            super::policy::old_gen_reclaimable_pressure_bytes()
-                .saturating_add(super::policy::external_side_live_bytes()),
-            debt.allocated,
-            debt.large,
-            debt.burst,
-            debt.live_after_full,
-            debt.burst_unpaid_at_full,
-            debt.backoff,
-            debt.burst_backoff
-        );
     }
 }

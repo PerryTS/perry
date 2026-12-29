@@ -53,7 +53,6 @@ extern "C" fn record_two_args(
     0.0
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cfg(perry_gc_instruments)]
 extern "C" fn record_rest_and_arguments_after_16(
     _closure: *const crate::closure::ClosureHeader,

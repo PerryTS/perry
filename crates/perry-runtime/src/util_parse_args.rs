@@ -226,7 +226,6 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     boxed_ptr(result.finish() as *const u8)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn parse_long_option(
     args: &[ArgValue<'_>],
     index: &mut usize,
@@ -239,28 +238,27 @@ fn parse_long_option(
 ) {
     let scope = RuntimeHandleScope::new();
     if let Some(negative_name) = long.strip_prefix("no-") {
-        if allow_negative {
-            if let Some(spec) = specs.option(negative_name) {
-                if spec.kind == OptionKind::Boolean {
-                    let raw_negative = format!("--no-{negative_name}");
-                    let value = scope.root_nanbox_f64(bool_value(false));
-                    set_option_value(values, negative_name, &value, spec);
-                    if let Some(tokens) = tokens {
-                        push_token(
-                            tokens,
-                            TokenParts {
-                                kind: "option",
-                                name: Some(negative_name),
-                                raw_name: Some(&raw_negative),
-                                value: None,
-                                index: *index,
-                                inline_value: None,
-                            },
-                        );
-                    }
-                    return;
-                }
+        if allow_negative
+            && let Some(spec) = specs.option(negative_name)
+            && spec.kind == OptionKind::Boolean
+        {
+            let raw_negative = format!("--no-{negative_name}");
+            let value = scope.root_nanbox_f64(bool_value(false));
+            set_option_value(values, negative_name, &value, spec);
+            if let Some(tokens) = tokens {
+                push_token(
+                    tokens,
+                    TokenParts {
+                        kind: "option",
+                        name: Some(negative_name),
+                        raw_name: Some(&raw_negative),
+                        value: None,
+                        index: *index,
+                        inline_value: None,
+                    },
+                );
             }
+            return;
         }
         if strict {
             throw_unknown_option(&format!("--{long}"));
@@ -915,29 +913,6 @@ fn string_value_is(value: f64, want: &[u8]) -> bool {
     crate::string::with_string_value_bytes(value, |bytes| bytes == want).unwrap_or(false)
 }
 
-#[cfg(test)]
-pub(crate) mod sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static UNROOTED_DEFAULTS: Cell<bool> = const { Cell::new(false) };
-    }
-
-    /// Sabotage twin of the defaults' roots: no handle names a default while
-    /// later descriptors run.
-    pub(crate) fn set_unrooted_defaults(on: bool) {
-        UNROOTED_DEFAULTS.with(|c| c.set(on));
-    }
-
-    pub(super) fn default_to_root(value: f64) -> f64 {
-        if UNROOTED_DEFAULTS.with(Cell::get) {
-            super::TAG_UNDEFINED_F64
-        } else {
-            value
-        }
-    }
-}
-
 fn object_ptr(value: f64) -> Option<*const ObjectHeader> {
     let ptr = heap_ptr_object(value)?;
     Some(ptr as *const ObjectHeader)
@@ -1047,5 +1022,28 @@ trait JSValueBits {
 impl JSValueBits for JSValue {
     fn as_f64_bits(self) -> f64 {
         f64::from_bits(self.bits())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod sabotage {
+    use std::cell::Cell;
+
+    thread_local! {
+        static UNROOTED_DEFAULTS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Sabotage twin of the defaults' roots: no handle names a default while
+    /// later descriptors run.
+    pub(crate) fn set_unrooted_defaults(on: bool) {
+        UNROOTED_DEFAULTS.with(|c| c.set(on));
+    }
+
+    pub(super) fn default_to_root(value: f64) -> f64 {
+        if UNROOTED_DEFAULTS.with(Cell::get) {
+            super::TAG_UNDEFINED_F64
+        } else {
+            value
+        }
     }
 }

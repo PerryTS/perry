@@ -128,10 +128,10 @@ fn all_writes(ss: &[Stmt], out: &mut Vec<(u32, W, usize)>) {
             out.push((id, w, 0));
         }
         // `catch (x)` binds the thrown value.
-        if let Stmt::Try { catch: Some(c), .. } = s {
-            if let Some((id, _)) = &c.param {
-                out.push((*id, W::Other, 0));
-            }
+        if let Stmt::Try { catch: Some(c), .. } = s
+            && let Some((id, _)) = &c.param
+        {
+            out.push((*id, W::Other, 0));
         }
     });
     perry_hir::tdz_check::for_each_stmts_expr(ss, &mut |e| {
@@ -158,10 +158,10 @@ fn stmts_write(ss: &[Stmt], x: u32) -> bool {
 /// The increments of `x` in `e` (addresses and steps).
 fn expr_incs(e: &Expr, x: u32, out: &mut Vec<(usize, i64)>) {
     perry_hir::tdz_check::for_each_expr_in(e, &mut |c| {
-        if let Some((id, W::Inc(k))) = expr_write(c) {
-            if id == x {
-                out.push((c as *const Expr as usize, k));
-            }
+        if let Some((id, W::Inc(k))) = expr_write(c)
+            && id == x
+        {
+            out.push((c as *const Expr as usize, k));
         }
     });
 }
@@ -330,10 +330,11 @@ fn nest_list(
 fn expr_sites(e: &Expr, x: u32, mult: i64, out: &mut Vec<(usize, i64, i64)>) -> Option<()> {
     let mut bad = false;
     perry_hir::tdz_check::for_each_expr_in(e, &mut |c| {
-        if let Some((id, w)) = expr_write(c) {
-            if id == x && !matches!(w, W::Inc(_)) {
-                bad = true;
-            }
+        if let Some((id, w)) = expr_write(c)
+            && id == x
+            && !matches!(w, W::Inc(_))
+        {
+            bad = true;
         }
     });
     if bad {
@@ -372,11 +373,10 @@ pub(crate) fn trip_caps(body: &[Stmt], ls: &FxHashSet<u32>, resumable: bool) -> 
                 if let Some((id, W::Reset(c))) = stmt_write(s).or_else(|| match s {
                     Stmt::Expr(e @ Expr::LocalSet(..)) => expr_write(e),
                     _ => None,
-                }) {
-                    if id == x {
-                        base = Some(c);
-                        continue;
-                    }
+                }) && id == x
+                {
+                    base = Some(c);
+                    continue;
                 }
                 if !stmts_write(std::slice::from_ref(s), x) {
                     continue;

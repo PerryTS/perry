@@ -98,12 +98,12 @@ pub(crate) fn rebind_nested_forward_scope_lets(
     }
     for stmt in stmts {
         if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
-            if let Some(&id) = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0) {
-                if ctx.nested_forward_scope_ids.contains(&id) {
-                    ctx.locals
-                        .push((class_decl.ident.sym.to_string(), id, Type::Any));
-                    tdz_boxes.push(id);
-                }
+            if let Some(&id) = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0)
+                && ctx.nested_forward_scope_ids.contains(&id)
+            {
+                ctx.locals
+                    .push((class_decl.ident.sym.to_string(), id, Type::Any));
+                tdz_boxes.push(id);
             }
             continue;
         }
@@ -120,11 +120,11 @@ pub(crate) fn rebind_nested_forward_scope_lets(
             let mut binding_idents: Vec<(String, u32)> = Vec::new();
             collect_pat_forward_idents(&decl.name, &mut binding_idents);
             for (name, span_lo) in binding_idents {
-                if let Some(&id) = ctx.lexical_forward_decls.get(&span_lo) {
-                    if ctx.nested_forward_scope_ids.contains(&id) {
-                        ctx.locals.push((name, id, Type::Any));
-                        tdz_boxes.push(id);
-                    }
+                if let Some(&id) = ctx.lexical_forward_decls.get(&span_lo)
+                    && ctx.nested_forward_scope_ids.contains(&id)
+                {
+                    ctx.locals.push((name, id, Type::Any));
+                    tdz_boxes.push(id);
                 }
             }
         }
@@ -160,37 +160,37 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
                 mark_pending(ctx, id, class_decl);
             }
         }
-        if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt {
-            if matches!(
+        if let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt
+            && matches!(
                 var_decl.kind,
                 ast::VarDeclKind::Let | ast::VarDeclKind::Const
-            ) {
-                for decl in &var_decl.decls {
-                    // A declarator's initializer may create a closure that
-                    // captures that declarator or a later sibling declarator, and
-                    // so may a default or a computed key of its pattern.
-                    if let Some(init) = &decl.init {
-                        cic_expr(init, false, &mut seen_closure_refs);
-                    }
-                    cic_pat(&decl.name, &mut seen_closure_refs);
-                    if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
+            )
+        {
+            for decl in &var_decl.decls {
+                // A declarator's initializer may create a closure that
+                // captures that declarator or a later sibling declarator, and
+                // so may a default or a computed key of its pattern.
+                if let Some(init) = &decl.init {
+                    cic_expr(init, false, &mut seen_closure_refs);
+                }
+                cic_pat(&decl.name, &mut seen_closure_refs);
+                if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
+                    continue;
+                }
+                let mut binding_idents = Vec::new();
+                collect_pat_forward_idents(&decl.name, &mut binding_idents);
+                for (name, span_lo) in binding_idents {
+                    if !seen_closure_refs.contains(&name)
+                        || registered_here.contains(&name)
+                        || ctx.lexical_forward_decls.contains_key(&span_lo)
+                    {
                         continue;
                     }
-                    let mut binding_idents = Vec::new();
-                    collect_pat_forward_idents(&decl.name, &mut binding_idents);
-                    for (name, span_lo) in binding_idents {
-                        if !seen_closure_refs.contains(&name)
-                            || registered_here.contains(&name)
-                            || ctx.lexical_forward_decls.contains_key(&span_lo)
-                        {
-                            continue;
-                        }
-                        let id = ctx.fresh_local();
-                        ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
-                        ctx.nested_forward_scope_ids.insert(id);
-                        ctx.lexical_forward_decls.insert(span_lo, id);
-                        registered_here.insert(name);
-                    }
+                    let id = ctx.fresh_local();
+                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
+                    ctx.nested_forward_scope_ids.insert(id);
+                    ctx.lexical_forward_decls.insert(span_lo, id);
+                    registered_here.insert(name);
                 }
             }
         }
@@ -292,11 +292,11 @@ pub(crate) fn pre_register_forward_captured_lets(
     // writes each time it runs: a closure created before such a write
     // captures the cell made at entry (`head_var_capture`).
     for name in head_var_capture::head_vars_written_after_capture(stmts) {
-        if let Some(id) = ctx.lookup_local(&name) {
-            if !forward_boxed_ids.contains(&id) {
-                ctx.var_hoisted_ids.insert(id);
-                forward_boxed_ids.push(id);
-            }
+        if let Some(id) = ctx.lookup_local(&name)
+            && !forward_boxed_ids.contains(&id)
+        {
+            ctx.var_hoisted_ids.insert(id);
+            forward_boxed_ids.push(id);
         }
     }
     let mut fwd_worklist: std::collections::VecDeque<(&[ast::Stmt], bool)> =
@@ -331,33 +331,31 @@ pub(crate) fn pre_register_forward_captured_lets(
                 // through its binding: pre-register it like a forward
                 // `let` (boxed, TDZ until the declaration runs).
                 let span_lo = class_decl.ident.span.lo.0;
-                if early_classes.contains(&span_lo)
-                    || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
+                if (early_classes.contains(&span_lo)
+                    || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs))
+                    && !registered_here.contains(&name)
+                    && !ctx.lexical_forward_decls.contains_key(&span_lo)
                 {
-                    if !registered_here.contains(&name)
-                        && !ctx.lexical_forward_decls.contains_key(&span_lo)
+                    if is_nested {
+                        let id = ctx.fresh_local();
+                        ctx.var_hoisted_ids.insert(id);
+                        ctx.tdz_forward_ids.insert(id);
+                        ctx.nested_forward_scope_ids.insert(id);
+                        ctx.lexical_forward_decls.insert(span_lo, id);
+                        mark_pending(ctx, id, class_decl);
+                        registered_here.insert(name);
+                    } else if ctx
+                        .locals
+                        .lookup_index_in_scope(&name, body_entry_locals_len)
+                        .is_none()
                     {
-                        if is_nested {
-                            let id = ctx.fresh_local();
-                            ctx.var_hoisted_ids.insert(id);
-                            ctx.tdz_forward_ids.insert(id);
-                            ctx.nested_forward_scope_ids.insert(id);
-                            ctx.lexical_forward_decls.insert(span_lo, id);
-                            mark_pending(ctx, id, class_decl);
-                            registered_here.insert(name);
-                        } else if ctx
-                            .locals
-                            .lookup_index_in_scope(&name, body_entry_locals_len)
-                            .is_none()
-                        {
-                            let id = ctx.define_local(name.clone(), Type::Any);
-                            ctx.var_hoisted_ids.insert(id);
-                            ctx.tdz_forward_ids.insert(id);
-                            forward_boxed_ids.push(id);
-                            ctx.lexical_forward_decls.insert(span_lo, id);
-                            mark_pending(ctx, id, class_decl);
-                            registered_here.insert(name);
-                        }
+                        let id = ctx.define_local(name.clone(), Type::Any);
+                        ctx.var_hoisted_ids.insert(id);
+                        ctx.tdz_forward_ids.insert(id);
+                        forward_boxed_ids.push(id);
+                        ctx.lexical_forward_decls.insert(span_lo, id);
+                        mark_pending(ctx, id, class_decl);
+                        registered_here.insert(name);
                     }
                 }
             }
@@ -452,11 +450,11 @@ pub(crate) fn pre_register_forward_captured_lets(
                             if !fn_wide_closure_refs.contains(&name) {
                                 continue;
                             }
-                            if let Some(id) = ctx.lookup_local(&name) {
-                                if !forward_boxed_ids.contains(&id) {
-                                    ctx.var_hoisted_ids.insert(id);
-                                    forward_boxed_ids.push(id);
-                                }
+                            if let Some(id) = ctx.lookup_local(&name)
+                                && !forward_boxed_ids.contains(&id)
+                            {
+                                ctx.var_hoisted_ids.insert(id);
+                                forward_boxed_ids.push(id);
                             }
                         }
                     }
@@ -636,11 +634,11 @@ pub(crate) fn pre_register_forward_params(
         if !inert {
             exposed.extend(captured.drain());
         }
-        if exposed.contains(name.id.sym.as_ref()) {
-            if let Some(id) = ctx.lookup_local(name.id.sym.as_ref()) {
-                ctx.mark_forward_lexical(id, ast::VarDeclKind::Let, name.id.span.lo.0);
-                boxes.push(id);
-            }
+        if exposed.contains(name.id.sym.as_ref())
+            && let Some(id) = ctx.lookup_local(name.id.sym.as_ref())
+        {
+            ctx.mark_forward_lexical(id, ast::VarDeclKind::Let, name.id.span.lo.0);
+            boxes.push(id);
         }
     }
     boxes
@@ -689,10 +687,10 @@ pub(crate) fn separate_vars_from_parameters(
     let mut names = Vec::new();
     for stmt in stmts {
         collect_var_binding_names_from_stmt(stmt, &mut names);
-        if let ast::Stmt::Decl(ast::Decl::Fn(f)) = stmt {
-            if f.function.body.is_some() {
-                names.push(f.ident.sym.to_string());
-            }
+        if let ast::Stmt::Decl(ast::Decl::Fn(f)) = stmt
+            && f.function.body.is_some()
+        {
+            names.push(f.ident.sym.to_string());
         }
     }
     names.sort();
@@ -1027,41 +1025,40 @@ fn lower_fn_body_block_stmt_inner(
                 if let Some(captured) = ctx
                     .lookup_class_captures(&cname)
                     .map(<[crate::types::LocalId]>::to_vec)
+                    && !captured.is_empty()
                 {
-                    if !captured.is_empty() {
-                        let captures: Vec<Expr> =
-                            captured.iter().map(|id| Expr::LocalGet(*id)).collect();
-                        // Sibling code lowered BEFORE this class registered
-                        // its captures (forward refs — zod's
-                        // `function createZodEnum(...) { return new
-                        // ZodEnum({...}) }` declared above the class) has
-                        // `new <class>(…)` sites with NO cap args appended;
-                        // the inline binder then misfills the ctor params.
-                        // Append the raw outer ids now; sites lowered after
-                        // registration already end with exactly these ids
-                        // and are skipped (tail-match guard). Class members
-                        // were handled by `append_self_sites` with remapped
-                        // ids — their tails don't match the raw ids, but
-                        // they ALREADY carry appends; restrict this pass to
-                        // non-member code by walking the lowered body only
-                        // (member bodies live in pending_classes, not here;
-                        // a static field initializer is body code that also
-                        // stands in the pending class).
-                        let cap_args: Vec<(crate::types::LocalId, crate::types::LocalId)> =
-                            captured.iter().map(|id| (*id, *id)).collect();
-                        super::class_captures::append_new_args_in_declaring_body(
-                            ctx, &mut body, &cname, &cap_args,
-                        );
-                        let re_reg = crate::lower_decl::guard_shared_first_capture_snapshot(
-                            ctx,
-                            &cname,
-                            Stmt::Expr(Expr::RegisterClassCaptures {
-                                class_name: cname.clone(),
-                                captures,
-                            }),
-                        );
-                        re_reg_capsets.push((re_reg, captured.iter().copied().collect()));
-                    }
+                    let captures: Vec<Expr> =
+                        captured.iter().map(|id| Expr::LocalGet(*id)).collect();
+                    // Sibling code lowered BEFORE this class registered
+                    // its captures (forward refs — zod's
+                    // `function createZodEnum(...) { return new
+                    // ZodEnum({...}) }` declared above the class) has
+                    // `new <class>(…)` sites with NO cap args appended;
+                    // the inline binder then misfills the ctor params.
+                    // Append the raw outer ids now; sites lowered after
+                    // registration already end with exactly these ids
+                    // and are skipped (tail-match guard). Class members
+                    // were handled by `append_self_sites` with remapped
+                    // ids — their tails don't match the raw ids, but
+                    // they ALREADY carry appends; restrict this pass to
+                    // non-member code by walking the lowered body only
+                    // (member bodies live in pending_classes, not here;
+                    // a static field initializer is body code that also
+                    // stands in the pending class).
+                    let cap_args: Vec<(crate::types::LocalId, crate::types::LocalId)> =
+                        captured.iter().map(|id| (*id, *id)).collect();
+                    super::class_captures::append_new_args_in_declaring_body(
+                        ctx, &mut body, &cname, &cap_args,
+                    );
+                    let re_reg = crate::lower_decl::guard_shared_first_capture_snapshot(
+                        ctx,
+                        &cname,
+                        Stmt::Expr(Expr::RegisterClassCaptures {
+                            class_name: cname.clone(),
+                            captures,
+                        }),
+                    );
+                    re_reg_capsets.push((re_reg, captured.iter().copied().collect()));
                 }
             }
         }
@@ -1241,12 +1238,11 @@ pub fn compute_prealloc_for_hoisted_closures(
             init: Some(Expr::Closure { captures, .. }),
             ..
         } = s
+            && hoisted_id_set.contains(id)
         {
-            if hoisted_id_set.contains(id) {
-                for &cap in captures {
-                    if body_let_ids.contains(&cap) && !hoisted_id_set.contains(&cap) {
-                        prealloc_set.insert(cap);
-                    }
+            for &cap in captures {
+                if body_let_ids.contains(&cap) && !hoisted_id_set.contains(&cap) {
+                    prealloc_set.insert(cap);
                 }
             }
         }

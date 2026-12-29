@@ -1069,10 +1069,10 @@ fn worker_remove_listener(worker_id: u64, event: f64, callback: f64, web_event: 
         return js_undefined();
     };
     let mut workers = WORKERS.lock().unwrap();
-    if let Some(worker) = workers.get_mut(&worker_id) {
-        if let Some(listeners) = worker.listeners.get_mut(&event) {
-            listeners.retain(|listener| listener.callback_bits != callback_bits);
-        }
+    if let Some(worker) = workers.get_mut(&worker_id)
+        && let Some(listeners) = worker.listeners.get_mut(&event)
+    {
+        listeners.retain(|listener| listener.callback_bits != callback_bits);
     }
     js_undefined()
 }

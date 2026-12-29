@@ -81,7 +81,7 @@ fn tape_layout(len: usize) -> Layout {
 thread_local! {
     /// `LazyArrayHeader` address -> its tape bytes.
     static TAPE_REGISTRY: RefCell<crate::fast_hash::PtrHashMap<usize, TapeSideAllocation>> =
-        RefCell::new(crate::fast_hash::new_ptr_hash_map());
+        const { RefCell::new(crate::fast_hash::new_ptr_hash_map()) };
     /// Live tape bytes on this thread — a local mirror of what this module
     /// has handed to `gc_note_external_side_alloc`, so tests can cross-check
     /// the registry against the counter without reading global GC state.

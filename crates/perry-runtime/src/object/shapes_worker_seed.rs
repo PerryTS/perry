@@ -285,8 +285,8 @@ fn s7b_worker_seeds_an_unbuilt_class_word_without_a_foreign_pointer() {
     std::thread::spawn(|| {
         crate::object::class_image::enter_current_thread_image();
         const CID: u32 = 0x511a;
-        let k =
-            crate::object::js_build_class_keys_array(CID, 1, b"x\0".as_ptr(), 2, 0) as usize as u64;
+        let k = crate::object::js_build_class_keys_array(CID, 1, c"x".as_ptr().cast(), 2, 0)
+            as usize as u64;
         let id = super::js_object_shape_id_for_class_keys(k, 1, CID, 0);
         let proto = crate::object::js_object_alloc(0, 0);
         super::write_identity_word(

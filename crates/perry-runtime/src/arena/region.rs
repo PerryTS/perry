@@ -219,7 +219,7 @@ unsafe fn advise_thp(data: *mut libc::c_void, len: usize, advice: libc::c_int) {
 pub(super) unsafe fn map(kind: Kind, len: usize) -> *mut u8 {
     let data = map_extent(kind, len);
     debug_assert!(
-        data.is_null() || (data as usize | len) % super::GENERATION_PAGE_SIZE == 0,
+        data.is_null() || (data as usize | len).is_multiple_of(super::GENERATION_PAGE_SIZE),
         "a GC block owns whole metadata pages: {data:p} + {len:#x}"
     );
     data

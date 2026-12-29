@@ -12,22 +12,23 @@ pub extern "C" fn js_object_get_field_by_name_f64(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> f64 {
-    if !cannot_be_private_member_name(key) {
-        if let Some(value) = private_member_get_by_name(obj, key) {
-            return value;
-        }
+    if !cannot_be_private_member_name(key)
+        && let Some(value) = private_member_get_by_name(obj, key)
+    {
+        return value;
     }
-    if (obj as usize) > 0 && (obj as usize) < 0x10000 && !key.is_null() {
-        if let Some(name) = unsafe { super::super::has_own_helpers::str_from_string_header(key) } {
-            let class_id = obj as usize as u32;
-            if name == "name"
-                && !super::super::class_registry::class_static_key_deleted(class_id, name)
-            {
-                if let Some(cname) = super::super::class_registry::class_name_for_id(class_id) {
-                    let s = crate::string::js_string_from_bytes(cname.as_ptr(), cname.len() as u32);
-                    return crate::js_nanbox_string(s as i64);
-                }
-            }
+    if (obj as usize) > 0
+        && (obj as usize) < 0x10000
+        && !key.is_null()
+        && let Some(name) = unsafe { super::super::has_own_helpers::str_from_string_header(key) }
+    {
+        let class_id = obj as usize as u32;
+        if name == "name"
+            && !super::super::class_registry::class_static_key_deleted(class_id, name)
+            && let Some(cname) = super::super::class_registry::class_name_for_id(class_id)
+        {
+            let s = crate::string::js_string_from_bytes(cname.as_ptr(), cname.len() as u32);
+            return crate::js_nanbox_string(s as i64);
         }
     }
     // date-fns `constructFrom`: `new date.constructor(value)`. A Date is a
@@ -67,13 +68,13 @@ fn aliased_get_field_by_name(obj: *const ObjectHeader, key: *const crate::String
     if value.bits() == crate::value::TAG_UNDEFINED {
         let key =
             (key_root.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::StringHeader;
-        if let Some(name) = unsafe { super::super::has_own_helpers::str_from_string_header(key) } {
-            if let Some(fwd) = super::super::native_this_alias::alias_forward_property_read(
+        if let Some(name) = unsafe { super::super::has_own_helpers::str_from_string_header(key) }
+            && let Some(fwd) = super::super::native_this_alias::alias_forward_property_read(
                 receiver.get_nanbox_f64(),
                 name,
-            ) {
-                return fwd;
-            }
+            )
+        {
+            return fwd;
         }
     }
     f64::from_bits(value.bits())
@@ -208,7 +209,7 @@ pub extern "C" fn js_object_set_field_by_property_id(
 /// Returning the literal rather than answering `bool` is deliberate: a caller has nothing
 /// to pair with its own pointer, so the obvious code cannot hold a stale one. Same shape as
 /// `buffer_method_name_static` (#7747).
-
+///
 /// Bit flipped into the ShapeId a compact MRU word publishes when the key is
 /// SPILL-located. **Must equal `PACKED_SPILL_FLIP` in perry-codegen.**
 ///
@@ -290,16 +291,12 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
         if gc_kind == Some(crate::gc::GC_TYPE_OBJECT) {
             if let Some(elements_key) =
                 unsafe { crate::array::subclass_elements::key_of_header(key) }
-            {
-                if let Some(view) =
+                && let Some(view) =
                     unsafe { crate::array::subclass_elements::own_elements(obj as usize) }
-                {
-                    if let Some(value) =
-                        unsafe { crate::array::subclass_elements::get_by_key(view, elements_key) }
-                    {
-                        return value;
-                    }
-                }
+                && let Some(value) =
+                    unsafe { crate::array::subclass_elements::get_by_key(view, elements_key) }
+            {
+                return value;
             }
             if unsafe { key_bytes_are(key, b"length") } {
                 let receiver = crate::value::js_nanbox_pointer(obj as i64);
@@ -362,13 +359,15 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
                 if let Some(ctor) = crate::object::fetch_handle_constructor_value(obj as usize) {
                     return f64::from_bits(ctor.bits());
                 }
-                if let Some(dispatch) = handle_property_dispatch() {
-                    let bits = dispatch(obj as i64, key_ptr, key_len);
-                    if bits.to_bits() != crate::value::TAG_UNDEFINED {
-                        return bits;
-                    }
-                }
-                return crate::object::null_stub_value();
+                let dispatched = match handle_property_dispatch() {
+                    Some(dispatch) => dispatch(obj as i64, key_ptr, key_len),
+                    None => f64::from_bits(crate::value::TAG_UNDEFINED),
+                };
+                let constructor = crate::object::http_handle_prototype::constructor_or_stub(
+                    obj as usize,
+                    dispatched,
+                );
+                return f64::from_bits(constructor.bits());
             }
         }
         if let Some(dispatch) = handle_property_dispatch() {
@@ -376,17 +375,16 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
                 let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let key_len = (*key).byte_len as usize;
                 let bits = dispatch(obj as i64, key_ptr, key_len);
-                if bits.to_bits() == crate::value::TAG_UNDEFINED {
-                    if let Some(v) = crate::object::prototype_chain::object_static_prototype(
+                if bits.to_bits() == crate::value::TAG_UNDEFINED
+                    && let Some(v) = crate::object::prototype_chain::object_static_prototype(
                         obj as usize,
                     )
                     .and(
                         crate::object::prototype_chain::resolve_inherited_field(obj as usize, key),
-                    ) {
-                        if v.bits() != crate::value::TAG_UNDEFINED {
-                            return f64::from_bits(v.bits());
-                        }
-                    }
+                    )
+                    && v.bits() != crate::value::TAG_UNDEFINED
+                {
+                    return f64::from_bits(v.bits());
                 }
                 return bits;
             }
@@ -595,10 +593,10 @@ pub(crate) fn static_lexical_brand_push(mark: usize, value: f64, this: f64, clas
 /// on with `replacement`.
 pub(crate) fn private_lexical_brand_rebind(this: f64, replacement: f64) {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
-        if let Some([_, receiver, _]) = stack.borrow_mut().last_mut() {
-            if *receiver == this.to_bits() {
-                *receiver = replacement.to_bits();
-            }
+        if let Some([_, receiver, _]) = stack.borrow_mut().last_mut()
+            && *receiver == this.to_bits()
+        {
+            *receiver = replacement.to_bits();
         }
     });
 }
@@ -898,7 +896,7 @@ pub(crate) unsafe fn stamp_private_evaluation_brand(obj: *mut ObjectHeader, clas
         // A1_UNPROVEN: instance from a JS value, no type test (kind-A/B question for S0b-S0e).
         obj_handle.across_mut::<ObjectHeader, _>(|| crate::object::object_meta_ensure(crate::meta_obj_runtime_born!(obj), crate::object::MetaReason::EvalBrand));
     let brand = class_handle.get_nanbox_f64().to_bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).private_evaluation_brand));
     (*meta).private_evaluation_brand = brand;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1567,26 +1565,26 @@ fn private_guard_checked(
     let is_static = op >= 2;
     let is_write = op & 1 != 0;
     // #10501: settle the common instance access without spelling a marker.
-    if !is_static {
-        if let Some(proof) = private_instance_access_is_proven(
+    if !is_static
+        && let Some(proof) = private_instance_access_is_proven(
             obj,
             brand_owner,
             declaring_class_id,
             field_name_bytes,
             kind,
-        ) {
-            private_guard_record_access(
-                declaring_class_id,
-                proof.name,
-                kind,
-                false,
-                is_write,
-                None,
-                record_hints,
-                mark,
-            );
-            return private_field_access_object(obj, kind, is_static);
-        }
+        )
+    {
+        private_guard_record_access(
+            declaring_class_id,
+            proof.name,
+            kind,
+            false,
+            is_write,
+            None,
+            record_hints,
+            mark,
+        );
+        return private_field_access_object(obj, kind, is_static);
     }
     // Interning also makes the name independent of the caller's buffer across
     // any allocation below (a first private-name lookup can allocate class

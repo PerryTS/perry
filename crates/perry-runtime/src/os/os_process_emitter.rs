@@ -622,13 +622,12 @@ pub extern "C" fn js_process_remove_listener(event_bits: i64, listener_bits: i64
     if let Some(event) = coerce_event_name(event_bits) {
         PROCESS_EMITTER.with(|emitter| {
             let mut emitter = emitter.borrow_mut();
-            if let Some(listeners) = emitter.events.get_mut(&event) {
-                if let Some(pos) = listeners
+            if let Some(listeners) = emitter.events.get_mut(&event)
+                && let Some(pos) = listeners
                     .iter()
                     .rposition(|listener| process_listener_matches(listener, handler))
-                {
-                    listeners.remove(pos);
-                }
+            {
+                listeners.remove(pos);
             }
             emitter.prune_event_if_empty(&event);
         });

@@ -112,10 +112,19 @@ pub(crate) fn try_register_handle<T: 'static + Send + Sync>(value: T) -> Option<
 /// Native code is done with `handle`: from here on its only owners are
 /// JavaScript values, as for [`register_reclaimable_handle`].
 pub(crate) fn release_to_js(handle: Handle) {
-    if let Some(identity) = common_handle_registration(handle) {
-        if !perry_ffi::handle_lifecycle::is_parked(handle) {
-            perry_ffi::handle_lifecycle::park_reclaimable(identity, &COMMON_PAYLOADS);
-        }
+    release_to_js_through(handle, &COMMON_PAYLOADS);
+}
+
+/// [`release_to_js`] for a kind that also keeps state under the id: `owner`
+/// drops that state, then does what [`COMMON_PAYLOADS`] does.
+pub(crate) fn release_to_js_through(
+    handle: Handle,
+    owner: &'static dyn perry_ffi::handle_lifecycle::ParkedPayloadOwner,
+) {
+    if let Some(identity) = common_handle_registration(handle)
+        && !perry_ffi::handle_lifecycle::is_parked(handle)
+    {
+        perry_ffi::handle_lifecycle::park_reclaimable(identity, owner);
     }
 }
 
@@ -154,7 +163,7 @@ pub fn register_reclaimable_handle<T: 'static + Send + Sync>(value: T) -> Handle
 }
 
 /// The common payload map as the owner of its reclaimable ids.
-struct CommonPayloads;
+pub(crate) struct CommonPayloads;
 
 impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for CommonPayloads {
     fn release(&self, identity: NativeRegistrationIdentity) {
@@ -173,7 +182,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for CommonPayloads {
     }
 }
 
-static COMMON_PAYLOADS: CommonPayloads = CommonPayloads;
+pub(crate) static COMMON_PAYLOADS: CommonPayloads = CommonPayloads;
 
 pub use perry_ffi::handle_lifecycle::{parked_handle_count, retain_strongly};
 

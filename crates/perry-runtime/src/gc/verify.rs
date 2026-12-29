@@ -69,17 +69,17 @@ pub(super) unsafe fn old_parent_has_remembered_metadata(
 ) -> bool {
     let header_addr = header as usize;
     let total_size = (*header).size as usize;
-    if total_size != 0 {
-        if let Some(bits) = crate::arena::remembered_bits_for_old(header_addr + GC_HEADER_SIZE) {
-            let mut recorded = false;
-            let mut slot = header_addr + GC_HEADER_SIZE;
-            while !recorded && slot < header_addr + total_size && slot < bits.end() {
-                recorded = bits.test(slot);
-                slot += 8;
-            }
-            if recorded {
-                return true;
-            }
+    if total_size != 0
+        && let Some(bits) = crate::arena::remembered_bits_for_old(header_addr + GC_HEADER_SIZE)
+    {
+        let mut recorded = false;
+        let mut slot = header_addr + GC_HEADER_SIZE;
+        while !recorded && slot < header_addr + total_size && slot < bits.end() {
+            recorded = bits.test(slot);
+            slot += 8;
+        }
+        if recorded {
+            return true;
         }
     }
     snapshot

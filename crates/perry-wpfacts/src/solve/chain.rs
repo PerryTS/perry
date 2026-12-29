@@ -66,10 +66,10 @@ impl Model {
         }
         match act {
             ChainAct::Load(dst, _) | ChainAct::Lookup { dst, .. } => {
-                if dst == self.esc_accessors {
-                    if let Some(d) = &mut self.diagnostic {
-                        d.acc_src.entry(n).or_insert(origin);
-                    }
+                if dst == self.esc_accessors
+                    && let Some(d) = &mut self.diagnostic
+                {
+                    d.acc_src.entry(n).or_insert(origin);
                 }
                 self.edge(n, dst)
             }

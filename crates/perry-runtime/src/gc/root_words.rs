@@ -285,37 +285,6 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
     }
 }
 
-/// Sabotage switch for the frame-closure admission test: a root in this
-/// thread's live stack is admitted as before the frame test existed. Test
-/// builds only.
-#[cfg(test)]
-pub(crate) mod frame_root_sabotage {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ADMIT_FRAMES: Cell<bool> = const { Cell::new(false) };
-    }
-
-    #[inline]
-    pub(crate) fn admitting_frames() -> bool {
-        ADMIT_FRAMES.with(Cell::get)
-    }
-
-    pub(crate) struct Guard(bool);
-
-    impl Guard {
-        pub(crate) fn arm() -> Self {
-            Self(ADMIT_FRAMES.with(|s| s.replace(true)))
-        }
-    }
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            ADMIT_FRAMES.with(|s| s.set(self.0));
-        }
-    }
-}
-
 /// Mark a root whose producer supplied its representation. After admission
 /// the object's own header is authoritative.
 ///
@@ -348,10 +317,10 @@ pub(super) fn mark_precise_root_in_scope(
     // allocation. Decode the source first so numeric bits cannot observe ids.
     if crate::value::addr_class::is_handle_band(addr) {
         #[cfg(any(test, perry_check_contracts))]
-        if let PreciseRoot::JSValue(bits) = root {
-            if precise_root_verification() {
-                super::verify_honest::verify_honest_root_word(bits);
-            }
+        if let PreciseRoot::JSValue(bits) = root
+            && precise_root_verification()
+        {
+            super::verify_honest::verify_honest_root_word(bits);
         }
         if super::full_trace::handle_trace_active() {
             super::full_trace::observe_handle(root.bits(), valid_ptrs);
@@ -517,5 +486,36 @@ fn fixed_layout_total_size(info: &GcTypeInfo) -> Option<usize> {
             (GC_HEADER_SIZE + std::mem::size_of::<crate::set::SetHeader>()).next_multiple_of(8),
         ),
         _ => None,
+    }
+}
+
+/// Sabotage switch for the frame-closure admission test: a root in this
+/// thread's live stack is admitted as before the frame test existed. Test
+/// builds only.
+#[cfg(test)]
+pub(crate) mod frame_root_sabotage {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ADMIT_FRAMES: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[inline]
+    pub(crate) fn admitting_frames() -> bool {
+        ADMIT_FRAMES.with(Cell::get)
+    }
+
+    pub(crate) struct Guard(bool);
+
+    impl Guard {
+        pub(crate) fn arm() -> Self {
+            Self(ADMIT_FRAMES.with(|s| s.replace(true)))
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ADMIT_FRAMES.with(|s| s.set(self.0));
+        }
     }
 }

@@ -96,8 +96,7 @@ pub(super) fn skip_from_env() -> bool {
 }
 
 /// Build a shell command so full command strings (`node gen.mjs && …`)
-/// work as written. Perry's supported compile hosts are unix; Windows uses
-/// `cmd /C` for parity but is untested here.
+/// work as written: `sh -c`, or `cmd /C` on Windows.
 #[cfg(not(windows))]
 fn shell_command(cmd: &str) -> Command {
     let mut c = Command::new("sh");
@@ -133,12 +132,12 @@ mod tests {
             vec![CodegenStep {
                 label: Some("write sentinel".to_string()),
                 // Relative path → resolves against codegen_dir.
-                command: "printf done > generated.txt".to_string(),
+                command: "echo done> generated.txt".to_string(),
             }],
         );
         run_codegen_steps(&ctx, false, OutputFormat::Json).unwrap();
         let produced = std::fs::read_to_string(dir.join("generated.txt")).unwrap();
-        assert_eq!(produced, "done");
+        assert_eq!(produced.trim_end(), "done");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -166,7 +165,7 @@ mod tests {
             &dir,
             vec![CodegenStep {
                 label: None,
-                command: "echo boom 1>&2; exit 3".to_string(),
+                command: "echo boom 1>&2 && exit 3".to_string(),
             }],
         );
         let err = run_codegen_steps(&ctx, false, OutputFormat::Json).unwrap_err();

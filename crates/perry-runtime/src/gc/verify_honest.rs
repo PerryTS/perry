@@ -55,7 +55,7 @@ pub(super) fn classify_pointer_word(bits: u64) -> Result<HonestTarget, &'static 
     if crate::value::addr_class::is_handle_band(addr) {
         return Err("id-band payload under POINTER_TAG");
     }
-    if addr % std::mem::align_of::<GcHeader>() != 0 {
+    if !addr.is_multiple_of(std::mem::align_of::<GcHeader>()) {
         return Err("misaligned payload");
     }
     let header = addr.wrapping_sub(GC_HEADER_SIZE) as *const GcHeader;
@@ -132,7 +132,7 @@ pub(super) fn verify_honest_pointers(phase: &str) -> HonestPointerStats {
             visit(header);
         }
         // WRT: realm image cells are live by definition (born MARKED|PINNED).
-        super::image_cells::for_each_image_cell(|header| visit(header));
+        super::image_cells::for_each_image_cell(visit);
     });
     report_honest_pointers(phase, &stats);
     stats

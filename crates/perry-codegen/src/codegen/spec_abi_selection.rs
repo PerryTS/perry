@@ -13,7 +13,6 @@ use super::{
 };
 use crate::module::LlModule;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn select_spec_abi_entries(
     hir: &HirModule,
     cross_module: &mut CrossModuleCtx<'_>,
@@ -185,14 +184,14 @@ pub(super) fn select_spec_abi_entries(
             .collect();
         let declaration_guards = param_guard::declaration_guards(
             f.id,
-            &module_prefix,
+            module_prefix,
             &f.params,
             &demoted,
             &guard_blocked,
             &cross_module.type_aliases,
             &cross_module.interfaces,
-            &class_table,
-            &class_ids,
+            class_table,
+            class_ids,
         );
         let plan = match sites
             .and_then(|sites| spec_abi::select_dominant_tuple(sites, f.params.len(), &demoted))
@@ -214,11 +213,11 @@ pub(super) fn select_spec_abi_entries(
                     if crate::collectors::guarded_number_array_param_eligible(&f.body, param.id) {
                         inferred_guards[index] = param_guard::inferred_guard(
                             perry_hir::types::Type::Array(Box::new(perry_hir::types::Type::Number)),
-                            param_guard::guard_descriptor_name(&module_prefix, f.id, index),
+                            param_guard::guard_descriptor_name(module_prefix, f.id, index),
                             &cross_module.type_aliases,
                             &cross_module.interfaces,
-                            &class_table,
-                            &class_ids,
+                            class_table,
+                            class_ids,
                         );
                     }
                 }
@@ -319,13 +318,13 @@ pub(super) fn select_spec_abi_entries(
     signature_entry::select(
         hir,
         cross_module,
-        &func_synthetic_arguments,
+        func_synthetic_arguments,
         &llmod.target_triple,
     );
     for f in &hir.functions {
         super::int_arg::raise(cross_module, f);
     }
-    signature_entry::select_methods(hir, cross_module, &class_ids);
+    signature_entry::select_methods(hir, cross_module, class_ids);
     signature_entry::select_closures(hir, cross_module);
 
     // The descriptor is immutable rodata, not a GC object. Emit in HIR
@@ -361,7 +360,7 @@ pub(super) fn select_spec_abi_entries(
     // a normal-CC caller saves ~20 CSRs once per entry, which amortizes
     // under a recursive tree and pessimizes a cheap non-recursive callee
     // in a hot loop.
-    if spec_abi::preserve_none_target_ok(&triple) && !cross_module.spec_abi_functions.is_empty() {
+    if spec_abi::preserve_none_target_ok(triple) && !cross_module.spec_abi_functions.is_empty() {
         let recursive = crate::collectors::collect_recursion_participants(hir);
         let mut preserve_none: Vec<String> = hir
             .functions

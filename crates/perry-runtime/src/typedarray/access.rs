@@ -113,8 +113,7 @@ pub fn bigint_lane_bits(ta: *const TypedArrayHeader, index: i32) -> Option<u64> 
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         Some(*(slot as *const u64))
     }
@@ -142,8 +141,7 @@ pub fn set_bigint_lane_bits(ta: *mut TypedArrayHeader, index: i32, bits: u64) ->
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         *(slot as *mut u64) = bits;
         true
@@ -309,8 +307,8 @@ pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f
 /// (§23.2.3.24.1 SetTypedArrayFromArrayLike), which is observable: a throwing
 /// element coercion must leave earlier elements written.
 enum SetSource {
-    /// Numeric source already read into f64 element values (Buffer).
-    Buffered(Vec<f64>),
+    /// A Buffer: its elements are bytes, copied by [`copy_bytes`].
+    Bytes(*const crate::buffer::BufferHeader),
     /// Primitive string source: one single-unit string per element.
     CodeUnits(Vec<u16>),
     /// Another typed array: coercion-free, copied by [`copy_typed_array`].
@@ -378,13 +376,7 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
         if bigint::is_bigint_kind(dst_kind) {
             bigint::throw_bigint_number_mix();
         }
-        let src = addr as *const crate::buffer::BufferHeader;
-        let len = crate::buffer::store::validated_length(src as usize);
-        let mut out = Vec::with_capacity(len);
-        for i in 0..len {
-            out.push(crate::buffer::js_buffer_get(src, i as i32) as f64);
-        }
-        return Some(SetSource::Buffered(out));
+        return Some(SetSource::Bytes(addr as *const crate::buffer::BufferHeader));
     }
 
     if addr >= crate::gc::GC_HEADER_SIZE + 0x1000
@@ -416,6 +408,13 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
     Some(SetSource::Empty)
 }
 
+/// `typed_array_has_shared_backing` without its typed-array lookup: the caller
+/// resolved `cell` as a byte cell.
+unsafe fn has_shared_owner(cell: usize) -> bool {
+    (*crate::buffer::store::header(crate::buffer::store::owner(cell))).obj_type & !0x20
+        == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER
+}
+
 /// `ta`'s element storage resolved once for a run of stores that runs no user
 /// code and allocates nothing: the element kind, its width and the address of
 /// element `base`. `None` for shared memory, whose stores keep the
@@ -424,11 +423,7 @@ unsafe fn resolved_destination(
     ta: *mut TypedArrayHeader,
     base: usize,
 ) -> Option<(u8, usize, *mut u8)> {
-    // `typed_array_has_shared_backing` without its typed-array lookup: the
-    // caller resolved `ta` as one.
-    if (*crate::buffer::store::header(crate::buffer::store::owner(ta as usize))).obj_type & !0x20
-        == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER
-    {
+    if has_shared_owner(ta as usize) {
         return None;
     }
     let kind = crate::typedarray::element_kind(ta);
@@ -506,6 +501,32 @@ unsafe fn number_prefix<const KIND: u8>(
     k
 }
 
+/// [`copy_typed_array`] of the first `len` bytes of the Buffer `src`. An
+/// element of one byte takes them as they are, with memmove semantics; for
+/// another kind or shared memory they are read before the first store.
+unsafe fn copy_bytes(
+    ta: *mut TypedArrayHeader,
+    base: usize,
+    src: *const crate::buffer::BufferHeader,
+    len: usize,
+) {
+    if len > 0
+        && !has_shared_owner(src as usize)
+        && let Some((KIND_INT8 | KIND_UINT8 | KIND_UINT8_CLAMPED, _, dst)) =
+            resolved_destination(ta, base)
+    {
+        // GC_STORE_AUDIT(POINTER_FREE): element bytes of two data buffers.
+        std::ptr::copy(crate::buffer::store::data(src as usize), dst, len);
+        return;
+    }
+    let bytes: Vec<u8> = (0..len)
+        .map(|i| crate::buffer::js_buffer_get(src, i as i32) as u8)
+        .collect();
+    for (i, byte) in bytes.into_iter().enumerate() {
+        store_at(ta, base + i, f64::from(byte));
+    }
+}
+
 /// SetTypedArrayFromTypedArray of `src` (`len` elements, kinds already
 /// validated) into `ta` from element `base`. The same element type is a byte
 /// copy with memmove semantics, which is the spec's clone-then-copy when both
@@ -522,26 +543,26 @@ unsafe fn copy_typed_array(
         return;
     }
     let skind = crate::typedarray::element_kind(src);
-    if !typed_array_has_shared_backing(src) {
-        if let Some((dkind, dsize, dst)) = resolved_destination(ta, base) {
-            let ssize = crate::typedarray::elem_size_for_kind(skind);
-            let sp = data_ptr(src);
-            if skind == dkind {
-                std::ptr::copy(sp, dst, len * dsize);
-                return;
+    if !typed_array_has_shared_backing(src)
+        && let Some((dkind, dsize, dst)) = resolved_destination(ta, base)
+    {
+        let ssize = crate::typedarray::elem_size_for_kind(skind);
+        let sp = data_ptr(src);
+        if skind == dkind {
+            std::ptr::copy(sp, dst, len * dsize);
+            return;
+        }
+        let (s0, s1) = (sp as usize, sp as usize + len * ssize);
+        let (d0, d1) = (dst as usize, dst as usize + len * dsize);
+        if !bigint::is_bigint_kind(skind) && (s1 <= d0 || d1 <= s0) {
+            for i in 0..len {
+                store_raw(
+                    dst.add(i * dsize),
+                    dkind,
+                    load_number_raw(sp.add(i * ssize), skind),
+                );
             }
-            let (s0, s1) = (sp as usize, sp as usize + len * ssize);
-            let (d0, d1) = (dst as usize, dst as usize + len * dsize);
-            if !bigint::is_bigint_kind(skind) && (s1 <= d0 || d1 <= s0) {
-                for i in 0..len {
-                    store_raw(
-                        dst.add(i * dsize),
-                        dkind,
-                        load_number_raw(sp.add(i * ssize), skind),
-                    );
-                }
-                return;
-            }
+            return;
         }
     }
     // The kinds are validated: both sides are BigInt or neither is.
@@ -601,7 +622,7 @@ pub extern "C" fn js_typed_array_set_from(
             None => throw_type_error(b"Cannot convert undefined or null to object"),
         };
         let src_len = match &source {
-            SetSource::Buffered(v) => v.len(),
+            SetSource::Bytes(src) => crate::buffer::store::validated_length(*src as usize),
             SetSource::CodeUnits(v) => v.len(),
             SetSource::TypedArray(src) => crate::buffer::store::validated_length(*src as usize),
             SetSource::Array(_, n) | SetSource::ArrayLike(_, n) => *n,
@@ -623,12 +644,7 @@ pub extern "C" fn js_typed_array_set_from(
             }
         };
         match source {
-            // Coercion-free numeric source: bulk store (already overlap-buffered).
-            SetSource::Buffered(elems) => {
-                for (i, v) in elems.into_iter().enumerate() {
-                    store_at(ta, base + i, v);
-                }
-            }
+            SetSource::Bytes(src) => copy_bytes(ta, base, src, src_len),
             // SetTypedArrayFromArrayLike: interleave Get + ToNumber/ToBigInt + Set
             // per element so a throwing element coercion leaves earlier elements
             // written ("values are set until exception").
@@ -725,6 +741,14 @@ pub extern "C" fn js_typed_array_copy_within(
         let count = count.min(current - from).min(current - to).max(0) as usize;
         let from = from as usize;
         let to = to as usize;
+        // The bytes are copied as they are (23.2.3.6 step 17), and the kinds of
+        // both blocks are one: a move within the receiver's memory. Nothing
+        // above it left a conversion to run.
+        if let Some((_, size, dst)) = resolved_destination(ta, to) {
+            // GC_STORE_AUDIT(POINTER_FREE): element bytes within one data buffer.
+            std::ptr::copy(data_ptr(ta).add(from * size), dst, count * size);
+            return ta;
+        }
         // Buffer the source block first (overlap-safe).
         if bigint::is_bigint_kind(crate::typedarray::element_kind(ta)) {
             let block: Vec<u64> = (0..count)

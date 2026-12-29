@@ -137,6 +137,7 @@ unsafe fn start_transform(
 ) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let start_cb = scope.root_raw_mut_ptr(start_cb as *mut ClosureHeader);
+    let _pinned = idalloc::pin(&scope, t.0);
     let start = scope.root_raw_mut_ptr(js_promise_new());
     writable::react(
         perry_runtime::promise::async_step::js_async_fn_result(box_promise(
@@ -429,6 +430,8 @@ unsafe fn perform_transform(t: TsRef, writable_id: usize, chunk: f64) {
         writable::settle_with(Ok(undefined), || writable::write_reactions(writable_id));
         return;
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let _pinned = idalloc::pin(&scope, t.0);
     let result = if let Some(mut native) = native {
         let step = perry_runtime::exception::catch_js_throw(|| {
             native_transform_write(&mut native, readable, chunk)
@@ -489,6 +492,8 @@ pub(super) unsafe fn sink_close(t: TsRef) -> *mut Promise {
     }) else {
         return internal_promise();
     };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let _pinned = idalloc::pin(&scope, t.0);
     let flushed = if let Some(mut native) = native {
         let step = perry_runtime::exception::catch_js_throw(|| {
             native_transform_close(&mut native, readable)
@@ -517,7 +522,7 @@ pub(super) unsafe fn sink_close(t: TsRef) -> *mut Promise {
         perry_runtime::fn_info!(transform_flushed, 1; with_declared(1)),
         perry_runtime::fn_info!(transform_flush_failed, 1; with_declared(1)),
     );
-    finish_of(t).unwrap_or(std::ptr::null_mut())
+    finish_of(t).unwrap_or_default()
 }
 
 /// Settle the finish promise of the transform.
@@ -570,6 +575,7 @@ unsafe fn run_cancel(
 ) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
+    let _pinned = idalloc::pin(&scope, t.0);
     claim_finish(t);
     let (cb, transformer) =
         with_ts(t, |s| (s.cancel_cb, s.transformer)).unwrap_or((0, TAG_UNDEFINED));
@@ -614,7 +620,7 @@ pub(super) unsafe fn sink_abort(t: TsRef, reason: f64) -> *mut Promise {
         );
     }
     // The algorithm is an async function: its promise adopts the finish one.
-    let finish = finish_of(t).unwrap_or_else(|| internal_promise());
+    let finish = finish_of(t).unwrap_or_else(internal_promise);
     perry_runtime::promise::async_step::js_async_fn_result(box_promise(finish))
 }
 
@@ -645,7 +651,7 @@ pub(super) unsafe fn source_cancel(t: TsRef, reason: f64) -> *mut Promise {
             perry_runtime::fn_info!(source_cancel_failed, 1; with_declared(1)),
         );
     }
-    finish_of(t).unwrap_or_else(|| internal_promise())
+    finish_of(t).unwrap_or_else(internal_promise)
 }
 
 extern "C" fn source_cancelled(closure: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {

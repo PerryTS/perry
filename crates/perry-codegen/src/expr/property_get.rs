@@ -79,12 +79,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && let Expr::ExternFuncRef { name, .. } = object.as_ref()
+        && ctx.deferred_namespace_imports.contains(name)
     {
-        if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-            if ctx.deferred_namespace_imports.contains(name) {
-                return lower_runtime_property_get_by_name(ctx, object, property);
-            }
-        }
+        return lower_runtime_property_get_by_name(ctx, object, property);
     }
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
@@ -97,10 +95,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && let Some(site) = super::family_slot::site(ctx, object, property, false)
     {
-        if let Some(site) = super::family_slot::site(ctx, object, property, false) {
-            return super::family_slot::lower_get(ctx, &site, expr, object, property);
-        }
+        return super::family_slot::lower_get(ctx, &site, expr, object, property);
     }
     // Step 4b: a planned-bare read inside a region's F-body.
     if let Some(v) =
@@ -112,11 +109,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && let Some(site) = super::private_field_site::private_field_site(ctx, object, property, 0)
     {
-        if let Some(site) = super::private_field_site::private_field_site(ctx, object, property, 0)
-        {
-            return super::private_field_site::lower_get(ctx, site, property);
-        }
+        return super::private_field_site::lower_get(ctx, site, property);
     }
     // A guarded private member belongs to its declaring class, independently
     // of the receiver's public properties or prototype. Enter private dispatch
@@ -124,19 +119,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
-    {
-        if matches!(
+        && matches!(
             object.as_ref(),
             Expr::PrivateGuard {
                 kind: 1 | 2 | 4,
                 ..
             }
-        ) {
-            let receiver = lower_expr(ctx, object)?;
-            return Ok(super::private_field_site::emit_private_member_get(
-                ctx, &receiver, property,
-            ));
-        }
+        )
+    {
+        let receiver = lower_expr(ctx, object)?;
+        return Ok(super::private_field_site::emit_private_member_get(
+            ctx, &receiver, property,
+        ));
     }
     // ACCBUILD2 P3: a read proven to call one getter.
     if let Expr::PropertyGet {
@@ -188,25 +182,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Expr::PropertyGet {
         object, property, ..
     } = expr
+        && property == "length"
+        && let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
+            object.as_ref()
+        && let (Expr::LocalGet(id), Some(index)) =
+            (object.as_ref(), crate::collectors::const_index(index))
+        && let Some(slot) = ctx
+            .scalar_replaced_split_part_lengths
+            .get(id)
+            .and_then(|lengths| lengths.get(&index))
+            .cloned()
     {
-        if property == "length" {
-            if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
-                object.as_ref()
-            {
-                if let (Expr::LocalGet(id), Some(index)) =
-                    (object.as_ref(), crate::collectors::const_index(index))
-                {
-                    if let Some(slot) = ctx
-                        .scalar_replaced_split_part_lengths
-                        .get(id)
-                        .and_then(|lengths| lengths.get(&index))
-                        .cloned()
-                    {
-                        return Ok(ctx.block().load(DOUBLE, &slot));
-                    }
-                }
-            }
-        }
+        return Ok(ctx.block().load(DOUBLE, &slot));
     }
 
     match expr {
@@ -234,12 +221,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     .iter()
                     .any(|field| field.name == *property))) =>
         {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(value) =
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(value) =
                     crate::try_lower!(ctx, try_lower_pod_field_get(ctx, *id, property))?
-                {
-                    return Ok(value);
-                }
+            {
+                return Ok(value);
             }
             unreachable!("POD field guard should imply a lowered field")
         }
@@ -464,10 +450,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // constant — no header to load from (the heap array doesn't
             // exist). Must be checked before the cached-length path
             // because scalar-replaced arrays aren't registered there.
-            if let Expr::LocalGet(arr_id) = object.as_ref() {
-                if let Some(&len) = ctx.non_escaping_arrays.get(arr_id) {
-                    return Ok(double_literal(len as f64));
-                }
+            if let Expr::LocalGet(arr_id) = object.as_ref()
+                && let Some(&len) = ctx.non_escaping_arrays.get(arr_id)
+            {
+                return Ok(double_literal(len as f64));
             }
             // Cached-length fast path: when the surrounding for-loop
             // header has hoisted `arr.length` into a stack slot
@@ -477,16 +463,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // would reload `arr.length` from the array header on every
             // iteration — LLVM's LICM declines to hoist it because the
             // IndexSet's slow path is an opaque external call.
-            if let Expr::LocalGet(arr_id) = object.as_ref() {
-                if let Some(slot) = ctx
+            if let Expr::LocalGet(arr_id) = object.as_ref()
+                && let Some(slot) = ctx
                     .receiver_descriptors
                     .cached_length_slot(*arr_id)
                     .map(str::to_owned)
-                {
-                    let cached = ctx.block().load(DOUBLE, &slot);
-                    super::held_len::length_read(ctx, *arr_id, &cached)?;
-                    return Ok(cached);
-                }
+            {
+                let cached = ctx.block().load(DOUBLE, &slot);
+                super::held_len::length_read(ctx, *arr_id, &cached)?;
+                return Ok(cached);
             }
             // A receiver the facts give `Arr`: the header length, an integer.
             if let Some(length) = crate::expr::index_get::proven_array::lower_length(ctx, object)? {
@@ -764,24 +749,24 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // `.constructor` to the global Date constructor closure —
             // same value as the bare `Date` identifier resolves to via
             // `js_get_global_this_builtin_value`.
-            if property == "constructor" {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    let is_date = matches!(
-                        ctx.stable_local_type_proof(id),
-                        Some(HirType::Named(name))
-                            if name == "Date" && !ctx.classes.contains_key(name)
-                    );
-                    if is_date {
-                        let name = "Date";
-                        let idx = ctx.strings.intern(name);
-                        let bytes_global = format!("@{}", ctx.strings.entry(idx).bytes_global);
-                        let len_str = name.len().to_string();
-                        return Ok(ctx.block().call(
-                            DOUBLE,
-                            "js_get_global_this_builtin_value",
-                            &[(PTR, &bytes_global), (I64, &len_str)],
-                        ));
-                    }
+            if property == "constructor"
+                && let Expr::LocalGet(id) = object.as_ref()
+            {
+                let is_date = matches!(
+                    ctx.stable_local_type_proof(id),
+                    Some(HirType::Named(name))
+                        if name == "Date" && !ctx.classes.contains_key(name)
+                );
+                if is_date {
+                    let name = "Date";
+                    let idx = ctx.strings.intern(name);
+                    let bytes_global = format!("@{}", ctx.strings.entry(idx).bytes_global);
+                    let len_str = name.len().to_string();
+                    return Ok(ctx.block().call(
+                        DOUBLE,
+                        "js_get_global_this_builtin_value",
+                        &[(PTR, &bytes_global), (I64, &len_str)],
+                    ));
                 }
             }
             // Issue #649: PropertyGet on a native-module reference (`fs`,
@@ -1033,76 +1018,75 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 // Scalar-replaced array literal: `.length` folds to a
                 // compile-time constant. No heap access, no runtime call.
-                if property == "length" {
-                    if let Some(&len) = ctx.non_escaping_arrays.get(id) {
-                        return Ok(double_literal(len as f64));
-                    }
+                if property == "length"
+                    && let Some(&len) = ctx.non_escaping_arrays.get(id)
+                {
+                    return Ok(double_literal(len as f64));
                 }
             }
             // Also handle `this` during scalar-replaced ctor inlining
-            if let Expr::This = object.as_ref() {
-                if let Some(target_id) = ctx.scalar_ctor_target.last().copied() {
-                    let slot = ctx
-                        .scalar_replaced
-                        .get(&target_id)
-                        .and_then(|fs| fs.get(property.as_str()).cloned());
-                    if let Some(slot) = slot {
-                        let value = ctx.block().load(DOUBLE, &slot);
-                        let declared_raw_f64 =
-                            crate::type_analysis::scalar_replaced_field_is_raw_f64(
-                                ctx,
-                                object.as_ref(),
-                                property,
-                            );
-                        let raw_f64_field =
-                            crate::type_analysis::scalar_replaced_field_raw_f64_store_state(
-                                ctx,
-                                Some(target_id),
-                                property,
-                                declared_raw_f64,
-                            );
-                        let lowered_js = LoweredValue {
-                            semantic: SemanticKind::JsValue,
-                            rep: NativeRep::JsValue,
-                            llvm_ty: DOUBLE,
-                            value: value.clone(),
-                        };
+            if let Expr::This = object.as_ref()
+                && let Some(target_id) = ctx.scalar_ctor_target.last().copied()
+            {
+                let slot = ctx
+                    .scalar_replaced
+                    .get(&target_id)
+                    .and_then(|fs| fs.get(property.as_str()).cloned());
+                if let Some(slot) = slot {
+                    let value = ctx.block().load(DOUBLE, &slot);
+                    let declared_raw_f64 = crate::type_analysis::scalar_replaced_field_is_raw_f64(
+                        ctx,
+                        object.as_ref(),
+                        property,
+                    );
+                    let raw_f64_field =
+                        crate::type_analysis::scalar_replaced_field_raw_f64_store_state(
+                            ctx,
+                            Some(target_id),
+                            property,
+                            declared_raw_f64,
+                        );
+                    let lowered_js = LoweredValue {
+                        semantic: SemanticKind::JsValue,
+                        rep: NativeRep::JsValue,
+                        llvm_ty: DOUBLE,
+                        value: value.clone(),
+                    };
+                    ctx.record_lowered_value_with_access_mode(
+                        "ScalarThisFieldGet",
+                        Some(target_id),
+                        "scalar_object_field_load",
+                        &lowered_js,
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        false,
+                        vec![
+                            format!("field={}", property),
+                            format!("raw_f64_field={}", raw_f64_field as u8),
+                        ],
+                    );
+                    if raw_f64_field {
+                        let lowered_f64 = LoweredValue::f64(value.clone());
                         ctx.record_lowered_value_with_access_mode(
                             "ScalarThisFieldGet",
                             Some(target_id),
-                            "scalar_object_field_load",
-                            &lowered_js,
+                            "scalar_object_field_load.raw_f64",
+                            &lowered_f64,
                             None,
                             None,
                             None,
                             None,
                             false,
                             false,
-                            vec![
-                                format!("field={}", property),
-                                format!("raw_f64_field={}", raw_f64_field as u8),
-                            ],
+                            vec![format!("field={}", property), "raw_f64_field=1".to_string()],
                         );
-                        if raw_f64_field {
-                            let lowered_f64 = LoweredValue::f64(value.clone());
-                            ctx.record_lowered_value_with_access_mode(
-                                "ScalarThisFieldGet",
-                                Some(target_id),
-                                "scalar_object_field_load.raw_f64",
-                                &lowered_f64,
-                                None,
-                                None,
-                                None,
-                                None,
-                                false,
-                                false,
-                                vec![format!("field={}", property), "raw_f64_field=1".to_string()],
-                            );
-                        }
-                        return Ok(value);
                     }
-                    return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+                    return Ok(value);
                 }
+                return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
             }
             // GlobalGet names the global object. Builtin property values
             // retain their own receiver and take ordinary property lowering.
@@ -1124,224 +1108,216 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // to `js_object_get_field_by_name_f64` — every namespaced lookup
             // silently returns `undefined`, which is the second half of GH #32
             // (the registry duplication bug was the first).
-            if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                if ctx.namespace_imports.contains(name) {
-                    // #7189: `B.deep` where the imported module says
-                    // `export * as deep from "./m.ts"`. The member's value is
-                    // another module's namespace OBJECT, so there is no
-                    // `perry_fn_<mod>__deep` symbol to call — every arm below
-                    // resolves to a symbol, and this member does not have one.
-                    //
-                    // The object it should produce is the one
-                    // `@__perry_ns_<prefix>` already holds, built by the same
-                    // populator a dynamic `import()` of that module would use.
-                    // Reusing it means nested re-exports (a namespace whose own
-                    // exports include another `export * as`) come out right
-                    // without a second implementation, because the populator
-                    // already recurses.
-                    //
-                    // First, ahead of the class and member-prefix arms: a
-                    // namespace alias can collide with a class or function name
-                    // exported elsewhere, and the alias is what the source said.
-                    if ctx
-                        .namespace_member_nested
-                        .contains(&(name.clone(), property.to_string()))
-                    {
-                        if let Some(prefix) = ctx
-                            .namespace_member_prefixes
-                            .get(&(name.clone(), property.to_string()))
-                            .cloned()
-                        {
-                            return Ok(
-                                crate::expr::dyn_extern_i18n::static_namespace_value_for_prefix(
-                                    ctx, &prefix,
-                                ),
-                            );
-                        }
+            if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                && ctx.namespace_imports.contains(name)
+            {
+                // #7189: `B.deep` where the imported module says
+                // `export * as deep from "./m.ts"`. The member's value is
+                // another module's namespace OBJECT, so there is no
+                // `perry_fn_<mod>__deep` symbol to call — every arm below
+                // resolves to a symbol, and this member does not have one.
+                //
+                // The object it should produce is the one
+                // `@__perry_ns_<prefix>` already holds, built by the same
+                // populator a dynamic `import()` of that module would use.
+                // Reusing it means nested re-exports (a namespace whose own
+                // exports include another `export * as`) come out right
+                // without a second implementation, because the populator
+                // already recurses.
+                //
+                // First, ahead of the class and member-prefix arms: a
+                // namespace alias can collide with a class or function name
+                // exported elsewhere, and the alias is what the source said.
+                if ctx
+                    .namespace_member_nested
+                    .contains(&(name.clone(), property.to_string()))
+                    && let Some(prefix) = ctx
+                        .namespace_member_prefixes
+                        .get(&(name.clone(), property.to_string()))
+                        .cloned()
+                {
+                    return Ok(
+                        crate::expr::dyn_extern_i18n::static_namespace_value_for_prefix(
+                            ctx, &prefix,
+                        ),
+                    );
+                }
+                // Issue #841: namespace member access for the five
+                // recognized Node submodules — `import * as ns from
+                // "node:timers/promises"; ns.setTimeout`. Resolve
+                // directly to the per-(submodule, export) function
+                // singleton; same value the named-import would
+                // produce, so `ns.setTimeout === setTimeout` holds.
+                // Missing namespace properties must return undefined,
+                // not the named-import fallback TAG_TRUE sentinel.
+                // Done before the class_ids check below because
+                // none of the recognized submodules export classes
+                // by name today; if/when they do (e.g.
+                // `readline/promises.Interface`), the class_ids
+                // branch still wins because class names get
+                // registered into both maps.
+                if let Some(submod_key) = ctx.namespace_node_submodules.get(name) {
+                    let install_sym = crate::nm_install::nm_submod_install_symbol(submod_key);
+                    let submod_label = emit_string_literal_global(ctx, submod_key);
+                    let name_label = emit_string_literal_global(ctx, property);
+                    let submod_len = submod_key.len();
+                    let name_len = property.len();
+                    let blk = ctx.block();
+                    if let Some(s) = install_sym {
+                        blk.call_void(s, &[]);
                     }
-                    // Issue #841: namespace member access for the five
-                    // recognized Node submodules — `import * as ns from
-                    // "node:timers/promises"; ns.setTimeout`. Resolve
-                    // directly to the per-(submodule, export) function
-                    // singleton; same value the named-import would
-                    // produce, so `ns.setTimeout === setTimeout` holds.
-                    // Missing namespace properties must return undefined,
-                    // not the named-import fallback TAG_TRUE sentinel.
-                    // Done before the class_ids check below because
-                    // none of the recognized submodules export classes
-                    // by name today; if/when they do (e.g.
-                    // `readline/promises.Interface`), the class_ids
-                    // branch still wins because class names get
-                    // registered into both maps.
-                    if let Some(submod_key) = ctx.namespace_node_submodules.get(name) {
-                        let install_sym = crate::nm_install::nm_submod_install_symbol(submod_key);
-                        let submod_label = emit_string_literal_global(ctx, submod_key);
-                        let name_label = emit_string_literal_global(ctx, property);
-                        let submod_len = submod_key.len();
-                        let name_len = property.len();
-                        let blk = ctx.block();
-                        if let Some(s) = install_sym {
-                            blk.call_void(s, &[]);
-                        }
-                        return Ok(blk.call(
-                            DOUBLE,
-                            "js_node_submodule_namespace_member",
-                            &[
-                                (PTR, &submod_label),
-                                (I32, &submod_len.to_string()),
-                                (PTR, &name_label),
-                                (I32, &name_len.to_string()),
-                            ],
-                        ));
-                    }
-                    // Issue #574: when the namespace member is itself a class
-                    // (`import * as Lib from "./lib"; new Lib.A()` /
-                    // `class B extends Lib.A {}`), the export-walk above
-                    // registered "A" in both `class_ids` and
-                    // `import_function_prefixes`. The function-getter
-                    // path below would emit `perry_fn_<src>__A` — but
-                    // classes don't have a per-export getter symbol, so
-                    // the call returns undefined (silent miss) and
-                    // `typeof Lib.A` is "undefined", `Lib.A` reads as
-                    // undefined too. Resolve the class reference inline
-                    // (mirrors the `Expr::ExternFuncRef` arm at the
-                    // bottom of this function): fetch the constructor
-                    // function object that `Expr::ClassRef` produces.
-                    // #1758: a renamed export (`export { Number$ as Number }`)
-                    // is keyed in `class_ids` under the ORIGIN name (`Number$`),
-                    // but `property` here is the EXPORTED alias (`Number`). Try
-                    // the alias first (direct exports), then the origin name via
-                    // `import_function_origin_names` — otherwise `ns.Number`
-                    // misses the class ref and falls back to the global
-                    // `Number`, dropping all inherited statics (effect's
-                    // `S.Number.ast`).
-                    let class_cid = ctx
-                        .class_ids
-                        .get(&crate::namespace_member_class_key(name, property))
-                        .copied();
-                    if let Some(cid) = class_cid {
-                        return Ok(super::emit_class_value_cached(ctx, cid));
-                    }
-                    // Issue #680: prefer the per-namespace map so
-                    // `random.make` and `tracer.make` resolve to their
-                    // own sources even when both modules export `make`.
-                    // Falls back to the flat `import_function_prefixes`
-                    // for namespaces with no overlapping conflicts.
-                    if let Some(exports) = cjs_interop_exports_receiver(ctx, name, property) {
-                        let member = Expr::PropertyGet {
-                            byte_end: *byte_end,
-                            byte_offset: *byte_offset,
-                            object: Box::new(exports),
-                            property: property.clone(),
-                        };
-                        return lower_expr(ctx, &member);
-                    }
-                    let _ns_lookup_name = if let Expr::ExternFuncRef { name, .. } = object.as_ref()
-                    {
-                        Some(name.clone())
-                    } else {
-                        None
+                    return Ok(blk.call(
+                        DOUBLE,
+                        "js_node_submodule_namespace_member",
+                        &[
+                            (PTR, &submod_label),
+                            (I32, &submod_len.to_string()),
+                            (PTR, &name_label),
+                            (I32, &name_len.to_string()),
+                        ],
+                    ));
+                }
+                // Issue #574: when the namespace member is itself a class
+                // (`import * as Lib from "./lib"; new Lib.A()` /
+                // `class B extends Lib.A {}`), the export-walk above
+                // registered "A" in both `class_ids` and
+                // `import_function_prefixes`. The function-getter
+                // path below would emit `perry_fn_<src>__A` — but
+                // classes don't have a per-export getter symbol, so
+                // the call returns undefined (silent miss) and
+                // `typeof Lib.A` is "undefined", `Lib.A` reads as
+                // undefined too. Resolve the class reference inline
+                // (mirrors the `Expr::ExternFuncRef` arm at the
+                // bottom of this function): fetch the constructor
+                // function object that `Expr::ClassRef` produces.
+                // #1758: a renamed export (`export { Number$ as Number }`)
+                // is keyed in `class_ids` under the ORIGIN name (`Number$`),
+                // but `property` here is the EXPORTED alias (`Number`). Try
+                // the alias first (direct exports), then the origin name via
+                // `import_function_origin_names` — otherwise `ns.Number`
+                // misses the class ref and falls back to the global
+                // `Number`, dropping all inherited statics (effect's
+                // `S.Number.ast`).
+                let class_cid = ctx
+                    .class_ids
+                    .get(&crate::namespace_member_class_key(name, property))
+                    .copied();
+                if let Some(cid) = class_cid {
+                    return Ok(super::emit_class_value_cached(ctx, cid));
+                }
+                // Issue #680: prefer the per-namespace map so
+                // `random.make` and `tracer.make` resolve to their
+                // own sources even when both modules export `make`.
+                // Falls back to the flat `import_function_prefixes`
+                // for namespaces with no overlapping conflicts.
+                if let Some(exports) = cjs_interop_exports_receiver(ctx, name, property) {
+                    let member = Expr::PropertyGet {
+                        byte_end: *byte_end,
+                        byte_offset: *byte_offset,
+                        object: Box::new(exports),
+                        property: property.clone(),
                     };
-                    let source_prefix_opt = _ns_lookup_name
-                        .as_ref()
-                        .and_then(|ns| {
-                            ctx.namespace_member_prefixes
-                                .get(&(ns.clone(), property.clone()))
-                                .cloned()
-                        })
-                        .or_else(|| ctx.import_function_prefixes.get(property).cloned());
-                    if let Some(source_prefix) = source_prefix_opt {
-                        // Issue #678 followup: V8-fallback namespace member
-                        // read as a value (e.g. `let r = ns.render`) — there
-                        // is no native getter to call. Return undefined; a
-                        // subsequent call goes through the closure-magic check
-                        // and fast-paths to undefined. Direct calls of this
-                        // shape (`ns.render(...)`) take a different lowering
-                        // path that routes through `emit_v8_export_call`.
-                        if ctx.import_function_v8_specifiers.contains_key(property) {
-                            return Ok(double_literal(f64::from_bits(
-                                crate::nanbox::TAG_UNDEFINED,
-                            )));
-                        }
-                        // Issue #671: distinguish exported VARIABLES from
-                        // exported FUNCTIONS — for variables, the symbol
-                        // `perry_fn_<src>__<prop>` is a trivial getter that
-                        // returns the global's value, so calling it with no
-                        // args is correct. For functions, `perry_fn_<src>__<prop>`
-                        // IS the function body itself; calling it with no args
-                        // INVOKES the function (with whatever happened to be in
-                        // the arg registers) and returns its result instead of
-                        // the function value. Mirrors the var-vs-func split
-                        // already used by `Expr::ExternFuncRef` lowering at the
-                        // bottom of this function (the `imported_vars` arm at
-                        // line ~10432) and by `lower_call.rs:547`'s namespace-
-                        // member-CALL path.
-                        //
-                        // Concrete failure pre-fix (#671): Effect's `HashMap.ts`
-                        // top-level binds `keySet = keySet_.keySet`. `keySet`
-                        // is an exported `function` declaration in
-                        // `internal/hashMap/keySet.ts`, so this arm emitted
-                        // `bl perry_fn_..._keySet()` — invoking the keySet
-                        // function body with no args during HashMap.ts__init.
-                        // The body called `makeImpl` (an imported var from
-                        // `internal/hashSet.ts`); with HashMap.ts initialized
-                        // before hashSet.ts in the topo order, makeImpl's
-                        // global was still 0.0. The 0.0 was handed to
-                        // `js_closure_call1` as the closure pointer, tripping
-                        // `throw_not_callable` with the literal `value is not
-                        // a function`. The fix routes function-shaped namespace
-                        // members through `js_closure_alloc_singleton` against
-                        // the source's `__perry_wrap_perry_fn_<src>__<prop>`
-                        // wrapper — same path the source module's own
-                        // `Expr::FuncRef(id)` value-reads use, so the consumer
-                        // gets a stable closure handle without invoking the
-                        // body. The body only runs later when the consumer
-                        // actually calls `HashMap.keySet(self)`, by which time
-                        // both modules have finished `__init`.
-                        // Issue #678/#5924: re-export renames mean the suffix
-                        // in the origin module differs from the
-                        // consumer-visible name. Namespace-scoped lookup
-                        // first so a rename in a different namespace
-                        // imported into this file can't clobber this
-                        // namespace's unrenamed member of the same name.
-                        let origin_suffix = import_origin_suffix_ns(
-                            ctx.import_function_origin_names,
-                            ctx.namespace_member_origin_names,
-                            _ns_lookup_name.as_deref().unwrap_or(""),
-                            property,
-                        );
-                        if ctx.imported_vars.contains(&crate::namespace_member_var_key(
-                            _ns_lookup_name.as_deref().unwrap_or(""),
-                            property,
-                        )) {
-                            let getter =
-                                crate::symbol_names::function(&source_prefix, &origin_suffix);
-                            ctx.pending_declares.push((getter.clone(), DOUBLE, vec![]));
-                            return Ok(ctx.block().call(DOUBLE, &getter, &[]));
-                        }
-                        let target_name =
-                            crate::symbol_names::function(&source_prefix, &origin_suffix);
-                        let wrap_name = format!("__perry_wrap_{}", target_name);
-                        let param_count = _ns_lookup_name
-                            .as_deref()
-                            .and_then(|namespace| {
-                                ctx.imported_func_param_counts
-                                    .get(&crate::namespace_member_func_key(namespace, property))
-                            })
-                            .or_else(|| ctx.imported_func_param_counts.get(property))
-                            .copied()
-                            .unwrap_or(0)
-                            .min(5);
-                        let wrap_param_types =
-                            crate::expr::body_call::js_body_param_types(param_count);
-                        ctx.pending_declares
-                            .push((wrap_name.clone(), DOUBLE, wrap_param_types));
-                        let blk = ctx.block();
-                        let wrap_info = blk.fn_info_ref(&wrap_name);
-                        let closure_handle =
-                            blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &wrap_info)]);
-                        return Ok(nanbox_pointer_inline(blk, &closure_handle));
+                    return lower_expr(ctx, &member);
+                }
+                let _ns_lookup_name = if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
+                    Some(name.clone())
+                } else {
+                    None
+                };
+                let source_prefix_opt = _ns_lookup_name
+                    .as_ref()
+                    .and_then(|ns| {
+                        ctx.namespace_member_prefixes
+                            .get(&(ns.clone(), property.clone()))
+                            .cloned()
+                    })
+                    .or_else(|| ctx.import_function_prefixes.get(property).cloned());
+                if let Some(source_prefix) = source_prefix_opt {
+                    // Issue #678 followup: V8-fallback namespace member
+                    // read as a value (e.g. `let r = ns.render`) — there
+                    // is no native getter to call. Return undefined; a
+                    // subsequent call goes through the closure-magic check
+                    // and fast-paths to undefined. Direct calls of this
+                    // shape (`ns.render(...)`) take a different lowering
+                    // path that routes through `emit_v8_export_call`.
+                    if ctx.import_function_v8_specifiers.contains_key(property) {
+                        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                     }
+                    // Issue #671: distinguish exported VARIABLES from
+                    // exported FUNCTIONS — for variables, the symbol
+                    // `perry_fn_<src>__<prop>` is a trivial getter that
+                    // returns the global's value, so calling it with no
+                    // args is correct. For functions, `perry_fn_<src>__<prop>`
+                    // IS the function body itself; calling it with no args
+                    // INVOKES the function (with whatever happened to be in
+                    // the arg registers) and returns its result instead of
+                    // the function value. Mirrors the var-vs-func split
+                    // already used by `Expr::ExternFuncRef` lowering at the
+                    // bottom of this function (the `imported_vars` arm at
+                    // line ~10432) and by `lower_call.rs:547`'s namespace-
+                    // member-CALL path.
+                    //
+                    // Concrete failure pre-fix (#671): Effect's `HashMap.ts`
+                    // top-level binds `keySet = keySet_.keySet`. `keySet`
+                    // is an exported `function` declaration in
+                    // `internal/hashMap/keySet.ts`, so this arm emitted
+                    // `bl perry_fn_..._keySet()` — invoking the keySet
+                    // function body with no args during HashMap.ts__init.
+                    // The body called `makeImpl` (an imported var from
+                    // `internal/hashSet.ts`); with HashMap.ts initialized
+                    // before hashSet.ts in the topo order, makeImpl's
+                    // global was still 0.0. The 0.0 was handed to
+                    // `js_closure_call1` as the closure pointer, tripping
+                    // `throw_not_callable` with the literal `value is not
+                    // a function`. The fix routes function-shaped namespace
+                    // members through `js_closure_alloc_singleton` against
+                    // the source's `__perry_wrap_perry_fn_<src>__<prop>`
+                    // wrapper — same path the source module's own
+                    // `Expr::FuncRef(id)` value-reads use, so the consumer
+                    // gets a stable closure handle without invoking the
+                    // body. The body only runs later when the consumer
+                    // actually calls `HashMap.keySet(self)`, by which time
+                    // both modules have finished `__init`.
+                    // Issue #678/#5924: re-export renames mean the suffix
+                    // in the origin module differs from the
+                    // consumer-visible name. Namespace-scoped lookup
+                    // first so a rename in a different namespace
+                    // imported into this file can't clobber this
+                    // namespace's unrenamed member of the same name.
+                    let origin_suffix = import_origin_suffix_ns(
+                        ctx.import_function_origin_names,
+                        ctx.namespace_member_origin_names,
+                        _ns_lookup_name.as_deref().unwrap_or(""),
+                        property,
+                    );
+                    if ctx.imported_vars.contains(&crate::namespace_member_var_key(
+                        _ns_lookup_name.as_deref().unwrap_or(""),
+                        property,
+                    )) {
+                        let getter = crate::symbol_names::function(&source_prefix, origin_suffix);
+                        ctx.pending_declares.push((getter.clone(), DOUBLE, vec![]));
+                        return Ok(ctx.block().call(DOUBLE, &getter, &[]));
+                    }
+                    let target_name = crate::symbol_names::function(&source_prefix, origin_suffix);
+                    let wrap_name = format!("__perry_wrap_{}", target_name);
+                    let param_count = _ns_lookup_name
+                        .as_deref()
+                        .and_then(|namespace| {
+                            ctx.imported_func_param_counts
+                                .get(&crate::namespace_member_func_key(namespace, property))
+                        })
+                        .or_else(|| ctx.imported_func_param_counts.get(property))
+                        .copied()
+                        .unwrap_or(0)
+                        .min(5);
+                    let wrap_param_types = crate::expr::body_call::js_body_param_types(param_count);
+                    ctx.pending_declares
+                        .push((wrap_name.clone(), DOUBLE, wrap_param_types));
+                    let blk = ctx.block();
+                    let wrap_info = blk.fn_info_ref(&wrap_name);
+                    let closure_handle =
+                        blk.call(I64, "js_closure_alloc_singleton", &[(PTR, &wrap_info)]);
+                    return Ok(nanbox_pointer_inline(blk, &closure_handle));
                 }
             }
             // #9366: an exported variable can hold a class reference, a heap
@@ -1349,12 +1325,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // and preserve its value tag in the ordinary property dispatcher.
             // Masking every getter result into an ObjectHeader pointer drops
             // class-expression prototypes (and other class properties).
-            if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                if ctx.imported_vars.contains(name)
-                    && ctx.import_function_prefixes.contains_key(name)
-                {
-                    return lower_generic_property_get(ctx, object, property, *byte_offset);
-                }
+            if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                && ctx.imported_vars.contains(name)
+                && ctx.import_function_prefixes.contains_key(name)
+            {
+                return lower_generic_property_get(ctx, object, property, *byte_offset);
             }
             if let Some((function, keys, contained)) =
                 super::named_accessor::candidate(ctx, object, property, false)
@@ -1474,22 +1449,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // String-named accessor. Public computed `obj["#name"]`
                     // must perform ordinary own-property lookup instead.
                     && !property.starts_with('#')
+                    && ctx.methods.contains_key(&getter_key)
                 {
-                    if ctx.methods.contains_key(&getter_key) {
-                        if let Some((function, keys, contained)) =
-                            super::named_accessor::candidate(ctx, object, property, false)
-                        {
-                            return super::named_accessor::get(
-                                ctx, object, property, &function, &keys, contained,
-                            );
-                        }
-                        // The enclosing class is not an exact runtime receiver
-                        // proof: `this` may be a subclass overriding this getter.
-                        // Even exact instances can gain an own property or have
-                        // their prototype accessor replaced/deleted. Resolve the
-                        // live property instead of calling the template getter.
-                        return lower_generic_property_get(ctx, object, property, *byte_offset);
+                    if let Some((function, keys, contained)) =
+                        super::named_accessor::candidate(ctx, object, property, false)
+                    {
+                        return super::named_accessor::get(
+                            ctx, object, property, &function, &keys, contained,
+                        );
                     }
+                    // The enclosing class is not an exact runtime receiver
+                    // proof: `this` may be a subclass overriding this getter.
+                    // Even exact instances can gain an own property or have
+                    // their prototype accessor replaced/deleted. Resolve the
+                    // live property instead of calling the template getter.
+                    return lower_generic_property_get(ctx, object, property, *byte_offset);
                 }
                 // #1642: bound-method reference for Web Streams instance methods
                 // (`typeof rs.getReader === "function"`, `const f = rs.getReader;
@@ -1546,114 +1520,112 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // come first (`js_object_alloc_with_parent`, `compile_new`).
                 if let Some(field_index) =
                     crate::type_analysis::class_field_global_index(ctx, &class_name, property)
+                    && ctx.class_ids.contains_key(&class_name)
+                    && ctx.class_keys_globals.contains_key(&class_name)
                 {
-                    if ctx.class_ids.contains_key(&class_name)
-                        && ctx.class_keys_globals.contains_key(&class_name)
-                    {
-                        // Representation-selection Phase 3b: shape-proven
-                        // Ptr<Shape> local (collectors/ptr_shape.rs). The
-                        // guard diamond is statically proven away — emit the
-                        // bare fixed-offset load: slot reload (the local's
-                        // shadow-bound alloca; rebase-after-safepoint falls
-                        // out of alias analysis) → bitcast → POINTER_MASK →
-                        // gep header → gep index → load. No volatile gate, no
-                        // header checks, no fallback arm, no phi.
-                        // Phase 5a extends the same proof to `this` inside a
-                        // proven-`this` method clone (collectors/proven_this.rs).
-                        let ptr_shape_fact = ctx
-                            .ptr_shape_receiver_fact(object.as_ref())
-                            .filter(|fact| fact.class_name == class_name)
-                            .cloned();
-                        if let Some(fact) = ptr_shape_fact {
-                            ctx.note_ptr_shape_consumed(
-                                object.as_ref(),
-                                "class_field_get.shape_proven_load",
-                            );
-                            let recv_box = lower_expr(ctx, object)?;
-                            let field_idx_str = field_index.to_string();
-                            let header_skip = crate::target_layout::object_slot_base_bytes(
-                                ctx.target_triple,
-                                crate::target_layout::class_instance_form(&class_name),
-                            )
-                            .to_string();
-                            let numeric = fact.numeric_fields.contains(property);
-                            let blk = ctx.block();
-                            let obj_bits = blk.bitcast_double_to_i64(&recv_box);
-                            let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
-                            let obj_ptr = blk.inttoptr(I64, &obj_handle);
-                            let fields_base = blk.gep(I8, &obj_ptr, &[(I64, &header_skip)]);
-                            let field_ptr = blk.gep(DOUBLE, &fields_base, &[(I64, &field_idx_str)]);
-                            let val = blk.load(DOUBLE, &field_ptr);
-                            let (semantic, rep) = if numeric {
-                                (SemanticKind::JsNumber, NativeRep::F64)
+                    // Representation-selection Phase 3b: shape-proven
+                    // Ptr<Shape> local (collectors/ptr_shape.rs). The
+                    // guard diamond is statically proven away — emit the
+                    // bare fixed-offset load: slot reload (the local's
+                    // shadow-bound alloca; rebase-after-safepoint falls
+                    // out of alias analysis) → bitcast → POINTER_MASK →
+                    // gep header → gep index → load. No volatile gate, no
+                    // header checks, no fallback arm, no phi.
+                    // Phase 5a extends the same proof to `this` inside a
+                    // proven-`this` method clone (collectors/proven_this.rs).
+                    let ptr_shape_fact = ctx
+                        .ptr_shape_receiver_fact(object.as_ref())
+                        .filter(|fact| fact.class_name == class_name)
+                        .cloned();
+                    if let Some(fact) = ptr_shape_fact {
+                        ctx.note_ptr_shape_consumed(
+                            object.as_ref(),
+                            "class_field_get.shape_proven_load",
+                        );
+                        let recv_box = lower_expr(ctx, object)?;
+                        let field_idx_str = field_index.to_string();
+                        let header_skip = crate::target_layout::object_slot_base_bytes(
+                            ctx.target_triple,
+                            crate::target_layout::class_instance_form(&class_name),
+                        )
+                        .to_string();
+                        let numeric = fact.numeric_fields.contains(property);
+                        let blk = ctx.block();
+                        let obj_bits = blk.bitcast_double_to_i64(&recv_box);
+                        let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
+                        let obj_ptr = blk.inttoptr(I64, &obj_handle);
+                        let fields_base = blk.gep(I8, &obj_ptr, &[(I64, &header_skip)]);
+                        let field_ptr = blk.gep(DOUBLE, &fields_base, &[(I64, &field_idx_str)]);
+                        let val = blk.load(DOUBLE, &field_ptr);
+                        let (semantic, rep) = if numeric {
+                            (SemanticKind::JsNumber, NativeRep::F64)
+                        } else {
+                            // Bit-identical NaN-boxed value; consumers
+                            // keep generic dispatch (the field may hold
+                            // any value class).
+                            (SemanticKind::JsValue, NativeRep::JsValue)
+                        };
+                        let fast = LoweredValue {
+                            semantic,
+                            rep,
+                            llvm_ty: DOUBLE,
+                            value: val.clone(),
+                        };
+                        ctx.record_lowered_value_with_access_mode_and_facts(
+                            "ClassFieldGet",
+                            None,
+                            "class_field_get.shape_proven_load",
+                            &fast,
+                            Some(BoundsState::Guarded {
+                                guard_id: "ptr_shape_static_proof".to_string(),
+                            }),
+                            None,
+                            Some(BufferAccessMode::CheckedNative),
+                            None,
+                            None,
+                            None,
+                            if numeric {
+                                vec![raw_f64_layout_fact(
+                                    None,
+                                    "consumed",
+                                    "ptr_shape_static_proof",
+                                    None,
+                                )]
                             } else {
-                                // Bit-identical NaN-boxed value; consumers
-                                // keep generic dispatch (the field may hold
-                                // any value class).
-                                (SemanticKind::JsValue, NativeRep::JsValue)
-                            };
-                            let fast = LoweredValue {
-                                semantic,
-                                rep,
-                                llvm_ty: DOUBLE,
-                                value: val.clone(),
-                            };
-                            ctx.record_lowered_value_with_access_mode_and_facts(
-                                "ClassFieldGet",
-                                None,
-                                "class_field_get.shape_proven_load",
-                                &fast,
-                                Some(BoundsState::Guarded {
-                                    guard_id: "ptr_shape_static_proof".to_string(),
-                                }),
-                                None,
-                                Some(BufferAccessMode::CheckedNative),
-                                None,
-                                None,
-                                None,
-                                if numeric {
-                                    vec![raw_f64_layout_fact(
-                                        None,
-                                        "consumed",
-                                        "ptr_shape_static_proof",
-                                        None,
-                                    )]
-                                } else {
-                                    Vec::new()
-                                },
-                                Vec::new(),
-                                false,
-                                false,
-                                vec![
-                                    format!("class={}", class_name),
-                                    format!("field={}", property),
-                                    format!("field_index={}", field_idx_str),
-                                    "receiver_proof=ptr_shape_local".to_string(),
-                                    format!("numeric_proven={}", numeric),
-                                ],
-                            );
-                            return Ok(val);
-                        }
-                        // A class whose instances are born on and keep its
-                        // static ShapeId, with no subclass: the site compares
-                        // against that constant instead of its learned word,
-                        // so reads of one receiver share one proof.
-                        if let Some(predicted) =
-                            crate::expr::class_field_inline_guard::class_field_predicted_shape(
-                                ctx,
-                                object,
-                                &class_name,
-                                field_index,
-                            )
-                        {
-                            return generic_dispatch::lower_class_field_property_get(
-                                ctx,
-                                object,
-                                property,
-                                *byte_offset,
-                                predicted,
-                            );
-                        }
+                                Vec::new()
+                            },
+                            Vec::new(),
+                            false,
+                            false,
+                            vec![
+                                format!("class={}", class_name),
+                                format!("field={}", property),
+                                format!("field_index={}", field_idx_str),
+                                "receiver_proof=ptr_shape_local".to_string(),
+                                format!("numeric_proven={}", numeric),
+                            ],
+                        );
+                        return Ok(val);
+                    }
+                    // A class whose instances are born on and keep its
+                    // static ShapeId, with no subclass: the site compares
+                    // against that constant instead of its learned word,
+                    // so reads of one receiver share one proof.
+                    if let Some(predicted) =
+                        crate::expr::class_field_inline_guard::class_field_predicted_shape(
+                            ctx,
+                            object,
+                            &class_name,
+                            field_index,
+                        )
+                    {
+                        return generic_dispatch::lower_class_field_property_get(
+                            ctx,
+                            object,
+                            property,
+                            *byte_offset,
+                            predicted,
+                        );
                     }
                 }
                 // #12016: declared public methods are function values in

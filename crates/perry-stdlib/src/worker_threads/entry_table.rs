@@ -178,15 +178,15 @@ fn worker_path(filename: f64) -> PathBuf {
     }
     if value.is_pointer() {
         let href = get_object_field_from_value(filename, "href");
-        if let Some(href) = string_value_to_string(href) {
-            if href.starts_with("data:") {
-                throw_with_code(
-                    "worker_threads: a data: URL Worker is not supported in a compiled binary"
-                        .to_string(),
-                    "ERR_WORKER_NOT_COMPILED",
-                    0,
-                );
-            }
+        if let Some(href) = string_value_to_string(href)
+            && href.starts_with("data:")
+        {
+            throw_with_code(
+                "worker_threads: a data: URL Worker is not supported in a compiled binary"
+                    .to_string(),
+                "ERR_WORKER_NOT_COMPILED",
+                0,
+            );
         }
         // Throws ERR_INVALID_URL_SCHEME for a URL that is not file: or data:.
         let path = unsafe {

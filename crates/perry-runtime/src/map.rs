@@ -493,16 +493,16 @@ impl NumericIndex {
 
     #[inline]
     fn get(&self, key: &NumericKey) -> Option<u32> {
-        if let (Some(integer), Some(dense)) = (dense_integer_key(*key), self.dense.as_ref()) {
-            if integer >= dense.base {
-                let offset = integer as usize - dense.base as usize;
-                if offset < dense.slots.len() {
-                    // Authoritative for its span: a key inside the range was
-                    // either copied here when the table was (re)built or
-                    // inserted directly, so a miss is a definitive miss.
-                    let entry = dense.slots[offset];
-                    return (entry != DENSE_NUMERIC_EMPTY).then_some(entry);
-                }
+        if let (Some(integer), Some(dense)) = (dense_integer_key(*key), self.dense.as_ref())
+            && integer >= dense.base
+        {
+            let offset = integer as usize - dense.base as usize;
+            if offset < dense.slots.len() {
+                // Authoritative for its span: a key inside the range was
+                // either copied here when the table was (re)built or
+                // inserted directly, so a miss is a definitive miss.
+                let entry = dense.slots[offset];
+                return (entry != DENSE_NUMERIC_EMPTY).then_some(entry);
             }
         }
         self.hashed.get(key).copied()
@@ -520,16 +520,16 @@ impl NumericIndex {
         // table exists for (`entityCommands.set(entityId, …)` per command).
         // `rebuild_dense` carries these dense-only keys into a widened span
         // and `remove` clears them here, so the hash index never needs them.
-        if let (Some(integer), Some(dense)) = (integer, self.dense.as_mut()) {
-            if integer >= dense.base {
-                let offset = integer as usize - dense.base as usize;
-                if offset < dense.slots.len() {
-                    if dense.slots[offset] == DENSE_NUMERIC_EMPTY {
-                        self.dense_key_count += 1;
-                    }
-                    dense.slots[offset] = entry_index;
-                    return;
+        if let (Some(integer), Some(dense)) = (integer, self.dense.as_mut())
+            && integer >= dense.base
+        {
+            let offset = integer as usize - dense.base as usize;
+            if offset < dense.slots.len() {
+                if dense.slots[offset] == DENSE_NUMERIC_EMPTY {
+                    self.dense_key_count += 1;
                 }
+                dense.slots[offset] = entry_index;
+                return;
             }
         }
         let before = hash_index_bytes(&self.hashed);
@@ -555,17 +555,17 @@ impl NumericIndex {
         let before = hash_index_bytes(&self.hashed);
         let mut removed = self.hashed.remove(key);
         note_index_bytes_changed(before, hash_index_bytes(&self.hashed));
-        if let (Some(integer), Some(dense)) = (integer, self.dense.as_mut()) {
-            if integer >= dense.base {
-                let offset = integer as usize - dense.base as usize;
-                if offset < dense.slots.len() {
-                    let entry = dense.slots[offset];
-                    if entry != DENSE_NUMERIC_EMPTY {
-                        dense.slots[offset] = DENSE_NUMERIC_EMPTY;
-                        // A key copied into the span at rebuild time is still
-                        // in the hash index too; count it once either way.
-                        removed = removed.or(Some(entry));
-                    }
+        if let (Some(integer), Some(dense)) = (integer, self.dense.as_mut())
+            && integer >= dense.base
+        {
+            let offset = integer as usize - dense.base as usize;
+            if offset < dense.slots.len() {
+                let entry = dense.slots[offset];
+                if entry != DENSE_NUMERIC_EMPTY {
+                    dense.slots[offset] = DENSE_NUMERIC_EMPTY;
+                    // A key copied into the span at rebuild time is still
+                    // in the hash index too; count it once either way.
+                    removed = removed.or(Some(entry));
                 }
             }
         }
@@ -1486,15 +1486,15 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
 
     // Numeric-key fast path: bits-stable values (numbers, bools,
     // undefined/null) hash by raw bits — no pointers, immune to GC moves.
-    if is_safe_numeric_key(key_bits) {
-        if let Some(index) = (*map).store.as_ref().map(|store| &store.numeric) {
-            if let Some(i) = index.get(&NumericKey(key_bits)) {
-                if i < used {
-                    return i as i32;
-                }
-            }
-            return -1;
+    if is_safe_numeric_key(key_bits)
+        && let Some(index) = (*map).store.as_ref().map(|store| &store.numeric)
+    {
+        if let Some(i) = index.get(&NumericKey(key_bits))
+            && i < used
+        {
+            return i as i32;
         }
+        return -1;
     }
 
     // String-key fast path: content-hashed side-table bypasses the
@@ -1536,10 +1536,10 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
         // path (`js_map_set`), delete (`rebuild_map_index`), clear, GC
         // move, and GC rewrite keeps the table exact.
         if let Some(store) = (*map).store.as_ref() {
-            if let Some(&i) = store.pointers.get(&MapPtrKey(key)) {
-                if i < used {
-                    return i as i32;
-                }
+            if let Some(&i) = store.pointers.get(&MapPtrKey(key))
+                && i < used
+            {
+                return i as i32;
             }
             // An array key may be stored under its other address (#13792).
             return large_map_array_key_miss(store, map, key_bits);
@@ -1656,10 +1656,10 @@ unsafe fn find_array_alias(map: *const MapHeader, key_bits: u64, probe_forwarded
             find_key_index_cold(map, f64::from_bits(crate::value::POINTER_TAG | live as u64));
         // A forwarded probe that misses is usually about to be inserted as
         // that stub: withdraw the proof that no stored key is one.
-        if found < 0 {
-            if let Some(store) = store.as_mut() {
-                store.array_epoch = 0;
-            }
+        if found < 0
+            && let Some(store) = store.as_mut()
+        {
+            store.array_epoch = 0;
         }
         return found;
     }
@@ -1745,13 +1745,13 @@ unsafe fn rebuild_array_tokens(map: *mut MapHeader) {
         let entries = entries_ptr(map);
         for i in 0..used {
             let bits = ptr::read(entries.add(i as usize * 2)).to_bits();
-            if crate::array::is_array_value_bits(bits) {
-                if let Some(token) = crate::array::array_identity_token(bits, true) {
-                    store
-                        .arrays
-                        .get_or_insert_with(|| Box::new(crate::fast_hash::new_ptr_hash_map()))
-                        .insert(token, i);
-                }
+            if crate::array::is_array_value_bits(bits)
+                && let Some(token) = crate::array::array_identity_token(bits, true)
+            {
+                store
+                    .arrays
+                    .get_or_insert_with(|| Box::new(crate::fast_hash::new_ptr_hash_map()))
+                    .insert(token, i);
             }
         }
     }
@@ -2170,7 +2170,7 @@ unsafe fn heal_forwarded_array_value(
     }
     let raw = (bits & crate::value::POINTER_MASK) as usize;
     if raw < crate::gc::GC_HEADER_SIZE
-        || raw % std::mem::align_of::<crate::gc::GcHeader>() != 0
+        || !raw.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
         || !crate::value::addr_class::is_plausible_heap_addr(raw)
     {
         return value;
@@ -2527,25 +2527,24 @@ unsafe fn forget_map_index_entry(map: *mut MapHeader, deleted_key: f64, deleted_
         return;
     }
     if is_string_like(deleted_bits) {
-        if let Some(h) = string_content_hash(deleted_bits) {
-            if let Some(index) = (*map).store.as_mut().map(|store| &mut store.strings) {
-                index.remove(string_bucket_hash(h), deleted_idx);
-            }
+        if let Some(h) = string_content_hash(deleted_bits)
+            && let Some(index) = (*map).store.as_mut().map(|store| &mut store.strings)
+        {
+            index.remove(string_bucket_hash(h), deleted_idx);
         }
         return;
     }
-    if is_ptr_index_key(deleted_bits) {
-        if let Some(store) = (*map).store.as_mut() {
-            let before = hash_index_bytes(&store.pointers);
-            store.pointers.remove(&MapPtrKey(deleted_key));
-            note_index_bytes_changed(before, hash_index_bytes(&store.pointers));
-            if let Some(arrays) = store.arrays.as_mut() {
-                if crate::array::is_array_value_bits(deleted_bits) {
-                    if let Some(token) = crate::array::array_identity_token(deleted_bits, false) {
-                        arrays.remove(&token);
-                    }
-                }
-            }
+    if is_ptr_index_key(deleted_bits)
+        && let Some(store) = (*map).store.as_mut()
+    {
+        let before = hash_index_bytes(&store.pointers);
+        store.pointers.remove(&MapPtrKey(deleted_key));
+        note_index_bytes_changed(before, hash_index_bytes(&store.pointers));
+        if let Some(arrays) = store.arrays.as_mut()
+            && crate::array::is_array_value_bits(deleted_bits)
+            && let Some(token) = crate::array::array_identity_token(deleted_bits, false)
+        {
+            arrays.remove(&token);
         }
     }
 }

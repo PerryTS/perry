@@ -202,10 +202,10 @@ pub(crate) fn module_probe() -> Option<(u64, String)> {
 
 pub(crate) fn set_symbol(symbol: &str) {
     SESSION.with(|s| {
-        if let Some(s) = s.borrow_mut().as_mut() {
-            if s.symbol != symbol {
-                s.symbol = symbol.to_owned();
-            }
+        if let Some(s) = s.borrow_mut().as_mut()
+            && s.symbol != symbol
+        {
+            s.symbol = symbol.to_owned();
         }
     });
 }
@@ -406,7 +406,6 @@ pub(crate) fn enter_expr(ctx: &crate::expr::FnCtx<'_>, expr: &Expr) -> Option<Ex
 
 /// An emitter with an explicit synthetic operation or birth admission knows
 /// its deciding predicate even when no HIR expression owns this helper.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emission(
     function: &str,
     key: &str,
@@ -470,10 +469,10 @@ pub(crate) fn refuse(reason: &str) {
         } else {
             reason.to_owned()
         };
-        if let Some(c) = session.contexts.last_mut() {
-            if !c.refusals.contains(&reason) {
-                c.refusals.push(reason);
-            }
+        if let Some(c) = session.contexts.last_mut()
+            && !c.refusals.contains(&reason)
+        {
+            c.refusals.push(reason);
         }
     });
 }

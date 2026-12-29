@@ -201,10 +201,10 @@ pub unsafe extern "C" fn js_tls_server_remove_listener(
     let (name, cb) = listener_args(f64_from_raw_bits(event_bits), f64_from_raw_bits(cb_bits));
     if let Some(events) = listeners().lock().unwrap().get_mut(&handle) {
         events.retain_mut(|event| {
-            if event.name == name {
-                if let Some(i) = event.listeners.iter().rposition(|l| l.callback == cb) {
-                    event.listeners.remove(i);
-                }
+            if event.name == name
+                && let Some(i) = event.listeners.iter().rposition(|l| l.callback == cb)
+            {
+                event.listeners.remove(i);
             }
             !event.listeners.is_empty()
         });

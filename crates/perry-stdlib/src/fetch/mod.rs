@@ -71,7 +71,7 @@ mod gc;
 mod native_properties;
 pub(crate) mod prototypes;
 pub(crate) use native_properties::{native_property_bag, set_native_property_bag};
-mod lifecycle;
+pub(crate) mod lifecycle;
 
 // Web Fetch `Request` constructors (`js_request_new` /
 // `js_request_new_from_init`) — split out to keep this file under the
@@ -341,10 +341,10 @@ impl StreamState {
 /// Run `f` against one live stream's state. A miss is a no-op: the JS side may
 /// have called `js_fetch_stream_close` while bytes were still arriving.
 fn with_stream(id: usize, f: impl FnOnce(&mut StreamState)) {
-    if let Ok(mut guard) = STREAM_HANDLES.lock() {
-        if let Some(state) = guard.get_mut(&id) {
-            f(state);
-        }
+    if let Ok(mut guard) = STREAM_HANDLES.lock()
+        && let Some(state) = guard.get_mut(&id)
+    {
+        f(state);
     }
 }
 
@@ -606,8 +606,8 @@ unsafe fn fetch_type_error_bits<S: AsRef<str>>(msg: S) -> u64 {
 unsafe fn fetch_type_error<S: AsRef<str>>(msg: S) -> perry_runtime::error::CoreError {
     let s = msg.as_ref();
     let msg_str = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-    let err = perry_runtime::error::CoreError::type_error(msg_str);
-    err
+
+    perry_runtime::error::CoreError::type_error(msg_str)
 }
 
 unsafe fn reject_fetch_type_error(promise: *mut perry_runtime::Promise, msg: &str) {
@@ -1041,11 +1041,11 @@ pub extern "C" fn js_fetch_stream_poll(handle: f64) -> *mut StringHeader {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle as usize;
     let mut g = STREAM_HANDLES.lock().unwrap();
-    if let Some(s) = g.get_mut(&id) {
-        if !s.pending_lines.is_empty() {
-            let line = s.pending_lines.remove(0);
-            return js_string_from_bytes(line.as_ptr(), line.len() as u32);
-        }
+    if let Some(s) = g.get_mut(&id)
+        && !s.pending_lines.is_empty()
+    {
+        let line = s.pending_lines.remove(0);
+        return js_string_from_bytes(line.as_ptr(), line.len() as u32);
     }
     js_string_from_bytes("".as_ptr(), 0)
 }
@@ -1400,7 +1400,7 @@ pub extern "C" fn js_request_input_to_url(value: f64) -> *mut StringHeader {
     if let Some(url) = url {
         return js_string_from_bytes(url.as_ptr(), url.len() as u32);
     }
-    perry_runtime::value::js_jsvalue_to_string(value) as *mut StringHeader
+    perry_runtime::value::js_jsvalue_to_string(value)
 }
 
 #[unsafe(no_mangle)]

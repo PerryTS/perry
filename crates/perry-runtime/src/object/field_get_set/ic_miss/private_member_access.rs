@@ -520,7 +520,7 @@ fn throw_private_type_error(msg: &str) -> ! {
         msg.as_ptr(),
         msg.len() as u32,
     ));
-    let err = s.with_mut_ptr::<crate::StringHeader, _>(|s| crate::error::CoreError::type_error(s));
+    let err = s.with_mut_ptr::<crate::StringHeader, _>(crate::error::CoreError::type_error);
     let v = err;
     crate::exception::throw_core(v)
 }
@@ -600,10 +600,10 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
     // Static dispatch keeps its lexical owner separately from explicit this.
     // Prefer it only for static members: an instance generator created from a
     // static method must retain the instance method's own lexical environment.
-    if is_static != 0 {
-        if let Some(owner) = super::super::static_private_owner_current() {
-            return owner;
-        }
+    if is_static != 0
+        && let Some(owner) = super::super::static_private_owner_current()
+    {
+        return owner;
     }
     PRIVATE_LEXICAL_BRAND_STACK
         .with(|stack| stack.borrow().last().copied())

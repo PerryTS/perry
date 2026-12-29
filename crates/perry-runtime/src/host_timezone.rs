@@ -72,10 +72,10 @@ impl Service {
         let host = self.host.get()?;
         loop {
             let generation = self.generation.load(Ordering::Acquire);
-            if let Some((seen, name)) = *self.name.lock().expect("native timezone cache poisoned") {
-                if seen == generation {
-                    return Some(name);
-                }
+            if let Some((seen, name)) = *self.name.lock().expect("native timezone cache poisoned")
+                && seen == generation
+            {
+                return Some(name);
             }
             // No Rust cache lock is held across the host callback.
             let value = (host.name.expect("installed timezone name callback"))();

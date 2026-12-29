@@ -21,6 +21,7 @@
 
 use super::byob::{ByobExtent, ByobPending};
 use super::gc::{StreamRootVisitor, visit_stream_value_slot};
+use super::idalloc::{Judged, Kept};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
 use perry_runtime::native_class_ids as class_ids;
@@ -168,7 +169,8 @@ const OBJECT_ADDRESS_END: usize = super::native::BODY_READER;
 /// sentinel (`usize::MAX` tee lock, the body consumer's reader).
 #[inline]
 pub(super) fn object_at(id: usize) -> Option<f64> {
-    if in_band(id) || id < 0x1000 || id >= OBJECT_ADDRESS_END {
+    let sentinel = id >= OBJECT_ADDRESS_END;
+    if in_band(id) || id < 0x1000 || sentinel {
         return None;
     }
     Some(perry_runtime::value::js_nanbox_pointer(id as i64))
@@ -194,7 +196,8 @@ pub(crate) fn object_address(value: f64) -> usize {
 /// runs no conservative stack scan), so the frame roots the object in its
 /// `RuntimeHandleScope`, the runtime's mechanism for helper-held values, and
 /// reads the ref back with [`Held::id`] after the call. Band ids (the
-/// writable side) and sentinels are no heap objects and come back unchanged.
+/// writable side) and sentinels are no heap objects and come back unchanged;
+/// `idalloc::pin` keeps a band id.
 pub(super) struct Held<'s> {
     root: Option<perry_runtime::gc::RuntimeHandle<'s>>,
     raw: usize,
@@ -604,7 +607,7 @@ impl ReadableStreamData {
     pub(super) fn set_tee_cancel_promise(&self, promise: Option<*mut Promise>) {
         self.set_slot(
             rs_slot::TEE_CANCEL_PROMISE,
-            promise_value(promise.unwrap_or(std::ptr::null_mut())),
+            promise_value(promise.unwrap_or_default()),
         )
     }
 
@@ -721,7 +724,7 @@ impl ReadableStreamData {
     pub(super) fn set_native_promise(&self, promise: Option<*mut Promise>) {
         self.set_slot(
             rs_slot::NATIVE_PROMISE,
-            promise_value(promise.unwrap_or(std::ptr::null_mut())),
+            promise_value(promise.unwrap_or_default()),
         )
     }
     pub(super) fn body_consumer_promise(&self) -> *mut Promise {
@@ -1085,13 +1088,13 @@ fn trace_expandos<V: StreamRootVisitor>(visitor: &mut V, entries: &mut Expandos)
 
 /// A record registry keyed by stream-family id (spelled out at each static so
 /// the registry audits see the id-keyed map).
-type Registry<T> = std::sync::LazyLock<Mutex<HashMap<usize, T>>>;
+type Registry<T> = std::sync::LazyLock<Mutex<HashMap<usize, Kept<T>>>>;
 
-static WRITABLE_STREAMS: std::sync::LazyLock<Mutex<HashMap<usize, WritableStreamData>>> =
+static WRITABLE_STREAMS: std::sync::LazyLock<Mutex<HashMap<usize, Kept<WritableStreamData>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-static TRANSFORM_STREAMS: std::sync::LazyLock<Mutex<HashMap<usize, TransformStreamData>>> =
+static TRANSFORM_STREAMS: std::sync::LazyLock<Mutex<HashMap<usize, Kept<TransformStreamData>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
-static WRITERS: std::sync::LazyLock<Mutex<HashMap<usize, WriterData>>> =
+static WRITERS: std::sync::LazyLock<Mutex<HashMap<usize, Kept<WriterData>>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// One record, borrowed: derefs to the record for as long as it lives
@@ -1099,7 +1102,7 @@ static WRITERS: std::sync::LazyLock<Mutex<HashMap<usize, WriterData>>> =
 /// that uses it and must not span a JS call; GC-objects plan: a payload
 /// borrow with the same rule).
 pub(super) struct Rec<T: 'static> {
-    _guard: std::sync::MutexGuard<'static, HashMap<usize, T>>,
+    _guard: std::sync::MutexGuard<'static, HashMap<usize, Kept<T>>>,
     record: *mut T,
 }
 
@@ -1124,7 +1127,7 @@ impl<T> std::ops::DerefMut for Rec<T> {
 #[inline]
 fn rec<T>(table: &'static Registry<T>, id: usize) -> Option<Rec<T>> {
     let mut guard = table.lock().unwrap();
-    let record = guard.get_mut(&id)? as *mut T;
+    let record = guard.get_mut(&id)?.access() as *mut T;
     Some(Rec {
         _guard: guard,
         record,
@@ -1144,7 +1147,8 @@ macro_rules! accessors {
         // Every table gets the whole accessor set; each table uses a subset.
         #[allow(dead_code)]
         pub(super) fn $with<R>(r: $ref, f: impl FnOnce(&mut $data) -> R) -> Option<R> {
-            $table.lock().unwrap().get_mut(&r.0).map(f)
+            let mut table = $table.lock().unwrap();
+            table.get_mut(&r.0).map(|record| f(record.access()))
         }
 
         /// True while `r` names a record.
@@ -1157,7 +1161,7 @@ macro_rules! accessors {
         /// Install the record of a freshly minted id.
         pub(super) fn $insert(r: $ref, data: $data) {
             ensure_streams_thread_exit_hook();
-            $table.lock().unwrap().insert(r.0, data);
+            $table.lock().unwrap().insert(r.0, Kept::new(data));
         }
     };
 }
@@ -1524,7 +1528,6 @@ pub(super) fn with_reader<R>(r: ReaderRef, f: impl FnOnce(&mut ReaderData) -> R)
 }
 
 /// True while `r` names a reader.
-#[allow(dead_code)]
 pub(super) fn reader_exists(r: ReaderRef) -> bool {
     reader_object(r).is_some()
 }
@@ -1554,12 +1557,6 @@ pub(super) fn alloc_reader(data: ReaderData) -> ReaderRef {
     ReaderRef::from_value(obj)
 }
 
-/// Remove a pipe writer's record at release (pipeTo's writer is never
-/// handed to JS).
-pub(super) fn remove_writer(w: WriterRef) -> Option<WriterData> {
-    WRITERS.lock().unwrap().remove(&w.0)
-}
-
 /// Run `f` on the expando list of a band-id value: a writable stream, writer
 /// or transform (readable-family objects keep ordinary own properties).
 pub(super) fn with_expandos<R>(id: usize, f: impl FnOnce(&mut Expandos) -> R) -> Option<R> {
@@ -1568,13 +1565,13 @@ pub(super) fn with_expandos<R>(id: usize, f: impl FnOnce(&mut Expandos) -> R) ->
         return with_ts(TsRef(transform), |t| f(&mut t.controller_expando));
     }
     if let Some(s) = WRITABLE_STREAMS.lock().unwrap().get_mut(&id) {
-        return Some(f(&mut s.expando));
+        return Some(f(&mut s.access().expando));
     }
     if let Some(t) = TRANSFORM_STREAMS.lock().unwrap().get_mut(&id) {
-        return Some(f(&mut t.expando));
+        return Some(f(&mut t.access().expando));
     }
     if let Some(w) = WRITERS.lock().unwrap().get_mut(&id) {
-        return Some(f(&mut w.expando));
+        return Some(f(&mut w.access().expando));
     }
     None
 }
@@ -1585,29 +1582,110 @@ pub(super) fn transform_of_readable(r: RsRef) -> Option<TsRef> {
     ts_exists(TsRef(t)).then_some(TsRef(t))
 }
 
-/// The TransformStream whose writable side is `w`.
-pub(super) fn transform_of_writable(w: WsRef) -> Option<TsRef> {
-    with_ws(w, |s| s.owner_transform).flatten().map(TsRef)
-}
-
 // ─────────────────────────────────────────────────────────────────────
 // GC trace, eviction, thread exit
 // ─────────────────────────────────────────────────────────────────────
 
-/// Visit every record's JS-valued fields (the `stdlib:streams` root scanner).
+/// Visit the JS-valued fields of every record this thread made (the
+/// `stdlib:streams` root scanner outside a full mark).
 pub(super) fn trace_all<V: StreamRootVisitor>(visitor: &mut V) {
-    if let Ok(mut map) = WRITABLE_STREAMS.lock() {
-        map.values_mut().for_each(|s| s.trace(visitor));
+    macro_rules! trace {
+        ($table:ident) => {
+            if let Ok(mut table) = $table.lock() {
+                for record in table.values_mut().filter(|record| record.is_ours()) {
+                    record.data.trace(visitor);
+                }
+            }
+        };
     }
-    if let Ok(mut map) = TRANSFORM_STREAMS.lock() {
-        map.values_mut().for_each(|t| t.trace(visitor));
-    }
-    if let Ok(mut map) = WRITERS.lock() {
-        map.values_mut().for_each(|w| w.trace(visitor));
+    trace!(WRITABLE_STREAMS);
+    trace!(TRANSFORM_STREAMS);
+    trace!(WRITERS);
+}
+
+/// The ids a record names in fields that are no JS values.
+trait Links {
+    fn links(&self) -> [Option<usize>; 2];
+}
+
+impl Links for WritableStreamData {
+    fn links(&self) -> [Option<usize>; 2] {
+        [self.writer_handle, self.owner_transform]
     }
 }
 
-/// Remove the records of `batch` (quarantine eviction or thread exit).
+impl Links for TransformStreamData {
+    fn links(&self) -> [Option<usize>; 2] {
+        [Some(self.writable_handle), None]
+    }
+}
+
+impl Links for WriterData {
+    fn links(&self) -> [Option<usize>; 2] {
+        [Some(self.stream_handle), None]
+    }
+}
+
+/// Visit what the record of `id` names, if `wanted` takes the record.
+pub(super) fn trace_one<V: StreamRootVisitor>(
+    id: usize,
+    visitor: &mut V,
+    wanted: impl Fn(&mut dyn Judged) -> bool,
+) {
+    macro_rules! trace {
+        ($table:ident) => {
+            if let Some(record) = $table.lock().unwrap().get_mut(&id) {
+                if wanted(record) {
+                    record.data.trace(visitor);
+                    for link in record.data.links().into_iter().flatten() {
+                        visitor.visit_nanbox_u64_slot(&mut stream_value(link).to_bits());
+                    }
+                }
+                return;
+            }
+        };
+    }
+    trace!(WRITABLE_STREAMS);
+    trace!(TRANSFORM_STREAMS);
+    trace!(WRITERS);
+}
+
+/// Does the record of `id`, if there is one, satisfy `question`?
+pub(super) fn ask(id: usize, question: impl Fn(&dyn Judged) -> bool) -> bool {
+    macro_rules! ask {
+        ($table:ident) => {
+            ($table.lock().unwrap().get(&id)).is_some_and(|record| question(record))
+        };
+    }
+    ask!(WRITABLE_STREAMS) || ask!(TRANSFORM_STREAMS) || ask!(WRITERS)
+}
+
+/// The ids whose record satisfies `question`.
+pub(super) fn ids_where(question: impl Fn(&dyn Judged) -> bool) -> Vec<usize> {
+    let mut ids = Vec::new();
+    macro_rules! collect {
+        ($table:ident) => {
+            let table = $table.lock().unwrap();
+            ids.extend(
+                (table.iter())
+                    .filter(|(_, record)| question(*record))
+                    .map(|(&id, _)| id),
+            );
+        };
+    }
+    {
+        collect!(WRITABLE_STREAMS);
+    }
+    {
+        collect!(TRANSFORM_STREAMS);
+    }
+    {
+        collect!(WRITERS);
+    }
+    ids
+}
+
+/// Remove the records of `batch` (thread exit).
 pub(super) fn evict(batch: &[usize]) {
     use std::sync::PoisonError;
     let mut writables = WRITABLE_STREAMS
@@ -1643,18 +1721,15 @@ fn ensure_streams_thread_exit_hook() {
 
 /// #11471: an exiting thread's Web Streams records outlive its heap. The
 /// registries are process-global (ids from the shared `idalloc` band) and
-/// the `stdlib:streams` root scanner of every surviving thread visits every
-/// record, so a record holding the dead thread's callbacks, queued chunks,
-/// promises or error values would have those threads mark and rewrite freed
-/// (or reused) memory, and a later call on the id would run a dangling
-/// closure.
+/// no trace of a surviving thread judges them, so a later call on the id of
+/// a record that holds the dead thread's callbacks, queued chunks, promises or
+/// error values would run a dangling closure.
 ///
 /// A stream id is DEAD when its record holds an address in `freed`. Deadness
 /// then spreads along the links between records — stream <-> reader /
 /// writer, transform <-> its readable and writable sides — so no surviving
 /// record names an evicted id (which `idalloc` could otherwise hand to an
-/// unrelated stream). Every dead id then gets the same removal as a
-/// quarantine eviction. Expando values in `freed` drop alone (the record
+/// unrelated stream). Every dead id then loses its record. Expando values in `freed` drop alone (the record
 /// stays). The ids themselves are not recycled (a bounded band leak per dead
 /// stream; `idalloc` is left alone so this hook never takes its lock).
 ///
@@ -1672,6 +1747,7 @@ fn release_web_streams_in_freed_ranges(freed: &FreedRanges) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         for (&id, s) in g.iter_mut() {
+            let s = &mut s.data;
             known.insert(id);
             release_freed(&mut s.expando, freed);
             if let Some(writer) = s.writer_handle {
@@ -1690,6 +1766,7 @@ fn release_web_streams_in_freed_ranges(freed: &FreedRanges) {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         for (&id, t) in g.iter_mut() {
+            let t = &mut t.data;
             known.insert(id);
             release_freed(&mut t.expando, freed);
             release_freed(&mut t.controller_expando, freed);
@@ -1702,6 +1779,7 @@ fn release_web_streams_in_freed_ranges(freed: &FreedRanges) {
     {
         let mut g = WRITERS.lock().unwrap_or_else(PoisonError::into_inner);
         for (&id, w) in g.iter_mut() {
+            let w = &mut w.data;
             known.insert(id);
             release_freed(&mut w.expando, freed);
             links.push((id, w.stream_handle));
@@ -1776,7 +1854,7 @@ pub(super) fn with_props<R>(
     macro_rules! try_table {
         ($table:expr_2021) => {
             if let Some(record) = $table.lock().ok()?.get_mut(&id) {
-                return Some(f(&mut record.props));
+                return Some(f(&mut record.access().props));
             }
         };
     }
@@ -1792,7 +1870,10 @@ pub(super) fn clear_props_in_freed_ranges(freed: &FreedRanges) {
         ($table:expr_2021) => {
             if let Ok(mut table) = $table.lock() {
                 for record in table.values_mut() {
-                    record.props.clear_if(|address| freed.contains(address));
+                    record
+                        .data
+                        .props
+                        .clear_if(|address| freed.contains(address));
                 }
             }
         };

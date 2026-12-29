@@ -147,56 +147,54 @@ unsafe fn native_call_method_value_inner(
     // Resolve the element/own value first and invoke it when the key names
     // something; only fall through to the name tower when it names nothing, so
     // a numerically-named vtable method (`class C { 3() {} }`) keeps working.
-    if !is_symbol_key {
-        if let Some(index) = numeric_index_key(key_jsval) {
-            // The index entry takes a receiver HANDLE (clear top 16 bits =
-            // a raw pointer); a Number receiver with that shape is handed
-            // over as a Number the entry cannot read as an address.
-            let receiver = crate::value::addr_class::number_receiver_for_dispatch(object);
-            // The read can run a getter or a trap, and the name's string is
-            // allocated: either can collect.
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let object_handle = scope.root_nanbox_f64(object);
-            let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
-            let args = scope.root_args_raw(args_ptr, args_len);
-            let field =
-                crate::object::js_object_get_index_polymorphic(receiver.to_bits() as i64, index);
-            let fv = JSValue::from_bits(field.to_bits());
-            // An undefined answer may still name a numerically-named vtable
-            // method below; an array has none, so its element read is the
-            // whole [[Get]] and calling it throws the TypeError (#6328).
-            if fv.is_undefined() || fv.is_null() {
-                if receiver_is_plain_array(object_handle.get_nanbox_f64())
-                    || crate::object::method_call::index_read_ran_code(
-                        object_handle.get_nanbox_f64(),
-                        key,
-                    )
-                {
-                    crate::closure::throw_not_callable_named(callee_text);
-                }
-            } else {
-                let mut moved = Vec::new();
-                let args_ptr = current_args(args, args_ptr, &mut moved);
-                let object = object_handle.get_nanbox_f64();
-                return call_field_this(field, object, args_ptr, args_len, callee_text);
-            }
-            // A Number's property key is a string; its bytes are copied, since
-            // the tower may collect.
-            let name = JSValue::from_bits(crate::object::js_to_property_key(key).to_bits());
-            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-            if let Some(bytes) = crate::string::js_string_key_bytes(name, &mut scratch) {
-                let name = crate::string::OwnedStringBytes::copy_from_slice(bytes);
-                let mut moved = Vec::new();
-                let args_ptr = current_args(args, args_ptr, &mut moved);
-                return native_call_method_tower(
+    if !is_symbol_key && let Some(index) = numeric_index_key(key_jsval) {
+        // The index entry takes a receiver HANDLE (clear top 16 bits =
+        // a raw pointer); a Number receiver with that shape is handed
+        // over as a Number the entry cannot read as an address.
+        let receiver = crate::value::addr_class::number_receiver_for_dispatch(object);
+        // The read can run a getter or a trap, and the name's string is
+        // allocated: either can collect.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object_handle = scope.root_nanbox_f64(object);
+        let _buffer = unsafe { scope.hold_buffer(args_ptr, args_len) };
+        let args = scope.root_args_raw(args_ptr, args_len);
+        let field =
+            crate::object::js_object_get_index_polymorphic(receiver.to_bits() as i64, index);
+        let fv = JSValue::from_bits(field.to_bits());
+        // An undefined answer may still name a numerically-named vtable
+        // method below; an array has none, so its element read is the
+        // whole [[Get]] and calling it throws the TypeError (#6328).
+        if fv.is_undefined() || fv.is_null() {
+            if receiver_is_plain_array(object_handle.get_nanbox_f64())
+                || crate::object::method_call::index_read_ran_code(
                     object_handle.get_nanbox_f64(),
-                    name.as_bytes().as_ptr() as *const i8,
-                    name.as_bytes().len(),
-                    args_ptr,
-                    args_len,
-                    callee_text,
-                );
+                    key,
+                )
+            {
+                crate::closure::throw_not_callable_named(callee_text);
             }
+        } else {
+            let mut moved = Vec::new();
+            let args_ptr = current_args(args, args_ptr, &mut moved);
+            let object = object_handle.get_nanbox_f64();
+            return call_field_this(field, object, args_ptr, args_len, callee_text);
+        }
+        // A Number's property key is a string; its bytes are copied, since
+        // the tower may collect.
+        let name = JSValue::from_bits(crate::object::js_to_property_key(key).to_bits());
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        if let Some(bytes) = crate::string::js_string_key_bytes(name, &mut scratch) {
+            let name = crate::string::OwnedStringBytes::copy_from_slice(bytes);
+            let mut moved = Vec::new();
+            let args_ptr = current_args(args, args_ptr, &mut moved);
+            return native_call_method_tower(
+                object_handle.get_nanbox_f64(),
+                name.as_bytes().as_ptr() as *const i8,
+                name.as_bytes().len(),
+                args_ptr,
+                args_len,
+                callee_text,
+            );
         }
     }
 

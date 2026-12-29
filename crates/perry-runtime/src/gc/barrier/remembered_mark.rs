@@ -150,7 +150,7 @@ impl DirtyHeaderSlotScan {
         if self.cursor >= self.work.len() {
             unsafe {
                 if self.changed {
-                    run_gc_rewrite_hook((*self.header).obj_type, self.user_ptr as usize);
+                    run_gc_rewrite_hook((*self.header).obj_type, self.user_ptr);
                 }
             }
             true
@@ -168,10 +168,10 @@ unsafe fn process_dirty_slot_work<const DIAGNOSTICS: bool>(
     visit_slot: &mut dyn FnMut(GcMutableSlot, &mut RememberedSetTraceStats),
     changed: &mut bool,
 ) {
-    if let Some(layout_kind) = layout_kind {
-        if DIAGNOSTICS {
-            record_layout_child_slot_read(layout_kind);
-        }
+    if let Some(layout_kind) = layout_kind
+        && DIAGNOSTICS
+    {
+        record_layout_child_slot_read(layout_kind);
     }
     stats.dirty_slots_scanned += 1;
     let before = slot.read();
@@ -245,11 +245,11 @@ pub(in crate::gc) fn dirty_slot_ranges_for(
     ranges.sort_unstable();
     let mut merged = Vec::<(usize, usize)>::with_capacity(ranges.len());
     for (start, end) in ranges {
-        if let Some((_, last_end)) = merged.last_mut() {
-            if start <= *last_end {
-                *last_end = (*last_end).max(end);
-                continue;
-            }
+        if let Some((_, last_end)) = merged.last_mut()
+            && start <= *last_end
+        {
+            *last_end = (*last_end).max(end);
+            continue;
         }
         merged.push((start, end));
     }

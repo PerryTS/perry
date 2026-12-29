@@ -214,14 +214,16 @@ pub extern "C" fn js_ws_server_new(opts_f64: f64) -> Handle {
     let bound = perry_http_server::listen(
         SERVER_SUBSYSTEM,
         std::sync::Arc::new(WsHost { server_handle }),
-        &host,
-        port,
-        511,
-        false,
-        // `ws` sets TCP_NODELAY on accepted sockets; without it a small frame
-        // can sit in Nagle's queue behind the handshake.
-        true,
-        IDLE_CLOSE_MS,
+        &perry_http_server::ListenOptions {
+            bind_host: &host,
+            port,
+            backlog: 511,
+            reuse_port: false,
+            // `ws` sets TCP_NODELAY on accepted sockets; without it a small frame
+            // can sit in Nagle's queue behind the handshake.
+            no_delay: true,
+            idle_close_ms: IDLE_CLOSE_MS,
+        },
     );
     match bound {
         Ok(bound) => {
@@ -405,7 +407,7 @@ pub extern "C" fn js_ws_server_address(handle: i64) -> f64 {
     ));
 
     unsafe {
-        let object = perry_ffi::runtime_layouts::RECORD_F37_0::alloc_record();
+        let object = perry_ffi::runtime_layouts::RECORD_F37_0.alloc_record();
         perry_ffi::js_object_set_field(object, 0, JsValue::from_bits(address.get().to_bits()));
         perry_ffi::js_object_set_field(object, 1, JsValue::from_bits(family.get().to_bits()));
         perry_ffi::js_object_set_field(object, 2, JsValue::from_number(port as f64));

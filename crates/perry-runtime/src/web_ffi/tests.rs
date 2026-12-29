@@ -392,7 +392,7 @@ fn what_the_program_has_answers_first_and_its_getters_still_ask_the_page() {
     let made = unsafe {
         crate::object::js_native_call_method_str_key(
             object.get_nanbox_f64(),
-            value::js_nanbox_get_pointer(name) as i64,
+            value::js_nanbox_get_pointer(name),
             args.as_ptr(),
             1,
         )

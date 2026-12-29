@@ -145,7 +145,7 @@ const fn layout_keys<const N: usize>(atoms: [LayoutAtom; N]) -> [PerryLayoutKey;
             slot: 0,
             attrs: 0,
             _pad: 0,
-            off: crate::object::layout_desc::layout_key_off(0 as u32),
+            off: crate::object::layout_desc::layout_key_off(0_u32),
         }
     }; N];
     let mut taken = [false; N];

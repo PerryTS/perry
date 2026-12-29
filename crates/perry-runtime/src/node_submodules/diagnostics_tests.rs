@@ -1,6 +1,5 @@
 //! Tests split out of `diagnostics.rs` for the 2,000-line file gate.
 
-#[allow(unused_imports)]
 use super::*;
 
 #[cfg(test)]
@@ -240,13 +239,14 @@ mod held_subscribers_tests {
 fn the_arguments_of_a_traced_call_are_held() {
     crate::pheap::scan::test_blind_scan();
     let argument = crate::object::js_object_alloc(0, 0) as usize;
-    let args = {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let traced = {
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
         let value = crate::value::js_nanbox_pointer(argument as i64);
         let all = unsafe { build_arg_array(&[undefined, undefined, undefined, value]) };
-        diagnostics_trace::trace_operands(all).3
+        TracedCall::from_rest(&scope, all)
     };
     crate::gc::js_gc_collect();
-    assert_eq!(args.len(), 1);
     assert!(crate::pheap::cell_of(argument).is_some());
+    drop(traced);
 }

@@ -225,11 +225,11 @@ fn variant_slots(
             } else {
                 k.name().and_then(|n| colored.get(n)).map(|(_, c)| *c)
             };
-            if let Some(s) = want.filter(|s| (*s as usize) >= own && (*s as usize) < n) {
-                if !taken[s as usize] {
-                    slots[pos] = Some(s);
-                    taken[s as usize] = true;
-                }
+            if let Some(s) = want.filter(|s| (*s as usize) >= own && (*s as usize) < n)
+                && !taken[s as usize]
+            {
+                slots[pos] = Some(s);
+                taken[s as usize] = true;
             }
         }
     }
@@ -1326,10 +1326,10 @@ fn class_bindings(hir: &HirModule) -> HashMap<u32, String> {
                 }
             },
             &mut |e| {
-                if let Expr::LocalSet(id, value) = e {
-                    if let Some(n) = class_of(value) {
-                        sets.push((*id, n));
-                    }
+                if let Expr::LocalSet(id, value) = e
+                    && let Some(n) = class_of(value)
+                {
+                    sets.push((*id, n));
                 }
             },
         );
@@ -1454,10 +1454,10 @@ fn param_keys(class: &Class) -> Vec<(u32, String)> {
             },
             _ => continue,
         };
-        if let (Expr::This, Expr::LocalGet(id)) = (object, value) {
-            if let Some(&i) = index.get(id) {
-                out.push((i, key.to_string()));
-            }
+        if let (Expr::This, Expr::LocalGet(id)) = (object, value)
+            && let Some(&i) = index.get(id)
+        {
+            out.push((i, key.to_string()));
         }
     }
     out
@@ -1787,7 +1787,11 @@ fn class_keys(c: &Class, by_id: &HashMap<u32, &Class>) -> Vec<String> {
         for f in &k.fields {
             // An entry without a name to colour still takes its position.
             let named = !f.is_private && f.key_expr.is_none();
-            keys.push(named.then(|| f.name.clone()).unwrap_or_default());
+            keys.push(if named {
+                f.name.clone()
+            } else {
+                Default::default()
+            });
         }
         if let Some(ctor) = k.constructor.as_ref() {
             for s in this_store_keys(&ctor.body) {
@@ -1988,13 +1992,13 @@ pub fn compute_image_with_facts<'a>(
     let closed = perry_hir::program_is_cjs_closed(modules.iter().copied());
     if std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2") {
         for module in &modules {
-            if let Some(s) = &module.class_family_syntax {
-                if s.module_capability_uses != 0 {
-                    eprintln!(
-                        "perry: run-once refused by module capabilities: {}: {}",
-                        module.name, s.module_capability_uses
-                    );
-                }
+            if let Some(s) = &module.class_family_syntax
+                && s.module_capability_uses != 0
+            {
+                eprintln!(
+                    "perry: run-once refused by module capabilities: {}: {}",
+                    module.name, s.module_capability_uses
+                );
             }
         }
     }
@@ -2024,8 +2028,7 @@ pub fn compute_image_with_facts<'a>(
                     evaluated_parent,
                     definition_steps,
                 } = e
-                {
-                    if evaluation_owner.is_some()
+                    && (evaluation_owner.is_some()
                         || !named_statics.is_empty()
                         || !computed_keys.is_empty()
                         || !computed_statics.is_empty()
@@ -2033,23 +2036,20 @@ pub fn compute_image_with_facts<'a>(
                         || !captured_args.is_empty()
                         || shared_first_evaluation.is_some()
                         || evaluated_parent.is_none()
-                        || !definition_steps.is_empty()
-                    {
-                        if candidates.remove(template.as_str()).is_some()
-                            && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
-                        {
-                            eprintln!(
-                                "perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}",
-                                evaluation_owner.is_some(),
-                                named_statics.len(),
-                                computed_keys.len() + computed_statics.len(),
-                                captured_args.len(),
-                                shared_first_evaluation.is_some(),
-                                evaluated_parent.is_some(),
-                                definition_steps.len()
-                            );
-                        }
-                    }
+                        || !definition_steps.is_empty())
+                    && candidates.remove(template.as_str()).is_some()
+                    && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
+                {
+                    eprintln!(
+                        "perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}",
+                        evaluation_owner.is_some(),
+                        named_statics.len(),
+                        computed_keys.len() + computed_statics.len(),
+                        captured_args.len(),
+                        shared_first_evaluation.is_some(),
+                        evaluated_parent.is_some(),
+                        definition_steps.len()
+                    );
                 }
             });
             for c in &module.classes {

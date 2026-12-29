@@ -6,6 +6,7 @@ mod array_field_head;
 mod array_from_async_roots;
 mod array_named_props;
 mod array_pointer_slot_enumeration;
+mod assign_old_target;
 mod barrier;
 mod barrier_arming;
 mod barrier_decoded_parent;

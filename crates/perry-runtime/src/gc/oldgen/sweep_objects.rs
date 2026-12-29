@@ -414,10 +414,11 @@ impl ArenaSweepObjectsState {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
             crate::gc::mark_state::clear_marked_in(marks, header);
         }
-        if kept_live && record_live {
-            if let Some(slot) = self.block_has_live.get_mut(block_idx) {
-                *slot = true;
-            }
+        if kept_live
+            && record_live
+            && let Some(slot) = self.block_has_live.get_mut(block_idx)
+        {
+            *slot = true;
         }
         if is_old {
             let whole = (cursor + 7) & !7 >= offset;

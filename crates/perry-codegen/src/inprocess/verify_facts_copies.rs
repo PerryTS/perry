@@ -18,10 +18,10 @@ impl Inventory {
         unsafe {
             let mut global = LLVMGetFirstGlobal(module.as_mut_ptr());
             while !global.is_null() {
-                if name(global).contains("__verify_") {
-                    if let Some(meta) = metadata(global)? {
-                        origins.push(origin(&meta)?);
-                    }
+                if name(global).contains("__verify_")
+                    && let Some(meta) = metadata(global)?
+                {
+                    origins.push(origin(&meta)?);
                 }
                 global = LLVMGetNextGlobal(global);
             }

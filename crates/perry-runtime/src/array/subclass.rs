@@ -231,7 +231,7 @@ unsafe fn publish_owner_dense_layout(obj: *const ObjectHeader, layout: DenseSubc
     (*meta).array_subclass_dense_key = dense_cache_key((*obj).class_id, (*obj).shape_word());
 }
 
-fn decimal_u32<'a>(mut value: u32, buf: &'a mut [u8; 10]) -> &'a [u8] {
+fn decimal_u32(mut value: u32, buf: &mut [u8; 10]) -> &[u8] {
     let mut start = buf.len();
     loop {
         start -= 1;
@@ -637,12 +637,11 @@ fn layout_field_value(obj: *const ObjectHeader, slot: u32, live_inline_slots: u3
             if !meta.is_null() {
                 let spill = (*meta).spill as *const ArrayHeader;
                 if !spill.is_null() && slot < (*spill).length {
-                    let elements =
-                        crate::array::array_elements_ptr(spill as *const ArrayHeader) as *const u64;
+                    let elements = crate::array::array_elements_ptr(spill) as *const u64;
                     return JSValue::from_bits(*elements.add(slot as usize));
                 }
             }
-            return JSValue::undefined();
+            JSValue::undefined()
         }
     }
 }

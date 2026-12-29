@@ -342,10 +342,10 @@ fn substitute_reads(e: &mut Expr, subst: &HashMap<ReadKey, LocalId>) {
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(tmp) = subst.get(&(*id, property.clone())) {
-                    *e = Expr::LocalGet(*tmp);
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(tmp) = subst.get(&(*id, property.clone()))
+            {
+                *e = Expr::LocalGet(*tmp);
             }
         }
         Expr::Compare { left, right, .. } | Expr::Logical { left, right, .. } => {
@@ -604,10 +604,10 @@ mod tests {
     /// Every `local.prop` read still present anywhere in `stmts`.
     fn count_reads(stmts: &[Stmt], prop: &str) -> usize {
         fn in_expr(e: &Expr, prop: &str, n: &mut usize) {
-            if let Expr::PropertyGet { property, .. } = e {
-                if property == prop {
-                    *n += 1;
-                }
+            if let Expr::PropertyGet { property, .. } = e
+                && property == prop
+            {
+                *n += 1;
             }
             perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| in_expr(c, prop, n));
         }

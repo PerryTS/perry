@@ -107,198 +107,191 @@ pub(super) fn try_web_crypto_subtle(
     expr: &ast::Expr,
     args: Vec<Expr>,
 ) -> Result<Result<Expr, Vec<Expr>>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-                let root_name = root_ident.sym.as_ref();
-                let is_crypto_root = root_name == "crypto"
-                    || ctx.lookup_builtin_module_alias(root_name) == Some("crypto")
-                    || ctx
-                        .lookup_native_module(root_name)
-                        .map(|(m, _)| m == "crypto")
-                        .unwrap_or(false);
-                if is_crypto_root {
-                    if let ast::MemberProp::Ident(inner_prop) = &inner_member.prop {
-                        if inner_prop.sym.as_ref() == "subtle" {
-                            if let ast::MemberProp::Ident(method_ident) = &outer_member.prop {
-                                let method = method_ident.sym.as_ref();
-                                match method {
-                                    "digest" if args.len() >= 2 => {
-                                        let mut iter = args.into_iter();
-                                        let algo = iter.next().unwrap();
-                                        let data = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoDigest {
-                                            algo: Box::new(algo),
-                                            data: Box::new(data),
-                                        }));
-                                    }
-                                    "importKey" if args.len() >= 5 => {
-                                        let mut iter = args.into_iter();
-                                        let format = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let algorithm = iter.next().unwrap();
-                                        let extractable = iter.next().unwrap();
-                                        let usages = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoImportKey {
-                                            format: Box::new(format),
-                                            key: Box::new(key),
-                                            algorithm: Box::new(algorithm),
-                                            extractable: Box::new(extractable),
-                                            usages: Box::new(usages),
-                                        }));
-                                    }
-                                    "exportKey" if args.len() >= 2 => {
-                                        let mut iter = args.into_iter();
-                                        let format = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoExportKey {
-                                            format: Box::new(format),
-                                            key: Box::new(key),
-                                        }));
-                                    }
-                                    "sign" if args.len() >= 3 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let data = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoSign {
-                                            algorithm: Box::new(algorithm),
-                                            key: Box::new(key),
-                                            data: Box::new(data),
-                                        }));
-                                    }
-                                    "verify" if args.len() >= 4 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let signature = iter.next().unwrap();
-                                        let data = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoVerify {
-                                            algorithm: Box::new(algorithm),
-                                            key: Box::new(key),
-                                            signature: Box::new(signature),
-                                            data: Box::new(data),
-                                        }));
-                                    }
-                                    "deriveBits" if args.len() >= 3 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let base_key = iter.next().unwrap();
-                                        let length = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoDeriveBits {
-                                            algorithm: Box::new(algorithm),
-                                            base_key: Box::new(base_key),
-                                            length: Box::new(length),
-                                        }));
-                                    }
-                                    "deriveKey" if args.len() >= 5 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let base_key = iter.next().unwrap();
-                                        let derived_key_algorithm = iter.next().unwrap();
-                                        let extractable = iter.next().unwrap();
-                                        let usages = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoDeriveKey {
-                                            algorithm: Box::new(algorithm),
-                                            base_key: Box::new(base_key),
-                                            derived_key_algorithm: Box::new(derived_key_algorithm),
-                                            extractable: Box::new(extractable),
-                                            usages: Box::new(usages),
-                                        }));
-                                    }
-                                    "encrypt" if args.len() >= 3 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let data = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoEncrypt {
-                                            algorithm: Box::new(algorithm),
-                                            key: Box::new(key),
-                                            data: Box::new(data),
-                                        }));
-                                    }
-                                    "decrypt" if args.len() >= 3 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let data = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoDecrypt {
-                                            algorithm: Box::new(algorithm),
-                                            key: Box::new(key),
-                                            data: Box::new(data),
-                                        }));
-                                    }
-                                    "generateKey" if args.len() >= 3 => {
-                                        let mut iter = args.into_iter();
-                                        let algorithm = iter.next().unwrap();
-                                        let extractable = iter.next().unwrap();
-                                        let usages = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoGenerateKey {
-                                            algorithm: Box::new(algorithm),
-                                            extractable: Box::new(extractable),
-                                            usages: Box::new(usages),
-                                        }));
-                                    }
-                                    "wrapKey" if args.len() >= 4 => {
-                                        let mut iter = args.into_iter();
-                                        let format = iter.next().unwrap();
-                                        let key = iter.next().unwrap();
-                                        let wrapping_key = iter.next().unwrap();
-                                        let wrap_algorithm = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoWrapKey {
-                                            format: Box::new(format),
-                                            key: Box::new(key),
-                                            wrapping_key: Box::new(wrapping_key),
-                                            wrap_algorithm: Box::new(wrap_algorithm),
-                                        }));
-                                    }
-                                    "unwrapKey" if args.len() >= 7 => {
-                                        let mut iter = args.into_iter();
-                                        let format = iter.next().unwrap();
-                                        let wrapped_key = iter.next().unwrap();
-                                        let unwrapping_key = iter.next().unwrap();
-                                        let unwrap_algorithm = iter.next().unwrap();
-                                        let unwrapped_key_algorithm = iter.next().unwrap();
-                                        let extractable = iter.next().unwrap();
-                                        let usages = iter.next().unwrap();
-                                        return Ok(Ok(Expr::WebCryptoUnwrapKey {
-                                            format: Box::new(format),
-                                            wrapped_key: Box::new(wrapped_key),
-                                            unwrapping_key: Box::new(unwrapping_key),
-                                            unwrap_algorithm: Box::new(unwrap_algorithm),
-                                            unwrapped_key_algorithm: Box::new(
-                                                unwrapped_key_algorithm,
-                                            ),
-                                            extractable: Box::new(extractable),
-                                            usages: Box::new(usages),
-                                        }));
-                                    }
-                                    _ => {
-                                        // Unsupported subtle method —
-                                        // fail loudly. The supported
-                                        // surface is documented in the
-                                        // d.ts and at #561; asymmetric
-                                        // (RSA-PSS / ECDSA / RSA-OAEP),
-                                        // deriveKey are still out of
-                                        // scope per the issue.
-                                        let msg = format!(
-                                            "`crypto.subtle.{}` is not implemented in Perry — supported subtle methods are digest, importKey, sign, verify, encrypt, decrypt, generateKey, wrapKey, unwrapKey (HMAC + SHA-1/256/384/512; encrypt/decrypt/generateKey/wrapKey currently AES-GCM/AES-KW only). \
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+    {
+        let root_name = root_ident.sym.as_ref();
+        let is_crypto_root = root_name == "crypto"
+            || ctx.lookup_builtin_module_alias(root_name) == Some("crypto")
+            || ctx
+                .lookup_native_module(root_name)
+                .map(|(m, _)| m == "crypto")
+                .unwrap_or(false);
+        if is_crypto_root
+            && let ast::MemberProp::Ident(inner_prop) = &inner_member.prop
+            && inner_prop.sym.as_ref() == "subtle"
+            && let ast::MemberProp::Ident(method_ident) = &outer_member.prop
+        {
+            let method = method_ident.sym.as_ref();
+            match method {
+                "digest" if args.len() >= 2 => {
+                    let mut iter = args.into_iter();
+                    let algo = iter.next().unwrap();
+                    let data = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoDigest {
+                        algo: Box::new(algo),
+                        data: Box::new(data),
+                    }));
+                }
+                "importKey" if args.len() >= 5 => {
+                    let mut iter = args.into_iter();
+                    let format = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let algorithm = iter.next().unwrap();
+                    let extractable = iter.next().unwrap();
+                    let usages = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoImportKey {
+                        format: Box::new(format),
+                        key: Box::new(key),
+                        algorithm: Box::new(algorithm),
+                        extractable: Box::new(extractable),
+                        usages: Box::new(usages),
+                    }));
+                }
+                "exportKey" if args.len() >= 2 => {
+                    let mut iter = args.into_iter();
+                    let format = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoExportKey {
+                        format: Box::new(format),
+                        key: Box::new(key),
+                    }));
+                }
+                "sign" if args.len() >= 3 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let data = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoSign {
+                        algorithm: Box::new(algorithm),
+                        key: Box::new(key),
+                        data: Box::new(data),
+                    }));
+                }
+                "verify" if args.len() >= 4 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let signature = iter.next().unwrap();
+                    let data = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoVerify {
+                        algorithm: Box::new(algorithm),
+                        key: Box::new(key),
+                        signature: Box::new(signature),
+                        data: Box::new(data),
+                    }));
+                }
+                "deriveBits" if args.len() >= 3 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let base_key = iter.next().unwrap();
+                    let length = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoDeriveBits {
+                        algorithm: Box::new(algorithm),
+                        base_key: Box::new(base_key),
+                        length: Box::new(length),
+                    }));
+                }
+                "deriveKey" if args.len() >= 5 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let base_key = iter.next().unwrap();
+                    let derived_key_algorithm = iter.next().unwrap();
+                    let extractable = iter.next().unwrap();
+                    let usages = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoDeriveKey {
+                        algorithm: Box::new(algorithm),
+                        base_key: Box::new(base_key),
+                        derived_key_algorithm: Box::new(derived_key_algorithm),
+                        extractable: Box::new(extractable),
+                        usages: Box::new(usages),
+                    }));
+                }
+                "encrypt" if args.len() >= 3 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let data = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoEncrypt {
+                        algorithm: Box::new(algorithm),
+                        key: Box::new(key),
+                        data: Box::new(data),
+                    }));
+                }
+                "decrypt" if args.len() >= 3 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let data = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoDecrypt {
+                        algorithm: Box::new(algorithm),
+                        key: Box::new(key),
+                        data: Box::new(data),
+                    }));
+                }
+                "generateKey" if args.len() >= 3 => {
+                    let mut iter = args.into_iter();
+                    let algorithm = iter.next().unwrap();
+                    let extractable = iter.next().unwrap();
+                    let usages = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoGenerateKey {
+                        algorithm: Box::new(algorithm),
+                        extractable: Box::new(extractable),
+                        usages: Box::new(usages),
+                    }));
+                }
+                "wrapKey" if args.len() >= 4 => {
+                    let mut iter = args.into_iter();
+                    let format = iter.next().unwrap();
+                    let key = iter.next().unwrap();
+                    let wrapping_key = iter.next().unwrap();
+                    let wrap_algorithm = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoWrapKey {
+                        format: Box::new(format),
+                        key: Box::new(key),
+                        wrapping_key: Box::new(wrapping_key),
+                        wrap_algorithm: Box::new(wrap_algorithm),
+                    }));
+                }
+                "unwrapKey" if args.len() >= 7 => {
+                    let mut iter = args.into_iter();
+                    let format = iter.next().unwrap();
+                    let wrapped_key = iter.next().unwrap();
+                    let unwrapping_key = iter.next().unwrap();
+                    let unwrap_algorithm = iter.next().unwrap();
+                    let unwrapped_key_algorithm = iter.next().unwrap();
+                    let extractable = iter.next().unwrap();
+                    let usages = iter.next().unwrap();
+                    return Ok(Ok(Expr::WebCryptoUnwrapKey {
+                        format: Box::new(format),
+                        wrapped_key: Box::new(wrapped_key),
+                        unwrapping_key: Box::new(unwrapping_key),
+                        unwrap_algorithm: Box::new(unwrap_algorithm),
+                        unwrapped_key_algorithm: Box::new(unwrapped_key_algorithm),
+                        extractable: Box::new(extractable),
+                        usages: Box::new(usages),
+                    }));
+                }
+                _ => {
+                    // Unsupported subtle method —
+                    // fail loudly. The supported
+                    // surface is documented in the
+                    // d.ts and at #561; asymmetric
+                    // (RSA-PSS / ECDSA / RSA-OAEP),
+                    // deriveKey are still out of
+                    // scope per the issue.
+                    let msg = format!(
+                        "`crypto.subtle.{}` is not implemented in Perry — supported subtle methods are digest, importKey, sign, verify, encrypt, decrypt, generateKey, wrapKey, unwrapKey (HMAC + SHA-1/256/384/512; encrypt/decrypt/generateKey/wrapKey currently AES-GCM/AES-KW only). \
                                              See `perry --print-api-manifest` and #561, or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore.",
-                                            method,
-                                        );
-                                        return Ok(Ok(
-                                            super::super::unimpl_hints::gate_unimplemented(
-                                                ctx,
-                                                &msg,
-                                                &format!("crypto.subtle.{method}"),
-                                                outer_member.span,
-                                            )?,
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        method,
+                    );
+                    return Ok(Ok(super::super::unimpl_hints::gate_unimplemented(
+                        ctx,
+                        &msg,
+                        &format!("crypto.subtle.{method}"),
+                        outer_member.span,
+                    )?));
                 }
             }
         }
@@ -318,46 +311,39 @@ pub(super) fn try_util_types_namespace(
     args: Vec<Expr>,
     byte_offset: u32,
 ) -> Result<Result<Expr, Vec<Expr>>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-                let root_name = root_ident.sym.as_ref();
-                let is_util_root = root_name == "util"
-                    || ctx.lookup_builtin_module_alias(root_name) == Some("util")
-                    || ctx
-                        .lookup_native_module(root_name)
-                        .map(|(m, _)| m == "util")
-                        .unwrap_or(false);
-                if is_util_root {
-                    if let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
-                        (&inner_member.prop, &outer_member.prop)
-                    {
-                        if namespace.sym.as_ref() == "types" {
-                            let method_name = method.sym.as_ref();
-                            if perry_api_manifest::module_has_symbol("util/types", method_name)
-                                .is_none()
-                            {
-                                return Ok(Ok(
-                                    super::super::unimpl_hints::gate_unimplemented_member(
-                                        ctx,
-                                        "util.types",
-                                        method_name,
-                                        outer_member.span,
-                                    )?,
-                                ));
-                            }
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: byte_offset,
-                                module: "util/types".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: method_name.to_string(),
-                                args,
-                            }));
-                        }
-                    }
-                }
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+    {
+        let root_name = root_ident.sym.as_ref();
+        let is_util_root = root_name == "util"
+            || ctx.lookup_builtin_module_alias(root_name) == Some("util")
+            || ctx
+                .lookup_native_module(root_name)
+                .map(|(m, _)| m == "util")
+                .unwrap_or(false);
+        if is_util_root
+            && let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
+                (&inner_member.prop, &outer_member.prop)
+            && namespace.sym.as_ref() == "types"
+        {
+            let method_name = method.sym.as_ref();
+            if perry_api_manifest::module_has_symbol("util/types", method_name).is_none() {
+                return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
+                    ctx,
+                    "util.types",
+                    method_name,
+                    outer_member.span,
+                )?));
             }
+            return Ok(Ok(Expr::NativeMethodCall {
+                byte_offset,
+                module: "util/types".to_string(),
+                class_name: None,
+                object: None,
+                method: method_name.to_string(),
+                args,
+            }));
         }
     }
     Ok(Err(args))
@@ -373,37 +359,32 @@ pub(super) fn try_dns_promises_namespace(
     args: Vec<Expr>,
     byte_offset: u32,
 ) -> Result<Result<Expr, Vec<Expr>>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-                let root_name = root_ident.sym.as_ref();
-                let is_dns_root = root_name == "dns"
-                    || ctx.lookup_builtin_module_alias(root_name) == Some("dns")
-                    || ctx
-                        .lookup_native_module(root_name)
-                        .map(|(m, _)| m == "dns")
-                        .unwrap_or(false);
-                if is_dns_root {
-                    if let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
-                        (&inner_member.prop, &outer_member.prop)
-                    {
-                        if namespace.sym.as_ref() == "promises" {
-                            let method_name = method.sym.as_ref();
-                            if perry_api_manifest::module_has_symbol("dns/promises", method_name)
-                                .is_some()
-                            {
-                                return Ok(Ok(Expr::NativeMethodCall {
-                                    byte_offset: byte_offset,
-                                    module: "dns/promises".to_string(),
-                                    class_name: None,
-                                    object: None,
-                                    method: method_name.to_string(),
-                                    args,
-                                }));
-                            }
-                        }
-                    }
-                }
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+    {
+        let root_name = root_ident.sym.as_ref();
+        let is_dns_root = root_name == "dns"
+            || ctx.lookup_builtin_module_alias(root_name) == Some("dns")
+            || ctx
+                .lookup_native_module(root_name)
+                .map(|(m, _)| m == "dns")
+                .unwrap_or(false);
+        if is_dns_root
+            && let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
+                (&inner_member.prop, &outer_member.prop)
+            && namespace.sym.as_ref() == "promises"
+        {
+            let method_name = method.sym.as_ref();
+            if perry_api_manifest::module_has_symbol("dns/promises", method_name).is_some() {
+                return Ok(Ok(Expr::NativeMethodCall {
+                    byte_offset,
+                    module: "dns/promises".to_string(),
+                    class_name: None,
+                    object: None,
+                    method: method_name.to_string(),
+                    args,
+                }));
             }
         }
     }
@@ -422,35 +403,31 @@ pub(super) fn try_punycode_ucs2_namespace(
     args: Vec<Expr>,
     byte_offset: u32,
 ) -> Result<Result<Expr, Vec<Expr>>> {
-    if let ast::Expr::Member(outer_member) = expr {
-        if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-            if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-                let root_name = root_ident.sym.as_ref();
-                let is_punycode_root = root_name == "punycode"
-                    || ctx.lookup_builtin_module_alias(root_name) == Some("punycode")
-                    || ctx
-                        .lookup_native_module(root_name)
-                        .map(|(m, _)| m == "punycode")
-                        .unwrap_or(false);
-                if is_punycode_root {
-                    if let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
-                        (&inner_member.prop, &outer_member.prop)
-                    {
-                        if namespace.sym.as_ref() == "ucs2"
-                            && matches!(method.sym.as_ref(), "decode" | "encode")
-                        {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: byte_offset,
-                                module: "punycode.ucs2".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: method.sym.to_string(),
-                                args,
-                            }));
-                        }
-                    }
-                }
-            }
+    if let ast::Expr::Member(outer_member) = expr
+        && let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+    {
+        let root_name = root_ident.sym.as_ref();
+        let is_punycode_root = root_name == "punycode"
+            || ctx.lookup_builtin_module_alias(root_name) == Some("punycode")
+            || ctx
+                .lookup_native_module(root_name)
+                .map(|(m, _)| m == "punycode")
+                .unwrap_or(false);
+        if is_punycode_root
+            && let (ast::MemberProp::Ident(namespace), ast::MemberProp::Ident(method)) =
+                (&inner_member.prop, &outer_member.prop)
+            && namespace.sym.as_ref() == "ucs2"
+            && matches!(method.sym.as_ref(), "decode" | "encode")
+        {
+            return Ok(Ok(Expr::NativeMethodCall {
+                byte_offset,
+                module: "punycode.ucs2".to_string(),
+                class_name: None,
+                object: None,
+                method: method.sym.to_string(),
+                args,
+            }));
         }
     }
     Ok(Err(args))
@@ -470,8 +447,8 @@ pub(super) fn try_punycode_ucs2_namespace(
 ///   so the result uses `\` separators. Other path.win32.<method>
 ///   calls route to the generic `Expr::PathWin32` carrier, which
 ///   codegen dispatches to `js_path_win32_*` (issue #1162).
-/// True when `root_name` refers to the `node:path` module — directly, via a
-/// builtin-module alias, or via a namespace import (`import * as p from
+///   True when `root_name` refers to the `node:path` module — directly, via a
+///   builtin-module alias, or via a namespace import (`import * as p from
 /// "node:path"`).
 fn is_path_root(ctx: &LoweringContext, root_name: &str) -> bool {
     root_name == "path"
@@ -531,7 +508,7 @@ pub(super) fn dispatch_path_subnamespace(
                 return Ok(Expr::String(".".to_string()));
             }
             return Ok(Expr::NativeMethodCall {
-                byte_offset: byte_offset,
+                byte_offset,
                 module: "path.posix".to_string(),
                 class_name: None,
                 object: None,
@@ -712,38 +689,36 @@ pub(super) fn try_path_subnamespace(
 
     // Direct form: `path.<sub>.<method>(...)` — a 3-level member where the
     // root identifier resolves to the path module.
-    if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref() {
-        if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-            if let ast::MemberProp::Ident(sub_prop) = &inner_member.prop {
-                let sub = sub_prop.sym.as_ref();
-                let root_name = root_ident.sym.as_ref();
-                if is_path_root(ctx, root_name) && (sub == "posix" || sub == "win32") {
-                    return dispatch_path_subnamespace(sub, method, args, byte_offset);
-                }
-                if let Some((module_name, _)) = ctx.lookup_native_module(root_name) {
-                    if let Some(root_sub) = path_submodule_name(
-                        module_name.strip_prefix("node:").unwrap_or(module_name),
-                    ) {
-                        let sub = match sub {
-                            "default" => root_sub,
-                            "posix" | "win32" => sub,
-                            _ => return Err(args),
-                        };
-                        return dispatch_path_subnamespace(sub, method, args, byte_offset);
-                    }
-                }
-            }
+    if let ast::Expr::Member(inner_member) = outer_member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+        && let ast::MemberProp::Ident(sub_prop) = &inner_member.prop
+    {
+        let sub = sub_prop.sym.as_ref();
+        let root_name = root_ident.sym.as_ref();
+        if is_path_root(ctx, root_name) && (sub == "posix" || sub == "win32") {
+            return dispatch_path_subnamespace(sub, method, args, byte_offset);
+        }
+        if let Some((module_name, _)) = ctx.lookup_native_module(root_name)
+            && let Some(root_sub) =
+                path_submodule_name(module_name.strip_prefix("node:").unwrap_or(module_name))
+        {
+            let sub = match sub {
+                "default" => root_sub,
+                "posix" | "win32" => sub,
+                _ => return Err(args),
+            };
+            return dispatch_path_subnamespace(sub, method, args, byte_offset);
         }
     }
 
     // Aliased form (#1750): `const w = path.<sub>; w.<method>(...)` — a 2-level
     // member whose receiver is a local recorded as a path sub-namespace alias.
-    if let ast::Expr::Ident(recv) = outer_member.obj.as_ref() {
-        if let Some((root, sub)) = ctx.lookup_subns_path_alias(recv.sym.as_ref()) {
-            let (root, sub) = (root.to_string(), sub.to_string());
-            if is_path_root(ctx, &root) {
-                return dispatch_path_subnamespace(&sub, method, args, byte_offset);
-            }
+    if let ast::Expr::Ident(recv) = outer_member.obj.as_ref()
+        && let Some((root, sub)) = ctx.lookup_subns_path_alias(recv.sym.as_ref())
+    {
+        let (root, sub) = (root.to_string(), sub.to_string());
+        if is_path_root(ctx, &root) {
+            return dispatch_path_subnamespace(&sub, method, args, byte_offset);
         }
     }
 

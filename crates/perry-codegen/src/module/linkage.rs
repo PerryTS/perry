@@ -380,10 +380,9 @@ pub(crate) fn external_decl_for_global(line: &str) -> Option<String> {
     }
     let (kind, rest) = if let Some(rest) = rhs.strip_prefix("constant ") {
         ("constant", rest)
-    } else if let Some(rest) = rhs.strip_prefix("global ") {
-        ("global", rest)
     } else {
-        return None;
+        let rest = rhs.strip_prefix("global ")?;
+        ("global", rest)
     };
     let rest = rest.trim_start();
     let ty_end = match rest.as_bytes().first().copied() {
@@ -451,10 +450,10 @@ fn is_retained_source_text(definition: &str) -> bool {
 fn take_keyword<'a>(s: &'a str, keywords: &[&'static str]) -> (&'static str, &'a str) {
     let t = s.trim_start();
     for keyword in keywords {
-        if let Some(rest) = t.strip_prefix(keyword) {
-            if rest.starts_with(char::is_whitespace) {
-                return (keyword, rest.trim_start());
-            }
+        if let Some(rest) = t.strip_prefix(keyword)
+            && rest.starts_with(char::is_whitespace)
+        {
+            return (keyword, rest.trim_start());
         }
     }
     ("", t)
@@ -575,8 +574,8 @@ const READONLY_HELPERS: &[&str] = &[
 ///     across write-free regions, but must still order it against any
 ///     possibly-writing call, which keeps it correct w.r.t. the moving GC,
 ///     because every GC-capable helper stays maximally clobbering.
-///   A call LLVM may delete when unused must also be `nounwind`: `willreturn`
-///   alone keeps a may-unwind call (LLVM counts unwinding as a side effect).
+///     A call LLVM may delete when unused must also be `nounwind`: `willreturn`
+///     alone keeps a may-unwind call (LLVM counts unwinding as a side effect).
 ///
 /// SYNTAX NOTE: spelled with the LEGACY `readnone` / `readonly` function
 /// attributes, NOT the modern `memory(none)` / `memory(read)`: old LLVM asm

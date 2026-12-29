@@ -436,10 +436,10 @@ pub(super) extern "C" fn number_proto_to_locale_string_thunk(
         // The ECMA-402 formatter is reached through the `intl-namespace`
         // install (see `crate::intl::hooked`); without it this keeps the
         // plain grouping helper, as a build without the feature does.
-        if !defaulted {
-            if let Some(s) = crate::intl::hooked::number_to_locale_string(n, locales, options) {
-                return string_value(s);
-            }
+        if !defaulted
+            && let Some(s) = crate::intl::hooked::number_to_locale_string(n, locales, options)
+        {
+            return string_value(s);
         }
     }
     string_value(crate::date::js_number_to_locale_string(n))

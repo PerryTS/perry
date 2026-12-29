@@ -276,10 +276,10 @@ impl HirTypeEnv {
             let mut parents = Vec::new();
             if let Some(parent_name) = &class.extends_name {
                 parents.push(parent_name.clone());
-            } else if let Some(parent_id) = class.extends {
-                if let Some(parent_name) = class_names_by_id.get(&parent_id) {
-                    parents.push(parent_name.clone());
-                }
+            } else if let Some(parent_id) = class.extends
+                && let Some(parent_name) = class_names_by_id.get(&parent_id)
+            {
+                parents.push(parent_name.clone());
             }
             if !parents.is_empty() {
                 env.type_extends.insert(class.name.clone(), parents);
@@ -749,10 +749,10 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
                     }
                 }
                 Type::Object(object) => {
-                    if let Expr::String(name) = index.as_ref() {
-                        if let Some(property) = object.properties.get(name) {
-                            return property.ty.clone();
-                        }
+                    if let Expr::String(name) = index.as_ref()
+                        && let Some(property) = object.properties.get(name)
+                    {
+                        return property.ty.clone();
                     }
                     member_types(
                         object

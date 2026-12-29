@@ -369,28 +369,27 @@ pub(super) unsafe fn stringify_object_walk(
         && crate::object::key_attrs::object_summary(obj)
             & (crate::object::key_attrs::SUMMARY_PRIVATE | crate::object::key_attrs::SUMMARY_HOLES)
             == 0
+        && let Some(tmpl_ptr) = shape_template_for(ptr)
     {
-        if let Some(tmpl_ptr) = shape_template_for(ptr) {
-            // Same proof, same contract: the template establishes it lazily
-            // and clears it before any path that can call user code.
-            if try_emit_shape_element(
-                make_pointer_bits(ptr),
-                &*tmpl_ptr,
-                buf,
-                depth,
-                None,
-                global_proof,
-            ) {
-                if depth > MAX_FAST_DEPTH {
-                    STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
-                }
-                return;
+        // Same proof, same contract: the template establishes it lazily
+        // and clears it before any path that can call user code.
+        if try_emit_shape_element(
+            make_pointer_bits(ptr),
+            &*tmpl_ptr,
+            buf,
+            depth,
+            None,
+            global_proof,
+        ) {
+            if depth > MAX_FAST_DEPTH {
+                STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
             }
-            // A declined attempt can have walked a member (and run its
-            // `toJSON`) before rolling back, so re-resolve the facts.
-            (keys_view, _) = crate::object::object_keys_and_live_slot_count(obj);
-            index_keys_known = None;
+            return;
         }
+        // A declined attempt can have walked a member (and run its
+        // `toJSON`) before rolling back, so re-resolve the facts.
+        (keys_view, _) = crate::object::object_keys_and_live_slot_count(obj);
+        index_keys_known = None;
     }
     // Not an ObjectHeader after all (a Promise / WeakMap / ArrayBuffer that
     // reached here via a static TYPE_OBJECT hint). Node serializes those as

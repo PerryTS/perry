@@ -347,19 +347,6 @@ fn headers_object(handle: Handle) -> f64 {
     header_values::header_object(&names, &values)
 }
 
-/// `{ name: <class name> }` — stands in for `<handle>.constructor` so
-/// `out.constructor.name` discriminates ClientRequest/ServerResponse the
-/// way the corpus outgoing-message tests expect (#4909).
-pub(crate) fn constructor_object(name: &str) -> f64 {
-    f64::from_bits(
-        perry_ffi::alloc_null_proto_object(&[(
-            "name",
-            JsValue::from_string_ptr(alloc_string(name).as_raw()),
-        )])
-        .bits(),
-    )
-}
-
 fn socket_value(handle: Handle) -> f64 {
     if !is_client_request_handle(handle) {
         return undefined_value();
@@ -403,7 +390,7 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
 fn string_arg(args: &[f64], index: usize) -> Option<String> {
     args.get(index)
         .copied()
-        .and_then(|value| unsafe { extract_string_value(value) })
+        .and_then(|value| extract_string_value(value))
 }
 
 #[unsafe(no_mangle)]
@@ -763,10 +750,6 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
             crate::request_target::path(req)
         })
         .map_or_else(undefined_value, |text| string_value(&text)),
-        // #4909 — `out.constructor.name` discrimination (the corpus
-        // outgoing-message tests branch on it). A plain `{ name }` object:
-        // the real class object isn't reachable from a raw handle.
-        "constructor" => constructor_object("ClientRequest"),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
         "closed" => state_bool(handle, "closed"),
@@ -956,12 +939,12 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             let cb = client_outgoing::callback_from_bits(arg_bits(1));
             if !event.is_empty() && cb != 0 {
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                    if let Some(listeners) = req.listeners.get_mut(&event) {
-                        if let Some(position) = listeners.iter().rposition(|listener| {
+                    if let Some(listeners) = req.listeners.get_mut(&event)
+                        && let Some(position) = listeners.iter().rposition(|listener| {
                             listener.callback == cb || listener.raw_wrapper == cb
-                        }) {
-                            listeners.remove(position);
-                        }
+                        })
+                    {
+                        listeners.remove(position);
                     }
                 });
             }

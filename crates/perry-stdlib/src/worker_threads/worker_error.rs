@@ -129,7 +129,7 @@ pub(super) fn run_entry(entry: WorkerEntry, is_eval: bool) {
         entry();
         return;
     }
-    if let Err(caught) = perry_runtime::exception::run_worker_body_caught(|| entry()) {
+    if let Err(caught) = perry_runtime::exception::run_worker_body_caught(entry) {
         let scope = RuntimeHandleScope::new();
         let caught = caught.root(&scope);
         // Eval's VM display-errors phase observes stack before diagnostics;

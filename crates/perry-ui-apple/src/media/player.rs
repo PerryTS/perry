@@ -265,12 +265,11 @@ pub fn set_now_playing(
                 msg_send![&*dict, setObject: &*nsstring(&album), forKey: &*nsstring("albumTitle")];
         }
 
-        if !artwork.is_empty() {
-            if let Some(image) = load_artwork(&artwork) {
-                if let Some(art) = make_artwork(&image) {
-                    let _: () = msg_send![&*dict, setObject: &*art, forKey: &*nsstring("artwork")];
-                }
-            }
+        if !artwork.is_empty()
+            && let Some(image) = load_artwork(&artwork)
+            && let Some(art) = make_artwork(&image)
+        {
+            let _: () = msg_send![&*dict, setObject: &*art, forKey: &*nsstring("artwork")];
         }
 
         let _: () = msg_send![center, setNowPlayingInfo: &*dict];

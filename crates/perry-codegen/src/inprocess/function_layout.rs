@@ -119,10 +119,11 @@ fn tie_coff_records(module: &Module<'_>) {
             comdat
         });
         record.set_comdat(comdat);
-        if let Some(info) = module.get_global(&crate::fn_info::info_symbol(body)) {
-            if info.get_comdat().is_none() && !info.is_declaration() {
-                info.set_comdat(comdat);
-            }
+        if let Some(info) = module.get_global(&crate::fn_info::info_symbol(body))
+            && info.get_comdat().is_none()
+            && !info.is_declaration()
+        {
+            info.set_comdat(comdat);
         }
     }
 }
@@ -248,10 +249,10 @@ unsafe fn operand_continuations<'ctx>(
             }
             let function = LLVMIsAFunction(operand);
             if !function.is_null() {
-                if let Some(g) = FunctionValue::new(function) {
-                    if is_continuation(g) {
-                        out.push(g);
-                    }
+                if let Some(g) = FunctionValue::new(function)
+                    && is_continuation(g)
+                {
+                    out.push(g);
                 }
                 continue;
             }

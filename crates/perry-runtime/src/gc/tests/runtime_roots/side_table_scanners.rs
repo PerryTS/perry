@@ -157,8 +157,7 @@ fn check_objtables_builtin_flag() {
     assert!(crate::object::builtin_closure_is_non_constructable(moved));
     // Negative control: removing the owner-local invariant changes the verdict.
     unsafe {
-        (*(header_from_user_ptr(moved as *const u8) as *mut GcHeader))._reserved &=
-            !GC_CLOSURE_NON_CONSTRUCTABLE;
+        (*header_from_user_ptr(moved as *const u8))._reserved &= !GC_CLOSURE_NON_CONSTRUCTABLE;
     }
     assert!(!crate::object::builtin_closure_is_non_constructable(moved));
     js_shadow_slot_set(0, 0);

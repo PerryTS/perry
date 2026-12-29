@@ -82,17 +82,17 @@ pub(super) fn resolve(
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(&cid) = facts.local_classes.get(id) {
-                    if !facts_static(facts, cid, property) {
-                        return Err("static-unproven");
-                    }
-                    return statics
-                        .get(&cid)
-                        .and_then(|m| m.get(property.as_str()))
-                        .map(|f| ("static-method", vec![*f]))
-                        .ok_or("static-not-declared");
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(&cid) = facts.local_classes.get(id)
+            {
+                if !facts_static(facts, cid, property) {
+                    return Err("static-unproven");
                 }
+                return statics
+                    .get(&cid)
+                    .and_then(|m| m.get(property.as_str()))
+                    .map(|f| ("static-method", vec![*f]))
+                    .ok_or("static-not-declared");
             }
             let recv = match object.as_ref() {
                 Expr::LocalGet(id) => facts.locals.get(id),
@@ -143,10 +143,9 @@ pub(super) fn call_side(
     if let Expr::PropertyGet {
         object, property, ..
     } = callee
+        && matches!(object.as_ref(), Expr::GlobalGet(_))
     {
-        if matches!(object.as_ref(), Expr::GlobalGet(_)) {
-            return format!("builtin:global.{property}");
-        }
+        return format!("builtin:global.{property}");
     }
     match resolve(&m.facts, &m.statics, this_fn, callee) {
         Ok((how, bodies)) => format!("compiled:{how}:{}", fate_over(m, &bodies, i)),

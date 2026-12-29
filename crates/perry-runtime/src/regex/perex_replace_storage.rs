@@ -84,7 +84,7 @@ impl<'a> List<'a> {
         })?;
         self.root.set_raw_mut_ptr(array);
         self.count += 1;
-        if self.count % api::QUANTUM == 0 {
+        if self.count.is_multiple_of(api::QUANTUM) {
             host::poll()?;
         }
         Ok(())
@@ -114,7 +114,7 @@ impl<'a> List<'a> {
             .with_mut_ptr(|array| crate::array::js_array_push_f64(array, value));
         self.root.set_raw_mut_ptr(array);
         self.count += 1;
-        if self.count % api::QUANTUM == 0 {
+        if self.count.is_multiple_of(api::QUANTUM) {
             host::poll()?;
         }
         Ok(())

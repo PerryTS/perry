@@ -356,15 +356,14 @@ unsafe fn array_record_refused(
     if record.is_null() {
         return 1;
     }
-    if method.is_none() {
-        if let Some(collection) =
+    if method.is_none()
+        && let Some(collection) =
             crate::object::map_set_subclass::default_iteration_collection(value).or_else(|| {
                 crate::object::map_set_subclass::subclass_backing_for_default_iteration(value)
             })
-        {
-            super::iterator_stack_record::enter_collection(record, collection);
-            return 1;
-        }
+    {
+        super::iterator_stack_record::enter_collection(record, collection);
+        return 1;
     }
     // Transfer custody before any user call: its acquisition roots the receiver,
     // and unwinding skips Rust cleanup. No allocation precedes that transfer.

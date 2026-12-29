@@ -92,10 +92,10 @@ fn loop_body_blocks(body: &str) -> Vec<String> {
                     out.push(b.join("\n"));
                 }
                 cur = Some(Vec::new());
-            } else if l.starts_with("for.") {
-                if let Some(b) = cur.take() {
-                    out.push(b.join("\n"));
-                }
+            } else if l.starts_with("for.")
+                && let Some(b) = cur.take()
+            {
+                out.push(b.join("\n"));
             }
         }
         if let Some(b) = cur.as_mut() {

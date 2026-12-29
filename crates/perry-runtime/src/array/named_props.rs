@@ -220,10 +220,10 @@ pub(crate) unsafe fn array_named_property_names(
         {
             continue;
         }
-        if let Some(bytes) = crate::string::js_string_key_bytes(keys.get(i), &mut sso) {
-            if let Ok(name) = std::str::from_utf8(bytes) {
-                result.push(name.to_owned());
-            }
+        if let Some(bytes) = crate::string::js_string_key_bytes(keys.get(i), &mut sso)
+            && let Ok(name) = std::str::from_utf8(bytes)
+        {
+            result.push(name.to_owned());
         }
     }
     result

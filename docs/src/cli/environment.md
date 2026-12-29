@@ -60,6 +60,7 @@ release.
 | `PERRY_FACTS_MODE` | `production`, `dev`, `off` (`production`) | Selects how the whole-program analysis is used. | `--facts` |
 | `PERRY_FACTS_MAX_WORK` | work units, `0` for no limit (no limit) | Stops the whole-program analysis after this much work. | `--facts-budget` |
 | `PERRY_FACTS_MAX_MEMORY` | gigabytes, `0` for no limit (half of the free memory) | Stops the whole-program analysis when the compiler holds this much memory. | `--facts-memory` |
+| `PERRY_FACTS_BUDGET_SECS` | seconds, `0` for no limit (1800) | Stops the whole-program analysis after this time. | — |
 | `PERRY_FACTS_STOP_AT_UNKNOWN` | number | Stops at the n-th value that the analysis cannot know and explains it. | `--facts dev --facts-stop-at` |
 | `PERRY_FACTS_UNKNOWN_SEEDS` | `1` | Lists every value that the analysis cannot know. | `--facts dev --facts-list-unknown` |
 | `PERRY_CODEGEN_MEMORY_MB` | megabytes (a share of the free memory) | Sets the memory that the compiler tries to stay within. |  |
@@ -177,7 +178,7 @@ release.
 |---|---|---|---|
 | `PERRY_CONTAINER_BACKEND` | names, separated by commas | The container programs to try, in this order, such as `podman,docker`. | `setBackends()` |
 | `PERRY_CONTAINER_OP_TIMEOUT_SECS` | seconds (300) | How long one container command may take. |  |
-| `PERRY_CONTAINER_VERIFY_IMAGES` | `enforce`, `warn`, `off` (`off`) | Sets whether the signature of an image is checked before it runs. |  |
+| `PERRY_CONTAINER_VERIFY_IMAGES` | `1`, `0` (`0`) | `1` refuses every image whose signature `cosign` does not confirm. |  |
 | `PERRY_ALLOW_UNTRUSTED_SHARED_KERNEL` | `1` | Lets a workload marked as untrusted run in a container that shares the kernel of the host. |  |
 | `PERRY_NO_INSTALL_PROMPT` | `1` | Does not offer to install a container program when none is found. |  |
 | `PERRY_NO_DEFAULT_SIGINT_CLEANUP` | `1` | Leaves the containers running when the user stops the program with Ctrl+C. |  |

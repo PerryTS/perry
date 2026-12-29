@@ -86,7 +86,6 @@ pub(in crate::lower_call) struct ImageValues {
 
 /// The one predicate: `Ok(plan)` when this `new` is born as an image, else
 /// the reason it is not.
-#[allow(clippy::too_many_arguments)]
 fn decide(
     ctx: &FnCtx<'_>,
     class_name: &str,

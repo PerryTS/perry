@@ -25,6 +25,7 @@ import argparse
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import sys
 from dataclasses import dataclass
@@ -277,7 +278,7 @@ def embedded() -> dict[str, set[str]]:
                 rests = re.findall(r'"([\w-][\w./-]*)"', text) if name.endswith("/") else [""]
                 for base in (here, crate, "."):
                     for rest in rests:
-                        path = os.path.normpath(os.path.join(base, name + rest))
+                        path = posixpath.normpath(posixpath.join(base, name + rest))
                         if "/" in path and path != crate and not path.startswith(("../", crate + "/src")):
                             found.setdefault(path, set()).add(package)
     return found

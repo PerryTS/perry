@@ -71,7 +71,11 @@ fn an_array_assigned_in_a_generator_gets_no_argument() {
         .collect();
     assert_eq!(reads.len(), 1);
     assert!(reads[0].top || !objects_of(&reads[0].receivers).is_empty());
-    assert!(!objects_of(&reads[0].receivers).contains(&"t.ts:N".to_string()));
+    assert!(
+        !objects_of(&reads[0].receivers)
+            .iter()
+            .any(|i| i == "t.ts:N")
+    );
 }
 
 /// Unknown callers and spread calls write into the made array only.

@@ -181,12 +181,12 @@ unsafe fn birth_keyless_class_row(seed: &PerryStaticSeedV1, entry: &PerrySeedIma
         return false;
     }
     index_keyless_class_row(seed, entry);
-    if crate::object::canonical_keys::seed_image_verifies() {
-        if let Some(what) = seed_record_mint_differs(seed, word) {
-            crate::object::canonical_keys::broken_seed_image(&format!(
-                "a keyless class record differs: {what}"
-            ));
-        }
+    if crate::object::canonical_keys::seed_image_verifies()
+        && let Some(what) = seed_record_mint_differs(seed, word)
+    {
+        crate::object::canonical_keys::broken_seed_image(&format!(
+            "a keyless class record differs: {what}"
+        ));
     }
     true
 }
@@ -221,13 +221,11 @@ pub(crate) unsafe fn birth_seed_records(
     let rows = rows.filter(|_| adopted && driver_colours);
     let mut placed = 0;
     if let Some(rows) = rows {
-        if verify {
-            if let Some(what) = table.slab().static_rows_refused(rows.first, rows.rows) {
-                eprintln!(
-                    "Perry internal error: an adopted band's image rows cannot be copied: {what}"
-                );
-                ck::broken_seed_image("the adopted band's image rows cannot be copied");
-            }
+        if verify && let Some(what) = table.slab().static_rows_refused(rows.first, rows.rows) {
+            eprintln!(
+                "Perry internal error: an adopted band's image rows cannot be copied: {what}"
+            );
+            ck::broken_seed_image("the adopted band's image rows cannot be copied");
         }
         placed = match table.slab_mut().copy_static_rows(rows.first, rows.rows) {
             Ok(placed) => placed,
@@ -328,31 +326,32 @@ pub(crate) unsafe fn birth_seed_records(
             )
         };
         let live = seed_live(seed) + u32::from(sabotaged(SeedRecordSabotage::CopiedWrongLive));
-        let mut record = templates[usize::from(n <= live)].with_plain_row(
-            seed.list as u64,
-            n,
-            live,
-            seed.rep,
-            node,
-            id,
-            word,
-            colour,
-            store,
-        );
-        #[cfg(debug_assertions)]
-        debug_assert_eq!(
-            record,
-            slow_template.with_seed_row(
-                seed.list as u64,
-                n,
+        let mut record =
+            templates[usize::from(n <= live)].with_plain_row(perry_abi::shape_record::PlainSeed {
+                keys: seed.list as u64,
+                count: n,
                 live,
-                seed.rep,
+                rep: seed.rep,
                 node,
                 id,
                 word,
-                colour,
-                store,
-            ),
+                colour_mask: colour,
+                colour_store_mask: store,
+            });
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            record,
+            slow_template.with_seed_row(perry_abi::shape_record::PlainSeed {
+                keys: seed.list as u64,
+                count: n,
+                live,
+                rep: seed.rep,
+                node,
+                id,
+                word,
+                colour_mask: colour,
+                colour_store_mask: store
+            }),
             "the plain row differs from the derived one"
         );
         on_seed_proto(&mut record, seed, table.slab_mut());
@@ -430,27 +429,28 @@ pub(crate) unsafe fn birth_seed_records(
         if !infos.is_empty() {
             constfn_count += 1;
         }
-        if verify && (!adopted || !infos.is_empty()) {
-            if let Some(what) = born_record_differs(seed, entry, word, &infos) {
-                eprintln!(
-                    "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
-                    word.0
-                );
-                ck::broken_seed_image("a born seed record differs");
-            }
+        if verify
+            && (!adopted || !infos.is_empty())
+            && let Some(what) = born_record_differs(seed, entry, word, &infos)
+        {
+            eprintln!(
+                "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
+                word.0
+            );
+            ck::broken_seed_image("a born seed record differs");
         }
         born[i / 64] |= 1 << (i % 64);
         count += 1;
     }
-    if adopted && verify {
-        if let Some(what) =
+    if adopted
+        && verify
+        && let Some(what) =
             adopted_band_index_differs(seeds, entries, &expected_facts, &expected_families)
-        {
-            eprintln!(
-                "Perry internal error: the adopted static band differs from the computed records: {what}"
-            );
-            ck::broken_seed_image("the adopted band's facts or families differ");
-        }
+    {
+        eprintln!(
+            "Perry internal error: the adopted static band differs from the computed records: {what}"
+        );
+        ck::broken_seed_image("the adopted band's facts or families differ");
     }
     if rows.is_some() && count != placed {
         eprintln!("Perry internal error: {placed} image rows copied, {count} banded seeds");
@@ -603,17 +603,18 @@ pub(crate) unsafe fn birth_unbanded_row(
     let Some(infos) = seed_bodies(seed) else {
         return false;
     };
-    let mut record = ShapeRecord::plain_seed_template().with_seed_row(
-        seed.list as u64,
-        n,
-        seed_live(seed),
-        seed.rep,
-        node,
-        id,
-        word,
-        colour,
-        store,
-    );
+    let mut record =
+        ShapeRecord::plain_seed_template().with_seed_row(perry_abi::shape_record::PlainSeed {
+            keys: seed.list as u64,
+            count: n,
+            live: seed_live(seed),
+            rep: seed.rep,
+            node,
+            id,
+            word,
+            colour_mask: colour,
+            colour_store_mask: store,
+        });
     record = with_seed_bodies(record, seed, &infos, adopted);
     if index_keys {
         record.refresh_key_list_facts(&facts);
@@ -639,14 +640,14 @@ pub(crate) unsafe fn birth_unbanded_row(
         }
         inner.family_append_fresh(node, seed.list as u64, word);
     }
-    if ck::seed_image_verifies() {
-        if let Some(what) = born_record_differs(seed, entry, word, &infos) {
-            eprintln!(
-                "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
-                word.0
-            );
-            ck::broken_seed_image("a born unbanded seed record differs");
-        }
+    if ck::seed_image_verifies()
+        && let Some(what) = born_record_differs(seed, entry, word, &infos)
+    {
+        eprintln!(
+            "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
+            word.0
+        );
+        ck::broken_seed_image("a born unbanded seed record differs");
     }
     true
 }
@@ -1026,14 +1027,40 @@ mod tests {
                     if !crate::object::field_rep::is_valid_with_special(rep, 0) {
                         continue;
                     }
-                    let born =
-                        template.with_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                    let born = template.with_seed_row(perry_abi::shape_record::PlainSeed {
+                        keys: list,
+                        count: n,
+                        live,
+                        rep,
+                        node,
+                        id,
+                        word,
+                        ..Default::default()
+                    });
                     let stamped = ShapeRecord::plain_seed_list_templates()[usize::from(n <= live)]
-                        .with_plain_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                        .with_plain_row(perry_abi::shape_record::PlainSeed {
+                            keys: list,
+                            count: n,
+                            live,
+                            rep,
+                            node,
+                            id,
+                            word,
+                            ..Default::default()
+                        });
                     assert_eq!(stamped, born, "plain row n={n} live={live} rep={rep:#x}");
                     // R-ROW-IMAGE: the driver's image row is the stamped record.
                     let image = ShapeRecord::from_abi(perry_abi::shape_record::plain_seed_row(
-                        list, n, live, rep, node, id, word, [0; 2], [0; 2],
+                        perry_abi::shape_record::PlainSeed {
+                            keys: list,
+                            count: n,
+                            live,
+                            rep,
+                            node,
+                            id,
+                            word,
+                            ..Default::default()
+                        },
                     ));
                     assert_eq!(image, stamped, "image row n={n} live={live} rep={rep:#x}");
                     let mut fresh =
@@ -1047,17 +1074,15 @@ mod tests {
                     assert_eq!(born, computed, "n={n} live={live} rep={rep:#x}");
                     use perry_abi::facts as f;
                     let row = f::integrity_facts_key(
-                        f::facts_finish(f::facts_fold_scalars(
-                            f::list_identity(node, list),
-                            n,
-                            live,
-                            0,
-                            ShapeObjectKind::Ordinary.code(),
-                            0,
-                            f::PROTO_ID_DEFAULT,
-                            0,
+                        f::facts_finish(f::facts_fold_scalars(f::ScalarFacts {
+                            list: f::list_identity(node, list),
+                            logical_key_count: n,
+                            live_inline_slot_count: live,
+                            kind_code: ShapeObjectKind::Ordinary.code(),
+                            proto_id: f::PROTO_ID_DEFAULT,
                             rep,
-                        )),
+                            ..Default::default()
+                        })),
                         0,
                     );
                     assert_eq!(
@@ -1108,7 +1133,16 @@ mod tests {
                     row::keyless_class_row(class_id, live, id, word)
                 } else {
                     row::on_class(
-                        row::plain_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]),
+                        row::plain_seed_row(perry_abi::shape_record::PlainSeed {
+                            keys: list,
+                            count: n,
+                            live,
+                            rep,
+                            node,
+                            id,
+                            word,
+                            ..Default::default()
+                        }),
                         class_id,
                     )
                 });
@@ -1119,17 +1153,15 @@ mod tests {
             assert_ne!(image(CID + 1), computed, "n={n} live={live}: another class");
             use perry_abi::facts as f;
             let facts = f::integrity_facts_key(
-                f::facts_finish(f::facts_fold_scalars(
-                    f::list_identity(node, list),
-                    n,
-                    live,
-                    0,
-                    ShapeObjectKind::Ordinary.code(),
-                    0,
-                    pid,
-                    0,
+                f::facts_finish(f::facts_fold_scalars(f::ScalarFacts {
+                    list: f::list_identity(node, list),
+                    logical_key_count: n,
+                    live_inline_slot_count: live,
+                    kind_code: ShapeObjectKind::Ordinary.code(),
+                    proto_id: pid,
                     rep,
-                )),
+                    ..Default::default()
+                })),
                 0,
             );
             assert_eq!(
@@ -1158,7 +1190,15 @@ mod tests {
             use perry_abi::shape_record as row;
             let mut record = ShapeRecord::from_abi(if keyed {
                 row::on_class(
-                    row::plain_seed_row(list, 2, 2, 0, node, id, word, [0; 2], [0; 2]),
+                    row::plain_seed_row(perry_abi::shape_record::PlainSeed {
+                        keys: list,
+                        count: 2,
+                        live: 2,
+                        node,
+                        id,
+                        word,
+                        ..Default::default()
+                    }),
                     cid,
                 )
             } else {
@@ -1284,11 +1324,28 @@ mod tests {
         let id = ShapeId(word.0.wrapping_add(0x10000));
         let image = |live| {
             ShapeRecord::from_abi(perry_abi::shape_record::plain_seed_row(
-                0x1000, 2, live, 0, 5, id, word, [0; 2], [0; 2],
+                perry_abi::shape_record::PlainSeed {
+                    keys: 0x1000,
+                    count: 2,
+                    live,
+                    node: 5,
+                    id,
+                    word,
+                    ..Default::default()
+                },
             ))
         };
-        let stamped = ShapeRecord::plain_seed_list_templates()[1]
-            .with_plain_row(0x1000, 2, 2, 0, 5, id, word, [0; 2], [0; 2]);
+        let stamped = ShapeRecord::plain_seed_list_templates()[1].with_plain_row(
+            perry_abi::shape_record::PlainSeed {
+                keys: 0x1000,
+                count: 2,
+                live: 2,
+                node: 5,
+                id,
+                word,
+                ..Default::default()
+            },
+        );
         assert_eq!(image_row_differs(&[1], 0, Some(image(2)), &stamped), None);
         assert_eq!(
             image_row_differs(&[1], 0, Some(image(3)), &stamped),

@@ -368,7 +368,7 @@ fn initialize_collator_options(
     let ignore_punct = get_bool_option(current_options(), "ignorePunctuation")
         .unwrap_or_else(|| date_collator::default_ignore_punctuation(locale, &usage));
     let (resolved_locale, collation, numeric, case_first) =
-        resolve_collator_locale(&locale, collation_opt, numeric_opt, case_first_opt, &usage);
+        resolve_collator_locale(locale, collation_opt, numeric_opt, case_first_opt, &usage);
     date_collator::CollatorCompareOptions {
         locale: resolved_locale,
         usage,
@@ -1118,12 +1118,12 @@ fn make_instance_this(
             // `resolvedOptions` when the resolved pattern has an hour field.
             let hour12 = get_bool_option(opts.get_nanbox_f64(), "hour12");
             let hour_cycle_option = get_option_string(opts.get_nanbox_f64(), "hourCycle");
-            if let Some(ref hc) = hour_cycle_option {
-                if !["h11", "h12", "h23", "h24"].contains(&hc.as_str()) {
-                    throw_range_error(&format!(
-                        "Value {hc} out of range for Intl options property hourCycle"
-                    ));
-                }
+            if let Some(ref hc) = hour_cycle_option
+                && !["h11", "h12", "h23", "h24"].contains(&hc.as_str())
+            {
+                throw_range_error(&format!(
+                    "Value {hc} out of range for Intl options property hourCycle"
+                ));
             }
             let resolved = resolve_date_time_locale(
                 &locale,
@@ -1290,20 +1290,20 @@ fn make_instance_this(
             // dateStyle / timeStyle have no default (an absent style stays absent
             // in `resolvedOptions`); an out-of-range value is a RangeError.
             let date_style = get_option_string(opts.get_nanbox_f64(), "dateStyle");
-            if let Some(ref ds) = date_style {
-                if !["full", "long", "medium", "short"].contains(&ds.as_str()) {
-                    throw_range_error(&format!(
-                        "Value {ds} out of range for Intl options property dateStyle"
-                    ));
-                }
+            if let Some(ref ds) = date_style
+                && !["full", "long", "medium", "short"].contains(&ds.as_str())
+            {
+                throw_range_error(&format!(
+                    "Value {ds} out of range for Intl options property dateStyle"
+                ));
             }
             let time_style = get_option_string(opts.get_nanbox_f64(), "timeStyle");
-            if let Some(ref ts) = time_style {
-                if !["full", "long", "medium", "short"].contains(&ts.as_str()) {
-                    throw_range_error(&format!(
-                        "Value {ts} out of range for Intl options property timeStyle"
-                    ));
-                }
+            if let Some(ref ts) = time_style
+                && !["full", "long", "medium", "short"].contains(&ts.as_str())
+            {
+                throw_range_error(&format!(
+                    "Value {ts} out of range for Intl options property timeStyle"
+                ));
             }
             let has_style = date_style.is_some() || time_style.is_some();
             // ECMA-402 §11.1.2 step 35.b: combining a style with any explicit

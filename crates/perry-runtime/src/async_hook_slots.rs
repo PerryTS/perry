@@ -74,19 +74,19 @@ static ADOPT_ASYNC_RESOURCE_PROTOTYPE: Hook<fn(*mut ObjectHeader) -> *mut Object
 pub fn adopt_async_resource_prototype(proto: *mut ObjectHeader) -> *mut ObjectHeader {
     ADOPT_ASYNC_RESOURCE_PROTOTYPE
         .get()
-        .map_or_else(|| proto, |f| f(proto))
+        .map_or(proto, |f| f(proto))
 }
 
 static AFTER: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn after(async_id: u64) {
-    AFTER.get().map_or_else(|| (), |f| f(async_id))
+    AFTER.get().map_or((), |f| f(async_id))
 }
 
 static AFTER_PROMISE: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn after_promise(async_id: u64) {
-    AFTER_PROMISE.get().map_or_else(|| (), |f| f(async_id))
+    AFTER_PROMISE.get().map_or((), |f| f(async_id))
 }
 
 static ASYNC_LOCAL_STORAGE_STATIC_SNAPSHOT_VALUE: Hook<fn() -> f64> = Hook::empty();
@@ -100,9 +100,7 @@ pub fn async_local_storage_static_snapshot_value() -> f64 {
 static BEFORE: Hook<fn(u64, u64)> = Hook::empty();
 #[inline]
 pub fn before(async_id: u64, trigger_async_id: u64) {
-    BEFORE
-        .get()
-        .map_or_else(|| (), |f| f(async_id, trigger_async_id))
+    BEFORE.get().map_or((), |f| f(async_id, trigger_async_id))
 }
 
 static BEFORE_PROMISE: Hook<fn(u64, u64)> = Hook::empty();
@@ -110,7 +108,7 @@ static BEFORE_PROMISE: Hook<fn(u64, u64)> = Hook::empty();
 pub fn before_promise(async_id: u64, trigger_async_id: u64) {
     BEFORE_PROMISE
         .get()
-        .map_or_else(|| (), |f| f(async_id, trigger_async_id))
+        .map_or((), |f| f(async_id, trigger_async_id))
 }
 
 static BEFORE_SCHEDULED: Hook<fn(u64, u64, f64)> = Hook::empty();
@@ -118,7 +116,7 @@ static BEFORE_SCHEDULED: Hook<fn(u64, u64, f64)> = Hook::empty();
 pub fn before_scheduled(async_id: u64, trigger_async_id: u64, resource: f64) {
     BEFORE_SCHEDULED
         .get()
-        .map_or_else(|| (), |f| f(async_id, trigger_async_id, resource))
+        .map_or((), |f| f(async_id, trigger_async_id, resource))
 }
 
 static DEFER_DESTROY_AFTER_CHECK_TURNS: Hook<fn(u64, u32)> = Hook::empty();
@@ -126,58 +124,56 @@ static DEFER_DESTROY_AFTER_CHECK_TURNS: Hook<fn(u64, u32)> = Hook::empty();
 pub fn defer_destroy_after_check_turns(async_id: u64, check_turns: u32) {
     DEFER_DESTROY_AFTER_CHECK_TURNS
         .get()
-        .map_or_else(|| (), |f| f(async_id, check_turns))
+        .map_or((), |f| f(async_id, check_turns))
 }
 
 static DESTROY: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn destroy(async_id: u64) {
-    DESTROY.get().map_or_else(|| (), |f| f(async_id))
+    DESTROY.get().map_or((), |f| f(async_id))
 }
 
 static DESTROY_SCHEDULED: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn destroy_scheduled(async_id: u64) {
-    DESTROY_SCHEDULED.get().map_or_else(|| (), |f| f(async_id))
+    DESTROY_SCHEDULED.get().map_or((), |f| f(async_id))
 }
 
 static DRAIN_GC_DESTROY_QUEUE: Hook<fn() -> i32> = Hook::empty();
 #[inline]
 pub fn drain_gc_destroy_queue() -> i32 {
-    DRAIN_GC_DESTROY_QUEUE.get().map_or_else(|| 0, |f| f())
+    DRAIN_GC_DESTROY_QUEUE.get().map_or(0, |f| f())
 }
 
 static ENQUEUE_GC_DESTROY: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn enqueue_gc_destroy(async_id: u64) {
-    ENQUEUE_GC_DESTROY.get().map_or_else(|| (), |f| f(async_id))
+    ENQUEUE_GC_DESTROY.get().map_or((), |f| f(async_id))
 }
 
 static EXECUTION_ASYNC_ID_U64: Hook<fn() -> u64> = Hook::empty();
 #[inline]
 pub fn execution_async_id_u64() -> u64 {
-    EXECUTION_ASYNC_ID_U64.get().map_or_else(|| 1, |f| f())
+    EXECUTION_ASYNC_ID_U64.get().map_or(1, |f| f())
 }
 
 static GC_DESTROY_WORK_PENDING: Hook<fn() -> bool> = Hook::empty();
 #[inline]
 pub fn gc_destroy_work_pending() -> bool {
-    GC_DESTROY_WORK_PENDING.get().map_or_else(|| false, |f| f())
+    GC_DESTROY_WORK_PENDING.get().is_some_and(|f| f())
 }
 
 static INIT_ESM_EVALUATION_PROMISE: Hook<fn()> = Hook::empty();
 #[inline]
 pub fn init_esm_evaluation_promise() {
-    INIT_ESM_EVALUATION_PROMISE
-        .get()
-        .map_or_else(|| (), |f| f())
+    INIT_ESM_EVALUATION_PROMISE.get().map_or((), |f| f())
 }
 
 static INIT_RESOURCE: Hook<fn(&str, f64, bool) -> AsyncResourceIds> = Hook::empty();
 #[inline]
 pub fn init_resource(type_name: &str, resource: f64, force_allocate: bool) -> AsyncResourceIds {
-    INIT_RESOURCE.get().map_or_else(
-        || AsyncResourceIds {
+    INIT_RESOURCE.get().map_or(
+        AsyncResourceIds {
             async_id: 0,
             trigger_async_id: 0,
         },
@@ -194,10 +190,10 @@ pub fn init_resource_with_trigger(
     force_allocate: bool,
     trigger_async_id: u64,
 ) -> AsyncResourceIds {
-    INIT_RESOURCE_WITH_TRIGGER.get().map_or_else(
-        || AsyncResourceIds {
+    INIT_RESOURCE_WITH_TRIGGER.get().map_or(
+        AsyncResourceIds {
             async_id: 0,
-            trigger_async_id: trigger_async_id,
+            trigger_async_id,
         },
         |f| f(type_name, resource, force_allocate, trigger_async_id),
     )
@@ -211,8 +207,8 @@ pub fn init_scheduled_resource(
     resource: f64,
     trigger_async_id: Option<u64>,
 ) -> AsyncResourceIds {
-    INIT_SCHEDULED_RESOURCE.get().map_or_else(
-        || AsyncResourceIds {
+    INIT_SCHEDULED_RESOURCE.get().map_or(
+        AsyncResourceIds {
             async_id: 0,
             trigger_async_id: 0,
         },
@@ -258,7 +254,7 @@ static JS_ASYNC_HOOKS_OWNED_PROVIDER_DESTROY: Hook<extern "C" fn(f64)> = Hook::e
 pub extern "C" fn js_async_hooks_owned_provider_destroy(resource: f64) {
     JS_ASYNC_HOOKS_OWNED_PROVIDER_DESTROY
         .get()
-        .map_or_else(|| (), |f| f(resource))
+        .map_or((), |f| f(resource))
 }
 
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_EMIT_INIT: Hook<extern "C" fn(f64)> = Hook::empty();
@@ -266,7 +262,7 @@ static JS_ASYNC_HOOKS_OWNED_PROVIDER_EMIT_INIT: Hook<extern "C" fn(f64)> = Hook:
 pub extern "C" fn js_async_hooks_owned_provider_emit_init(resource: f64) {
     JS_ASYNC_HOOKS_OWNED_PROVIDER_EMIT_INIT
         .get()
-        .map_or_else(|| (), |f| f(resource))
+        .map_or((), |f| f(resource))
 }
 
 static JS_ASYNC_HOOKS_OWNED_PROVIDER_NEW: Hook<unsafe extern "C" fn(*const u8, usize, u64) -> f64> =
@@ -288,7 +284,7 @@ static JS_ASYNC_HOOKS_PROVIDER_DEFER_DESTROY: Hook<extern "C" fn(u64, u32)> = Ho
 pub extern "C" fn js_async_hooks_provider_defer_destroy(async_id: u64, check_turns: u32) {
     JS_ASYNC_HOOKS_PROVIDER_DEFER_DESTROY
         .get()
-        .map_or_else(|| (), |f| f(async_id, check_turns))
+        .map_or((), |f| f(async_id, check_turns))
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_DESTROY: Hook<extern "C" fn(u64)> = Hook::empty();
@@ -296,7 +292,7 @@ static JS_ASYNC_HOOKS_PROVIDER_DESTROY: Hook<extern "C" fn(u64)> = Hook::empty()
 pub extern "C" fn js_async_hooks_provider_destroy(async_id: u64) {
     JS_ASYNC_HOOKS_PROVIDER_DESTROY
         .get()
-        .map_or_else(|| (), |f| f(async_id))
+        .map_or((), |f| f(async_id))
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_INIT: Hook<unsafe extern "C" fn(*const u8, usize) -> u64> =
@@ -305,7 +301,7 @@ static JS_ASYNC_HOOKS_PROVIDER_INIT: Hook<unsafe extern "C" fn(*const u8, usize)
 pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64 {
     JS_ASYNC_HOOKS_PROVIDER_INIT
         .get()
-        .map_or_else(|| 0, |f| unsafe { f(type_ptr, type_len) })
+        .map_or(0, |f| unsafe { f(type_ptr, type_len) })
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_INIT_WITH_TRIGGER: Hook<
@@ -319,7 +315,7 @@ pub unsafe extern "C" fn js_async_hooks_provider_init_with_trigger(
 ) -> u64 {
     JS_ASYNC_HOOKS_PROVIDER_INIT_WITH_TRIGGER
         .get()
-        .map_or_else(|| 0, |f| unsafe { f(type_ptr, type_len, trigger_async_id) })
+        .map_or(0, |f| unsafe { f(type_ptr, type_len, trigger_async_id) })
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_LEAVE: Hook<extern "C" fn(u64)> = Hook::empty();
@@ -327,7 +323,7 @@ static JS_ASYNC_HOOKS_PROVIDER_LEAVE: Hook<extern "C" fn(u64)> = Hook::empty();
 pub extern "C" fn js_async_hooks_provider_leave(async_id: u64) {
     JS_ASYNC_HOOKS_PROVIDER_LEAVE
         .get()
-        .map_or_else(|| (), |f| f(async_id))
+        .map_or((), |f| f(async_id))
 }
 
 static JS_ASYNC_HOOKS_PROVIDER_RUN_CATCHING: Hook<
@@ -493,7 +489,7 @@ static JS_ASYNC_RESOURCE_RUNTIME_ASYNC_ID: Hook<extern "C" fn(i64) -> u64> = Hoo
 pub extern "C" fn js_async_resource_runtime_async_id(handle: i64) -> u64 {
     JS_ASYNC_RESOURCE_RUNTIME_ASYNC_ID
         .get()
-        .map_or_else(|| 0, |f| f(handle))
+        .map_or(0, |f| f(handle))
 }
 
 static JS_ASYNC_RESOURCE_SET_EVENT_EMITTER: Hook<extern "C" fn(i64, i64)> = Hook::empty();
@@ -501,7 +497,7 @@ static JS_ASYNC_RESOURCE_SET_EVENT_EMITTER: Hook<extern "C" fn(i64, i64)> = Hook
 pub extern "C" fn js_async_resource_set_event_emitter(handle: i64, event_emitter: i64) {
     JS_ASYNC_RESOURCE_SET_EVENT_EMITTER
         .get()
-        .map_or_else(|| (), |f| f(handle, event_emitter))
+        .map_or((), |f| f(handle, event_emitter))
 }
 
 static JS_ASYNC_RESOURCE_STATIC_BIND_METHOD: Hook<
@@ -547,30 +543,28 @@ pub extern "C" fn js_async_resource_trigger_async_id(handle: i64) -> f64 {
 static LEAVE_RESOURCE_SCOPE: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn leave_resource_scope(async_id: u64) {
-    LEAVE_RESOURCE_SCOPE
-        .get()
-        .map_or_else(|| (), |f| f(async_id))
+    LEAVE_RESOURCE_SCOPE.get().map_or((), |f| f(async_id))
 }
 
 static PROMISE_HOOKS_ACTIVE: Hook<fn() -> bool> = Hook::empty();
 #[inline]
 pub fn promise_hooks_active() -> bool {
-    PROMISE_HOOKS_ACTIVE.get().map_or_else(|| false, |f| f())
+    PROMISE_HOOKS_ACTIVE.get().is_some_and(|f| f())
 }
 
 static PROMISE_RESOLVE: Hook<fn(u64)> = Hook::empty();
 #[inline]
 pub fn promise_resolve(async_id: u64) {
-    PROMISE_RESOLVE.get().map_or_else(|| (), |f| f(async_id))
+    PROMISE_RESOLVE.get().map_or((), |f| f(async_id))
 }
 
 static RESERVE_RESOURCE_IDS: Hook<fn(u64) -> AsyncResourceIds> = Hook::empty();
 #[inline]
 pub fn reserve_resource_ids(trigger_async_id: u64) -> AsyncResourceIds {
-    RESERVE_RESOURCE_IDS.get().map_or_else(
-        || AsyncResourceIds {
+    RESERVE_RESOURCE_IDS.get().map_or(
+        AsyncResourceIds {
             async_id: 0,
-            trigger_async_id: trigger_async_id,
+            trigger_async_id,
         },
         |f| f(trigger_async_id),
     )
@@ -581,21 +575,19 @@ static RESOLVE_ASYNC_RESOURCE_HANDLE: Hook<fn(i64) -> Option<i64>> = Hook::empty
 pub fn resolve_async_resource_handle(receiver: i64) -> Option<i64> {
     RESOLVE_ASYNC_RESOURCE_HANDLE
         .get()
-        .map_or_else(|| None, |f| f(receiver))
+        .and_then(|f| f(receiver))
 }
 
 static SCAN_ASYNC_HOOKS_ROOTS: Hook<fn(&mut dyn FnMut(f64))> = Hook::empty();
 #[inline]
 pub fn scan_async_hooks_roots(mark: &mut dyn FnMut(f64)) {
-    SCAN_ASYNC_HOOKS_ROOTS.get().map_or_else(|| (), |f| f(mark))
+    SCAN_ASYNC_HOOKS_ROOTS.get().map_or((), |f| f(mark))
 }
 
 static SCAN_ASYNC_HOOKS_ROOTS_MUT: Hook<fn(&mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
 #[inline]
 pub fn scan_async_hooks_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    SCAN_ASYNC_HOOKS_ROOTS_MUT
-        .get()
-        .map_or_else(|| (), |f| f(visitor))
+    SCAN_ASYNC_HOOKS_ROOTS_MUT.get().map_or((), |f| f(visitor))
 }
 
 static TRY_ENTER_RESOURCE_SCOPE_AT: Hook<
@@ -608,7 +600,7 @@ pub fn try_enter_resource_scope_at(
 ) -> Result<(), crate::exception::Caught> {
     TRY_ENTER_RESOURCE_SCOPE_AT
         .get()
-        .map_or_else(|| Ok(()), |f| f(mark, ids))
+        .map_or(Ok(()), |f| f(mark, ids))
 }
 
 static TRY_LEAVE_RESOURCE_SCOPE: Hook<fn(u64) -> Result<(), crate::exception::Caught>> =
@@ -617,13 +609,13 @@ static TRY_LEAVE_RESOURCE_SCOPE: Hook<fn(u64) -> Result<(), crate::exception::Ca
 pub fn try_leave_resource_scope(async_id: u64) -> Result<(), crate::exception::Caught> {
     TRY_LEAVE_RESOURCE_SCOPE
         .get()
-        .map_or_else(|| Ok(()), |f| f(async_id))
+        .map_or(Ok(()), |f| f(async_id))
 }
 
 static UNWIND_EXECUTION_SCOPE: Hook<fn()> = Hook::empty();
 #[inline]
 pub fn unwind_execution_scope() {
-    UNWIND_EXECUTION_SCOPE.get().map_or_else(|| (), |f| f())
+    UNWIND_EXECUTION_SCOPE.get().map_or((), |f| f())
 }
 
 type Callback = unsafe fn(*mut ()) -> f64;
@@ -692,7 +684,7 @@ pub fn run_provider_completion(type_name: &'static str, callback: impl FnOnce() 
 
 static RUN_RESOURCE_SCOPE: Hook<unsafe fn(AsyncResourceIds, *mut (), Callback) -> ()> =
     Hook::empty();
-pub fn run_resource_scope(ids: AsyncResourceIds, callback: impl FnOnce()) -> () {
+pub fn run_resource_scope(ids: AsyncResourceIds, callback: impl FnOnce()) {
     let Some(run) = RUN_RESOURCE_SCOPE.get() else {
         return callback();
     };
@@ -842,9 +834,7 @@ pub(crate) mod resource_state {
     static FINALIZE: Hook<unsafe fn(*mut ResourceState, bool)> = Hook::empty();
     #[inline]
     pub unsafe fn finalize(state: *mut ResourceState, notify: bool) {
-        FINALIZE
-            .get()
-            .map_or_else(|| (), |f| unsafe { f(state, notify) })
+        FINALIZE.get().map_or((), |f| unsafe { f(state, notify) })
     }
     /// `finalize(state, false)` for the thread-exit walk of the heap. It reads
     /// the slot as it stands (`Hook::peek`): the unit-test fallback of
@@ -860,13 +850,13 @@ pub(crate) mod resource_state {
     static GET: Hook<fn(u64) -> Option<*mut ResourceState>> = Hook::empty();
     #[inline]
     pub fn get(id: u64) -> Option<*mut ResourceState> {
-        GET.get().map_or_else(|| None, |f| f(id))
+        GET.get().and_then(|f| f(id))
     }
 
     static SCAN_TOKEN: Hook<fn(&mut u64, &mut crate::gc::RuntimeRootVisitor<'_>)> = Hook::empty();
     #[inline]
     pub fn scan_token(id: &mut u64, visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-        SCAN_TOKEN.get().map_or_else(|| (), |f| f(id, visitor))
+        SCAN_TOKEN.get().map_or((), |f| f(id, visitor))
     }
 
     pub(super) fn install() {

@@ -477,13 +477,13 @@ pub(super) fn pointer_scope_store_ir() -> String {
                 *ty = Type::Any;
                 *init = Some(Expr::String("before".into()));
             }
-            if *id == 9 {
-                if let Some(Expr::Closure { body, .. }) = init {
-                    *body = vec![
-                        Stmt::Expr(Expr::LocalSet(10, Box::new(Expr::LocalGet(11)))),
-                        Stmt::Return(Some(Expr::LocalGet(10)), 0),
-                    ];
-                }
+            if *id == 9
+                && let Some(Expr::Closure { body, .. }) = init
+            {
+                *body = vec![
+                    Stmt::Expr(Expr::LocalSet(10, Box::new(Expr::LocalGet(11)))),
+                    Stmt::Return(Some(Expr::LocalGet(10)), 0),
+                ];
             }
         }
     }

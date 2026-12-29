@@ -239,7 +239,7 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
         // Only scalar old-address observations cross collection. Both handles
         // reload after the same real copying minor, before any dereference.
         let ((_, moved_closure), moved_receiver) = second.across_mut::<ObjectHeader, _>(|| {
-            b.across_mut::<closure::ClosureHeader, _>(|| gc::gc_collect_minor())
+            b.across_mut::<closure::ClosureHeader, _>(gc::gc_collect_minor)
         });
         assert!(
             crate::gc::kept_in_place(moved_receiver as usize, original_receiver),
@@ -286,7 +286,7 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
                 1,
             )
         });
-        let (_, moved_receiver) = second.across_mut::<ObjectHeader, _>(|| gc::gc_collect_minor());
+        let (_, moved_receiver) = second.across_mut::<ObjectHeader, _>(gc::gc_collect_minor);
         field_rep_store::assert_field_rep_lanes(
             moved_receiver,
             shapes::object_shape_record(moved_receiver),
@@ -485,7 +485,7 @@ fn slow_key_add_with_collections(method_key: &str, collections: u32) {
         });
         // One more evacuation: a stale SPECIAL slot or stamp left in
         // from-space would surface here.
-        let (_, moved) = obj.across_mut::<ObjectHeader, _>(|| gc::gc_collect_minor());
+        let (_, moved) = obj.across_mut::<ObjectHeader, _>(gc::gc_collect_minor);
         assert_eq!(capture_body(slot(moved), closure::JsThis::UNDEFINED), 41.0);
     }
 }

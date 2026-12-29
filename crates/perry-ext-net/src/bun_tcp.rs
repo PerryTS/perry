@@ -248,10 +248,10 @@ unsafe extern "C" fn write(
                 p::undefined(),
             );
         }
-        if count < length {
-            if let Ok(payload) = p::socket_ptr(socket::link(owner.get())) {
-                (*payload).ext.need_drain = true;
-            }
+        if count < length
+            && let Ok(payload) = p::socket_ptr(socket::link(owner.get()))
+        {
+            (*payload).ext.need_drain = true;
         }
         count as f64
     }

@@ -6,7 +6,7 @@ use crate::closure::ClosureHeader;
 
 #[inline(always)]
 unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
-    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
+    crate::array::array_elements_ptr(arr) as *const f64
 }
 
 #[inline(always)]
@@ -727,7 +727,7 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         // length still, and a slot without attributes is the element.
         if before.is_none() && idx < (*arr).capacity && !array_has_element_descriptors_resolved(arr)
         {
-            let value = *(array_elements_ptr(arr) as *const f64).add(idx as usize);
+            let value = *array_elements_ptr(arr).add(idx as usize);
             if value.to_bits() != crate::value::TAG_HOLE {
                 return value;
             }
@@ -1032,9 +1032,7 @@ pub extern "C" fn js_array_flatMap(
                     // read through a stale ArrayHeader pointer.
                     let sub_arr = crate::array::flattenable_array_ptr(sub_rooted.get_nanbox_f64());
                     debug_assert!(!sub_arr.is_null());
-                    let sub_elements =
-                        crate::array::array_elements_ptr(sub_arr as *const ArrayHeader)
-                            as *const f64;
+                    let sub_elements = crate::array::array_elements_ptr(sub_arr) as *const f64;
                     let Some(sub_element) = present_array_element(sub_elements, j) else {
                         continue;
                     };

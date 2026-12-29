@@ -20,7 +20,7 @@ use super::{
 };
 use crate::rooting;
 use crate::type_analysis::is_numeric_expr;
-use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64, PTR};
 
 /// Lower an array literal `[a, b, c, …]`.
 ///
@@ -64,10 +64,10 @@ pub(crate) fn lower_array_literal(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> Res
     // the giant procedural body that made `__33499` fan out under RS4GC (245k
     // instrs / 11,104 allocations → one call over a compact blob). Small const
     // arrays fall through to the fast inline bump-alloc path below.
-    if const_array_descriptor_enabled() {
-        if let Some(v) = try_lower_const_array_descriptor(ctx, elements) {
-            return Ok(v);
-        }
+    if const_array_descriptor_enabled()
+        && let Some(v) = try_lower_const_array_descriptor(ctx, elements)
+    {
+        return Ok(v);
     }
 
     // Evaluate all element expressions *before* allocating, so nested
@@ -98,123 +98,6 @@ pub(crate) fn lower_array_literal(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> Res
         )?;
         Ok(nanbox_pointer_inline(ctx.block(), &arr))
     })
-}
-
-#[cfg(test)]
-mod empty_birth_tests {
-    use perry_hir::{Expr, Function, Module, Stmt, types::Type};
-
-    #[cfg(not(feature = "native-frontend-host"))]
-    #[test]
-    fn empty_literal_uses_the_bump_birth_with_initialized_append_reserve() {
-        let mut hir = Module::new("empty_birth");
-        hir.functions.push(Function {
-            byte_offset: 0,
-            id: 0,
-            name: "empty".into(),
-            type_params: Vec::new(),
-            params: Vec::new(),
-            return_type: Type::Any,
-            body: vec![Stmt::Return(Some(Expr::Array(Vec::new(), None)), 0)],
-            is_async: false,
-            is_generator: false,
-            is_strict: true,
-            is_exported: false,
-            captures: Vec::new(),
-            decorators: Vec::new(),
-            was_plain_async: false,
-            was_unrolled: false,
-            construct_only: false,
-        });
-        let ir = String::from_utf8(
-            crate::compile_module(
-                &hir,
-                crate::CompileOptions {
-                    emit_ir_only: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(
-            ir.contains("arrlit.fast"),
-            "the birth must actually be inline: {ir}"
-        );
-        assert!(
-            !ir.contains("call i64 @js_array_alloc("),
-            "outlined birth: {ir}"
-        );
-        assert!(ir.contains("call ptr @js_inline_arena_slow_alloc("));
-        assert!(
-            ir.contains("store i64 17179869184,"),
-            "length 0, capacity 4: {ir}"
-        );
-        assert_eq!(
-            ir.matches(&format!("store i64 {},", crate::nanbox::TAG_HOLE))
-                .count(),
-            4,
-            "every unused slot must be initialized: {ir}"
-        );
-        assert!(
-            !ir.contains("load volatile i8"),
-            "no birth colour cell is read: {ir}"
-        );
-    }
-
-    /// A literal past the inline limit is born by `js_array_alloc_literal`
-    /// and filled here: element `i` sits `ARRAY_HEADER_SIZE_BYTES + 8 * i`
-    /// past the array head. The offset is derived from the layout constant;
-    /// a hand-typed header size put element 0 on the element-kind word.
-    #[test]
-    fn outlined_literal_fills_slots_after_the_whole_array_header() {
-        let n = super::INLINE_ARRAY_MAX_ELEMENTS + 1;
-        let elements = (0..n).map(|i| Expr::String(format!("s{i}"))).collect();
-        let mut hir = Module::new("outlined_birth");
-        hir.functions.push(Function {
-            byte_offset: 0,
-            id: 0,
-            name: "outlined".into(),
-            type_params: Vec::new(),
-            params: Vec::new(),
-            return_type: Type::Any,
-            body: vec![Stmt::Return(Some(Expr::Array(elements, None)), 0)],
-            is_async: false,
-            is_generator: false,
-            is_strict: true,
-            is_exported: false,
-            captures: Vec::new(),
-            decorators: Vec::new(),
-            was_plain_async: false,
-            was_unrolled: false,
-            construct_only: false,
-        });
-        let ir = String::from_utf8(
-            crate::compile_module(
-                &hir,
-                crate::CompileOptions {
-                    emit_ir_only: true,
-                    ..Default::default()
-                },
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(
-            ir.contains("call i64 @js_array_alloc_literal("),
-            "outlined birth: {ir}"
-        );
-        let header = crate::target_layout::ARRAY_HEADER_SIZE_BYTES;
-        let last = header + 8 * (n as u64 - 1);
-        let slot_at = |offset: u64| {
-            ir.lines().any(|line| {
-                line.contains("getelementptr inbounds i8")
-                    && line.trim_end().ends_with(&format!(", i64 {offset}"))
-            })
-        };
-        assert!(slot_at(header), "slot 0 at +{header}: {ir}");
-        assert!(slot_at(last), "slot {} at +{last}: {ir}", n - 1);
-    }
 }
 
 /// Element count up to which an array is built inline (bump allocation plus N
@@ -661,8 +544,25 @@ pub(crate) fn emit_array_birth<'f>(
     }
 
     if all_numeric_elements {
-        ctx.block()
-            .call(I32, "js_array_mark_numeric_f64_layout", &[(I64, &arr)]);
+        // An element that asked for a layout note is not proven here.
+        let proven = canonical_raw_f64.iter().all(|&raw| raw)
+            && !layout_notes_needed.contains(&true)
+            && n <= perry_abi::PACKED_F64_LOOP_MAX_CAPACITY as usize;
+        if proven {
+            // Every slot holds a plain double by construction, and the birth
+            // is pointer-free: the dense raw-f64 bit is all that is left of
+            // what `js_array_mark_numeric_f64_layout` would establish.
+            let blk = ctx.block();
+            let reserved_ptr = blk.gep(I8, &arr_ptr, &[(I64, "-6")]);
+            let reserved = blk.load(I16, &reserved_ptr);
+            let layout = perry_abi::GC_ARRAY_RAW_F64_LAYOUT.to_string();
+            let flagged = blk.or(I16, &reserved, &layout);
+            // GC_STORE_AUDIT(POINTER_FREE): the header's layout bits are an integer, never an edge.
+            blk.store(I16, &flagged, &reserved_ptr);
+        } else {
+            ctx.block()
+                .call(I32, "js_array_mark_numeric_f64_layout", &[(I64, &arr)]);
+        }
     }
 
     Ok(arr)
@@ -797,4 +697,121 @@ fn try_lower_const_array_descriptor(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> O
         &[(PTR, &global_ref), (I32, &len_str)],
     );
     Some(v)
+}
+
+#[cfg(test)]
+mod empty_birth_tests {
+    use perry_hir::{Expr, Function, Module, Stmt, types::Type};
+
+    #[cfg(not(feature = "native-frontend-host"))]
+    #[test]
+    fn empty_literal_uses_the_bump_birth_with_initialized_append_reserve() {
+        let mut hir = Module::new("empty_birth");
+        hir.functions.push(Function {
+            byte_offset: 0,
+            id: 0,
+            name: "empty".into(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: Type::Any,
+            body: vec![Stmt::Return(Some(Expr::Array(Vec::new(), None)), 0)],
+            is_async: false,
+            is_generator: false,
+            is_strict: true,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+            construct_only: false,
+        });
+        let ir = String::from_utf8(
+            crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            ir.contains("arrlit.fast"),
+            "the birth must actually be inline: {ir}"
+        );
+        assert!(
+            !ir.contains("call i64 @js_array_alloc("),
+            "outlined birth: {ir}"
+        );
+        assert!(ir.contains("call ptr @js_inline_arena_slow_alloc("));
+        assert!(
+            ir.contains("store i64 17179869184,"),
+            "length 0, capacity 4: {ir}"
+        );
+        assert_eq!(
+            ir.matches(&format!("store i64 {},", crate::nanbox::TAG_HOLE))
+                .count(),
+            4,
+            "every unused slot must be initialized: {ir}"
+        );
+        assert!(
+            !ir.contains("load volatile i8"),
+            "no birth colour cell is read: {ir}"
+        );
+    }
+
+    /// A literal past the inline limit is born by `js_array_alloc_literal`
+    /// and filled here: element `i` sits `ARRAY_HEADER_SIZE_BYTES + 8 * i`
+    /// past the array head. The offset is derived from the layout constant;
+    /// a hand-typed header size put element 0 on the element-kind word.
+    #[test]
+    fn outlined_literal_fills_slots_after_the_whole_array_header() {
+        let n = super::INLINE_ARRAY_MAX_ELEMENTS + 1;
+        let elements = (0..n).map(|i| Expr::String(format!("s{i}"))).collect();
+        let mut hir = Module::new("outlined_birth");
+        hir.functions.push(Function {
+            byte_offset: 0,
+            id: 0,
+            name: "outlined".into(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: Type::Any,
+            body: vec![Stmt::Return(Some(Expr::Array(elements, None)), 0)],
+            is_async: false,
+            is_generator: false,
+            is_strict: true,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+            construct_only: false,
+        });
+        let ir = String::from_utf8(
+            crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            ir.contains("call i64 @js_array_alloc_literal("),
+            "outlined birth: {ir}"
+        );
+        let header = crate::target_layout::ARRAY_HEADER_SIZE_BYTES;
+        let last = header + 8 * (n as u64 - 1);
+        let slot_at = |offset: u64| {
+            ir.lines().any(|line| {
+                line.contains("getelementptr inbounds i8")
+                    && line.trim_end().ends_with(&format!(", i64 {offset}"))
+            })
+        };
+        assert!(slot_at(header), "slot 0 at +{header}: {ir}");
+        assert!(slot_at(last), "slot {} at +{last}: {ir}", n - 1);
+    }
 }

@@ -163,9 +163,9 @@ pub fn set_text(handle: i64, light: [f64; 4], dark: [f64; 4]) {
     super::text::set_ns_color(handle, &color(light, dark));
 }
 pub fn set_button_tint(handle: i64, light: [f64; 4], dark: [f64; 4]) {
-    if let Some(view) = super::get_widget(handle) {
-        if let Some(button) = view.downcast_ref::<NSButton>() {
-            button.setContentTintColor(Some(&color(light, dark)));
-        }
+    if let Some(view) = super::get_widget(handle)
+        && let Some(button) = view.downcast_ref::<NSButton>()
+    {
+        button.setContentTintColor(Some(&color(light, dark)));
     }
 }

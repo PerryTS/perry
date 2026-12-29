@@ -228,7 +228,7 @@ fn gap_born_child_stored_between_finalize_and_sweep_survives() {
     let _ = state.take_outcome().expect("cycle should complete");
 
     unsafe {
-        let obj = child as *mut crate::object::ObjectHeader;
+        let obj = child;
         // #8113: `object_type == 1` (the old canary at offset 0) is gone. The
         // shape word replaces it: allocation published a ShapeId into it,
         // so it holds a value in a narrow

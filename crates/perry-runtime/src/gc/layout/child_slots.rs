@@ -260,18 +260,14 @@ impl HeapChildSlotIterator {
                     if DIAGNOSTICS {
                         record_layout_pointer_free_range_skipped(self.payload.slot_count())
                     };
-                    if *raw_numeric_array {
-                        if DIAGNOSTICS {
-                            record_layout_raw_numeric_array_range_skipped(self.payload.slot_count())
-                        };
-                    }
-                    if *raw_numeric_object_slots != 0 {
-                        if DIAGNOSTICS {
-                            record_layout_raw_numeric_object_field_range_skipped(
-                                *raw_numeric_object_slots,
-                            )
-                        };
-                    }
+                    if *raw_numeric_array && DIAGNOSTICS {
+                        record_layout_raw_numeric_array_range_skipped(self.payload.slot_count())
+                    };
+                    if *raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                        record_layout_raw_numeric_object_field_range_skipped(
+                            *raw_numeric_object_slots,
+                        )
+                    };
                     Some(HeapChildSlot::PointerFreeRange(self.payload))
                 }
             }
@@ -283,13 +279,11 @@ impl HeapChildSlotIterator {
             } => {
                 if !*raw_numeric_recorded {
                     *raw_numeric_recorded = true;
-                    if *raw_numeric_object_slots != 0 {
-                        if DIAGNOSTICS {
-                            record_layout_raw_numeric_object_field_range_skipped(
-                                *raw_numeric_object_slots,
-                            )
-                        };
-                    }
+                    if *raw_numeric_object_slots != 0 && DIAGNOSTICS {
+                        record_layout_raw_numeric_object_field_range_skipped(
+                            *raw_numeric_object_slots,
+                        )
+                    };
                 }
                 let index = mask.next_slot_at_or_after(*cursor, self.payload.slot_count())?;
                 *cursor = index + 1;

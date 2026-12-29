@@ -442,7 +442,6 @@ fn cancel_of_errored_readable_returns_a_live_rejection() {
     });
 }
 
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     fn js_abort_controller_new() -> *mut ObjectHeader;
     fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;

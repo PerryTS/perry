@@ -391,11 +391,12 @@ pub(crate) fn refused(total: usize, t: u8) {
         s.runtime[k][0] = s.runtime[k][0].saturating_sub(1);
         s.runtime[k][1] = s.runtime[k][1].saturating_sub(total as u64);
         s.refused += total as u64;
-        if let Some((want, x)) = s.pending {
-            if want == total && x.t == t {
-                s.pending = None;
-                s.carry = Some((want, x));
-            }
+        if let Some((want, x)) = s.pending
+            && want == total
+            && x.t == t
+        {
+            s.pending = None;
+            s.carry = Some((want, x));
         }
     });
 }

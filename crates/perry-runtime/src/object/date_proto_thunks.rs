@@ -219,10 +219,10 @@ pub(crate) fn date_to_json_value(this: f64) -> f64 {
     // Step 3: if the primitive is a Number and is not finite, return null.
     let tv_jsv = crate::value::JSValue::from_bits(tv.to_bits());
     let as_num = if tv_jsv.is_number() { Some(tv) } else { None };
-    if let Some(n) = as_num {
-        if !n.is_finite() {
-            return f64::from_bits(crate::value::TAG_NULL);
-        }
+    if let Some(n) = as_num
+        && !n.is_finite()
+    {
+        return f64::from_bits(crate::value::TAG_NULL);
     }
     // Step 4: a full `Invoke(O, "toISOString")` where `O = ToObject(this)`.
     // This lookup must run for Date instances too: an own `toISOString`
@@ -791,7 +791,7 @@ fn date_to_locale_opts_intl(
     }
     let args = super::global_this::global_this_rest_array_values(rest);
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let locale = args.get(0).copied().unwrap_or(undef);
+    let locale = args.first().copied().unwrap_or(undef);
     let opts = args.get(1).copied().unwrap_or(undef);
     let tz = crate::intl::resolved_date_time_zone(opts);
     let secs = (epoch_ms as i64).div_euclid(1000);

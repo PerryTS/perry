@@ -417,10 +417,10 @@ fn stmt_first_read(stmt: &Stmt, recv: Recv, property: &str) -> Option<u32> {
 }
 
 fn expr_first_read(expr: &Expr, recv: Recv, property: &str) -> Option<u32> {
-    if let Expr::PropertyGet { byte_offset, .. } = expr {
-        if is_target_property(expr, recv, property) {
-            return Some(*byte_offset);
-        }
+    if let Expr::PropertyGet { byte_offset, .. } = expr
+        && is_target_property(expr, recv, property)
+    {
+        return Some(*byte_offset);
     }
     let e = |x: &Expr| expr_first_read(x, recv, property);
     match expr {

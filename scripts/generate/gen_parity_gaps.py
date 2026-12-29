@@ -147,7 +147,7 @@ def parse_manifest():
     if total < MIN_PLAUSIBLE_MANIFEST_ENTRIES:
         sys.exit(
             f"gen_parity_gaps: only parsed {total} manifest entries across "
-            f"{len(MANIFEST_FILES)} file(s) ({', '.join(str(p.relative_to(ROOT)) for p in MANIFEST_FILES)}); "
+            f"{len(MANIFEST_FILES)} file(s) ({', '.join(p.relative_to(ROOT).as_posix() for p in MANIFEST_FILES)}); "
             f"expected at least {MIN_PLAUSIBLE_MANIFEST_ENTRIES}. The manifest was likely split/moved again "
             "and MANIFEST_FILES no longer covers it -- refusing to emit misleadingly-bad gap counts."
         )

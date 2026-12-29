@@ -34,7 +34,7 @@ pub unsafe extern "C" fn perry_gc_set_host_array_growth_v1(table: *const HostArr
     if !host_active()
         || !mutator()
         || table.is_null()
-        || (table as usize) % std::mem::align_of::<HostArrayGrowthV1>() != 0
+        || !(table as usize).is_multiple_of(std::mem::align_of::<HostArrayGrowthV1>())
     {
         return 0;
     }

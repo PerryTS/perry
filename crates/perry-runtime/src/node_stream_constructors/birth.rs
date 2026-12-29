@@ -99,39 +99,33 @@ impl BirthWriteSite {
             return;
         }
         let from = unsafe { crate::object::shapes::object_shape_stamp(obj) };
-        if let Some(memo) = self.0.get().filter(|m| m.from == from) {
-            if chain_shapes(stream, None)
+        if let Some(memo) = self.0.get().filter(|m| m.from == from)
+            && chain_shapes(stream, None)
                 .is_some_and(|(chain, depth)| chain == memo.chain && depth == memo.depth)
-            {
-                if let Some(to) = crate::object::shapes::shape_descriptor_for_word(memo.to) {
-                    // SAFETY: this site's exact historical successor is still
-                    // present, and the complete predecessor guard matched.
-                    if unsafe {
-                        crate::object::shapes::install_cached_object_shape_transition(
+            && let Some(to) = crate::object::shapes::shape_descriptor_for_word(memo.to)
+        {
+            // SAFETY: this site's exact historical successor is still
+            // present, and the complete predecessor guard matched.
+            if unsafe {
+                crate::object::shapes::install_cached_object_shape_transition(
+                    obj,
+                    from,
+                    memo.to,
+                    to.keys_view(),
+                )
+            } {
+                if memo.slot < to.live_inline_slot_count {
+                    unsafe {
+                        crate::object::store_object_field_slot(
                             obj,
-                            from,
-                            memo.to,
-                            to.keys_view(),
+                            memo.slot as usize,
+                            value.to_bits(),
                         )
-                    } {
-                        if memo.slot < to.live_inline_slot_count {
-                            unsafe {
-                                crate::object::store_object_field_slot(
-                                    obj,
-                                    memo.slot as usize,
-                                    value.to_bits(),
-                                )
-                            };
-                        } else {
-                            crate::object::overflow_set(
-                                obj as usize,
-                                memo.slot as usize,
-                                value.to_bits(),
-                            );
-                        }
-                        return;
-                    }
+                    };
+                } else {
+                    crate::object::overflow_set(obj as usize, memo.slot as usize, value.to_bits());
                 }
+                return;
             }
         }
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -143,36 +137,34 @@ impl BirthWriteSite {
         let to = unsafe { crate::object::shapes::object_shape_stamp(obj) };
         if let (Some((chain, depth)), Some(record)) =
             (proof, crate::object::shapes::shape_record_for_word(to))
-        {
-            if let Some(slot) = unsafe {
+            && let Some(slot) = unsafe {
                 crate::object::keys_find_property_slot_by_bytes(
                     record.keys_view(),
                     record.logical_key_count(),
                     key.bytes,
                 )
-            } {
-                let descriptor = crate::object::shapes::shape_descriptor_for_word(to).unwrap();
-                let entry = unsafe {
-                    crate::object::key_attrs::keys_entry(descriptor.keys_view().arr(), slot)
-                };
-                if descriptor.integrity_flags != 0
-                    || !crate::object::key_attrs::entry_is_plain_writable_data(entry)
-                {
-                    return;
-                }
-                // The key's position is not its slot after an out-of-order
-                // fill (`shapes_fill_last`).
-                let slot = unsafe {
-                    crate::object::key_attrs::key_storage_slot(descriptor.keys_view().arr(), slot)
-                };
-                self.set_memo(BirthWrite {
-                    from,
-                    to,
-                    slot,
-                    chain,
-                    depth,
-                });
             }
+        {
+            let descriptor = crate::object::shapes::shape_descriptor_for_word(to).unwrap();
+            let entry =
+                unsafe { crate::object::key_attrs::keys_entry(descriptor.keys_view().arr(), slot) };
+            if descriptor.integrity_flags != 0
+                || !crate::object::key_attrs::entry_is_plain_writable_data(entry)
+            {
+                return;
+            }
+            // The key's position is not its slot after an out-of-order
+            // fill (`shapes_fill_last`).
+            let slot = unsafe {
+                crate::object::key_attrs::key_storage_slot(descriptor.keys_view().arr(), slot)
+            };
+            self.set_memo(BirthWrite {
+                from,
+                to,
+                slot,
+                chain,
+                depth,
+            });
         }
     }
 }
@@ -202,14 +194,13 @@ pub(super) fn walk_shapes(mut bits: u64, key: Option<&[u8]>) -> Option<([LayoutW
         chain[depth] = shape;
         depth += 1;
         let keys = record.keys_view();
-        if let Some(key) = key {
-            if let Some(slot) =
+        if let Some(key) = key
+            && let Some(slot) =
                 unsafe { crate::object::keys_find_slot_by_bytes_resolved(keys, keys.count(), key) }
-            {
-                let entry = unsafe { crate::object::key_attrs::keys_entry(keys.arr(), slot) };
-                if !crate::object::key_attrs::entry_is_plain_writable_data(entry) {
-                    return None;
-                }
+        {
+            let entry = unsafe { crate::object::key_attrs::keys_entry(keys.arr(), slot) };
+            if !crate::object::key_attrs::entry_is_plain_writable_data(entry) {
+                return None;
             }
         }
         bits = unsafe { crate::object::shapes::object_prototype_word(proto) };
@@ -233,6 +224,35 @@ macro_rules! stream_birth_field {
     }};
 }
 pub(crate) use stream_birth_field;
+
+/// The shared ordinary Set operation for every constructor field. The engine's
+/// OrdinarySetWithReceiver authority honors inherited accessors and readonly
+/// data; an own-slot proof merely replaces that same operation.
+#[inline(never)]
+pub(crate) fn ordinary_birth_set(
+    stream: f64,
+    key: crate::runtime_state_key::NamedStateKey,
+    value: f64,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let value = scope.root_nanbox_f64(value);
+    let name = key.bytes;
+    let key = crate::string::intern_ascii_literal(name);
+    let key = f64::from_bits(JSValue::string_ptr(key as *mut _).bits());
+    let result = crate::proxy::reflect_ordinary_set_with_receiver(
+        stream.get_nanbox_f64(),
+        key,
+        value.get_nanbox_f64(),
+        stream.get_nanbox_f64(),
+    );
+    if result.to_bits() == TAG_FALSE {
+        crate::collection_iter::throw_type_error(&format!(
+            "Cannot assign to property '{}'",
+            String::from_utf8_lossy(name)
+        ));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,34 +426,5 @@ mod tests {
                 prototype.get_nanbox_f64(),
             );
         }
-    }
-}
-
-/// The shared ordinary Set operation for every constructor field. The engine's
-/// OrdinarySetWithReceiver authority honors inherited accessors and readonly
-/// data; an own-slot proof merely replaces that same operation.
-#[inline(never)]
-pub(crate) fn ordinary_birth_set(
-    stream: f64,
-    key: crate::runtime_state_key::NamedStateKey,
-    value: f64,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let value = scope.root_nanbox_f64(value);
-    let name = key.bytes;
-    let key = crate::string::intern_ascii_literal(name);
-    let key = f64::from_bits(JSValue::string_ptr(key as *mut _).bits());
-    let result = crate::proxy::reflect_ordinary_set_with_receiver(
-        stream.get_nanbox_f64(),
-        key,
-        value.get_nanbox_f64(),
-        stream.get_nanbox_f64(),
-    );
-    if result.to_bits() == TAG_FALSE {
-        crate::collection_iter::throw_type_error(&format!(
-            "Cannot assign to property '{}'",
-            String::from_utf8_lossy(name)
-        ));
     }
 }

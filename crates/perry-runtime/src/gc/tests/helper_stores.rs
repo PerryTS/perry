@@ -178,9 +178,8 @@ fn regex_global_result_array_preserves_young_match_strings() {
         "a large match result is young large storage, traced in place"
     );
     js_shadow_slot_set(0, ptr_bits(result as usize));
-    let elements = unsafe {
-        crate::array::array_elements_ptr(result as *const crate::array::ArrayHeader) as *mut u64
-    };
+    let elements =
+        unsafe { crate::array::array_elements_ptr(result as *const crate::array::ArrayHeader) };
     let first_match = unsafe { (*elements & POINTER_MASK) as usize };
     assert!(crate::pheap::is_young_cell(first_match));
 
@@ -188,7 +187,6 @@ fn regex_global_result_array_preserves_young_match_strings() {
     let result_after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
     let elements_after = unsafe {
         crate::array::array_elements_ptr(result_after as *const crate::array::ArrayHeader)
-            as *mut u64
     };
 
     assert_verified_copied_minor(&trace);

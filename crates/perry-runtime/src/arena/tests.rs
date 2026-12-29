@@ -844,11 +844,11 @@ fn deferred_registration_flush_sites() {
             current = Some(name.clone());
             bodies.push((name, String::new()));
         }
-        if current.is_some() {
-            if let Some(last) = bodies.last_mut() {
-                last.1.push_str(line);
-                last.1.push('\n');
-            }
+        if current.is_some()
+            && let Some(last) = bodies.last_mut()
+        {
+            last.1.push_str(line);
+            last.1.push('\n');
         }
     }
 

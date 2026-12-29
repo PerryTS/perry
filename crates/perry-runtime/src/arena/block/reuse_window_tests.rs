@@ -357,7 +357,10 @@ fn pooled_windows_reuse_commits_pages_before_handing_memory_out() {
         std::ptr::write_bytes(raw, 0xa5, size);
         assert!(block_pool_put(raw, size));
         assert_eq!(advance_block_pool_reuse_window(), 0);
-        assert_eq!(advance_block_pool_reuse_window(), size);
+        assert_eq!(
+            advance_block_pool_reuse_window(),
+            super::super::region::backing_len(size)
+        );
         assert_eq!(
             committed_for_test(raw, size),
             0,
@@ -384,7 +387,10 @@ fn already_discarded_windows_block_commits_even_inside_a_new_pool_window() {
         let size = 2 * BLOCK_SIZE;
         let raw = super::super::region::map(super::super::region::Kind::NurseryBlock, size);
         std::ptr::write_bytes(raw, 0xa5, size);
-        assert_eq!(super::super::region::release(raw, size), size);
+        assert_eq!(
+            super::super::region::release(raw, size),
+            super::super::region::backing_len(size)
+        );
         assert_eq!(committed_for_test(raw, size), 0, "live subject");
         assert!(block_pool_put(raw, size));
         assert_eq!(

@@ -140,16 +140,15 @@ pub(crate) fn class_value_get_field(
     if bits >> 48 != 0x7FFE
         && !super::super::class_registry::CLASS_OBJECT_EVER
             .load(std::sync::atomic::Ordering::Relaxed)
-    {
-        if let Some(value) = unsafe {
+        && let Some(value) = unsafe {
             crate::object::class_value::constructor_property_get(
                 (bits & crate::value::POINTER_MASK) as usize,
                 key,
                 class_id,
             )
-        } {
-            return value;
         }
+    {
+        return value;
     }
     let class_value = crate::object::class_value::boxed_class_word(bits);
     unsafe {
@@ -225,14 +224,14 @@ pub(crate) fn class_value_get_field(
         // the `!name.is_empty()` guard below skips it, so resolve a
         // static accessor named "" here (Test262 accessor-name-static
         // literal-string-empty).
-        if name.is_empty() {
-            if let Some(v) = super::super::class_registry::class_static_accessor_getter_value(
+        if name.is_empty()
+            && let Some(v) = super::super::class_registry::class_static_accessor_getter_value(
                 class_id,
                 name,
                 class_value,
-            ) {
-                return JSValue::from_bits(v.to_bits());
-            }
+            )
+        {
+            return JSValue::from_bits(v.to_bits());
         }
         if !name.is_empty() {
             if super::super::class_registry::class_static_key_deleted(class_id, name) {
@@ -397,14 +396,13 @@ pub(crate) fn class_value_get_field(
             // subclass of a per-evaluation class object reported its
             // BASE's synthesized `.name` (bundled zod:
             // `z.string().constructor.name` gave "ZodType").
-            if !matches!(name, "name" | "length") {
-                if let Some(v) =
+            if !matches!(name, "name" | "length")
+                && let Some(v) =
                     super::super::class_registry::resolve_proto_chain_field(class_id, key)
-                {
-                    if !v.is_undefined() && !v.is_null() {
-                        return v;
-                    }
-                }
+                && !v.is_undefined()
+                && !v.is_null()
+            {
+                return v;
             }
             // #36 / #321: the subclass extends a FUNCTION value
             // (`class Svc extends Context.Tag(id)<...>() {}`). Read the
@@ -436,19 +434,17 @@ pub(crate) fn class_value_get_field(
             if name == "name"
                 && class_id != 0
                 && !super::super::class_registry::class_static_key_deleted(class_id, name)
+                && let Some(cname) = super::super::class_registry::class_name_for_id(class_id)
             {
-                if let Some(cname) = super::super::class_registry::class_name_for_id(class_id) {
-                    let s = crate::string::js_string_from_bytes(cname.as_ptr(), cname.len() as u32);
-                    return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
-                }
+                let s = crate::string::js_string_from_bytes(cname.as_ptr(), cname.len() as u32);
+                return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
             }
             if name == "length"
                 && class_id != 0
                 && !super::super::class_registry::class_static_key_deleted(class_id, name)
+                && let Some(length) = super::super::class_registry::class_length_for_id(class_id)
             {
-                if let Some(length) = super::super::class_registry::class_length_for_id(class_id) {
-                    return JSValue::number(length as f64);
-                }
+                return JSValue::number(length as f64);
             }
             // A class constructor is also a Function object. Reify
             // inherited Function.prototype methods for value reads
@@ -490,7 +486,7 @@ pub(crate) fn class_value_get_field(
             return JSValue::from_bits(constructor.to_bits());
         }
     }
-    return JSValue::undefined();
+    JSValue::undefined()
 }
 
 #[cfg(test)]
@@ -601,24 +597,21 @@ fn get_field_by_name_past_data_probe(
     // Guard hoisted to the call site: an ordinary key is rejected on a length
     // compare and one byte here, so the overwhelmingly common property read
     // makes no call into the private-member path at all.
-    if !super::cannot_be_private_member_name(key) {
-        if let Some(value) = super::private_member_get_by_name(obj, key) {
-            return JSValue::from_bits(value.to_bits());
-        }
+    if !super::cannot_be_private_member_name(key)
+        && let Some(value) = super::private_member_get_by_name(obj, key)
+    {
+        return JSValue::from_bits(value.to_bits());
     }
     // An elements-backed Array-subclass instance answers its indices and
     // `length` from its store; an absent index falls through to the ordinary
     // lookup, which reaches the prototype chain (the shape has no index keys).
-    if let Some(view) = unsafe { crate::array::subclass_elements::own_elements(obj as usize) } {
-        if let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) }
+    if let Some(view) = unsafe { crate::array::subclass_elements::own_elements(obj as usize) }
+        && let Some(elements_key) = unsafe { crate::array::subclass_elements::key_of_header(key) }
             .filter(|k| view.admits(*k))
-        {
-            if let Some(value) =
-                unsafe { crate::array::subclass_elements::get_by_key(view, elements_key) }
-            {
-                return JSValue::from_bits(value.to_bits());
-            }
-        }
+        && let Some(value) =
+            unsafe { crate::array::subclass_elements::get_by_key(view, elements_key) }
+    {
+        return JSValue::from_bits(value.to_bits());
     }
     // #7341: the `.size` arm below calls two helpers that allocate, and every
     // arm AFTER it dereferences `obj` again. Shadow the parameter so that arm
@@ -674,10 +667,11 @@ fn get_field_by_name_past_data_probe(
         } else {
             addr
         };
-        if crate::value::addr_class::is_proxy_cell(raw_addr as usize) && !key.is_null() {
-            if let Some(value) = proxy_receiver_get(raw_addr, key) {
-                return value;
-            }
+        if crate::value::addr_class::is_proxy_cell(raw_addr as usize)
+            && !key.is_null()
+            && let Some(value) = proxy_receiver_get(raw_addr, key)
+        {
+            return value;
         }
     }
     // Megamorphic read stub. Primed below once the lane has proved this
@@ -696,10 +690,10 @@ fn get_field_by_name_past_data_probe(
     // is bumped by the collector at loop-poll cadence, so on a steady read loop
     // it is repeatedly cold and falls through to a shape-index hash lookup.
     unsafe {
-        if let Some(key_bits) = super::super::read_stub::read_stub_key_bits(key) {
-            if let Some(v) = super::super::read_stub::read_stub_lookup(obj, key_bits) {
-                return JSValue::from_bits(v.to_bits());
-            }
+        if let Some(key_bits) = super::super::read_stub::read_stub_key_bits(key)
+            && let Some(v) = super::super::read_stub::read_stub_lookup(obj, key_bits)
+        {
+            return JSValue::from_bits(v.to_bits());
         }
     }
 
@@ -970,17 +964,16 @@ fn get_field_by_name_past_data_probe(
                 } else {
                     ("WeakSet", matches!(name, b"add" | b"has" | b"delete"))
                 };
-                if known && !super::super::own_key_present(obj as *mut ObjectHeader, key) {
-                    if let Ok(method_name) = std::str::from_utf8(name) {
-                        if let Some(v) =
-                            super::super::collection_proto_thunks::collection_proto_method_value(
-                                builtin,
-                                method_name,
-                            )
-                        {
-                            return JSValue::from_bits(v.to_bits());
-                        }
-                    }
+                if known
+                    && !super::super::own_key_present(obj as *mut ObjectHeader, key)
+                    && let Ok(method_name) = std::str::from_utf8(name)
+                    && let Some(v) =
+                        super::super::collection_proto_thunks::collection_proto_method_value(
+                            builtin,
+                            method_name,
+                        )
+                {
+                    return JSValue::from_bits(v.to_bits());
                 }
             }
         }
@@ -999,17 +992,15 @@ fn get_field_by_name_past_data_probe(
                 let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let name_len = (*key).byte_len as usize;
                 let name = std::slice::from_raw_parts(name_ptr, name_len);
-                if let Ok(method_name) = std::str::from_utf8(name) {
-                    if !super::super::own_key_present(obj as *mut ObjectHeader, key) {
-                        if let Some(v) =
-                            super::super::weakref_proto_thunks::weakref_proto_method_value_for(
-                                cid,
-                                method_name,
-                            )
-                        {
-                            return JSValue::from_bits(v.to_bits());
-                        }
-                    }
+                if let Ok(method_name) = std::str::from_utf8(name)
+                    && !super::super::own_key_present(obj as *mut ObjectHeader, key)
+                    && let Some(v) =
+                        super::super::weakref_proto_thunks::weakref_proto_method_value_for(
+                            cid,
+                            method_name,
+                        )
+                {
+                    return JSValue::from_bits(v.to_bits());
                 }
             }
         }
@@ -1086,18 +1077,17 @@ fn get_field_by_name_past_data_probe(
                         // instance with a recorded `[[Prototype]]` (a subclass
                         // instance, a relinked one) reads them through that
                         // chain, not from its kind.
-                        if matches!(key_bytes, b"buffer" | b"BYTES_PER_ELEMENT") {
-                            if let Some(proto_bits) =
+                        if matches!(key_bytes, b"buffer" | b"BYTES_PER_ELEMENT")
+                            && let Some(proto_bits) =
                                 super::super::prototype_chain::object_static_prototype(addr)
-                            {
-                                if proto_bits == crate::value::TAG_NULL {
-                                    return JSValue::undefined();
-                                }
-                                return super::super::prototype_chain::resolve_inherited_field(
-                                    addr, key,
-                                )
-                                .unwrap_or_else(JSValue::undefined);
+                        {
+                            if proto_bits == crate::value::TAG_NULL {
+                                return JSValue::undefined();
                             }
+                            return super::super::prototype_chain::resolve_inherited_field(
+                                addr, key,
+                            )
+                            .unwrap_or_else(JSValue::undefined);
                         }
                         match key_bytes {
                             b"length" => {
@@ -1139,16 +1129,13 @@ fn get_field_by_name_past_data_probe(
                                 // chain, NOT from the per-kind constructor.
                                 if let Some(proto_bits) =
                                     super::super::prototype_chain::object_static_prototype(addr)
+                                    && proto_bits != crate::value::TAG_NULL
+                                    && let Some(inherited) =
+                                        super::super::prototype_chain::resolve_inherited_field(
+                                            addr, key,
+                                        )
                                 {
-                                    if proto_bits != crate::value::TAG_NULL {
-                                        if let Some(inherited) =
-                                            super::super::prototype_chain::resolve_inherited_field(
-                                                addr, key,
-                                            )
-                                        {
-                                            return inherited;
-                                        }
-                                    }
+                                    return inherited;
                                 }
                                 // A user patch on the per-kind prototype
                                 // (`Object.defineProperty(TA.prototype,
@@ -1474,15 +1461,14 @@ fn get_field_by_name_past_data_probe(
                     }
                     // Fresh nested Promise subclasses inherit the same reified
                     // statics as ClassRef receivers (`P.all`, `P.resolve`, ...).
-                    if let Some(name) = name.filter(|name| !name.is_empty()) {
-                        if super::super::promise_parent_in_chain(class_id)
-                            && super::super::is_promise_static_function(name)
-                        {
-                            let value =
-                                super::super::js_promise_static_function_value(name_ptr, name_len);
-                            if value.to_bits() != crate::value::TAG_UNDEFINED {
-                                return JSValue::from_bits(value.to_bits());
-                            }
+                    if let Some(name) = name.filter(|name| !name.is_empty())
+                        && super::super::promise_parent_in_chain(class_id)
+                        && super::super::is_promise_static_function(name)
+                    {
+                        let value =
+                            super::super::js_promise_static_function_value(name_ptr, name_len);
+                        if value.to_bits() != crate::value::TAG_UNDEFINED {
+                            return JSValue::from_bits(value.to_bits());
                         }
                     }
                 }
@@ -1560,24 +1546,26 @@ fn get_field_by_name_past_data_probe(
                     if let Some(value) = crate::object::http_handle_prototype::field(raw, key) {
                         return value;
                     }
-                    if key_bytes == b"constructor" {
-                        if let Some(ctor) = crate::object::fetch_handle_constructor_value(raw) {
-                            return ctor;
-                        }
+                    if key_bytes == b"constructor"
+                        && let Some(ctor) = crate::object::fetch_handle_constructor_value(raw)
+                    {
+                        return ctor;
                     }
                     if let Some(dispatch) = handle_property_dispatch() {
                         let bits = dispatch(raw as i64, key_ptr, key_len);
                         if key_bytes == b"constructor" {
-                            return crate::object::http_handle_prototype::constructor_or_stub(bits);
+                            return crate::object::http_handle_prototype::constructor_or_stub(
+                                raw, bits,
+                            );
                         }
                         // Wall 10 — fall back to a `setPrototypeOf(handle, proto)`
                         // member (Express's augmented `res`/`req`) when the native
                         // dispatch doesn't know the key. See
                         // `handle_proto_inherited_field`.
-                        if bits.to_bits() == crate::value::TAG_UNDEFINED {
-                            if let Some(v) = handle_proto_inherited_field(raw, key) {
-                                return v;
-                            }
+                        if bits.to_bits() == crate::value::TAG_UNDEFINED
+                            && let Some(v) = handle_proto_inherited_field(raw, key)
+                        {
+                            return v;
                         }
                         return JSValue::from_bits(bits.to_bits());
                     }
@@ -1856,13 +1844,13 @@ fn get_field_by_name_past_data_probe(
                         ) {
                             return JSValue::from_bits(v.to_bits());
                         }
-                        if matches!(name_bytes, b"then" | b"catch" | b"finally") {
-                            if let Some(v) = crate::promise::js_promise_bound_method(
+                        if matches!(name_bytes, b"then" | b"catch" | b"finally")
+                            && let Some(v) = crate::promise::js_promise_bound_method(
                                 raw as *mut crate::promise::Promise,
                                 prop,
-                            ) {
-                                return JSValue::from_bits(v.to_bits());
-                            }
+                            )
+                        {
+                            return JSValue::from_bits(v.to_bits());
                         }
                         // `promise.constructor` is the realm's `%Promise%`
                         // (inherited from `Promise.prototype.constructor`). Any
@@ -1920,10 +1908,10 @@ fn get_field_by_name_past_data_probe(
                 let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let name_len = (*key).byte_len as usize;
                 let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-                if let Ok(name) = std::str::from_utf8(name_bytes) {
-                    if let Some(v) = primitive_object_prototype_accessor(name, f) {
-                        return v;
-                    }
+                if let Ok(name) = std::str::from_utf8(name_bytes)
+                    && let Some(v) = primitive_object_prototype_accessor(name, f)
+                {
+                    return v;
                 }
                 if let Some(v) = primitive_builtin_prototype_property(key, f) {
                     return v;
@@ -2081,10 +2069,10 @@ pub(crate) fn primitive_number_get(number: f64, key: *const crate::StringHeader)
             let key_ptr = crate::string::string_data(key);
             let key_len = (*key).byte_len as usize;
             let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-            if let Ok(name) = std::str::from_utf8(key_bytes) {
-                if let Some(v) = primitive_object_prototype_accessor(name, f64::from_bits(bits)) {
-                    return v;
-                }
+            if let Ok(name) = std::str::from_utf8(key_bytes)
+                && let Some(v) = primitive_object_prototype_accessor(name, f64::from_bits(bits))
+            {
+                return v;
             }
             if let Some(v) = primitive_builtin_prototype_property(key, f64::from_bits(bits)) {
                 return v;

@@ -295,7 +295,7 @@ fn owner_and_index_guards_admit_a_call_free_rmw_region_for_numeric_widths() {
 fn effectful_rhs_keeps_the_original_evaluation_order_lowering() {
     let mut body = rmw();
     if let Stmt::Expr(Expr::IndexSet { value, .. }) = &mut body[2] {
-        *value = Box::new(bin(
+        **value = bin(
             BinaryOp::Add,
             index(4, get(5)),
             Expr::Call {
@@ -306,7 +306,7 @@ fn effectful_rhs_keeps_the_original_evaluation_order_lowering() {
                 byte_offset: 0,
                 callee_text: None,
             },
-        ));
+        );
     }
     let ir = ir("Float64Array", body);
     assert!(!ir.contains("indexed.owner.fast"));
@@ -328,7 +328,7 @@ fn fractional_and_unbounded_indices_do_not_receive_an_interval_proof() {
 fn disjoint_owner_scopes_have_dynamic_single_scope_declarations_and_verify() {
     let mut body = rmw();
     if let Stmt::Expr(Expr::IndexSet { value, .. }) = &mut body[2] {
-        *value = Box::new(bin(BinaryOp::Add, index(4, get(5)), index(7, get(3))));
+        **value = bin(BinaryOp::Add, index(4, get(5)), index(7, get(3)));
     }
     let ir = ir("Float64Array", body);
     assert!(ir.contains("call void @llvm.experimental.noalias.scope.decl(metadata"));

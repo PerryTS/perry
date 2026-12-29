@@ -157,24 +157,6 @@ pub(super) fn copied_minor_malloc_sweep_due(trigger_kind: GcTriggerKind) -> bool
     matches!(trigger_kind, GcTriggerKind::MallocCount)
         || malloc_object_count() >= GC_NEXT_MALLOC_TRIGGER.with(|c| c.get())
 }
-
-/// Generational GC (minor collection on every trigger) is now the
-/// default model as of Phase D (v0.5.237). Set `PERRY_GEN_GC=0`,
-/// `=false`, or `=off` to opt out and fall back to the full
-/// mark-sweep — kept as an escape hatch for bisecting GC-related
-/// regressions in user programs.
-///
-/// Why generational is the default now: Phase C (v0.5.222-228) wired
-/// the nursery / old-gen split, write barriers, remembered set, and
-/// non-moving tenuring; Phase C4b (v0.5.229-236) added forwarding
-/// pointer infrastructure, conservative-pinning safety, policy-gated
-/// evacuation, reference rewriting,
-/// idle-block deallocation, and the trigger ceiling that bounds
-/// peak nursery occupancy. The minor-GC path has been the proven-
-/// equivalent default in every regression suite (168 unit tests,
-/// 9 `test_json_*.ts` × 4 mode combos, 18 memory-stability tests)
-/// since C3b landed; flipping the default makes those gains apply
-
 // #854: part of GC full mark-sweep fallback path (PERRY_GEN_GC=0)
 #[cfg(test)]
 pub(super) fn sweep() -> u64 {

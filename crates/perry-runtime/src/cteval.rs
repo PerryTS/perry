@@ -115,7 +115,7 @@ pub unsafe extern "C" fn js_cteval_run(init: extern "C-unwind" fn(), name: *cons
     let capture = std::env::var_os("PERRY_CTEVAL_OUT").is_some();
     *TRIP.lock().unwrap_or_else(|e| e.into_inner()) = None;
     RUNNING.store(capture, Ordering::SeqCst);
-    let outcome = crate::exception::catch_js_throw(|| init());
+    let outcome = crate::exception::catch_js_throw(init);
     RUNNING.store(false, Ordering::SeqCst);
     let trip = TRIP.lock().unwrap_or_else(|e| e.into_inner()).take();
     let why = match (trip, outcome) {

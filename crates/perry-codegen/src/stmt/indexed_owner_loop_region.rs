@@ -747,10 +747,10 @@ pub(in super::super) fn lower(
                 write_back(ctx, *id, &v);
                 continue;
             }
-            if let Number::U(bits) = &value {
-                if crate::expr::int64_local::store_u32(ctx, *id, bits) {
-                    continue;
-                }
+            if let Number::U(bits) = &value
+                && crate::expr::int64_local::store_u32(ctx, *id, bits)
+            {
+                continue;
             }
             if write_back_integer(ctx, *id, *lane, &value) {
                 continue;

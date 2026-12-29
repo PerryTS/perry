@@ -166,10 +166,10 @@ pub extern "C" fn perry_i18n_init(
         target_os = "tvos",
         target_os = "visionos"
     ));
-    if force_log || crate::agent_state::env::std_var_os("PERRY_I18N_DEBUG").is_some() {
-        if let Ok(home) = crate::agent_state::env::std_var("HOME") {
-            let _ = std::fs::write(format!("{}/Documents/i18n-debug.log", home), log.as_bytes());
-        }
+    if (force_log || crate::agent_state::env::std_var_os("PERRY_I18N_DEBUG").is_some())
+        && let Ok(home) = crate::agent_state::env::std_var("HOME")
+    {
+        let _ = std::fs::write(format!("{}/Documents/i18n-debug.log", home), log.as_bytes());
     }
 }
 
@@ -246,18 +246,21 @@ fn detect_system_locale() -> Option<String> {
             //    matter what the environment said. GUI launches (Finder,
             //    SpringBoard, …) don't set these vars, so apps still fall through
             //    to the platform-native detection below.
-            if let Ok(lang) = crate::agent_state::env::std_var("LANGUAGE") {
-                if let Some(first) = lang.split(':').next() {
-                    if !first.is_empty() && first != "C" && first != "POSIX" {
-                        return Some(first.to_string());
-                    }
-                }
+            if let Ok(lang) = crate::agent_state::env::std_var("LANGUAGE")
+                && let Some(first) = lang.split(':').next()
+                && !first.is_empty()
+                && first != "C"
+                && first != "POSIX"
+            {
+                return Some(first.to_string());
             }
             for var in &["LC_ALL", "LC_MESSAGES", "LANG"] {
-                if let Ok(val) = crate::agent_state::env::std_var(var) {
-                    if !val.is_empty() && val != "C" && val != "POSIX" {
-                        return Some(val);
-                    }
+                if let Ok(val) = crate::agent_state::env::std_var(var)
+                    && !val.is_empty()
+                    && val != "C"
+                    && val != "POSIX"
+                {
+                    return Some(val);
                 }
             }
 
@@ -406,15 +409,15 @@ fn detect_apple_locale() -> Option<String> {
             ) -> *const std::ffi::c_void;
         }
 
-        let ns_bundle = objc_getClass(b"NSBundle\0".as_ptr() as *const i8);
+        let ns_bundle = objc_getClass(c"NSBundle".as_ptr().cast());
         if !ns_bundle.is_null() {
-            let main_bundle_sel = sel_registerName(b"mainBundle\0".as_ptr() as *const i8);
+            let main_bundle_sel = sel_registerName(c"mainBundle".as_ptr().cast());
             let bundle = objc_msgSend(ns_bundle, main_bundle_sel);
             if !bundle.is_null() {
-                let pref_sel = sel_registerName(b"preferredLocalizations\0".as_ptr() as *const i8);
+                let pref_sel = sel_registerName(c"preferredLocalizations".as_ptr().cast());
                 let localizations = objc_msgSend(bundle, pref_sel);
                 if !localizations.is_null() {
-                    let first_sel = sel_registerName(b"firstObject\0".as_ptr() as *const i8);
+                    let first_sel = sel_registerName(c"firstObject".as_ptr().cast());
                     let first = objc_msgSend(localizations, first_sel);
                     if let Some(lang) = cfstring_to_string(first as CFStringRef) {
                         return Some(lang);
@@ -473,12 +476,12 @@ fn detect_android_locale() -> Option<String> {
     for prop in props {
         let mut buf = [0u8; 92]; // PROP_VALUE_MAX = 92
         let len = unsafe { __system_property_get(prop.as_ptr(), buf.as_mut_ptr()) };
-        if len > 0 {
-            if let Ok(s) = std::str::from_utf8(&buf[..len as usize]) {
-                let s = s.trim_end_matches('\0');
-                if !s.is_empty() {
-                    return Some(s.to_string());
-                }
+        if len > 0
+            && let Ok(s) = std::str::from_utf8(&buf[..len as usize])
+        {
+            let s = s.trim_end_matches('\0');
+            if !s.is_empty() {
+                return Some(s.to_string());
             }
         }
     }

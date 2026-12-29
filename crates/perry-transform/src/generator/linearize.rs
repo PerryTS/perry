@@ -117,7 +117,7 @@ fn passthrough_yield(result_id: LocalId, kind_id: LocalId, byte_offset: u32) -> 
             }),
             args: vec![Expr::LocalGet(result_id), Expr::LocalGet(kind_id)],
             type_args: vec![],
-            byte_offset: byte_offset,
+            byte_offset,
             callee_text: None,
         })),
         delegate: false,
@@ -279,7 +279,6 @@ fn kind_is(kind_id: LocalId, kind: f64, byte_offset: u32) -> Expr {
 /// result. The read happens unconditionally even at statement level (where the
 /// value is discarded), because a `value` getter that throws must still fire and
 /// reject the generator (test262 yield-star-next-call-value-get-abrupt).
-#[allow(clippy::too_many_arguments)]
 fn emit_yield_star_loop(
     inner: &Expr,
     byte_offset: u32,
@@ -324,7 +323,7 @@ fn emit_yield_star_loop(
         del_next_id,
         Box::new(Expr::PropertyGet {
             byte_end: 0,
-            byte_offset: byte_offset,
+            byte_offset,
             object: Box::new(Expr::LocalGet(del_iter_id)),
             property: "next".to_string(),
         }),
@@ -366,7 +365,7 @@ fn emit_yield_star_loop(
         op: UnaryOp::Not,
         operand: Box::new(Expr::PropertyGet {
             byte_end: 0,
-            byte_offset: byte_offset,
+            byte_offset,
             object: Box::new(Expr::LocalGet(del_result_id)),
             property: "done".to_string(),
         }),
@@ -422,7 +421,7 @@ fn emit_yield_star_loop(
     let del_value_id = alloc_local(next_local_id);
     let inner_value = Expr::PropertyGet {
         byte_end: 0,
-        byte_offset: byte_offset,
+        byte_offset,
         object: Box::new(Expr::LocalGet(del_result_id)),
         property: "value".to_string(),
     };
@@ -662,7 +661,7 @@ pub fn linearize_body(
     current: &mut Vec<Stmt>,
     state_num: &mut u32,
     state_id: LocalId,
-    #[allow(unused_variables)] next_local_id: &mut u32,
+    next_local_id: &mut u32,
     sent_id: LocalId,
     catches: &mut Vec<CatchRoute>,
     finallys: &mut Vec<FinallyRoute>,
@@ -1816,12 +1815,11 @@ pub fn linearize_body(
                 }
                 // Fix then_end → after and else_end → after
                 for state in states.iter_mut() {
-                    if state.num == then_end_state || state.num == else_end_state {
-                        if let StateExit::Goto(ref mut target) = state.exit {
-                            if *target == 0 {
-                                *target = after_state;
-                            }
-                        }
+                    if (state.num == then_end_state || state.num == else_end_state)
+                        && let StateExit::Goto(ref mut target) = state.exit
+                        && *target == 0
+                    {
+                        *target = after_state;
                     }
                 }
             }

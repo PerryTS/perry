@@ -7,16 +7,16 @@ pub(super) struct SymbolAccessorDescriptor {
 }
 
 pub(super) fn clear_symbol_accessor_property(obj_key: usize, sym_key: usize) {
-    if let Some(entry) = unsafe { crate::object::shaped_symbols::entry(obj_key, sym_key) } {
-        if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0 {
-            unsafe {
-                crate::object::shaped_symbols::define(
-                    obj_key,
-                    sym_key,
-                    TAG_UNDEFINED,
-                    entry & !crate::object::key_attrs::ENTRY_ACCESSOR_MASK,
-                );
-            }
+    if let Some(entry) = unsafe { crate::object::shaped_symbols::entry(obj_key, sym_key) }
+        && entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0
+    {
+        unsafe {
+            crate::object::shaped_symbols::define(
+                obj_key,
+                sym_key,
+                TAG_UNDEFINED,
+                entry & !crate::object::key_attrs::ENTRY_ACCESSOR_MASK,
+            );
         }
     }
 }

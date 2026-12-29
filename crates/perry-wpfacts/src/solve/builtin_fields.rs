@@ -133,10 +133,10 @@ impl Model {
         // denotes `origin`, its chain is not read.
         let owned = matches!(key, Key::Named(a) if builtins::namespace_owns(self, origin, a));
         if holder != origin && !self.is_elem_key(key) && !owned {
-            if self.is_proto_key(key) {
-                if let ChainAct::Load(dst, _) = act {
-                    self.proto_value_at(holder, dst);
-                }
+            if self.is_proto_key(key)
+                && let ChainAct::Load(dst, _) = act
+            {
+                self.proto_value_at(holder, dst);
             }
             let cv = self.cv(holder, key);
             match act {
@@ -448,6 +448,7 @@ impl Model {
             self.realm_hold_tok(h, Some(reason));
         }
         builtins::note_realm_held(self);
+        builtins::realm_reaches_pools(self);
     }
 
     /// Unknown code exists: every String form that held only while it did
@@ -538,5 +539,6 @@ impl Model {
             self.builtin_fields_sink(h, None);
         }
         builtins::note_realm_held(self);
+        builtins::realm_reaches_pools(self);
     }
 }

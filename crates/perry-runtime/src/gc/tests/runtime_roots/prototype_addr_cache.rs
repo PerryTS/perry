@@ -91,7 +91,7 @@ fn evacuate(from: *mut u8) -> usize {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
     unsafe {
-        set_forwarding_address(header_from_user_ptr(from) as *mut GcHeader, to);
+        set_forwarding_address(header_from_user_ptr(from), to);
     }
     to as usize
 }
@@ -168,8 +168,8 @@ fn prototype_addr_reads_through_a_multi_hop_forwarding_chain() {
     let second = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_ARRAY);
     let final_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
     unsafe {
-        set_forwarding_address(header_from_user_ptr(first) as *mut GcHeader, second);
-        set_forwarding_address(header_from_user_ptr(second) as *mut GcHeader, final_user);
+        set_forwarding_address(header_from_user_ptr(first), second);
+        set_forwarding_address(header_from_user_ptr(second), final_user);
     }
 
     let cell = private_cache_cell();

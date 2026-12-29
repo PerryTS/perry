@@ -18,7 +18,7 @@ const CAPACITY_SAMPLE_SIZE: usize = 32;
 
 #[inline(always)]
 unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
-    unsafe { crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64 }
+    unsafe { crate::array::array_elements_ptr(arr) as *const f64 }
 }
 
 #[cold]
@@ -849,10 +849,8 @@ fn join_array(arr: *const ArrayHeader, separator: *const StringHeader) -> *mut S
         return crate::string::js_string_from_bytes(ptr::null(), 0);
     }
     let exotic = crate::array::array_iteration_is_exotic(arr);
-    if !exotic {
-        if let Some(result) = try_join_well_formed(arr, separator, length) {
-            return result;
-        }
+    if !exotic && let Some(result) = try_join_well_formed(arr, separator, length) {
+        return result;
     }
     join_values(arr, separator, length, exotic)
 }

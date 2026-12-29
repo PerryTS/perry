@@ -169,8 +169,8 @@ fn typed_lane_copies_preserve_bits_and_retain_their_source() {
     let expected = [0x7ff8_1234_5678_9abc_u64, 0, 1_u64 << 63];
     bytes::no_gc(|scope| unsafe {
         let data = bytes::bytes_mut(bits(source), scope).unwrap();
-        for (slot, value) in data.chunks_exact_mut(8).zip(expected) {
-            slot.copy_from_slice(&value.to_ne_bytes());
+        for (slot, value) in data.as_chunks_mut::<8>().0.iter_mut().zip(expected) {
+            *slot = value.to_ne_bytes();
         }
     });
     let reversed = crate::typedarray::js_typed_array_to_reversed(source);
@@ -403,8 +403,10 @@ fn typed_filter_keeps_bigint_elements_across_collecting_callbacks() {
     let lanes = bytes::no_gc(|scope| {
         bytes::bytes(bits(kept), scope)
             .unwrap()
-            .chunks_exact(8)
-            .map(|lane| u64::from_ne_bytes(lane.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&lane| u64::from_ne_bytes(lane))
             .collect::<Vec<_>>()
     });
     assert_eq!(lanes, (37..69).collect::<Vec<u64>>());

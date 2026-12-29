@@ -404,25 +404,25 @@ pub unsafe extern "C" fn js_domain_remove(receiver: i64, member: f64) -> f64 {
     let domain = scope.root_nanbox_f64(receiver_value(receiver));
     let member = scope.root_nanbox_f64(member);
     object_set(member.get_nanbox_f64(), "domain", null());
-    if let Some(mut members) = members_array(domain.get_nanbox_f64()) {
-        if let Some(index) = (0..js_array_length(members)).position(|i| {
+    if let Some(mut members) = members_array(domain.get_nanbox_f64())
+        && let Some(index) = (0..js_array_length(members)).position(|i| {
             perry_runtime::array::js_array_get_f64(members, i).to_bits()
                 == member.get_nanbox_f64().to_bits()
-        }) {
-            let _ = perry_runtime::array::js_array_splice(
-                members,
-                index as i32,
-                1,
-                std::ptr::null(),
-                0,
-                &mut members,
-            );
-            object_set(
-                domain.get_nanbox_f64(),
-                "members",
-                js_nanbox_pointer(members as i64),
-            );
-        }
+        })
+    {
+        let _ = perry_runtime::array::js_array_splice(
+            members,
+            index as i32,
+            1,
+            std::ptr::null(),
+            0,
+            &mut members,
+        );
+        object_set(
+            domain.get_nanbox_f64(),
+            "members",
+            js_nanbox_pointer(members as i64),
+        );
     }
     undefined()
 }

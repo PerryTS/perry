@@ -176,7 +176,6 @@ fn masked(arr: u32) -> Expr {
 /// Number consumer takes makes it one, and so does the value read in a body
 /// that runs no JS (`const o = a[i & 63]; o.d = i`), where the facts hold
 /// across iterations.
-
 fn check(ir: &str) {
     crate::testing::verify_ir(ir, "array_layout_loops").expect("valid checked lowering");
     for deleted in [

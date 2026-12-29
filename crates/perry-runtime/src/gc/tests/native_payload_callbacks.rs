@@ -902,13 +902,12 @@ fn native_call_reentrant_catch_restores_outer_then_defers_close() {
     let link = guard.owner_link();
     let (result, end) = unsafe {
         guard.call(|| {
-            let result = np::call_from_native(
+            np::call_from_native(
                 value.get_nanbox_f64(),
                 cb.get_nanbox_f64(),
                 value.get_nanbox_f64(),
                 &[],
-            );
-            result
+            )
         })
     };
     assert_eq!(result, Ok(23.0));

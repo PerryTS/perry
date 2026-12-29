@@ -205,12 +205,11 @@ pub fn detect_signing_identity() -> Option<String> {
     let mut identities: Vec<String> = Vec::new();
     for line in stdout.lines() {
         let line = line.trim();
-        if let Some(q1) = line.find('"') {
-            if let Some(q2) = line.rfind('"') {
-                if q2 > q1 {
-                    identities.push(line[q1 + 1..q2].to_string());
-                }
-            }
+        if let Some(q1) = line.find('"')
+            && let Some(q2) = line.rfind('"')
+            && q2 > q1
+        {
+            identities.push(line[q1 + 1..q2].to_string());
         }
     }
 
@@ -282,12 +281,12 @@ pub fn auto_export_p12(identity: Option<&str>) -> (Option<String>, Option<String
         .arg(&tmp_path)
         .status();
 
-    if status.map(|s| s.success()).unwrap_or(false) {
-        if let Ok(data) = std::fs::read(&tmp_path) {
-            let _ = std::fs::remove_file(&tmp_path);
-            let b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&data);
-            return (Some(b64), Some(password.to_string()));
-        }
+    if status.map(|s| s.success()).unwrap_or(false)
+        && let Ok(data) = std::fs::read(&tmp_path)
+    {
+        let _ = std::fs::remove_file(&tmp_path);
+        let b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&data);
+        return (Some(b64), Some(password.to_string()));
     }
     let _ = std::fs::remove_file(&tmp_path);
     (None, None)
@@ -348,10 +347,10 @@ pub fn find_development_provisioning_profile(bundle_id: &str) -> Option<String> 
 
     // Return first development profile found
     for path in &candidates {
-        if is_development_profile(path) {
-            if let Ok(data) = std::fs::read(path) {
-                return Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data));
-            }
+        if is_development_profile(path)
+            && let Ok(data) = std::fs::read(path)
+        {
+            return Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data));
         }
     }
 

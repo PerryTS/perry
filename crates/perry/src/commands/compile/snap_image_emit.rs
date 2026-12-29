@@ -883,12 +883,12 @@ pub(super) fn prepare(b0: &Path, work: &Path, target: Option<&str>) -> Result<Pr
     let img = format_read::decode(&bytes)?;
     if std::env::var_os("PERRY_SNAP_IMAGE_LIST_PAST_STOPS").is_some() {
         // Test only: name the words past a stop; the stop itself stays.
-        if let Ok((syms, _, _)) = probe(b0) {
-            if let Some(ds) = find_sym(&syms, "__data_start") {
-                let c = classify_with(&img.words, &syms, ds, !img.registry.is_empty());
-                if !c.unresolved.is_empty() {
-                    let _ = std::fs::write(unresolved_path(b0), c.unresolved.join("\n"));
-                }
+        if let Ok((syms, _, _)) = probe(b0)
+            && let Some(ds) = find_sym(&syms, "__data_start")
+        {
+            let c = classify_with(&img.words, &syms, ds, !img.registry.is_empty());
+            if !c.unresolved.is_empty() {
+                let _ = std::fs::write(unresolved_path(b0), c.unresolved.join("\n"));
             }
         }
     }

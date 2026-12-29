@@ -104,10 +104,10 @@ fn read_record(stream: f64) -> Option<*mut ClosureHeader> {
 /// The record of the reads of `iterator`, made when it was not the last to read.
 fn own_read_record(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>) -> *mut ClosureHeader {
     let s = || stream.get_nanbox_f64();
-    if let Some(read) = read_record(s()) {
-        if js_closure_get_capture_f64(read, READ_ITERATOR).to_bits() == iterator.get_nanbox_u64() {
-            return read;
-        }
+    if let Some(read) = read_record(s())
+        && js_closure_get_capture_f64(read, READ_ITERATOR).to_bits() == iterator.get_nanbox_u64()
+    {
+        return read;
     }
     let scope = RuntimeHandleScope::new();
     let event = literal_string_value(b"data");
@@ -156,10 +156,10 @@ pub(super) fn note_data_reader(stream: f64) -> bool {
 
 /// `read()` was called while a loop reads the source.
 pub(super) fn note_direct_read(stream: f64) {
-    if let Some(read) = read_record(stream) {
-        if js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_FALSE {
-            js_closure_set_capture_f64(read, READ_EMITS, f64::from_bits(TAG_NULL));
-        }
+    if let Some(read) = read_record(stream)
+        && js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_FALSE
+    {
+        js_closure_set_capture_f64(read, READ_EMITS, f64::from_bits(TAG_NULL));
     }
 }
 
@@ -1147,13 +1147,12 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     // Already-terminal-before-attach: no future event will reach our listeners,
     // so seed the terminal state directly. A destroyed stream hands out no more
     // chunks, and a listener that threw may have kept 'close' from being emitted.
-    if stream_destroyed(stream.get_nanbox_f64())
-        || !readable_chunks_nonempty(stream.get_nanbox_f64())
+    if (stream_destroyed(stream.get_nanbox_f64())
+        || !readable_chunks_nonempty(stream.get_nanbox_f64()))
+        && let Some(err) = readable_hidden_error(stream.get_nanbox_f64())
     {
-        if let Some(err) = readable_hidden_error(stream.get_nanbox_f64()) {
-            iterator_set_error(iterator.get_nanbox_f64(), err);
-            return;
-        }
+        iterator_set_error(iterator.get_nanbox_f64(), err);
+        return;
     }
     // A `net.Socket` (child pipes included) keeps its EOF in its own payload
     // state, which only its public `readableEnded` getter exposes.
@@ -1528,12 +1527,12 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
         }
     }
 
-    if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
-        if let Some(err) = readable_hidden_error(stream.get_nanbox_f64()) {
-            iterator_mark_done(iterator.get_nanbox_f64());
-            iterator_remove_listeners(iterator.get_nanbox_f64());
-            return rejected_promise(err);
-        }
+    if !readable_chunks_nonempty(stream.get_nanbox_f64())
+        && let Some(err) = readable_hidden_error(stream.get_nanbox_f64())
+    {
+        iterator_mark_done(iterator.get_nanbox_f64());
+        iterator_remove_listeners(iterator.get_nanbox_f64());
+        return rejected_promise(err);
     }
 
     // A stored error surfaces (once) as a rejection, then the iterator is done.

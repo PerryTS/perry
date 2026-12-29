@@ -37,10 +37,6 @@ use std::ffi::c_void;
 type Mark = extern "C" fn(u64, *mut c_void);
 unsafe extern "C" {
     fn perry_ffi_gc_request_handle_collection();
-    fn perry_ffi_gc_register_fetch_trace(
-        phase: extern "C" fn(u32),
-        observe: extern "C" fn(u64, Mark, *mut c_void) -> bool,
-    );
 }
 
 /// Owned-id count below which registry growth never requests a full trace.
@@ -86,7 +82,7 @@ pub(super) fn register(id: usize) {
     if !EPOCH.with(|epoch| std::mem::replace(&mut epoch.borrow_mut().hooked, true)) {
         // Once per thread: the scanner and the trace hook are per-mutator.
         gc::ensure_gc_registered();
-        unsafe { perry_ffi_gc_register_fetch_trace(phase, observe) };
+        crate::streams::register_handle_trace();
     }
     let owned = OWNED.with(|owned| {
         let mut owned = owned.borrow_mut();
@@ -118,7 +114,7 @@ pub(super) fn request_full_trace() {
 
 /// Called for every id taken fresh from the band (not from the free list).
 pub(super) fn note_fresh_band_id(id: usize) {
-    if FETCH_HANDLE_ID_END - id <= BAND_RESERVE && id % BAND_RESERVE_STRIDE == 0 {
+    if FETCH_HANDLE_ID_END - id <= BAND_RESERVE && id.is_multiple_of(BAND_RESERVE_STRIDE) {
         request_full_trace();
     }
 }
@@ -148,7 +144,7 @@ pub(super) fn visit_young_handles<V: gc::FetchRootVisitor>(visitor: &mut V) {
     }
 }
 
-extern "C" fn phase(phase: u32) {
+pub(crate) fn phase(phase: u32) {
     match phase {
         0 => EPOCH.with(|epoch| {
             let mut epoch = epoch.borrow_mut();
@@ -278,7 +274,7 @@ impl Drop for OwnedHandles {
     }
 }
 
-extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
+pub(crate) fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
     let id = if matches!(bits >> 48, 0xfff9 | 0x7ffd) {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if bits >> 48 == 0 {
@@ -327,6 +323,23 @@ extern "C" fn observe(bits: u64, mark: Mark, ctx: *mut c_void) -> bool {
         mark(edge, ctx);
     }
     true
+}
+
+/// The verdict of the running trace on a weak key: false exactly for the ids
+/// [`finish_full_trace`] releases, so no weak entry outlives its id.
+pub(crate) fn is_live(bits: u64) -> bool {
+    let id = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    if !owns(id) {
+        return true;
+    }
+    let kept = EPOCH.with(|epoch| {
+        let epoch = epoch.borrow();
+        let Some(live) = epoch.live.as_ref() else {
+            return true;
+        };
+        live.contains(&id) || epoch.young.contains(&id) || epoch.born.contains(&id)
+    });
+    kept || crate::fetch_blob::object_url_names_blob(id)
 }
 
 /// Numeric ids do not move, so no re-read is needed after a collection.

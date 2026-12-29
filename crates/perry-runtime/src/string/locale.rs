@@ -15,8 +15,8 @@
 //!     - Lithuanian (`lt`) — the `More_Above` explicit-dot insertion when
 //!       lowercasing `I`/`J`/`Į`, the precomposed `Ì`/`Í`/`Ĩ` decompositions, and
 //!       the `After_Soft_Dotted` dot removal when uppercasing.
-//!     Every other locale (and the no-arg form) falls back to the
-//!     language-neutral Unicode casing (`to_lowercase` / `to_uppercase`).
+//!       Every other locale (and the no-arg form) falls back to the
+//!       language-neutral Unicode casing (`to_lowercase` / `to_uppercase`).
 //!
 //! Closes #2781.
 //!
@@ -147,7 +147,7 @@ fn is_soft_dotted(ch: char) -> bool {
 ///   * `I` → `ı` (dotless) when `Not_Before_Dot`, else → `i` (default).
 ///   * `COMBINING DOT ABOVE` (U+0307) is removed when `After_I` (the last
 ///     preceding class-0-or-230 character was `I`).
-/// All other characters use the language-neutral Unicode lowercase mapping.
+///     All other characters use the language-neutral Unicode lowercase mapping.
 fn turkic_lower(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());

@@ -556,41 +556,37 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             {
                 return true;
             }
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if ctx
+            if let Expr::LocalGet(id) = object.as_ref()
+                && ctx
                     .scalar_replaced
                     .get(id)
                     .is_some_and(|fields| fields.contains_key(property))
-                {
-                    if scalar_replaced_field_is_number(ctx, object, property) {
-                        return true;
-                    }
-                    let declared_raw_f64 = scalar_replaced_field_is_raw_f64(ctx, object, property);
-                    return scalar_replaced_field_raw_f64_store_state(
-                        ctx,
-                        Some(*id),
-                        property,
-                        declared_raw_f64,
-                    );
+            {
+                if scalar_replaced_field_is_number(ctx, object, property) {
+                    return true;
                 }
+                let declared_raw_f64 = scalar_replaced_field_is_raw_f64(ctx, object, property);
+                return scalar_replaced_field_raw_f64_store_state(
+                    ctx,
+                    Some(*id),
+                    property,
+                    declared_raw_f64,
+                );
             }
-            if matches!(object.as_ref(), Expr::This) {
-                if let Some(target_id) = ctx.scalar_ctor_target.last().copied() {
-                    if ctx
-                        .scalar_replaced
-                        .get(&target_id)
-                        .is_some_and(|fields| fields.contains_key(property))
-                    {
-                        let declared_raw_f64 =
-                            scalar_replaced_field_is_raw_f64(ctx, object, property);
-                        return scalar_replaced_field_raw_f64_store_state(
-                            ctx,
-                            Some(target_id),
-                            property,
-                            declared_raw_f64,
-                        );
-                    }
-                }
+            if matches!(object.as_ref(), Expr::This)
+                && let Some(target_id) = ctx.scalar_ctor_target.last().copied()
+                && ctx
+                    .scalar_replaced
+                    .get(&target_id)
+                    .is_some_and(|fields| fields.contains_key(property))
+            {
+                let declared_raw_f64 = scalar_replaced_field_is_raw_f64(ctx, object, property);
+                return scalar_replaced_field_raw_f64_store_state(
+                    ctx,
+                    Some(target_id),
+                    property,
+                    declared_raw_f64,
+                );
             }
             if pod_record_field_is_numeric(ctx, object, property) {
                 return true;
@@ -625,10 +621,10 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             // only `true` while a fast copy that proved the window is being
             // lowered. The fact itself proves the index is an integer, so it
             // stands ahead of the index check below.
-            if let Expr::LocalGet(arr_id) = object.as_ref() {
-                if crate::expr::masked_window_fact_for_index(ctx, *arr_id, index).is_some() {
-                    return true;
-                }
+            if let Expr::LocalGet(arr_id) = object.as_ref()
+                && crate::expr::masked_window_fact_for_index(ctx, *arr_id, index).is_some()
+            {
+                return true;
             }
             // #7796: an element type only describes reads at a NUMERIC index.
             // `a[sym]` on a `number[]` is not an element read at all — it is a
@@ -798,12 +794,11 @@ pub(crate) fn expr_produces_canonical_raw_f64(ctx: &FnCtx<'_>, e: &Expr) -> bool
     // A direct call of a module function whose every completion returns a
     // numeric literal selection (`return c === "w" ? 1 : -1;`): the value is
     // one of those literals, whatever the arguments.
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-        if let Expr::FuncRef(id) = callee.as_ref() {
-            if function_returns_literal_number(ctx, *id) {
-                return true;
-            }
-        }
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+        && let Expr::FuncRef(id) = callee.as_ref()
+        && function_returns_literal_number(ctx, *id)
+    {
+        return true;
     }
     match e {
         Expr::Integer(_) | Expr::Number(_) => true,
@@ -914,11 +909,11 @@ pub(crate) fn expr_produces_canonical_raw_f64(ctx: &FnCtx<'_>, e: &Expr) -> bool
             // keeps, or a later evaluation's guarded read — hands back the
             // Number that was stored: canonical, since every raw-f64 store
             // canonicalizes and every boxed read of a Number is its double.
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(fact) = ctx.native_facts.shape_lineage_local(*id) {
-                    return !ctx.boxed_vars.contains(id)
-                        && fact.numeric_fields.contains(property.as_str());
-                }
+            if let Expr::LocalGet(id) = object.as_ref()
+                && let Some(fact) = ctx.native_facts.shape_lineage_local(*id)
+            {
+                return !ctx.boxed_vars.contains(id)
+                    && fact.numeric_fields.contains(property.as_str());
             }
             let Some(fact) = ctx.ptr_shape_receiver_fact(object.as_ref()) else {
                 return false;

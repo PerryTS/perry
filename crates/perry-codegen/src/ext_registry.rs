@@ -824,6 +824,14 @@ pub fn take_module_capture() -> Vec<&'static str> {
         syms
     })
 }
+
+pub(crate) fn merge_callable_capture(markers: Vec<&'static str>) {
+    MODULE_CAPTURE.with(|s| {
+        if let Some(active) = s.borrow_mut().as_mut() {
+            active.extend(markers);
+        }
+    });
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1277,12 +1285,4 @@ mod tests {
             "replaying the captured prefix marker must reproduce the @parcel/watcher flip, got {got:?}"
         );
     }
-}
-
-pub(crate) fn merge_callable_capture(markers: Vec<&'static str>) {
-    MODULE_CAPTURE.with(|s| {
-        if let Some(active) = s.borrow_mut().as_mut() {
-            active.extend(markers);
-        }
-    });
 }

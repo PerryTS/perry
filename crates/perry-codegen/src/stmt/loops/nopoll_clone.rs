@@ -739,12 +739,11 @@ fn unit_increment(update: &Expr) -> Option<u32> {
 
 /// The bindings read as `id[counter]`.
 fn counter_reads(e: &Expr, counter: u32, out: &mut std::collections::BTreeSet<u32>) {
-    if let Expr::IndexGet { object, index, .. } = e {
-        if let (Expr::LocalGet(id), Expr::LocalGet(key)) = (object.as_ref(), index.as_ref()) {
-            if *key == counter {
-                out.insert(*id);
-            }
-        }
+    if let Expr::IndexGet { object, index, .. } = e
+        && let (Expr::LocalGet(id), Expr::LocalGet(key)) = (object.as_ref(), index.as_ref())
+        && *key == counter
+    {
+        out.insert(*id);
     }
     perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| counter_reads(c, counter, out));
 }
@@ -814,19 +813,18 @@ fn typed_reads(
         element_offset,
         ..
     } = e
+        && let Expr::LocalGet(id) = object.as_ref()
     {
-        if let Expr::LocalGet(id) = object.as_ref() {
-            let kind =
-                crate::expr::typed_element::binding_kind(ctx, *id, *element_offset).or_else(|| {
-                    declared
-                        .then(|| crate::expr::ta_element_read::receiver_kind(ctx, object))
-                        .flatten()
-                        .filter(|k| !crate::expr::typed_element::is_bigint(*k))
-                });
-            let entry = kinds.entry(*id).or_insert(kind);
-            if *entry != kind {
-                *entry = None;
-            }
+        let kind =
+            crate::expr::typed_element::binding_kind(ctx, *id, *element_offset).or_else(|| {
+                declared
+                    .then(|| crate::expr::ta_element_read::receiver_kind(ctx, object))
+                    .flatten()
+                    .filter(|k| !crate::expr::typed_element::is_bigint(*k))
+            });
+        let entry = kinds.entry(*id).or_insert(kind);
+        if *entry != kind {
+            *entry = None;
         }
     }
     perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds, declared));
@@ -895,7 +893,7 @@ fn inst_is_call(inst: &LlInst) -> bool {
             (t.starts_with("invoke") || t.contains(" invoke "))
                 && !t.contains(" asm ")
                 && t.find('@')
-                    .map_or(true, |at| !t[at + 1..].starts_with("llvm."))
+                    .is_none_or(|at| !t[at + 1..].starts_with("llvm."))
         }
         _ => false,
     }
@@ -1044,22 +1042,21 @@ fn cut(
             continue;
         }
         for s in successors(&blocks[b]) {
-            if let Some(&t) = index.get(s.as_str()) {
-                if calls.contains(&t)
-                    && matches!(blocks[t].insts().first(), Some(LlInst::Phi { .. }))
-                {
-                    let call = blocks[t].insts().iter().find(|i| inst_is_call(i));
-                    return Err(format!(
-                        "cut block {} starts with a phi (call {:.160})",
-                        blocks[t].label,
-                        call.map(|c| {
-                            let mut out = String::new();
-                            c.render_into(&mut out);
-                            out
-                        })
-                        .unwrap_or_default()
-                    ));
-                }
+            if let Some(&t) = index.get(s.as_str())
+                && calls.contains(&t)
+                && matches!(blocks[t].insts().first(), Some(LlInst::Phi { .. }))
+            {
+                let call = blocks[t].insts().iter().find(|i| inst_is_call(i));
+                return Err(format!(
+                    "cut block {} starts with a phi (call {:.160})",
+                    blocks[t].label,
+                    call.map(|c| {
+                        let mut out = String::new();
+                        c.render_into(&mut out);
+                        out
+                    })
+                    .unwrap_or_default()
+                ));
             }
         }
     }
@@ -1090,7 +1087,6 @@ fn admit(
     let mut walk = Walk {
         body_locals: HashSet::new(),
         allowed: record
-            .clone()
             .map(|(s, o)| vec![s, o])
             .unwrap_or_default()
             .into_iter()

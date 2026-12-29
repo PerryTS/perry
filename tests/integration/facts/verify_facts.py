@@ -729,7 +729,7 @@ def main():
     # A fixture that no arm compiles is an arm somebody lost.
     @arms.add("every-fixture-has-an-arm")
     def every_fixture_has_an_arm():
-        unused = sorted(str(f.relative_to(fixtures)) for f in fixtures.rglob("*.ts") if f not in compiled_sources)
+        unused = sorted(f.relative_to(fixtures).as_posix() for f in fixtures.rglob("*.ts") if f not in compiled_sources)
         assert not unused, f"fixtures without an arm: {unused}"
 
     arms.run()

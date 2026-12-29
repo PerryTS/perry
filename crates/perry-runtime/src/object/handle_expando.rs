@@ -30,7 +30,6 @@ pub fn handle_expando_set(handle: i64, name: &str, value: f64) {
 /// Releasing or reusing an existing native payload drops its bag word. The
 /// replacement record starts without a bag, so descriptor and data state
 /// cannot cross handle generations.
-
 pub fn handle_expando_clear(handle: i64) {
     if handle == 0 {
         return;

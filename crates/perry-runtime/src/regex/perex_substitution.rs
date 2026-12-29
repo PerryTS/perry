@@ -148,7 +148,6 @@ pub(super) trait Parts {
 
 /// Append the substitution `tokens` of `template` for one match at
 /// `position` of `input`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit(
     tokens: &[Token],
     template: &RuntimeHandle<'_>,

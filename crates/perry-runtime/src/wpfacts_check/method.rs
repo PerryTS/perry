@@ -78,7 +78,7 @@ unsafe fn method_miss(recv: f64, key: f64, info: u64) -> Option<&'static str> {
     }
     let proto = crate::object::js_object_get_prototype_of(recv).to_bits();
     let start = (proto & TAG_MASK == POINTER_TAG)
-        .then(|| (proto & POINTER_MASK) as *const ObjectHeader)
+        .then_some((proto & POINTER_MASK) as *const ObjectHeader)
         .filter(|p| !p.is_null());
     let Some(start) = start else {
         return Some("the receiver has no prototype");
@@ -119,11 +119,11 @@ unsafe fn closure_info_of(value: u64) -> u64 {
 ///
 /// # Safety
 /// `recv` is any value, `key` a live string value.
-unsafe fn receiver_without_own_key<'a>(
+unsafe fn receiver_without_own_key(
     recv: f64,
     key: f64,
-    scratch: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
-) -> Result<&'a [u8], &'static str> {
+    scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
+) -> Result<&[u8], &'static str> {
     match receiver_key(recv, key, scratch)? {
         (_, true) => Err("the receiver has an own property of the key"),
         (name, false) => Ok(name),
@@ -135,11 +135,11 @@ unsafe fn receiver_without_own_key<'a>(
 ///
 /// # Safety
 /// `recv` is any value, `key` a live string value.
-unsafe fn receiver_key<'a>(
+unsafe fn receiver_key(
     recv: f64,
     key: f64,
-    scratch: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
-) -> Result<(&'a [u8], bool), &'static str> {
+    scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
+) -> Result<(&[u8], bool), &'static str> {
     let bits = recv.to_bits();
     let addr = (bits & POINTER_MASK) as usize;
     let object = bits & TAG_MASK == POINTER_TAG

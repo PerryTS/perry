@@ -187,9 +187,9 @@ pub(crate) extern "C" fn math_round_thunk(
 ///     `1.0` in f64, so `floor` yields 1 — but the true value is < 0.5 and must
 ///     round to +0.
 ///   * large odd integers where `x + 0.5 == x` loses the `.5`.
-/// Rounding via `r = floor(x)` then comparing the *exact* fractional part
-/// `x - r` against 0.5 avoids the pre-rounding of the `+ 0.5` add. Half rounds
-/// toward +∞ (the larger integer), and the `[-0.5, -0)` band returns -0.
+///     Rounding via `r = floor(x)` then comparing the *exact* fractional part
+///     `x - r` against 0.5 avoids the pre-rounding of the `+ 0.5` add. Half rounds
+///     toward +∞ (the larger integer), and the `[-0.5, -0)` band returns -0.
 pub(crate) fn js_math_round_value(x: f64) -> f64 {
     if x == 0.0 || x.is_nan() || x.is_infinite() {
         return x;

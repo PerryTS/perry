@@ -878,14 +878,12 @@ unsafe fn closure_install_fresh_capture_words(
     } else {
         crate::gc::layout_init_from_slots(closure as *mut u8, slots, count)
     };
-    if pointer_layout {
-        if crate::gc::newborn_parent_needs_barrier(closure as usize) {
-            crate::gc::runtime_write_barrier_newborn_slots(
-                closure as usize,
-                slots as *const u64,
-                count,
-            );
-        }
+    if pointer_layout && crate::gc::newborn_parent_needs_barrier(closure as usize) {
+        crate::gc::runtime_write_barrier_newborn_slots(
+            closure as usize,
+            slots as *const u64,
+            count,
+        );
     }
 }
 

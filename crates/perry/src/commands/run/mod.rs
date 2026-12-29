@@ -343,11 +343,11 @@ pub fn run(
     drop(compiling);
 
     // Local iOS device builds need code signing before install
-    if matches!(target.as_deref(), Some("ios") | Some("visionos")) {
-        if let Some(udid) = device_udid.as_deref() {
-            let config = super::publish::load_config();
-            resign_for_development(&result.output_path, &config, udid, format)?;
-        }
+    if matches!(target.as_deref(), Some("ios") | Some("visionos"))
+        && let Some(udid) = device_udid.as_deref()
+    {
+        let config = super::publish::load_config();
+        resign_for_development(&result.output_path, &config, udid, format)?;
     }
 
     if web_runtime {

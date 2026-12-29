@@ -135,3 +135,130 @@ fn one_channel_object_per_name() {
         pf.dump_text()
     );
 }
+
+const SUBSCRIBED: &str = r#"
+        import * as dc from "node:diagnostics_channel";
+        const unseen: any = new Function("x", process.argv[2]);
+        const h: any = dc.channel("a");
+        dc.subscribe("a", (d: any) => { const { p } = d; console.log(p.v); });
+        h.publish({ w: 1 });
+"#;
+
+/// Rule HELD-POOL: does the subscriber's read of the message run with an
+/// unknown message once `more` ran?
+fn message_unknown(more: &str, cfg: FactsConfig) -> bool {
+    let pf = facts_with(&format!("{SUBSCRIBED}{more}"), cfg);
+    reads(&pf, "p").iter().all(|s| s.top)
+}
+
+/// Code the analysis does not see publishes on the channel it was handed,
+/// directly, in a field, on a global, or through the function that gives it.
+#[test]
+fn a_channel_given_to_unknown_code_is_published_on() {
+    for more in [
+        "unseen(h);",
+        "unseen({ w: { h } });",
+        "unseen(h.publish);",
+        "unseen(dc.channel);",
+        "unseen(dc.tracingChannel);",
+        "unseen(dc);",
+        "unseen({ w: dc });",
+    ] {
+        assert!(message_unknown(more, FactsConfig::default()), "{more}");
+        // Negative control: the rule off, the program's message is the only
+        // one.
+        assert!(
+            !message_unknown(more, off(FactsConfig::default())),
+            "{more}"
+        );
+    }
+}
+
+/// `cfg` with rule HELD-POOL off.
+fn off(cfg: FactsConfig) -> FactsConfig {
+    FactsConfig {
+        sabotage: Some("heldpool".into()),
+        ..cfg
+    }
+}
+
+/// Interpreted code names the channel: it was handed nothing.
+#[test]
+fn interpreted_code_publishes_by_name() {
+    assert!(message_unknown(
+        "new Function(process.argv[2])();",
+        interp_cfg()
+    ));
+    assert!(!message_unknown(
+        "new Function(process.argv[2])();",
+        off(interp_cfg())
+    ));
+}
+
+/// No unknown code holds a channel function: the message stays known.
+#[test]
+fn a_channel_no_unknown_code_holds_stays_known() {
+    assert!(!message_unknown(
+        "unseen({ w: 1 }); console.log(h.name);",
+        FactsConfig::default()
+    ));
+}
+
+/// What unknown code subscribes is handed the messages of the program.
+#[test]
+fn unknown_code_subscribes() {
+    let pf = facts(
+        r#"
+        import * as dc from "node:diagnostics_channel";
+        const unseen: any = new Function("x", process.argv[2]);
+        unseen(dc.subscribe);
+        const o: any = { p: 1 };
+        dc.channel("a").publish(o);
+        console.log(o.p.v);
+    "#,
+    );
+    assert!(reads(&pf, "v").iter().all(|s| s.top), "{}", pf.dump_text());
+}
+
+/// An object that hands a callback one of its internal slots (`[[held]]`,
+/// `[[cancelReason]]`, `[[queue]]`): unknown code holding the object fills
+/// it, before or after the program does.
+#[test]
+fn unknown_code_fills_the_slot_a_callback_is_handed() {
+    let cb = "(e: any) => { console.log(e.p.v); return 1; }";
+    for (mk, unknown) in [
+        (
+            format!("const h: any = new FinalizationRegistry({cb}); h.register({{}}, {{ p: 1 }});"),
+            true,
+        ),
+        (
+            format!("const h: any = new ReadableStream({{ cancel: {cb} }});"),
+            true,
+        ),
+        (
+            format!("const h: any = new ReadableStream({{ cancel: {cb} }}).getReader();"),
+            true,
+        ),
+        (
+            format!(
+                "let h: any; new ReadableStream({{ start(c: any) {{ h = c; }} }}, {{ size: {cb} }});"
+            ),
+            true,
+        ),
+        (
+            format!(
+                "const r = new FinalizationRegistry({cb}); r.register({{}}, {{ p: 1 }}); const h: any = {{}};"
+            ),
+            false,
+        ),
+    ] {
+        let pf = facts(&format!(
+            r#"const unseen: any = new Function("x", process.argv[2]); {mk} unseen(h);"#
+        ));
+        assert!(
+            reads(&pf, "p").iter().all(|s| s.top == unknown),
+            "{mk}\n{}",
+            pf.dump_text()
+        );
+    }
+}

@@ -779,6 +779,82 @@ fn test_numeric_array_mark_canonicalizes_int32_and_nan_inline() {
     }
 }
 
+/// Marking checks and rewrites in one pass: a slot that is not a number, at
+/// any position, leaves no numeric claim behind and keeps every value.
+#[test]
+fn marking_a_mixed_array_drops_the_numeric_claims_at_every_position() {
+    const LEN: u32 = 19;
+    let raw_bits = crate::gc::GC_ARRAY_RAW_F64_LAYOUT | crate::gc::GC_ARRAY_RAW_F64_HOLES;
+    let claims = |arr: *mut ArrayHeader| unsafe {
+        let header = super::header::array_gc_header(arr).expect("an array");
+        (*header)._reserved & raw_bits
+    };
+    let text = string_value(string_key(b"text"));
+    let hole = f64::from_bits(crate::value::TAG_HOLE);
+    for position in [0, LEN / 2, LEN - 1] {
+        for other in [text, hole] {
+            let arr = js_array_alloc_literal(LEN);
+            for i in 0..LEN {
+                let value = if i == position { other } else { 7.5 };
+                unsafe { crate::array::store_array_slot(arr, i as usize, value.to_bits()) };
+            }
+            unsafe {
+                let header = super::header::array_gc_header(arr).expect("an array");
+                (*header)._reserved |= raw_bits;
+            }
+            assert_eq!(js_array_mark_numeric_f64_layout(arr), 0);
+            assert_eq!(claims(arr), 0, "position {position}");
+            for i in 0..LEN {
+                if i == position {
+                    assert_eq!(unsafe { raw_slot_bits(arr, i as usize) }, other.to_bits());
+                } else {
+                    assert_eq!(js_array_get_f64(arr, i), 7.5);
+                }
+            }
+        }
+    }
+    let int32 = f64::from_bits(crate::value::INTERNAL_WORD_TAG | 7);
+    let arr = js_array_alloc_literal(LEN);
+    for i in 0..LEN {
+        unsafe { crate::array::store_array_slot(arr, i as usize, int32.to_bits()) };
+    }
+    assert_eq!(js_array_mark_numeric_f64_layout(arr), 1);
+    assert_eq!(claims(arr), crate::gc::GC_ARRAY_RAW_F64_LAYOUT);
+    assert_eq!(
+        unsafe { raw_slot_bits(arr, LEN as usize - 1) },
+        7.0f64.to_bits()
+    );
+}
+
+/// Compiled code sets the raw-f64 bit of a literal of proven doubles itself:
+/// the whole header word is the one marking leaves, at a young and at a large
+/// birth.
+#[test]
+fn the_raw_bit_on_a_literal_birth_is_all_that_marking_adds() {
+    use crate::gc::{GC_ARRAY_RAW_F64_LAYOUT, GC_LAYOUT_POINTER_FREE};
+    for len in [17u32, 300, 5000] {
+        let born = || {
+            let arr = js_array_alloc_literal(len);
+            for i in 0..len as usize {
+                unsafe {
+                    let slot = crate::array::array_elements_ptr(arr).add(i) as *mut f64;
+                    std::ptr::write(slot, i as f64 + 0.5);
+                }
+            }
+            arr
+        };
+        let word = |arr: *mut ArrayHeader| unsafe {
+            let header = super::header::array_gc_header(arr).expect("an array");
+            &mut (*header)._reserved
+        };
+        let (set, marked) = (born(), born());
+        assert_eq!(*word(set), GC_LAYOUT_POINTER_FREE, "birth of {len}");
+        *word(set) |= GC_ARRAY_RAW_F64_LAYOUT;
+        assert_eq!(js_array_mark_numeric_f64_layout(marked), 1);
+        assert_eq!(*word(set), *word(marked), "length {len}");
+    }
+}
+
 #[test]
 fn test_numeric_array_raw_f64_payload_tracks_sets_and_downgrades() {
     let mut arr = js_array_alloc(2);
@@ -1855,7 +1931,6 @@ fn push_built_array_gets_and_keeps_dense_raw_f64_flag() {
 /// `built-ins/String/prototype/concat/S15.5.4.6_A4_T1`). The discriminator is
 /// the closure's function pointer; this test pins both directions of it, so a
 /// regression that re-broadens (or over-narrows) the predicate fails here
-
 #[path = "tests_proto_discriminator.rs"]
 mod proto_discriminator;
 

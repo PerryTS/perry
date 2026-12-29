@@ -3,7 +3,7 @@ use super::*;
 
 #[inline(always)]
 unsafe fn array_elements_ptr(arr: *const ArrayHeader) -> *const f64 {
-    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
+    crate::array::array_elements_ptr(arr) as *const f64
 }
 
 #[inline(always)]
@@ -435,12 +435,11 @@ pub extern "C" fn js_array_indexOf_jsvalue(
         // A coercion that resized the array takes the spec loop: the dense
         // store no longer covers the captured `length`.
         let resized = (*arr).length as i64 != length;
-        if !resized {
-            if let Some(result) =
+        if !resized
+            && let Some(result) =
                 numeric_raw_f64_search(arr, value_h.get_nanbox_f64(), start, length, false)
-            {
-                return result;
-            }
+        {
+            return result;
         }
         let exotic = resized || crate::array::array_iteration_is_exotic(arr);
         for i in start..length {
@@ -517,7 +516,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
                 value.get_nanbox_f64(),
             ) == 1
             {
-                return i as i64;
+                return i;
             }
             i -= 1;
         }
@@ -665,12 +664,11 @@ pub extern "C" fn js_array_includes_jsvalue(
         // A coercion that resized the array takes the spec loop: the dense
         // store no longer covers the captured `length`.
         let resized = (*arr).length as i64 != length;
-        if !resized {
-            if let Some(result) =
+        if !resized
+            && let Some(result) =
                 numeric_raw_f64_search(arr, value_h.get_nanbox_f64(), start, length, true)
-            {
-                return if result >= 0 { 1 } else { 0 };
-            }
+        {
+            return if result >= 0 { 1 } else { 0 };
         }
 
         // `Array.prototype.includes` uses SameValueZero (ECMA-262 §23.1.3.16),

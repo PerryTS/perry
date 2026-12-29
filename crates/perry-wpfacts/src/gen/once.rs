@@ -170,10 +170,10 @@ pub(crate) fn once_closures(module: &Module, guard: bool, written: bool) -> Once
                 *refs.lets.entry(*id).or_default() += 1;
             }
             for s in std::iter::once(s).chain(head) {
-                if let Stmt::Let { id, init, .. } = s {
-                    if !matches!(init, None | Some(Expr::Undefined)) {
-                        *refs.inits.entry(*id).or_default() += 1;
-                    }
+                if let Stmt::Let { id, init, .. } = s
+                    && !matches!(init, None | Some(Expr::Undefined))
+                {
+                    *refs.inits.entry(*id).or_default() += 1;
                 }
             }
         }
@@ -427,10 +427,9 @@ impl<'r, 'a> Walk<'r, 'a> {
                     if let (Some(&at), false) = (
                         self.wrappers.get(id),
                         kind == (Kind::Ordered { reload: true }),
-                    ) {
-                        if let Some(c @ Expr::Closure { .. }) = args.get(at) {
-                            self.once(c, Kind::AtMost, false);
-                        }
+                    ) && let Some(c @ Expr::Closure { .. }) = args.get(at)
+                    {
+                        self.once(c, Kind::AtMost, false);
                     }
                 }
                 _ => {}

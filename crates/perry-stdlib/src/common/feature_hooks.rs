@@ -79,6 +79,10 @@ pub extern "C" fn js_stdlib_register_feature_installer(installer: extern "C" fn(
 pub(crate) fn run_feature_installer() {
     if let Some(installer) = FEATURE_INSTALLER.get() {
         installer();
+        #[allow(
+            clippy::needless_return,
+            reason = "a test or debug build continues below"
+        )]
         return;
     }
     #[cfg(test)]

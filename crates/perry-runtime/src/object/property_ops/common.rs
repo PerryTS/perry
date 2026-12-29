@@ -53,11 +53,12 @@ pub(crate) fn value_display_string(value: f64) -> String {
         return String::new();
     }
     let nb = f64::from_bits(crate::value::STRING_TAG | (str_ptr as u64 & POINTER_MASK));
-    if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch) {
-        if !ptr.is_null() && len > 0 {
-            let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
-            return String::from_utf8_lossy(bytes).into_owned();
-        }
+    if let Some((ptr, len)) = crate::string::str_bytes_from_jsvalue(nb, &mut scratch)
+        && !ptr.is_null()
+        && len > 0
+    {
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+        return String::from_utf8_lossy(bytes).into_owned();
     }
     String::new()
 }
@@ -142,6 +143,7 @@ pub(crate) fn create_list_from_array_like(value: f64) -> crate::gc::HeldValues {
                 }
                 return out;
             }
+            return out;
         }
     }
     if !reflect_value_is_object(value) {

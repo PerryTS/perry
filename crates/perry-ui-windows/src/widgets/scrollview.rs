@@ -325,19 +325,19 @@ fn apply_scroll_offset(handle: i64) {
     });
 
     {
-        if let Some(child) = content_child {
-            if let Some(child_hwnd) = super::get_hwnd(child) {
-                unsafe {
-                    let _ = SetWindowPos(
-                        child_hwnd,
-                        None,
-                        0,
-                        -offset,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER,
-                    );
-                }
+        if let Some(child) = content_child
+            && let Some(child_hwnd) = super::get_hwnd(child)
+        {
+            unsafe {
+                let _ = SetWindowPos(
+                    child_hwnd,
+                    None,
+                    0,
+                    -offset,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER,
+                );
             }
         }
 

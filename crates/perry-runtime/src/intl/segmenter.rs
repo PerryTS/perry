@@ -346,7 +346,7 @@ pub(crate) fn build_segments(granularity: &str, value: f64) -> f64 {
         let record = make_segment_record(
             string_pointer_value(segment_ptr),
             index,
-            input_handle.with_const_ptr::<StringHeader, _>(|ptr| string_pointer_value(ptr)),
+            input_handle.with_const_ptr::<StringHeader, _>(string_pointer_value),
             is_word.then(|| segment_is_word_like(segment)),
         );
         arr = js_array_push_f64(arr, record);

@@ -31,8 +31,8 @@ const STAMPED_OUTLINED_CALL: &str = "call i64 @js_object_alloc_class_inline_keys
 const SHAPE_MINT_CALL: &str = "call i32 @js_object_layout_for_class_keys_static(";
 /// #8122: the inline allocator's 16-byte header prefix — packed GcHeader word
 /// + `class_id | ShapeId << 32` — is composed ONCE at module init into a
-/// per-class `<2 x i64>` global, entry-hoisted like the keys global, and
-/// stored with one vector store per allocation.
+///   per-class `<2 x i64>` global, entry-hoisted like the keys global, and
+///   stored with one vector store per allocation.
 const HEADER_IMAGE_COMPOSE: &str = "insertelement <2 x i64> <i64 ";
 const HEADER_IMAGE_GLOBAL_LOAD: &str = "load <2 x i64>, ptr @perry_class_header_image_";
 const HEADER_IMAGE_STORE: &str = "store <2 x i64> %";

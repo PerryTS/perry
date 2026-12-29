@@ -66,10 +66,10 @@ fn anon_rss_bytes() -> usize {
             .and_then(|n| n.parse::<usize>().ok())
             .map(|k| k * 1024)
     }
-    if let Ok(t) = std::fs::read_to_string("/proc/self/smaps_rollup") {
-        if let Some(b) = kb(&t, "Anonymous:") {
-            return b;
-        }
+    if let Ok(t) = std::fs::read_to_string("/proc/self/smaps_rollup")
+        && let Some(b) = kb(&t, "Anonymous:")
+    {
+        return b;
     }
     let t = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     match (kb(&t, "VmRSS:"), kb(&t, "RssFile:")) {

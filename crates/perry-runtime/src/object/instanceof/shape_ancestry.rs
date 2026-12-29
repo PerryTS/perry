@@ -323,7 +323,7 @@ mod tests {
         assert!(receiver.with_const_ptr(|p| unsafe { class_shape_reaches(p, CHILD, false) }));
         assert!(receiver.with_const_ptr(|p| unsafe { class_shape_reaches(p, BASE, true) }));
         assert!(receiver.with_const_ptr(|p| unsafe { class_shape_reaches(p, BASE, false) }));
-        let before = receiver.with_const_ptr(|p| unsafe { *(p as *const u64) });
+        let before = receiver.with_const_ptr(|p: *const u64| unsafe { *p });
         let child = scope.root_nanbox_f64(
             crate::object::class_registry::class_decl_prototype_value(CHILD),
         );
@@ -333,7 +333,7 @@ mod tests {
         crate::object::js_object_set_prototype_of(child.get_nanbox_f64(), other.get_nanbox_f64());
         assert_eq!(
             before,
-            receiver.with_const_ptr(|p| unsafe { *(p as *const u64) })
+            receiver.with_const_ptr(|p: *const u64| unsafe { *p })
         );
         assert!(!receiver.with_const_ptr(|p| unsafe { class_shape_reaches(p, BASE, false) }));
         assert!(receiver.with_const_ptr(|p| unsafe { class_shape_reaches(p, OTHER, false) }));

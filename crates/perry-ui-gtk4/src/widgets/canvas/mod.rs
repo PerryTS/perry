@@ -37,10 +37,10 @@ pub fn create(width: f64, height: f64) -> i64 {
 /// Run `change` on the recording behind `handle`, and draw again when it asks for it.
 pub fn update(handle: i64, change: impl FnOnce(&mut Recording) -> bool) {
     let recording = RECORDINGS.with(|all| all.borrow().get(&handle).cloned());
-    if recording.is_some_and(|recording| change(&mut recording.borrow_mut())) {
-        if let Some(widget) = super::get_widget(handle) {
-            widget.queue_draw();
-        }
+    if recording.is_some_and(|recording| change(&mut recording.borrow_mut()))
+        && let Some(widget) = super::get_widget(handle)
+    {
+        widget.queue_draw();
     }
 }
 

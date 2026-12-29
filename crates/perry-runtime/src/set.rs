@@ -247,7 +247,7 @@ pub(crate) fn set_header_moved_for_gc(old_addr: usize, new_addr: usize) {
 
 #[cfg(test)]
 pub(crate) unsafe fn finalize_set_side_allocation_for_gc(set: *mut SetHeader) {
-    let store = std::mem::replace(&mut (*set).store, ptr::null_mut());
+    let store = std::mem::take(&mut (*set).store);
     if !store.is_null() {
         finalize_owned_store(store.cast(), true);
     }

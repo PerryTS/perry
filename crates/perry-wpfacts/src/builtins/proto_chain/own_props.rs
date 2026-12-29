@@ -175,6 +175,30 @@ pub(crate) fn realm_born_without_own_props(what: &str) -> bool {
     )
 }
 
+/// Rule R-ITER-OWN: is a builtin object of kind `what` a builtin iterator
+/// (`Family::Iterator`), which the realm creates with no own property at
+/// all, only internal slots? Every one is an OrdinaryObjectCreate with a
+/// list of internal slots: an Array Iterator (ECMA-262 23.1.5.1
+/// CreateArrayIterator, a typed array's too), a Map Iterator (24.1.5.1), a
+/// Set Iterator (24.2.6.1), a String Iterator (22.1.3.36 step 3,
+/// CreateIteratorFromClosure 27.5.3.3), a RegExp String Iterator (22.2.9.1),
+/// an iterator helper and the wrapper `Iterator.from` makes (27.1.2.1,
+/// 27.1.3.2.1.1), the CreateAsyncFromSyncIterator wrapper (27.1.6.1), and
+/// a URLSearchParams iterator (Web IDL 3.7.10.2: a default iterator object
+/// holds its target, kind and index, its `next` is on the iterator
+/// prototype object). Their members are all on the intrinsic prototypes
+/// (`%ArrayIteratorPrototype%.next`, 23.1.5.2). So an iterator owns what the
+/// program stored on it: a copy of its own properties (`Object.values`,
+/// `Object.entries`, a spread, `Object.assign`), a property descriptor and
+/// a `for-in` read its fields, never an unknown value
+/// (`Model::own_props_modelled`). Decided by the family, not by a kind's
+/// name. Only for a birth of this unit's code (`site != u32::MAX`). A
+/// generator object is a program token already, and an iterator the
+/// program implements a program object.
+pub(crate) fn iterator_born_without_own_props(what: &str) -> bool {
+    members::bobj_family(what) == Family::Iterator
+}
+
 /// Rule ERR-OWN: are the enumerable own properties of a builtin object of
 /// kind `what` (an Error of any kind: the template does not keep it) what
 /// the program stored on it? An Error is born with own `message` (ECMA-262

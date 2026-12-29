@@ -820,6 +820,19 @@ pub fn form_data_contains_handle(handle: usize) -> bool {
     FORM_DATA_REGISTRY.lock().unwrap().contains_key(&handle)
 }
 
+/// Heap and handle edges of one FormData record, for `lifecycle`'s full trace:
+/// its File handles and its cached bound-method closures.
+pub(super) fn form_data_edges(id: usize, edges: &mut Vec<u64>) {
+    if let Some(form) = FORM_DATA_REGISTRY.lock().unwrap().get(&id) {
+        for (_, value) in &form.entries {
+            if let FormDataValue::File(id) = value {
+                edges.push(handle_to_f64(*id).to_bits());
+            }
+        }
+        edges.extend(form.method_values.values().copied());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -968,18 +981,5 @@ mod tests {
             &parsed.entries[0],
             (name, FormDataValue::Text(value)) if name == "caption" && value == "hello"
         ));
-    }
-}
-
-/// Heap and handle edges of one FormData record, for `lifecycle`'s full trace:
-/// its File handles and its cached bound-method closures.
-pub(super) fn form_data_edges(id: usize, edges: &mut Vec<u64>) {
-    if let Some(form) = FORM_DATA_REGISTRY.lock().unwrap().get(&id) {
-        for (_, value) in &form.entries {
-            if let FormDataValue::File(id) = value {
-                edges.push(handle_to_f64(*id).to_bits());
-            }
-        }
-        edges.extend(form.method_values.values().copied());
     }
 }

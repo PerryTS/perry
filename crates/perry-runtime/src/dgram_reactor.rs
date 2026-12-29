@@ -505,11 +505,11 @@ fn is_closing(ls: &LiveSocket) -> bool {
 /// Stop a closing socket from holding the loop open, without removing it.
 fn release_refcount(id: u64) {
     let mut guard = live_lock();
-    if let Some(ls) = guard.as_mut().and_then(|map| map.get_mut(&id)) {
-        if ls.refed {
-            ls.refed = false;
-            step_refed(ls.owner, false);
-        }
+    if let Some(ls) = guard.as_mut().and_then(|map| map.get_mut(&id))
+        && ls.refed
+    {
+        ls.refed = false;
+        step_refed(ls.owner, false);
     }
 }
 

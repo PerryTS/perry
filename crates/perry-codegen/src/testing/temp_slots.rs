@@ -507,7 +507,7 @@ pub fn assert_rooted_across(fn_ir: &str, producer_result: &str, consumer: &str, 
          Slot traffic: {events:#?}\n{fn_ir}"
     );
     assert!(
-        !operands.contains(&producer_result.to_string()),
+        !operands.iter().any(|i| i == producer_result),
         "{what}: @{consumer} still takes the producer's own register \
          {producer_result} — that register is stale the moment anything between \
          them collects (#6951):\n{fn_ir}"

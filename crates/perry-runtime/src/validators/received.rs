@@ -129,7 +129,6 @@ pub(crate) fn describe_received_js(value: f64) -> *mut StringHeader {
 }
 
 /// Build a received-value error without round-tripping through UTF-8 Rust text.
-
 pub(crate) fn received_type_error(prefix: &str, value: f64) -> crate::error::CoreError {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
@@ -142,7 +141,7 @@ pub(crate) fn received_type_error(prefix: &str, value: f64) -> crate::error::Cor
     message.with_mut_ptr(|s| {
         crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_TYPE")
     });
-    message.with_mut_ptr(|s| crate::error::CoreError::type_error(s))
+    message.with_mut_ptr(crate::error::CoreError::type_error)
 }
 
 pub(crate) fn throw_received_type_error(prefix: &str, value: f64) -> ! {
@@ -197,29 +196,24 @@ pub(crate) fn received_property(value: f64, name: &str) -> f64 {
     }
     // Public generic dispatch can retry an intrinsic after an explicit missing
     // chain, or hardcode a native constructor. Diagnostics must not do either.
-    if name == "constructor" {
-        if let Some(brand) = received_native_brand(value.get_nanbox_f64()) {
-            if crate::object::js_object_has_own(value.get_nanbox_f64(), key.get_nanbox_f64())
-                .to_bits()
-                != crate::value::TAG_TRUE
-            {
-                let addr = crate::value::addr_class::object_ref_addr(value.get_nanbox_f64());
-                let prototype = scope.root_nanbox_f64(
-                    match crate::object::prototype_chain::object_static_prototype(addr) {
-                        Some(bits) => f64::from_bits(bits),
-                        None if received_has_null_prototype(addr) => {
-                            f64::from_bits(crate::value::TAG_NULL)
-                        }
-                        None => crate::object::builtin_prototype_value(brand),
-                    },
-                );
-                return received_inherited_property(
-                    value.get_nanbox_f64(),
-                    prototype.get_nanbox_u64(),
-                    key.get_nanbox_f64(),
-                );
-            }
-        }
+    if name == "constructor"
+        && let Some(brand) = received_native_brand(value.get_nanbox_f64())
+        && crate::object::js_object_has_own(value.get_nanbox_f64(), key.get_nanbox_f64()).to_bits()
+            != crate::value::TAG_TRUE
+    {
+        let addr = crate::value::addr_class::object_ref_addr(value.get_nanbox_f64());
+        let prototype = scope.root_nanbox_f64(
+            match crate::object::prototype_chain::object_static_prototype(addr) {
+                Some(bits) => f64::from_bits(bits),
+                None if received_has_null_prototype(addr) => f64::from_bits(crate::value::TAG_NULL),
+                None => crate::object::builtin_prototype_value(brand),
+            },
+        );
+        return received_inherited_property(
+            value.get_nanbox_f64(),
+            prototype.get_nanbox_u64(),
+            key.get_nanbox_f64(),
+        );
     }
     unsafe {
         crate::object::js_object_get_property_key(value.get_nanbox_f64(), key.get_nanbox_f64())

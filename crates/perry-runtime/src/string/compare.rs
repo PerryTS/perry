@@ -934,7 +934,6 @@ pub extern "C" fn js_string_locale_compare(a: *const StringHeader, b: *const Str
     {
         return crate::intl::locale_compare_with_config(0, a.bytes(), b.bytes());
     }
-    #[allow(unreachable_code)]
     locale_compare_canonical(a, b, locale_compare_default)
 }
 

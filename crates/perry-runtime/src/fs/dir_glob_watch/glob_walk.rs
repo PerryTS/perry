@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(run(cwd, "a/up/*"), ["a/up/a"]);
         assert_eq!(run(cwd, "a/**/../*"), ["a", "a/b", "a/up"]);
         assert_eq!(run(cwd, "**/"), [".", "a", "a/b"]);
-        assert!(run("/", "/et*").contains(&"/etc".to_string()));
+        assert!(run("/", "/et*").iter().any(|i| i == "/etc"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -1853,7 +1853,8 @@ unsafe fn find_canonical(
 
     // Walk without allocating. Intermediate prefixes have no observable array:
     // their weak representative is used only to compare one edge slot.
-    let hit = with_table_or(None, |t| {
+
+    with_table_or(None, |t| {
         let (slots, available) = crate::object::keys_array_dense_slots(keys);
         assert!(available >= len as usize);
         let mut parent = ROOT_NODE;
@@ -1875,8 +1876,7 @@ unsafe fn find_canonical(
             t.note_reached(parent);
         }
         hit
-    });
-    hit
+    })
 }
 
 /// Normalize and publish an exclusively owned stationary backing. No GC
@@ -1887,15 +1887,15 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
     // `Appended::atomized`). Heap string to heap string, so `all_ptr` holds.
     for i in 0..len as usize {
         let slot = Appended::Slot(JSValue::from_bits((*dst.add(i)).to_bits()));
-        if let Appended::Slot(v) = slot {
-            if v.is_string() && !crate::string::is_image_string(v.as_string_ptr()) {
-                if let Appended::Slot(atom) = slot.atomized(slot.slot_hash()) {
-                    Appended::Slot(atom).prepare_old_parent_key();
-                    // GC_STORE_AUDIT(INIT): `fresh` is unpublished; its length
-                    // already covers the initialized slots; no GC allocation intervenes.
-                    *dst.add(i) = f64::from_bits(atom.bits());
-                }
-            }
+        if let Appended::Slot(v) = slot
+            && v.is_string()
+            && !crate::string::is_image_string(v.as_string_ptr())
+            && let Appended::Slot(atom) = slot.atomized(slot.slot_hash())
+        {
+            Appended::Slot(atom).prepare_old_parent_key();
+            // GC_STORE_AUDIT(INIT): `fresh` is unpublished; its length
+            // already covers the initialized slots; no GC allocation intervenes.
+            *dst.add(i) = f64::from_bits(atom.bits());
         }
     }
     if !all_ptr {

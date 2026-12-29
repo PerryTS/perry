@@ -339,6 +339,17 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
     }
 }
 
+/// Whether `obj` is dead and its shape record is gone. A walk over objects that
+/// may be dead must skip it: on Windows a given back page faults on read, where
+/// elsewhere it reads as an absent record and the object shows no slot.
+#[inline]
+pub(super) unsafe fn object_shape_row_faults(obj: *const crate::object::ObjectHeader) -> bool {
+    cfg!(windows) && {
+        let word = crate::object::shapes::object_shape_stamp(obj);
+        word.0 != 0 && crate::object::shapes::shape_record_for_word(word).is_none()
+    }
+}
+
 // Out of line: inlined, it changes its caller's code (see `repair_promoted_leaf_edges`).
 #[inline(never)]
 unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
@@ -354,6 +365,12 @@ unsafe fn remember_retained_old_to_young_slots<const DIAGNOSTICS: bool>(
     }
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
     if !barrier_parent_needs_remembering(user_ptr as usize) {
+        return;
+    }
+    if !require_marked
+        && crate::gc_type_is_object!((*header).obj_type)
+        && object_shape_row_faults(user_ptr.cast())
+    {
         return;
     }
     visit_gc_rewrite_slots_shared::<DIAGNOSTICS>(header, |slot| unsafe {

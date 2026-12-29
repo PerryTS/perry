@@ -77,7 +77,7 @@ fn perex_lifecycle_reclaims_evicted_programs_when_their_only_receivers_die() {
         (lookbehind.with_mut_ptr(|re: *mut RegExpHeader| re), dead)
     };
     let survivor = survivor_scope.root_raw_mut_ptr(survivor);
-    let old = survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p));
+    let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
     assert_eq!(
@@ -135,7 +135,7 @@ fn perex_lifecycle_eviction_releases_programs_without_disarming_receivers() {
             };
             let re = regex(&temporary, &pattern, "");
             assert!(
-                re.with_const_ptr(|p| crate::regex::test_original_strings_and_program(p))
+                re.with_const_ptr(crate::regex::test_original_strings_and_program)
                     .2
             );
         }
@@ -180,7 +180,7 @@ fn perex_lifecycle_literal_and_dynamic_construction_have_independent_state() {
     for (i, owner) in owners.iter().enumerate() {
         assert!(
             owner
-                .with_const_ptr(|p| crate::regex::test_original_strings_and_program(p))
+                .with_const_ptr(crate::regex::test_original_strings_and_program)
                 .2
         );
         for other in &owners[..i] {
@@ -192,12 +192,12 @@ fn perex_lifecycle_literal_and_dynamic_construction_have_independent_state() {
     }
     assert!(matches(&owners[0], "xx born42built"));
     assert_eq!(
-        owners[0].with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+        owners[0].with_const_ptr(crate::regex::regex_last_index_offset),
         14
     );
     for owner in &owners[1..] {
         assert_eq!(
-            owner.with_const_ptr(|p| crate::regex::regex_last_index_offset(p)),
+            owner.with_const_ptr(crate::regex::regex_last_index_offset),
             0
         );
     }
@@ -221,7 +221,7 @@ fn regexp_cache_is_the_only_root_and_rekeys_after_actual_movement() {
         let scope = RuntimeHandleScope::new();
         let re = regex(&scope, "cache-only-root", "g");
         assert!(matches(&re, "cache-only-root"));
-        re.with_const_ptr(|p| crate::regex::test_regexp_program_address(p))
+        re.with_const_ptr(crate::regex::test_regexp_program_address)
     };
     let cycles = crate::gc::collections_run();
     gc_collect_minor();
@@ -409,7 +409,7 @@ fn perex_automaton_storage_follows_its_program_through_collections() {
         re.with_mut_ptr(|re: *mut RegExpHeader| re)
     };
     let survivor = survivor_scope.root_raw_mut_ptr(survivor);
-    let old = survivor.with_const_ptr(|p| crate::regex::test_regexp_program_address(p));
+    let old = survivor.with_const_ptr(crate::regex::test_regexp_program_address);
     crate::regex::perex_cache::clear_for_tests();
     gc_collect_minor();
     gc_collect_minor();

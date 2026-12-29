@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 thread_local! {
     static SHEETS: RefCell<HashMap<i64, gtk4::Window>> = RefCell::new(HashMap::new());
-    static NEXT_SHEET_ID: RefCell<i64> = RefCell::new(1);
+    static NEXT_SHEET_ID: RefCell<i64> = const { RefCell::new(1) };
 }
 
 /// Create a modal window holding the given body widget. #1033: signature
@@ -39,10 +39,10 @@ pub fn present(sheet_handle: i64) {
         if let Some(window) = s.borrow().get(&sheet_handle) {
             // Try to set transient for the active GTK app window
             crate::app::GTK_APP.with(|ga| {
-                if let Some(app) = ga.borrow().as_ref() {
-                    if let Some(active) = app.active_window() {
-                        window.set_transient_for(Some(&active));
-                    }
+                if let Some(app) = ga.borrow().as_ref()
+                    && let Some(active) = app.active_window()
+                {
+                    window.set_transient_for(Some(&active));
                 }
             });
             window.present();

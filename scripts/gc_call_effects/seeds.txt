@@ -233,7 +233,7 @@ idiom io_error_drop => regex ^alloc::io::error::custom_owner_from_box::drop_box_
 # the thread_local! accessors of type T (crates/perry-gc-effects/src/local_key.rs).
 # Perry's own dispatch.
 forbid regex ^std::io::stdio::set_output_capture$ -- the stdio exemption assumes no output-capture sink is installed
-indirect regex ^perry_runtime::gc::full_trace:: -- the full-trace fetch hook (audited, not delegated): its only registration (perry_ffi_gc_register_fetch_trace from perry-stdlib fetch/lifecycle.rs) installs `phase` / `observe`, which update the per-thread fetch epoch and mark fetch handles through the runtime's `mark` -- heap-only marking during an active full trace; they run no JS and start no collection. Not delegated: the functions it can hold live in perry-stdlib, which the runtime-only archive set does not contain
+indirect regex ^perry_runtime::gc::full_trace:: -- the full-trace fetch hook (audited, not delegated): its only registration (perry_ffi_gc_register_fetch_trace from perry-stdlib streams/idalloc.rs) installs `phase` / `observe` / `is_live`, which update and read the per-thread fetch and stream epochs, mark fetch and stream handles through the runtime's `mark` -- heap-only marking during an active full trace; they run no JS and start no collection. Not delegated: the functions it can hold live in perry-stdlib, which the runtime-only archive set does not contain
 #
 # Link-time feature Hook slots (#11605, perry-runtime `feature_hooks`). A hub
 # that must not name an optional subsystem calls it through a Hook fn-pointer

@@ -723,10 +723,10 @@ pub(crate) fn scan_accessor_receiver_override_root_mut(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
 ) {
     ACCESSOR_RECEIVER_OVERRIDE.with(|cell| {
-        if let Some(mut value) = cell.get() {
-            if visitor.visit_nanbox_f64_slot(&mut value) {
-                cell.set(Some(value));
-            }
+        if let Some(mut value) = cell.get()
+            && visitor.visit_nanbox_f64_slot(&mut value)
+        {
+            cell.set(Some(value));
         }
     });
 }
@@ -944,10 +944,7 @@ pub(crate) unsafe fn object_property_at_with_live(
 ) -> JSValue {
     let word = super::super::key_attrs::key_word(keys, position);
     if word as u8 & super::super::key_attrs::ENTRY_ACCESSOR != 0 {
-        return match object_accessor_at_with_live(obj, keys, position, live) {
-            Some(value) => value,
-            None => JSValue::undefined(),
-        };
+        return object_accessor_at_with_live(obj, keys, position, live).unwrap_or_default();
     }
     if crate::object::overflow::is_table(keys) {
         return JSValue::from_bits(
@@ -1046,13 +1043,13 @@ pub(crate) unsafe fn primitive_builtin_prototype_property(
     // inside `invoke_accessor_getter` — not the prototype object the accessor
     // happens to live on (which a plain field read below would hand it).
     {
-        if let Some(name) = crate::string::header_str_checked(key) {
-            if let Some(acc) = get_accessor_descriptor(proto_ptr as usize, name) {
-                if acc.get == 0 {
-                    return Some(JSValue::undefined());
-                }
-                return Some(invoke_accessor_getter(acc.get, receiver));
+        if let Some(name) = crate::string::header_str_checked(key)
+            && let Some(acc) = get_accessor_descriptor(proto_ptr as usize, name)
+        {
+            if acc.get == 0 {
+                return Some(JSValue::undefined());
             }
+            return Some(invoke_accessor_getter(acc.get, receiver));
         }
     }
     // #10482: the direct-accessor short-circuit just above only covers an

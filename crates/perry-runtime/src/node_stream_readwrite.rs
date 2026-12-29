@@ -134,10 +134,10 @@ impl StateKey for crate::runtime_state_key::NamedStateKey {
         (result.to_bits() != TAG_UNDEFINED).then_some(result)
     }
     fn write(self, value: f64, field_value: f64) {
-        if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) {
-            if unsafe { self.write_existing(obj, field_value) } {
-                return;
-            }
+        if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value)
+            && unsafe { self.write_existing(obj, field_value) }
+        {
+            return;
         }
         set_named_hidden_value(value, hidden_key(self.bytes), field_value);
     }
@@ -1405,23 +1405,23 @@ pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> boo
     {
         return false;
     }
-    if transform_hidden_flush(stream).is_none() {
-        if let Some(hooks) = super::native_hooks::hooks_of(stream) {
-            if has_truthy_hidden(stream, hidden_transform_finishing_key()) {
-                return true;
-            }
-            set_hidden_value(
-                stream,
-                hidden_transform_finishing_key(),
-                f64::from_bits(TAG_TRUE),
-            );
-            // node's `ending`: the readable side stays open for the Final
-            // step's output, so only the writable side's visible flags move.
-            set_visible_writable_ended(stream, true);
-            set_visible_writable(stream, false);
-            super::native_hooks::begin_final(stream, hooks, callback);
+    if transform_hidden_flush(stream).is_none()
+        && let Some(hooks) = super::native_hooks::hooks_of(stream)
+    {
+        if has_truthy_hidden(stream, hidden_transform_finishing_key()) {
             return true;
         }
+        set_hidden_value(
+            stream,
+            hidden_transform_finishing_key(),
+            f64::from_bits(TAG_TRUE),
+        );
+        // node's `ending`: the readable side stays open for the Final
+        // step's output, so only the writable side's visible flags move.
+        set_visible_writable_ended(stream, true);
+        set_visible_writable(stream, false);
+        super::native_hooks::begin_final(stream, hooks, callback);
+        return true;
     }
     let Some(flush) = transform_hidden_flush(stream) else {
         return false;
@@ -2044,12 +2044,12 @@ pub(super) fn normalize_readable_input(iterable: f64) -> NormalizedReadableInput
     if let Some(chunks) = collection_iterable_chunks(raw) {
         return normalized_readable_chunks(chunks);
     }
-    if raw >= 0x10000 {
-        if let Some(chunks) = unsafe {
+    if raw >= 0x10000
+        && let Some(chunks) = unsafe {
             crate::object::arguments_object_to_array(raw as *const crate::object::ObjectHeader)
-        } {
-            return normalized_readable_chunks(box_pointer(chunks as *const u8));
         }
+    {
+        return normalized_readable_chunks(box_pointer(chunks as *const u8));
     }
     if is_array_like_value(value.get_nanbox_f64()) {
         // #11827: the stream shifts chunks off its queue as they are read;

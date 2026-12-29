@@ -623,12 +623,12 @@ crate::perry_thread_local! {
 }
 
 #[inline]
-#[allow(unused_variables)]
 fn note_fast_arm_element(taken: bool) {
     #[cfg(test)]
     if taken {
         FAST_ARM_ELEMENTS.with(|c| c.set(c.get() + 1));
     }
+    let _ = taken;
 }
 
 /// True iff `resolve_fn` is the intrinsic `Promise.resolve` — i.e. the reified

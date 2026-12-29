@@ -209,10 +209,9 @@ unsafe fn with_function_name_for_closure<R>(
     // its bag exists.
     if let Some(identity) =
         crate::object::BuiltinConstructorIdentity::from_header(closure.capture_count)
+        && identity.declaration().lazy
     {
-        if identity.declaration().lazy {
-            return Some(read(identity.name()));
-        }
+        return Some(read(identity.name()));
     }
     with_registered_name(info, |name| (!name.is_empty()).then(|| read(name))).flatten()
 }

@@ -6,7 +6,6 @@
     "perry-runtime-static",
     "perry-stdlib-static",
     "perry-wasm-host",
-    "perry-ext-ads",
     "perry-ext-argon2",
     "perry-ext-better-sqlite3",
     "perry-ext-parcel-watcher",
@@ -45,7 +44,6 @@
       "perry-container-compose",
       "perry-diagnostics",
       "perry-dispatch",
-      "perry-ext-ads",
       "perry-ext-argon2",
       "perry-ext-bcrypt",
       "perry-ext-better-sqlite3",
@@ -192,13 +190,6 @@
       "category": "tool",
       "decision": "keep",
       "what": "The binary that compiles and runs the documentation examples."
-    },
-    "perry-ext-ads": {
-      "category": "binding",
-      "decision": "remove",
-      "migration": "remove",
-      "what": "perry/ads. Its archive is linked only by programs that import it.",
-      "platforms": "Shows no ad on any platform. Android answers no-sdk-linked, iOS too unless built with google-ads, a feature no build enables; every other platform answers unsupported-platform."
     },
     "perry-ext-argon2": {
       "category": "binding",

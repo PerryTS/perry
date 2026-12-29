@@ -485,6 +485,22 @@ impl Class {
         self.is_declared_keys_record() && !self.name.starts_with(DECLARED_KEYS_OBJECT_CLASS_PREFIX)
     }
 
+    /// The own keys of a literal class ([`Class::is_literal_shape`]) when each
+    /// has a fixed slot at its place in the literal ([`literal_layout_key`],
+    /// no key twice), else `None`. The compiler's layout of such a literal and
+    /// the whole-program facts about it both follow this one rule.
+    pub fn literal_layout_keys(&self) -> Option<Vec<&str>> {
+        let mut keys: Vec<&str> = Vec::with_capacity(self.fields.len());
+        let mut seen = std::collections::HashSet::with_capacity(self.fields.len());
+        for field in &self.fields {
+            if !literal_layout_key(&field.name) || !seen.insert(field.name.as_str()) {
+                return None;
+            }
+            keys.push(&field.name);
+        }
+        Some(keys)
+    }
+
     /// The shape-only class synthesized for a closed object literal. Check the
     /// complete constructor rather than trusting its name: data materialization
     /// may bypass this body only when it does exactly these positional stores.
@@ -861,4 +877,22 @@ pub fn expected_argument_count(params: &[Param]) -> u32 {
                 && !crate::cap_fields::is_cap_field_name(&p.name)
         })
         .count() as u32
+}
+
+/// Longest key spelling that is an atom (the runtime's `INTERN_MAX_BYTE_LEN`).
+pub const ATOM_MAX_BYTES: usize = 64;
+
+/// Whether `key` spells an atom: what a static layout can name.
+pub fn key_is_atom(key: &str) -> bool {
+    !key.is_empty() && key.len() <= ATOM_MAX_BYTES
+}
+
+/// Whether an object literal's data key may have a fixed slot. A literal with
+/// any other birth key has no compiler-owned layout: a delete on it moves the
+/// later keys down, so no fact may claim a slot that outlives a delete. Every
+/// name an own data property can have is treated alike (`constructor` too: it
+/// is an ordinary own key of a literal); `__proto__` is no data key of the
+/// literal syntax.
+pub fn literal_layout_key(key: &str) -> bool {
+    key_is_atom(key) && key != "__proto__"
 }

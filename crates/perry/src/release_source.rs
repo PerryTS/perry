@@ -142,20 +142,19 @@ pub(crate) fn release_info_servers() -> Vec<String> {
     // here is not only readable in transit — anyone who can answer the request
     // can suppress updates indefinitely by reporting the running version as the
     // latest one, which is a silent way to keep a machine on a vulnerable build.
-    if let Ok(url) = std::env::var("PERRY_UPDATE_SERVER") {
-        if !url.is_empty() && url_is_secure(&url) {
-            servers.push(url);
-        }
+    if let Ok(url) = std::env::var("PERRY_UPDATE_SERVER")
+        && !url.is_empty()
+        && url_is_secure(&url)
+    {
+        servers.push(url);
     }
-    if servers.is_empty() {
-        if let Some(url) = crate::commands::publish::load_config()
+    if servers.is_empty()
+        && let Some(url) = crate::commands::publish::load_config()
             .update
             .and_then(|u| u.server)
-        {
-            if url_is_secure(&url) {
-                servers.push(url);
-            }
-        }
+        && url_is_secure(&url)
+    {
+        servers.push(url);
     }
     servers.push(super::update_checker::HUB_URL.to_string());
     servers.push(super::update_checker::GITHUB_URL.to_string());

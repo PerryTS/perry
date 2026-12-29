@@ -150,19 +150,23 @@ pub extern "C" fn js_map_group_by(items_value: f64, callback: f64) -> f64 {
         }
         let map_handle = scope.root_nanbox_f64(group_by_box_pointer(map as usize));
 
-        // Coalesce by SameValueZero. Collect groups in first-seen order, then
-        // materialize into the Map at the end so per-push array reallocation
-        // never invalidates a value stored inside the Map.
+        // Coalesce by SameValueZero through the result Map itself: until the
+        // arrays are made, a key's entry holds the number of its group, and
+        // replacing a value keeps the first-seen order.
+        let map_ptr = || {
+            crate::value::js_nanbox_get_pointer(map_handle.get_nanbox_f64())
+                as *mut crate::map::MapHeader
+        };
         let mut order = RootedValues::new(&scope);
         let mut groups: Vec<RootedValues<'_>> = Vec::new();
 
-        'outer: for i in 0..keys.len() {
-            for idx in 0..order.len() {
-                if crate::value::js_jsvalue_same_value_zero(order.get(idx), keys.get(i)) != 0 {
-                    groups[idx].push(items.get(i));
-                    continue 'outer;
-                }
+        for i in 0..keys.len() {
+            let known = crate::map::js_map_get(map_ptr(), keys.get(i));
+            if known.to_bits() != crate::value::TAG_UNDEFINED {
+                groups[known as usize].push(items.get(i));
+                continue;
             }
+            crate::map::js_map_set(map_ptr(), keys.get(i), groups.len() as f64);
             order.push(keys.get(i));
             let mut group = RootedValues::new(&scope);
             group.push(items.get(i));
@@ -174,9 +178,7 @@ pub extern "C" fn js_map_group_by(items_value: f64, callback: f64) -> f64 {
             // out of their roots afterwards, not before.
             let arr_value =
                 group_by_box_pointer(group_by_make_array(&scope, &groups[idx]) as usize);
-            let map_ptr = crate::value::js_nanbox_get_pointer(map_handle.get_nanbox_f64())
-                as *mut crate::map::MapHeader;
-            crate::map::js_map_set(map_ptr, order.get(idx), arr_value);
+            crate::map::js_map_set(map_ptr(), order.get(idx), arr_value);
         }
 
         map_handle.get_nanbox_f64()

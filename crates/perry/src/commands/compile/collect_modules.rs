@@ -116,10 +116,10 @@ fn node_specifier_literals(source: &str) -> Vec<&str> {
 }
 
 fn register_bunfs_literal_assets(source: &str, ctx: &mut ModuleWalk<'_>) {
-    let Some(root) = ctx.config.bunfs_root.clone() else {
+    let Some(root) = ctx.config.bunfs_root else {
         return;
     };
-    for (name, path) in super::embed::resolve_bunfs_literal_assets(source, &root) {
+    for (name, path) in super::embed::resolve_bunfs_literal_assets(source, root) {
         if !ctx
             .embedded_assets()
             .any(|(existing_name, _)| existing_name == &name)
@@ -155,7 +155,17 @@ pub(crate) struct PreparedModule {
     hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Is this one of the modules Perry writes itself, the CommonJS support or the
+/// namespace of a builtin module? What reaches them is judged where they are
+/// imported. A module next to them can hold a text of the program.
+fn is_compiler_helper(module: &Path, cache_dir: &Path) -> bool {
+    let name = module.file_name().and_then(|name| name.to_str());
+    let helper =
+        name.is_some_and(|name| name.starts_with("perry-cjs-") || name.starts_with("native-esm-"));
+    let written_to = cache_dir.join("synthetic-modules").canonicalize();
+    helper && written_to.is_ok_and(|written_to| module.parent() == Some(&*written_to))
+}
+
 /// The CommonJS support module's path: under the cache dir, named by the
 /// entry, so one program always compiles it at the same path.
 fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
@@ -493,10 +503,9 @@ fn collect_module_one(
                 ensure_bunfs_import_resolves(&specifier, &canonical, ctx)?;
                 if let Some(target) =
                     super::resolve::resolve_relative_import_path(&specifier, &canonical)
+                    && target.extension().and_then(|extension| extension.to_str()) == Some("node")
                 {
-                    if target.extension().and_then(|extension| extension.to_str()) == Some("node") {
-                        pending.push(target);
-                    }
+                    pending.push(target);
                 }
             }
             let earlier = match sources {
@@ -580,9 +589,7 @@ fn collect_module_one(
         .chain(&loader_call_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
-        ctx.out.uses_dns |= node_specifier_literals(&source)
-            .into_iter()
-            .any(|spec| is_dns(spec));
+        ctx.out.uses_dns |= node_specifier_literals(&source).into_iter().any(&is_dns);
     }
     let wrapper_lines = debug_prefix_line_count.unwrap_or(0);
     if let Some(prefix_line_count) = debug_prefix_line_count {
@@ -750,9 +757,11 @@ fn collect_module_one(
     // robust against this — user code lives under `project_root`, library
     // imports canonicalize away from it. Files imported via `/node_modules/`
     // also keep the legacy fall-through behavior for the same reason.
+    let in_node_modules =
+        |path: &Path| (path.components()).any(|part| part.as_os_str() == "node_modules");
     let is_external_module = !canonical.starts_with(ctx.config.project_root)
-        || canonical.to_string_lossy().contains("/node_modules/")
-        || entry_path.to_string_lossy().contains("/node_modules/");
+        || in_node_modules(&canonical)
+        || in_node_modules(entry_path);
     // Refs #665: install per-thread override so HIR's `is_native_module`
     // returns false for packages the user opted into via
     // `perry.compilePackages`. Without this, the HIR lowering at
@@ -837,6 +846,12 @@ fn collect_module_one(
         .as_ref()
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
     perry_hir::eval_refusal::scan(dynamic_ast, &source_file_path, wrapper_lines);
+    if ctx.config.checks_stdlib_uses && !is_compiler_helper(&canonical, ctx.config.cache_dir) {
+        ctx.out.stdlib_uses.insert(
+            canonical.clone(),
+            perry_hir::stdlib_reach::scan(dynamic_ast, wrapper_lines),
+        );
+    }
     let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
     if reach.names.contains("node:events")
         || reach
@@ -998,10 +1013,10 @@ fn collect_module_one(
     hir_module.class_family_syntax = class_family_syntax;
     // The CommonJS support module is the wrapper's own loader surface, like
     // the wrapper text the census never sees (`cjs_link`).
-    if ctx.cjs_support_path() == Some(&canonical) {
-        if let Some(syntax) = &mut hir_module.class_family_syntax {
-            syntax.module_capability_uses = 0;
-        }
+    if ctx.cjs_support_path() == Some(&canonical)
+        && let Some(syntax) = &mut hir_module.class_family_syntax
+    {
+        syntax.module_capability_uses = 0;
     }
     super::cjs_wrap::capability_values::refine(&mut hir_module);
 
@@ -1436,29 +1451,28 @@ fn collect_module_one(
             deferred_error,
             ..
         } = expr
+            && paths.is_empty()
+            && deferred_error.is_none()
         {
-            if paths.is_empty() && deferred_error.is_none() {
-                match dynamic_path_sets.next() {
-                    Some(DynImportOutcome::Resolved(set)) => *paths = set,
-                    Some(DynImportOutcome::Deferred(msg)) => *deferred_error = Some(msg),
-                    Some(DynImportOutcome::File(source, msg)) => {
-                        *paths = vec![source];
-                        *deferred_error = Some(msg);
-                    }
-                    None => {}
+            match dynamic_path_sets.next() {
+                Some(DynImportOutcome::Resolved(set)) => *paths = set,
+                Some(DynImportOutcome::Deferred(msg)) => *deferred_error = Some(msg),
+                Some(DynImportOutcome::File(source, msg)) => {
+                    *paths = vec![source];
+                    *deferred_error = Some(msg);
                 }
+                None => {}
             }
         }
     });
     let mut worker_path_sets = worker_path_sets.into_iter();
     perry_hir::for_each_worker_new_mut(&mut hir_module, &mut |expr| {
-        if let perry_hir::Expr::WorkerNew { paths, partial, .. } = expr {
-            if paths.is_empty() {
-                if let Some((set, incomplete)) = worker_path_sets.next() {
-                    *paths = set;
-                    *partial = incomplete;
-                }
-            }
+        if let perry_hir::Expr::WorkerNew { paths, partial, .. } = expr
+            && paths.is_empty()
+            && let Some((set, incomplete)) = worker_path_sets.next()
+        {
+            *paths = set;
+            *partial = incomplete;
         }
     });
     // #5230: done with the dynamic-import line resolution; don't leak this
@@ -1569,26 +1583,26 @@ fn collect_module_one(
                 import.source = alias;
                 import.is_native = perry_hir::is_native_module(&import.source);
             }
-            if !import.is_native {
-                if let Some(resolved) = cached_resolve_import_with_lexical_base(
+            if !import.is_native
+                && let Some(resolved) = cached_resolve_import_with_lexical_base(
                     &import.source,
                     entry_path,
                     &canonical,
                     ctx,
-                ) {
-                    let resolved_path = resolved.canonical_path;
-                    let kind = if resolved.kind == ModuleKind::Interpreted
-                        && !is_in_perry_native_package(&resolved_path)
-                        && !is_declaration_file(&resolved_path)
-                        && aot_promotion_is_authorized(&resolved_path, ctx)
-                    {
-                        ModuleKind::NativeCompiled
-                    } else {
-                        resolved.kind
-                    };
-                    import.resolved_path = Some(resolved_path.to_string_lossy().to_string());
-                    import.module_kind = kind;
-                }
+                )
+            {
+                let resolved_path = resolved.canonical_path;
+                let kind = if resolved.kind == ModuleKind::Interpreted
+                    && !is_in_perry_native_package(&resolved_path)
+                    && !is_declaration_file(&resolved_path)
+                    && aot_promotion_is_authorized(&resolved_path, ctx)
+                {
+                    ModuleKind::NativeCompiled
+                } else {
+                    resolved.kind
+                };
+                import.resolved_path = Some(resolved_path.to_string_lossy().to_string());
+                import.module_kind = kind;
             }
             continue;
         }
@@ -2078,6 +2092,12 @@ fn collect_module_one(
                 }
             }
         } else {
+            if import.source == "perry/ads" && !import.type_only {
+                anyhow::bail!(
+                    "`perry/ads`, imported by {}, was removed because it never showed ads.",
+                    canonical.display()
+                );
+            }
             // Could not resolve - might be a Node.js builtin or missing module
             // Generated inputs must fail at collection time. Continuing with
             // an empty binding makes a stale/missing preparation step look
@@ -2264,10 +2284,9 @@ fn collect_module_one(
         if let perry_hir::Export::ReExport { source, .. }
         | perry_hir::Export::ExportAll { source }
         | perry_hir::Export::NamespaceReExport { source, .. } = export
+            && let Some(alias) = ctx.config.package_aliases.get(source.as_str())
         {
-            if let Some(alias) = ctx.config.package_aliases.get(source.as_str()) {
-                *source = alias.clone();
-            }
+            *source = alias.clone();
         }
     }
 
@@ -2473,6 +2492,15 @@ fn has_declaration_file(attempted: &Path) -> bool {
 mod finish;
 pub(crate) use finish::collect_module_finish;
 
+/// The binding of a deferred require's import (`_lazyreq_N` from the CommonJS
+/// wrap, `_lazyreq_static_N` from a `createRequire` alias). No code reads it:
+/// its presence is what marks the import `is_deferred_require`, so the target
+/// initializes when a require call first runs, not at program start. A pass
+/// that drops unread import bindings must keep this one.
+pub(crate) fn is_deferred_require_binding(local: &str) -> bool {
+    local.starts_with("_lazyreq_")
+}
+
 #[cfg(test)]
 mod node_specifier_literal_tests {
     use super::node_specifier_literals;
@@ -2487,13 +2515,4 @@ mod node_specifier_literal_tests {
             ["node:zlib", "node:fs/promises", "node:os", "node:crypto"]
         );
     }
-}
-
-/// The binding of a deferred require's import (`_lazyreq_N` from the CommonJS
-/// wrap, `_lazyreq_static_N` from a `createRequire` alias). No code reads it:
-/// its presence is what marks the import `is_deferred_require`, so the target
-/// initializes when a require call first runs, not at program start. A pass
-/// that drops unread import bindings must keep this one.
-pub(crate) fn is_deferred_require_binding(local: &str) -> bool {
-    local.starts_with("_lazyreq_")
 }

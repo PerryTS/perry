@@ -114,14 +114,14 @@ fn add_pkg_config_libs(cmd: &mut Command, group: &PkgConfigLibGroup) {
     let mut pc = Command::new("pkg-config");
     pc.arg("--libs").args(group.packages);
     let pc_out = pc.output();
-    if let Ok(ref output) = pc_out {
-        if output.status.success() {
-            let libs = String::from_utf8_lossy(&output.stdout);
-            for flag in libs.split_whitespace() {
-                cmd.arg(flag);
-            }
-            return;
+    if let Ok(ref output) = pc_out
+        && output.status.success()
+    {
+        let libs = String::from_utf8_lossy(&output.stdout);
+        for flag in libs.split_whitespace() {
+            cmd.arg(flag);
         }
+        return;
     }
     let reason = match &pc_out {
         Err(e) => format!("pkg-config not runnable: {e}"),

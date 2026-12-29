@@ -286,10 +286,9 @@ pub(crate) fn emit_shadow_slot_bind_for_local(ctx: &mut FnCtx<'_>, local_id: u32
     if ctx.boxed_vars.contains(&local_id)
         && !ctx.module_globals.contains_key(&local_id)
         && !ctx.shadow_slot_map.contains_key(&local_id)
+        && let Some(slot) = ctx.func.reserve_shadow_slot()
     {
-        if let Some(slot) = ctx.func.reserve_shadow_slot() {
-            ctx.shadow_slot_map.insert(local_id, slot);
-        }
+        ctx.shadow_slot_map.insert(local_id, slot);
     }
     let Some(slot_idx) = ctx.shadow_slot_map.get(&local_id).copied() else {
         return;

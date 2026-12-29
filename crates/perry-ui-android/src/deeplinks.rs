@@ -68,9 +68,7 @@ pub fn launch_url() -> String {
                 Ok(obj) => {
                     let jstr: jni::objects::JString =
                         unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    jstr.try_to_string(env)
-                        .map(|s| s.into())
-                        .unwrap_or_default()
+                    jstr.try_to_string(env).unwrap_or_default()
                 }
                 Err(_) => String::new(),
             },

@@ -28,13 +28,6 @@ fn block_size_for(min_size: usize) -> usize {
         (min_size + META).div_ceil(ALIGN) * ALIGN - META
     }
 }
-
-/// One raw block allocation. NEVER collects, so it is safe under an `&mut
-/// Arena` borrow. `injectable` marks the single call site a test is allowed to
-/// force a failure at (see [`force_next_block_alloc_failure`]) — the collection
-/// that `reserve_arena_block` then runs allocates blocks of its own through the
-/// non-injectable path, so the injected refusal cannot be consumed by the wrong
-/// allocation.
 // ---------------------------------------------------------------------------
 // #7438: recycled-block pool.
 //
@@ -54,7 +47,6 @@ fn block_size_for(min_size: usize) -> usize {
 // adopts them). The pool is capped; overflow falls through to real dealloc,
 // and thread teardown (`Arena::drop`) never pools.
 // ---------------------------------------------------------------------------
-
 /// Only empty, arena-owned payload pages may be advised while mapped.
 ///
 /// Windows keeps them: an idle block is still registered as heap space, and
@@ -751,10 +743,11 @@ impl Drop for Arena {
         if self.space == HeapSpace::NurseryEden {
             let _ = INLINE_STATE.try_with(|cell| unsafe {
                 let state = &*cell.get();
-                if let Some(block) = self.blocks.get_mut(self.current) {
-                    if !state.data.is_null() && state.data == block.data {
-                        block.offset = state.offset;
-                    }
+                if let Some(block) = self.blocks.get_mut(self.current)
+                    && !state.data.is_null()
+                    && state.data == block.data
+                {
+                    block.offset = state.offset;
                 }
             });
         }

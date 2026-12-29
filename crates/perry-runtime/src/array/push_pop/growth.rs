@@ -93,7 +93,7 @@ pub(in crate::array) fn growth_stub_source(user_addr: usize) -> GrowthStubSource
 /// No safepoint or user code. The replacement is unpublished and a dense
 /// source's full logical length was copied before retiring its old backing.
 pub(super) unsafe fn initialize_growth_slack(arr: *mut ArrayHeader, used: usize, capacity: usize) {
-    let elements = array_elements_ptr(arr) as *mut u64;
+    let elements = array_elements_ptr(arr);
     // Through `black_box` the pattern is not a constant, so the loop stays a
     // few inline vector stores instead of becoming a `memset_pattern16` call,
     // whose setup cost more than a 16- or 32-slot growth slack itself.

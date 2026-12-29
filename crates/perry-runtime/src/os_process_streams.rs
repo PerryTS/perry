@@ -1199,7 +1199,7 @@ extern "C" fn process_stdin_remove_listener(
         let stream = scope.root_nanbox_f64(stdin_this_value());
         let event = scope.root_nanbox_f64(event);
         let callback = scope.root_nanbox_f64(callback);
-        let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+        let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
         if stream_raw != 0 {
             let _ = crate::node_stream::js_node_stream_method_remove_listener(
                 stream_raw,
@@ -1267,7 +1267,7 @@ extern "C" fn process_stdin_remove_all_listeners(
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
     let stream_value = stream.get_nanbox_f64();
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream_value) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream_value);
     if stream_raw != 0 {
         let _ = crate::node_stream::js_node_stream_method_remove_all_listeners(
             stream_raw,
@@ -1293,7 +1293,7 @@ extern "C" fn process_stdin_listeners(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
     if stream_raw != 0 {
         let listeners =
             crate::node_stream::js_node_stream_method_listeners(stream_raw, event.get_nanbox_f64());
@@ -1449,7 +1449,7 @@ fn register_generic_stdin_keypress_listener(event: f64, callback: f64, flags: i3
     let stream = scope.root_nanbox_f64(stdin_this_value());
     let event = scope.root_nanbox_f64(event);
     let callback = scope.root_nanbox_f64(callback);
-    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64()) as i64;
+    let stream_raw = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64());
     if stream_raw == 0 {
         return;
     }
@@ -1516,10 +1516,10 @@ extern "C" fn process_stdin_read(
     if bytes.is_empty() {
         // EOF with an incomplete sequence still held: Node's last `read()`
         // yields the decoder's flush rather than `null` (#9490).
-        if STDIN_EOF_SEEN.load(std::sync::atomic::Ordering::Acquire) {
-            if let Some(flushed) = stdin_encoding_flush_jsvalue() {
-                return flushed;
-            }
+        if STDIN_EOF_SEEN.load(std::sync::atomic::Ordering::Acquire)
+            && let Some(flushed) = stdin_encoding_flush_jsvalue()
+        {
+            return flushed;
         }
         return f64::from_bits(crate::value::TAG_NULL);
     }
@@ -1706,14 +1706,12 @@ fn maybe_fire_stdin_end() {
         .lock()
         .map(|l| !l.is_empty())
         .unwrap_or(false);
-    if has_data_listener {
-        if let Some(flushed) = stdin_encoding_flush_jsvalue() {
-            let flush_scope = crate::gc::RuntimeHandleScope::new();
-            let flush_handle = flush_scope.root_nanbox_f64(flushed);
-            emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
-                crate::closure::js_closure_call1(closure, this, flush_handle.get_nanbox_f64());
-            });
-        }
+    if has_data_listener && let Some(flushed) = stdin_encoding_flush_jsvalue() {
+        let flush_scope = crate::gc::RuntimeHandleScope::new();
+        let flush_handle = flush_scope.root_nanbox_f64(flushed);
+        emit_stdin_listeners(&STDIN_DATA_LISTENERS, |closure, this| {
+            crate::closure::js_closure_call1(closure, this, flush_handle.get_nanbox_f64());
+        });
     }
     let has_end_listener = STDIN_END_LISTENERS
         .lock()
@@ -1850,8 +1848,8 @@ pub extern "C" fn js_process_stdin() -> f64 {
 
 /// Write `text()` through a user-replaced `write` of `process.stdout` (`fd`
 /// 1) or `process.stderr` (`fd` 2), as Node's global console does, and
-/// return true; return false, without building the text, while `write` is
-/// not replaced so the caller prints to the fd itself.
+///    return true; return false, without building the text, while `write` is
+///    not replaced so the caller prints to the fd itself.
 ///
 /// `write` counts as replaced when the stream's `write` (own or inherited) is
 /// present and is not the native stub, callable or not: Node's console calls it and
@@ -1944,11 +1942,11 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
 pub extern "C" fn js_process_stdout() -> f64 {
     use crate::value::JSValue;
     #[cfg(test)]
-    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == 0) {
-        if let Some(hook) = BIRTH_TEST_HOOK.with(std::cell::Cell::get) {
-            // Test seam: a collection at the start of the stdout birth.
-            hook();
-        }
+    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == 0)
+        && let Some(hook) = BIRTH_TEST_HOOK.with(std::cell::Cell::get)
+    {
+        // Test seam: a collection at the start of the stdout birth.
+        hook();
     }
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
         let mut slot = slot.borrow_mut();

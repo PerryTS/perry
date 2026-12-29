@@ -811,9 +811,8 @@ fn large_object_old_born_array_slot_write_keeps_young_child_alive() {
         "large old-born array write should dirty old-page metadata"
     );
 
-    let elements = unsafe {
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64
-    };
+    let elements =
+        unsafe { crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) };
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let rewritten = unsafe { (*elements & POINTER_MASK) as usize };
 
@@ -843,9 +842,8 @@ fn large_object_array_literal_direct_store_keeps_young_child_alive_and_excludes_
         parent_total,
         GC_TYPE_ARRAY
     ));
-    let elements = unsafe {
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64
-    };
+    let elements =
+        unsafe { crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) };
     unsafe {
         *elements = ptr_bits(child);
     }
@@ -885,9 +883,8 @@ fn large_object_inline_push_store_keeps_young_child_alive_and_excludes_parent() 
         GC_TYPE_ARRAY
     ));
 
-    let elements = unsafe {
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64
-    };
+    let elements =
+        unsafe { crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) };
     let slot = unsafe {
         let length = (*arr).length as usize;
         assert!(length < (*arr).capacity as usize);
@@ -1132,8 +1129,7 @@ fn test_copying_minor_copies_transitive_young_graph() {
     let child = young_leaf();
     unsafe {
         (*arr).length = 1;
-        let elements =
-            crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
         *elements = ptr_bits(child);
         layout_note_slot(arr as usize, 0, *elements);
     }
@@ -1143,8 +1139,7 @@ fn test_copying_minor_copies_transitive_young_graph() {
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let child_after = unsafe {
         let elements =
-            crate::array::array_elements_ptr(arr_after as *const crate::array::ArrayHeader)
-                as *mut u64;
+            crate::array::array_elements_ptr(arr_after as *const crate::array::ArrayHeader);
         (*elements & POINTER_MASK) as usize
     };
 
@@ -1167,8 +1162,7 @@ fn test_copying_minor_moves_layout_masked_transitive_object() {
     let (child, _child_fields) = unsafe { alloc_nursery_test_object(0) };
     unsafe {
         (*arr).length = 1;
-        let elements =
-            crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+        let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
         *elements = ptr_bits(child as usize);
         layout_note_slot(arr as usize, 0, *elements);
     }
@@ -1178,8 +1172,7 @@ fn test_copying_minor_moves_layout_masked_transitive_object() {
     let arr_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let child_after = unsafe {
         let elements =
-            crate::array::array_elements_ptr(arr_after as *const crate::array::ArrayHeader)
-                as *mut u64;
+            crate::array::array_elements_ptr(arr_after as *const crate::array::ArrayHeader);
         (*elements & POINTER_MASK) as usize
     };
 

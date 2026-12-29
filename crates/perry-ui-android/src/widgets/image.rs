@@ -53,66 +53,58 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
         let mut loaded = false;
 
         // For relative paths, try loading from APK assets first
-        if !path.starts_with('/') {
-            if let Ok(asset_mgr) = env.call_method(
+        if !path.starts_with('/')
+            && let Ok(asset_mgr) = env.call_method(
                 &activity,
                 jni::jni_str!("getAssets"),
                 jni::jni_sig!("()Landroid/content/res/AssetManager;"),
                 &[],
-            ) {
-                if let Ok(mgr) = asset_mgr.l() {
-                    if !mgr.is_null() {
-                        let jpath = env.new_string(&path).expect("asset path string");
-                        // AssetManager.open(path) -> InputStream
-                        let stream = env.call_method(
-                            &mgr,
-                            jni::jni_str!("open"),
-                            jni::jni_sig!("(Ljava/lang/String;)Ljava/io/InputStream;"),
-                            &[JValue::Object(&jpath)],
-                        );
-                        if let Ok(stream_val) = stream {
-                            if let Ok(stream_obj) = stream_val.l() {
-                                if !stream_obj.is_null() {
-                                    // BitmapFactory.decodeStream(inputStream)
-                                    let bitmap = env.call_static_method(
-                                        jni::jni_str!("android/graphics/BitmapFactory"),
-                                        jni::jni_str!("decodeStream"),
-                                        jni::jni_sig!(
-                                            "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"
-                                        ),
-                                        &[JValue::Object(&stream_obj)],
-                                    );
-                                    if let Ok(bmp_val) = bitmap {
-                                        if let Ok(bmp) = bmp_val.l() {
-                                            if !bmp.is_null() {
-                                                let _ = env.call_method(
-                                                    &image_view,
-                                                    jni::jni_str!("setImageBitmap"),
-                                                    jni::jni_sig!("(Landroid/graphics/Bitmap;)V"),
-                                                    &[JValue::Object(&bmp)],
-                                                );
-                                                loaded = true;
-                                                crate::log_debug(
-                                                    "image create_file: loaded from assets",
-                                                );
-                                            }
-                                        }
-                                    }
-                                    let _ = env.call_method(
-                                        &stream_obj,
-                                        jni::jni_str!("close"),
-                                        jni::jni_sig!("()V"),
-                                        &[],
-                                    );
-                                }
-                            }
-                        }
-                        // Clear any FileNotFoundException from assets.open()
-                        if env.exception_check() {
-                            let _ = env.exception_clear();
-                        }
-                    }
+            )
+            && let Ok(mgr) = asset_mgr.l()
+            && !mgr.is_null()
+        {
+            let jpath = env.new_string(&path).expect("asset path string");
+            // AssetManager.open(path) -> InputStream
+            let stream = env.call_method(
+                &mgr,
+                jni::jni_str!("open"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/io/InputStream;"),
+                &[JValue::Object(&jpath)],
+            );
+            if let Ok(stream_val) = stream
+                && let Ok(stream_obj) = stream_val.l()
+                && !stream_obj.is_null()
+            {
+                // BitmapFactory.decodeStream(inputStream)
+                let bitmap = env.call_static_method(
+                    jni::jni_str!("android/graphics/BitmapFactory"),
+                    jni::jni_str!("decodeStream"),
+                    jni::jni_sig!("(Ljava/io/InputStream;)Landroid/graphics/Bitmap;"),
+                    &[JValue::Object(&stream_obj)],
+                );
+                if let Ok(bmp_val) = bitmap
+                    && let Ok(bmp) = bmp_val.l()
+                    && !bmp.is_null()
+                {
+                    let _ = env.call_method(
+                        &image_view,
+                        jni::jni_str!("setImageBitmap"),
+                        jni::jni_sig!("(Landroid/graphics/Bitmap;)V"),
+                        &[JValue::Object(&bmp)],
+                    );
+                    loaded = true;
+                    crate::log_debug("image create_file: loaded from assets");
                 }
+                let _ = env.call_method(
+                    &stream_obj,
+                    jni::jni_str!("close"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                );
+            }
+            // Clear any FileNotFoundException from assets.open()
+            if env.exception_check() {
+                env.exception_clear();
             }
         }
 
@@ -125,17 +117,16 @@ pub fn create_file(path_ptr: *const u8) -> i64 {
                 jni::jni_sig!("(Ljava/lang/String;)Landroid/graphics/Bitmap;"),
                 &[JValue::Object(&jpath)],
             );
-            if let Ok(bmp_val) = bitmap {
-                if let Ok(bmp) = bmp_val.l() {
-                    if !bmp.is_null() {
-                        let _ = env.call_method(
-                            &image_view,
-                            jni::jni_str!("setImageBitmap"),
-                            jni::jni_sig!("(Landroid/graphics/Bitmap;)V"),
-                            &[JValue::Object(&bmp)],
-                        );
-                    }
-                }
+            if let Ok(bmp_val) = bitmap
+                && let Ok(bmp) = bmp_val.l()
+                && !bmp.is_null()
+            {
+                let _ = env.call_method(
+                    &image_view,
+                    jni::jni_str!("setImageBitmap"),
+                    jni::jni_sig!("(Landroid/graphics/Bitmap;)V"),
+                    &[JValue::Object(&bmp)],
+                );
             }
         }
 
@@ -184,7 +175,7 @@ pub fn create_url(url_ptr: *const u8, alt_ptr: *const u8) -> i64 {
                 super::register_widget(global)
             }
             Err(_) => {
-                let _ = env.exception_clear();
+                env.exception_clear();
                 0
             }
         };
@@ -229,7 +220,7 @@ pub fn create_symbol(name_ptr: *const u8) -> i64 {
                 }
                 return handle;
             }
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
 
         let activity = super::get_activity(env);

@@ -623,83 +623,6 @@ pub(in crate::gc) fn test_set_full_bytes_per_work_unit(bytes: usize) -> usize {
     FULL_BYTES_PER_WORK_UNIT.with(|c| c.replace(bytes))
 }
 
-/// Fixture switches and counters for R-PACE-OLD (thread-local).
-#[cfg(test)]
-pub(in crate::gc) mod budgeted_test {
-    thread_local! {
-        /// Sabotage: no assist quantum (the inline limit is the block's while
-        /// an old full is open, as before R-ASSIST-QUANTUM).
-        pub(in crate::gc) static ASSIST_QUANTUM_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// The largest budget an allocation assist step ran with.
-        pub(in crate::gc) static MAX_ASSIST_UNITS: std::cell::Cell<usize> =
-            const { std::cell::Cell::new(0) };
-        /// Sabotage: an open full blocks the precise safepoint again.
-        pub(in crate::gc) static SAFEPOINT_BLOCK_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: a minor beside the open full pays it no slice.
-        pub(in crate::gc) static PACE_SLICE_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the pacer reads old growth only (`R`, not `R*`), as
-        /// before R-ONE-READING.
-        pub(in crate::gc) static PACE_OLD_ONLY_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the pacer owes nothing (one flat slice per step).
-        pub(in crate::gc) static PACE_PROPORTIONAL_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: every full takes its goal from the growth band
-        /// (`baseline + band`), whatever arm owes it (v1).
-        pub(in crate::gc) static GOAL_FROM_BAND_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the park opens a budgeted full at `H = 0` (before
-        /// R-PARK-AT-THRESHOLD-IS-SYNC).
-        pub(in crate::gc) static PARK_AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the sweep's units join the owed work only once the
-        /// sweep is built (before R-WORK-COUNTS-SWEEP).
-        pub(in crate::gc) static SWEEP_TERM_AT_BUILD_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        pub(in crate::gc) static SWEEP_TERM_PENDING: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the safepoint runs its synchronous old-reclaim full again.
-        pub(in crate::gc) static TRIG_OPEN_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the assist's arena-debt drain applies to an open old
-        /// full again (two limits).
-        pub(in crate::gc) static ONE_LIMIT_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: no hard limit.
-        pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the limit is asked only after in-cycle minors (step 1),
-        /// not at the open nor at the growth points between minors.
-        pub(in crate::gc) static LIMIT_ASKED_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: an escalating minor opens a budgeted full with the band's
-        /// headroom (before R-ESCALATION-IS-SYNC).
-        pub(in crate::gc) static ESCALATION_OPENS_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: an arm at its threshold (H = 0) opens a budgeted cycle
-        /// (step 1b) instead of its caller's synchronous full.
-        pub(in crate::gc) static AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// Sabotage: the ask before a minor reads `R` alone (`P` = 0), as
-        /// before R-LIMIT-COUNTS-PROMOTION.
-        pub(in crate::gc) static PROMOTION_UNCOUNTED_SABOTAGED: std::cell::Cell<bool> =
-            const { std::cell::Cell::new(false) };
-        /// The reading `R` right after the last drain on this thread finished
-        /// its full (what that full kept).
-        pub(in crate::gc) static DRAIN_OLD_AFTER: std::cell::Cell<usize> =
-            const { std::cell::Cell::new(0) };
-        /// Units the pacer charged on this thread (every share, paid or owed).
-        pub(in crate::gc) static PACED_UNITS: std::cell::Cell<usize> =
-            const { std::cell::Cell::new(0) };
-        /// `by=limit` drains on this thread.
-        pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
-            const { std::cell::Cell::new(0) };
-    }
-}
-
 /// GCCONC slice 3 P4: the most an automatic slice grows to (64 assist slices).
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 
@@ -1940,4 +1863,81 @@ pub extern "C" fn js_gc_step_status(out: *mut JsGcStepResult) -> u32 {
 pub extern "C" fn js_gc_safepoint(out: *mut JsGcStepResult) -> u32 {
     let result = gc_runtime_safepoint();
     write_gc_step_result(out, result)
+}
+
+/// Fixture switches and counters for R-PACE-OLD (thread-local).
+#[cfg(test)]
+pub(in crate::gc) mod budgeted_test {
+    thread_local! {
+        /// Sabotage: no assist quantum (the inline limit is the block's while
+        /// an old full is open, as before R-ASSIST-QUANTUM).
+        pub(in crate::gc) static ASSIST_QUANTUM_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// The largest budget an allocation assist step ran with.
+        pub(in crate::gc) static MAX_ASSIST_UNITS: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+        /// Sabotage: an open full blocks the precise safepoint again.
+        pub(in crate::gc) static SAFEPOINT_BLOCK_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: a minor beside the open full pays it no slice.
+        pub(in crate::gc) static PACE_SLICE_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the pacer reads old growth only (`R`, not `R*`), as
+        /// before R-ONE-READING.
+        pub(in crate::gc) static PACE_OLD_ONLY_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the pacer owes nothing (one flat slice per step).
+        pub(in crate::gc) static PACE_PROPORTIONAL_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: every full takes its goal from the growth band
+        /// (`baseline + band`), whatever arm owes it (v1).
+        pub(in crate::gc) static GOAL_FROM_BAND_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the park opens a budgeted full at `H = 0` (before
+        /// R-PARK-AT-THRESHOLD-IS-SYNC).
+        pub(in crate::gc) static PARK_AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the sweep's units join the owed work only once the
+        /// sweep is built (before R-WORK-COUNTS-SWEEP).
+        pub(in crate::gc) static SWEEP_TERM_AT_BUILD_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        pub(in crate::gc) static SWEEP_TERM_PENDING: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the safepoint runs its synchronous old-reclaim full again.
+        pub(in crate::gc) static TRIG_OPEN_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the assist's arena-debt drain applies to an open old
+        /// full again (two limits).
+        pub(in crate::gc) static ONE_LIMIT_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: no hard limit.
+        pub(in crate::gc) static LIMIT_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the limit is asked only after in-cycle minors (step 1),
+        /// not at the open nor at the growth points between minors.
+        pub(in crate::gc) static LIMIT_ASKED_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: an escalating minor opens a budgeted full with the band's
+        /// headroom (before R-ESCALATION-IS-SYNC).
+        pub(in crate::gc) static ESCALATION_OPENS_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: an arm at its threshold (H = 0) opens a budgeted cycle
+        /// (step 1b) instead of its caller's synchronous full.
+        pub(in crate::gc) static AT_THRESHOLD_SYNC_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Sabotage: the ask before a minor reads `R` alone (`P` = 0), as
+        /// before R-LIMIT-COUNTS-PROMOTION.
+        pub(in crate::gc) static PROMOTION_UNCOUNTED_SABOTAGED: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// The reading `R` right after the last drain on this thread finished
+        /// its full (what that full kept).
+        pub(in crate::gc) static DRAIN_OLD_AFTER: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+        /// Units the pacer charged on this thread (every share, paid or owed).
+        pub(in crate::gc) static PACED_UNITS: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(0) };
+        /// `by=limit` drains on this thread.
+        pub(in crate::gc) static LIMIT_DRAINS: std::cell::Cell<u64> =
+            const { std::cell::Cell::new(0) };
+    }
 }

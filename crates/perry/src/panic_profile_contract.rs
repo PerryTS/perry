@@ -210,20 +210,21 @@ mod tests {
     /// `[workspace]` table that does not `exclude` this package.
     fn workspace_root_of(dir: &Path, manifests: &BTreeMap<PathBuf, Manifest>) -> Option<PathBuf> {
         let me = manifests.get(dir)?;
-        if let Some(explicit) = me.explicit_workspace() {
-            if manifests.contains_key(&explicit) {
-                return Some(explicit);
-            }
+        if let Some(explicit) = me.explicit_workspace()
+            && manifests.contains_key(&explicit)
+        {
+            return Some(explicit);
         }
         if me.is_workspace_root() {
             return Some(dir.to_path_buf());
         }
         let mut cursor = dir.parent();
         while let Some(anc) = cursor {
-            if let Some(m) = manifests.get(anc) {
-                if m.is_workspace_root() && !m.excludes(dir) {
-                    return Some(anc.to_path_buf());
-                }
+            if let Some(m) = manifests.get(anc)
+                && m.is_workspace_root()
+                && !m.excludes(dir)
+            {
+                return Some(anc.to_path_buf());
             }
             cursor = anc.parent();
         }
@@ -255,14 +256,14 @@ mod tests {
                             .and_then(|d| d.as_table())
                             .and_then(|d| d.get(key))
                             .and_then(|e| e.as_table());
-                        if let Some(inherited) = inherited {
-                            if let Some(p) = inherited.get("path").and_then(|v| v.as_str()) {
-                                let name = inherited
-                                    .get("package")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or(key);
-                                out.push((name.to_string(), normalize(&root.dir.join(p))));
-                            }
+                        if let Some(inherited) = inherited
+                            && let Some(p) = inherited.get("path").and_then(|v| v.as_str())
+                        {
+                            let name = inherited
+                                .get("package")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(key);
+                            out.push((name.to_string(), normalize(&root.dir.join(p))));
                         }
                     }
                     continue;
@@ -317,10 +318,10 @@ mod tests {
             let Some(m) = manifests.get(&dir) else {
                 continue;
             };
-            if let Some(name) = m.package_name() {
-                if RUNTIME_PACKAGES.contains(&name) {
-                    return Some(chain);
-                }
+            if let Some(name) = m.package_name()
+                && RUNTIME_PACKAGES.contains(&name)
+            {
+                return Some(chain);
             }
             let owner = roots.get(&dir).and_then(|r| manifests.get(r));
             for (name, dep_dir) in path_dependencies(m, owner) {
@@ -457,17 +458,17 @@ mod tests {
                     if name == "release" {
                         continue; // Already judged, with a better message.
                     }
-                    if let Panic::Declared { value, by } = resolve_panic(Some(profiles), name) {
-                        if value != "abort" {
-                            violations.push(fix_message(
-                                &ws.rel,
-                                &via,
-                                &format!(
-                                    "[profile.{name}] resolves to panic = \"{value}\" (declared \
+                    if let Panic::Declared { value, by } = resolve_panic(Some(profiles), name)
+                        && value != "abort"
+                    {
+                        violations.push(fix_message(
+                            &ws.rel,
+                            &via,
+                            &format!(
+                                "[profile.{name}] resolves to panic = \"{value}\" (declared \
                                      by [profile.{by}])"
-                                ),
-                            ));
-                        }
+                            ),
+                        ));
                     }
                 }
             }

@@ -5,13 +5,13 @@ use serde::{Deserialize, Serialize};
 mod realm_layout_facts;
 pub use realm_layout_facts::*;
 #[path = "realm_effect.rs"]
-mod realm_effect;
+pub mod realm_effect;
 pub use realm_effect::*;
 /// Host-surface manifests: native providers' realm declarations (HOSTSURF).
 #[path = "host_surface.rs"]
 pub mod host_surface;
 
-pub use perry_runtime_manifest::realm_source::REALM_MANIFEST_VERSION;
+pub use crate::realm_source::REALM_MANIFEST_VERSION;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

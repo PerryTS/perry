@@ -64,18 +64,18 @@ unsafe fn cn_values(subject_value: f64) -> Vec<String> {
     if js_is_undefined_or_null(cn) {
         return Vec::new();
     }
-    if is_array_value(cn) {
-        if let Some(addr) = pointer_addr(cn) {
-            let arr = addr as *const perry_runtime::ArrayHeader;
-            let len = js_array_length(arr);
-            let mut out = Vec::new();
-            for i in 0..len {
-                if let Some(s) = value_to_string(js_array_get_f64(arr, i)) {
-                    out.push(s);
-                }
+    if is_array_value(cn)
+        && let Some(addr) = pointer_addr(cn)
+    {
+        let arr = addr as *const perry_runtime::ArrayHeader;
+        let len = js_array_length(arr);
+        let mut out = Vec::new();
+        for i in 0..len {
+            if let Some(s) = value_to_string(js_array_get_f64(arr, i)) {
+                out.push(s);
             }
-            return out;
         }
+        return out;
     }
     value_to_string(cn).into_iter().collect()
 }
@@ -357,7 +357,6 @@ pub unsafe extern "C" fn js_tls_native_dispatch(
     }
 }
 
-#[allow(unused_imports)]
 use crate::common::wrapper_imports::*;
 
 #[cfg(test)]

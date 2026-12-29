@@ -1171,7 +1171,8 @@ mod tests {
 
     fn direct_parser_accepts(input: &[u8]) -> bool {
         let saved_roots = parse_root_save_len();
-        let accepted = {
+
+        {
             let _suppress = crate::gc::GcSuppressScope::new();
             let mut parser = DirectParser::new(input);
             unsafe {
@@ -1180,8 +1181,7 @@ mod tests {
             let accepted = parser.finish();
             parse_root_restore(saved_roots);
             accepted
-        };
-        accepted
+        }
     }
 
     #[test]
@@ -1311,7 +1311,7 @@ mod tests {
                 (1e-317, "1e-317"),
                 (1e-310, "1e-310"),
                 (-1e-310, "-1e-310"),
-                (2.2250738585072009e-308, "2.225073858507201e-308"),
+                (2.225_073_858_507_201e-308, "2.225073858507201e-308"),
             ] {
                 let output = js_json_stringify(value, TYPE_UNKNOWN);
                 assert_eq!(

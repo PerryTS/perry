@@ -21,7 +21,6 @@ use super::*;
 use perry_runtime::native_class_ids as ids;
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     #[link_name = "js_perry_intrinsic_prototype"]
     fn provider_intrinsic_prototype(name_ptr: *const u8, name_len: usize) -> f64;

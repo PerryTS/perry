@@ -477,12 +477,11 @@ fn int_range_expr_inner(
             // one). This is what lets `S[i & 1023]` / `S[x >>> 24]` /
             // `S[0x100 | ((x >> 16) & 0xff)]` (the bcryptjs Blowfish S-box
             // shapes) prove bounds against a known view length.
-            if matches!(op, BinaryOp::BitAnd) {
-                if let Some(mask) =
+            if matches!(op, BinaryOp::BitAnd)
+                && let Some(mask) =
                     bitand_mask_constant(ctx, left).or_else(|| bitand_mask_constant(ctx, right))
-                {
-                    return Some(IntRange { min: 0, max: mask });
-                }
+            {
+                return Some(IntRange { min: 0, max: mask });
             }
             if matches!(op, BinaryOp::UShr) {
                 // JS `>>>` shifts by `ToUint32(rhs) & 31`; any result is a
@@ -1043,25 +1042,23 @@ pub(crate) fn bounds_for_buffer_access_width(
     // Deliberately narrow: a non-constant length (a parameter, a grown array)
     // still declines, because then there is nothing to compare the interval
     // against.
-    if let Some(view) = ctx.receiver_descriptors.buffer_view(buffer_local_id) {
-        if let Some(length) = view
+    if let Some(view) = ctx.receiver_descriptors.buffer_view(buffer_local_id)
+        && let Some(length) = view
             .length_source
             .as_ref()
             .and_then(|source| length_source_constant(ctx, source))
+        && let Some(range) = int_range_expr(ctx, index)
+    {
+        let width = i64::from(bounds_width_units);
+        if range.min >= 0
+            && range
+                .max
+                .checked_add(width)
+                .is_some_and(|end| end <= length)
         {
-            if let Some(range) = int_range_expr(ctx, index) {
-                let width = i64::from(bounds_width_units);
-                if range.min >= 0
-                    && range
-                        .max
-                        .checked_add(width)
-                        .is_some_and(|end| end <= length)
-                {
-                    return BoundsState::Proven {
-                        proof: BoundsProof::ExplicitGuard,
-                    };
-                }
-            }
+            return BoundsState::Proven {
+                proof: BoundsProof::ExplicitGuard,
+            };
         }
     }
     if let Some(index_value) = constant_i64_expr(ctx, index) {
@@ -1207,14 +1204,14 @@ fn guarded_buffer_indices_from_ordered_cmp(
     cmp: GuardComparison,
     scope_id: u32,
 ) -> Option<GuardedBufferIndex> {
-    if let Some((index_local_id, addend)) = index_expr_plus_constant(ctx, left) {
-        if let Some(buffer_local_id) = local_buffer_length_expr(right) {
-            let width = match cmp {
-                GuardComparison::LessEqual => addend,
-                GuardComparison::LessThan => addend.checked_add(1)?,
-            };
-            return guarded_buffer_index(ctx, index_local_id, buffer_local_id, width, scope_id);
-        }
+    if let Some((index_local_id, addend)) = index_expr_plus_constant(ctx, left)
+        && let Some(buffer_local_id) = local_buffer_length_expr(right)
+    {
+        let width = match cmp {
+            GuardComparison::LessEqual => addend,
+            GuardComparison::LessThan => addend.checked_add(1)?,
+        };
+        return guarded_buffer_index(ctx, index_local_id, buffer_local_id, width, scope_id);
     }
     let (buffer_local_id, subtrahend) = local_buffer_length_minus_constant(ctx, right)?;
     let (index_local_id, addend) = index_expr_plus_constant(ctx, left)?;

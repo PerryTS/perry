@@ -174,7 +174,7 @@ pub(crate) unsafe fn first_possible_holder(
             if !prototype.is_pointer() {
                 return ChainHolder::At(obj);
             }
-            prototype.as_pointer::<ObjectHeader>() as *const ObjectHeader
+            prototype.as_pointer::<ObjectHeader>()
         };
         obj = next;
     }

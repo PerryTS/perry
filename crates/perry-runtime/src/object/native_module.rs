@@ -31,11 +31,19 @@ mod perf_instance_bind;
 mod static_exports;
 pub(crate) use perf_instance_bind::instance_bound_perf_method;
 pub(crate) use static_exports::construct as static_export_construct;
-/// `crypto.X509Certificate`, for perry-stdlib. A runtime read that mints a
-/// constructor goes through the export's own body: the generic mint carries no
-/// [[Construct]], and a later `new crypto.X509Certificate()` finds that value.
-pub use static_exports::js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value;
 pub(crate) use static_exports::selected_value as selected_native_export_value;
+/// The node:crypto classes whose instances are registry handles, for
+/// perry-stdlib. A runtime read that mints a constructor goes through the
+/// export's own body: the generic mint carries no [[Construct]], and a later
+/// `new crypto.X509Certificate()` finds that value.
+pub use static_exports::{
+    js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value,
+    js_native_export_63727970746f_5369676e as sign_export_value,
+    js_native_export_63727970746f_45434448 as ecdh_export_value,
+    js_native_export_63727970746f_566572696679 as verify_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e as diffie_hellman_export_value,
+    js_native_export_63727970746f_44696666696548656c6c6d616e47726f7570 as diffie_hellman_group_export_value,
+};
 // `assert`'s constructors are read through their own export bodies: whichever
 // path reads one first, the value is the decorated, constructable export.
 pub(crate) use static_exports::{
@@ -47,6 +55,7 @@ pub(crate) use static_exports::{
     js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
+    js_native_export_726561646c696e65_496e74657266616365 as readline_interface_export,
     js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
     js_native_export_617373657274_417373657274 as assert_assert_export,
     js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
@@ -495,16 +504,16 @@ pub(crate) fn native_namespace_user_value(module: &str, prop: &str) -> Option<f6
     if !native_namespace_member_written(module, namespace, prop) {
         return None;
     }
-    if let Some(bits) = namespace {
-        if let Some(value) = unsafe {
+    if let Some(bits) = namespace
+        && let Some(value) = unsafe {
             super::field_get_set::own_accessor_get_by_bytes(
                 (bits & crate::value::POINTER_MASK) as *const ObjectHeader,
                 prop.as_bytes(),
                 f64::from_bits(bits),
             )
-        } {
-            return Some(f64::from_bits(value.bits()));
         }
+    {
+        return Some(f64::from_bits(value.bits()));
     }
     if let Some(value) = native_namespace_prop_override_get(module, prop) {
         return Some(value);
@@ -1140,7 +1149,7 @@ fn installed_namespace(
     {
         return f64::from_bits(bits);
     }
-    crate::realm_decl! { "%NativeNamespace:assert%", provider = native, births = [Object]; "%NativeNamespace:async_hooks%", provider = native, births = [Object]; "%NativeNamespace:buffer%", provider = native, births = [Object]; "%NativeNamespace:buffer.Buffer%", provider = native, births = [Object]; "%NativeNamespace:child_process%", provider = native, births = [Object]; "%NativeNamespace:cluster%", provider = native, births = [Object]; "%NativeNamespace:console%", provider = native, births = [Object]; "%NativeNamespace:crypto%", provider = native, births = [Object]; "%NativeNamespace:crypto.Certificate%", provider = native, births = [Object]; "%NativeNamespace:crypto.KeyObject%", provider = native, births = [Object]; "%NativeNamespace:dgram%", provider = native, births = [Object]; "%NativeNamespace:dns%", provider = native, births = [Object]; "%NativeNamespace:dns/promises%", provider = native, births = [Object]; "%NativeNamespace:domain%", provider = native, births = [Object]; "%NativeNamespace:events%", provider = native, births = [Object]; "%NativeNamespace:inspector%", provider = native, births = [Object]; "%NativeNamespace:inspector.DOMStorage%", provider = native, births = [Object]; "%NativeNamespace:inspector.NetworkResources%", provider = native, births = [Object]; "%NativeNamespace:inspector/promises%", provider = native, births = [Object]; "%NativeNamespace:module%", provider = native, births = [Object]; "%NativeNamespace:os%", provider = native, births = [Object]; "%NativeNamespace:path%", provider = native, births = [Object]; "%NativeNamespace:path.posix%", provider = native, births = [Object]; "%NativeNamespace:path.win32%", provider = native, births = [Object]; "%NativeNamespace:perf_hooks%", provider = native, births = [Object]; "%NativeNamespace:querystring%", provider = native, births = [Object]; "%NativeNamespace:readline%", provider = native, births = [Object]; "%NativeNamespace:repl%", provider = native, births = [Object]; "%NativeNamespace:sea%", provider = native, births = [Object]; "%NativeNamespace:stream%", provider = native, births = [Object]; "%NativeNamespace:string_decoder%", provider = native, births = [Object]; "%NativeNamespace:timers%", provider = native, births = [Object]; "%NativeNamespace:tls%", provider = native, births = [Object]; "%NativeNamespace:tty%", provider = native, births = [Object]; "%NativeNamespace:url%", provider = native, births = [Object]; "%NativeNamespace:util%", provider = native, births = [Object]; "%NativeNamespace:v8%", provider = native, births = [Object]; "%NativeNamespace:v8.promiseHooks%", provider = native, births = [Object]; "%NativeNamespace:wasi%", provider = native, births = [Object]; "%NativeNamespace:worker_threads%", provider = native, births = [Object]; "%NativeNamespace:zlib%", provider = native, births = [Object]; "node:@lydell/node-pty", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-darwin-arm64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-darwin-x64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-arm64-glibc", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-arm64-musl", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-x64-glibc", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-x64-musl", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-win32-arm64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-win32-x64", provider = native, births = [Array, Error, Function, Object]; "node:@perryts/pdf", provider = native, births = [Array, Error, Function, Object]; "node:__disposable__", provider = native, births = [Array, Error, Function, Object]; "node:argon2", provider = native, births = [Array, Error, Function, Object]; "node:bcrypt", provider = native, births = [Array, Error, Function, Object]; "node:buffer.Buffer", provider = native, births = [Array, Error, Function, Object]; "node:bun", provider = native, births = [Array, Buffer, Error, Function, Object, Promise, /* Bun.spawn stdio pipes are net.Socket objects (child_process::reactor::js_child_process_spawn_streams): node:net */ "node:net"]; "node:bun-pty", provider = native, births = [Array, Error, Function, Object]; "node:bun:ffi", provider = native, births = [Array, Error, Function, Object]; "node:bun:jsc", provider = native, births = [Array, Error, Function, Object]; "node:bun:sqlite", provider = native, births = [Array, Error, Function, Object]; "node:cheerio", provider = native, births = [Array, Error, Function, Object]; "node:ethers", provider = native, births = [Array, Error, Function, Object]; "node:inspector.DOMStorage", provider = native, births = [Array, Error, Function, Object]; "node:inspector.NetworkResources", provider = native, births = [Array, Error, Function, Object]; "node:lodash", provider = native, births = [Array, Error, Function, Object]; "node:node-fetch", provider = native, births = [Array, Error, Function, Headers, Object, Promise, Request, Response, fetch]; "node:node-pty", provider = native, births = [Array, Error, Function, Object]; "node:nodemailer", provider = native, births = [Array, Error, Function, Object]; "node:perry", provider = native, births = [Array, Error, Function, Object]; "node:perry/ads", provider = native, births = [Array, Error, Function, Object]; "node:perry/audio", provider = native, births = [Array, Error, Function, Object]; "node:perry/background", provider = native, births = [Array, Error, Function, Object]; "node:perry/component", provider = native, births = [Array, Error, Function, Object]; "node:perry/compose", provider = native, births = [Array, Error, Function, Object]; "node:perry/container", provider = native, births = [Array, Error, Function, Object]; "node:perry/container-compose", provider = native, births = [Array, Error, Function, Object]; "node:perry/gc", provider = native, births = [Array, Error, Function, Object]; "node:perry/i18n", provider = native, births = [Array, Error, Function, Object]; "node:perry/ios", provider = native, births = [Array, Error, Function, Object]; "node:perry/media", provider = native, births = [Array, Error, Function, Object]; "node:perry/native", provider = native, births = [Array, Error, Function, Object]; "node:perry/plugin", provider = native, births = [Array, Error, Function, Object]; "node:perry/system", provider = native, births = [Array, Error, Function, Object]; "node:perry/thread", provider = native, births = [Array, Date, Error, Function, Object]; "node:perry/tui", provider = native, births = [Array, Error, Function, Object]; "node:perry/ui", provider = native, births = [Array, Error, Function, Object]; "node:perry/updater", provider = native, births = [Array, Error, Function, Object]; "node:perry/widget", provider = native, births = [Array, Error, Function, Object]; "node:perry/workloads", provider = native, births = [Array, Error, Function, Object]; "node:perry/yoga", provider = native, births = [Array, Error, Function, Object]; "node:sharp", provider = native, births = [Array, Error, Function, Object]; "node:typescript", provider = native, births = [Array, Error, Function, Object]; "node:undici", provider = native, births = [Array, ArrayBuffer, Error, Function, Headers, Object, Promise, Request, Response, fetch]; "node:util.types", provider = native, births = [Array, Error, Function, Object]; "node:ws", provider = native, births = [Array, Error, Function, Object]; }
+    crate::realm_decl! { "%NativeNamespace:assert%", provider = native, births = [Object]; "%NativeNamespace:async_hooks%", provider = native, births = [Object]; "%NativeNamespace:buffer%", provider = native, births = [Object]; "%NativeNamespace:buffer.Buffer%", provider = native, births = [Object]; "%NativeNamespace:child_process%", provider = native, births = [Object]; "%NativeNamespace:cluster%", provider = native, births = [Object]; "%NativeNamespace:console%", provider = native, births = [Object]; "%NativeNamespace:crypto%", provider = native, births = [Object]; "%NativeNamespace:crypto.Certificate%", provider = native, births = [Object]; "%NativeNamespace:crypto.KeyObject%", provider = native, births = [Object]; "%NativeNamespace:dgram%", provider = native, births = [Object]; "%NativeNamespace:dns%", provider = native, births = [Object]; "%NativeNamespace:dns/promises%", provider = native, births = [Object]; "%NativeNamespace:domain%", provider = native, births = [Object]; "%NativeNamespace:events%", provider = native, births = [Object]; "%NativeNamespace:inspector%", provider = native, births = [Object]; "%NativeNamespace:inspector.DOMStorage%", provider = native, births = [Object]; "%NativeNamespace:inspector.NetworkResources%", provider = native, births = [Object]; "%NativeNamespace:inspector/promises%", provider = native, births = [Object]; "%NativeNamespace:module%", provider = native, births = [Object]; "%NativeNamespace:os%", provider = native, births = [Object]; "%NativeNamespace:path%", provider = native, births = [Object]; "%NativeNamespace:path.posix%", provider = native, births = [Object]; "%NativeNamespace:path.win32%", provider = native, births = [Object]; "%NativeNamespace:perf_hooks%", provider = native, births = [Object]; "%NativeNamespace:querystring%", provider = native, births = [Object]; "%NativeNamespace:readline%", provider = native, births = [Object]; "%NativeNamespace:repl%", provider = native, births = [Object]; "%NativeNamespace:sea%", provider = native, births = [Object]; "%NativeNamespace:stream%", provider = native, births = [Object]; "%NativeNamespace:string_decoder%", provider = native, births = [Object]; "%NativeNamespace:timers%", provider = native, births = [Object]; "%NativeNamespace:tls%", provider = native, births = [Object]; "%NativeNamespace:tty%", provider = native, births = [Object]; "%NativeNamespace:url%", provider = native, births = [Object]; "%NativeNamespace:util%", provider = native, births = [Object]; "%NativeNamespace:v8%", provider = native, births = [Object]; "%NativeNamespace:v8.promiseHooks%", provider = native, births = [Object]; "%NativeNamespace:wasi%", provider = native, births = [Object]; "%NativeNamespace:worker_threads%", provider = native, births = [Object]; "%NativeNamespace:zlib%", provider = native, births = [Object]; "node:@lydell/node-pty", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-darwin-arm64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-darwin-x64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-arm64-glibc", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-arm64-musl", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-x64-glibc", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-linux-x64-musl", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-win32-arm64", provider = native, births = [Array, Error, Function, Object]; "node:@parcel/watcher-win32-x64", provider = native, births = [Array, Error, Function, Object]; "node:@perryts/pdf", provider = native, births = [Array, Error, Function, Object]; "node:__disposable__", provider = native, births = [Array, Error, Function, Object]; "node:argon2", provider = native, births = [Array, Error, Function, Object]; "node:bcrypt", provider = native, births = [Array, Error, Function, Object]; "node:buffer.Buffer", provider = native, births = [Array, Error, Function, Object]; "node:bun", provider = native, births = [Array, Buffer, Error, Function, Object, Promise, /* Bun.spawn stdio pipes are net.Socket objects (child_process::reactor::js_child_process_spawn_streams): node:net */ "node:net"]; "node:bun-pty", provider = native, births = [Array, Error, Function, Object]; "node:bun:ffi", provider = native, births = [Array, Error, Function, Object]; "node:bun:jsc", provider = native, births = [Array, Error, Function, Object]; "node:bun:sqlite", provider = native, births = [Array, Error, Function, Object]; "node:cheerio", provider = native, births = [Array, Error, Function, Object]; "node:ethers", provider = native, births = [Array, Error, Function, Object]; "node:inspector.DOMStorage", provider = native, births = [Array, Error, Function, Object]; "node:inspector.NetworkResources", provider = native, births = [Array, Error, Function, Object]; "node:lodash", provider = native, births = [Array, Error, Function, Object]; "node:node-fetch", provider = native, births = [Array, Error, Function, Headers, Object, Promise, Request, Response, fetch]; "node:node-pty", provider = native, births = [Array, Error, Function, Object]; "node:nodemailer", provider = native, births = [Array, Error, Function, Object]; "node:perry", provider = native, births = [Array, Error, Function, Object]; "node:perry/audio", provider = native, births = [Array, Error, Function, Object]; "node:perry/background", provider = native, births = [Array, Error, Function, Object]; "node:perry/component", provider = native, births = [Array, Error, Function, Object]; "node:perry/compose", provider = native, births = [Array, Error, Function, Object]; "node:perry/container", provider = native, births = [Array, Error, Function, Object]; "node:perry/container-compose", provider = native, births = [Array, Error, Function, Object]; "node:perry/gc", provider = native, births = [Array, Error, Function, Object]; "node:perry/i18n", provider = native, births = [Array, Error, Function, Object]; "node:perry/ios", provider = native, births = [Array, Error, Function, Object]; "node:perry/media", provider = native, births = [Array, Error, Function, Object]; "node:perry/native", provider = native, births = [Array, Error, Function, Object]; "node:perry/plugin", provider = native, births = [Array, Error, Function, Object]; "node:perry/system", provider = native, births = [Array, Error, Function, Object]; "node:perry/thread", provider = native, births = [Array, Date, Error, Function, Object]; "node:perry/tui", provider = native, births = [Array, Error, Function, Object]; "node:perry/ui", provider = native, births = [Array, Error, Function, Object]; "node:perry/updater", provider = native, births = [Array, Error, Function, Object]; "node:perry/widget", provider = native, births = [Array, Error, Function, Object]; "node:perry/workloads", provider = native, births = [Array, Error, Function, Object]; "node:perry/yoga", provider = native, births = [Array, Error, Function, Object]; "node:sharp", provider = native, births = [Array, Error, Function, Object]; "node:typescript", provider = native, births = [Array, Error, Function, Object]; "node:undici", provider = native, births = [Array, ArrayBuffer, Error, Function, Headers, Object, Promise, Request, Response, fetch]; "node:util.types", provider = native, births = [Array, Error, Function, Object]; "node:ws", provider = native, births = [Array, Error, Function, Object]; }
     // Resolve the intrinsic before allocating the receiver. Only a fresh
     // namespace gets this link, so a later setPrototypeOf stays observable.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1348,10 +1357,10 @@ unsafe fn installed_property_by_name(
     // `vt_get_own_field`, which the generic object-by-name read path uses; the
     // codegen `NativeModuleRef` fast-path landed here without consulting the
     // side-table, so writes via `PutValueSet` didn't round-trip on reads.
-    if consult_overrides {
-        if let Some(value) = native_namespace_user_value(module_name, property_name) {
-            return value;
-        }
+    if consult_overrides
+        && let Some(value) = native_namespace_user_value(module_name, property_name)
+    {
+        return value;
     }
     if module_name == "process.namespace" && property_name == "default" {
         return cjs_default_export_value("process")
@@ -1365,10 +1374,10 @@ unsafe fn installed_property_by_name(
     if native_namespace_member_absent(module_name, property_name) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    if matches!(module_name, "process" | "process.default") {
-        if let Some(value) = crate::process::process_ipc_property(property_name) {
-            return value;
-        }
+    if matches!(module_name, "process" | "process.default")
+        && let Some(value) = crate::process::process_ipc_property(property_name)
+    {
+        return value;
     }
     if matches!(module_name, "perf_hooks" | "perf_hooks.default") && property_name == "constants" {
         // Its OWN tag. Sharing the `perf_hooks` tag made every read of the
@@ -1459,15 +1468,15 @@ unsafe fn installed_property_by_name(
             _ => {}
         }
     }
-    if module_name == "crypto.webcrypto" {
-        if let Some(value) = super::global_this::webcrypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.webcrypto"
+        && let Some(value) = super::global_this::webcrypto_method_value(property_name)
+    {
+        return value;
     }
-    if module_name == "crypto.subtle" {
-        if let Some(value) = super::global_this::subtle_crypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.subtle"
+        && let Some(value) = super::global_this::subtle_crypto_method_value(property_name)
+    {
+        return value;
     }
 
     // #3687: `node:cluster` is a singleton EventEmitter. Its EventEmitter
@@ -1545,10 +1554,8 @@ fn export_value_of(module: &str, property: &str, observe_namespace_writes: bool)
         || (observe_namespace_writes
             && matches!(module, "process" | "process.namespace" | "process.default")
             && property == "title");
-    if !live {
-        if let Some(value) = native_esm_export_cell(module, property) {
-            return value;
-        }
+    if !live && let Some(value) = native_esm_export_cell(module, property) {
+        return value;
     }
     let value = unsafe {
         native_module_property_by_name_impl(
@@ -1730,15 +1737,15 @@ pub extern "C" fn js_native_module_bind_method(
     let namespace = scope.root_nanbox_f64(namespace_obj);
     let module_name = unsafe { get_module_name_from_namespace(namespace.get_nanbox_f64()) };
 
-    if module_name == "crypto.webcrypto" {
-        if let Some(value) = super::global_this::webcrypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.webcrypto"
+        && let Some(value) = super::global_this::webcrypto_method_value(property_name)
+    {
+        return value;
     }
-    if module_name == "crypto.subtle" {
-        if let Some(value) = super::global_this::subtle_crypto_method_value(property_name) {
-            return value;
-        }
+    if module_name == "crypto.subtle"
+        && let Some(value) = super::global_this::subtle_crypto_method_value(property_name)
+    {
+        return value;
     }
 
     // Check for known constant properties first
@@ -2028,7 +2035,7 @@ pub(crate) unsafe fn copy_native_module_exports(
         return false;
     };
     let keys_h = scope.root_raw_const_ptr(keys);
-    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    let count = keys_h.with_const_ptr(crate::array::js_array_length);
     for i in 0..count {
         let scope = crate::gc::RuntimeHandleScope::new();
         let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
