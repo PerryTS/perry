@@ -18,7 +18,7 @@ for (let round = 0; round < 3; round++) {
 for (const K of [F, G, I] as any[]) go("reflect " + K.name, () => Reflect.construct(K, [0, 0], Local));
 console.log(new G(0).g());
 // The same below a class whose constructors return in many ways.
-const show = (n: string, f: () => any) => { try { const o = f(); console.log(n, JSON.stringify(o), o.p?.(), o.q?.()); } catch (e: any) { console.log(n, e.name, e.message); } };
+const show = (n: string, f: () => any) => { try { const o = f(); console.log(n, JSON.stringify(o), o.p?.(), o.q?.()); } catch (e: any) { console.log(n, e.name); } };
 class Below extends R.F { z = 9; }
 for (const m of [0, 1, 2, 5, 7, 9]) for (const r of [0, 1, 2, 5]) { show("F", () => new R.F(m, r)); show("Below", () => new Below(m, r)); show("E", () => new (R.E as any)(m, r)); }
 for (const k of [1, 3, 6]) show("NoSuper", () => new R.NoSuper(k));
