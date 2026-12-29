@@ -100,7 +100,8 @@ you to notice a package that starts to do something new; it is no barrier.
 
 Databases need `fs:read` and `fs:write`. What can do anything needs `*`: `node:vm`,
 `bun:ffi`, `process.binding`, a module or a global loaded by a computed name, and a text
-that is run and is not constant in the source.
+that is run and is not constant in the source. A constant text given to `eval`, `Function` or
+any `value.constructor(...)` needs what the text itself uses.
 
 The check follows a function through imports, `require`, `import()`, other names,
 destructuring, re-exports and `globalThis`. When a package passes a whole module on, such

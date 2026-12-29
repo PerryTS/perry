@@ -52,6 +52,11 @@ fn a_function_needs_its_permission_however_it_is_reached() {
         "class A { rm = require('fs').rmSync; }",
         "new Function('require(\"fs\").rmSync(\"x\")')();",
         "(() => {}).constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor?.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[]?.constructor.constructor('require(\"fs\").rmSync(\"x\")')();",
+        "[].constructor.constructor?.('require(\"fs\").rmSync(\"x\")')();",
+        "function f(g) { return new g.constructor('a', 'require(\"fs\").rmSync(\"x\")')(); }",
         "export const { rmSync } = require('fs');",
         "import fs from 'fs'; export const { rmSync: remove } = fs;",
         "import fs from 'fs'; export const { promises: { rm } } = fs;",
@@ -125,6 +130,7 @@ fn what_is_known_only_at_run_time_needs_everything() {
         "const { apply } = require; use(apply);",
         "export const { getBuiltinModule } = process;",
         "export const { createRequire } = require('module');",
+        "use.constructor('return require(name)')();",
         "import { createRequire } from 'module'; createRequire.call(null, '/x')('fs').rmSync('x');",
     ] {
         assert_eq!(needs(source), BTreeSet::from(["*"]), "{source}");
@@ -206,6 +212,8 @@ fn harmless_code_needs_nothing() {
         "socket.readyState === WebSocket.OPEN; fetch.name;",
         "import assert from 'assert'; assert(true);",
         "import EventEmitter from 'events'; new EventEmitter();",
+        "class A { copy() { return new this.constructor('some text', 1); } }",
+        "function f(g, text) { return new g.constructor(text); }",
     ] {
         assert_eq!(needs(source), BTreeSet::new(), "{source}");
     }

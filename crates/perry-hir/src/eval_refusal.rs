@@ -428,6 +428,32 @@ impl Sites<'_> {
         });
     }
 
+    /// `value.constructor("text")`, where `value` may be a function: [`texts`]
+    /// lists a constant text, and nothing is refused.
+    fn constructor(&self, callee: &ast::Expr, args: &[ast::ExprOrSpread], span: Span) {
+        let member = match peel(callee) {
+            ast::Expr::Member(member) => member,
+            ast::Expr::OptChain(chain) => match chain.base.as_ref() {
+                ast::OptChainBase::Member(member) => member,
+                ast::OptChainBase::Call(_) => return,
+            },
+            _ => return,
+        };
+        let listing = CONSTANT.with(|constant| constant.borrow().is_some());
+        if listing
+            && member_name(&member.prop).as_deref() == Some("constructor")
+            && crate::dynamic_code::constant_source(args, false).is_some()
+        {
+            self.text(
+                Kind::Function,
+                "`constructor(...)`",
+                Some(args),
+                false,
+                span,
+            );
+        }
+    }
+
     fn call(&self, callee: &ast::Expr, args: &[ast::ExprOrSpread], span: Span) {
         if let Some(kind) = self.evaluator(callee) {
             let by_name = |name| {
@@ -440,6 +466,7 @@ impl Sites<'_> {
             };
             return self.text(kind, what, Some(args), by_name, span);
         }
+        self.constructor(callee, args, span);
         let ast::Expr::Member(member) = peel(callee) else {
             return;
         };
@@ -504,6 +531,8 @@ impl Visit for Sites<'_> {
                 by_name,
                 new.span,
             );
+        } else {
+            self.constructor(&new.callee, new.args.as_deref().unwrap_or(&[]), new.span);
         }
         new.visit_children_with(self);
     }
