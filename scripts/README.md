@@ -42,7 +42,6 @@ Each script describes its options in its first lines or with `--help`.
 | Memory growth and memory errors | `run_memory_stability_tests.sh`, `asan_runtime_tests.sh` |
 | Threads and thread-local cost | `run_thread_tests.sh`, `tls_budget_gate.sh` |
 | UI on a simulator or emulator | `run_simctl_tests.sh`, `run_android_emu_tests.sh`, `run_ui_styling_matrix.sh` |
-| The updater | `smoke_updater.sh`, `smoke_updater.ps1` |
 
 Checks that belong to one subject live beside their inputs, in
 `tests/integration/`; [tests/README.md](../tests/README.md) says where a test goes.
