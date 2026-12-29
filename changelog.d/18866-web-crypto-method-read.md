@@ -1,0 +1,1 @@
+**perf(runtime):** a repeated read of `crypto.randomUUID` or `crypto.getRandomValues` answers without the lookup by name, as long as that member was not assigned, defined or deleted and no own property was added to `crypto`. Changes to other modules or members do not matter (#17617).

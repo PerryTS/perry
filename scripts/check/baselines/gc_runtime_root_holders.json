@@ -2762,6 +2762,12 @@
       "why": "Owned Rust strings recording the order of module overrides."
     },
     {
+      "file": "crates/perry-runtime/src/object/native_module.rs",
+      "name": "WEB_CRYPTO_READS",
+      "verdict": "not_a_gc_pointer",
+      "why": "Cell<[(u32, bool); 2]>: the layout id of the Web Crypto namespace at the last complete read of each of its two methods, and whether that read gave the method. The ids are compared, never followed; no address enters it."
+    },
+    {
       "file": "crates/perry-runtime/src/object/shapes_facts_index.rs",
       "name": "FACTS_ROW_DELETE_SKIPPED",
       "verdict": "not_a_gc_pointer",
