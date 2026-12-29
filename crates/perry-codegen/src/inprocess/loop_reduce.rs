@@ -68,7 +68,8 @@ exit:
         if std::env::var_os(CHILD).is_some() {
             let context = Context::create();
             let module = parse_ir_text(&context, HASH, "loop_reduce").unwrap();
-            let args = ["-Os", "-S", "-mllvm", "-disable-lsr"].map(String::from);
+            let args =
+                ["-Os", "-S", "-march=x86-64-v3", "-mllvm", "-disable-lsr"].map(String::from);
             let asm = optimize_and_emit_module(&module, "x86_64-unknown-linux-gnu", &args, true)
                 .map(single_piece)
                 .unwrap();
@@ -200,11 +201,33 @@ exit:
         .replace("%acc = phi i64 [ 0, %entry ], [ %sum, %loop ]", "");
         let (_, after, loops) = reduce(&ir);
         assert_eq!(loops, 1, "{after}");
-        let inside = after.split("\nloop:").nth(1).unwrap();
-        let inside = inside.split("\nexit:").next().unwrap();
-        assert!(!inside.contains("ptr"), "{after}");
-        let entry = after.split("\nentry:").nth(1).unwrap();
-        let entry = entry.split("\nloop:").next().unwrap();
-        assert!(!entry.contains("%p"), "{after}");
+        // Exactly the counter is in the loop, and nothing new before it.
+        let block = |label: &str| -> Vec<String> {
+            let body = after.split(&format!("\n{label}:")).nth(1).unwrap();
+            body.lines()
+                .skip(1)
+                .take_while(|line| !line.is_empty())
+                .map(|line| line.trim().to_string())
+                .collect()
+        };
+        assert_eq!(
+            block("loop"),
+            [
+                "%lsr.iv = phi i64 [ %lsr.iv.next, %loop ], [ 2, %entry ]",
+                "%lsr.iv.next = add nuw nsw i64 %lsr.iv, 1",
+                "%done = icmp eq i64 %lsr.iv.next, 999",
+                "br i1 %done, label %exit, label %loop",
+            ],
+            "{after}"
+        );
+        assert_eq!(
+            block("entry"),
+            [
+                "%whole = fptosi double %d to i64",
+                "%derived = getelementptr i8, ptr %p, i64 16",
+                "br label %loop",
+            ],
+            "{after}"
+        );
     }
 }
