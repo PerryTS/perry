@@ -66,9 +66,9 @@ sub override sub-map
 sub inherited [0,1]
 own override own-map
 DEC 250: Cannot replace built-in member Iterator.prototype.map: built-in objects are read-only in a compiled program
-proto override gen {}
-proto override array iter {}
-proto override helper {}
+proto override gen Object [Iterator Helper] {}
+proto override array iter Object [Iterator Helper] {}
+proto override helper Object [Iterator Helper] {}
 DEC 250: Cannot replace built-in member Iterator.prototype.map: built-in objects are read-only in a compiled program
 restored [10,20,30]
 chain [4,6]

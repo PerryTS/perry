@@ -42,8 +42,13 @@ pub(crate) fn deep_equal(left: f64, right: f64, mode: Mode) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_util_is_deep_strict_equal(left: f64, right: f64) -> f64 {
-    f64::from_bits(JSValue::bool(deep_equal(left, right, Mode::Strict)).bits())
+pub extern "C" fn js_util_is_deep_strict_equal(left: f64, right: f64, skip_prototype: f64) -> f64 {
+    let mode = if crate::value::js_is_truthy(skip_prototype) != 0 {
+        Mode::SkipPrototype
+    } else {
+        Mode::Strict
+    };
+    f64::from_bits(JSValue::bool(deep_equal(left, right, mode)).bits())
 }
 
 /// What a value is, as far as the walk treats it apart. `Opaque` values equal
