@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Shard top-level TypeScript plus retained tests/parity/compile-smoke.txt paths."""
 import argparse
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -55,7 +56,8 @@ class CoverageTests(unittest.TestCase):
     def test_all_files_run_once_with_balanced_nonempty_shards(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ['a.ts', 'b space.ts', 'c\nnewline.ts', 'd.ts', 'e.ts']:
+            odd = 'c.ts' if os.name == 'nt' else 'c\nnewline.ts'  # Windows refuses the name
+            for name in ['a.ts', 'b space.ts', odd, 'd.ts', 'e.ts']:
                 (root / name).touch()
             (root / 'ignored.js').touch()
             (root / 'directory.ts').mkdir()

@@ -125,7 +125,7 @@ fn missing_relative_namespace_import_reports_attempted_file_path() {
     let err = collect_entry(dir.path(), &entry)
         .expect_err("a namespace import of a missing relative module must fail");
     let message = err.to_string();
-    let attempted = dir.path().join("sub/absent.js");
+    let attempted = dir.path().join("sub").join("absent.js");
 
     assert!(
         message.contains("relative namespace import"),
