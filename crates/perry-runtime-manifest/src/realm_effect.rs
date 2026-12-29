@@ -2031,11 +2031,11 @@ pub mod emit {
     }
 }
 
-fn no_slots(slots: &Cow<'static, [RealmField]>) -> bool {
+fn no_slots(slots: &[RealmField]) -> bool {
     slots.is_empty()
 }
 
-fn no_keys(keys: &Cow<'static, [Cow<'static, str>]>) -> bool {
+fn no_keys(keys: &[Cow<'static, str>]) -> bool {
     keys.is_empty()
 }
 

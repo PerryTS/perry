@@ -429,11 +429,14 @@ impl NativePayloadCell {
         unsafe { (*self.payload.get()).as_deref() }?.downcast_ref::<T>()
     }
 
+    /// Run `f` on the payload as a `T`, if it is still there.
+    ///
     /// # Safety
-    /// As [`payload_ref`](Self::payload_ref), and the borrow is exclusive.
-    #[allow(clippy::mut_from_ref)]
-    unsafe fn payload_mut<T: Any>(&self) -> Option<&mut T> {
-        unsafe { (*self.payload.get()).as_deref_mut() }?.downcast_mut::<T>()
+    /// The caller holds an exclusive borrow of this cell until this returns.
+    unsafe fn map_payload_mut<T: Any, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        unsafe { (*self.payload.get()).as_deref_mut() }?
+            .downcast_mut::<T>()
+            .map(f)
     }
 
     fn read_lock(&self) -> RwLockReadGuard<'_, ()> {
@@ -506,7 +509,7 @@ impl NativePayloadCell {
             return None;
         }
         // SAFETY: our write lock is held for the life of `_borrow`.
-        unsafe { cell.payload_mut::<T>() }.map(f)
+        unsafe { cell.map_payload_mut(f) }
     }
 
     /// Run `f` on a shared borrow of the payload. `None` when it is not a `T`,
@@ -545,7 +548,7 @@ impl NativePayloadCell {
             return None;
         }
         // SAFETY: the write lock is held for the life of `_borrow`.
-        unsafe { self.payload_mut::<T>() }.map(f)
+        unsafe { self.map_payload_mut(f) }
     }
 
     /// Visit the payload exclusively for a GC root scan (which may rewrite its
@@ -566,7 +569,7 @@ impl NativePayloadCell {
         let _guard = self.write_lock();
         // SAFETY: the write lock excludes every other borrow, this thread's
         // included (checked above).
-        unsafe { self.payload_mut::<T>() }.map(f)
+        unsafe { self.map_payload_mut(f) }
     }
 
     /// [`scan_mut`](Self::scan_mut) over the type-erased payload; aborts on the
@@ -620,7 +623,7 @@ impl NativePayloadCell {
         let _guard = (!self.borrowed_here()).then(|| self.write_lock());
         // SAFETY: the write lock, or this thread's own borrow, keeps other
         // threads out while the pointer is formed.
-        unsafe { self.payload_mut::<T>() }.map(|payload| payload as *mut T)
+        unsafe { self.map_payload_mut(|payload| payload as *mut T) }
     }
 
     fn take_payload(&self) -> Option<Box<dyn Any + Send + Sync>> {

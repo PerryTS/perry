@@ -76,18 +76,35 @@ struct Walk<'c, 's> {
     slots: BTreeSet<String>,
     holders: BTreeSet<String>,
     work: Vec<String>,
+    /// The parameters walked: (callee, parameter, caller, call start).
     params: BTreeSet<(usize, usize, usize, usize)>,
-    /// The parameter walks in progress: (callee, caller, call start, call
-    /// end). A callee returning the parameter gives P to that call.
-    ctx: Vec<(usize, usize, usize, usize)>,
+    /// The parameter walks in progress.
+    ctx: Vec<ParamWalk>,
     /// Closure parameters bound to one of P's slots (`S.with(|slot| ..)`).
     slot_vars: BTreeSet<(usize, String)>,
-    /// Macro expansions being walked: (macro body start, vars, call args).
-    macros: Vec<(usize, Vec<String>, Vec<(usize, usize)>)>,
+    /// Macro expansions being walked.
+    macros: Vec<MacroWalk>,
     out: Holds,
     depth: u32,
-    /// The carrier expressions already walked.
-    seen: BTreeSet<(usize, usize, usize, (usize, usize, usize, usize))>,
+    /// The carrier expressions already walked, each with the parameter walk
+    /// that reached it.
+    seen: BTreeSet<(usize, usize, usize, Option<ParamWalk>)>,
+}
+
+/// A callee that got P as an argument. If it returns the parameter, P goes to
+/// the call's value.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ParamWalk {
+    callee: usize,
+    caller: usize,
+    call_start: usize,
+    call_end: usize,
+}
+
+struct MacroWalk {
+    vars: Vec<String>,
+    /// The token ranges of the call's arguments, in the order of `vars`.
+    args: Vec<(usize, usize)>,
 }
 
 /// The start of the path or receiver chain ending at token `i`
@@ -166,11 +183,11 @@ impl<'c, 's> Walk<'c, 's> {
 
     fn returns(&mut self, f: usize) {
         // A parameter's value returned: the call's value.
-        if let Some(&(g, caller, s, c)) = self.ctx.last()
-            && g == f
+        if let Some(&walk) = self.ctx.last()
+            && walk.callee == f
         {
             let saved = self.ctx.pop();
-            self.value(caller, s, c);
+            self.value(walk.caller, walk.call_start, walk.call_end);
             self.ctx.extend(saved);
             return;
         }
@@ -197,7 +214,7 @@ impl<'c, 's> Walk<'c, 's> {
     /// The carrier expression `a..=b` (tokens of `f`'s file) holds P.
     fn value(&mut self, f: usize, a: usize, b: usize) {
         // One unclassified hold settles the birth; each expression once.
-        let at = self.ctx.last().copied().unwrap_or((usize::MAX, 0, 0, 0));
+        let at = self.ctx.last().copied();
         if !self.out.reads.is_empty() || !self.seen.insert((f, a, b, at)) {
             return;
         }
@@ -431,7 +448,12 @@ impl<'c, 's> Walk<'c, 's> {
             let gts = self.ts(g);
             let (g0, g1) = self.cx.fs[g].body;
             if (g0..g1).any(|u| gts[u].text == param) {
-                self.ctx.push((g, f, call_start, c));
+                self.ctx.push(ParamWalk {
+                    callee: g,
+                    caller: f,
+                    call_start,
+                    call_end: c,
+                });
                 self.local_uses(g, g0, g1, &param);
                 self.ctx.pop();
             }
@@ -445,7 +467,7 @@ impl<'c, 's> Walk<'c, 's> {
             return ts[x].string.clone();
         }
         if y == x + 2 && ts[x].text == "$" {
-            let (_, vars, args) = self.macros.last()?;
+            let MacroWalk { vars, args } = self.macros.last()?;
             let k = vars.iter().position(|v| v == ts[x + 1].text)?;
             let (p, q) = args[k];
             return (q == p + 1).then(|| ts[p].string.clone()).flatten();
@@ -475,7 +497,7 @@ impl<'c, 's> Walk<'c, 's> {
         let Some(var) = vars.get(j).cloned() else {
             return self.read(f, o, "macro argument");
         };
-        self.macros.push((body, vars, args));
+        self.macros.push(MacroWalk { vars, args });
         for k in body..body_end {
             if ts[k].text == "$" && ts[k + 1].text == var {
                 self.value(f, k, k + 1);

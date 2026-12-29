@@ -304,21 +304,36 @@ const PLAIN_SEED_KEY_FACTS: [u32; 2] = [0x88, 0x88];
 /// Their ENUM facts byte (top 8 bits; `EF_SLOTS` only when `count <= live`).
 const PLAIN_SEED_FAMILY_AND_ENUM: [u32; 2] = [0x0780_0000, 0x0F80_0000];
 
+/// A banded plain seed: its image list `keys` on band node `node`, `count`
+/// keys, `live` inline slots, its representation, its static identity and word,
+/// and its colour masks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlainSeed {
+    pub keys: u64,
+    pub count: u32,
+    pub live: u32,
+    pub rep: u64,
+    pub node: u32,
+    pub id: ShapeId,
+    pub word: LayoutWord,
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
+}
+
 /// R-ROW-IMAGE: one banded plain seed's record, as the runtime stamps it
-/// (`ShapeRecord::with_plain_row`): its image list `keys` on band node
-/// `node`, `count` keys, `live` inline slots, `rep`, its static identity and
-/// word, and its colour masks.
-pub const fn plain_seed_row(
-    keys: u64,
-    count: u32,
-    live: u32,
-    rep: u64,
-    node: u32,
-    id: ShapeId,
-    word: LayoutWord,
-    colour_mask: [u64; 2],
-    colour_store_mask: [u64; 2],
-) -> PerryShapeRecordV1 {
+/// (`ShapeRecord::with_plain_row`).
+pub const fn plain_seed_row(seed: PlainSeed) -> PerryShapeRecordV1 {
+    let PlainSeed {
+        keys,
+        count,
+        live,
+        rep,
+        node,
+        id,
+        word,
+        colour_mask,
+        colour_store_mask,
+    } = seed;
     let mut row = PLAIN_SEED_ROW_TEMPLATES[(count <= live) as usize];
     row.keys = keys;
     row.logical_key_count = count;

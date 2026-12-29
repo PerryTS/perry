@@ -193,7 +193,7 @@ static IMPORT_THUNK_TEST_TODO: &JsFunctionInfo = crate::fn_info!(reference impor
 
 // Shared with codegen through perry-dispatch; a module here so the realm
 // manifest reads its declarations as this crate's.
-#[allow(dead_code)]
+#[macro_use]
 mod native_submodule_exports;
 mod static_export_declarations;
 use static_export_declarations::*;

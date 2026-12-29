@@ -1142,7 +1142,6 @@ fn fractional_seconds_str(ms: f64, digits: u8) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn format_components(
     locale: &str,
     year: i32,

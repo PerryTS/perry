@@ -682,16 +682,19 @@ impl ShapeRecord {
     #[inline(always)]
     pub(super) fn with_plain_row(
         mut self,
-        keys: u64,
-        count: u32,
-        live: u32,
-        rep: u64,
-        node: u32,
-        id: ShapeId,
-        word: LayoutWord,
-        colour_mask: [u64; 2],
-        colour_store_mask: [u64; 2],
+        seed: perry_abi::shape_record::PlainSeed,
     ) -> ShapeRecord {
+        let perry_abi::shape_record::PlainSeed {
+            keys,
+            count,
+            live,
+            rep,
+            node,
+            id,
+            word,
+            colour_mask,
+            colour_store_mask,
+        } = seed;
         debug_assert!(count != 0 && count < 1 << 28 && keys != 0);
         self.keys = keys;
         self.logical_key_count = count;
@@ -721,18 +724,18 @@ impl ShapeRecord {
     /// the prototype cell and runtime base stay 0 (a default prototype, a
     /// list with no symbol key).
     #[inline(always)]
-    pub(super) fn with_seed_row(
-        mut self,
-        keys: u64,
-        count: u32,
-        live: u32,
-        rep: u64,
-        node: u32,
-        id: ShapeId,
-        word: LayoutWord,
-        colour_mask: [u64; 2],
-        colour_store_mask: [u64; 2],
-    ) -> ShapeRecord {
+    pub(super) fn with_seed_row(mut self, seed: perry_abi::shape_record::PlainSeed) -> ShapeRecord {
+        let perry_abi::shape_record::PlainSeed {
+            keys,
+            count,
+            live,
+            rep,
+            node,
+            id,
+            word,
+            colour_mask,
+            colour_store_mask,
+        } = seed;
         self.keys = keys;
         self.logical_key_count = count;
         self.live_inline_slot_count = live;
@@ -1430,17 +1433,17 @@ pub(super) fn facts_key_proto_with_special(
     // SEEDLINK S3: the scalar facts fold with the driver's seed image rows
     // (`perry_abi::facts`); the kind folds as its DISCRIMINANT (`code`), so
     // every kind hashes apart, and `facts_match` re-checks the enum anyway.
-    let mut h = perry_abi::facts::facts_fold_scalars(
+    let mut h = perry_abi::facts::facts_fold_scalars(perry_abi::facts::ScalarFacts {
         list,
         logical_key_count,
         live_inline_slot_count,
         semantic_generation,
-        object_kind.code(),
+        kind_code: object_kind.code(),
         hole_count,
         proto_id,
         summary,
         rep,
-    );
+    });
     if !infos.is_empty() {
         h = fold_constfn_infos(h, infos);
     }

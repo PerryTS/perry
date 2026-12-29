@@ -134,6 +134,12 @@ pub struct JsPromise(*mut Promise);
 // runtime and synchronizes its own state.
 unsafe impl Send for JsPromise {}
 
+impl Default for JsPromise {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JsPromise {
     /// Allocate a fresh, unresolved Promise.
     pub fn new() -> Self {
@@ -283,6 +289,12 @@ pub struct JsNativeAsyncCompletion(*mut NativeAsyncCompletion);
 // SAFETY: the runtime token owns synchronization and exposes only atomic
 // completion plus main-thread-pumped settlement.
 unsafe impl Send for JsNativeAsyncCompletion {}
+
+impl Default for JsNativeAsyncCompletion {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl JsNativeAsyncCompletion {
     /// Allocate a token with default `thread: "any"` completion policy.

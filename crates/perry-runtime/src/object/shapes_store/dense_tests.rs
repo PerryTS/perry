@@ -687,8 +687,17 @@ fn image_constfn_extras_survive_restart_retirement_and_reseeding() {
     }];
     let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
     let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
-    let mut image = ShapeRecord::plain_seed_list_templates()[1]
-        .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2]);
+    let mut image = ShapeRecord::plain_seed_list_templates()[1].with_plain_row(
+        perry_abi::shape_record::PlainSeed {
+            keys: 0x1000,
+            count: 41,
+            live: 41,
+            node: 1,
+            id,
+            word,
+            ..Default::default()
+        },
+    );
     let fresh = image.with_special_facts(0, &infos, &[]);
     // A non-heap header with exactly the image lifetime. A Box free here
     // would be invalid even on the first retirement.
@@ -749,8 +758,17 @@ fn a_copied_record_that_keeps_its_extension_word_is_caught() {
         let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17 + n);
         let word =
             LayoutWord::new(LayoutRow(1 + n), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
-        ShapeRecord::plain_seed_list_templates()[1]
-            .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2])
+        ShapeRecord::plain_seed_list_templates()[1].with_plain_row(
+            perry_abi::shape_record::PlainSeed {
+                keys: 0x1000,
+                count: 41,
+                live: 41,
+                node: 1,
+                id,
+                word,
+                ..Default::default()
+            },
+        )
     };
     let boxed = || new_extras(&infos, &[]);
     let mut headers =
@@ -802,8 +820,17 @@ fn retiring_one_image_record_leaves_the_other_header_alone() {
         let word =
             LayoutWord::new(LayoutRow(1 + n), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
         n += 1;
-        let mut row = ShapeRecord::plain_seed_list_templates()[1]
-            .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2]);
+        let mut row = ShapeRecord::plain_seed_list_templates()[1].with_plain_row(
+            perry_abi::shape_record::PlainSeed {
+                keys: 0x1000,
+                count: 41,
+                live: 41,
+                node: 1,
+                id,
+                word,
+                ..Default::default()
+            },
+        );
         row.extras = (&raw mut *header) as usize as u64 | IMAGE_EXTRAS;
         row
     });

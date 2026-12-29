@@ -6,16 +6,8 @@ use crate::*;
 /// header convention; no native ArkUI primitive maps 1:1, so we hand-roll.
 pub(crate) fn emit_section(
     args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
     depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
+    walk: &mut HarvestWalk<'_>,
     local_hint: Option<LocalId>,
 ) -> String {
     let title = first_string_arg(args).unwrap_or_default();
@@ -26,43 +18,15 @@ pub(crate) fn emit_section(
     let mut children: Vec<String> = match args.get(1) {
         Some(Expr::Array(items, _)) => items
             .iter()
-            .map(|c| {
-                emit_widget(
-                    c,
-                    bindings,
-                    depth + 1,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|c| emit_widget(c, depth + 1, walk, None))
             .collect(),
-        Some(am @ Expr::ArrayMap { .. }) => vec![emit_widget(
-            am,
-            bindings,
-            depth + 1,
-            callbacks,
-            text_slots,
-            arkts_locals,
-            classes,
-            state_registry,
-            lazy_sources,
-            extras,
-            mutations,
-            None,
-        )],
+        Some(am @ Expr::ArrayMap { .. }) => vec![emit_widget(am, depth + 1, walk, None)],
         _ => vec![],
     };
 
     // Issue #408 — fold AddChild + ClearChildren mutations.
     if let Some(id) = local_hint
-        && let Some(muts) = mutations.get(&id)
+        && let Some(muts) = walk.mutations.get(&id)
     {
         let has_unconditional_clear = muts
             .iter()
@@ -70,19 +34,7 @@ pub(crate) fn emit_section(
         if has_unconditional_clear {
             children.clear();
         }
-        let extra = emit_mutation_children(
-            muts,
-            bindings,
-            depth + 1,
-            callbacks,
-            text_slots,
-            arkts_locals,
-            classes,
-            state_registry,
-            lazy_sources,
-            extras,
-            mutations,
-        );
+        let extra = emit_mutation_children(muts, depth + 1, walk);
         children.extend(extra);
     }
 
@@ -122,19 +74,7 @@ pub(crate) fn emit_section(
 /// ArkUI `Tabs() { TabContent() {...}.tabBar('A'); TabContent() {...}.tabBar('B') }`.
 /// Each tab's body harvests like a normal sub-widget tree. Closure-bearing
 /// children compose with the v2 callback registry transparently.
-pub(crate) fn emit_tabs(
-    args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
-    depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
-) -> String {
+pub(crate) fn emit_tabs(args: &[Expr], depth: usize, walk: &mut HarvestWalk<'_>) -> String {
     let tab_specs: Vec<&Expr> = match args.first() {
         Some(Expr::Array(items, _)) => items.iter().collect(),
         _ => Vec::new(),
@@ -150,15 +90,17 @@ pub(crate) fn emit_tabs(
                 Expr::Object(props) => Some(props.clone()),
                 Expr::New {
                     class_name, args, ..
-                } if class_name.starts_with("__AnonShape_") => {
-                    classes.iter().find(|c| &c.name == class_name).map(|cls| {
+                } if class_name.starts_with("__AnonShape_") => walk
+                    .classes
+                    .iter()
+                    .find(|c| &c.name == class_name)
+                    .map(|cls| {
                         cls.fields
                             .iter()
                             .enumerate()
                             .filter_map(|(i, f)| args.get(i).map(|a| (f.name.clone(), a.clone())))
                             .collect()
-                    })
-                }
+                    }),
                 _ => None,
             };
             let Some(pairs) = pairs else {
@@ -181,22 +123,7 @@ pub(crate) fn emit_tabs(
             let body = pairs
                 .iter()
                 .find(|(k, _)| k == "body")
-                .map(|(_, v)| {
-                    emit_widget(
-                        v,
-                        bindings,
-                        depth + 2,
-                        callbacks,
-                        text_slots,
-                        arkts_locals,
-                        classes,
-                        state_registry,
-                        lazy_sources,
-                        extras,
-                        mutations,
-                        None,
-                    )
-                })
+                .map(|(_, v)| emit_widget(v, depth + 2, walk, None))
                 .unwrap_or_else(|| "Text('[empty tab]').fontSize(16)".to_string());
             // Indent the body inside TabContent { ... }.
             let body_indent = "    ".repeat(depth + 2);
@@ -284,19 +211,7 @@ pub(crate) fn emit_menu(args: &[Expr], callbacks: &mut Vec<Expr>) -> String {
 
 /// `Grid(columns, items)` → ArkUI `Grid() { GridItem() {...} }` with
 /// `.columnsTemplate('1fr 1fr ...')` for the column count.
-pub(crate) fn emit_grid(
-    args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
-    depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
-) -> String {
+pub(crate) fn emit_grid(args: &[Expr], depth: usize, walk: &mut HarvestWalk<'_>) -> String {
     let columns = numeric_arg(args, 0).unwrap_or(2.0) as i64;
     let columns = columns.clamp(1, 12);
     let template = (0..columns).map(|_| "1fr").collect::<Vec<_>>().join(" ");
@@ -309,20 +224,7 @@ pub(crate) fn emit_grid(
     let grid_items: Vec<String> = items
         .iter()
         .map(|child| {
-            let body = emit_widget(
-                child,
-                bindings,
-                depth + 2,
-                callbacks,
-                text_slots,
-                arkts_locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-                None,
-            );
+            let body = emit_widget(child, depth + 2, walk, None);
             let body_indent = "    ".repeat(depth + 2);
             let body_indented = body
                 .lines()
@@ -376,19 +278,7 @@ pub(crate) fn emit_grid(
 /// state<string> binding harvested by `collect_state_bindings`. If it's
 /// not, emit a placeholder comment + use the first route as fallback so
 /// the page still renders something.
-pub(crate) fn emit_nav_stack(
-    args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
-    depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
-) -> String {
+pub(crate) fn emit_nav_stack(args: &[Expr], depth: usize, walk: &mut HarvestWalk<'_>) -> String {
     let inner_indent = "    ".repeat(depth + 1);
     let outer_indent = "    ".repeat(depth);
 
@@ -397,12 +287,12 @@ pub(crate) fn emit_nav_stack(
     // Register the synth_id with a text_slot so wrap_index_page emits
     // the @State decl + applyTextUpdate dispatch arm.
     let state_field = match args.first() {
-        Some(Expr::LocalGet(id)) => state_registry.get(id).map(|b| {
+        Some(Expr::LocalGet(id)) => walk.state_registry.get(id).map(|b| {
             let field_id = sanitize_text_id(&b.synth_id);
             // Avoid double-registering if the user *also* called
             // route.text() somewhere else in the tree — text_slots is
             // de-duped by original_id at wrap_index_page emission time.
-            text_slots.push(TextSlot {
+            walk.text_slots.push(TextSlot {
                 original_id: b.synth_id.clone(),
                 field_id: field_id.clone(),
                 initial: b.initial_str.clone(),
@@ -433,23 +323,8 @@ pub(crate) fn emit_nav_stack(
     // the page still has something visible. Emit a developer-facing hint
     // comment so the lapse is discoverable.
     let Some(state_field) = state_field else {
-        let first_body = extract_route_body(route_specs[0], classes)
-            .map(|body| {
-                emit_widget(
-                    &body,
-                    bindings,
-                    depth + 1,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+        let first_body = extract_route_body(route_specs[0], walk.classes)
+            .map(|body| emit_widget(&body, depth + 1, walk, None))
             .unwrap_or_else(|| "Text('[invalid route body]').fontSize(16)".to_string());
         let body_indent = "    ".repeat(depth + 1);
         let first_body_indented = first_body
@@ -476,26 +351,12 @@ pub(crate) fn emit_nav_stack(
     // behavior for a cleared/unset route.
     let mut arms: Vec<String> = Vec::new();
     for (idx, spec) in route_specs.iter().enumerate() {
-        let name = extract_route_name(spec, classes).unwrap_or_else(|| format!("route_{}", idx));
-        let body_expr = extract_route_body(spec, classes);
+        let name =
+            extract_route_name(spec, walk.classes).unwrap_or_else(|| format!("route_{}", idx));
+        let body_expr = extract_route_body(spec, walk.classes);
         let body_str = body_expr
             .as_ref()
-            .map(|b| {
-                emit_widget(
-                    b,
-                    bindings,
-                    depth + 2,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|b| emit_widget(b, depth + 2, walk, None))
             .unwrap_or_else(|| "Text('[empty route]').fontSize(16)".to_string());
         let body_indent = "    ".repeat(depth + 2);
         let body_indented = body_str

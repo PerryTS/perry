@@ -144,8 +144,8 @@ fn close(ts: &[Token<'_>], open: usize) -> Option<usize> {
 /// The first token in `a..b` at bracket depth 0 that satisfies `p`.
 fn find0(ts: &[Token<'_>], a: usize, b: usize, p: impl Fn(&str) -> bool) -> Option<usize> {
     let mut depth = 0i32;
-    for j in a..b {
-        let t = ts[j].text;
+    for (j, token) in ts.iter().enumerate().take(b).skip(a) {
+        let t = token.text;
         if depth == 0 && p(t) {
             return Some(j);
         }

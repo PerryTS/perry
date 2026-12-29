@@ -36,7 +36,12 @@ thread_local! {
     static ACTIVE: RefCell<Vec<u64>>=const {RefCell::new(Vec::new())};
 }
 
-/// Caller proves the immutable table outlives every host installation.
+/// Install the runtime's custody table for this thread: 1 when it is the
+/// installed one, 0 when it is refused.
+///
+/// # Safety
+/// `table` is null or points to a table that is never written or freed again,
+/// whose functions may be called on this thread for as long as it runs wasm.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_wasm_host_install_custody_v2(
     table: *const NativeWasmCustodyV2,

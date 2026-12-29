@@ -1,5 +1,5 @@
 use super::*;
-use crate::{AsyncImport, AsyncImports, InvocationId, Options, current_invocation};
+use crate::{AsyncImport, AsyncImports, InvocationId, Linkage, Options, current_invocation};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once, yield_now};
 use serde_json::json;
@@ -189,9 +189,11 @@ fn fixture(config: Fixture) -> (Host, Gates, Observed, Arc<AtomicUsize>) {
     };
     let host = Host::new_prepared(
         &bytes,
-        &world,
-        &synchronous,
-        &imports,
+        Linkage {
+            world: &world,
+            imports: &synchronous,
+            async_imports: &imports,
+        },
         &options,
         Arc::new(|_| Ok(Vec::new())),
         config

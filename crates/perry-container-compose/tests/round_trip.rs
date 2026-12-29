@@ -32,8 +32,10 @@ fn arb_service_name() -> impl Strategy<Value = String> {
 fn arb_compose_spec() -> impl Strategy<Value = ComposeSpec> {
     proptest::collection::vec(
         (arb_service_name(), arb_image()).prop_map(|(name, image)| {
-            let mut svc = ComposeService::default();
-            svc.image = Some(image);
+            let svc = ComposeService {
+                image: Some(image),
+                ..Default::default()
+            };
             (name, svc)
         }),
         1..=10,
@@ -57,11 +59,7 @@ fn arb_compose_spec_with_dag() -> impl Strategy<Value = ComposeSpec> {
             arb_service_name(),
             proptest::collection::vec(arb_service_name(), 0..=3),
         )
-            .prop_map(|(name, deps)| {
-                let mut svc = ComposeService::default();
-                svc.image = Some(format!("{}:latest", name));
-                (name, deps)
-            }),
+            .prop_map(|(name, deps)| (name, deps)),
         2..=8,
     )
     .prop_map(|items| {
@@ -71,8 +69,10 @@ fn arb_compose_spec_with_dag() -> impl Strategy<Value = ComposeSpec> {
         let existing_names: Vec<String> = items.iter().map(|(n, _)| n.clone()).collect();
 
         for (name, dep_names) in &items {
-            let mut svc = ComposeService::default();
-            svc.image = Some(format!("{}:latest", name));
+            let mut svc = ComposeService {
+                image: Some(format!("{}:latest", name)),
+                ..Default::default()
+            };
 
             // Only keep deps that point to earlier services (guarantees no cycles)
             let valid_deps: Vec<String> = dep_names
@@ -116,14 +116,18 @@ fn arb_compose_spec_with_cycle() -> impl Strategy<Value = ComposeSpec> {
         let (a, b) = (names[0].clone(), names[1].clone());
         let mut services = IndexMap::new();
 
-        let mut svc_a = ComposeService::default();
-        svc_a.image = Some(format!("{}:latest", a));
-        svc_a.depends_on = Some(DependsOnSpec::List(vec![b.clone()]));
+        let svc_a = ComposeService {
+            image: Some(format!("{}:latest", a)),
+            depends_on: Some(DependsOnSpec::List(vec![b.clone()])),
+            ..Default::default()
+        };
         services.insert(a.clone(), svc_a);
 
-        let mut svc_b = ComposeService::default();
-        svc_b.image = Some(format!("{}:latest", b));
-        svc_b.depends_on = Some(DependsOnSpec::List(vec![a]));
+        let svc_b = ComposeService {
+            image: Some(format!("{}:latest", b)),
+            depends_on: Some(DependsOnSpec::List(vec![a])),
+            ..Default::default()
+        };
         services.insert(b, svc_b);
 
         services
@@ -136,19 +140,25 @@ fn arb_compose_spec_with_cycle() -> impl Strategy<Value = ComposeSpec> {
                 let (x, y, z) = (names[0].clone(), names[1].clone(), names[2].clone());
                 let mut services = IndexMap::new();
 
-                let mut svc_x = ComposeService::default();
-                svc_x.image = Some(format!("{}:latest", x));
-                svc_x.depends_on = Some(DependsOnSpec::List(vec![z.clone()]));
+                let svc_x = ComposeService {
+                    image: Some(format!("{}:latest", x)),
+                    depends_on: Some(DependsOnSpec::List(vec![z.clone()])),
+                    ..Default::default()
+                };
                 services.insert(x.clone(), svc_x);
 
-                let mut svc_y = ComposeService::default();
-                svc_y.image = Some(format!("{}:latest", y));
-                svc_y.depends_on = Some(DependsOnSpec::List(vec![x.clone()]));
+                let svc_y = ComposeService {
+                    image: Some(format!("{}:latest", y)),
+                    depends_on: Some(DependsOnSpec::List(vec![x.clone()])),
+                    ..Default::default()
+                };
                 services.insert(y.clone(), svc_y);
 
-                let mut svc_z = ComposeService::default();
-                svc_z.image = Some(format!("{}:latest", z));
-                svc_z.depends_on = Some(DependsOnSpec::List(vec![y]));
+                let svc_z = ComposeService {
+                    image: Some(format!("{}:latest", z)),
+                    depends_on: Some(DependsOnSpec::List(vec![y])),
+                    ..Default::default()
+                };
                 services.insert(z, svc_z);
 
                 services
@@ -412,17 +422,23 @@ proptest! {
         prop_assume!(img_a != img_b);
 
         let mut spec_a = ComposeSpec::default();
-        let mut svc_a_common = ComposeService::default();
-        svc_a_common.image = Some(img_a.clone());
+        let svc_a_common = ComposeService {
+            image: Some(img_a.clone()),
+            ..Default::default()
+        };
         spec_a.services.insert(common_svc.clone(), svc_a_common);
 
-        let mut svc_a_only = ComposeService::default();
-        svc_a_only.image = Some(format!("onlya-{}", common_svc));
+        let svc_a_only = ComposeService {
+            image: Some(format!("onlya-{}", common_svc)),
+            ..Default::default()
+        };
         spec_a.services.insert(only_a_svc.clone(), svc_a_only);
 
         let mut spec_b = ComposeSpec::default();
-        let mut svc_b_common = ComposeService::default();
-        svc_b_common.image = Some(img_b.clone());
+        let svc_b_common = ComposeService {
+            image: Some(img_b.clone()),
+            ..Default::default()
+        };
         spec_b.services.insert(common_svc.clone(), svc_b_common);
 
         // Merge: B wins for common service
