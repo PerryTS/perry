@@ -262,7 +262,8 @@ fn validate_create_require_base(filename_or_url: f64) {
             throw_invalid_value("filename", filename_or_url);
         };
         let s = String::from_utf8_lossy(bytes);
-        if s.starts_with("file:") || std::path::Path::new(s.as_ref()).is_absolute() {
+        // As `path.isAbsolute`: on Windows a path without a drive counts too.
+        if s.starts_with("file:") || std::path::Path::new(s.as_ref()).has_root() {
             return;
         }
         throw_invalid_value("filename", filename_or_url);

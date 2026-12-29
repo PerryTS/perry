@@ -1808,7 +1808,7 @@ fn cp_reactor_pump_inner() {
             // ChildProcess and the signal name are rooted across them.
             let item_scope = crate::gc::RuntimeHandleScope::new();
             let cp = item_scope.root_nanbox_u64(cp_bits);
-            let code_f = item.code.map(|c| c as f64).unwrap_or(TAG_NULL_F64);
+            let code_f = item.code.map(cp_exit_code_number).unwrap_or(TAG_NULL_F64);
             let signal_f = item_scope.root_nanbox_f64(
                 item.signal
                     .map(|s| cp_box_string(cp_signal_name(s)))

@@ -677,7 +677,8 @@ fn find_nearest_package_json(specifier: &str, base: &str) -> Option<String> {
     loop {
         let candidate = dir.join("package.json");
         if candidate.is_file() {
-            let canonical = crate::fs::real_path(&candidate).unwrap_or(candidate);
+            // Node leaves the `\\?\` of Windows on this one.
+            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
             return Some(canonical.to_string_lossy().into_owned());
         }
         match dir.parent() {

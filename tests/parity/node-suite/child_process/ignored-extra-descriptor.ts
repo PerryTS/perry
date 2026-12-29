@@ -17,7 +17,7 @@ if (process.env.INHERITED_FILE) {
   const dir = mkdtempSync(join(tmpdir(), "perry-ignored-fd-"));
   const file = join(dir, "inherited");
   writeFileSync(file, "descriptor of the parent\n");
-  const self = process.execPath.endsWith("node") ? [...process.execArgv, process.argv[1]] : [];
+  const self = /node(\.exe)?$/.test(process.execPath) ? [...process.execArgv, process.argv[1]] : [];
   const run = spawnSync("/bin/sh", ["-c", 'exec "$@" 3<"$INHERITED_FILE"', "sh", process.execPath, ...self], {
     env: { ...process.env, INHERITED_FILE: file },
     encoding: "utf8",
