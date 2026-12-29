@@ -2528,7 +2528,7 @@ unsafe fn native_call_method_tower_keyed(
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
             if super::class_handles::is_handle_method_not_run(result)
                 && !key.callee_text.is_null()
-                && super::native_this_alias::alias_lacks_method(object(), method_name)
+                && proto_dispatch::native_backing_lacks_method(object(), method_name)
             {
                 if let Some(result) =
                     handle_methods::call_inherited_method(object(), method_name, args_ptr, args_len)
