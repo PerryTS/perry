@@ -329,7 +329,7 @@ module.exports = { make: () => new Box(), Box: Box };
 const REEVAL_DRIVER: &str = "const first = require('./m.js');
 const a = first.make();
 const a2 = new first.Box();
-const key = Object.keys(require.cache).find((k) => /[\\/]m\.js$/.test(k));
+const key = Object.keys(require.cache).find((k) => k.endsWith('m.js'));
 delete require.cache[key];
 const second = require('module').createRequire(__filename)(key);
 const b = second.make();

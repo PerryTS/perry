@@ -1,6 +1,9 @@
 //! `--output-type cstaticlib`: the C library of native files as an archive.
 //! A C program links it, with its header, and needs nothing of Perry to run.
 
+// `--output-type cstaticlib` is refused on Windows.
+#![cfg(not(windows))]
+
 use object::read::archive::{ArchiveFile, ArchiveKind};
 use object::{Object, ObjectSymbol};
 use std::path::Path;

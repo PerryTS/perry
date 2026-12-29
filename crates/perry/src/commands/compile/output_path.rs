@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use super::wasi_flavour::Flavour;
-use super::{is_android_target, is_windows_target};
+use super::{is_android_target, is_windows_target, windows_default_output_extension};
 
 /// The output file a compile targets when no `-o` was given.
 ///
@@ -60,6 +60,22 @@ pub(super) fn default_output_path(
         PathBuf::from(format!("{}.wasm", stem))
     } else {
         PathBuf::from(stem)
+    }
+}
+
+/// The file that `-o output` names. PowerShell and cmd do not launch a file
+/// without an extension, so on a Windows target such a name gets the one of
+/// its output type; a name with an extension stays as it is.
+pub(super) fn requested_output_path(
+    output: PathBuf,
+    is_dylib: bool,
+    is_staticlib: bool,
+    target: Option<&str>,
+) -> PathBuf {
+    if is_windows_target(target) && output.extension().is_none() {
+        output.with_extension(windows_default_output_extension(is_dylib, is_staticlib))
+    } else {
+        output
     }
 }
 
@@ -119,6 +135,19 @@ mod tests {
         assert_eq!(
             exe(Some("android-x86_64"), "app"),
             PathBuf::from("libapp.so")
+        );
+    }
+
+    #[test]
+    fn a_requested_name_without_extension_gets_one_on_windows_only() {
+        use super::requested_output_path;
+        let exe = |name: &str, target| requested_output_path(name.into(), false, false, target);
+        assert_eq!(exe("out/app", Some("windows")), PathBuf::from("out/app.exe"));
+        assert_eq!(exe("app.appx", Some("windows")), PathBuf::from("app.appx"));
+        assert_eq!(exe("app", Some("linux")), PathBuf::from("app"));
+        assert_eq!(
+            requested_output_path("app".into(), true, false, Some("windows")),
+            PathBuf::from("app.dll")
         );
     }
 

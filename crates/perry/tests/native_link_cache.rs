@@ -117,7 +117,7 @@ fn native_compile_skips_link_on_identical_second_build() {
     fs::write(src.join("main.ts"), "import './util';\nconsole.log(42);\n").unwrap();
 
     let entry = src.join("main.ts");
-    let output = dist.join("app");
+    let output = dist.join(format!("app{}", std::env::consts::EXE_SUFFIX));
 
     let first = compile_json(project, &entry, &output);
     assert_linked(&first);
