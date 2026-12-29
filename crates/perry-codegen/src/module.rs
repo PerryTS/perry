@@ -152,6 +152,9 @@ pub struct LlModule {
     /// The compilation's runtime call-effect table, installed on every
     /// function this module defines. `None` outside a compilation (tests).
     thread_guards: Option<crate::codegen::thread_guard::ThreadGuards>,
+    /// This module's slots of which every agent has its own, for its walker
+    /// (`codegen::thread_guard`).
+    pub(crate) agent_slots: Vec<crate::codegen::thread_guard::AgentSlot>,
     gc_effects: Option<Arc<crate::gc_call_effects::GcEffects>>,
     /// Whether this module's own thread-locals use the local-exec model
     /// ([`Self::use_local_exec_tls`]). Module state: the output kind of the
@@ -247,6 +250,7 @@ impl LlModule {
             fn_infos: Rc::new(RefCell::new(crate::fn_info::FnInfoState::default())),
             gc_effects: None,
             thread_guards: None,
+            agent_slots: Vec::new(),
             local_exec_tls: false,
             function_spool: None,
             spool_finalizing: Rc::new(Cell::new(false)),
@@ -386,6 +390,10 @@ impl LlModule {
         self.thread_guards = Some(Default::default());
     }
 
+    pub(crate) fn has_thread_guards(&self) -> bool {
+        self.thread_guards.is_some()
+    }
+
     /// Guard slot `symbol` (without `@`), called `what` in its error. Nothing
     /// in a module without guards.
     pub(crate) fn guard_slot(
@@ -397,11 +405,44 @@ impl LlModule {
         let Some(guards) = self.thread_guards.clone() else {
             return;
         };
-        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read);
+        use crate::codegen::thread_guard::ReadGuard;
+        let read = if self.program_has_worker && read != ReadGuard::Free {
+            ReadGuard::Copy
+        } else {
+            read
+        };
+        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read, false);
         guards
             .borrow_mut()
             .entry(format!("@{symbol}"))
             .or_insert(guard);
+    }
+
+    /// Guard slots of which every agent has its own.
+    pub(crate) fn guard_agent_slots(&mut self, symbols: Vec<String>, what: &str) {
+        let Some(guards) = self.thread_guards.clone().filter(|_| !symbols.is_empty()) else {
+            return;
+        };
+        let read = crate::codegen::thread_guard::ReadGuard::Copy;
+        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read, true);
+        for symbol in symbols {
+            guards
+                .borrow_mut()
+                .insert(format!("@{symbol}"), guard.clone());
+        }
+    }
+
+    /// Note a slot this module defines that is a thread-local, so a perry/thread
+    /// worker starts with a copy in it. Nothing in a module without guards.
+    pub(crate) fn note_agent_slot(&mut self, symbol: &str, class_id: u32, index: i32) {
+        if self.thread_guards.is_some() {
+            self.agent_slots
+                .push(crate::codegen::thread_guard::AgentSlot {
+                    symbol: symbol.to_string(),
+                    class_id,
+                    index,
+                });
+        }
     }
 
     /// The call-effect table this module is compiled under.
@@ -1007,6 +1048,31 @@ impl LlModule {
         } else {
             self.add_global(name, ty, init);
         }
+    }
+
+    /// Has every agent its own instance of the slots that hold objects of its
+    /// heap and that code of any agent fills?
+    pub(crate) fn slots_per_agent(&self) -> bool {
+        self.program_has_worker || self.thread_guards.is_some()
+    }
+
+    /// A global of [`Self::slots_per_agent`].
+    pub(crate) fn add_agent_global(&mut self, name: &str, ty: LlvmType, init: &str) {
+        if self.slots_per_agent() {
+            self.add_thread_local_global(name, ty, init);
+        } else {
+            self.add_global(name, ty, init);
+        }
+    }
+
+    /// Declare an [`Self::add_agent_global`] that another module defines.
+    pub(crate) fn add_external_agent_global(&mut self, name: &str, ty: LlvmType) {
+        let tls = if self.slots_per_agent() {
+            "thread_local "
+        } else {
+            ""
+        };
+        self.add_external_declaration(format!("@{name} = external {tls}global {ty}"));
     }
 
     /// `internal`-linkage sibling of [`Self::add_module_state_global`].

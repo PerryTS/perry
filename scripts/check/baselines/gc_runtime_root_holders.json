@@ -979,12 +979,6 @@
       "why": "Memoizes the sym_key of the Symbol.for('NextInternalRequestMeta') REGISTERED symbol. Registered / well-known symbols are Box::leak'd (symbol.rs's SYMBOL_REGISTRY / WELL_KNOWN_SYMBOLS), so they live outside the GC arena and their addresses are stable for the process. A FRESH Symbol() would not be — see #7246."
     },
     {
-      "file": "crates/perry-runtime/src/thread.rs",
-      "name": "ACTIVE_THREAD_JOBS",
-      "verdict": "not_a_gc_pointer",
-      "why": "In-flight job counter for perry/thread."
-    },
-    {
       "file": "crates/perry-runtime/src/timer/handle_object.rs",
       "name": "IMMEDIATE_PROTOTYPE_SLOT",
       "verdict": "covered_elsewhere",
