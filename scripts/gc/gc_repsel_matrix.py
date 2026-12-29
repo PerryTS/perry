@@ -73,6 +73,7 @@ VERIFY_AT_EXIT = {
     "language/object/gc/index-set-bounded-globalthis-ta-rooting",
     "language/object/gc/keyed-scalar-store-while-marking",
     "language/object/gc/late-key-fresh-object",
+    "node-suite/stream/gc/user-callbacks-that-allocate",
 }
 
 
