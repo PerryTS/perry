@@ -725,7 +725,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     }
     // #6952: a cached build reuses the finished binary and never runs codegen,
     // so the report would be empty. Same reasoning as explain-lowering above.
-    if args.opt_report.is_some() || std::env::var("PERRY_OPT_REPORT").is_ok() {
+    if args.opt_report.is_some() {
         return Err("opt-report".to_string());
     }
     if std::env::var("PERRY_OUTLINE_ENTRY_REPORT").is_ok() {

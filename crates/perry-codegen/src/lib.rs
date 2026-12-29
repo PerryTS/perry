@@ -70,18 +70,11 @@ pub(crate) mod gc_call_effects;
 pub mod verify_facts;
 /// DECISIONS 217 switch: `--allow-computed-proto-writes`.
 pub mod proto_guard_flag {
-    /// The environment form of `--allow-computed-proto-writes` (a build-cache
-    /// input: `compile_env`).
-    pub const ENV: &str = "PERRY_ALLOW_COMPUTED_PROTO_WRITES";
-
-    /// The user turned the computed-key `__proto__` assumption off: no
-    /// runtime guard, and the facts keep the Node treatment of a computed or
+    /// `--allow-computed-proto-writes` turned the computed-key `__proto__`
+    /// assumption off: no runtime guard, and the facts keep the Node treatment of a computed or
     /// copied key `"__proto__"`.
     pub fn allowed() -> bool {
-        matches!(
-            std::env::var(ENV).as_deref(),
-            Ok("1") | Ok("on") | Ok("true")
-        )
+        perry_hir::compile_settings::get().allow_computed_proto_writes
     }
 }
 pub use gc_call_effects::GcEffects;

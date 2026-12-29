@@ -6,7 +6,7 @@
 //! absence of a native buffer GEP with a MODULE-WIDE
 //! `!ir.contains("getelementptr inbounds i8")`, and the shadow-stack lowering's
 //! own inline slot addressing (#7088) emits exactly that instruction for
-//! reasons that have nothing to do with a buffer store. Under `PERRY_RS4GC=0`
+//! reasons that have nothing to do with a buffer store. Under that lowering
 //! all fifteen reported a stale proof that was never emitted.
 //!
 //! The pin stopped the false alarm without making the assertion right: the

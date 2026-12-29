@@ -86,32 +86,17 @@ fn past_the_budget_the_build_finishes_without_facts() {
     }
 
     // The same binary as with the pass off.
-    let off = compile(dir.path(), "off", &[("PERRY_PROGRAM_FACTS", "0")], &[]);
+    let off = compile(dir.path(), "off", &[], &["--facts", "off"]);
     assert!(
         off.status.success(),
         "{}",
         String::from_utf8_lossy(&off.stderr)
-    );
-    let off_opt = compile(dir.path(), "off_opt", &[], &["--facts", "off"]);
-    assert!(
-        off_opt.status.success(),
-        "{}",
-        String::from_utf8_lossy(&off_opt.stderr)
     );
     let bytes = |n: &str| read_exe(dir.path(), n);
     assert!(
         bytes("cut_env") == bytes("off"),
         "a stopped analysis must build the facts-off binary"
     );
-    assert!(
-        bytes("off_opt") == bytes("off"),
-        "--facts off is PERRY_PROGRAM_FACTS=0"
-    );
-    for (out, told) in [(&off, 1), (&off_opt, 0)] {
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(err.matches("is deprecated").count(), told, "{err}");
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("is deprecated"));
-    }
 
     // `unlimited` is no budget: the facts are back.
     let unl = compile(dir.path(), "unl", &[], &["--facts-budget", "unlimited"]);

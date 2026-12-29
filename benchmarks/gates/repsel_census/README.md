@@ -341,7 +341,7 @@ The absence of an allowlist is the point. #7167 was *known*: this gate printed
 it on every run and could not turn one red. A gate that enumerates the leaks it
 is allowed to fail on cannot see the one nobody has written yet.
 
-No exemption for `PERRY_DEBUG_SYMBOLS`, and that is a change of belief rather
+No exemption for `--debug-symbols`, and that is a change of belief rather
 than a change of policy. `-g` was documented as pulling the `.ll`'s **absolute**
 path plus `DW_AT_comp_dir` into DWARF, which would have made the file part of
 the shipped object and forced it to persist. Measured on a real Perry module

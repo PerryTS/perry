@@ -302,7 +302,7 @@ fn a_blocked_safepoint_consumes_no_schedule_slot() {
 /// could not surface a stale-pointer bug at all — the mode would be a knob whose
 /// name promises relocation stress and whose effect is sweep pressure. A
 /// resolved seed therefore implies forced evacuation, UNCONDITIONALLY:
-/// `PERRY_GEN_GC_EVACUATE`, whose `=0` an earlier draft granted precedence over
+/// a veto variable, whose `=0` an earlier draft granted precedence over
 /// the seed, was deleted by #7611 as the one way an ambient environment
 /// variable could silently turn a #7154 instrument into a no-op.
 #[cfg(perry_gc_instruments)]
