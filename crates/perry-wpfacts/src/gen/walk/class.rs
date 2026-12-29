@@ -328,4 +328,15 @@ impl<'a> Gen<'a> {
         self.m.fn_birth.insert(f, (birth, definite));
         self.fn_phase.insert(f, ph);
     }
+
+    /// Rule FN-OWN (`ctor_phase::own_keys`).
+    pub(crate) fn note_fn_own(&mut self, f: FnIdx, params: &[perry_hir::Param], body: &[Stmt]) {
+        let (keys, reads) = crate::ctor_phase::own_keys(params, body, self.m.ns_pairs);
+        if keys.is_empty() {
+            return;
+        }
+        let mut atoms = |ks: Vec<String>| ks.iter().map(|k| self.m.atom(k)).collect();
+        let own = (atoms(keys), atoms(reads));
+        self.m.fn_own.insert(f, own);
+    }
 }
