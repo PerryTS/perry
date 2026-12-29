@@ -30,6 +30,34 @@ pub fn perry_ui_table_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_TABLE.iter().find(|s| s.method == method)
 }
 
+/// The row of a `perry_*` symbol that a program declares itself
+/// (`declare function perry_ui_text_set_color(..)`): the row says which
+/// arguments are handles and which are texts, a TypeScript type cannot. Rows
+/// whose arguments are read at compile time have no call of that shape.
+pub(super) fn declared_runtime_symbol_lookup(symbol: &str) -> Option<&'static UiSig> {
+    [
+        PERRY_UI_TABLE,
+        PERRY_SYSTEM_TABLE,
+        PERRY_MEDIA_TABLE,
+        PERRY_AUDIO_TABLE,
+        PERRY_BACKGROUND_TABLE,
+        PERRY_I18N_TABLE,
+        PERRY_IOS_TABLE,
+        PERRY_UPDATER_TABLE,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|row| row.runtime == symbol)
+    .filter(|row| {
+        !row.args.iter().any(|kind| {
+            matches!(
+                kind,
+                UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style
+            )
+        })
+    })
+}
+
 /// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
 /// `(image, sx, sy, sw, sh, dx, dy, dw, dh)`; a size of -1 means the image's own.
 

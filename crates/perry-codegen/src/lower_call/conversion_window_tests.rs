@@ -173,6 +173,60 @@ fn ffi_manifest_call_roots_first_string_pointer_across_second_conversion() {
     );
 }
 
+/// A call of a function the program declares itself, with an argument whose
+/// type is not proven, as in the general body of a function that takes it.
+fn declared_call(name: &str, param_types: Vec<Type>) -> String {
+    let args = vec![object("number"), object("text")];
+    compile_stmt(
+        Expr::Call {
+            byte_end: 0,
+            callee: Box::new(Expr::ExternFuncRef {
+                name: name.to_string(),
+                param_types,
+                return_type: Type::Void,
+            }),
+            args,
+            type_args: Vec::new(),
+            byte_offset: 0,
+            callee_text: None,
+        },
+        CompileOptions::default(),
+    )
+}
+
+fn call_line<'a>(ir: &'a str, callee: &str) -> &'a str {
+    ir.lines()
+        .find(|line| line.contains(&format!("@{callee}(")))
+        .unwrap_or_else(|| panic!("no call to @{callee}:\n{ir}"))
+}
+
+#[test]
+fn a_declared_text_parameter_is_a_pointer_whatever_the_argument_is_proven_to_be() {
+    let optional = Type::Union(vec![Type::String, Type::Void]);
+    for text in [Type::String, optional] {
+        let ir = declared_call("vendor_label", vec![Type::Number, text]);
+        assert!(ir.contains("@js_get_string_pointer_unified("), "{ir}");
+        let call = call_line(&ir, "vendor_label");
+        assert!(
+            call.contains("(double ") && call.contains(", ptr "),
+            "{call}"
+        );
+    }
+    let ir = declared_call("vendor_label", vec![Type::Number, Type::Any]);
+    let call = call_line(&ir, "vendor_label");
+    assert!(!call.contains("ptr "), "{call}");
+}
+
+#[test]
+fn a_declared_perry_symbol_is_called_as_its_table_row_says() {
+    let ir = declared_call(
+        "perry_ui_text_set_font_family",
+        vec![Type::Number, Type::String],
+    );
+    let call = call_line(&ir, "perry_ui_text_set_font_family");
+    assert!(call.contains("(i64 ") && call.contains(", i64 "), "{call}");
+}
+
 #[test]
 fn i18n_params_are_rooted_and_their_coercions_are_rooted() {
     // U1: the params of `t("{a} and {b}", { a, b })` were registers lowered up

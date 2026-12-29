@@ -29,6 +29,20 @@ use super::{
 mod pod_params;
 pub(super) use pod_params::{lower_manifest_pod_param, lower_manifest_pod_view_param};
 
+/// A declared parameter that takes a text, or a text or nothing.
+fn declares_text(ty: &HirType) -> bool {
+    match ty {
+        HirType::String | HirType::StringLiteral(_) => true,
+        HirType::Union(members) => {
+            members.iter().any(declares_text)
+                && members
+                    .iter()
+                    .all(|m| declares_text(m) || matches!(m, HirType::Void | HirType::Null))
+        }
+        _ => false,
+    }
+}
+
 fn record_native_abi_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
@@ -786,8 +800,8 @@ pub fn try_lower_extern_func_call(
     // resolves the symbol when the .o files are linked together.
     let Expr::ExternFuncRef {
         name,
+        param_types: ext_param_types,
         return_type: ext_return_type,
-        ..
     } = callee
     else {
         return Ok(None);
@@ -1086,6 +1100,22 @@ pub fn try_lower_extern_func_call(
         // garbage value out of x0/x1 since Perry put the handle in
         // d-registers.
         let manifest_sig = ctx.ffi_signatures.get(name).cloned();
+        if manifest_sig.is_none() {
+            if let Some(row) = super::ui_tables::declared_runtime_symbol_lookup(name) {
+                let result = lower_perry_ui_table_call(ctx, row, args)?;
+                return Ok(Some(match row.ret {
+                    perry_dispatch::ReturnKind::Void => {
+                        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                    }
+                    _ => result,
+                }));
+            }
+        }
+        // The declaration decides the ABI form of a text. The argument's proven
+        // type cannot: it differs between the bodies one function compiles to.
+        let passes_text = |ctx: &FnCtx<'_>, idx: usize, arg: &Expr| {
+            ext_param_types.get(idx).is_some_and(declares_text) || is_string_expr(ctx, arg)
+        };
         let mut lowered: Vec<String> = Vec::with_capacity(args.len());
         let mut arg_types: Vec<crate::types::LlvmType> = Vec::with_capacity(args.len());
         let mut abi_slot_index = 0usize;
@@ -1120,7 +1150,7 @@ pub fn try_lower_extern_func_call(
                     Some(NativeAbiType::String) => Some(Coercion::CheckString),
                     Some(NativeAbiType::Json) => Some(Coercion::Json),
                     Some(_) => None,
-                    None => is_string_expr(ctx, a).then_some(Coercion::Unified),
+                    None => passes_text(ctx, idx, a).then_some(Coercion::Unified),
                 }
             })
             .collect();
@@ -1228,7 +1258,7 @@ pub fn try_lower_extern_func_call(
                     &mut arg_types,
                 );
                 abi_slot_index = slot_index + descriptor.abi_slot_count();
-            } else if is_string_expr(ctx, a) {
+            } else if passes_text(ctx, idx, a) {
                 let blk = ctx.block();
                 let raw_ptr = match coerced_ptr {
                     Some(ptr) => ptr,
