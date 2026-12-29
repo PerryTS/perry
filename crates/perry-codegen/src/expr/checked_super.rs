@@ -29,6 +29,13 @@ pub(crate) fn plan(ctx: &FnCtx<'_>, class: &Class) -> Option<Plan> {
             break;
         };
         let parent = *ctx.classes.get(parent_name)?;
+        // Modules that import each other: an imported class without a
+        // constructor extends a class of this module. Running the parent's body
+        // here skips the fields of the imported class, and the root's, which only
+        // the imported class's own symbol installs.
+        if owner.is_imported_stub() && !parent.is_imported_stub() {
+            return None;
+        }
         // Ancestor field expressions are lowered before binding the parent's
         // constructor parameters. A captured local absent from this frame
         // must stay with its defining constructor's generic entry.

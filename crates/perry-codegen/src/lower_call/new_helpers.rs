@@ -826,6 +826,40 @@ pub(crate) fn ctor_body_has_value_return(body: &[perry_hir::Stmt]) -> bool {
     )
 }
 
+/// The imported class whose constructor function `new class` must call although
+/// a class of this module above it has a constructor body: `class A extends P`
+/// in a module that this module, the one of `P`, imports. The class nearest to
+/// `class` counts; a local constructor below it runs first and calls it.
+pub(crate) fn imported_ctor_below_local_parent(ctx: &FnCtx<'_>, class: &Class) -> Option<String> {
+    let parent = |class: &Class| {
+        let name = class.extends_name.as_deref()?;
+        ctx.classes.get(name).copied()
+    };
+    let mut owner = class;
+    for _ in 0..64 {
+        if owner.constructor.is_some() {
+            return None;
+        }
+        if owner.is_imported_stub()
+            && ctx
+                .imported_class_ctors
+                .get(&owner.name)
+                .is_some_and(|ctor| ctor.stops_constructor_walk())
+        {
+            break;
+        }
+        owner = parent(owner)?;
+    }
+    let mut above = owner;
+    for _ in 0..64 {
+        above = parent(above)?;
+        if !above.is_imported_stub() {
+            return Some(owner.name.clone());
+        }
+    }
+    None
+}
+
 /// #8648: can `new <leaf>(…)` complete with a `this` other than the instance
 /// the allocator just handed out?
 ///

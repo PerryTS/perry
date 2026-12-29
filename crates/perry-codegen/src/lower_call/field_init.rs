@@ -621,6 +621,25 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
     false
 }
 
+/// Modules that import each other: is a class of `chain` (root first) imported
+/// and its root a class of this module? The constructor function of the
+/// imported class then installs the root's fields.
+fn imported_constructor_installs_root(ctx: &FnCtx<'_>, chain: &[String]) -> bool {
+    let local = |name: &String| {
+        ctx.classes
+            .get(name)
+            .is_some_and(|class| !class.is_imported_stub())
+    };
+    local(&chain[0])
+        && chain[1..].iter().any(|name| {
+            !local(name)
+                && ctx
+                    .imported_class_ctors
+                    .get(name)
+                    .is_some_and(|ctor| ctor.stops_constructor_walk())
+        })
+}
+
 /// The classes a constructor-owning `leaf` must stage BEFORE its body runs:
 /// the chain root only (every later class is installed by the body's
 /// `super()` — see `AncestorsOnly`), and not even the root when the root
@@ -628,6 +647,7 @@ pub(crate) fn ctor_super_reruns_parent_ctor(ctx: &FnCtx<'_>, class_name: &str) -
 /// `super(...spread)` re-runs the whole parent constructor (#11120).
 fn staged_before_ctor_body(ctx: &FnCtx<'_>, chain: &[String], leaf: &str) -> Vec<String> {
     if chain.len() <= 1
+        || imported_constructor_installs_root(ctx, chain)
         || root_fields_run_at_own_super(ctx, &chain[0])
         || ctor_super_reruns_parent_ctor(ctx, leaf)
     {
