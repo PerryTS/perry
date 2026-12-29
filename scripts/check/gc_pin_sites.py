@@ -106,6 +106,12 @@ LET_BINDING = re.compile(r"\blet\s+(?:mut\s+)?gc_flags\w*\s*[:=]")
 # An entry that matches nothing is a failure — delete it when the site goes.
 ALLOWLIST: list[tuple[str, str, str]] = [
     (
+        "crates/perry-runtime/src/gc/dead_owner.rs",
+        "GC_FLAG_MARKED | GC_FLAG_PINNED",
+        "The arms of `let kept = if in_arena { .. } else { .. }`, a mask the "
+        "next line reads flags with (`flags & kept != 0`). Nothing is written.",
+    ),
+    (
         "crates/perry-runtime/src/gc/malloc.rs",
         "pinned = state.push_test_object(64, GC_FLAG_PINNED)",
         "MallocState::push_test_object seeds a synthetic malloc-space header "

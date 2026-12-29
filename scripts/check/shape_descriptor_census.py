@@ -327,11 +327,11 @@ def assert_rule3_licenses_the_kind_fence_removal(rule3: str, gc_types: str) -> N
 # Pin the live authority and refusal edges, not the deleted PIC writers.
 DISPATCH_CHECKS = (
     ("crates/perry-runtime/src/object/shapes.rs", "scan_shape_table_keys_mut",
-     r"scan_shape_table_young\(visitor,\s*table,\s*&mut\s+inner,\s*rewrite_phase\)",
+     r"scan_shape_table_young\(visitor,\s*table,\s*&mut\s+inner\)",
      "young metadata scan remains reachable from the full scanner"),
     ("crates/perry-runtime/src/object/shapes.rs", "scan_shape_table_young",
-     r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*rewrite_phase,\s*keys\)",
-     "young metadata scan reaches the same carrier-gated rewrite"),
+     r"scan_shape_keys_address\(visitor,\s*table,\s*inner,\s*keys\)",
+     "young metadata scan reaches the same carrier-gated visit"),
     ("crates/perry-runtime/src/object/native_call_method.rs", "native_call_method_tower",
      r"\bnative_call_method_tower_keyed\s*\(",
      "method tower forwards to its keyed form"),

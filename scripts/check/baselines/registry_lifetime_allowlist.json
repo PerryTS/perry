@@ -315,6 +315,12 @@
       "name": "WORKER_ENTRIES",
       "verdict": "bounded_by_program",
       "why": "Keyed by the absolute (and canonical) paths of the worker modules compiled into the binary, registered by the generated main before any module runs; nothing inserts at run time, so the table is fixed by the program."
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/noroots.rs",
+      "name": "FUNCTION_SLOTS",
+      "verdict": "bounded_by_program",
+      "why": "PHEAP_KEEPS=class diagnostic: one row per compiled function of the image, keyed by its code address and decoded once."
     }
   ]
 }
