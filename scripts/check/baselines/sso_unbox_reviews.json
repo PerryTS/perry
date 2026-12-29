@@ -224,7 +224,7 @@
     {
       "path": "crates/perry-runtime/src/map/string_key.rs",
       "function": "matches_indexed",
-      "body_sha256": "19147ed55bd79577782c0edc32ecd3c1283876ef5acd3f577afce199b0e1ec3f",
+      "body_sha256": "176eb04d76d41f9f4d35604f3079d53c21e4b2f89189507bbabc61a8099e28db",
       "claim": "Only an entry whose upper 16 bits equal STRING_TAG>>48 (a heap string) is masked and read as a StringHeader. An inline-string entry carries SHORT_STRING_TAG, skips that branch and is compared by the masked-tail equality below, so no inline payload is dereferenced as a header; the query side is already split into StrKey::Short and StrKey::Heap.",
       "rule": "mask-cast",
       "support_files": []
@@ -471,7 +471,7 @@
   "support_files": {
     "crates/perry-runtime/src/node_stream_event_emitter.rs": "53aaefd18c43048692b57d3ea0632ff6fefa6bf28c9ecb39496c9941142bbaec",
     "crates/perry-runtime/src/string/concat.rs": "4348a1f8fce1d418b2ee8dcf5688e2066ef24d23c4b2a36825ba6768232a7e33",
-    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "03e68cfb95381a5ea324e6403dd3d8bf4e24b8339ef3a90b1452ffc086c36076",
+    "crates/perry-runtime/src/object/builtin_proto_entries.rs": "1cd10d386f318265bdcfdb2f703b2125f8de1b132fb745f2ae68690c0b62e5e0",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "13fac34b772e106340b4394e55d7bdf62d3f5fa7b9f7d69ec6c026a0e76ad4a0",
     "crates/perry-runtime/src/array/join.rs": "f7a7512c36e7b6d3df0b274ac5bd125741abc760dfd7d71812f1bd59fd17a7a8",
     "crates/perry-runtime/src/dgram/listeners.rs": "9745d2b263cbf72fe35ad642ed39e3a75a5b1993644625b2cb28df32f4ee42c4",
