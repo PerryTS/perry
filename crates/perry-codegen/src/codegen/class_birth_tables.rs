@@ -17,7 +17,6 @@ pub(super) struct ClassBirthTables {
     pub(super) class_birth_reps_map: std::collections::HashMap<String, u64>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn build_class_birth_tables(
     hir: &HirModule,
     opts: &CompileOptions,

@@ -234,7 +234,7 @@ extern "C" fn from_iterable_cancel(
         let arguments = [reason.get_nanbox_f64()];
         let result = js_native_call_value(method, iterator.get_nanbox_f64(), arguments.as_ptr(), 1);
         let result = perry_runtime::promise::async_step::js_promise_resolved_catching(result)
-            .unwrap_or_else(|error| js_promise_rejected(error));
+            .unwrap_or_else(js_promise_rejected);
         let result = scope.root_raw_mut_ptr(result);
         let check = js_closure_alloc(
             perry_runtime::fn_info!(from_iterable_returned, 1; with_declared(1)),

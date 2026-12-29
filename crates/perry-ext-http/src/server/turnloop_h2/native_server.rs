@@ -370,7 +370,6 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn listen(
     server_handle: i64,
     path: Option<&str>,

@@ -70,7 +70,7 @@ static SHCORE_HANDLE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static SHCORE_RESOLVED: AtomicU8 = AtomicU8::new(STATE_UNRESOLVED);
 
 unsafe fn user32() -> *mut c_void {
-    LoadLibraryA(b"user32.dll\0".as_ptr())
+    LoadLibraryA(c"user32.dll".as_ptr().cast())
 }
 
 unsafe fn shcore() -> *mut c_void {
@@ -81,7 +81,7 @@ unsafe fn shcore() -> *mut c_void {
     if SHCORE_RESOLVED.load(Ordering::Acquire) == STATE_MISSING {
         return std::ptr::null_mut();
     }
-    let h = LoadLibraryA(b"shcore.dll\0".as_ptr());
+    let h = LoadLibraryA(c"shcore.dll".as_ptr().cast());
     if h.is_null() {
         SHCORE_RESOLVED.store(STATE_MISSING, Ordering::Release);
     } else {

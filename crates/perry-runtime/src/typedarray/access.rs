@@ -113,8 +113,7 @@ pub fn bigint_lane_bits(ta: *const TypedArrayHeader, index: i32) -> Option<u64> 
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         Some(*(slot as *const u64))
     }
@@ -142,8 +141,7 @@ pub fn set_bigint_lane_bits(ta: *mut TypedArrayHeader, index: i32, bits: u64) ->
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         *(slot as *mut u64) = bits;
         true

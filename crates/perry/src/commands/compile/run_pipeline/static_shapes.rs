@@ -6,14 +6,12 @@ use super::*;
 
 /// Each module's static shape ids and the class ids its births name,
 /// completed with the object-literal shapes it imports.
-#[allow(clippy::type_complexity)]
 pub(super) fn by_module(
     options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
     static_shape_started: Instant,
 ) -> Result<HashMap<PathBuf, (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>)>> {
-    #[allow(clippy::type_complexity)]
     let static_shape_ids_by_module: HashMap<
         PathBuf,
         (Vec<(perry_codegen::BirthShape, u32)>, BTreeSet<u32>),
@@ -156,7 +154,6 @@ pub(super) fn complete(
     opts.program_layouts = std::sync::Arc::clone(program_layouts);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn assign<'a>(
     ctx: &'a CompilationContext,
     module_pool: &rayon::ThreadPool,

@@ -88,8 +88,10 @@ fn byte_limbs(value: &BigInt) -> Vec<u64> {
     let count = bytes.len().div_ceil(8).max(BIGINT_LIMBS);
     bytes.resize(count * 8, if value.is_negative() { 0xff } else { 0 });
     bytes
-        .chunks_exact(8)
-        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&word| u64::from_le_bytes(word))
         .collect()
 }
 

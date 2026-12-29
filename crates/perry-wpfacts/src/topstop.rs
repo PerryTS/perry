@@ -1130,14 +1130,14 @@ impl Model {
         if f != crate::model::NO_FN {
             let fi = &self.funcs[f as usize];
             if (fi.this == n || fi.ret == n)
-                && let Some(&p) = s.fn_pos.get(&(f as u32))
+                && let Some(&p) = s.fn_pos.get(&{ f })
             {
                 return p;
             }
         }
         if let Some((t, _)) = self.fields.iter().find(|&(_, &v)| v == n).map(|(k, _)| *k)
             && let crate::model::TokKind::Func(f, _) = self.toks[t as usize]
-            && let Some(&p) = s.fn_pos.get(&(f as u32))
+            && let Some(&p) = s.fn_pos.get(&{ f })
         {
             return p;
         }

@@ -1112,7 +1112,7 @@ fn copy_object_fields(src: f64, dst: f64) {
         return;
     }
     let keys = scope.root_raw_mut_ptr(keys);
-    let n = keys.with_const_ptr(|p| crate::array::js_array_length(p));
+    let n = keys.with_const_ptr(crate::array::js_array_length);
     for i in 0..n {
         let key_val = keys.with_const_ptr(|p| crate::array::js_array_get_f64(p, i));
         let Some(name) = value_to_string(key_val) else {

@@ -418,7 +418,7 @@ fn disposal_and_throwing_lifecycle_hooks_cancel_suspended_component_calls() {
         } else {
             js_component_dispose(component.get_nanbox_f64());
         }
-        let outcome = crate::exception::catch_js_throw(|| pump());
+        let outcome = crate::exception::catch_js_throw(pump);
         if phase == Some(b"after".as_slice()) {
             assert_eq!(outcome, Err(77.0));
         } else {

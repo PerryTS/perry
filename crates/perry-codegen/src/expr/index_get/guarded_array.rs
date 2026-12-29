@@ -92,7 +92,6 @@ fn lower_trusted_numeric_array_index_get(
 /// read. `valid_i1` dominates the loop and is invariant; the true arm needs
 /// only the refreshed handle load and raw element access, while the false arm
 /// is the pre-existing guarded implementation in full.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_region_validated_array_index_get(
     ctx: &mut FnCtx<'_>,
     arr_id: u32,
@@ -369,7 +368,6 @@ pub(super) fn lower_guarded_array_index_get(
 /// [`lower_guarded_array_index_get`] for a key the caller has NOT tested
 /// for sign (N10, `runtime_key`'s split): every hit is behind `idx <u n`,
 /// and a miss sends a negative key to `negative_exit` before the cold read.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lower_guarded_array_index_get_bounded(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,
@@ -489,7 +487,6 @@ enum GuardedArrayIndex<'a> {
     Unsigned { i32_value: &'a str, number: &'a str },
 }
 
-#[allow(clippy::too_many_arguments)]
 fn lower_guarded_array_index_get_with_index(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,

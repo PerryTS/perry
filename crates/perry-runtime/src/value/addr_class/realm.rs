@@ -202,7 +202,6 @@ extern "C" fn realm_fixture_body(
     42.0
 }
 
-#[allow(non_upper_case_globals)]
 #[unsafe(no_mangle)]
 pub static perry_realm_fixture_info: crate::closure::JsFunctionInfo =
     crate::closure::JsFunctionInfo::of(

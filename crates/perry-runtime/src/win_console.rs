@@ -177,10 +177,10 @@ pub fn window_size(fd: i32) -> Option<(i32, i32)> {
 /// on the console's automatic NL→CRNL return.
 pub fn enable_vt_output() {
     for handle in [stdout_handle(), stderr_handle()].into_iter().flatten() {
-        if let Some(mode) = console_mode(handle) {
-            if mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0 {
-                let _ = set_console_mode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
-            }
+        if let Some(mode) = console_mode(handle)
+            && mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0
+        {
+            let _ = set_console_mode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
         }
     }
 }

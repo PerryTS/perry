@@ -187,7 +187,7 @@ pub extern "C" fn js_object_create(proto_value: f64) -> f64 {
 ///   constructor intercept (v0.5.746). So returning the class ref here
 ///   makes that chain produce `value.constructor` as Node would.
 /// - Other receivers — null.
-/// Refs #420 / #618 followup.
+///   Refs #420 / #618 followup.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
     #[cfg(feature = "native-host-objects")]
@@ -200,12 +200,11 @@ pub extern "C" fn js_object_get_prototype_of(obj_value: f64) -> f64 {
     }
 
     #[cfg(feature = "native-host-objects")]
-    if crate::JSValue::from_bits(obj_value.to_bits()).is_any_string() {
-        if let Some(value) =
+    if crate::JSValue::from_bits(obj_value.to_bits()).is_any_string()
+        && let Some(value) =
             crate::object::global_this::host_string_intrinsics::primitive_prototype(obj_value)
-        {
-            return value;
-        }
+    {
+        return value;
     }
     // A native realm's Error, Date and Promise cells answer their creation-realm
     // prototype. The other native families add their arms with their PRs.

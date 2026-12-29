@@ -1853,7 +1853,6 @@ fn push_built_array_gets_and_keeps_dense_raw_f64_flag() {
 /// `built-ins/String/prototype/concat/S15.5.4.6_A4_T1`). The discriminator is
 /// the closure's function pointer; this test pins both directions of it, so a
 /// regression that re-broadens (or over-narrows) the predicate fails here
-
 #[path = "tests_proto_discriminator.rs"]
 mod proto_discriminator;
 

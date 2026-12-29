@@ -448,8 +448,8 @@ pub(crate) fn unbox_ffi_str_arg(blk: &mut LlBlock, boxed: &str) -> String {
 /// no-value placeholder. Keep this list in sync with
 /// `GLOBAL_THIS_BUILTIN_CONSTRUCTORS` + `GLOBAL_THIS_BUILTIN_FUNCTIONS`
 /// + `GLOBAL_THIS_BUILTIN_NAMESPACES` + the singleton `globalThis`
-/// self-reference in object.rs — the codegen check and the runtime
-/// population together implement the lodash `runInContext` blocker fix.
+///   self-reference in object.rs — the codegen check and the runtime
+///   population together implement the lodash `runInContext` blocker fix.
 pub(crate) fn is_global_this_builtin_name(name: &str) -> bool {
     matches!(
         name,

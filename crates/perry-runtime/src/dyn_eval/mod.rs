@@ -599,7 +599,6 @@ fn eval_direct_in_context(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn eval_direct_in_entered(
     source: &str,
     global_this: f64,

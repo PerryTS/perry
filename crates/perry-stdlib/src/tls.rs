@@ -1275,7 +1275,7 @@ pub unsafe extern "C" fn js_tls_server_add_context(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
-    server_tls(handle).map_or_else(|| undefined(), |tls| tls.ticket_keys_value())
+    server_tls(handle).map_or_else(undefined, |tls| tls.ticket_keys_value())
 }
 
 #[unsafe(no_mangle)]

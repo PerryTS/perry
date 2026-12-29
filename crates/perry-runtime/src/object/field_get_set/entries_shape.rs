@@ -342,7 +342,7 @@ pub(super) unsafe fn array_own_enumerable(
     });
     let mut index = 0u32;
     loop {
-        let live = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| clean_arr_ptr(source_ptr));
+        let live = source.with_const_ptr::<ArrayHeader, _>(clean_arr_ptr);
         if index >= dense.min((*live).length).min((*live).capacity) {
             break;
         }
@@ -366,7 +366,7 @@ pub(super) unsafe fn array_own_enumerable(
         index += 1;
     }
     for name in far.iter().chain(named.iter()) {
-        let live = source.with_const_ptr::<ArrayHeader, _>(|source_ptr| clean_arr_ptr(source_ptr));
+        let live = source.with_const_ptr::<ArrayHeader, _>(clean_arr_ptr);
         if hidden(live, name) {
             continue;
         }

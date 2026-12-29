@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Find the first top-level `App({body: <expr>})` call in `module.init`,

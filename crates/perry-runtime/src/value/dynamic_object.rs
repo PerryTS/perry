@@ -609,10 +609,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
             scope.root_raw_const_ptr(ptr as *const crate::typedarray_hook_slots::TypedArrayHeader);
         let (key, typed) =
             receiver.across_const(|| crate::string::intern_ascii_literal(name_slice));
-        return crate::object::js_object_get_field_by_name_f64(
-            typed as *const crate::object::ObjectHeader,
-            key,
-        );
+        return crate::object::js_object_get_field_by_name_f64(typed, key);
     }
 
     // Check if this is a ClosureHeader (CLOSURE_MAGIC at offset 12).

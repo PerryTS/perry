@@ -1276,7 +1276,7 @@ fn plain_array_index_guard_impl(
         // reads and writes through their holder shapes; the inline
         // raw-slot fast path the guard admits would bypass them (test262
         // sort/precise-* read accessor indices after defineProperty).
-        if crate::array::array_has_element_descriptors_resolved(arr as *const ArrayHeader) {
+        if crate::array::array_has_element_descriptors_resolved(arr) {
             return false;
         }
         // A polluted `Array.prototype[i]` (or custom array prototype) makes

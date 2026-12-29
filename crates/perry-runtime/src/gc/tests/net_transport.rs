@@ -974,7 +974,7 @@ fn a_handles_closed_waits_for_a_close_phase() {
         "nothing to deliver yet"
     );
     assert!(
-        poll_until(|| crate::turnloop_net::close_ready()),
+        poll_until(crate::turnloop_net::close_ready),
         "a turn delivers the driver's Closed to the queue"
     );
     assert_eq!(

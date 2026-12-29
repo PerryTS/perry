@@ -1348,7 +1348,7 @@ pub(crate) fn is_callable_function_value(value: f64) -> bool {
     if !jv.is_pointer() {
         return false;
     }
-    let ptr = jv.as_pointer() as *const crate::closure::ClosureHeader;
+    let ptr = jv.as_pointer::<crate::closure::ClosureHeader>();
     crate::closure::is_closure_ptr(ptr as usize)
 }
 
@@ -1358,7 +1358,7 @@ pub(super) fn is_arrow_function_value(value: f64) -> bool {
     if !jv.is_pointer() {
         return false;
     }
-    let ptr = jv.as_pointer() as *const crate::closure::ClosureHeader;
+    let ptr = jv.as_pointer::<crate::closure::ClosureHeader>();
     if !is_callable_function_value(value) {
         return false;
     }

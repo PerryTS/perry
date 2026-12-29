@@ -341,6 +341,7 @@ mod parse_float_tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant, reason = "a sample number, not pi")]
     fn well_formed_inputs() {
         assert_eq!(pf("3.14"), 3.14_f64);
         assert_eq!(pf("1e10"), 1e10_f64);
@@ -406,6 +407,7 @@ mod parse_float_tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant, reason = "a sample number, not pi")]
     fn leading_whitespace() {
         assert_eq!(pf("  3.14"), 3.14_f64);
         assert_eq!(pf("\t3.14"), 3.14_f64);
@@ -413,6 +415,7 @@ mod parse_float_tests {
     }
 
     #[test]
+    #[allow(clippy::approx_constant, reason = "a sample number, not pi")]
     fn trailing_junk() {
         assert_eq!(pf("3.14abc"), 3.14_f64);
         assert_eq!(pf("1e10xyz"), 1e10_f64);
@@ -773,7 +776,7 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
             "0".to_string()
         } else {
             let str_ptr = crate::bigint_hooks::js_bigint_to_string(ptr);
-            return str_ptr as *mut StringHeader;
+            return str_ptr;
         }
     } else if jsval.is_reference() {
         // An object reference (heap object or native handle, #12540).

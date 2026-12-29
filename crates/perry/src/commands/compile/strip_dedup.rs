@@ -1148,9 +1148,9 @@ pub(super) fn strip_duplicate_objects_from_well_known_lib(lib_path: &PathBuf) ->
 ///  2. every symbol it defines that a *sibling* member references is also
 ///     defined by the stdlib archive (a sibling referencing one of the copy's
 ///     LTO-promoted `.llvm.` internals would go undefined — keep the member).
-/// Anything the user object needs beyond stdlib's copy is provided by the
-/// standalone `libperry_runtime.a` gap-filler linked after stdlib (the
-/// long-standing DCE-fallback contract in `build_and_run_link`).
+///     Anything the user object needs beyond stdlib's copy is provided by the
+///     standalone `libperry_runtime.a` gap-filler linked after stdlib (the
+///     long-standing DCE-fallback contract in `build_and_run_link`).
 ///
 /// Non-fatal by construction: any nm/ar failure or rule miss returns the
 /// original archive unchanged.

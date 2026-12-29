@@ -25,7 +25,6 @@ use super::string_pool::emit_string_pool;
 /// Emit the artifact tail: bodies, wrappers, namespace globals, entry
 /// function, string pool. Mirrors the in-prelude execution order of
 /// the original `compile_module`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_module_artifacts(
     c: ModuleArtifactsCtx<'_>,
     agent_strings_tls: bool,

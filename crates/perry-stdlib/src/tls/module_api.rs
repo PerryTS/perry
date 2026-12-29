@@ -352,7 +352,6 @@ pub unsafe extern "C" fn js_tls_native_dispatch(
     }
 }
 
-#[allow(unused_imports)]
 use crate::common::wrapper_imports::*;
 
 #[cfg(test)]

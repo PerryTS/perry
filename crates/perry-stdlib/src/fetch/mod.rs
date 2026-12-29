@@ -1398,7 +1398,7 @@ pub extern "C" fn js_request_input_to_url(value: f64) -> *mut StringHeader {
     if let Some(url) = url {
         return js_string_from_bytes(url.as_ptr(), url.len() as u32);
     }
-    perry_runtime::value::js_jsvalue_to_string(value) as *mut StringHeader
+    perry_runtime::value::js_jsvalue_to_string(value)
 }
 
 #[unsafe(no_mangle)]

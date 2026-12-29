@@ -360,7 +360,7 @@ pub extern "C" fn js_array_concat_variadic(
     };
     // The receiver itself is always spread (it's the array on which `.concat`
     // was invoked). Materialize a clone to read its elements safely.
-    let mut result = append_spread_array(result, recv as *const ArrayHeader);
+    let mut result = append_spread_array(result, recv);
     for handle in &arg_handles {
         result = append_concat_arg(result, handle.get_nanbox_f64());
     }
@@ -1223,7 +1223,7 @@ unsafe fn dense_concat_array_source(src: *const ArrayHeader) -> Option<(*const A
         if super::header::array_has_element_accessors_resolved(src) {
             return None;
         }
-        let elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
+        let elems = crate::array::array_elements_ptr(src) as *const f64;
         for i in 0..len as usize {
             if (*elems.add(i)).to_bits() == crate::value::TAG_HOLE {
                 return None;
@@ -1297,7 +1297,7 @@ unsafe fn try_concat_all_dense(
         if len == 0 {
             return;
         }
-        let elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
+        let elems = crate::array::array_elements_ptr(src) as *const f64;
         // GC_STORE_AUDIT(BARRIERED): all-dense concat bulk copy; one exact
         // layout/barrier rebuild follows after all sources are copied.
         std::ptr::copy_nonoverlapping(elems, dst.add(*off), len as usize);
@@ -1390,7 +1390,7 @@ unsafe fn try_append_spread_array_dense(
         if super::header::array_has_element_accessors_resolved(src) {
             return None;
         }
-        let src_elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
+        let src_elems = crate::array::array_elements_ptr(src) as *const f64;
         for i in 0..src_len as usize {
             if (*src_elems.add(i)).to_bits() == crate::value::TAG_HOLE {
                 return None;
@@ -1416,7 +1416,7 @@ unsafe fn try_append_spread_array_dense(
     if array.is_null() || src.is_null() {
         return None;
     }
-    let src_elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
+    let src_elems = crate::array::array_elements_ptr(src) as *const f64;
     let dst_elems = crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
     // GC_STORE_AUDIT(BARRIERED): concat bulk copy is followed by exact layout/barrier rebuild.
     std::ptr::copy_nonoverlapping(

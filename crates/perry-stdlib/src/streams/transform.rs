@@ -609,7 +609,7 @@ pub(super) unsafe fn sink_abort(t: TsRef, reason: f64) -> *mut Promise {
         );
     }
     // The algorithm is an async function: its promise adopts the finish one.
-    let finish = finish_of(t).unwrap_or_else(|| internal_promise());
+    let finish = finish_of(t).unwrap_or_else(internal_promise);
     perry_runtime::promise::async_step::js_async_fn_result(box_promise(finish))
 }
 
@@ -640,7 +640,7 @@ pub(super) unsafe fn source_cancel(t: TsRef, reason: f64) -> *mut Promise {
             perry_runtime::fn_info!(source_cancel_failed, 1; with_declared(1)),
         );
     }
-    finish_of(t).unwrap_or_else(|| internal_promise())
+    finish_of(t).unwrap_or_else(internal_promise)
 }
 
 extern "C" fn source_cancelled(closure: *const ClosureHeader, _this: JsThis, _value: f64) -> f64 {

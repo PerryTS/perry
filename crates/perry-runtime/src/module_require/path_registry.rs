@@ -979,6 +979,87 @@ crate::perry_thread_local! {
     pub(super) static MODULE_PATH_REGISTRY: PathModuleRegistry = PathModuleRegistry::default();
 }
 
+/// `PERRY_GC_CENSUS`: the module path registry (its records, the per-table
+/// and per-number record indexes, and one path `String` per record of a path
+/// no table holds).
+pub(crate) fn path_registry_census() -> Vec<crate::gc::census::SideTableRow> {
+    use crate::gc::census::map_bytes;
+    MODULE_PATH_REGISTRY.with(|registry| {
+        let Ok(state) = registry.state.lock() else {
+            return Vec::new();
+        };
+        let inner: usize = state.named.keys().map(|k| k.capacity()).sum();
+        let indexes: usize = state
+            .tables
+            .iter()
+            .map(|t| t.records.capacity() * 4)
+            .sum::<usize>()
+            + (state.guarded.capacity() + state.free.capacity()) * 4;
+        vec![(
+            "module.path_registry",
+            state.records.len() - state.free.len(),
+            state.records.capacity() * std::mem::size_of::<PathModuleEntry>()
+                + map_bytes(&state.named)
+                + inner
+                + indexes,
+        )]
+    })
+}
+
+/// The path an initializer address is registered under (the SNAP census
+/// check run names an init by its address).
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
+    MODULE_PATH_REGISTRY.with(|registry| {
+        let state = registry.lock();
+        for table in &state.tables {
+            if let Some(row) = table.rows.iter().position(|row| row.init == addr) {
+                return Some(table.key(row));
+            }
+        }
+        state
+            .named
+            .iter()
+            .find(|&(_, &record)| state.records[record as usize].init_addr == Some(addr))
+            .map(|(key, _)| key.clone())
+    })
+}
+
+impl PathModuleRegistry {
+    /// (key, init address, status 0 registered / 1 initializing / 2 initialized / 3 failed,
+    /// exports bits, factory bits) of every record, sorted by key. A record's
+    /// key is its path, or `"\0module-init:<number hex>"` for a guarded
+    /// evaluation.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    pub(super) fn snap_image_entries(
+        &self,
+    ) -> Vec<(String, Option<usize>, u8, Option<u64>, Option<u64>)> {
+        let state = self.lock();
+        let mut v = Vec::new();
+        let mut push = |key: String, record: u32| {
+            let e = &state.records[record as usize];
+            v.push((key, e.init_addr, e.status_code(), e.exports, e.factory));
+        };
+        for table in &state.tables {
+            for row in 0..table.records.len() {
+                if let Some(record) = table.record(row) {
+                    push(table.key(row), record);
+                }
+            }
+        }
+        for (number, &record) in state.guarded.iter().enumerate() {
+            if record != NO_RECORD {
+                push(format!("\0module-init:{number:x}"), record);
+            }
+        }
+        for (key, &record) in &state.named {
+            push(key.clone(), record);
+        }
+        crate::cold_sort::sort_by(&mut v, |a, b| a.0.cmp(&b.0));
+        v
+    }
+}
+
 #[cfg(test)]
 mod path_module_registry_tests {
     fn caught(bits: u64) -> crate::exception::Caught {
@@ -1801,86 +1882,5 @@ mod path_module_registry_tests {
             }),
             Ok(None)
         );
-    }
-}
-
-/// `PERRY_GC_CENSUS`: the module path registry (its records, the per-table
-/// and per-number record indexes, and one path `String` per record of a path
-/// no table holds).
-pub(crate) fn path_registry_census() -> Vec<crate::gc::census::SideTableRow> {
-    use crate::gc::census::map_bytes;
-    MODULE_PATH_REGISTRY.with(|registry| {
-        let Ok(state) = registry.state.lock() else {
-            return Vec::new();
-        };
-        let inner: usize = state.named.keys().map(|k| k.capacity()).sum();
-        let indexes: usize = state
-            .tables
-            .iter()
-            .map(|t| t.records.capacity() * 4)
-            .sum::<usize>()
-            + (state.guarded.capacity() + state.free.capacity()) * 4;
-        vec![(
-            "module.path_registry",
-            state.records.len() - state.free.len(),
-            state.records.capacity() * std::mem::size_of::<PathModuleEntry>()
-                + map_bytes(&state.named)
-                + inner
-                + indexes,
-        )]
-    })
-}
-
-/// The path an initializer address is registered under (the SNAP census
-/// check run names an init by its address).
-#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
-pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
-    MODULE_PATH_REGISTRY.with(|registry| {
-        let state = registry.lock();
-        for table in &state.tables {
-            if let Some(row) = table.rows.iter().position(|row| row.init == addr) {
-                return Some(table.key(row));
-            }
-        }
-        state
-            .named
-            .iter()
-            .find(|&(_, &record)| state.records[record as usize].init_addr == Some(addr))
-            .map(|(key, _)| key.clone())
-    })
-}
-
-impl PathModuleRegistry {
-    /// (key, init address, status 0 registered / 1 initializing / 2 initialized / 3 failed,
-    /// exports bits, factory bits) of every record, sorted by key. A record's
-    /// key is its path, or `"\0module-init:<number hex>"` for a guarded
-    /// evaluation.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-    pub(super) fn snap_image_entries(
-        &self,
-    ) -> Vec<(String, Option<usize>, u8, Option<u64>, Option<u64>)> {
-        let state = self.lock();
-        let mut v = Vec::new();
-        let mut push = |key: String, record: u32| {
-            let e = &state.records[record as usize];
-            v.push((key, e.init_addr, e.status_code(), e.exports, e.factory));
-        };
-        for table in &state.tables {
-            for row in 0..table.records.len() {
-                if let Some(record) = table.record(row) {
-                    push(table.key(row), record);
-                }
-            }
-        }
-        for (number, &record) in state.guarded.iter().enumerate() {
-            if record != NO_RECORD {
-                push(format!("\0module-init:{number:x}"), record);
-            }
-        }
-        for (key, &record) in &state.named {
-            push(key.clone(), record);
-        }
-        crate::cold_sort::sort_by(&mut v, |a, b| a.0.cmp(&b.0));
-        v
     }
 }

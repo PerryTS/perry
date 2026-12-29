@@ -771,8 +771,7 @@ pub extern "C" fn js_array_slice(
 
         // A plain source: the raw slots are the spec `HasProperty`/`Get`
         // answers, and nothing in the copy calls out.
-        let src_elements =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let src_elements = crate::array::array_elements_ptr(arr) as *const f64;
         (*array).length = slice_len;
         let dst_elements =
             crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;

@@ -649,7 +649,6 @@ pub fn lower_module_full_with_browser_context(
 
 /// Lower one module of a program, whose classes take their ids from the
 /// program's numbering.
-#[allow(clippy::too_many_arguments)]
 pub fn lower_module_full_with_class_ids(
     ast_module: &ast::Module,
     name: &str,

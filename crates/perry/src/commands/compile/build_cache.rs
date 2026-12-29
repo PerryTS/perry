@@ -410,7 +410,6 @@ impl BuildCacheProbe {
     /// Write down what the finished build rests on, for the next one. Handed
     /// back for a session, which keeps it in memory; or why there is nothing
     /// to hand back.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_manifest_after_success(
         &self,
         stats: &mut BuildCacheStats,

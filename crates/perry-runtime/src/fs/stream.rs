@@ -426,7 +426,6 @@ pub(crate) fn make_stream_closure(
     closure
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn build_stream_object(
     stream_id: usize,
     class_id: u32,

@@ -65,7 +65,7 @@ fn transition_cache_requires_exact_predecessor_shape_id() {
     assert_eq!(
         transition_cache_lookup(LayoutWord(PREDECESSOR), key),
         Some((
-            crate::object::ObjectKeys::new(keys as *mut ArrayHeader, 1),
+            crate::object::ObjectKeys::new(keys, 1),
             0,
             LayoutWord(TARGET)
         ))

@@ -56,7 +56,6 @@ impl<T> NodeVec<T> {
     const NONZERO: () = assert!(std::mem::size_of::<T>() != 0);
 
     pub const fn new() -> Self {
-        #[allow(clippy::let_unit_value)]
         let () = Self::NONZERO;
         NodeVec {
             ptr: NonNull::dangling(),

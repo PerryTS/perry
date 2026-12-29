@@ -12,9 +12,9 @@ pub(crate) mod shape_presence;
 ///   * `static [Symbol.iterator]` / `[Symbol.asyncIterator]` → the synthetic
 ///     `@@iterator` / `@@asyncIterator` static-method names the HIR renames them
 ///     to.
-/// Presence-only — never invokes a getter or method (`in` is [[HasProperty]]).
-/// `Symbol.toStringTag` is deliberately excluded: its getter lives on the
-/// prototype (instance side), so `Symbol.toStringTag in Class` is false in Node.
+///     Presence-only — never invokes a getter or method (`in` is [[HasProperty]]).
+///     `Symbol.toStringTag` is deliberately excluded: its getter lives on the
+///     prototype (instance side), so `Symbol.toStringTag in Class` is false in Node.
 unsafe fn class_ref_has_symbol_member(class_id: u32, sym_f64: f64) -> bool {
     let sym_key = crate::symbol::sym_key_from_f64(sym_f64);
     if sym_key == 0 {
@@ -509,13 +509,13 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     }
                 }
             }
-        } else if crate::value::addr_class::is_small_handle(addr as usize)
+        } else if crate::value::addr_class::is_small_handle(addr)
             && unsafe { crate::symbol::js_is_symbol(key) } != 0
         {
             if unsafe { crate::symbol::has_own_symbol_property(obj, key) } {
                 return nanbox_true;
             }
-            let prototype = super::super::prototype_chain::object_static_prototype(addr as usize)
+            let prototype = super::super::prototype_chain::object_static_prototype(addr)
                 .map(f64::from_bits)
                 .unwrap_or_else(|| super::super::object_ops::get_prototype_of_resolved(obj));
             if let Some(present) = symbol_in_prototype_chain(prototype, key) {
@@ -1604,7 +1604,7 @@ pub(crate) unsafe fn prototype_value_has_property(
     // Band predicate before the validity check (#6279): a handle value is
     // below HANDLE_BAND_MAX and must not reach a dereference.
     if proto_ptr == 0
-        || !crate::value::addr_class::is_above_handle_band(proto_ptr as usize)
+        || !crate::value::addr_class::is_above_handle_band(proto_ptr)
         || !super::super::is_valid_obj_ptr(proto_ptr as *const u8)
     {
         return false;

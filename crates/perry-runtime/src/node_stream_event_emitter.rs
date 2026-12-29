@@ -2098,7 +2098,6 @@ fn layout_symbol_set(
         let Some(layout) = super::instance_birth::instance_layout(obj) else {
             return false;
         };
-        let obj = obj as *mut crate::object::ObjectHeader;
         sym::store_own_data(obj, symbol, value.to_bits(), false)
             || sym::listed_slot(obj, symbol).is_some_and(|slot| {
                 super::instance_birth::create_absent(obj, (*layout).layout_id, slot, value)

@@ -498,10 +498,10 @@ extern "C" fn totals_at_exit() {
         get(&totals::DIED_IN_CALL),
         get(&totals::BETS_FAILED)
     ));
-    if let Some(line) = line {
-        if std::env::var_os("PERRY_VERIFY_FACTS_LIFE_REPORT").is_some() {
-            write_stderr(line.as_bytes());
-        }
+    if let Some(line) = line
+        && std::env::var_os("PERRY_VERIFY_FACTS_LIFE_REPORT").is_some()
+    {
+        write_stderr(line.as_bytes());
     }
 }
 

@@ -591,8 +591,7 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
         let array =
             crate::value::js_nanbox_get_pointer(result_h.get_nanbox_f64()) as *mut ArrayHeader;
         if len > 0 {
-            let src_elements =
-                crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
+            let src_elements = crate::array::array_elements_ptr(src) as *const f64;
             let dst_elements =
                 crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
             // GC_STORE_AUDIT(BARRIERED): clone bulk copy is followed by exact layout/barrier rebuild.
@@ -654,8 +653,7 @@ pub extern "C" fn js_array_entries(arr: *const ArrayHeader) -> *mut ArrayHeader 
         let array = js_array_alloc(len);
         (*array).length = len;
         clear_array_numeric_layout(array);
-        let src_elements =
-            crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let src_elements = crate::array::array_elements_ptr(arr) as *const f64;
         let dst_elements =
             crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
         for i in 0..len as usize {
@@ -748,8 +746,7 @@ pub extern "C" fn js_array_values(arr: *const ArrayHeader) -> *mut ArrayHeader {
         let array =
             crate::value::js_nanbox_get_pointer(result_h.get_nanbox_f64()) as *mut ArrayHeader;
         if len > 0 {
-            let src_elements =
-                crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+            let src_elements = crate::array::array_elements_ptr(arr) as *const f64;
             let dst_elements =
                 crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut f64;
             // GC_STORE_AUDIT(BARRIERED): values bulk copy is followed by layout/barrier rebuild.

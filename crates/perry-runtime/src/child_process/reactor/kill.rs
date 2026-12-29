@@ -83,10 +83,10 @@ pub(super) fn cp_note_win_kill(handle: u64, signum: i32) {
     if signum == 0 {
         return; // sig-0 probe — nothing was terminated
     }
-    if let Some(map) = cp_live_lock().as_mut() {
-        if let Some(lc) = map.get_mut(&handle) {
-            lc.win_kill_signal = Some(signum);
-        }
+    if let Some(map) = cp_live_lock().as_mut()
+        && let Some(lc) = map.get_mut(&handle)
+    {
+        lc.win_kill_signal = Some(signum);
     }
 }
 

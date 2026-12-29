@@ -796,7 +796,7 @@ unsafe fn install_console_instance_state(
         crate::meta_obj_runtime_born!(obj),
         crate::object::MetaReason::RuntimeHandle,
     );
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
     (*meta).native_state = crate::value::JSValue::pointer(state.cast()).bits();
     crate::gc::runtime_write_barrier_slot(
         meta as usize,
@@ -1157,7 +1157,7 @@ fn format_console_instance_args(args: &[f64]) -> String {
         let next = arr.with_mut_ptr(|a| crate::array::js_array_push_f64(a, arg.get_nanbox_f64()));
         arr.set_raw_mut_ptr(next);
     }
-    jsvalue_string_content(arr.with_const_ptr(|a| js_util_format(a))).unwrap_or_default()
+    jsvalue_string_content(arr.with_const_ptr(js_util_format)).unwrap_or_default()
 }
 
 fn console_instance_label(args: &[f64]) -> String {
@@ -1546,8 +1546,7 @@ pub extern "C" fn js_console_assert_spread(cond: f64, args_arr_handle: i64) {
             eprintln!("Assertion failed");
             return;
         }
-        let elements = crate::array::array_elements_ptr(arr_ptr as *const crate::array::ArrayHeader)
-            as *const f64;
+        let elements = crate::array::array_elements_ptr(arr_ptr) as *const f64;
         let first_is_text = crate::validators::is_string(*elements);
         let formatted = js_util_format(arr_ptr);
         let msg = jsvalue_string_content(formatted).unwrap_or_default();

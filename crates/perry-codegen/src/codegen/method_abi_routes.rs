@@ -32,7 +32,6 @@ pub(super) struct MethodAbiRoutes {
     pub(super) pshape_tower_routable: std::collections::HashSet<(String, String)>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn classify_method_abis(
     hir: &HirModule,
     opts: &CompileOptions,

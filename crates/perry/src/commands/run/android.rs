@@ -308,8 +308,8 @@ fn build_and_run_android_impl(
 ///      runs without a companion phone app.
 ///   3. `androidx.wear:wear` — pulls in `BoxInsetLayout` / swipe-to-dismiss so
 ///      round screens and the back gesture behave like a native Wear app.
-/// minSdk is also raised to 30 (Wear OS 3), the floor Google Play requires for
-/// watch APKs.
+///      minSdk is also raised to 30 (Wear OS 3), the floor Google Play requires for
+///      watch APKs.
 fn apply_wear_overlay(build_dir: &Path, format: OutputFormat) -> Result<()> {
     // --- AndroidManifest.xml ---
     let manifest_path = build_dir.join("app/src/main/AndroidManifest.xml");

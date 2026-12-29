@@ -478,10 +478,8 @@ pub(crate) extern "C" fn cp_method_stdin_write(
             );
         }
     }
-    if !callback_queued {
-        if let Some(callback) = callback {
-            cp_defer_stream_callback(callback.get_nanbox_f64());
-        }
+    if !callback_queued && let Some(callback) = callback {
+        cp_defer_stream_callback(callback.get_nanbox_f64());
     }
     result
 }

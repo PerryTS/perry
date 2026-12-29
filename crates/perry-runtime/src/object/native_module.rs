@@ -2026,7 +2026,7 @@ pub(crate) unsafe fn copy_native_module_exports(
         return false;
     };
     let keys_h = scope.root_raw_const_ptr(keys);
-    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    let count = keys_h.with_const_ptr(crate::array::js_array_length);
     for i in 0..count {
         let scope = crate::gc::RuntimeHandleScope::new();
         let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));

@@ -513,7 +513,6 @@ fn try_lower_loop_proven_array_store(
 /// module-level `var` of a CommonJS module): that slot holds the box pointer, not the value,
 /// so the grown array pointer would overwrite it and later reads would decode an array as a
 /// box.
-#[allow(clippy::too_many_arguments)]
 fn emit_array_runtime_key_store(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

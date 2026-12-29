@@ -518,7 +518,7 @@ pub(crate) fn call_imported_parent_ctor(
 /// ancestor-with-a-ctor's param count (the synthesized default ctor forwards
 /// `super(...args)`). Matches the standalone-ctor signature emitted in
 /// `codegen/artifacts.rs`, so callers pass the right number of args.
-
+///
 /// Emit a call to the shared standalone `<class>_constructor` symbol and
 /// return the raw value it produced. The standalone ctor function returns
 /// `undefined` for an ordinary constructor (implicit `return this`) or the

@@ -463,7 +463,6 @@ fn exchange_connect(
 }
 
 /// Write the head and body, then read the response to `End`.
-#[allow(clippy::too_many_arguments)]
 fn exchange(
     conn: &mut Connection,
     head: &Head,

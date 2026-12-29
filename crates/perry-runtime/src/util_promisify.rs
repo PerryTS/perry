@@ -442,9 +442,7 @@ extern "C" fn outer_thunk(
 
     let mut combined = js_array_alloc((rest_len + 1) as u32);
     if !rest_arr_ptr.is_null() && rest_len > 0 {
-        let rest_data = unsafe {
-            crate::array::array_elements_ptr(rest_arr_ptr as *const ArrayHeader) as *const f64
-        };
+        let rest_data = unsafe { crate::array::array_elements_ptr(rest_arr_ptr) as *const f64 };
         for i in 0..rest_len {
             let v = unsafe { *rest_data.add(i) };
             combined = js_array_push_f64(combined, v);
@@ -465,9 +463,7 @@ extern "C" fn outer_thunk(
             if !called {
                 called = true;
                 let arr = combined_handle.get_raw_const_ptr::<ArrayHeader>();
-                let data = unsafe {
-                    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-                };
+                let data = unsafe { crate::array::array_elements_ptr(arr) as *const f64 };
                 let n = js_array_length(arr) as usize;
                 unsafe {
                     crate::closure::js_native_call_value(
@@ -592,9 +588,7 @@ extern "C" fn deprecate_outer_thunk(
     let rest_data = if rest_arr_ptr.is_null() {
         std::ptr::null()
     } else {
-        unsafe {
-            crate::array::array_elements_ptr(rest_arr_ptr as *const ArrayHeader) as *const f64
-        }
+        unsafe { crate::array::array_elements_ptr(rest_arr_ptr) as *const f64 }
     };
 
     unsafe {
@@ -643,9 +637,7 @@ extern "C" fn callbackify_outer_thunk(
         return TAG_UNDEFINED_F64;
     }
 
-    let rest_data = unsafe {
-        crate::array::array_elements_ptr(rest_arr_ptr as *const ArrayHeader) as *const f64
-    };
+    let rest_data = unsafe { crate::array::array_elements_ptr(rest_arr_ptr) as *const f64 };
     let callback_value = unsafe { *rest_data.add(rest_len - 1) };
     let callback_handle = scope.root_nanbox_f64(callback_value);
 
@@ -665,7 +657,7 @@ extern "C" fn callbackify_outer_thunk(
     // trap so any sync exception unwinds past us.
     let returned = unsafe {
         let arr = original_args_handle.get_raw_const_ptr::<ArrayHeader>();
-        let data = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64;
+        let data = crate::array::array_elements_ptr(arr) as *const f64;
         crate::closure::js_native_call_value(
             fn_handle.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64()),

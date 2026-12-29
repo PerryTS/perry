@@ -257,7 +257,6 @@ pub(super) struct SpreadPos {
 /// that parameter at every completion (RULE RP, `Model::ret_param_into`):
 /// the call's result is the call's argument there (`undefined` when it
 /// passes fewer), unless a spread or a capture slot decides the position.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn expand(
     s: &mut Summary,
     ci: usize,

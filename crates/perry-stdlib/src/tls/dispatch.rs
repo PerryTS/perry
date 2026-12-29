@@ -462,7 +462,6 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
     flow::property(handle, property)
 }
 
-#[allow(unused_imports)]
 use crate::common::wrapper_imports::*;
 
 #[cfg(test)]

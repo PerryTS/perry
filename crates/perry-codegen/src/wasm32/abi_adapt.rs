@@ -436,39 +436,39 @@ fn adapt_with<'t>(ir: &str, table: &dyn Fn(&str) -> Option<&'t Sig>) -> String {
     for line in ir.split_inclusive('\n') {
         let body = line.trim_end_matches('\n');
         let nl = &line[body.len()..];
-        if let Some((name, suffix)) = parse_declare(body) {
-            if let Some(sig) = table(name) {
-                let (ret, params) = sig.ir_shape();
-                let _ = write!(
-                    out,
-                    "declare {ret} @{name}({}){suffix}{nl}",
-                    params.join(", ")
-                );
-                continue;
-            }
+        if let Some((name, suffix)) = parse_declare(body)
+            && let Some(sig) = table(name)
+        {
+            let (ret, params) = sig.ir_shape();
+            let _ = write!(
+                out,
+                "declare {ret} @{name}({}){suffix}{nl}",
+                params.join(", ")
+            );
+            continue;
         }
-        if let Some(site) = parse_call(body) {
-            if let Some(sig) = table(site.name) {
-                let (real_ret, real_params) = sig.ir_shape();
-                let call_args: Vec<&str> = site.args.iter().map(|(t, _)| *t).collect();
-                if site.ret != real_ret || call_args != real_params {
-                    let key = (
-                        site.name.to_string(),
-                        site.ret.to_string(),
-                        call_args.iter().map(|s| s.to_string()).collect(),
-                    );
-                    let next = adapters.len();
-                    let adapter_name = adapters
-                        .entry(key)
-                        .or_insert_with(|| {
-                            let an = format!("__perry_wabi.{}.{next}", site.name);
-                            defs.push_str(&adapter(site.name, sig, site.ret, &call_args, &an));
-                            an
-                        })
-                        .clone();
-                    let _ = write!(out, "{}{adapter_name}{}{nl}", site.head, site.tail);
-                    continue;
-                }
+        if let Some(site) = parse_call(body)
+            && let Some(sig) = table(site.name)
+        {
+            let (real_ret, real_params) = sig.ir_shape();
+            let call_args: Vec<&str> = site.args.iter().map(|(t, _)| *t).collect();
+            if site.ret != real_ret || call_args != real_params {
+                let key = (
+                    site.name.to_string(),
+                    site.ret.to_string(),
+                    call_args.iter().map(|s| s.to_string()).collect(),
+                );
+                let next = adapters.len();
+                let adapter_name = adapters
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let an = format!("__perry_wabi.{}.{next}", site.name);
+                        defs.push_str(&adapter(site.name, sig, site.ret, &call_args, &an));
+                        an
+                    })
+                    .clone();
+                let _ = write!(out, "{}{adapter_name}{}{nl}", site.head, site.tail);
+                continue;
             }
         }
         out.push_str(line);

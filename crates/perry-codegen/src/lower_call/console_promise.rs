@@ -776,7 +776,6 @@ pub(crate) fn emit_method_args_buffer(
 /// [`crate::expr::method_site::emit_method_site_call`], whose dispatcher path
 /// alone fills the argument buffer. `recv_box` and `value` are re-read from
 /// their roots.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_split_call_half(
     ctx: &mut FnCtx<'_>,
     lookup: &crate::expr::method_site::SiteLookup,

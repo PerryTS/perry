@@ -865,9 +865,7 @@ fn minor_sweep_retains_window_expired_growth_stub() {
     // slot on a non-dirty page.
     let target = unsafe { forwarding_address(stub_header) as usize };
     unsafe {
-        crate::gc::mark_state::set_marked(
-            header_from_user_ptr(target as *const u8) as *mut GcHeader
-        );
+        crate::gc::mark_state::set_marked(header_from_user_ptr(target as *const u8));
     }
     js_shadow_slot_set(0, ptr_bits(target));
 

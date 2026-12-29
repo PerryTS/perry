@@ -404,8 +404,8 @@ fn ctor_prologue_assigned_fields_inner(
 ///   this same check when the chain is walked from the leaf.)
 /// * **An early `return` would skip a later assignment**, leaving a raw-f64
 ///   field unwritten, so any `Return` anywhere in the body is rejected.
-/// Per-class prologue sets for `leaf`'s whole inheritance chain, root → leaf,
-/// or `None` if ANY class on it is disqualified.
+///   Per-class prologue sets for `leaf`'s whole inheritance chain, root → leaf,
+///   or `None` if ANY class on it is disqualified.
 pub(crate) fn chain_prologue_assigned_fields(
     classes: &std::collections::HashMap<String, &perry_hir::Class>,
     leaf: &str,

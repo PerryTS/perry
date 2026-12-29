@@ -129,7 +129,6 @@ unsafe impl Send for Entry {}
 
 impl Entry {
     /// A callback entry with everything but the scheduling fields filled in.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn callback(
         id: i64,
         class: Class,

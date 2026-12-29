@@ -275,12 +275,12 @@ impl<'a> Parents<'a> {
 ///    written again;
 /// 3. `F` writes property `K` of its result exactly once, with class `C`:
 ///    every occurrence of `F`'s first parameter `P` (nested
-///      functions included) is a static-key read `P.X` or a static-key
-///      write `P.X = v` / `P["X"] = v`; `P` and `F`'s second parameter are
-///      not otherwise used (no escape, no computed key, no delete, no
-///      `module.exports` replacement); the one write of `K` is a statement of
-///      `F`'s own statement list (not under a condition, a loop, a `try` or
-///      a nested function);
+///    functions included) is a static-key read `P.X` or a static-key
+///    write `P.X = v` / `P["X"] = v`; `P` and `F`'s second parameter are
+///    not otherwise used (no escape, no computed key, no delete, no
+///    `module.exports` replacement); the one write of `K` is a statement of
+///    `F`'s own statement list (not under a condition, a loop, a `try` or
+///    a nested function);
 ///    no other static-key write of `K` exists in the module (on any
 ///    object: `require_x().K = D` elsewhere names nothing); and the written
 ///    value is `ClassRef(C)` or a local bound to class `C`

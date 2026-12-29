@@ -8,7 +8,7 @@
 //!     chunks until EOF (macOS) / EIO (Linux, after the child exits), then
 //!     pushes [`PtyEvent::Eof`];
 //!   * a waiter that blocks in `waitpid` and pushes [`PtyEvent::Exited`].
-//! Both call [`js_notify_main_thread`] so the event loop wakes immediately.
+//!     Both call [`js_notify_main_thread`] so the event loop wakes immediately.
 //!
 //! The main-thread [`pty_reactor_pump`] (driven from `js_run_stdlib_pump`)
 //! drains the queue, decodes chunks to JS strings (with UTF-8 carry-over for
@@ -403,7 +403,7 @@ fn pty_decode_utf8(carry: &mut Vec<u8>, bytes: &[u8]) -> String {
 
 /// Drive the reactor one tick: deliver pending `data` and terminal `exit`
 /// for all live ptys. Called from `js_run_stdlib_pump`.
-
+///
 /// `extern "C"` wrapper registered into the armed runtime-pump slots on the
 /// first live pty (see `stdlib_pump::register_runtime_pump`).
 extern "C" fn pty_reactor_pump_extern() {

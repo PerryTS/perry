@@ -249,7 +249,7 @@ fn the_young_birth_is_the_general_birth() {
     let holey = crate::array::js_array_push_f64(holey, 1.0);
     let holey = crate::array::js_array_push_f64(holey, 2.0);
     unsafe {
-        *(crate::array::array_elements_ptr(holey) as *mut u64) = crate::value::TAG_HOLE;
+        *crate::array::array_elements_ptr(holey) = crate::value::TAG_HOLE;
         assert!(
             arguments_birth_from_bundle(
                 crate::value::js_nanbox_pointer(holey as i64),

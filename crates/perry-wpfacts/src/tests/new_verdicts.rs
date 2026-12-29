@@ -11,8 +11,8 @@
 //! - OwnDataOrAbsent: an own data lookup of the receiver or `undefined`:
 //!   no accessor, no [[Prototype]] write, the chain proven not to hold the
 //!   key (10.1.8.1 OrdinaryGet).
-//! Each has a control that must stay unproven. Verdicts are compared by
-//! their `Debug` name so the module builds before the verdicts exist.
+//!   Each has a control that must stay unproven. Verdicts are compared by
+//!   their `Debug` name so the module builds before the verdicts exist.
 use super::*;
 
 fn one(src: &str) -> ProgramFacts {

@@ -139,10 +139,10 @@ pub(super) fn resolve_locale(requested: &[String], kind: &str) -> String {
     }
     // A browser host reports its language in LANG.
     #[cfg(target_os = "wasi")]
-    if let Ok(language) = crate::agent_state::env::std_var("LANG") {
-        if let Some(found) = best_available(letter, &language) {
-            return found.to_string();
-        }
+    if let Ok(language) = crate::agent_state::env::std_var("LANG")
+        && let Some(found) = best_available(letter, &language)
+    {
+        return found.to_string();
     }
     DEFAULT_LOCALE.to_string()
 }

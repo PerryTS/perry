@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Phase 2 v3.6 — pre-walk that returns one `ViewBuilder` per function
