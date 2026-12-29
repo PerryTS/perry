@@ -156,6 +156,10 @@ fn pid_is_live(pid: u32) -> bool {
         fn CloseHandle(hObject: isize) -> i32;
     }
 
+    // The table lists the idle process as 0; no process of ours has that id.
+    if pid == 0 {
+        return false;
+    }
     let mut entry: ProcessEntry32W = unsafe { std::mem::zeroed() };
     entry.dw_size = std::mem::size_of::<ProcessEntry32W>() as u32;
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };

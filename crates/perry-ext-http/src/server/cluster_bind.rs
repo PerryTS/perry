@@ -34,6 +34,7 @@ unsafe extern "C" {
         rr: i32,
     ) -> i32;
     fn perry_cluster_worker_recv_fd(key_id: u32) -> i32;
+    #[cfg(unix)]
     fn perry_cluster_compute_key_id(
         host_ptr: *const u8,
         host_len: u32,
@@ -74,6 +75,7 @@ pub(crate) fn worker_query_listen(
 
 /// Routing key id for a resolved address — must match the primary's fd-frame
 /// tag for fds to land in this worker's queue.
+#[cfg(unix)]
 pub(crate) fn compute_key_id(host: &str, port: u16, address_type: i32) -> u32 {
     unsafe {
         perry_cluster_compute_key_id(host.as_ptr(), host.len() as u32, port as i32, address_type)

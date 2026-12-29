@@ -306,6 +306,7 @@ fn should_enable_react_automatic_jsx(name: &str, ast_module: &ast::Module) -> bo
         return false;
     }
 
+    let name = name.replace('\\', "/");
     has_react_ecosystem_import
         || name.contains("node_modules/@tanstack/react-")
         || name.contains("node_modules/@tanstack/react-router/")

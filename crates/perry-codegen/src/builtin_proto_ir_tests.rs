@@ -115,7 +115,8 @@ fn a_borrowed_prototype_call_proves_array_and_function_and_a_binding_does_not() 
         assert!(
             proto.contains(&format!("getelementptr i8, ptr @PERRY_AGENT_PTRS, {slot}"))
                 // The activation's one read of the block address (`agent_ptr.rs`).
-                || (proto.contains("@llvm.threadlocal.address.p0(ptr @PERRY_AGENT_PTRS)")
+                || ((proto.contains("@llvm.threadlocal.address.p0(ptr @PERRY_AGENT_PTRS)")
+                    || proto.contains("load i32, ptr @PERRY_AGENT_PTRS_SECREL"))
                     && proto.lines().any(|l| {
                         l.contains("= getelementptr i8, ptr %") && l.ends_with(&format!(", {slot}"))
                     })),

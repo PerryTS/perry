@@ -1202,6 +1202,16 @@ fn write_recovery_journal(install_dir: &std::path::Path, journal: &RecoveryJourn
     Ok(())
 }
 
+/// Flush a file of the transaction to disk. Windows flushes only through a
+/// handle that may write.
+fn sync_file(path: &std::path::Path) -> std::io::Result<()> {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(cfg!(windows))
+        .open(path)?
+        .sync_all()
+}
+
 fn replace_path(source: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
     #[cfg(not(windows))]
     {
@@ -1259,19 +1269,21 @@ fn run_windows_update_helper(
     parent_pid: u32,
     journal_path: &std::path::Path,
 ) -> Result<()> {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, WaitForSingleObject};
     let process = unsafe { OpenProcess(SYNCHRONIZE, 0, parent_pid) };
     if process.is_null() {
-        bail!(
-            "cannot wait for Perry update parent: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    unsafe {
-        WaitForSingleObject(process, INFINITE);
-        CloseHandle(process);
+        // No process has this id: the parent has ended, so there is no wait.
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
+            bail!("cannot wait for Perry update parent: {error}");
+        }
+    } else {
+        unsafe {
+            WaitForSingleObject(process, INFINITE);
+            CloseHandle(process);
+        }
     }
     let raw = fs::read(journal_path)?;
     let journal: RecoveryJournal = serde_json::from_slice(&raw)?;
@@ -1287,12 +1299,14 @@ fn run_windows_update_helper(
         .and_then(|entry| entry.staged.parent())
         .and_then(|path| path.parent())
     {
-        let command = format!(
-            "ping 127.0.0.1 -n 2 >NUL & rmdir /S /Q \"{}\"",
-            staging.display()
-        );
+        use std::os::windows::process::CommandExt;
+        // `cmd` knows neither a verbatim path nor the escaped quotes of `arg`.
+        let staging = staging.to_string_lossy();
+        let staging = staging.strip_prefix(r"\\?\").unwrap_or(&staging);
         let _ = std::process::Command::new("cmd")
-            .args(["/C", &command])
+            .raw_arg(format!(
+                "/C ping 127.0.0.1 -n 2 >NUL & rmdir /S /Q \"{staging}\""
+            ))
             .spawn();
     }
     Ok(())
@@ -1307,6 +1321,11 @@ fn start_windows_update_helper(
 ) -> Result<()> {
     let helper = payload.join("perry-update-helper.exe");
     fs::copy(current_exe, &helper)?;
+    // The helper is the compiler itself, which does not start without this.
+    let llvm = install_dir.join(LLVM_LIBRARY);
+    if llvm.exists() {
+        fs::copy(&llvm, payload.join(LLVM_LIBRARY))?;
+    }
     std::process::Command::new(&helper)
         .arg("--perry-update-helper")
         .arg(mode)
@@ -1332,6 +1351,16 @@ fn schedule_windows_recovery(
     start_windows_update_helper("rollback", current_exe, payload, install_dir)
 }
 
+/// The LLVM that `perry.exe` loads from its own directory.
+#[cfg(windows)]
+const LLVM_LIBRARY: &str = "LLVM-C.dll";
+
+/// The files beside the executable that an update replaces with it.
+#[cfg(windows)]
+const INSTALLED_LIBRARIES: [&str; 3] = ["perry_runtime.lib", "perry_stdlib.lib", LLVM_LIBRARY];
+#[cfg(not(windows))]
+const INSTALLED_LIBRARIES: [&str; 2] = ["libperry_runtime.a", "libperry_stdlib.a"];
+
 fn transactional_install(
     current_exe: &std::path::Path,
     new_binary: &std::path::Path,
@@ -1354,11 +1383,7 @@ fn transactional_install(
         fs::File::open(extract_dir.parent().expect("checked staging parent"))?.sync_all()?;
     }
     let mut replacements = vec![(current_exe.to_path_buf(), new_binary.to_path_buf(), true)];
-    #[cfg(target_os = "windows")]
-    let libraries = ["perry_runtime.lib", "perry_stdlib.lib"];
-    #[cfg(not(target_os = "windows"))]
-    let libraries = ["libperry_runtime.a", "libperry_stdlib.a"];
-    for name in libraries {
+    for name in INSTALLED_LIBRARIES {
         let target = install_dir.join(name);
         if target.exists() {
             let source = find_binary_in_dir(extract_dir, name).with_context(|| {
@@ -1390,7 +1415,7 @@ fn transactional_install(
                 fs::Permissions::from_mode(if *executable { 0o755 } else { 0o644 }),
             )?;
         }
-        fs::File::open(&staged)?.sync_all()?;
+        sync_file(&staged)?;
         prepared.push((target.clone(), staged));
     }
     let mut journal = RecoveryJournal {
@@ -1398,11 +1423,16 @@ fn transactional_install(
     };
     for (index, (target, _)) in prepared.iter().enumerate() {
         let backup = payload.join(format!("old-{}", index));
-        if fs::hard_link(target, &backup).is_err() {
+        let linked = fs::hard_link(target, &backup).is_ok();
+        if !linked {
             fs::copy(target, &backup)
                 .with_context(|| format!("failed to back up {}", target.display()))?;
         }
-        fs::File::open(&backup)?.sync_all()?;
+        // A link has the installed file's own bytes, and Windows opens no
+        // running executable for writing.
+        if !(linked && cfg!(windows)) {
+            sync_file(&backup)?;
+        }
         journal.entries.push(RecoveryEntry {
             target: target.clone(),
             backup,
@@ -1414,7 +1444,9 @@ fn transactional_install(
         fs::File::open(&payload)?.sync_all()?;
     }
     write_recovery_journal(install_dir, &journal)?;
-    #[cfg(windows)]
+    // A running executable cannot replace itself on Windows. The tests install
+    // files that nothing runs, through the loop below.
+    #[cfg(all(windows, not(test)))]
     {
         start_windows_update_helper("apply", current_exe, &payload, install_dir)?;
         return Ok(());
@@ -1863,6 +1895,9 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
     }
 
+    const RUNTIME_LIBRARY: &str = INSTALLED_LIBRARIES[0];
+    const STDLIB_LIBRARY: &str = INSTALLED_LIBRARIES[1];
+
     fn install_fixture(with_libs: bool) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let current = dir.path().join("perry");
@@ -1872,10 +1907,10 @@ mod tests {
         fs::write(&current, b"old-cli").unwrap();
         fs::write(&new, b"new-cli").unwrap();
         if with_libs {
-            fs::write(dir.path().join("libperry_runtime.a"), b"old-runtime").unwrap();
-            fs::write(extract.join("libperry_runtime.a"), b"new-runtime").unwrap();
-            fs::write(dir.path().join("libperry_stdlib.a"), b"old-stdlib").unwrap();
-            fs::write(extract.join("libperry_stdlib.a"), b"new-stdlib").unwrap();
+            fs::write(dir.path().join(RUNTIME_LIBRARY), b"old-runtime").unwrap();
+            fs::write(extract.join(RUNTIME_LIBRARY), b"new-runtime").unwrap();
+            fs::write(dir.path().join(STDLIB_LIBRARY), b"old-stdlib").unwrap();
+            fs::write(extract.join(STDLIB_LIBRARY), b"new-stdlib").unwrap();
         }
         (dir, current, new, extract)
     }
@@ -1912,11 +1947,11 @@ mod tests {
         transactional_install(&current, &new, &extract).unwrap();
         assert_eq!(fs::read(&current).unwrap(), b"new-cli");
         assert_eq!(
-            fs::read(current.parent().unwrap().join("libperry_runtime.a")).unwrap(),
+            fs::read(current.parent().unwrap().join(RUNTIME_LIBRARY)).unwrap(),
             b"new-runtime"
         );
         assert_eq!(
-            fs::read(current.parent().unwrap().join("libperry_stdlib.a")).unwrap(),
+            fs::read(current.parent().unwrap().join(STDLIB_LIBRARY)).unwrap(),
             b"new-stdlib"
         );
 
@@ -1926,7 +1961,7 @@ mod tests {
         INSTALL_FAIL_POINT.store(0, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(fs::read(&current).unwrap(), b"old-cli");
         assert_eq!(
-            fs::read(current.parent().unwrap().join("libperry_runtime.a")).unwrap(),
+            fs::read(current.parent().unwrap().join(RUNTIME_LIBRARY)).unwrap(),
             b"old-runtime"
         );
     }
@@ -1945,7 +1980,7 @@ mod tests {
             assert_eq!(fs::read(&current).unwrap(), b"old-cli");
         }
         let (_dir, current, new, extract) = install_fixture(true);
-        fs::remove_file(extract.join("libperry_stdlib.a")).unwrap();
+        fs::remove_file(extract.join(STDLIB_LIBRARY)).unwrap();
         assert!(transactional_install(&current, &new, &extract).is_err());
         assert_eq!(fs::read(&current).unwrap(), b"old-cli");
         let (_dir, current, new, extract) = install_fixture(true);
@@ -1964,7 +1999,7 @@ mod tests {
         recover_interrupted_update_at(current.parent().unwrap()).unwrap();
         assert_eq!(fs::read(&current).unwrap(), b"old-cli");
         assert_eq!(
-            fs::read(current.parent().unwrap().join("libperry_runtime.a")).unwrap(),
+            fs::read(current.parent().unwrap().join(RUNTIME_LIBRARY)).unwrap(),
             b"old-runtime"
         );
         assert!(!recovery_journal_path(current.parent().unwrap()).exists());
