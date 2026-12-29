@@ -13,6 +13,11 @@ static SET_HTTP_AGENT: Hook<PropertySetArm> = Hook::empty();
 static SET_HTTP_SERVER_SOCKET: Hook<PropertySetArm> = Hook::empty();
 static PROTOTYPE_CRYPTO_CLASS: Hook<HandleArm> = Hook::empty();
 static PROTOTYPE_CRYPTO: Hook<HandleArm> = Hook::empty();
+static PROTOTYPE_READLINE: Hook<HandleArm> = Hook::empty();
+
+pub(super) fn install_readline(arm: HandleArm) {
+    PROTOTYPE_READLINE.set(arm);
+}
 
 /// `try_arm!` for the property-set hub, whose arms answer "claimed".
 macro_rules! try_set_arm {
@@ -92,6 +97,7 @@ pub unsafe extern "C" fn js_handle_prototype_dispatch(handle: i64, for_method_ca
         try_arm!(PROTOTYPE_CRYPTO_CLASS, handle);
     }
     try_arm!(PROTOTYPE_CRYPTO, handle);
+    try_arm!(PROTOTYPE_READLINE, handle);
     f64::from_bits(perry_runtime::JSValue::undefined().bits())
 }
 

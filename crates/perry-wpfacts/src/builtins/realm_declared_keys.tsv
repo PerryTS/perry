@@ -6807,12 +6807,14 @@ native	node:querystring.default	toString	Object.prototype.toString
 native	node:querystring.default	unescape	node:querystring.unescape
 native	node:querystring.default	unescapeBuffer	node:querystring.unescapeBuffer
 native	node:querystring.default	valueOf	Object.prototype.valueOf
+native	node:readline	Interface	node:readline.Interface
 native	node:readline	clearLine	node:readline.clearLine
 native	node:readline	clearScreenDown	node:readline.clearScreenDown
 native	node:readline	createInterface	node:readline.createInterface
 native	node:readline	cursorTo	node:readline.cursorTo
 native	node:readline	emitKeypressEvents	node:readline.emitKeypressEvents
 native	node:readline	moveCursor	node:readline.moveCursor
+native	node:readline.Interface.prototype	constructor	node:readline.Interface
 native	node:readline.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:readline.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:readline.default	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -12655,6 +12657,9 @@ ns	node:querystring.unescape	length
 ns	node:querystring.unescape	name
 ns	node:querystring.unescapeBuffer	length
 ns	node:querystring.unescapeBuffer	name
+ns	node:readline.Interface	length
+ns	node:readline.Interface	name
+ns	node:readline.Interface	prototype
 ns	node:readline.clearLine	length
 ns	node:readline.clearLine	name
 ns	node:readline.clearScreenDown	length

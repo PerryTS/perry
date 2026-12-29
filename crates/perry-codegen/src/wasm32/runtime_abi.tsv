@@ -3981,6 +3981,7 @@ js_stdlib_install_external_net_pump	void
 js_stdlib_install_external_net_tls	void	
 js_stdlib_install_external_tls_server	void	
 js_stdlib_install_external_zlib_pump	void	
+js_stdlib_install_readline	void	
 js_stdlib_install_streams_compression	void	
 js_stdlib_install_tls_runtime	void	
 js_stdlib_install_turnloop_http_client	void	

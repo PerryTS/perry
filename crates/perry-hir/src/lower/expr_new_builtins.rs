@@ -56,7 +56,7 @@ impl LoweringContext {
                         | "WriteStream"
                 )
                 | ("http" | "https", "Server")
-                | ("readline/promises", "Interface")
+                | ("readline" | "readline/promises", "Interface")
                 | ("sqlite", "Statement")
                 | ("tls", "SecureContext" | "Server" | "TLSSocket")
                 | ("tty", "ReadStream" | "WriteStream")

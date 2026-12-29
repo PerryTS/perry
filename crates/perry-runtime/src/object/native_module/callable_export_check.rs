@@ -161,6 +161,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
                 // #3698: `createInterface` is a callable export too (the
                 // named import must be function-valued, matching Node).
                 "createInterface"
+                    | "Interface"
                     | "clearLine"
                     | "clearScreenDown"
                     | "cursorTo"
