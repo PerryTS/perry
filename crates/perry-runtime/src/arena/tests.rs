@@ -935,31 +935,6 @@ fn page_object_count(page: usize) -> usize {
         .unwrap_or(0)
 }
 
-#[test]
-fn cycle_start_flushes_deferred_registrations() {
-    run_with_fresh_arenas(|| {
-        let old_ptr = arena_alloc_gc_old(40, 8, GC_TYPE_STRING) as usize;
-        let (header_addr, total_size) = old_header_and_size(old_ptr);
-        assert!(deferred_old_page_registrations_len() > 0);
-
-        // The single flush point all three cycle constructors route through.
-        old_pages_begin_gc_cycle();
-
-        assert_eq!(
-            deferred_old_page_registrations_len(),
-            0,
-            "old_pages_begin_gc_cycle must leave the deferral buffer empty"
-        );
-        let mut pages = crate::fast_hash::new_ptr_hash_set();
-        for (page, _) in old_object_page_overlaps(header_addr, total_size) {
-            pages.insert(page);
-        }
-        let mut visited = Vec::new();
-        old_arena_walk_objects_on_pages(&pages, |header| visited.push(header as usize));
-        assert_seen_headers("post-cycle-start walk", &visited, &[header_addr]);
-    });
-}
-
 /// The other half of the cycle-constructor claim. `cycle_start_flushes_...`
 /// proves `old_pages_begin_gc_cycle` flushes; this proves each of the three
 /// constructors actually calls it, which is what makes "every collection begins

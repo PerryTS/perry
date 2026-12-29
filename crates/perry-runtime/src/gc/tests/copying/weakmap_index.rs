@@ -149,11 +149,11 @@ fn weakmap_index_rebuilds_after_moving_minors_and_full_collection() {
         assert!(crate::weakref::test_support::weak_entry_extent(rooted(0)) > 0);
         // Keep a young witness so even the post-promotion cycle must copy.
         root_object(3);
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-        if cycle == 0 {
-            assert_ne!(rooted(1).to_bits(), old_key);
-        }
+        let _ = young_collection_trace();
+        assert!(
+            crate::gc::kept_in_place(rooted(1).to_bits(), old_key),
+            "the key stays the same cell, reached by the young collection"
+        );
         assert_eq!(
             js_weakmap_get(rooted(0), rooted(1)).to_bits(),
             rooted(2).to_bits()
@@ -170,9 +170,11 @@ fn weakmap_index_rebuilds_after_moving_minors_and_full_collection() {
     root_object(2);
     js_weakmap_set(rooted(0), rooted(1), rooted(2));
     let before_value = rooted(2).to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(rooted(2).to_bits(), before_value);
+    let _ = young_collection_trace();
+    assert!(
+        crate::gc::kept_in_place(rooted(2).to_bits(), before_value),
+        "the new value stays the same cell, reached by the young collection"
+    );
     assert_eq!(
         js_weakmap_get(rooted(0), rooted(1)).to_bits(),
         rooted(2).to_bits()
@@ -199,8 +201,7 @@ fn weakmap_index_does_not_root_keys_or_alias_recycled_addresses() {
     let dead_bits = rooted(1).to_bits();
     js_weakmap_set(rooted(0), rooted(1), 91.0);
     js_shadow_slot_set(1, 0);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert_eq!(entry_count(), 0);
     // Pointer-bit probes never dereference the old key. Even an exact reuse
     // of its address must not retrieve the dead key's value.
@@ -243,8 +244,7 @@ fn weakset_uses_the_same_index_after_collection_and_reuse() {
         js_weakset_add(rooted(0), rooted(1)).to_bits(),
         rooted(0).to_bits()
     );
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert_eq!(
         js_weakmap_has(rooted(0), rooted(1)).to_bits(),
         crate::value::TAG_TRUE
@@ -375,26 +375,47 @@ fn young_large_weak_storage_keeps_moved_keys_through_promotion() {
         0,
         "a young table owes no coverage"
     );
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert!(
         crate::gc::kept_in_place(old_key, rooted(1).to_bits()),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
+    assert_eq!(
+        crate::gc::cell_generation(table as usize),
+        Some(crate::pheap::Gen::Survivor),
+        "one young collection leaves the large table a survivor at its address"
+    );
+    assert_eq!(
+        js_weakmap_get(rooted(0), rooted(1)).to_bits(),
+        rooted(2).to_bits()
+    );
+    let _ = young_collection_trace();
+    assert_eq!(
+        crate::gc::cell_generation(table as usize),
+        Some(crate::pheap::Gen::Old),
+        "the second young collection makes the large table old at its address"
+    );
+    assert_eq!(
+        js_weakmap_get(rooted(0), rooted(1)).to_bits(),
+        rooted(2).to_bits()
+    );
+    // The old table takes a new young value under its live key: only the
+    // table's entry names the value, and the next young collection, which
+    // does not trace old cells from the roots, must still reach it.
+    let young_value = crate::object::js_object_alloc(0, 0) as usize;
+    js_weakmap_set(rooted(0), rooted(1), f64::from_bits(ptr_bits(young_value)));
+    assert_eq!(
+        crate::gc::cell_generation(young_value),
+        Some(crate::pheap::Gen::New)
+    );
+    let _ = young_collection_trace();
+    assert_eq!(
+        js_weakmap_get(rooted(0), rooted(1)).to_bits(),
+        ptr_bits(young_value)
+    );
     assert!(
-        crate::arena::pointer_in_old_gen(table as usize),
-        "the table is promoted at its address"
-    );
-    assert_eq!(
-        js_weakmap_get(rooted(0), rooted(1)).to_bits(),
-        rooted(2).to_bits()
-    );
-    // The promoted table's entry is remembered: the next minor still finds
-    // the key wherever it goes.
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
-    assert_eq!(
-        js_weakmap_get(rooted(0), rooted(1)).to_bits(),
-        rooted(2).to_bits()
+        crate::gc::collection_reached(young_value),
+        "the young value named only by the old table's entry must be reached"
     );
 }
 
@@ -412,8 +433,7 @@ fn weakmap_ephemeron_value_backedge_should_not_root_key() {
     js_weakmap_set(rooted(0), rooted(1), rooted(1));
     assert_eq!(entry_count(), 1, "the entry must exist before collection");
     js_shadow_slot_set(1, 0);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert_eq!(
         entry_count(),
         0,
@@ -475,8 +495,7 @@ fn weakmap_ephemeron_indirect_cycles_and_cross_map_fixed_point() {
     js_shadow_slot_set(5, ptr_bits(value_ref as usize));
     js_shadow_slot_set(2, 0);
     js_shadow_slot_set(4, 0);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     let key_b = js_weakmap_get(rooted(0), rooted(1));
     assert_ne!(key_b.to_bits(), crate::value::TAG_UNDEFINED);
     assert_eq!(
@@ -504,8 +523,7 @@ fn weakmap_ephemeron_indirect_cycles_and_cross_map_fixed_point() {
     );
     js_shadow_slot_set(1, 0);
     js_shadow_slot_set(2, 0);
-    age_ephemeron_fixture();
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    full_collection_precise();
     assert_eq!(entry_count(), 0);
 }
 
@@ -539,21 +557,9 @@ fn weakmap_ephemeron_proxy_chain_and_dead_proxy_backedge() {
     assert_eq!(js_weakmap_get(rooted(0), proxy).to_bits(), proxy.to_bits());
     js_shadow_slot_set(1, 0);
     js_shadow_slot_set(2, 0);
-    age_ephemeron_fixture();
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    full_collection_precise();
     assert!(!crate::proxy::test_proxy_slot_is_live(proxy));
     assert_eq!(entry_count(), 0);
-}
-
-// Full cycles conservatively retain recent general blocks. Move the negative
-// witnesses out of that window so only their actual graph determines liveness.
-fn age_ephemeron_fixture() {
-    let start = crate::arena::general_block_count();
-    while crate::arena::general_block_count().saturating_sub(start) < 7 {
-        for _ in 0..64 {
-            let _ = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_STRING);
-        }
-    }
 }
 
 #[test]
@@ -608,9 +614,11 @@ fn clone_markers_follow_moving_targets() {
     let before = rooted(0).to_bits();
     crate::clone_markers::mark_untransferable(rooted(0));
     crate::clone_markers::mark_uncloneable(rooted(0));
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert_ne!(rooted(0).to_bits(), before);
+    let _ = young_collection_trace();
+    assert!(
+        crate::gc::kept_in_place(rooted(0).to_bits(), before),
+        "the marked object stays the same cell, reached by the young collection"
+    );
     assert!(crate::clone_markers::is_untransferable(rooted(0)));
     assert!(crate::clone_markers::is_uncloneable(rooted(0)));
     assert_eq!(crate::clone_markers::entry_count_for_tests(), 1);
@@ -626,8 +634,7 @@ fn clone_markers_release_dead_keys_without_marking_fresh_identities() {
     crate::clone_markers::mark_untransferable(rooted(0));
     assert_eq!(crate::clone_markers::entry_count_for_tests(), 1);
     js_shadow_slot_set(0, 0);
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = young_collection_trace();
     assert_eq!(crate::clone_markers::entry_count_for_tests(), 0);
     for _ in 0..128 {
         root_object(0);

@@ -212,7 +212,7 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
         js_shadow_slot_set(0, ptr_bits(holder as usize));
         js_shadow_slot_set(2, ptr_bits(first));
         {
-            traced_promoting_minor();
+            young_collection();
         }
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         assert!(crate::arena::pointer_in_old_gen(holder), "premise: tenured");
@@ -280,7 +280,7 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
         let holder = if set { Holder::Set } else { Holder::Map };
         let _ = hold(holder, first);
         {
-            traced_promoting_minor();
+            young_collection();
         }
         let source = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
         let map = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
