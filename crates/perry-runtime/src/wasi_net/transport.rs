@@ -21,6 +21,10 @@ pub struct TransportPayload<E> {
     pub core: TransportCore,
     pub ext: E,
 }
+/// A transport: a descriptor, TLS state and the driver's records.
+impl<E: 'static> crate::native_payload::Payload for TransportPayload<E> {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 pub const HANDLE_SNAPSHOT_WORDS: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]

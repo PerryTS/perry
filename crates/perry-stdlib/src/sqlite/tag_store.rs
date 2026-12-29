@@ -48,6 +48,11 @@ pub(crate) struct NodeTagStore {
     /// Least recently used first.
     cache: VecDeque<(String, OpenSerial)>,
 }
+/// Strings and serials of its own.
+impl perry_runtime::native_payload::Payload for NodeTagStore {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
+}
 
 impl NodeTagStore {
     /// Record a use of `sql` on open `serial`; a stale entry is replaced.

@@ -337,6 +337,11 @@ const LOCKED_BY_GC: &[&str] = &[
     "OBJECT_URL_REGISTRY",
 ];
 const ALLOCATES: &[&str] = &[
+    "alloc_fetch_handle_id",
+    "alloc_blob(",
+    "alloc_form_data(",
+    "alloc_response(",
+    "register_response(",
     "js_string_from_bytes",
     "js_array_alloc",
     "js_array_push",

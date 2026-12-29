@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// First line of every sidecar. A different version reads as a missing sidecar.
-pub const SIDECAR_MAGIC: &str = "# perry-gc-effects sidecar v3";
+pub const SIDECAR_MAGIC: &str = "# perry-gc-effects sidecar v4";
 /// File name extension appended to the runtime archive file name.
 pub const SIDECAR_SUFFIX: &str = ".gc-effects";
 
@@ -217,8 +217,8 @@ impl Sidecar {
                     sha256: hash.to_owned(),
                 });
             } else {
-                if !l.starts_with('#') && !l.trim().is_empty() && l.split('\t').count() != 5 {
-                    bail!("{label}: a row must carry throw_class and passes: {l:?}");
+                if !l.starts_with('#') && !l.trim().is_empty() && l.split('\t').count() != 6 {
+                    bail!("{label}: a row must carry throw_class, passes and births_native: {l:?}");
                 }
                 cur.2.push_str(l);
                 cur.2.push('\n');
@@ -472,21 +472,21 @@ mod tests {
     fn format_round_trips_and_has_no_target_or_archives_header() {
         let s = sample();
         let text = s.render();
-        assert!(text.starts_with("# perry-gc-effects sidecar v3\n# analyzer 0.5.0 abc123\n# target linux-x86_64\n[combination runtime]\narchive libperry_runtime.a 10 sha256:"));
+        assert!(text.starts_with("# perry-gc-effects sidecar v4\n# analyzer 0.5.0 abc123\n# target linux-x86_64\n[combination runtime]\narchive libperry_runtime.a 10 sha256:"));
         assert_eq!(
             text.matches("# target").count(),
             1,
             "table header target line dropped"
         );
         assert!(!text.contains("# archives:"));
-        assert!(text.contains("js_a\tLeaf\tno\topen\t-\njs_b\tReenters\tyes\topen\t-\n"));
+        assert!(text.contains("js_a\tLeaf\tno\topen\t-\tno\njs_b\tReenters\tyes\topen\t-\tno\n"));
         assert_eq!(Sidecar::parse(&text, "t").unwrap(), s);
         assert_eq!(Sidecar::parse(&text, "t").unwrap().render(), text);
     }
     #[test]
     fn other_versions_and_damage_do_not_parse() {
         let text = sample().render();
-        assert!(Sidecar::parse(&text.replace("sidecar v3", "sidecar v999"), "t").is_err());
+        assert!(Sidecar::parse(&text.replace("sidecar v4", "sidecar v999"), "t").is_err());
         assert!(Sidecar::parse("", "t").is_err());
         assert!(Sidecar::parse(&text.replace("sha256:", "md5:"), "t").is_err());
         assert!(Sidecar::parse(&text.replace("js_a\tLeaf\tno", "js_a\tLeaf"), "t").is_err());

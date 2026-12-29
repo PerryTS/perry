@@ -1643,6 +1643,37 @@ impl LlBlock {
         self.counter.note_fn_info(body, note);
     }
 
+    /// R-RELEASE-ENTRY: the call of [`crate::gc_call_effects::NATIVE_ENTRY`]
+    /// directly before a call of `func_name` when that call enters native
+    /// code that may create a native cell (`GcEffects::enters_native_birth`). Part of the
+    /// same call for every judgement the block keeps (the entry runs nothing
+    /// the call itself could not run). It cannot unwind (`extern "C"`), so it
+    /// is a plain call inside a handler scope too.
+    fn native_entry_before(&mut self, func_name: &str) {
+        if self.counter.gc_effects().enters_native_birth(func_name) {
+            self.native_entry();
+        }
+    }
+
+    /// The release point itself (scan targets; nothing elsewhere), for a call
+    /// whose symbol no table can speak for: a native library of the program.
+    pub(crate) fn native_entry(&mut self) {
+        if !crate::codegen::helpers::scan_roots() {
+            return;
+        }
+        self.push_inst(crate::inst::LlInst::Call {
+            dst: None,
+            ret: "void",
+            callee: crate::gc_call_effects::NATIVE_ENTRY.to_string(),
+            args: Vec::new(),
+            cconv: None,
+            gc_leaf: false,
+            no_inline: false,
+            cold: false,
+            frame: None,
+        });
+    }
+
     #[track_caller]
     pub fn call(&mut self, ret_ty: LlvmType, func_name: &str, args: &[(LlvmType, &str)]) -> String {
         self.call_with_gc_leaf(ret_ty, func_name, args, false, false)
@@ -1688,6 +1719,9 @@ impl LlBlock {
         // registry. The driver consults the registry after all per-module
         // codegen finishes to auto-link the providing crate.
         crate::ext_registry::record_ffi_call(func_name);
+        if !gc_leaf {
+            self.native_entry_before(func_name);
+        }
         let r = self.reg();
         // #8175: a `preserve_nonecc` callee (recursion-participating spec
         // clone) must be called with its own convention — on the invoke arm
@@ -1749,6 +1783,7 @@ impl LlBlock {
         self.dirty_revalidations_before_call(Some(func_name));
         // #835 + #846: same registry hook as `call` — see comment there.
         crate::ext_registry::record_ffi_call(func_name);
+        self.native_entry_before(func_name);
         self.counter
             .note_shadow_slot_write(func_name, args.get(1).map(|(_, v)| *v));
         let cconv = self

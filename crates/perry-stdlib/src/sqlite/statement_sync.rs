@@ -98,6 +98,11 @@ pub(crate) struct NodeStmt {
     /// Bumped by every run; an iterator is valid while it matches.
     epoch: u64,
 }
+/// Its drop finalizes a statement of the shared connection.
+impl perry_runtime::native_payload::Payload for NodeStmt {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for NodeStmt {
     fn drop(&mut self) {
@@ -122,6 +127,11 @@ pub(crate) struct NodeStmtIter {
     /// Rows come from stepping the statement's own `sqlite3_stmt`; otherwise
     /// from the `rows` array of a run that could not use it.
     stepping: bool,
+}
+/// Numbers and flags.
+impl perry_runtime::native_payload::Payload for NodeStmtIter {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind =
+        perry_runtime::native_payload::ReleaseKind::Leaf;
 }
 
 #[unsafe(no_mangle)]

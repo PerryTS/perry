@@ -181,6 +181,7 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
+pub use safepoint::js_gc_native_entry;
 pub(in crate::gc) use safepoint::{
     GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };
@@ -189,13 +190,15 @@ pub(in crate::gc) use safepoint::{
     SafepointOnlyContract, safepoint_only_contract_from_value, test_safepoint_moving_minor_with,
 };
 pub(crate) use safepoint::{
-    arm_precise_safepoint, external_birth_point, gc_safepoint_moving_minor,
+    arm_precise_safepoint, compiled_allocation_point, evaluate_at_external_birth,
+    external_birth_point, foreign_release_point_is_free, gc_safepoint_moving_minor,
     gc_safepoint_moving_minor_nothing_due, runtime_loop_safepoint, set_safepoint_pending,
+    value_call_point,
 };
 #[cfg(test)]
 pub(crate) use safepoint::{
-    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
-    test_safepoint_owed,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
+    test_sabotage_release_kind, test_sabotage_scan_service, test_safepoint_owed,
 };
 
 #[cfg(feature = "external-gc")]
@@ -794,12 +797,26 @@ fn gc_check_trigger_evaluate() -> bool {
     if !allocation_point_may_collect() {
         return false;
     }
-    gc_check_trigger_ladder();
+    gc_check_trigger_ladder(scheduled_at_allocation_point());
     true
 }
 
+/// Scan targets: the seeded schedule (`gc::schedule`) considers every evaluated
+/// allocation slow path, because their compiled code holds no poll. An open
+/// budgeted cycle owns the point (the assist below pays it), and a point that
+/// cannot start a collection consumes no schedule slot.
 #[inline(always)]
-fn gc_check_trigger_ladder() {
+fn scheduled_at_allocation_point() -> bool {
+    super::schedule::gc_schedule_enabled()
+        && crate::pheap::scan::scanning()
+        && !gc_budgeted_cycle_active()
+        && super::schedule::schedule_allocation_point_tick()
+}
+
+/// `scheduled`: the seeded schedule selected this point, which collects even if
+/// nothing is due.
+#[inline(always)]
+fn gc_check_trigger_ladder(scheduled: bool) {
     // This function asks "what is due?" up to three times on the path where
     // nothing is (the old-reclaim arm, the nursery arm, the assist gate). Every
     // arm that acts returns, so the state each later question sees is the
@@ -931,10 +948,17 @@ fn gc_check_trigger_ladder() {
                 Some(GcTriggerKind::ArenaBytes)
             }
             Some(BudgetedGcTrigger::MallocCount) => Some(GcTriggerKind::MallocCount),
+            None if scheduled => {
+                super::schedule::note_schedule_forced_collection();
+                Some(GcTriggerKind::ArenaBytes)
+            }
             _ => None,
         };
         if let Some(kind) = direct_kind {
-            if matches!(kind, GcTriggerKind::ArenaBytes) && super::json_defer::should_defer(false) {
+            if !scheduled
+                && matches!(kind, GcTriggerKind::ArenaBytes)
+                && super::json_defer::should_defer(false)
+            {
                 defer_nursery_cap_to_precise_safepoint();
                 return;
             }
@@ -1068,7 +1092,10 @@ fn gc_check_trigger_ladder() {
     }
 
     if !gc_budgeted_cycle_active() && due().is_none() {
-        super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
+        // Under a seeded schedule every slow path is evaluated.
+        if !super::schedule::gc_schedule_enabled() {
+            super::trigger_watermark::publish_trigger_watermark(nothing_due_watermark.get());
+        }
         return;
     }
 

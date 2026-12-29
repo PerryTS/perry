@@ -61,6 +61,7 @@ pub(crate) use json_defer::JsonParseAllocation;
 pub(crate) use policy::arm_precise_safepoint;
 #[cfg(test)]
 pub(crate) use policy::gc_runtime_safepoint;
+pub use policy::js_gc_native_entry;
 pub(crate) use policy::note_young_leaf_born_old;
 /// The one writer of `GC_SAFEPOINT_PENDING` — it also keeps the poll's global
 /// arming shadow in step. See `gc/poll_arm.rs`.
@@ -68,14 +69,17 @@ pub(crate) use policy::set_safepoint_pending;
 #[cfg(test)]
 pub(crate) use policy::young_generation_holds_a_nursery;
 pub use policy::*;
+pub(crate) use policy::{
+    compiled_allocation_point, foreign_release_point_is_free, value_call_point,
+};
 /// Scan targets: the runtime's own service points for work owed to the precise
 /// safepoint. See `gc/policy/safepoint.rs`.
-pub(crate) use policy::{external_birth_point, runtime_loop_safepoint};
+pub(crate) use policy::{evaluate_at_external_birth, external_birth_point, runtime_loop_safepoint};
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{
-    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
-    test_safepoint_owed,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
+    test_sabotage_release_kind, test_sabotage_scan_service, test_safepoint_owed,
 };
 mod progress;
 pub use progress::*;
@@ -106,6 +110,7 @@ mod runtime_root_table;
 pub use roots::*;
 use runtime_root_table::install_runtime_root_scanners_through;
 mod full_trace;
+pub use full_trace::handle_birth_point;
 pub(crate) use full_trace::*;
 /// #7148: the census of conservative-scan fallbacks and the precise-safepoint
 /// drains that replace them. Declared next to `roots` because

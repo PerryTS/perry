@@ -455,6 +455,42 @@ pub struct PayloadVTable {
     pub drop: unsafe extern "C" fn(resource: *mut c_void, hint: *mut c_void),
     /// The stream hooks of a stream family (`None` for every other family).
     pub stream: Option<&'static StreamHooks>,
+    /// What `drop` may touch, which decides where a collection's queued
+    /// release of this payload may run ([`ReleaseKind`]).
+    pub release: ReleaseKind,
+}
+
+/// What the release of a native resource may touch. A collection never runs a
+/// release itself: it queues it (`native_handle::finalize_native_handle_for_gc`)
+/// and the kind decides which points of the program may run it.
+///
+/// A payload type states its kind where it becomes a payload ([`Payload`], or
+/// the `release` word of a hand-written [`PayloadVTable`]); nothing derives it
+/// and nothing lists it.
+#[repr(usize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReleaseKind {
+    /// The drop frees memory the payload alone owns and does nothing else: no
+    /// state shared with another object or a thread-local, no connection, no
+    /// descriptor, no callback, no JS allocation. It cannot observe the frame
+    /// it runs under, so it may run at any service point, including an
+    /// allocation slow path entered by a runtime function.
+    Leaf = 0,
+    /// Anything else: the C finalizer of an owned handle, an addon's finalize
+    /// callback, a drop that reaches shared state (a connection other
+    /// statements use, a socket, a registry, a counter). It runs only where
+    /// no runtime frame can hold a borrow, a lock or a half-made update: the
+    /// microtask boundary, the event-loop turn, a runtime loop's declared
+    /// safepoint, and the allocation slow path compiled code enters itself
+    /// (`js_inline_arena_slow_alloc`).
+    Foreign = 1,
+}
+
+/// A type that may be the Rust state of a payload cell: it names the kind of
+/// its own release.
+pub trait Payload: 'static {
+    /// See [`ReleaseKind`]. `Leaf` is a claim about every field's drop.
+    const RELEASE: ReleaseKind;
 }
 
 pub use crate::node_stream::native_hooks::{
@@ -464,18 +500,37 @@ pub use crate::node_stream::native_hooks::{
 /// A payload type that is a stream codec: its family's objects are ordinary
 /// runtime Transforms/Writables whose writes the runtime feeds to `HOOKS.step`
 /// (`node_stream::native_hooks`).
-pub trait StreamPayload: 'static {
+pub trait StreamPayload: Payload {
     /// The family's hooks. A `static`, so the vtable naming it is one too.
     const HOOKS: &'static StreamHooks;
+}
+
+/// No payload: the cell of a closed birth ([`alloc_closed`]) and of a family
+/// that keeps no native state.
+impl Payload for () {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+/// A plain number (a page id): nothing to drop.
+impl Payload for u32 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+#[cfg(test)]
+impl Payload for u8 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
+}
+#[cfg(test)]
+impl Payload for u64 {
+    const RELEASE: ReleaseKind = ReleaseKind::Leaf;
 }
 
 /// The static vtables of a payload type `T`.
 struct VTableOf<T>(std::marker::PhantomData<T>);
 
-impl<T: 'static> VTableOf<T> {
+impl<T: Payload> VTableOf<T> {
     const PLAIN: PayloadVTable = PayloadVTable {
         drop: drop_payload::<T>,
         stream: None,
+        release: T::RELEASE,
     };
 }
 
@@ -483,11 +538,12 @@ impl<T: StreamPayload> VTableOf<T> {
     const HOOKED: PayloadVTable = PayloadVTable {
         drop: drop_payload::<T>,
         stream: Some(T::HOOKS),
+        release: T::RELEASE,
     };
 }
 
 #[inline(always)]
-fn plain_vtable<T: 'static>() -> &'static PayloadVTable {
+fn plain_vtable<T: Payload>() -> &'static PayloadVTable {
     &VTableOf::<T>::PLAIN
 }
 
@@ -607,7 +663,7 @@ pub fn payload_cell_of_value(value: f64) -> Option<*mut NativeHandleHeader> {
 /// it feeds GC pacing until the payload is released. `own` lists node's own
 /// enumerable data properties in node's order (`[("_options", undefined)]`
 /// for a `Hash`); values may be heap values, they are rooted here.
-pub fn alloc<T: 'static>(
+pub fn alloc<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -671,7 +727,7 @@ pub use class::{
 /// first birth reached and later births are allocated directly in them
 /// (`native_payload_birth.rs`). Declare one memo per call site with
 /// [`birth_memo!`](crate::birth_memo).
-pub fn alloc_with_state<T: 'static>(
+pub fn alloc_with_state<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -685,7 +741,7 @@ pub fn alloc_with_state<T: 'static>(
 
 /// [`alloc`] for an instance whose only own key is its payload: born directly
 /// in the shape the site's `memo` recorded, while that record still replays.
-pub fn alloc_memo<T: 'static>(
+pub fn alloc_memo<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -696,7 +752,7 @@ pub fn alloc_memo<T: 'static>(
 
 /// [`alloc_memo`] for a family whose instances are exotic read receivers: born
 /// marked, in the shape the mark reached at the site's first birth.
-pub fn alloc_memo_exotic_read<T: 'static>(
+pub fn alloc_memo_exotic_read<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -714,7 +770,7 @@ pub fn alloc_closed(family: &'static NativePayloadFamily, own: &[(&[u8], f64)]) 
 
 /// Allocate a payload-family instance linked to an already-materialized
 /// constructor prototype, including AsyncLocalStorage and AsyncResource.
-pub fn alloc_with_prototype<T: 'static>(
+pub fn alloc_with_prototype<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -735,7 +791,7 @@ pub fn alloc_with_prototype<T: 'static>(
 /// `slots`: the instance's live inline slots after the payload slot, at
 /// least `own.len()` (a birth that adds keys after `own` sizes for them, so
 /// none spills).
-fn alloc_cell<T: 'static>(
+fn alloc_cell<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: Option<T>,
     vtable: &'static PayloadVTable,
@@ -1011,7 +1067,7 @@ pub enum AttachMiss {
 /// CLOSED -> OPEN in the same cell. No JS or GC allocation before install.
 /// On rejection payload is dropped. Check lifecycle before opening a C resource.
 /// One payload type per family, including across reopen.
-pub fn attach<T: 'static>(
+pub fn attach<T: Payload>(
     value: f64,
     family: &'static NativePayloadFamily,
     payload: T,
@@ -1028,7 +1084,7 @@ pub fn attach<T: 'static>(
     )
 }
 
-fn attach_cell<T: 'static>(
+fn attach_cell<T: Payload>(
     value: f64,
     cell: *mut NativeHandleHeader,
     family: &'static NativePayloadFamily,
@@ -1802,7 +1858,7 @@ pub use links::{link_ref, link_unref};
 /// Unlike [`close`], this accepts an object whose own class id differs from
 /// the native base family.  The typed probe is what proves that the attached
 /// cell belongs to `family`; a foreign native cell is never disposed.
-pub fn close_attached<T: 'static>(value: f64, family: &NativePayloadFamily) -> bool {
+pub fn close_attached<T: Payload>(value: f64, family: &NativePayloadFamily) -> bool {
     if unsafe { payload_mut_attached::<T>(value, family) }.is_err() {
         return false;
     }

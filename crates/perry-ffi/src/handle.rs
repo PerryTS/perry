@@ -487,7 +487,13 @@ impl<'a> GcRootVisitor<'a> {
 /// `T` must be `Send + Sync + 'static` — the registry is shared
 /// across threads (tokio workers may resolve promises that touch
 /// handle data while the main thread is also touching it).
+///
+/// This is an allocation point: a handle trace the registry owes runs here,
+/// before the registration, as a cell allocation may collect. Hold no lock a
+/// root scanner takes, and root a JS value whose only copy lies in native heap
+/// memory.
 pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
+    crate::handle_lifecycle::birth_point();
     crate::event_pump::ensure_handle_tick_hook_registered();
     ensure_handle_exists_probe_registered();
     crate::handle_lifecycle::note_registration();

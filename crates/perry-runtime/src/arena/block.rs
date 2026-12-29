@@ -1392,6 +1392,12 @@ impl Drop for ArenaBorrowGuard {
     }
 }
 
+/// Fixtures and the R-RELEASE-FREE assertion: arena borrows open on this thread.
+#[cfg(test)]
+pub(crate) fn arena_borrow_depth() -> u32 {
+    ARENA_BORROW_DEPTH.with(Cell::get)
+}
+
 #[inline(always)]
 fn note_gc_trigger_arena_borrow_depth() {
     #[cfg(test)]

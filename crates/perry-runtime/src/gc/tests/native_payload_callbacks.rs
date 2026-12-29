@@ -23,6 +23,10 @@ struct Probe {
     link: Option<OwnerLink>,
     worker_observations: Option<std::sync::Arc<[AtomicUsize; 2]>>,
 }
+/// A fixture whose drop reports to shared counters.
+impl crate::native_payload::Payload for Probe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 impl Drop for Probe {
     fn drop(&mut self) {
         DROPS.fetch_add(1, Ordering::SeqCst);

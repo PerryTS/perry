@@ -1175,6 +1175,10 @@ pub fn try_lower_extern_func_call(
         // one. Each such argument is converted, in order, into its own rooted
         // slot, and the pointers are read back in the pass below, after the
         // last conversion. A string literal is already a heap string.
+        // A native library may create a native handle in any call, and no
+        // effects table speaks for its symbols: the release point stands here,
+        // before the arguments take their raw forms.
+        ctx.block().native_entry();
         let mut pending = coercions.iter().filter(|c| c.is_some()).count();
         let mut coerced: Vec<Option<crate::rooting::EmittedValue>> = Vec::with_capacity(args.len());
         for (stage, coercion) in staged.iter().zip(coercions.iter()) {

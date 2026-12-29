@@ -231,9 +231,15 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     // (`host_precise_safepoint`). Only mid-allocation blocks them: an open
     // budgeted cycle, a root lock or an unsafe zone blocks a collection, not
     // the program, and a drop is program work (blocking on the budgeted guard
-    // let a long cycle pile up thousands of owed drops).
+    // let a long cycle pile up thousands of owed drops). A foreign release
+    // also waits for a no-collect region or a root lock above to close: those
+    // are runtime frames that hold state (R-RELEASE-FREE).
     if GC_FLAGS.with(Cell::get) & GC_FLAG_IN_ALLOC == 0 {
-        crate::native_handle::drain_deferred_releases();
+        if foreign_release_point_is_free() {
+            crate::native_handle::drain_deferred_releases();
+        } else {
+            drain_leaf_releases_and_rearm();
+        }
     }
     handled
 }
@@ -411,9 +417,29 @@ pub(crate) fn arm_precise_safepoint() {
 }
 
 crate::perry_thread_local! {
-    /// True while [`serve_owed_at_allocation_point`] runs owed releases: a
-    /// release that allocates does not start a second drain below the first.
+    /// True while [`serve_owed_at_allocation_point`] or
+    /// [`compiled_allocation_point`] runs owed releases: a release that
+    /// allocates does not start a second drain below the first.
     static SERVING_OWED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The part of R-RELEASE-FREE (`native_handle::drain_foreign_releases`) the
+/// runtime can read: not inside an allocation, not inside a no-collect region
+/// and not under a root lock, each of which is a runtime frame above that
+/// holds state. That no OTHER runtime frame holds a borrow or a lock is not
+/// readable; it holds by where the callers of the foreign drain stand.
+pub(crate) fn foreign_release_point_is_free() -> bool {
+    GC_FLAGS.with(Cell::get) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) == 0
+        && GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() == 0)
+}
+
+/// Leaf releases at a point where a foreign release may not run; what is left
+/// of either kind stays owed.
+pub(crate) fn drain_leaf_releases_and_rearm() {
+    crate::native_handle::drain_leaf_releases();
+    if crate::native_handle::deferred_releases_pending() {
+        arm_precise_safepoint();
+    }
 }
 
 #[cfg(test)]
@@ -426,6 +452,27 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn test_sabotage_scan_service(on: bool) {
     SCAN_SERVICE_SABOTAGED.with(|sabotaged| sabotaged.set(on));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the release-kind fixtures: every allocation slow path runs
+    /// foreign releases too, whatever frame entered it.
+    static RELEASE_KIND_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn test_sabotage_release_kind(on: bool) {
+    RELEASE_KIND_SABOTAGED.with(|sabotaged| sabotaged.set(on));
+}
+
+/// Fixtures: the allocation slow path as compiled code enters it
+/// (`js_inline_arena_slow_alloc`): the compiled entry's first statement, then
+/// one evaluated slow path.
+#[cfg(test)]
+pub(crate) fn test_compiled_allocation_slow_path() {
+    compiled_allocation_point();
+    super::gc_check_trigger_evaluate_from();
 }
 
 /// Fixtures: is work owed to the precise safepoint on this thread?
@@ -455,12 +502,19 @@ pub(crate) fn test_allocation_slow_path() {
 /// the collection the request asked for has run above (in scan mode the
 /// allocation point collects whatever the trigger ladder finds due, it never
 /// defers), so what is left is to retire the request and to run the releases
-/// collections queued (`native_handle::finalize_native_handle_for_gc`). A
-/// release is foreign code (a C finalizer, a Rust payload's drop) that may
-/// allocate and collect, so it runs here, outside the collection's entry, on
-/// the owning thread, and never inside an allocation, a no-collect region or
-/// under a root lock: then the request stays owed and the next slow path
-/// evaluates again. The microtask and event-loop boundaries serve it as before.
+/// collections queued (`native_handle::finalize_native_handle_for_gc`).
+///
+/// Only LEAF releases run here (`native_payload::ReleaseKind`): this slow path
+/// is entered by any runtime function that allocates (a JSON parse, a Map that
+/// grows, the closing brace of a no-collect region), and such a frame may hold
+/// a borrow, a lock or a half-updated table. A leaf release frees its own
+/// memory and cannot reach any of that; it runs outside the collection's
+/// entry, on the owning thread, and never inside an allocation, a no-collect
+/// region or under a root lock: then the request stays owed and the next slow
+/// path evaluates again. A FOREIGN release stays owed (the request stays
+/// armed) until a point with no runtime frame above: the microtask and
+/// event-loop boundaries, a runtime loop's safepoint, or the slow path
+/// compiled code enters itself ([`compiled_allocation_point`]).
 #[cold]
 #[inline(never)]
 pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
@@ -478,8 +532,109 @@ pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
     }
     set_safepoint_pending(false);
     SERVING_OWED.with(|serving| serving.set(true));
-    crate::native_handle::drain_deferred_releases();
+    crate::native_handle::drain_leaf_releases();
+    #[cfg(test)]
+    if RELEASE_KIND_SABOTAGED.with(Cell::get) {
+        crate::native_handle::test_drain_foreign_releases_anywhere();
+    }
     SERVING_OWED.with(|serving| serving.set(false));
+    // A remainder of the leaf batch, and every foreign release: still owed.
+    if crate::native_handle::deferred_releases_pending() {
+        arm_precise_safepoint();
+    }
+}
+
+/// Scan targets: the first statement of the allocation slow path that compiled
+/// code calls on an inline miss (`js_inline_arena_slow_alloc`). No runtime
+/// function calls that symbol (the runtime's own allocators enter
+/// `arena::inline::slow_alloc_shared` and the allocators below it), so the
+/// frame above is compiled code: it holds JS values, which the scan reads, and
+/// no runtime borrow, lock or half-made update. This is where the FOREIGN
+/// releases run for code that reaches no microtask boundary. Compiled code a
+/// runtime function called back (an array callback) is the case a compiled
+/// loop poll served before scan targets had none.
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline(always)]
+pub(crate) fn compiled_allocation_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+        serve_foreign_at_compiled_allocation();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn serve_foreign_at_compiled_allocation() {
+    #[cfg(test)]
+    if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    if SERVING_OWED.with(Cell::get)
+        || !crate::native_handle::foreign_releases_pending()
+        || !foreign_release_point_is_free()
+    {
+        return;
+    }
+    SERVING_OWED.with(|serving| serving.set(true));
+    crate::native_handle::drain_foreign_releases();
+    SERVING_OWED.with(|serving| serving.set(false));
+    // The request stays armed: the slow path this call opens evaluates (the
+    // arming retired the watermark) and retires it when nothing is left.
+}
+
+/// Scan targets, R-RELEASE-ENTRY. A loop that creates foreign native handles
+/// without an inline allocation and without a microtask boundary owes their
+/// releases to no other point: the births are external births entered from
+/// runtime frames, which run leaf releases only. Two places therefore run the
+/// owed foreign releases before native code that can create a handle:
+///
+/// - compiled code, directly before it calls such a runtime symbol by name
+///   (`Entry::births_native` of the archive's effects table), through
+///   [`js_gc_native_entry`];
+/// - the runtime's one ladder for a call of a native function VALUE
+///   (`closure::dispatch::calln`), through [`value_call_point`]: a callback a
+///   built-in runs, a promise reaction, a bound or by-name method.
+///
+/// Why the first is free: the symbol is called by compiled code alone, so the
+/// frame above holds JS values, which the scan reads, and no runtime borrow,
+/// lock or half-made update; and the compiled caller already assumes that the
+/// call it is about to make runs arbitrary code, so it holds no fact a release
+/// could break.
+///
+/// Why the second is free: whoever calls a function value lets it run
+/// anything. Had the callee been a compiled function, the points in its body
+/// would have run the same releases under the same frames.
+///
+/// Both check a no-collect region and a root lock further up
+/// ([`foreign_release_point_is_free`]). What is owed here was queued by a
+/// collection that found the cell dead: no argument already evaluated for the
+/// call can name it. A release that allocates may collect; the arguments are
+/// in the frames the scan reads.
+///
+/// The request stays armed (other work may be owed to the precise safepoint):
+/// the next evaluated allocation slow path retires it.
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline(always)]
+pub(crate) fn value_call_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) {
+        serve_foreign_at_value_call();
+    }
+}
+
+/// The out-of-line half of [`value_call_point`]. The effects analyzer finds
+/// the call ladder by this name (`perry-gc-effects`, `native_births.rs`).
+#[cold]
+#[inline(never)]
+fn serve_foreign_at_value_call() {
+    if crate::pheap::scan::scanning() {
+        serve_foreign_at_compiled_allocation();
+    }
+}
+
+/// See [`value_call_point`]. No runtime, stdlib or extension function calls
+/// this symbol: the frame above is compiled code.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_gc_native_entry() {
+    compiled_allocation_point();
 }
 
 /// Scan targets: the allocation slow path of an external birth (a byte store's
@@ -497,13 +652,14 @@ pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
 #[inline]
 pub(crate) fn external_birth_point() {
     if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
-        owed_at_external_birth();
+        evaluate_at_external_birth();
     }
 }
 
+/// One evaluated allocation slow path for a birth that has none of its own.
 #[cold]
 #[inline(never)]
-fn owed_at_external_birth() {
+pub(crate) fn evaluate_at_external_birth() {
     #[cfg(test)]
     if SCAN_SERVICE_SABOTAGED.with(Cell::get) {
         return;

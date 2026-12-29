@@ -188,9 +188,17 @@ thread_local! {
 pub struct AsyncHookPayload {
     index: usize,
 }
+/// Its drop retires the hook in this thread's hook registry.
+impl crate::native_payload::Payload for AsyncHookPayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 pub struct AsyncResourcePayload {
     ids: AsyncResourceIds,
+}
+/// Two ids.
+impl crate::native_payload::Payload for AsyncResourcePayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
 }
 
 impl Drop for AsyncHookPayload {

@@ -47,7 +47,7 @@ without choosing an order from the error's name or code.
 The build appends `throw_class` and `passes` columns to every sidecar row:
 
 ```text
-symbol  class  throws  throw_class  passes
+symbol  class  throws  throw_class  passes  births_native
 ```
 
 The first three columns keep their existing meaning. `throw_class` bounds

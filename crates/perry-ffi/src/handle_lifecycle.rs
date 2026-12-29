@@ -64,6 +64,7 @@ type Mark = extern "C" fn(u64, *mut c_void);
 // gets inert definitions below instead; see `handle.rs` for the same split.
 #[cfg(not(all(test, not(feature = "runtime-link"))))]
 unsafe extern "C" {
+    fn perry_ffi_gc_handle_birth_point();
     fn perry_ffi_gc_request_handle_collection();
     fn perry_ffi_gc_register_pool_handle_trace(
         phase: extern "C" fn(u32) -> bool,
@@ -72,6 +73,10 @@ unsafe extern "C" {
     fn perry_ffi_gc_register_pool_handle_liveness(is_live: extern "C" fn(u64) -> bool);
     fn perry_ffi_gc_thread_is_mutator() -> bool;
 }
+
+#[cfg(all(test, not(feature = "runtime-link")))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn perry_ffi_gc_handle_birth_point() {}
 
 #[cfg(all(test, not(feature = "runtime-link")))]
 #[unsafe(no_mangle)]
@@ -444,6 +449,16 @@ pub fn note_registration() {
     }
     EPOCH.with(|epoch| epoch.borrow_mut().note_request());
     request_full_trace();
+}
+
+/// Runs a handle trace this mutator owes ([`request_full_trace`]): the
+/// allocation point of a registration, which allocates no cell. Called with no
+/// registry lock held. The reserve functions do not pass here: the event loop
+/// reserves connection ids under a borrow of its own tables, and its boundary
+/// serves the request.
+#[inline]
+pub(crate) fn birth_point() {
+    unsafe { perry_ffi_gc_handle_birth_point() };
 }
 
 /// Ask for a full trace at the next safe poll. Never collects synchronously.

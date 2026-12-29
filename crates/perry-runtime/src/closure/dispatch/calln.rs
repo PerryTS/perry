@@ -43,6 +43,10 @@ macro_rules! closure_call_dispatch {
             if let Some(entry) = info.call_entry() {
                 return unsafe { crate::closure::body_call::call_entry_cells(closure, entry, this, &[$(std::cell::UnsafeCell::new($a)),*]) };
             }
+            // The out-of-line ladder ran the point before it came here.
+            if checked.is_none() {
+                crate::gc::value_call_point();
+            }
             match resolve_strategy(info).kind() {
                 DispatchKind::BoundMethod => unsafe {
                     dispatch_bound_method(closure, this, &[$($a),*])
@@ -173,10 +177,13 @@ macro_rules! closure_call_entry {
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         #[inline(never)]
         extern $abi fn $slow(closure: *const ClosureHeader, this: JsThis $(, $a: f64)*) -> f64 {
+            // Owed foreign releases run before native code that may create
+            // more (R-RELEASE-ENTRY). `closure` and the arguments are in this
+            // frame.
+            crate::gc::value_call_point();
             // The entry validated this exact live closure and declined its
-            // plain call before tail-jumping here. No allocation, safepoint
-            // or user code separates that proof from this immutable info
-            // load, so neither admission needs to be repeated.
+            // plain call before tail-jumping here. A cell does not move and its
+            // info is immutable, so neither admission needs to be repeated.
             let info = unsafe { &*(*closure).info };
             native_bound_call!(closure, info; $($a),*);
             $dispatch(closure, this $(, $a)*, Some(info))
@@ -319,6 +326,7 @@ pub(super) unsafe fn dispatch_body_slice(
         }
         return crate::closure::body_call::call_entry_slice(closure, entry, this, args);
     }
+    crate::gc::value_call_point();
     match resolve_strategy(info).kind() {
         DispatchKind::BoundMethod => dispatch_bound_method(closure, this, args),
         DispatchKind::BoundFunction => dispatch_bound_function(closure, args),

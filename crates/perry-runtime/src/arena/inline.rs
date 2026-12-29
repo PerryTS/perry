@@ -85,6 +85,12 @@ crate::cteval!(pure);
 /// Returns the raw pointer (the codegen writes the GcHeader at this
 /// address and the ObjectHeader at +8 — same layout the inline path
 /// produces).
+///
+/// This symbol is compiled code's alone: a runtime function that needs the
+/// same allocation enters [`slow_alloc_shared`] or the allocators below it.
+/// That is what lets its first statement run the foreign native releases a
+/// scan target owes (`gc::compiled_allocation_point`): the caller is compiled
+/// code, which holds no runtime state.
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_slow_alloc(
@@ -92,6 +98,7 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     size: usize,
     align: usize,
 ) -> *mut u8 {
+    crate::gc::compiled_allocation_point();
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
@@ -122,6 +129,7 @@ extern "C" fn js_inline_arena_slow_alloc_from(
 ) -> *mut u8 {
     let origin = crate::gc::WalkOrigin { pc, sp, fp };
     let _origin = crate::gc::EntryWalkOrigin::enter(&origin);
+    crate::gc::compiled_allocation_point();
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 

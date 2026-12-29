@@ -381,6 +381,7 @@ static LATCH_PROBE_VTABLE: crate::native_payload::PayloadVTable =
     crate::native_payload::PayloadVTable {
         drop: drop_latch_probe,
         stream: None,
+        release: crate::native_payload::ReleaseKind::Leaf,
     };
 
 /// The actual link_ref path retains a movable owner without bringing back the

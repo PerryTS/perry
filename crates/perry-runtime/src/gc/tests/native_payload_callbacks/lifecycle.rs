@@ -89,6 +89,10 @@ fn l5_teardown_finalized_cell_cannot_attach() {
 // must never install this under Probe's retained drop thunk.
 const PROBE_WORDS: usize = std::mem::size_of::<Probe>() / std::mem::size_of::<usize>();
 struct OtherProbe([usize; PROBE_WORDS]);
+/// Plain words.
+impl crate::native_payload::Payload for OtherProbe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 impl Drop for OtherProbe {
     fn drop(&mut self) {
         CALLS.fetch_add(self.0[0], Ordering::SeqCst);

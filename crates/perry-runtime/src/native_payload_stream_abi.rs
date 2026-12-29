@@ -13,7 +13,7 @@ use crate::native_payload::PayloadVTable;
 use crate::node_stream::native_hooks::{StepIn, StepOut, StreamHooks};
 
 /// Revision of this ABI. Bumped with any signature or layout change.
-pub const PERRY_STREAM_ABI_VERSION: u8 = 2;
+pub const PERRY_STREAM_ABI_VERSION: u8 = 3;
 
 pub(crate) const fn stream_abi_layout() -> u64 {
     use std::mem::{offset_of, size_of};

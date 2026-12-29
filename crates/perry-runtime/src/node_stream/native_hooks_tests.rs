@@ -34,6 +34,10 @@ pub(crate) struct Rot13 {
     final_done: bool,
     reserve: usize,
 }
+/// A fixture codec.
+impl crate::native_payload::Payload for Rot13 {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for Rot13 {
     fn drop(&mut self) {
@@ -1224,6 +1228,10 @@ fn every_stream_sabotage_makes_its_witness_red() {
 // ─── test seams for the gc witnesses ──────────────────────────────────────
 
 struct LazyCodec;
+/// No state.
+impl crate::native_payload::Payload for LazyCodec {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 unsafe extern "C" fn lazy_step(_: *mut std::ffi::c_void, input: &StepIn, output: &mut StepOut) {
     output.consumed = input.len;
     output.status = if input.op == StreamOp::FINAL {

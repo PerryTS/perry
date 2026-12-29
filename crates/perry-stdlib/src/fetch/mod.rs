@@ -254,6 +254,8 @@ fn forbidden_header_failure(
 }
 
 fn alloc_fetch_handle_id() -> usize {
+    // An owed handle trace runs here: no registry guard may be held.
+    perry_runtime::gc::handle_birth_point();
     let recycled = FREE_FETCH_HANDLE_IDS.lock().unwrap().pop();
     let id = match recycled {
         Some(id) => id,

@@ -86,6 +86,8 @@ pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
 pub(crate) fn register_with_identity<T: 'static + Send + Sync>(
     make: impl FnOnce(Handle) -> T,
 ) -> Handle {
+    // An owed handle trace runs here: no lock a root scanner takes may be held.
+    perry_runtime::gc::handle_birth_point();
     let identity = match begin_common_registration() {
         Ok(identity) => identity,
         Err(error) => {
@@ -97,7 +99,8 @@ pub(crate) fn register_with_identity<T: 'static + Send + Sync>(
 }
 
 /// [`register_handle`] for a caller with no JavaScript frame to throw into:
-/// `None` when the shared band is exhausted.
+/// `None` when the shared band is exhausted. The event loop calls it, whose
+/// boundary serves an owed handle trace: no birth point here.
 pub(crate) fn try_register_handle<T: 'static + Send + Sync>(value: T) -> Option<Handle> {
     let Ok(identity) = begin_common_registration() else {
         perry_ffi::handle_lifecycle::request_full_trace();
@@ -136,6 +139,8 @@ pub(crate) fn drop_handles_where<T: 'static + Send + Sync>(select: impl Fn(&T) -
 /// cipher, a string decoder. A payload that later gains id-keyed native state
 /// must call [`retain_strongly`] first.
 pub fn register_reclaimable_handle<T: 'static + Send + Sync>(value: T) -> Handle {
+    // As in `register_with_identity`.
+    perry_runtime::gc::handle_birth_point();
     let identity = match begin_common_registration() {
         Ok(identity) => identity,
         Err(error) => {

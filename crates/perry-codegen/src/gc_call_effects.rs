@@ -99,6 +99,8 @@ pub(crate) struct RuntimeFacts {
     pub(crate) class: RuntimeClass,
     /// A call can unwind (reach `js_throw`, a raise, JS or an unaudited callee).
     pub(crate) throws: bool,
+    /// A call can create a native payload cell (`Entry::births_native`).
+    pub(crate) births_native: bool,
 }
 
 /// Symbols the archives cannot speak for, each with its reason. Kept tiny on
@@ -127,6 +129,11 @@ pub(crate) const OVERRIDES: &[(&str, GcCallEffect, &str)] = &[
         "Codegen-defined shared birth: only slow_alloc can collect; initialization and seeding are leaf",
     ),
 ];
+
+/// The runtime symbol compiled code calls before a native call that may
+/// create a native payload cell (R-RELEASE-ENTRY, `gc/policy/safepoint.rs`): one load and one
+/// branch inside it when nothing is owed. Compiled code is its only caller.
+pub(crate) const NATIVE_ENTRY: &str = "js_gc_native_entry";
 
 /// The runtime call-effect facts one compilation reads.
 ///
@@ -192,6 +199,7 @@ impl GcEffects {
                     RuntimeFacts {
                         class,
                         throws: e.throws,
+                        births_native: e.births_native,
                     },
                 )
             })
@@ -258,6 +266,29 @@ impl GcEffects {
         self.rows.get(name).is_none_or(|f| f.throws)
     }
 
+    /// R-RELEASE-ENTRY: whether compiled code runs the foreign native
+    /// releases it owes ([`NATIVE_ENTRY`]) directly before a call of `name`:
+    /// the archive's table says the call can create a native payload cell
+    /// before it reaches a release point of its own, or no row of the archive
+    /// speaks for the symbol an extension crate defines. Only a call that may
+    /// re-enter counts (every cell birth is one): the caller already holds
+    /// nothing across it that arbitrary code could break. With no table at all
+    /// every runtime symbol may be one.
+    pub(crate) fn enters_native_birth(&self, name: &str) -> bool {
+        if name == NATIVE_ENTRY || !name.starts_with("js_") {
+            return false;
+        }
+        let row = self.rows.get(name);
+        if row.is_some_and(|f| f.births_native && f.class == RuntimeClass::Reenters) {
+            return true;
+        }
+        match row {
+            Some(f) if f.class != RuntimeClass::Reenters => false,
+            None if self.rows.is_empty() => name != "js_gc_loop_safepoint",
+            _ => crate::ext_registry::well_known_owner_for_symbol(name).is_some(),
+        }
+    }
+
     /// Classify one direct LLVM callee name, without the leading `@`.
     pub(crate) fn classify_direct_callee(&self, name: &str) -> GcCallEffect {
         if let Some(&(_, effect, _)) = OVERRIDES.iter().find(|(n, _, _)| *n == name) {
@@ -296,7 +327,10 @@ fn digest_of(rows: &HashMap<String, RuntimeFacts>) -> u64 {
     sorted.sort_by(|a, b| a.0.cmp(b.0));
     for (sym, f) in sorted {
         eat(&mut h, sym.as_bytes());
-        eat(&mut h, &[f.class as u8, u8::from(f.throws)]);
+        eat(
+            &mut h,
+            &[f.class as u8, u8::from(f.throws), u8::from(f.births_native)],
+        );
     }
     eat(&mut h, b"overrides");
     for (name, effect, _) in OVERRIDES {
@@ -339,8 +373,15 @@ pub(crate) fn table_from_rows(text: &str) -> GcEffects {
             _ => panic!("test table line {}: bad throws", n + 1),
         };
         assert!(
-            rows.insert(sym.to_string(), RuntimeFacts { class, throws })
-                .is_none(),
+            rows.insert(
+                sym.to_string(),
+                RuntimeFacts {
+                    class,
+                    throws,
+                    births_native: false
+                }
+            )
+            .is_none(),
             "test table line {}: duplicate {sym}",
             n + 1
         );

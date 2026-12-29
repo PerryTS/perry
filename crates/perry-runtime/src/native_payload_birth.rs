@@ -47,7 +47,7 @@ macro_rules! birth_memo {
 
 /// The site's instance with its JS state, born in the recorded final shapes
 /// when the memo still names them, else built key by key and recorded.
-pub(super) fn alloc_born<T: 'static>(
+pub(super) fn alloc_born<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -140,7 +140,7 @@ pub(super) fn alloc_born<T: 'static>(
 
 /// [`alloc_born`] for an instance with no own key but its payload and no JS
 /// state: the memo's high half records the instance's ShapeId.
-pub(super) fn alloc_payload_only<T: 'static>(
+pub(super) fn alloc_payload_only<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,
@@ -184,7 +184,7 @@ pub(super) fn alloc_payload_only<T: 'static>(
 /// receivers (`proto_validity::mark_exotic_read_receiver`). The memo's low
 /// half records the shape that mark reaches from the recorded birth shape, so
 /// a later birth is stamped with it instead of transitioning to it.
-pub(super) fn alloc_payload_only_exotic_read<T: 'static>(
+pub(super) fn alloc_payload_only_exotic_read<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,

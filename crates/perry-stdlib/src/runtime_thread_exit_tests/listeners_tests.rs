@@ -176,6 +176,11 @@ fn thread_exit_clears_the_global_this_root_slot_it_wrote() {
 #[test]
 fn thread_exit_drops_the_socket_owned_tls_state() {
     struct Probe(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    /// A fixture whose drop reports to a shared counter.
+    impl perry_runtime::native_payload::Payload for Probe {
+        const RELEASE: perry_runtime::native_payload::ReleaseKind =
+            perry_runtime::native_payload::ReleaseKind::Foreign;
+    }
     impl Drop for Probe {
         fn drop(&mut self) {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
