@@ -1536,16 +1536,6 @@ fn collect_module_one(
     let mut unresolved_static: Vec<perry_hir::Import> = Vec::new();
     // Process imports and update their resolved paths and module kinds
     for import in &mut hir_module.imports {
-        if import.source == "perry/ui"
-            && import.specifiers.iter().any(|specifier| {
-                matches!(specifier, perry_hir::ImportSpecifier::Named { imported, .. } if imported == "AdBanner")
-            })
-        {
-            anyhow::bail!(
-                "`AdBanner` of `perry/ui`, imported by {}, was removed because it never showed ads.",
-                canonical.display()
-            );
-        }
         // The CommonJS support module: written by the walk once the graph is
         // complete (`walk::write_cjs_support`), so it is not queued here.
         if import.source == super::cjs_wrap::support::SPECIFIER {

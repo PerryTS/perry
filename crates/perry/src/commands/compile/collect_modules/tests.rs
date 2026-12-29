@@ -959,8 +959,8 @@ fn an_import_of_the_removed_ads_says_that_they_were_removed() {
             &VerboseProgress::new(OutputFormat::Json, 0),
             None,
         )
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+        let error = format!("{error:#}");
         assert!(
             error.contains("was removed because it never showed ads"),
             "{error}"
