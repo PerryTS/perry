@@ -213,17 +213,6 @@ fn reads_generated(source: &str, specifier: &ast::ImportSpecifier) -> bool {
     }
 }
 
-/// The specifiers of an `export .. from` that read the generated module.
-fn forwards_generated(source: &str, specifier: &ast::ExportSpecifier) -> bool {
-    match specifier {
-        ast::ExportSpecifier::Namespace(_) => source == UPDATER,
-        ast::ExportSpecifier::Named(named) => {
-            !named.is_type_only && in_typescript(source, export_name(&named.orig))
-        }
-        ast::ExportSpecifier::Default(_) => false,
-    }
-}
-
 /// A native namespace import denotes the ESM namespace, while a default or
 /// named import keeps its existing native binding. Split mixed declarations
 /// (`import value, * as ns from 'fs'`) so each takes its ordinary path.
@@ -253,33 +242,20 @@ pub(super) fn rewrite_static(
             continue;
         }
         if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(export)) = item {
-            let source = export.src.as_ref().and_then(|src| src.value.as_str());
-            let Some(source) = source.filter(|_| !export.type_only) else {
-                continue;
-            };
-            let (moved, kept): (Vec<_>, Vec<_>) = export
-                .specifiers
-                .iter()
-                .cloned()
-                .partition(|specifier| forwards_generated(source, specifier));
-            if moved.is_empty() {
+            // An importer of the re-export needs a function value, also of a
+            // native function.
+            let from_updater = export.src.as_ref().is_some_and(|src| src.value == UPDATER);
+            if export.type_only || !from_updater {
                 continue;
             }
-            let path = materialize(cache_dir, source)?;
+            let path = materialize(cache_dir, UPDATER)?;
             let rewritten = replacement.get_or_insert_with(|| module.clone());
-            let mut target = export.clone();
-            target.specifiers = moved;
+            let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(target)) =
+                &mut rewritten.body[index]
+            else {
+                unreachable!()
+            };
             target.src = Some(Box::new(path.to_string_lossy().as_ref().into()));
-            let target = ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(target));
-            if kept.is_empty() {
-                rewritten.body[index] = target;
-            } else {
-                let mut native = export.clone();
-                native.specifiers = kept;
-                rewritten.body[index] =
-                    ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(native));
-                rewritten.body.push(target);
-            }
             continue;
         }
         let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
@@ -493,7 +469,7 @@ mod tests {
             ),
             (
                 "export { markHealthy, relaunch } from 'perry/updater';",
-                vec![native, "generated"],
+                vec!["generated"],
             ),
             ("export * from 'perry/updater';", vec!["generated"]),
             ("export * as u from 'perry/updater';", vec!["generated"]),

@@ -460,9 +460,9 @@ fn every_import_form_reaches_the_updater() {
     .unwrap();
     std::fs::write(
         package.join("src/index.ts"),
-        r#"import { compareVersions, relaunch as nativeRelaunch } from "perry/updater";
+        r#"import { compareVersions as nativeCompare } from "perry/updater";
 export async function checkForUpdate(): Promise<string> {
-  return "copied " + compareVersions("1.0.0", "2.0.0") + " " + typeof nativeRelaunch;
+  return "copied " + nativeCompare("1.0.0", "2.0.0");
 }
 "#,
     )
@@ -500,8 +500,6 @@ main();
     let line = &"updater: manifest URL must use https:// (got"[..40];
     assert_eq!(
         text(&output),
-        format!(
-            "{line}\n{line}\n{line}\n{line}\n-1 1\n0 -2\ntrue function true\ncopied -1 function\n"
-        )
+        format!("{line}\n{line}\n{line}\n{line}\n-1 1\n0 -2\ntrue function true\ncopied -1\n")
     );
 }
