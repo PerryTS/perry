@@ -78,11 +78,11 @@ pub(crate) fn install_image_environment(entries: Option<Vec<(String, String)>>) 
 }
 
 // ── env_misc re-exports (preserve `crate::process::*` paths) ────────────────
+#[cfg(windows)]
+pub(crate) use env_misc::end_process_now;
 #[cfg(target_family = "wasm")]
 pub(crate) use env_misc::run_exit_sequence_with_listeners;
 pub(crate) use env_misc::store_exit_code;
-#[cfg(windows)]
-pub(crate) use env_misc::end_process_now;
 pub use env_misc::{
     is_process_env_object, is_process_env_ptr, js_getenv, js_getenv_value, js_process_abort,
     js_process_active_resources_info, js_process_add_uncaught_exception_capture_callback,
