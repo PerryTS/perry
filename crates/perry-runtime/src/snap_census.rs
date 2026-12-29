@@ -990,6 +990,23 @@ macro_rules! census_inputs {
     ($($code:tt)*) => {};
 }
 
+/// Run a closure that reads an input of the host. The instruments cohort records its arguments
+/// and its result under the name.
+#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+#[macro_export]
+macro_rules! census_input_call {
+    ($operation:literal, $arguments:expr, $call:expr) => {
+        $crate::snap_census::input_call($operation, &format!("{:?}", $arguments), $call)
+    };
+}
+#[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
+#[macro_export]
+macro_rules! census_input_call {
+    ($operation:literal, $arguments:expr, $call:expr) => {
+        ($call)()
+    };
+}
+
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(crate) fn record_scope() -> impl Drop {
     runner::input_record::Scope::enter()

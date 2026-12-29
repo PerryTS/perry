@@ -39,7 +39,10 @@ extern "C" fn webcrypto_digest_settle(
 /// `algorithm` is "SHA-1" / "SHA-256" / "SHA-384" / "SHA-512" (string)
 /// or `{ name: "SHA-256" }`. Unknown algorithms reject with a TypeError.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_digest(algo_bits: f64, data_bits: f64) -> *mut Promise {
+pub(crate) unsafe extern "C" fn js_webcrypto_digest(
+    algo_bits: f64,
+    data_bits: f64,
+) -> *mut Promise {
     rejecting(|| digest(algo_bits, data_bits))
 }
 

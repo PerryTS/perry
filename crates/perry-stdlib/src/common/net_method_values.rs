@@ -174,57 +174,73 @@ fn net_block_list_method_name(prop: &str) -> Option<&'static [u8]> {
 ))]
 pub(crate) fn dispatch_property(handle: i64, property_name: &str) -> Option<f64> {
     if let Some(name) = net_socket_method_name(property_name)
-        && unsafe { js_ext_net_is_socket_handle(handle) } != 0
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_socket_handle(handle) } != 0
     {
         return Some(bind_handle_method(handle, name));
     }
 
     if let Some(name) = net_server_method_name(property_name)
-        && unsafe { js_ext_net_is_server_handle(handle) } != 0
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_server_handle(handle) } != 0
     {
         return Some(bind_handle_method(handle, name));
     }
 
     if let Some(name) = net_block_list_method_name(property_name)
-        && unsafe { js_ext_net_is_block_list_handle(handle) } != 0
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_block_list_handle(handle) } != 0
     {
         return Some(bind_handle_method(handle, name));
     }
 
-    if property_name == "listening" && unsafe { js_ext_net_is_server_handle(handle) } != 0 {
-        return Some(unsafe { js_net_server_get_listening(handle) });
-    }
-
-    if matches!(property_name, "maxConnections" | "dropMaxConnection")
-        && unsafe { js_ext_net_is_server_handle(handle) } != 0
+    if property_name == "listening"
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_server_handle(handle) } != 0
     {
-        return Some(match property_name {
-            "maxConnections" => unsafe { js_net_server_get_max_connections(handle) },
-            _ => unsafe { js_net_server_get_drop_max_connection(handle) },
+        return Some(unsafe {
+            crate::common::wrapper_imports::js_net_server_get_listening(handle)
         });
     }
 
-    if property_name == "rules" && unsafe { js_ext_net_is_block_list_handle(handle) } != 0 {
-        let arr = unsafe { js_net_block_list_rules(handle) };
+    if matches!(property_name, "maxConnections" | "dropMaxConnection")
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_server_handle(handle) } != 0
+    {
+        return Some(match property_name {
+            "maxConnections" => unsafe {
+                crate::common::wrapper_imports::js_net_server_get_max_connections(handle)
+            },
+            _ => unsafe {
+                crate::common::wrapper_imports::js_net_server_get_drop_max_connection(handle)
+            },
+        });
+    }
+
+    if property_name == "rules"
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_block_list_handle(handle) } != 0
+    {
+        let arr = unsafe { crate::common::wrapper_imports::js_net_block_list_rules(handle) };
         return Some(perry_runtime::js_nanbox_pointer(arr as i64));
     }
 
     if matches!(property_name, "address" | "family" | "port" | "flowlabel")
-        && unsafe { js_ext_net_is_socket_address_handle(handle) } != 0
+        && unsafe { crate::common::wrapper_imports::js_ext_net_is_socket_address_handle(handle) }
+            != 0
     {
         return Some(match property_name {
             "address" => unsafe {
                 perry_runtime::value::js_nanbox_string(
-                    js_net_socket_address_get_address(handle) as i64
+                    crate::common::wrapper_imports::js_net_socket_address_get_address(handle)
+                        as i64,
                 )
             },
             "family" => unsafe {
                 perry_runtime::value::js_nanbox_string(
-                    js_net_socket_address_get_family(handle) as i64
+                    crate::common::wrapper_imports::js_net_socket_address_get_family(handle) as i64,
                 )
             },
-            "port" => unsafe { js_net_socket_address_get_port(handle) },
-            _ => unsafe { js_net_socket_address_get_flowlabel(handle) },
+            "port" => unsafe {
+                crate::common::wrapper_imports::js_net_socket_address_get_port(handle)
+            },
+            _ => unsafe {
+                crate::common::wrapper_imports::js_net_socket_address_get_flowlabel(handle)
+            },
         });
     }
 
@@ -241,16 +257,16 @@ pub(crate) unsafe fn dispatch_property_set(handle: i64, property_name: &str, val
         return false;
     }
 
-    if js_ext_net_is_server_handle(handle) == 0 {
+    if crate::common::wrapper_imports::js_ext_net_is_server_handle(handle) == 0 {
         return false;
     }
 
     match property_name {
         "maxConnections" => {
-            js_net_server_set_max_connections(handle, value);
+            crate::common::wrapper_imports::js_net_server_set_max_connections(handle, value);
         }
         "dropMaxConnection" => {
-            js_net_server_set_drop_max_connection(handle, value);
+            crate::common::wrapper_imports::js_net_server_set_drop_max_connection(handle, value);
         }
         _ => {}
     }
@@ -271,7 +287,7 @@ pub(crate) unsafe fn dispatch_external_block_list_method(
         return None;
     }
 
-    if js_ext_net_is_block_list_handle(handle) == 0 {
+    if crate::common::wrapper_imports::js_ext_net_is_block_list_handle(handle) == 0 {
         return None;
     }
 
@@ -299,10 +315,10 @@ pub(crate) unsafe fn dispatch_external_block_list_method(
                 args.len(),
             )
         }
-        "rules" | "toJSON" => js_net_block_list_to_json(handle),
+        "rules" | "toJSON" => crate::common::wrapper_imports::js_net_block_list_to_json(handle),
         "fromJSON" => {
             let value = args.first().copied().unwrap_or_else(undefined);
-            js_net_block_list_from_json(handle, value)
+            crate::common::wrapper_imports::js_net_block_list_from_json(handle, value)
         }
         _ => undefined(),
     };
@@ -321,50 +337,74 @@ pub(crate) unsafe fn dispatch_external_server_method(
 ) -> Option<f64> {
     net_server_method_name(method)?;
 
-    if js_ext_net_is_server_handle(handle) == 0 {
+    if crate::common::wrapper_imports::js_ext_net_is_server_handle(handle) == 0 {
         return None;
     }
 
     let result = match method {
-        "listen" => js_ext_net_server_listen_args(handle, args.as_ptr(), args.len()),
+        "listen" => crate::common::wrapper_imports::js_ext_net_server_listen_args(
+            handle,
+            args.as_ptr(),
+            args.len(),
+        ),
         "close" => {
             let callback = args.first().copied().map(unbox_to_i64).unwrap_or(0);
-            js_net_server_close(handle, callback);
+            crate::common::wrapper_imports::js_net_server_close(handle, callback);
             nanbox_handle(handle)
         }
         "@@__perry_wk_asyncDispose" => {
-            js_net_server_close(handle, 0);
+            crate::common::wrapper_imports::js_net_server_close(handle, 0);
             let promise = perry_runtime::js_promise_resolved(undefined());
             perry_runtime::js_nanbox_pointer(promise as i64)
         }
-        "address" => json_str_to_value(js_net_server_address(handle)),
+        "address" => json_str_to_value(crate::common::wrapper_imports::js_net_server_address(
+            handle,
+        )),
         "on" | "addListener" if args.len() >= 2 => {
-            js_net_server_on(handle, str_arg(args[0]), unbox_to_i64(args[1]));
+            crate::common::wrapper_imports::js_net_server_on(
+                handle,
+                str_arg(args[0]),
+                unbox_to_i64(args[1]),
+            );
             nanbox_handle(handle)
         }
         "once" if args.len() >= 2 => {
-            js_net_server_once(handle, str_arg(args[0]), unbox_to_i64(args[1]));
+            crate::common::wrapper_imports::js_net_server_once(
+                handle,
+                str_arg(args[0]),
+                unbox_to_i64(args[1]),
+            );
             nanbox_handle(handle)
         }
         "off" | "removeListener" if args.len() >= 2 => {
-            js_net_server_remove_listener(handle, str_arg(args[0]), unbox_to_i64(args[1]));
+            crate::common::wrapper_imports::js_net_server_remove_listener(
+                handle,
+                str_arg(args[0]),
+                unbox_to_i64(args[1]),
+            );
             nanbox_handle(handle)
         }
         "removeAllListeners" => {
             let event = args.first().copied().map(str_arg).unwrap_or(0);
-            js_net_server_remove_all_listeners(handle, event);
+            crate::common::wrapper_imports::js_net_server_remove_all_listeners(handle, event);
             nanbox_handle(handle)
         }
         "listenerCount" if !args.is_empty() => {
-            js_net_server_listener_count(handle, str_arg(args[0]))
+            crate::common::wrapper_imports::js_net_server_listener_count(handle, str_arg(args[0]))
         }
-        "eventNames" => json_str_to_value(js_net_server_event_names(handle)),
+        "eventNames" => json_str_to_value(
+            crate::common::wrapper_imports::js_net_server_event_names(handle),
+        ),
         "listeners" if !args.is_empty() => {
-            let arr = js_net_server_listeners(handle, str_arg(args[0]));
+            let arr =
+                crate::common::wrapper_imports::js_net_server_listeners(handle, str_arg(args[0]));
             nanbox_handle(arr)
         }
         "rawListeners" if !args.is_empty() => {
-            let arr = js_net_server_raw_listeners(handle, str_arg(args[0]));
+            let arr = crate::common::wrapper_imports::js_net_server_raw_listeners(
+                handle,
+                str_arg(args[0]),
+            );
             nanbox_handle(arr)
         }
         "ref" | "unref" => nanbox_handle(handle),
@@ -376,7 +416,7 @@ pub(crate) unsafe fn dispatch_external_server_method(
                     callback as *const perry_runtime::ClosureHeader,
                     perry_runtime::closure::plain_call_receiver(),
                     null(),
-                    js_net_server_get_connections(handle),
+                    crate::common::wrapper_imports::js_net_server_get_connections(handle),
                 );
             }
             undefined()
@@ -385,6 +425,3 @@ pub(crate) unsafe fn dispatch_external_server_method(
     };
     Some(result)
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

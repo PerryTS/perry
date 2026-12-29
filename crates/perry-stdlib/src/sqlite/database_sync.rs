@@ -520,13 +520,13 @@ unsafe fn open_db(this: f64, cfg: DbConfig) {
 // ---- construction ------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_database_sync_call(_path: f64, _options: f64) -> f64 {
+pub extern "C" fn js_node_sqlite_database_sync_call(_path: f64, _options: f64) -> f64 {
     throw_construct_required()
 }
 
 /// `new DatabaseSync(path, options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_database_sync_new(
+pub(crate) unsafe extern "C" fn js_node_sqlite_database_sync_new(
     path_value: f64,
     options_value: f64,
 ) -> f64 {
@@ -562,7 +562,7 @@ pub unsafe extern "C" fn js_node_sqlite_database_sync_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_native_dispatch(
+pub(crate) unsafe extern "C" fn js_node_sqlite_native_dispatch(
     method_name_ptr: *const u8,
     method_name_len: usize,
     args_ptr: *const f64,
@@ -1507,7 +1507,7 @@ limit_thunks! {
 /// progress callback runs between steps through `call_from_native` inside
 /// one guard, so a throw or a `close()` from it ends the backup cleanly.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_sqlite_backup(
+pub(crate) unsafe extern "C" fn js_node_sqlite_backup(
     source_db_value: f64,
     path_value: f64,
     options_value: f64,

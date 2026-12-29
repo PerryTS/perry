@@ -28,21 +28,19 @@ mod reader_tests;
 mod rooting_tests;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
-pub(crate) use self::key_object::key_object_jwk;
 use self::{aes::*, hmac::*, jwk::*, key_object::*, pq::*, util::*};
+pub(crate) use self::{jwk::js_webcrypto_import_key, key_object::key_object_jwk};
 
 // Public re-exports preserve the parent module surface for FFI entry points.
-pub use self::{
-    aes::*, digest::*, encapsulation::*, hmac::*, jwk::*, kdf::*, keys::*, public_key::*,
-    supports::*, wrap::*,
-};
+pub use self::encapsulation::*;
+pub(crate) use self::{digest::*, kdf::*, keys::*, public_key::*, supports::*, wrap::*};
 
 /// Dispatcher for captured/dynamic `crypto.subtle.*` calls. Static
 /// `crypto.subtle.method(...)` call sites still lower directly in codegen;
 /// this keeps namespace property reads such as `const subtle = crypto.subtle`
 /// coherent with Node.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_native_dispatch(
+pub(crate) unsafe extern "C" fn js_webcrypto_native_dispatch(
     method_ptr: *const u8,
     method_len: usize,
     args_ptr: *const f64,

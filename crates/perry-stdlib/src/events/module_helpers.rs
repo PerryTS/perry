@@ -44,7 +44,7 @@ extern "C" fn events_abort_listener_dispose(
 /// `events.addAbortListener(signal, listener)` — attach listener to AbortSignal
 /// and return a disposable-shaped object whose `Symbol.dispose` unregisters it.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_add_abort_listener(signal: f64, listener: f64) -> i64 {
+pub(crate) unsafe extern "C" fn js_events_add_abort_listener(signal: f64, listener: f64) -> i64 {
     use perry_runtime::closure::js_closure_alloc;
 
     let signal = validate_abort_signal_arg(signal, "signal");
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn js_events_add_abort_listener(signal: f64, listener: f64
 /// `events.getEventListeners(emitter, eventName)` — alias for
 /// `emitter.listeners(eventName)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_get_event_listeners(
+pub(crate) unsafe extern "C" fn js_events_get_event_listeners(
     target_value: f64,
     event_name_ptr: *const StringHeader,
 ) -> *mut ArrayHeader {
@@ -130,7 +130,7 @@ pub unsafe extern "C" fn js_events_get_event_listeners(
 /// `events.listenerCount(emitter, eventName)` — alias for
 /// `emitter.listenerCount(eventName)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_listener_count(
+pub(crate) unsafe extern "C" fn js_events_listener_count(
     target_value: f64,
     event_name_ptr: *const StringHeader,
 ) -> f64 {
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn js_events_listener_count(
 
 /// `events.getMaxListeners(emitter)` — alias.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_get_max_listeners(target_value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_events_get_max_listeners(target_value: f64) -> f64 {
     // AbortSignal: Node's default EventTarget listener cap. Perry stores no
     // per-signal override (`setMaxListeners` below is an accepted no-op), so
     // the default is always reported.
@@ -187,7 +187,7 @@ pub unsafe extern "C" fn js_events_get_max_listeners(target_value: f64) -> f64 {
 /// target list as a Perry array of EventEmitter handles and EventTarget
 /// object pointers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_set_max_listeners(
+pub(crate) unsafe extern "C" fn js_events_set_max_listeners(
     n: f64,
     handles_ptr: *const ArrayHeader,
 ) -> f64 {
@@ -268,7 +268,7 @@ unsafe fn event_name_header(value: f64) -> *const StringHeader {
 /// `EventEmitterAsyncResource` are deliberately absent — perry-runtime answers
 /// those itself without needing stdlib.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_events_native_dispatch(
+pub(crate) unsafe extern "C" fn js_events_native_dispatch(
     method: *const u8,
     method_len: usize,
     args: *const f64,

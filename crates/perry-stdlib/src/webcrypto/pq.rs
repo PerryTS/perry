@@ -191,8 +191,11 @@ pub(super) fn akp_private_seed_and_public_from_der(
 }
 
 /// The expanded private key of `seed`, as `ML-KEM.KeyGen` / `ML-DSA.KeyGen`
-/// encode it. Deprecated as a key of its own; here it only checks one.
-#[allow(deprecated)]
+/// encode it.
+#[expect(
+    deprecated,
+    reason = "the crates deprecate this encoding as a key of its own; here it only checks one"
+)]
 fn akp_expanded_from_seed(algo: KeyAlgo, seed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     use ml_kem::ExpandedKeyEncoding as _;
     macro_rules! kem {

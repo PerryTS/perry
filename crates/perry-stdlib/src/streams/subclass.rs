@@ -50,7 +50,7 @@ pub(super) unsafe fn attach_handle_to_this(this_bits: f64, handle_id: usize) {
 /// Falls back to the input when it holds none — the caller's downstream FFI
 /// then no-ops on a 0-or-bogus handle.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
+pub(crate) unsafe extern "C" fn js_stream_unwrap_handle(value: f64) -> f64 {
     let bits = value.to_bits();
     let top16 = bits >> 48;
     if top16 != 0x7FFD {
@@ -428,7 +428,7 @@ unsafe fn super_args<const N: usize>(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_subclass_init(
+pub(crate) unsafe extern "C" fn js_readable_stream_subclass_init(
     this: f64,
     args: *const f64,
     len: usize,
@@ -446,7 +446,7 @@ pub unsafe extern "C" fn js_readable_stream_subclass_init(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_writable_stream_subclass_init(
+pub(crate) unsafe extern "C" fn js_writable_stream_subclass_init(
     this: f64,
     args: *const f64,
     len: usize,
@@ -460,7 +460,7 @@ pub unsafe extern "C" fn js_writable_stream_subclass_init(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_transform_stream_subclass_init(
+pub(crate) unsafe extern "C" fn js_transform_stream_subclass_init(
     this: f64,
     args: *const f64,
     len: usize,

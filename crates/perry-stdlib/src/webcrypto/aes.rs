@@ -295,21 +295,17 @@ fn aes_ocb_hash<C: BlockCipherEncrypt>(
 ) -> [u8; 16] {
     let mut offset = [0u8; 16];
     let mut sum = [0u8; 16];
-    let mut i = 1usize;
-    let mut chunks = associated_data.chunks_exact(16);
-    for chunk in &mut chunks {
-        let l = constants.l(aes_ocb_ntz(i));
+    let (chunks, remaining) = associated_data.as_chunks::<16>();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let l = constants.l(aes_ocb_ntz(i + 1));
         aes_ocb_xor_block(&mut offset, &l);
 
-        let mut block = [0u8; 16];
-        block.copy_from_slice(chunk);
+        let mut block = *chunk;
         aes_ocb_xor_block(&mut block, &offset);
         aes_ocb_encrypt_block(cipher, &mut block);
         aes_ocb_xor_block(&mut sum, &block);
-        i += 1;
     }
 
-    let remaining = chunks.remainder();
     if !remaining.is_empty() {
         let l_star = constants.l_star;
         aes_ocb_xor_block(&mut offset, &l_star);
@@ -353,23 +349,19 @@ fn aes_ocb_encrypt_with_cipher<C: BlockCipherEncrypt>(
     let mut checksum = [0u8; 16];
     let mut out = Vec::with_capacity(plaintext.len() + tag_len_bytes);
 
-    let mut i = 1usize;
-    let mut chunks = plaintext.chunks_exact(16);
-    for chunk in &mut chunks {
-        let l = constants.l(aes_ocb_ntz(i));
+    let (chunks, remaining) = plaintext.as_chunks::<16>();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let l = constants.l(aes_ocb_ntz(i + 1));
         aes_ocb_xor_block(&mut offset, &l);
 
-        let mut block = [0u8; 16];
-        block.copy_from_slice(chunk);
+        let mut block = *chunk;
         aes_ocb_xor_block(&mut checksum, &block);
         aes_ocb_xor_block(&mut block, &offset);
         aes_ocb_encrypt_block(cipher, &mut block);
         aes_ocb_xor_block(&mut block, &offset);
         out.extend_from_slice(&block);
-        i += 1;
     }
 
-    let remaining = chunks.remainder();
     if !remaining.is_empty() {
         let l_star = constants.l_star;
         aes_ocb_xor_block(&mut offset, &l_star);
@@ -405,23 +397,19 @@ fn aes_ocb_decrypt_with_cipher<C: BlockCipherDecrypt + BlockCipherEncrypt>(
     let mut checksum = [0u8; 16];
     let mut out = Vec::with_capacity(body.len());
 
-    let mut i = 1usize;
-    let mut chunks = body.chunks_exact(16);
-    for chunk in &mut chunks {
-        let l = constants.l(aes_ocb_ntz(i));
+    let (chunks, remaining) = body.as_chunks::<16>();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let l = constants.l(aes_ocb_ntz(i + 1));
         aes_ocb_xor_block(&mut offset, &l);
 
-        let mut block = [0u8; 16];
-        block.copy_from_slice(chunk);
+        let mut block = *chunk;
         aes_ocb_xor_block(&mut block, &offset);
         aes_ocb_decrypt_block(cipher, &mut block);
         aes_ocb_xor_block(&mut block, &offset);
         aes_ocb_xor_block(&mut checksum, &block);
         out.extend_from_slice(&block);
-        i += 1;
     }
 
-    let remaining = chunks.remainder();
     if !remaining.is_empty() {
         let l_star = constants.l_star;
         aes_ocb_xor_block(&mut offset, &l_star);
@@ -549,11 +537,21 @@ pub(super) fn aes_cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Optio
     Some(out.to_vec())
 }
 
+type CipherKey = zeroize::Zeroizing<Vec<u8>>;
+
+/// What an AEAD cipher takes: the message, or the ciphertext with its tag, is `data`.
+pub(super) struct AeadArguments {
+    key: CipherKey,
+    iv: Vec<u8>,
+    aad: Vec<u8>,
+    data: Vec<u8>,
+}
+
 pub(super) unsafe fn extract_aes_cbc_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>)> {
+) -> Option<(CipherKey, Vec<u8>, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -619,7 +617,7 @@ pub(super) unsafe fn extract_aes_ctr_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, u32, Vec<u8>)> {
+) -> Option<(CipherKey, Vec<u8>, u32, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -644,7 +642,7 @@ pub(super) unsafe fn extract_aes_gcm_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Option<AeadArguments> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -662,14 +660,19 @@ pub(super) unsafe fn extract_aes_gcm_args(
     }
     let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
-    Some((key_bytes, iv, aad, data_bytes))
+    Some(AeadArguments {
+        key: key_bytes,
+        iv,
+        aad,
+        data: data_bytes,
+    })
 }
 
 pub(super) unsafe fn extract_chacha20_poly1305_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Option<AeadArguments> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -692,14 +695,19 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
     }
     let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
-    Some((key_bytes, iv, aad, data_bytes))
+    Some(AeadArguments {
+        key: key_bytes,
+        iv,
+        aad,
+        data: data_bytes,
+    })
 }
 
 pub(super) unsafe fn extract_aes_ocb_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
+) -> Option<(AeadArguments, u32)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -719,13 +727,19 @@ pub(super) unsafe fn extract_aes_ocb_args(
     }
     let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
-    Some((key_bytes, iv, aad, tag_len, data_bytes))
+    let arguments = AeadArguments {
+        key: key_bytes,
+        iv,
+        aad,
+        data: data_bytes,
+    };
+    Some((arguments, tag_len))
 }
 
 /// `crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData? }, key, data)`
 /// → Promise<Uint8Array>
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_encrypt(
+pub(crate) unsafe extern "C" fn js_webcrypto_encrypt(
     algo_bits: f64,
     key_bits: f64,
     data_bits: f64,
@@ -883,7 +897,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (key, iv, aad, data) = match extract_chacha20_poly1305_args(
+        let AeadArguments { key, iv, aad, data } = match extract_chacha20_poly1305_args(
             algo_bits.get_nanbox_u64(),
             key_bits.get_nanbox_u64(),
             data_bits.get_nanbox_u64(),
@@ -921,7 +935,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (key, iv, aad, tag_len, data) = match extract_aes_ocb_args(
+        let (AeadArguments { key, iv, aad, data }, tag_len) = match extract_aes_ocb_args(
             algo_bits.get_nanbox_u64(),
             key_bits.get_nanbox_u64(),
             data_bits.get_nanbox_u64(),
@@ -958,7 +972,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     ) {
         return reject_with_dom_exception(name, message);
     }
-    let (key, iv, aad, data) = match extract_aes_gcm_args(
+    let AeadArguments { key, iv, aad, data } = match extract_aes_gcm_args(
         algo_bits.get_nanbox_u64(),
         key_bits.get_nanbox_u64(),
         data_bits.get_nanbox_u64(),
@@ -976,7 +990,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
 /// `crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData? }, key, data)`
 /// → Promise<Uint8Array>
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_decrypt(
+pub(crate) unsafe extern "C" fn js_webcrypto_decrypt(
     algo_bits: f64,
     key_bits: f64,
     data_bits: f64,
@@ -1134,7 +1148,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (key, iv, aad, data) = match extract_chacha20_poly1305_args(
+        let AeadArguments { key, iv, aad, data } = match extract_chacha20_poly1305_args(
             algo_bits.get_nanbox_u64(),
             key_bits.get_nanbox_u64(),
             data_bits.get_nanbox_u64(),
@@ -1172,7 +1186,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let (key, iv, aad, tag_len, data) = match extract_aes_ocb_args(
+        let (AeadArguments { key, iv, aad, data }, tag_len) = match extract_aes_ocb_args(
             algo_bits.get_nanbox_u64(),
             key_bits.get_nanbox_u64(),
             data_bits.get_nanbox_u64(),
@@ -1209,7 +1223,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     ) {
         return reject_with_dom_exception(name, message);
     }
-    let (key, iv, aad, data) = match extract_aes_gcm_args(
+    let AeadArguments { key, iv, aad, data } = match extract_aes_gcm_args(
         algo_bits.get_nanbox_u64(),
         key_bits.get_nanbox_u64(),
         data_bits.get_nanbox_u64(),

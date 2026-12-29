@@ -75,7 +75,7 @@ fn external_socket_method_name(property_name: &str) -> Option<&'static [u8]> {
 ))]
 pub(super) unsafe fn bind_net_socket_property(handle: i64, property_name: &str) -> Option<f64> {
     {
-        if js_ext_net_is_socket_handle(handle) != 0
+        if crate::common::wrapper_imports::js_ext_net_is_socket_handle(handle) != 0
             && let Some(name_bytes) = external_socket_method_name(property_name)
         {
             return Some(bind_class_method(handle, name_bytes));
@@ -100,11 +100,8 @@ pub(super) unsafe fn register_net_socket_handle_probe() {
             fn js_register_net_socket_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
         }
         unsafe extern "C" fn external_net_socket_probe(handle: i64) -> bool {
-            js_ext_net_is_socket_handle(handle) != 0
+            crate::common::wrapper_imports::js_ext_net_is_socket_handle(handle) != 0
         }
         js_register_net_socket_handle_probe(external_net_socket_probe);
     }
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

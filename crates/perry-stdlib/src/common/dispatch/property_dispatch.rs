@@ -22,7 +22,7 @@ pub(crate) fn install_readline(arm: PropertyArm) {
 
 /// Dispatch a property access on a handle-based object.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_property_dispatch(
+pub(crate) unsafe extern "C" fn js_handle_property_dispatch(
     handle: i64,
     property_name_ptr: *const u8,
     property_name_len: usize,
@@ -190,10 +190,10 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "rawListeners"
                 | "listenerCount"
                 | "eventNames"
-        ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
+        ) && unsafe { crate::common::wrapper_imports::js_ext_http_agent_is_handle(handle) } != 0
         {
             return Some(unsafe {
-                js_ext_http_agent_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http_agent_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -237,10 +237,10 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "timeout"
                 | "maxHeadersCount"
                 | "maxRequestsPerSocket"
-        ) && unsafe { js_ext_http_server_is_handle(handle) } != 0
+        ) && unsafe { crate::common::wrapper_imports::js_ext_http_server_is_handle(handle) } != 0
         {
             return Some(unsafe {
-                js_ext_http_server_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http_server_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -278,10 +278,12 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "destroy"
                 | "read"
                 | "constructor"
-        ) && unsafe { js_ext_http_incoming_message_is_handle(handle) } != 0
+        ) && unsafe {
+            crate::common::wrapper_imports::js_ext_http_incoming_message_is_handle(handle)
+        } != 0
         {
             return Some(unsafe {
-                js_ext_http_incoming_message_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http_incoming_message_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -333,10 +335,12 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "on"
                 | "addListener"
                 | "constructor"
-        ) && unsafe { js_ext_http_server_response_is_handle(handle) } != 0
+        ) && unsafe {
+            crate::common::wrapper_imports::js_ext_http_server_response_is_handle(handle)
+        } != 0
         {
             return Some(unsafe {
-                js_ext_http_server_response_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http_server_response_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -369,10 +373,11 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "remoteSettings"
                 | "state"
                 | "socket"
-        ) && unsafe { js_ext_http2_session_is_handle(handle) } != 0
+        ) && unsafe { crate::common::wrapper_imports::js_ext_http2_session_is_handle(handle) }
+            != 0
         {
             return Some(unsafe {
-                js_ext_http2_session_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http2_session_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -406,10 +411,11 @@ unsafe fn prop_http_server(handle: i64, property_name: &str) -> Option<f64> {
                 | "state"
                 | "bufferSize"
                 | "endAfterHeaders"
-        ) && unsafe { js_ext_http2_stream_is_handle(handle) } != 0
+        ) && unsafe { crate::common::wrapper_imports::js_ext_http2_stream_is_handle(handle) }
+            != 0
         {
             return Some(unsafe {
-                js_ext_http2_stream_dispatch_property(
+                crate::common::wrapper_imports::js_ext_http2_stream_dispatch_property(
                     handle,
                     property_name.as_ptr(),
                     property_name.len(),
@@ -598,6 +604,3 @@ pub(super) fn install_fetch() {
 pub(super) fn install_crypto() {
     PROP_CRYPTO.set(prop_crypto);
 }
-
-#[allow(unused_imports)]
-use crate::common::wrapper_imports::*;

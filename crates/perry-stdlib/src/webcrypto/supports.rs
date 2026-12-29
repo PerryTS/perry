@@ -92,7 +92,7 @@ fn supports_export_key(algorithm: &str) -> bool {
 /// operation contexts Node's static method uses; modern algorithms that still
 /// lack execution support remain `false` rather than being advertised early.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_webcrypto_supports(
+pub(crate) unsafe extern "C" fn js_webcrypto_supports(
     operation_bits: f64,
     algorithm_bits: f64,
     _length_bits: f64,

@@ -17,17 +17,14 @@ use perry_runtime::{
 };
 
 mod once_helpers;
-pub use once_helpers::js_events_once;
+pub(crate) use once_helpers::js_events_once;
 
 mod events_on;
-pub use events_on::js_events_on;
+pub(crate) use events_on::js_events_on;
 
 mod module_helpers;
-pub use module_helpers::{
-    js_events_add_abort_listener, js_events_get_event_listeners, js_events_get_max_listeners,
-    js_events_init, js_events_listener_count, js_events_native_dispatch,
-    js_events_set_max_listeners,
-};
+pub use module_helpers::js_events_init;
+pub(crate) use module_helpers::js_events_native_dispatch;
 
 const TAG_FALSE_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0003);
 const TAG_TRUE_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0004);
