@@ -1303,6 +1303,20 @@ pub(super) fn promote_young_space_for_tests() {
     }
 }
 
+/// How many allocated page-heap cells hold an object `keep` accepts; `keep`
+/// gets the header and the user address. The page heap has no blocks to walk:
+/// this is the population of every object, young and old.
+pub(crate) fn count_cells(mut keep: impl FnMut(*const GcHeader, usize) -> bool) -> usize {
+    let mut count = 0;
+    crate::pheap::for_each_cell(&mut |cell| {
+        let header = cell.header as *const GcHeader;
+        if keep(header, header as usize + GC_HEADER_SIZE) {
+            count += 1;
+        }
+    });
+    count
+}
+
 /// The generation of the allocated page-heap cell that holds `addr`; `None`
 /// when no allocated cell does (never allocated, or freed by a collection).
 pub(crate) fn cell_generation(addr: usize) -> Option<crate::pheap::Gen> {

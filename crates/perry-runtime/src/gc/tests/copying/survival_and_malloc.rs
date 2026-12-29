@@ -267,16 +267,9 @@ fn nursery_regexp_that_dies_young_is_finalized_by_the_copied_minor() {
     set_regexp_expando(dead_addr, "tag", crate::value::JSValue::number(7.0));
     set_regexp_expando(live_addr, "tag", crate::value::JSValue::number(42.0));
     fn programs() -> usize {
-        let mut cursor =
-            crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-        let mut remaining = usize::MAX;
-        let mut count = 0;
-        while let Some((header, _)) = cursor.next_budgeted(&mut remaining) {
-            if unsafe { (*(header as *const GcHeader)).obj_type == GC_TYPE_REGEX_PROGRAM } {
-                count += 1;
-            }
-        }
-        count
+        crate::gc::tests::support::count_cells(|header, _| unsafe {
+            (*header).obj_type == GC_TYPE_REGEX_PROGRAM
+        })
     }
     let dead_program = crate::regex::test_regexp_program_address(dead);
     let live_program = crate::regex::test_regexp_program_address(live);

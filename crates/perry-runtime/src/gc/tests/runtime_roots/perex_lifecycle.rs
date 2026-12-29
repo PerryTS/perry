@@ -25,15 +25,9 @@ fn matches(re: &RuntimeHandle<'_>, input: &str) -> bool {
 }
 
 fn programs() -> usize {
-    let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-    let mut remaining = usize::MAX;
-    let mut count = 0;
-    while let Some((header, _)) = cursor.next_budgeted(&mut remaining) {
-        if unsafe { (*(header as *const GcHeader)).obj_type == GC_TYPE_REGEX_PROGRAM } {
-            count += 1;
-        }
-    }
-    count
+    crate::gc::tests::support::count_cells(|header, _| unsafe {
+        (*header).obj_type == GC_TYPE_REGEX_PROGRAM
+    })
 }
 
 #[test]
@@ -388,15 +382,9 @@ fn regexp_literal_site_is_the_only_root_and_rewrites_after_moving_gc() {
 }
 
 fn caches() -> usize {
-    let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
-    let mut remaining = usize::MAX;
-    let mut count = 0;
-    while let Some((header, _)) = cursor.next_budgeted(&mut remaining) {
-        if unsafe { (*(header as *const GcHeader)).obj_type == GC_TYPE_REGEX_CACHE } {
-            count += 1;
-        }
-    }
-    count
+    crate::gc::tests::support::count_cells(|header, _| unsafe {
+        (*header).obj_type == GC_TYPE_REGEX_CACHE
+    })
 }
 
 /// A program's automaton storage is allocated by its first search, is reached
