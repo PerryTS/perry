@@ -110,13 +110,13 @@ pub(crate) fn call_fn_value(fn_value: f64, this_arg: f64, args: &[f64]) -> f64 {
 /// thisArg, ...args)` take a synthetic-arguments rest array: `fn`, `context`,
 /// `thisArg`, then every argument `fn` is called with (Node's
 /// `ReflectApply(fn, thisArg, args)`).
-fn trace_operands(all_args: f64) -> (f64, f64, f64, Vec<f64>) {
+pub(super) fn trace_operands(all_args: f64) -> (f64, f64, f64, crate::gc::HeldValues) {
     let all = unbox_arg_array(all_args);
     let undef = undefined();
     let fn_value = all.first().copied().unwrap_or(undef);
     let context = all.get(1).copied().unwrap_or(undef);
     let this_arg = all.get(2).copied().unwrap_or(undef);
-    let args = all.get(3..).map(<[f64]>::to_vec).unwrap_or_default();
+    let args = crate::gc::HeldValues::from(all.get(3..).unwrap_or(&[]));
     (fn_value, context, this_arg, args)
 }
 
@@ -425,6 +425,8 @@ pub(crate) extern "C" fn diag_trace_callback(
     crate::closure::closure_set_capture_word(wrapped, 4, events[4]);
 
     let wrapped_value = boxed_ptr(wrapped);
+    // `args` is a plain list: `all` holds the others, nothing this one.
+    let _wrapped = crate::gc::PinnedValue::new(wrapped_value);
 
     // Splice the wrapped callback in at the resolved position, preserving all
     // surrounding arguments (#3086).

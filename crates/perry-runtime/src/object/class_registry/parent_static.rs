@@ -1417,7 +1417,7 @@ pub(crate) unsafe fn call_registered_static_method(
             scope.root_nanbox_f64(crate::closure::build_rest_array(&values(fixed), false))
         });
         let all = crate::closure::build_rest_array(&values(0), true);
-        let mut buf: Vec<f64> = (0..fixed).map(|j| args.at(j)).collect();
+        let mut buf: crate::gc::HeldValues = (0..fixed).map(|j| args.at(j)).collect();
         buf.extend(rest.map(|rest| rest.get_nanbox_f64()));
         buf.push(all);
         return call_static_method(func_ptr, buf.as_ptr(), buf.len(), param_count);
@@ -1442,7 +1442,7 @@ pub(crate) unsafe fn call_registered_static_method(
         let rest_box = crate::value::js_nanbox_pointer(arr as i64);
         // Build the [param_count]-slot effective-args buffer: positional
         // fixed args (`undefined` past the call's count), then the rest array.
-        let mut buf: Vec<f64> = (0..fixed).map(|j| args.at(j)).collect();
+        let mut buf: crate::gc::HeldValues = (0..fixed).map(|j| args.at(j)).collect();
         buf.push(rest_box);
         call_static_method(func_ptr, buf.as_ptr(), buf.len(), param_count)
     } else {

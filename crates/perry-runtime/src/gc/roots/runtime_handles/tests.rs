@@ -429,3 +429,80 @@ fn a_held_list_roots_its_values_until_it_is_consumed() {
     crate::gc::js_gc_collect();
     assert!(!at.iter().any(|&at| alive(at)));
 }
+
+/// Collects, then tells how many of its first arguments (strings) still are
+/// what the caller wrote: `0`, `1`, ...
+#[cfg(not(target_arch = "wasm32"))]
+unsafe extern "C" fn collect_then_count_whole_args(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    crate::gc::js_gc_collect();
+    let whole = (0..len).filter(|&i| {
+        let word = unsafe { *args.add(i) }.to_bits();
+        alive(!((word & crate::value::POINTER_MASK) as usize))
+    });
+    whole.count() as f64
+}
+
+/// `count` long strings that only the returned array names.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+fn array_of_fresh_strings(count: u32) -> i64 {
+    let values: crate::gc::HeldValues = (0..count)
+        .map(|i| {
+            let text = format!("an argument on the garbage collected heap, number {i}");
+            let text = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+            crate::value::js_nanbox_string(text as i64)
+        })
+        .collect();
+    let mut array = crate::array::js_array_alloc(count);
+    for &value in &values {
+        array = crate::array::js_array_push_f64(array, value);
+    }
+    array as i64
+}
+
+/// A call with more than 16 spread arguments passes a copy on the Rust heap.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_wide_spread_call_holds_its_arguments() {
+    crate::pheap::scan::test_blind_scan();
+    let mut held = crate::gc::HeldValues::new();
+    let info = crate::fn_info!(native_args collect_then_count_whole_args, 0);
+    let callee = crate::closure::js_closure_alloc(info, 0);
+    held.push(crate::value::js_nanbox_pointer(callee as i64));
+    let spread = array_of_fresh_strings(20);
+    let whole = unsafe {
+        crate::closure::js_closure_call_apply_with_spread(
+            held[0],
+            crate::closure::plain_call_receiver(),
+            std::ptr::null(),
+            0,
+            spread,
+        )
+    };
+    assert_eq!(whole, 20.0);
+}
+
+/// `receiver.method(...spread)` reads the array out and passes a copy.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_method_call_by_array_holds_its_arguments() {
+    crate::pheap::scan::test_blind_scan();
+    let mut held = crate::gc::HeldValues::new();
+    let object = crate::object::js_object_alloc(0, 1);
+    held.push(crate::value::js_nanbox_pointer(object as i64));
+    let info = crate::fn_info!(native_args collect_then_count_whole_args, 0);
+    let callee = crate::closure::js_closure_alloc(info, 0);
+    held.push(crate::value::js_nanbox_pointer(callee as i64));
+    let key = crate::string::js_string_from_bytes(b"method".as_ptr(), 6);
+    crate::object::js_object_set_field_by_name(object, key, held[1]);
+    let spread = array_of_fresh_strings(3);
+    let whole = unsafe {
+        crate::object::js_native_call_method_apply(held[0], b"method".as_ptr().cast(), 6, spread)
+    };
+    assert_eq!(whole, 3.0);
+}

@@ -234,3 +234,19 @@ mod held_subscribers_tests {
         assert_eq!(CALLS.get(), 7);
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_arguments_of_a_traced_call_are_held() {
+    crate::pheap::scan::test_blind_scan();
+    let argument = crate::object::js_object_alloc(0, 0) as usize;
+    let args = {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let value = crate::value::js_nanbox_pointer(argument as i64);
+        let all = unsafe { build_arg_array(&[undefined, undefined, undefined, value]) };
+        diagnostics_trace::trace_operands(all).3
+    };
+    crate::gc::js_gc_collect();
+    assert_eq!(args.len(), 1);
+    assert!(crate::gc::mark::heap_objects().contains(&argument));
+}
