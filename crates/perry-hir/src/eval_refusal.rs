@@ -32,6 +32,28 @@ thread_local! {
     /// Lines that the CommonJS wrapper puts before the module's own text.
     static WRAPPER_LINES: Cell<usize> = const { Cell::new(0) };
     static PENDING: RefCell<BTreeMap<u32, DeferredRefusal>> = const { RefCell::new(BTreeMap::new()) };
+    /// The constant texts met by the running [`texts`].
+    static CONSTANT: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+/// The program texts that a module runs.
+pub(crate) struct Texts {
+    pub(crate) constant: Vec<String>,
+    /// One more is known only at run time.
+    pub(crate) computed: bool,
+}
+
+/// The texts of `module`, whatever the setting is. Leaves the refusals alone.
+pub(crate) fn texts(module: &ast::Module) -> Texts {
+    let refused = REFUSED.with(RefCell::take);
+    let pending = PENDING.with(RefCell::take);
+    CONSTANT.with(|constant| constant.replace(Some(Vec::new())));
+    scan_module(module, "", None, HashSet::new());
+    PENDING.with(|kept| kept.replace(pending));
+    Texts {
+        constant: CONSTANT.with(RefCell::take).unwrap_or_default(),
+        computed: !REFUSED.with(|kept| kept.replace(refused)).is_empty(),
+    }
 }
 
 fn refusal(what: &str, path: &str, span: Span) -> DeferredRefusal {
@@ -376,6 +398,11 @@ impl Sites<'_> {
         let Some(source) = constant else {
             return refuse(what, self.path, place);
         };
+        CONSTANT.with(|constant| {
+            if let Some(constant) = constant.borrow_mut().as_mut() {
+                constant.push(source.clone());
+            }
+        });
         let refusals = || REFUSED.with(|refused| refused.borrow().len());
         let before = refusals();
         if let Ok(body) = perry_parser::parse_typescript(&source, "<constant text>.cjs") {
@@ -387,6 +414,9 @@ impl Sites<'_> {
             scan_module(&body, self.path, Some(place), outer);
         }
         if by_name || refusals() != before {
+            return;
+        }
+        if CONSTANT.with(|constant| constant.borrow().is_some()) {
             return;
         }
         if self.inside.is_some() {

@@ -888,6 +888,10 @@ impl ObjectHotTables {
 /// faster than the hash overhead (memory access, cache footprint).
 const KEYS_INDEX_THRESHOLD: u32 = 32;
 
+/// From this many keys on, a lookup that only consults the index builds it: a
+/// scan per key takes quadratic time.
+const KEYS_INDEX_BUILD_THRESHOLD: u32 = 1024;
+
 pub(crate) mod key_owner;
 #[path = "keys_lookup.rs"]
 mod keys_lookup;

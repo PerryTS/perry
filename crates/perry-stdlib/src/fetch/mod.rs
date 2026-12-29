@@ -71,7 +71,7 @@ mod gc;
 mod native_properties;
 pub(crate) mod prototypes;
 pub(crate) use native_properties::{native_property_bag, set_native_property_bag};
-mod lifecycle;
+pub(crate) mod lifecycle;
 
 // Web Fetch `Request` constructors (`js_request_new` /
 // `js_request_new_from_init`) — split out to keep this file under the

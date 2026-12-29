@@ -258,26 +258,29 @@ fn emit_atom(socket: f64, atom: *const StringHeader, args: &[f64], by_host: bool
     let socket = scope.root_nanbox_f64(socket);
     let atom = scope.root_nanbox_f64(atom_value(atom));
     let pairs = scope.root_nanbox_f64(pairs);
+    let args = scope.root_nanbox_f64_slice(args);
     let async_ids = socket_async_ids(socket.get_nanbox_f64());
     crate::async_hook_slots::enter_resource_scope(async_ids);
     for p in 0..len / 2 {
         let raw = raw_ptr_from_value(pairs.get_nanbox_f64()) as *const ArrayHeader;
         let listener = crate::array::js_array_get_f64(raw, 2 * p);
+        let listener_scope = RuntimeHandleScope::new();
+        let listener = listener_scope.root_nanbox_f64(listener);
         if crate::value::js_is_truthy(crate::array::js_array_get_f64(raw, 2 * p + 1)) != 0 {
             // node's once wrapper: the listener leaves the event's list
             // just before it runs (a no-op when a listener removed it).
             remove_once_pair(
                 socket.get_nanbox_f64(),
                 atom_of_value(atom.get_nanbox_f64()),
-                listener,
+                listener.get_nanbox_f64(),
             );
         }
+        let args = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
+        let (listener, socket) = (listener.get_nanbox_f64(), socket.get_nanbox_f64());
         if !by_host {
-            call_function(listener, socket.get_nanbox_f64(), args);
-        } else if crate::exception::run_host_callback(|| {
-            call_function(listener, socket.get_nanbox_f64(), args)
-        })
-        .is_none()
+            call_function(listener, socket, &args);
+        } else if crate::exception::run_host_callback(|| call_function(listener, socket, &args))
+            .is_none()
         {
             returned = None;
             break;

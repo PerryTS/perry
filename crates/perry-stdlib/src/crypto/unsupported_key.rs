@@ -1,10 +1,11 @@
-//! Private keys that Node reads and Perry cannot use: DSA, DH, Ed448, X448,
-//! other curves and the like. `createPrivateKey` returns a KeyObject for them,
-//! and every use of it but the `pkcs8` export throws [`UNSUPPORTED_KEY_TYPE`].
+//! Keys that Node reads and Perry cannot use: DSA, DH, Ed448, X448, other
+//! curves and the like. `createPrivateKey` and `createPublicKey` return a
+//! KeyObject for them, and every use of it but the `pkcs8` or `spki` export
+//! throws [`UNSUPPORTED_KEY_TYPE`].
 use super::*;
 use pkcs8::der::pem;
 
-/// The `asymmetric_key_meta` type id of a private key that Perry cannot use.
+/// The `asymmetric_key_meta` type id of a key that Perry cannot use.
 pub(crate) const ASYM_UNSUPPORTED: u8 = 0;
 
 pub(super) const UNSUPPORTED_KEY_TYPE: KeyRefusal = (
@@ -13,6 +14,7 @@ pub(super) const UNSUPPORTED_KEY_TYPE: KeyRefusal = (
 );
 
 const INTEGER: u8 = 0x02;
+const BIT_STRING: u8 = 0x03;
 const OCTET_STRING: u8 = 0x04;
 const OID: u8 = 0x06;
 const SEQUENCE: u8 = 0x30;
@@ -253,10 +255,7 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
     let key = next(&mut der.as_slice()).filter(|value| value.tag == SEQUENCE)?;
     let der = match label {
         PRIVATE_KEY_LABEL => Zeroizing::new(key.encoded.to_vec()),
-        "RSA PRIVATE KEY" => {
-            const RSA: &[u8] = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01";
-            pkcs8(RSA, &[0x05, 0], key.encoded)
-        }
+        "RSA PRIVATE KEY" => pkcs8(RSA_ENCRYPTION, &[0x05, 0], key.encoded),
         "EC PRIVATE KEY" => {
             const EC: &[u8] = b"\x06\x07\x2a\x86\x48\xce\x3d\x02\x01";
             let key = ec_key(key.content)?;
@@ -281,16 +280,121 @@ pub(super) fn unsupported_private_key(pem: &str) -> Option<Zeroizing<String>> {
     pem.ok().map(Zeroizing::new)
 }
 
+const RSA_ENCRYPTION: &[u8] = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01";
+const PUBLIC_LABELS: [&str; 5] = [
+    "PUBLIC KEY",
+    "RSA PUBLIC KEY",
+    "CERTIFICATE",
+    "X509 CERTIFICATE",
+    "TRUSTED CERTIFICATE",
+];
+
+/// The first public key of `text`, or else the key of its first certificate, as
+/// SPKI PEM. OpenSSL reads a block between other blocks and text; the parsers
+/// want one clean block.
+pub(super) fn public_key_block(text: &str) -> Option<String> {
+    let der = PUBLIC_LABELS.iter().find_map(|label| {
+        let der = pem_block(text, label)?;
+        let content = only(&der, SEQUENCE);
+        match *label {
+            "PUBLIC KEY" => content.map(|_| der.to_vec()),
+            "RSA PUBLIC KEY" => {
+                // A PKCS#1 private key given as DER has this label too, and
+                // more than a modulus and an exponent.
+                let mut fields = content?;
+                take(&mut fields, INTEGER)?;
+                take(&mut fields, INTEGER)?;
+                let algorithm = encode(SEQUENCE, &[RSA_ENCRYPTION, &[0x05, 0]]);
+                let key = encode(BIT_STRING, &[&[0], &der]);
+                let spki = encode(SEQUENCE, &[&algorithm, &key]).to_vec();
+                fields.is_empty().then_some(spki)
+            }
+            // A trusted certificate has more data after it.
+            _ => certificate_spki(&der).map(<[u8]>::to_vec),
+        }
+    })?;
+    pem::encode_string("PUBLIC KEY", pem::LineEnding::LF, &der).ok()
+}
+
+/// The encoded SubjectPublicKeyInfo of the X.509 certificate `der`.
+fn certificate_spki(mut der: &[u8]) -> Option<&[u8]> {
+    let mut certificate = take(&mut der, SEQUENCE)?;
+    let mut fields = take(&mut certificate, SEQUENCE)?;
+    if fields.first() == Some(&0xa0) {
+        take(&mut fields, 0xa0)?;
+    }
+    take(&mut fields, INTEGER)?;
+    // Signature algorithm, issuer, validity and subject.
+    for _ in 0..4 {
+        take(&mut fields, SEQUENCE)?;
+    }
+    next(&mut fields)
+        .filter(|value| value.tag == SEQUENCE)
+        .map(|value| value.encoded)
+}
+
+/// Whether `text` has the first line of a public key or a certificate,
+/// readable or not.
+pub(super) fn names_public_key(text: &str) -> bool {
+    text.match_indices("-----BEGIN ").any(|(at, begin)| {
+        let label = &text[at + begin.len()..];
+        PUBLIC_LABELS.iter().any(|name| {
+            label
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with("-----"))
+        })
+    })
+}
+
+/// The `asymmetricKeyType` of the SPKI `der`, empty when Node gives it no name
+/// or its algorithm is unknown. `None` when it is no SPKI.
+fn spki_type(der: &[u8]) -> Option<&'static str> {
+    let mut info = only(der, SEQUENCE)?;
+    let mut algorithm = take(&mut info, SEQUENCE)?;
+    only(info, BIT_STRING)?;
+    Some(match take(&mut algorithm, OID)? {
+        [0x2b, 0x65, 0x6f] => "x448",
+        [0x2b, 0x65, 0x71] => "ed448",
+        [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01] => next(&mut algorithm)
+            .as_ref()
+            .and_then(ec_type)
+            .unwrap_or_default(),
+        [0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x01] => "dsa",
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x03, 0x01] => "dh",
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] => "rsa",
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a] => "rsa-pss",
+        _ => "",
+    })
+}
+
+/// The key in `pem` as SPKI PEM, when it is a well-formed public key. For a
+/// key that Perry's own parsers refuse.
+pub(super) fn unsupported_public_key(pem: &str) -> Option<String> {
+    let block = public_key_block(pem)?;
+    spki_type(&pem::decode_vec(block.as_bytes()).ok()?.1)?;
+    Some(block)
+}
+
 /// The `asymmetricKeyType` of the text of a KeyObject with [`ASYM_UNSUPPORTED`].
 pub(crate) fn unsupported_key_type(pem: &str) -> Option<&'static str> {
-    let der = Zeroizing::new(pem::decode_vec(pem.as_bytes()).ok()?.1);
-    pkcs8_type(&der).filter(|name| !name.is_empty())
+    let (label, der) = pem::decode_vec(pem.as_bytes()).ok()?;
+    let der = Zeroizing::new(der);
+    let name = match label {
+        "PUBLIC KEY" => spki_type(&der),
+        _ => pkcs8_type(&der),
+    };
+    name.filter(|name| !name.is_empty())
 }
 
 /// Why no key could be read from `pem`.
 pub(super) fn key_refusal(pem: &str) -> KeyRefusal {
-    match unsupported_private_key(pem) {
-        Some(_) => UNSUPPORTED_KEY_TYPE,
-        None => UNSUPPORTED_KEY,
+    if unsupported_private_key(pem).is_some() || unsupported_public_key(pem).is_some() {
+        UNSUPPORTED_KEY_TYPE
+    } else {
+        UNSUPPORTED_KEY
     }
 }
+
+#[cfg(test)]
+#[path = "public_key_tests.rs"]
+mod public_key_tests;

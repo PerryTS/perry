@@ -4,8 +4,8 @@ This page is for people who compile packages that others wrote. Perry can check 
 packages call while it builds, and can write files that help to check or confine the
 finished program.
 
-**The checks help you to notice a change in a dependency. They do not see every call and
-they are no barrier.** For a barrier, use the operating system: a container, a user without
+**The checks help you to notice a change in a dependency. They read the source, so they do
+not see every call and they are no barrier.** For a barrier, use the operating system: a container, a user without
 rights, a firewall.
 
 | You want to | Use |
@@ -15,7 +15,7 @@ rights, a firewall.
 | notice programs that start other programs | [`lockdown`](#lockdown) |
 | notice code that is run from a text | [`perry.eval = "error"`](../language/limitations.md#refusing-eval) |
 | notice what each package calls | [`permissions`](#permissions) |
-| notice the servers that `fetch` names | [`allowedHosts`](#allowed-hosts) |
+| notice the servers that a program names | [`allowedHosts`](#allowed-hosts) |
 | see which Node.js functions each package calls | [`perry audit --sbom`](#sbom) |
 | confine the finished program (macOS) | [`--emit-sandbox`](#emit-sandbox) |
 | confine the build of native libraries (macOS) | [`PERRY_SANDBOX_BUILDRS`](#sandbox-buildrs) |
@@ -52,7 +52,7 @@ one of a package. `perry install` also looks for known malware before it install
 
 `--lockdown` (`"lockdown": true`, `PERRY_LOCKDOWN=1`) stops the build when it finds
 
-- a call of `child_process`,
+- a use of `child_process`, `cluster`, `Bun.spawn` or `node-pty`,
 - a package with `perry.nativeLibrary`,
 - or a call of a Node.js module by a computed name, such as `fs[name]()`.
 
@@ -89,13 +89,23 @@ you to notice a package that starts to do something new; it is no barrier.
 | Name | For |
 |---|---|
 | `fs:read` | reading files |
-| `fs:write` | writing and deleting files |
+| `fs:write` | writing and deleting files; copying, opening and renaming need both |
 | `proc:env`, `proc:argv` | `process.env`, `process.argv` |
-| `proc:exec` | `child_process` |
-| `net:fetch` | `fetch()` |
-| `net:connect`, `net:listen` | connections and servers of `node:net` |
-| `crypto` | `node:crypto` |
+| `proc:exec` | `child_process`, `cluster`, `process.kill`, `Bun.spawn`, `node-pty` |
+| `net:fetch` | `fetch()`, `node-fetch` |
+| `net:connect` | connections of `http`, `https`, `http2`, `net` and `tls`, `WebSocket`, `EventSource`, `dns`; `dgram` needs both |
+| `net:listen` | servers of `http`, `https`, `http2`, `net` and `tls` |
+| `crypto` | `node:crypto`, `bcrypt`, `argon2` |
 | `*` | everything |
+
+Databases need `fs:read` and `fs:write`. What can do anything needs `*`: `node:vm`,
+`bun:ffi`, `process.binding`, a module or a global loaded by a computed name, and a text
+that is run and is not constant in the source.
+
+The check follows a function through imports, `require`, `import()`, other names,
+destructuring, re-exports and `globalThis`. When a package passes a whole module on, such
+as `use(fs)`, it needs every permission of that module. The check does not follow a global
+object that is passed on, or a function that another package gives.
 
 When the check finds a call without its name, the build stops and lists the package, the
 call and the name. To start, set
@@ -107,8 +117,10 @@ call and the name. To start, set
 { "perry": { "allowedHosts": ["api.example.com", "*.cdn.example.com", "https://api.acme.com/v1/*"] } }
 ```
 
-The build stops when the check finds a `fetch()` to another server, or to a server known only
-at run time. `"allowDynamicHosts": true` accepts the second kind. This helps you to notice a
+The build stops when the check finds a connection to another server, or to a server known only
+at run time. It looks at `fetch`, `WebSocket`, `EventSource`, `WebTransport`, `http`, `https`,
+`http2`, `net`, `tls`, `dgram` and `Bun.connect`, in your own code too. A socket or a function
+that is used in another way than a direct call counts as known only at run time. `"allowDynamicHosts": true` accepts the second kind. This helps you to notice a
 new address; a firewall is the barrier.
 
 | Pattern | Matches |

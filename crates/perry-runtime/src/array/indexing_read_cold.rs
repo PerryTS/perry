@@ -200,9 +200,8 @@ unsafe fn read_cold_dispatch(
             crate::typed_feedback::js_typed_feedback_array_index_get_fallback_boxed(
                 site, receiver, key,
             )
-        } else if crate::value::JSValue::from_bits(receiver.to_bits()).is_any_string()
-            && !crate::value::is_heap_string_bits(receiver.to_bits())
-        {
+        } else if receiver.to_bits() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+            // The static type says array, but the value is a primitive.
             crate::value::js_dyn_index_get(receiver, key)
         } else {
             js_array_get_index_or_string(

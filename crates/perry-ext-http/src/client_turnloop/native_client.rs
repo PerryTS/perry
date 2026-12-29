@@ -623,6 +623,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                 }
                 dispose_parser(socket);
                 detach_http_errors(socket);
+                crate::socket_handover::hold(socket.value());
                 #[cfg(test)]
                 let head = if std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("head")
                 {

@@ -535,16 +535,14 @@ pub unsafe fn tcp_listen(
     link: OwnerLink,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    let options = options.into();
     let (c, _) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
     with_driver(|driver| {
-        let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, backlog, options, nodelay)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);
@@ -563,12 +561,13 @@ pub(crate) unsafe fn cluster_listen(
     addr: SocketAddr,
     explicit_host: bool,
     backlog: u32,
+    ipv6_only: bool,
 ) -> NetResult<crate::cluster_sched::indexed::Registration> {
     let (c, name) = bind(core, link, "listen")?;
     idle_or(c, "listen")?;
     use crate::cluster_sched::indexed::ListenerDescriptor;
     let (registration, descriptor, local) =
-        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog)
+        crate::cluster_sched::indexed::Registration::open(addr, explicit_host, backlog, ipv6_only)
             .map_err(|e| errors::from_os(e.raw_os_error().unwrap_or(libc::EIO), "listen"))?;
     let result = with_driver(|driver| {
         let (detached, rr) = match descriptor {

@@ -449,7 +449,7 @@ pub(crate) fn encoding_arg(encoding: Option<f64>) -> Option<f64> {
             true => encoding,
             false => unsafe { js_util_inspect(encoding, f64::from_bits(TAG_UNDEFINED)) },
         };
-        let name = unsafe { crate::extract_string_value(name) }.unwrap_or_default();
+        let name = crate::extract_string_value(name).unwrap_or_default();
         throw_with_code(
             &format!("Unknown encoding: {name}"),
             "ERR_UNKNOWN_ENCODING",
