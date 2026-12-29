@@ -168,9 +168,6 @@ pub(crate) fn family_method_word_holed(
     // Runtime construction also adopts a family's layout after validating
     // the registered parent. The exact receiver word is the proof, regardless
     // of which allocation path produced it.
-    if !crate::layout_desc::layouts_enabled(true, ctx.target_triple) {
-        return None;
-    }
     let fam = ctx.program_layouts.families.get(&class_id)?;
     let hole = match fam.keys.iter().position(|(k, _)| k == property) {
         None => None,
@@ -204,9 +201,6 @@ pub(crate) fn emit_late_slot_word(ctx: &mut FnCtx<'_>, recv_box: &str, slot: u32
 /// `None` without layouts or a family. 0 when the runtime could not register
 /// the layout (then no birth uses it): compare it against 0 before use.
 pub(crate) fn family_layout_id(ctx: &mut FnCtx<'_>, class_id: u32) -> Option<String> {
-    if !crate::layout_desc::layouts_enabled(true, ctx.target_triple) {
-        return None;
-    }
     ctx.program_layouts.families.get(&class_id)?;
     let desc = crate::layout_desc::note_family_desc_use(class_id);
     let offset = crate::layout_desc::DESC_LAYOUT_ID_OFFSET.to_string();

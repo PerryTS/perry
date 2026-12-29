@@ -720,7 +720,7 @@ fn shadow_name_bucket(key: u64, mask: usize) -> usize {
 /// runtime's empty default is weak everywhere (wasm32 included), and without
 /// this table no prototype slot store sets the shadow bit.
 ///
-/// Exactly a permanent image has one ([`layouts_enabled`]): its bound
+/// Exactly a permanent image has one: its bound
 /// prototype-constant sites need the shadow bit once layout words exist, and
 /// a staticlib entry defines the program's one strong descriptor.
 pub(crate) fn emit_shadow_names(
@@ -960,15 +960,6 @@ pub(crate) fn set_colours(layouts: &ProgramLayouts) {
     COLOURS.with(|c| *c.borrow_mut() = layouts.colored.clone());
 }
 
-/// Whether this compile emits layout descriptors at all: exactly a permanent
-/// image ([`crate::CompileOptions::permanent_image`]), whose image strings
-/// are the atoms its descriptors name. A caller that asks for a site's
-/// lowering, not for emission, passes `true`.
-/// `PERRY_LAYOUT_DESCS=0` disables emission and with it every family.
-pub(crate) fn layouts_enabled(permanent_image: bool, _target_triple: &str) -> bool {
-    permanent_image && std::env::var("PERRY_LAYOUT_DESCS").as_deref() != Ok("0")
-}
-
 /// The descriptor prototype tag of a class family: 0 (the class's own
 /// prototype) for every class but a declared-keys record, whose instances
 /// have a null prototype (1, `require.cache`) or `%Object.prototype%` (3,
@@ -1182,7 +1173,7 @@ pub(crate) fn emit_module_layouts(
     adopts_cjs_exports: bool,
 ) -> usize {
     MODULE_PROTOTYPE_KEYS.with(|m| *m.borrow_mut() = (module_prefix.to_string(), BTreeMap::new()));
-    if !layouts_enabled(permanent_image, &llmod.target_triple) {
+    if !permanent_image {
         return 0;
     }
     COLOURS.with(|c| *c.borrow_mut() = layouts.colored.clone());
@@ -1556,9 +1547,7 @@ pub(crate) fn emit_module_layouts(
     }
     // The module's namespace object (ECMA-262 10.4.6): one carried layout,
     // born complete (`js_create_namespace_layout`).
-    let triple = llmod.target_triple.clone();
-    if let Some(ns_keys) = namespace_layout(namespace, permanent_image, &triple, adopts_cjs_exports)
-    {
+    if let Some(ns_keys) = namespace_layout(namespace, permanent_image, adopts_cjs_exports) {
         let mut keys: Vec<(String, u64, u8)> = ns_keys
             .iter()
             .map(|(k, attrs)| {
@@ -1661,7 +1650,6 @@ pub(crate) fn namespace_entry_is_live(entry: &crate::NamespaceEntry) -> bool {
 pub(crate) fn namespace_layout(
     entries: &[crate::NamespaceEntry],
     permanent_image: bool,
-    target_triple: &str,
     adopts_cjs_exports: bool,
 ) -> Option<Vec<(String, u8)>> {
     use crate::runtime_abi::{
@@ -1671,7 +1659,7 @@ pub(crate) fn namespace_layout(
     // A CommonJS namespace under Bun interop takes its run-time
     // `module.exports` keys after birth (`js_create_cjs_namespace`): its key
     // set is not fixed, so it has no layout.
-    if adopts_cjs_exports || !layouts_enabled(permanent_image, target_triple) {
+    if adopts_cjs_exports || !permanent_image {
         return None;
     }
     let mut seen = std::collections::HashSet::with_capacity(entries.len());

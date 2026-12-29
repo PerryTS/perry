@@ -991,11 +991,6 @@ const MAX_VARIANTS: usize = 256;
 /// Keys a variant takes from its creation sites, at most.
 const VARIANT_CREATION_BUDGET: usize = 32;
 
-/// Is the creation split off (`PERRY_LAYOUT_VARIANTS=0`, measurement)?
-fn variants_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_VARIANTS").as_deref() == Ok("0")
-}
-
 /// The creation split (§3.2: a family is a creation point). A root family
 /// whose constructor stores parameter `p` into a constructor key (tsc's
 /// `NodeObject(kind, pos, end)`: `this.kind = kind`) is created through
@@ -1011,7 +1006,7 @@ fn variants_disabled() -> bool {
 /// stored): the split decides width and slots, never semantics.
 pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[&(Option<u32>, Group)]) {
     let budget = late_budget();
-    if budget == 0 || variants_disabled() {
+    if budget == 0 {
         return;
     }
     let owners = KeyOwners::of_raw(raw);

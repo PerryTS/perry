@@ -100,3 +100,5 @@ A new gate has never been green: run it once, then make it required.
 ## GC knob kill-policy (binding)
 
 Every GC env knob has a required CI arm exercising its OFF state, or it is deleted after one release of soak. At most one diagnostic-only knob may exist at a time, labelled untested. When a knob's off-state stops being exercised, delete the off-state and the code behind it.
+
+The same rule holds outside the collector: an off switch goes after one release if no CI job tests it off.

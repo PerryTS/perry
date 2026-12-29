@@ -278,7 +278,7 @@ pub(super) fn emit_string_pool(
     module_roots: &ModuleRoots,
 ) {
     let empty_layouts = crate::layout_families::ProgramLayouts::default();
-    let layouts = if crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple) {
+    let layouts = if permanent_image {
         layouts
     } else {
         &empty_layouts
@@ -394,7 +394,7 @@ pub(super) fn emit_string_pool(
     // read again by the module-init loop below, which then emits nothing for
     // it). Where static data cannot carry a tagged pointer, module init stores
     // the value once, without a call.
-    let image_keys = crate::layout_desc::layouts_enabled(permanent_image, &llmod.target_triple);
+    let image_keys = permanent_image;
     let imaged_keys_cells: Vec<Option<String>> = class_keys_init_data
         .iter()
         .map(|(global_name, packed, field_count, _, _)| {
