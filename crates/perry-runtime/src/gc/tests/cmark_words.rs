@@ -127,8 +127,10 @@ fn minordisarm_loses_a_word_dropped_after_a_young_collection() {
         start(0, sab);
         let _ = gc_collect_minor();
         assert!(cmark::phase() == cmark::Phase::Marking);
-        js_shadow_slot_set(A, old_bits());
+        // The drop comes first: a birth advances the marker, which would read
+        // the word where it still stands.
         store(KEEP, UNDEFINED);
+        js_shadow_slot_set(A, old_bits());
         store(A, child);
         end();
         alive(child)

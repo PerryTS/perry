@@ -350,9 +350,11 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     let map = f64::from_bits(js_shadow_slot_get(ENTRIES));
     let object = (map.to_bits() & POINTER_MASK) as *const crate::ObjectHeader;
     let before = unsafe { crate::weakref::storage::owned_storage(object) };
-    let white = crate::weakref::weak_collection_entries(object)
+    // Looked at without the read barrier: `weak_collection_entries` hands the
+    // keys to the program and shades them while a mark is open.
+    let white = crate::weakref::test_support::raw_entry_keys(object)
         .into_iter()
-        .map(|(key, _)| (key.to_bits() & POINTER_MASK) as usize)
+        .map(|key| (key & POINTER_MASK) as usize)
         .find(|&key| unsafe {
             crate::gc::mark_state::flags(header_from_user_ptr(key as *const u8)) & GC_FLAG_MARKED
                 == 0

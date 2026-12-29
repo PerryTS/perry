@@ -319,6 +319,20 @@ pub(crate) fn finreg_cell_held_bits(registry: f64, index: u32) -> u64 {
     unsafe { super::object_field_bits(record, super::FINREG_RECORD_HELD_FIELD) }
 }
 
+/// The key words of the live entries, read without the weak read barrier.
+pub(crate) fn raw_entry_keys(obj: *const crate::ObjectHeader) -> Vec<u64> {
+    unsafe {
+        let store = super::storage::owned_storage(obj);
+        if store.is_null() {
+            return Vec::new();
+        }
+        (0..(*store).len)
+            .map(|i| (*(*store).entries().add(i as usize)).key)
+            .filter(|&key| key != crate::value::TAG_UNDEFINED)
+            .collect()
+    }
+}
+
 /// The value word of `key`'s entry, read without the weak read barrier that
 /// `weak_collection_entries` runs: a look at a word must not mark its cell.
 pub(crate) fn raw_entry_value(obj: *const crate::ObjectHeader, key: u64) -> Option<u64> {

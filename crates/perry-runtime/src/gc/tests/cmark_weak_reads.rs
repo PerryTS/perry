@@ -138,15 +138,15 @@ fn weak_collection_listing_in_a_cycle() {
 #[test]
 fn atom_lookup_in_a_cycle() {
     let name = b"cmark_weak_read_atom";
-    let atom = || crate::value::STRING_TAG | crate::string::intern_ascii_literal(name) as u64;
-    check(
-        &mut || {
-            js_shadow_slot_set(A, atom());
-            grow_old();
-            js_shadow_slot_set(A, 0);
-        },
-        &mut || atom(),
-    );
+    // A property atom: the atom table holds it weakly, across the start too. A
+    // name only the intern cache holds is forgotten at the start of a cycle,
+    // and its next lookup makes a new string.
+    let atom = Cell::new(std::ptr::null());
+    check(&mut || atom.set(atom_of(name)), &mut || {
+        let found = crate::string::intern_ascii_literal(name);
+        assert_eq!(found, atom.get(), "premise: the lookup finds the atom");
+        crate::value::STRING_TAG | found as u64
+    });
 }
 
 /// A class identity's word names its prototype weakly.
