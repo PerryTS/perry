@@ -277,3 +277,33 @@ fn a_replay_records_every_page_with_a_young_child() {
     let first_page_only = replayed(4096, LARGE, sabotage::REPLAY_PAGES);
     assert!(first_page_only[0] && !first_page_only[3] && !first_page_only[5]);
 }
+
+fn exit_work(walk: fn(&mut dyn FnMut(crate::pheap::Cell))) -> Vec<usize> {
+    let mut found = Vec::new();
+    walk(&mut |cell| {
+        let kind = unsafe { (*(cell.header as *const GcHeader)).obj_type };
+        if gc_type_owes_per_object_sweep(kind) {
+            found.push(cell.header as usize);
+        }
+    });
+    found.sort_unstable();
+    found
+}
+
+#[test]
+fn the_finalize_walk_meets_every_cell_with_exit_work() {
+    isolated(|| {
+        for i in 0..200 {
+            std::hint::black_box(crate::map::js_map_alloc(4));
+            std::hint::black_box(crate::set::js_set_alloc(4));
+            std::hint::black_box(crate::buffer::buffer_alloc(16 + i * 40));
+        }
+        let all = exit_work(crate::pheap::for_each_cell);
+        assert!(all.len() >= 200);
+        assert_eq!(all, exit_work(crate::pheap::for_each_finalize_cell));
+        crate::pheap::SKIP_FINALIZE_PAGE.set(true);
+        let short = exit_work(crate::pheap::for_each_finalize_cell);
+        crate::pheap::SKIP_FINALIZE_PAGE.set(false);
+        assert!(short.len() < all.len());
+    });
+}

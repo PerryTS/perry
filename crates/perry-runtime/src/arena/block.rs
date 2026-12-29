@@ -732,12 +732,24 @@ const _: () = {
     let mut i = 0;
     while i < kinds.len() {
         assert!(kinds[i] >= OWNED_HOLDER_KIND_FIRST && kinds[i] <= OWNED_HOLDER_KIND_LAST);
+        assert!(crate::gc::gc_type_owes_per_object_sweep(kinds[i]));
         i += 1;
     }
     // No byte-cell kind sits below the holder range or inside it.
     let mut kind = 0u8;
     while kind <= OWNED_HOLDER_KIND_LAST {
         assert!(!crate::gc::is_byte_family_type(kind));
+        kind += 1;
+    }
+    // Every byte kind that can own a backing has a finalize hook, so a walk
+    // over the finalize pages meets every cell with thread-exit work.
+    let mut kind = 0u8;
+    while kind < u8::MAX {
+        assert!(
+            !crate::gc::is_byte_family_type(kind)
+                || crate::gc::is_byte_view_type(kind)
+                || crate::gc::gc_type_owes_per_object_sweep(kind)
+        );
         kind += 1;
     }
 };
@@ -776,7 +788,7 @@ impl Drop for Arena {
         }
         if self.space == HeapSpace::NurseryEden {
             // This thread's cells live in the page heap.
-            crate::pheap::for_each_cell(&mut |cell| unsafe {
+            crate::pheap::for_each_finalize_cell(&mut |cell| unsafe {
                 thread_exit_cell(cell.header.cast())
             });
             for (start, end) in crate::pheap::mapped_ranges() {

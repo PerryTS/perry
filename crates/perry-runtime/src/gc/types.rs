@@ -1406,6 +1406,11 @@ pub(crate) const GC_TYPE_PER_OBJECT_SWEEP_BITS: [u8; 32] = {
     bits
 };
 
+/// Does a dead object of `obj_type` owe the sweep per-object work?
+pub(crate) const fn gc_type_owes_per_object_sweep(obj_type: u8) -> bool {
+    GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
+}
+
 /// Does a dead object of `obj_type` owe the sweep per-object work? (The
 /// reclaimed-block verifier; the allocator reads the table directly.)
 #[cfg(test)]

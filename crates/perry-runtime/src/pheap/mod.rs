@@ -923,11 +923,25 @@ thread_local! {
 /// not allocate or collect.
 pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
     retire_all();
+    walk_cells::<false>(f);
+}
+
+/// [`for_each_cell`] for the cells whose kind has a finalize hook. Such a kind
+/// is born only on FINALIZE pages and in runs with `L_FINALIZE`; no other page
+/// is read.
+pub fn for_each_finalize_cell(f: &mut dyn FnMut(Cell)) {
+    walk_cells::<true>(f);
+}
+
+fn walk_cells<const FINALIZE: bool>(f: &mut dyn FnMut(Cell)) {
+    #[cfg(test)]
+    let mut skip = FINALIZE && SKIP_FINALIZE_PAGE.get();
     let spans = heap().regions.clone();
     for s in spans {
         let r = Region(s.base);
         if s.n > 1 {
-            if unsafe { *run_state(s.base + PAGE) } & poison::L_ZOMBIE == 0 {
+            let state = unsafe { *run_state(s.base + PAGE) };
+            if state & poison::L_ZOMBIE == 0 && (!FINALIZE || state & L_FINALIZE != 0) {
                 f(large_cell(s.base + PAGE));
             }
             continue;
@@ -935,7 +949,12 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
         let mut p = 1;
         while p < PAGES {
             match r.kind(p) {
-                K_SMALL => {
+                K_SMALL if !FINALIZE || r.test(region::FINALIZE, p) => {
+                    #[cfg(test)]
+                    if std::mem::take(&mut skip) {
+                        p += 1;
+                        continue;
+                    }
                     let pg = Page(r.page_addr(p));
                     let g = pg.geom();
                     for w in 0..g.bw as usize {
@@ -956,7 +975,9 @@ pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
                 }
                 K_LHEAD => {
                     let run = r.page_addr(p);
-                    f(large_cell(run));
+                    if !FINALIZE || unsafe { *run_state(run) } & L_FINALIZE != 0 {
+                        f(large_cell(run));
+                    }
                     p += run_pages(run) - 1;
                 }
                 _ => {}
