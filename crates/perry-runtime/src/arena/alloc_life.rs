@@ -464,6 +464,9 @@ pub(crate) fn birth(bits: u64) {
                 settle(s, COVERED, x);
             }
             None => {
+                if crate::wpfacts_check::life_regions_on() {
+                    crate::wpfacts_check::life_regions_unseen();
+                }
                 let size = unsafe { crate::value::addr_class::try_read_gc_header(addr) }
                     .map_or(0, |h| h.size as u64);
                 s.claims_outside[0] += 1;
