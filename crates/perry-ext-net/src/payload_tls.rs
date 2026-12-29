@@ -358,8 +358,12 @@ pub(crate) fn handshaking(link: OwnerLink) -> bool {
 pub(crate) fn hang_up(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    let error = socket::error("ECONNRESET", "socket hang up");
-    socket::destroy(owner.get(), error);
+    socket::destroy(owner.get(), hung_up());
+}
+
+/// Not rooted.
+pub(crate) fn hung_up() -> f64 {
+    socket::error("ECONNRESET", "socket hang up")
 }
 
 /// Drops a client whose time for the handshake is over. False when the

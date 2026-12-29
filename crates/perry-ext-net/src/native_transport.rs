@@ -918,6 +918,18 @@ pub fn handshake_failed(state: f64) -> bool {
     let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
     !is_set("tlsConnected") || is_set("identityRefused")
 }
+/// The error of `'tlsClientError'` for what `'error'` or `'close'` gave its
+/// listener: a `'close'` after an error has none, that one was reported.
+pub fn handshake_refusal(state: f64, told: f64) -> Option<f64> {
+    if !handshake_failed(state) || told.to_bits() == JsValue::TRUE.bits() {
+        return None;
+    }
+    Some(if told.to_bits() == JsValue::FALSE.bits() {
+        crate::payload_tls::hung_up()
+    } else {
+        told
+    })
+}
 /// Whether the socket's bytes go through TLS, or will once it connects.
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(|link| {

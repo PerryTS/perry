@@ -102,7 +102,8 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
             net::destroy(socket.value());
             return undefined();
         };
-        if secure {
+        let asks = secure && tls_callbacks.map(f64::to_bits) != [undefined().to_bits(); 2];
+        if asks {
             net::set_server_callbacks(socket.value(), tls_callbacks);
         }
         let peer = net::endpoint(socket.value(), true);
@@ -190,11 +191,14 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 0,
                 server_handle as f64,
             );
-            net::once(
-                socket.value(),
-                "error",
-                f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
-            );
+            // A callback can destroy its socket, which tells no `'error'`.
+            for event in ["error", "close"].into_iter().take(1 + usize::from(asks)) {
+                net::once(
+                    socket.value(),
+                    event,
+                    f64::from_bits(JsValue::from_object_ptr(callback.get() as *mut u8).bits()),
+                );
+            }
         } else {
             with_session(session, |codec| {
                 conn::start_core(codec);
@@ -258,7 +262,8 @@ unsafe extern "C" fn handshake_error(
     let socket = scope.root_nanbox(this.as_f64());
     let error = scope.root_nanbox(error);
     let server = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as i64;
-    if net::handshake_failed(net::state(socket.get())) {
+    if let Some(error) = net::handshake_refusal(net::state(socket.get()), error.get()) {
+        let error = scope.root_nanbox(error);
         let args = [error.get(), socket.get()];
         crate::server::server::emit_to_listeners(server, "tlsClientError", &args);
     }
