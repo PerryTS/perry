@@ -701,53 +701,34 @@ fn build_process_argv() -> *mut ArrayHeader {
     {
         return crate::snap_census::input_call("argv", &format!("{:?}", ()), || {
             crate::snap_host_value!(1);
-            crate::effect!(host_read, argv);
-            use crate::array::js_array_push_f64;
-            use crate::value::js_nanbox_string;
-
-            // #9401: never `std::env::args()` — it panics on a non-UTF-8 argument.
-            let args: Vec<String> = crate::process::process_args_lossy().collect();
-            let entry =
-                crate::agent_state::entry_path().or_else(|| PROCESS_ENTRY_PATH.get().cloned());
-            let items = node_argv(
-                &args,
-                crate::process::process_exec_path_string(),
-                entry.as_deref(),
-            );
-            let mut result = allocate_process_argv(items.len() as u32);
-            for item in &items {
-                let str_ptr = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-                result = js_array_push_f64(result, js_nanbox_string(str_ptr as i64));
-            }
-            result
+            read_process_argv()
         });
     }
     #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
-    {
-        #[cfg(not(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")))]
-        {
-            crate::effect!(host_read, argv);
-            use crate::array::js_array_push_f64;
-            use crate::value::js_nanbox_string;
-
-            // #9401: never `std::env::args()` — it panics on a non-UTF-8 argument.
-            let args: Vec<String> = crate::process::process_args_lossy().collect();
-            let entry =
-                crate::agent_state::entry_path().or_else(|| PROCESS_ENTRY_PATH.get().cloned());
-            let items = node_argv(
-                &args,
-                crate::process::process_exec_path_string(),
-                entry.as_deref(),
-            );
-            let mut result = allocate_process_argv(items.len() as u32);
-            for item in &items {
-                let str_ptr = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-                result = js_array_push_f64(result, js_nanbox_string(str_ptr as i64));
-            }
-            result
-        }
-    }
+    read_process_argv()
 }
+
+fn read_process_argv() -> *mut ArrayHeader {
+    crate::effect!(host_read, argv);
+    use crate::array::js_array_push_f64;
+    use crate::value::js_nanbox_string;
+
+    // #9401: never `std::env::args()` — it panics on a non-UTF-8 argument.
+    let args: Vec<String> = crate::process::process_args_lossy().collect();
+    let entry = crate::agent_state::entry_path().or_else(|| PROCESS_ENTRY_PATH.get().cloned());
+    let items = node_argv(
+        &args,
+        crate::process::process_exec_path_string(),
+        entry.as_deref(),
+    );
+    let mut result = allocate_process_argv(items.len() as u32);
+    for item in &items {
+        let str_ptr = js_string_from_bytes(item.as_ptr(), item.len() as u32);
+        result = js_array_push_f64(result, js_nanbox_string(str_ptr as i64));
+    }
+    result
+}
+
 /// The OS process id for names and log lines. `std::process::id()` panics on
 /// wasm32-wasi, which has no process ids; there it is 0, like `process.pid`.
 pub(crate) fn current_process_id() -> u32 {
