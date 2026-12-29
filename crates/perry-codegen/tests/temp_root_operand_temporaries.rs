@@ -1089,52 +1089,29 @@ fn wtf8_literal_operand_is_rooted_under_shadow_lowering() {
     );
 }
 
-/// The native-roots arm of the WTF-8 test above; see its doc comment.
+/// The scan arm of the WTF-8 test above. Nothing moves, so the literal's value
+/// may cross the allocating sibling: the concat must receive it from its slot.
 #[test]
-fn wtf8_literal_operand_is_re_derived_under_native_lowering() {
+fn wtf8_literal_operand_is_held_across_the_sibling_under_scan() {
     let _pin = NativeRootsPin::scan();
     let ir = wtf8_operand_ir();
     let f = init_ir(&ir);
-
-    wtf8_operand_is_re_derived(f).unwrap_or_else(|why| panic!("{why}\n{f}"));
-
-    // The check above must be able to fail. Rewire the concat to consume the
-    // operand's FIRST handle load — the one above the collection point — which
-    // is precisely the #7114 `Reuse` shape (suppressed, not re-derived).
     let alloc = f
         .lines()
         .position(is_object_allocation)
-        .expect("the positive check counted it");
-    let stale = f
+        .expect("the allocating sibling");
+    let literal = f
         .lines()
         .take(alloc)
         .filter_map(|l| l.trim().split_once(" = "))
         .find(|(_, rhs)| rhs.starts_with(WTF8_HANDLE_LOAD))
         .map(|(reg, _)| reg.trim().to_string())
-        .expect("the operand is lowered (its handle loaded) before the sibling");
-    let concat_arg =
-        perry_codegen::testing::temp_slots::call_operands(f, "js_string_concat_value_box")
-            .and_then(|ops| ops.into_iter().next())
-            .expect("the positive check found the concat");
-    let sabotaged: String = f
-        .lines()
-        .map(|l| {
-            if l.contains("@js_string_concat_value_box(") {
-                l.replacen(&format!("i64 {concat_arg},"), &format!("i64 {stale},"), 1)
-            } else {
-                l.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert_ne!(
-        sabotaged, f,
-        "the sabotage must actually rewrite the concat"
-    );
-    assert!(
-        wtf8_operand_is_re_derived(&sabotaged).is_err(),
-        "the re-derivation check accepted the #7114 shape — it can no longer fail:\n{sabotaged}"
-    );
+        .expect("the literal is evaluated before the sibling");
+    assert!(slot_holding(f, &literal).is_some(), "{f}");
+    let operand = call_operands(f, "js_string_concat_value_box")
+        .and_then(|ops| ops.into_iter().next())
+        .expect("the concat");
+    assert!(derives_from_slot_load(f, &operand, 6), "{f}");
 }
 
 /// `"\u{D800}" + <allocating numeric>` in `@main`, under whatever lowering the
@@ -1153,103 +1130,6 @@ fn wtf8_operand_ir() -> String {
 }
 
 const WTF8_HANDLE_LOAD: &str = "load double, ptr @wtf8_operand_ts_.str.";
-
-/// `remat.rs`'s `REMAT_MARK` ("this slot holds the backing global's value"),
-/// as the `i64` literal the pooled temp slot is stored with.
-const REMAT_MARK_I64: i64 = 0x7FFC_0000_0000_4D52_u64 as i64;
-
-/// #7114's re-derivation discharge, checked on the value the concat receives:
-///
-/// 1. the operand reaches its slot BEFORE the allocating sibling, as the remat
-///    marker (not as a register a relocation would have to fix up);
-/// 2. every handle-global load the concat's string operand depends on sits
-///    BELOW the allocating sibling, and there is at least one — the value is
-///    re-read from the collector-rewritten global after the collection point,
-///    and no pre-collection register leaks into it.
-fn wtf8_operand_is_re_derived(f: &str) -> Result<(), String> {
-    if object_allocation_count(f) != 1 {
-        return Err("expected exactly one allocating sibling in @main".into());
-    }
-    if f.matches("@js_string_concat_value_box(").count() != 1 {
-        return Err("expected exactly one fused string+value concat in @main".into());
-    }
-    let lines: Vec<&str> = f.lines().map(str::trim).collect();
-    let alloc = lines
-        .iter()
-        .position(|l| is_object_allocation(l))
-        .expect("just counted it");
-    let concat = lines
-        .iter()
-        .position(|l| l.contains("@js_string_concat_value_box("))
-        .expect("just counted it");
-    if concat < alloc {
-        return Err("the concat must consume the operand after the sibling ran".into());
-    }
-
-    let marker_store = format!("store double 0x{:016X}, ptr %", REMAT_MARK_I64 as u64);
-    if !lines[..alloc].iter().any(|l| l.starts_with(&marker_store)) {
-        return Err(format!(
-            "the WTF-8 operand must reach its slot as the remat marker \
-             ({REMAT_MARK_I64}) before the allocating sibling. No marker store \
-             means it was neither rooted nor rematerialized"
-        ));
-    }
-    if !temp_root_slots(f).is_empty() {
-        return Err(format!(
-            "a rematerialized operand is not a relocated root; unexpected temp \
-             roots: {:?}",
-            temp_root_slots(f)
-        ));
-    }
-
-    // Def map, then every value the concat's string operand transitively uses.
-    let defs: std::collections::HashMap<&str, (usize, &str)> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, l)| {
-            let (reg, rhs) = l.split_once(" = ")?;
-            reg.starts_with('%').then_some((reg.trim(), (i, rhs)))
-        })
-        .collect();
-    let arg = perry_codegen::testing::temp_slots::call_operands(f, "js_string_concat_value_box")
-        .and_then(|ops| ops.into_iter().next())
-        .ok_or("the concat has no string operand")?;
-    let mut stack = vec![arg];
-    let mut seen = std::collections::HashSet::new();
-    let mut handle_loads = Vec::new();
-    while let Some(reg) = stack.pop() {
-        if !seen.insert(reg.clone()) {
-            continue;
-        }
-        let Some(&(line, rhs)) = defs.get(reg.as_str()) else {
-            continue;
-        };
-        if rhs.starts_with(WTF8_HANDLE_LOAD) {
-            handle_loads.push(line);
-            continue;
-        }
-        stack.extend(
-            rhs.split(|c: char| !(c.is_alphanumeric() || c == '%' || c == '.' || c == '_'))
-                .filter(|w| w.starts_with('%'))
-                .map(str::to_string),
-        );
-    }
-    if handle_loads.is_empty() {
-        return Err(
-            "the concat's string operand does not come from the handle global at \
-             all, so nothing re-derives it after the collection point (#7114)"
-                .into(),
-        );
-    }
-    if let Some(stale) = handle_loads.iter().find(|&&l| l < alloc) {
-        return Err(format!(
-            "#7114: the concat's string operand depends on the handle load at \
-             line {stale}, ABOVE the allocating sibling (line {alloc}) — a \
-             pre-collection register carried across the collection point"
-        ));
-    }
-    Ok(())
-}
 
 // ---------------------------------------------------------------- #7154 ----
 
@@ -1642,6 +1522,9 @@ fn line_may_collect(line: &str) -> bool {
     t.split_whitespace()
         .take(4)
         .any(|w| w == "call" || w == "invoke")
+        // The entry in front of a native call may collect, but it evaluates no
+        // operand, and the stack scan finds what is held in a register there.
+        && !t.contains("@js_gc_native_entry(")
         && !t.contains("\"gc-leaf-function\"")
         && !t.contains(" asm ")
         && !t.contains("@llvm.")

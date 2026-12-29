@@ -1,39 +1,8 @@
-//! The loop back-edge GC poll (`js_gc_loop_safepoint`) and the purity proof
-//! that removes it.
+//! Compiled loops carry no GC poll: allocation itself collects.
 //!
-//! `crate::loop_purity::loop_may_allocate` decides, per loop back edge,
-//! whether a deferred minor collection could be waiting to be drained. Its
-//! whitelist used to omit relational comparisons, arithmetic `Binary` and
-//! `Update`, so `for (let i = 0; i < n; i++) { sum = sum + 1; }` failed the
-//! test on its own condition, body AND update — three poll call sites per
-//! iteration in a loop that allocates nothing.
-//!
-//! The widening reuses `expr_is_inert_primitive` (#6975): those operators run
-//! ToPrimitive / ToNumeric, and a user-defined `valueOf` is arbitrary JS that
-//! allocates. The unit tests in `loop_purity.rs` pin the walk with an injected
-//! predicate; these compile real HIR so the REAL predicate — runtime-derived
-//! stable types, whole-write numeric proofs, `shadow_slot_map`,
-//! `module_globals` and all — is the thing under test.
-//!
-//! Every "no poll" assertion below is paired with a case that differs in one
-//! operand and MUST keep its poll. That pairing is the point, and it was
-//! verified by breaking the implementation five ways and checking that exactly
-//! the intended tests went red:
-//!
-//! | sabotage                                            | red                                   |
-//! |-----------------------------------------------------|---------------------------------------|
-//! | `Add` loses its non-pointer operand condition        | `concatenating_two_string_literals…`  |
-//! | `local_is_inert_primitive` drops the module-global guard | `a_module_global_accumulator…`    |
-//! | the injected predicate answers `true` for everything | all four operand-proof cases          |
-//! | the injected predicate answers `false` for everything (the pre-change behaviour) | `proven_numeric_counted_loop…` |
-//! | `local_is_inert_primitive` drops the shadow-slot guard | *nothing* — see below               |
-//!
-//! That last row is honest rather than reassuring. The shadow-slot half of
-//! `local_is_inert_primitive` is defensive redundancy: `collect_pointer_typed_locals`
-//! reserves slots from a local's *declared/inferred* type, so any local whose
-//! refined type is already `Number`/`Int32`/… has no slot either way, and no
-//! fixture separates the two halves. It is kept because it is #6975's own
-//! formulation and costs a hash lookup.
+//! A loop that allocates reaches a collection point at each birth, and a loop
+//! that allocates nothing owes none. A worker's termination does not use this
+//! poll: `inprocess/loop_interrupt.rs` places its own at every back edge.
 
 use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
@@ -298,7 +267,7 @@ fn accumulate(rhs: Expr) -> Vec<Stmt> {
 // ------------------------------------------------------------ the win ------
 
 /// The headline case. Condition, body and update are all proven-numeric, so
-/// none of the three back edges may emit a poll.
+/// no back edge may emit a poll.
 #[test]
 fn proven_numeric_counted_loop_emits_no_back_edge_poll() {
     let ir = ir_for(
@@ -316,88 +285,46 @@ fn proven_numeric_counted_loop_emits_no_back_edge_poll() {
     );
 }
 
-// ---------------------------------------------------- the safe direction ---
+// ------------------------------------------- loops that can allocate ------
 
-/// Sabotage #1 — the loop BOUND becomes an object. Nothing else changes: same
-/// condition node, same body, same update. `i < n` now runs ToPrimitive on a
-/// value that can define `valueOf`, so the poll has to survive.
-///
-/// This is the pairing that gives the test above its teeth: a predicate that
-/// waved everything through would pass that one and fail this one.
+/// Allocation itself collects, so no loop carries a poll, whatever its bound,
+/// accumulator or body can run. WEAKER than the purity proof this file used to
+/// pin: these loops differ from the one above in what they can reach only.
 #[test]
-fn a_coercible_bound_keeps_the_back_edge_poll() {
-    let ir = ir_for(
-        "loop_poll_any_bound.ts",
-        counted_loop(
-            coercible(N, "n"),
-            numeric(SUM, "sum", 0.0),
-            accumulate(Expr::Number(1.0)),
-        ),
-    );
-    assert!(
-        ir.contains(POLL),
-        "`i < n` over an object-valued bound can run a user `valueOf`, which \
-         allocates — the poll must survive:\n{ir}"
-    );
-}
-
-/// Sabotage #2 — the ACCUMULATOR becomes an object, so `sum + 1` is the
-/// coercing operator instead of the comparison.
-#[test]
-fn a_coercible_accumulator_keeps_the_back_edge_poll() {
-    let ir = ir_for(
-        "loop_poll_any_acc.ts",
-        counted_loop(
+fn a_loop_that_can_allocate_emits_no_back_edge_poll() {
+    let concat = Expr::Binary {
+        byte_offset: 0,
+        op: BinaryOp::Add,
+        left: Box::new(Expr::String("a".to_string())),
+        right: Box::new(Expr::String("b".to_string())),
+    };
+    let set = |value: Expr| vec![Stmt::Expr(Expr::LocalSet(SUM, Box::new(value)))];
+    let one = || accumulate(Expr::Number(1.0));
+    for (name, n, sum, body) in [
+        ("bound", coercible(N, "n"), numeric(SUM, "sum", 0.0), one()),
+        ("acc", numeric(N, "n", 1000.0), coercible(SUM, "sum"), one()),
+        (
+            "concat",
             numeric(N, "n", 1000.0),
             coercible(SUM, "sum"),
-            accumulate(Expr::Number(1.0)),
+            set(concat),
         ),
-    );
-    assert!(
-        ir.contains(POLL),
-        "`sum + 1` over an object-valued accumulator can run a user `valueOf`:\n{ir}"
-    );
+    ] {
+        let ir = ir_for(&format!("loop_{name}.ts"), counted_loop(n, sum, body));
+        assert!(!ir.contains(POLL), "{name}:\n{ir}");
+    }
+    let init = counted_loop(numeric(N, "n", 1000.0), numeric(SUM, "sum", 0.0), one());
+    let ir = ir_for_with_exported_vars("loop_module_global.ts", init, &["sum"]);
+    assert!(!ir.contains(POLL), "module global:\n{ir}");
 }
 
-/// Sabotage #3 — `+` over two string LITERALS. This is the case that isolates
-/// the `Add` rule and nothing else: a string literal is inert (ToPrimitive on
-/// it is the identity, no user code), so "both operands inert" is satisfied —
-/// and the concatenation still allocates a fresh string every iteration.
-///
-/// `Add` therefore carries an extra condition that neither operand may BE a
-/// heap reference. Delete it — leave `Add` merely "inert operands" — and this
-/// test goes red while every other test in the file stays green.
+/// The collection point of an allocating loop is in front of its allocation:
+/// every birth of the body has the native entry on the line before it. That
+/// the entry and the slow path collect is `gc/tests/scan_service.rs`'s.
 #[test]
-fn concatenating_two_string_literals_keeps_the_back_edge_poll() {
+fn an_object_literal_in_the_body_reaches_a_collection_point_at_its_birth() {
     let ir = ir_for(
-        "loop_poll_concat.ts",
-        counted_loop(
-            numeric(N, "n", 1000.0),
-            let_stmt(SUM, "sum", Type::String, Expr::String(String::new())),
-            vec![Stmt::Expr(Expr::LocalSet(
-                SUM,
-                Box::new(Expr::Binary {
-                    byte_offset: 0,
-                    op: BinaryOp::Add,
-                    left: Box::new(Expr::String("a".to_string())),
-                    right: Box::new(Expr::String("b".to_string())),
-                }),
-            ))],
-        ),
-    );
-    assert!(
-        ir.contains(POLL),
-        "`\"a\" + \"b\"` allocates a fresh string every iteration, even though \
-         both operands are inert:\n{ir}"
-    );
-}
-
-/// Sabotage #4 — an outright allocation in the body. The catch-all has always
-/// covered this; it must keep covering it.
-#[test]
-fn an_object_literal_in_the_body_keeps_the_back_edge_poll() {
-    let ir = ir_for(
-        "loop_poll_object.ts",
+        "loop_object.ts",
         counted_loop(
             numeric(N, "n", 1000.0),
             let_stmt(SUM, "sum", Type::Any, Expr::Undefined),
@@ -407,184 +334,15 @@ fn an_object_literal_in_the_body_keeps_the_back_edge_poll() {
             ))],
         ),
     );
-    assert!(
-        ir.contains(POLL),
-        "an object literal per iteration is exactly what the poll exists \
-         for:\n{ir}"
-    );
-}
-
-/// Sabotage #5 — a CALL in the body. A call can reach anything, including a
-/// collection, so no amount of numeric proof around it may drop the poll.
-#[test]
-fn a_call_in_the_body_keeps_the_back_edge_poll() {
-    let ir = ir_for(
-        "loop_poll_call.ts",
-        counted_loop(
-            numeric(N, "n", 1000.0),
-            numeric(SUM, "sum", 0.0),
-            vec![Stmt::Expr(Expr::Call {
-                byte_end: 0,
-                callee: Box::new(Expr::LocalGet(SUM)),
-                args: vec![Expr::Number(1.0)],
-                type_args: Vec::new(),
-                byte_offset: 0,
-                callee_text: None,
-            })],
-        ),
-    );
-    assert!(
-        ir.contains(POLL),
-        "a call in the body can reach a collection point:\n{ir}"
-    );
-}
-
-/// Sabotage #6 — the accumulator is a module-level EXPORTED binding, so it
-/// lives in a `@perry_global_*` slot rather than an alloca.
-///
-/// Everything the inertness proof reads — the refined type, the shadow-slot
-/// map — is computed from THIS function's body alone, and a module global can
-/// be assigned an object by a different function or a different module that
-/// this scan never sees. `local_is_inert_primitive` therefore refuses module
-/// globals outright, and this pins that: the loop is textually identical to
-/// the proven-numeric one, and must still keep its poll.
-#[test]
-fn a_module_global_accumulator_keeps_the_back_edge_poll() {
-    let init = counted_loop(
-        numeric(N, "n", 1000.0),
-        numeric(SUM, "sum", 0.0),
-        accumulate(Expr::Number(1.0)),
-    );
-    let ir = ir_for_with_exported_vars("loop_poll_module_global.ts", init, &["sum"]);
-    assert!(
-        ir.contains("@perry_global_"),
-        "the fixture only means something if `sum` really became a module \
-         global:\n{ir}"
-    );
-    assert!(
-        ir.contains(POLL),
-        "a module global's type and pointer-ness are only known per function, \
-         so it is never inert and the poll must survive:\n{ir}"
-    );
-}
-
-// ------------------------------------------------- the poll's own price ----
-
-/// A poll that survives the purity proof must still be GUARDED: an inline load
-/// of the runtime's arming word, and the call only on the arm where it is
-/// non-zero.
-///
-/// This is the other half of "where the poll goes". `loop_may_allocate` decides
-/// WHICH loops carry a poll; this decides what carrying one COSTS. A bare
-/// `call void @js_gc_loop_safepoint()` at every allocating back-edge is not a
-/// small constant — its no-work path went through two `OnceLock` acquire loads,
-/// an unconditional atomic increment and a thread-local read, and on Darwin a
-/// thread-local read is a call to `_tlv_get_addr`. At 20 M back-edges per
-/// `bench/churn_alloc.ts` run that measured 0.36 s -> 0.42 s, `push_cls`
-/// 0.34 -> 0.40 and `push_num` 0.13 -> 0.17 when #7721 turned the polls on.
-///
-/// The guard has to be checked here rather than by reading the emitter, because
-/// nothing else can fail when it goes away: dropping the `cond_br` leaves a
-/// program that is correct, passes every other test in this file, and is 15-30 %
-/// slower on exactly the workloads that carry polls.
-#[test]
-fn a_surviving_poll_is_guarded_by_the_arming_word() {
-    let ir = ir_for(
-        "loop_poll_guarded.ts",
-        counted_loop(
-            coercible(N, "n"),
-            numeric(SUM, "sum", 0.0),
-            accumulate(Expr::Number(1.0)),
-        ),
-    );
-    assert!(
-        ir.contains(POLL),
-        "fixture premise: this loop must still carry a poll:\n{ir}"
-    );
-    assert!(
-        ir.contains("@PERRY_GC_POLL_ARMED = external global i32"),
-        "the arming word must be declared — the runtime defines it in \
-         gc/poll_arm.rs:\n{ir}"
-    );
-    assert!(
-        ir.contains("load volatile i32, ptr @PERRY_GC_POLL_ARMED"),
-        "the guard must be a VOLATILE load: the runtime writes this word from \
-         calls LLVM cannot see through, and a hoisted or CSE'd load reads a \
-         stale zero and silently stops draining deferred collections:\n{ir}"
-    );
-    // One guard per poll, not one guard for the function.
-    assert_eq!(
-        ir.matches("load volatile i32, ptr @PERRY_GC_POLL_ARMED")
-            .count(),
-        ir.matches(POLL).count(),
-        "every emitted poll needs its own guard:\n{ir}"
-    );
-    let guarded = ir
-        .split("load volatile i32, ptr @PERRY_GC_POLL_ARMED")
-        .skip(1)
-        .all(|after| {
-            // The property is about the CFG, not about text order: the load's
-            // own block must end in a conditional branch, and the call must
-            // not be in that block — it belongs to a successor.
-            //
-            // Asking instead for "the first `br i1` appears before the first
-            // POLL anywhere after the load" silently depended on the poll
-            // blocks being emitted next to their guards. They are not: the
-            // guards sit inline in `for.cond` / `for.body` / `for.update`,
-            // while every `gcpoll.N` block is emitted together after the loop.
-            // Under that layout the first two segments contain no call at all,
-            // so the old check read `None` and failed a correctly-guarded
-            // poll. Bounding the search at the block edge asserts the real
-            // thing and does not care where the successor is printed.
-            let block_tail = after.split("\n\n").next().unwrap_or(after);
-            block_tail.contains("br i1 ") && !block_tail.contains(POLL)
-        });
-    assert!(
-        guarded,
-        "the call must sit behind the branch, not after the load in the same \
-         block — otherwise the load is decoration:\n{ir}"
-    );
-}
-
-/// R-POLL-AT-CALL: a loop that keeps its poll polls ONCE per iteration, at the
-/// latch after the condition, body and update, and a fired poll leaves through
-/// the `.reenter` block in front of the condition (so the poll is outside the
-/// innermost loop LLVM sees).
-#[test]
-fn a_kept_poll_is_one_latch_poll_that_reenters_the_loop() {
-    let ir = ir_for(
-        "loop_poll_latch.ts",
-        counted_loop(
-            numeric(N, "n", 1000.0),
-            numeric(SUM, "sum", 0.0),
-            vec![Stmt::Expr(Expr::Call {
-                byte_end: 0,
-                callee: Box::new(Expr::LocalGet(SUM)),
-                args: vec![Expr::Number(1.0)],
-                type_args: Vec::new(),
-                byte_offset: 0,
-                callee_text: None,
-            })],
-        ),
-    );
-    // The counted loop is lowered as two clones (i32 fast, f64 slow): each
-    // clone has exactly one poll and one re-entry block.
-    let reenters: Vec<&str> = ir
-        .lines()
-        .filter_map(|l| l.strip_suffix(':').filter(|b| b.contains(".reenter")))
+    let lines: Vec<&str> = ir.lines().collect();
+    let births: Vec<usize> = (1..lines.len())
+        .filter(|&at| lines[at].contains("call i64 @js_object_alloc_plain("))
         .collect();
-    assert!(!reenters.is_empty(), "no .reenter block:\n{ir}");
-    assert_eq!(
-        ir.matches(POLL).count(),
-        reenters.len(),
-        "one poll per loop clone:\n{ir}"
-    );
-    for (at, _) in ir.match_indices(POLL) {
-        let rest = &ir[at..];
-        let br = rest[rest.find("br ").unwrap()..].lines().next().unwrap();
+    assert!(!births.is_empty(), "the body allocates:\n{ir}");
+    for at in births {
         assert!(
-            reenters.iter().any(|r| br == format!("br label %{r}")),
-            "a fired poll must branch to its loop's .reenter block, got {br}:\n{ir}"
+            lines[at - 1].contains("call void @js_gc_native_entry()"),
+            "a birth without a collection point in front of it:\n{ir}"
         );
     }
 }
