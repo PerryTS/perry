@@ -22,9 +22,9 @@ printf '%s\n' '#!/bin/sh' 'echo ms:50' "printf '$text\\n'" > "$out"; chmod +x "$
 
 
 def steps():
-    """The scripts of benchmark__performance that call bench.py, in order."""
+    """The scripts of the job `benchmark` that call bench.py, in order."""
     text = (ROOT / ".github/workflows/compiler-runtime.yml").read_text(encoding="utf-8")
-    job = re.split(r"(?m)^  (?=\S)", text.split("\n  benchmark__performance:\n", 1)[1])[0]
+    job = re.split(r"(?m)^  (?=\S)", text.split("\n  benchmark:\n", 1)[1])[0]
     scripts = re.findall(r"(?m)^        run: \|-?\n((?:          .*\n|\s*\n)+)", job)
     return [textwrap.dedent(s) for s in scripts if "bench.py" in s]
 

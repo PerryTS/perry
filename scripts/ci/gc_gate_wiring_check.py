@@ -46,7 +46,6 @@ import argparse
 import re
 import sys
 from pathlib import Path
-import json
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -67,19 +66,19 @@ GATES = [
         "full-suite-gate can pass",
     ),
     (
-        ".github/workflows/gc-moving-witnesses.yml",
+        ".github/workflows/gc.yml",
         "gc-moving-witnesses",
         "the stale-root reproducers in gc/ folders, run under "
         "PERRY_GC_MOVING_LOOP_POLLS=1 (the only arm in which they can fail)",
     ),
     (
-        ".github/workflows/gc-root-dominance.yml",
+        ".github/workflows/gc.yml",
         "gc-root-dominance",
         "scripts/gc/gc_root_dominance_check.py — the static shadow-slot dominance "
         "pass over emitted LLVM IR",
     ),
     (
-        ".github/workflows/gc-root-dominance.yml",
+        ".github/workflows/gc.yml",
         "gc-root-dominance-statepoints",
         "scripts/gc/gc_root_dominance_check.py --statepoints — the same static "
         "pass over the NATIVE root lowering (gc.statepoint relocation "
@@ -90,20 +89,18 @@ GATES = [
         "repeats",
     ),
     (
-        ".github/workflows/gc-ratchet.yml",
+        ".github/workflows/gc.yml",
         "gc-ratchet",
         "the pinned GC counter ratchet",
     ),
     (
-        ".github/workflows/gc-native-roots.yml",
-        "gc-native-roots-complete",
+        ".github/workflows/gc.yml",
+        "gc-native-roots",
         "the native-frame root arms (mandatory RS4GC / "
-        "PERRY_GC_SAFEPOINT_ONLY / PERRY_STACKMAP_WALKER) — the fan-in that "
-        "makes one context speak for all three, so adding an arm later never "
-        "needs a branch-protection edit",
+        "PERRY_GC_SAFEPOINT_ONLY / PERRY_STACKMAP_WALKER) on each system",
     ),
     (
-        ".github/workflows/gc-parse-churn-gate.yml",
+        ".github/workflows/gc.yml",
         "gc-parse-churn-gate",
         "scripts/gc/gc_parse_churn_layout_gate.sh — the tape=0 + from-space-scan "
         "parse-then-churn end-to-end check for the layout-state family "
@@ -272,6 +269,8 @@ def check_gate(text: str, job_id: str, wf_name: str) -> list[str]:
     # --- 3. gating steps must not swallow their exit status -----------------
     # Steps carrying their own `continue-on-error: true` are opted out on
     # purpose (informational stress runs) and are skipped by `gating`.
+    # GitHub adds `-o pipefail` itself when the shell is named.
+    job_pipefail = re.search(r"^    defaults:\n      run:\n        shell: bash$", body, re.M) is not None
     for _sif, run in gating:
         for line in run.splitlines():
             stripped = line.strip()
@@ -283,7 +282,9 @@ def check_gate(text: str, job_id: str, wf_name: str) -> list[str]:
                     f"{stripped[:90]}"
                 )
             # `checker | tee log` reports tee's status, not the checker's
-            if re.search(r"\|\s*(tee|grep|head|tail)\b", stripped) and "set -o pipefail" not in run:
+            if re.search(r"\|\s*(tee|grep|head|tail)\b", stripped) and not (
+                job_pipefail or re.search(r"\bset\s+-[a-z]*o\s+pipefail\b", run)
+            ):
                 problems.append(
                     f"{wf_name}: `{job_id}` pipes a gating command without "
                     f"`set -o pipefail`, so the shell reports the last stage's "
@@ -623,50 +624,22 @@ def main() -> int:
         return 0
 
     problems: list[str] = []
-    try:
-        catalog = json.loads((REPO_ROOT / "scripts/ci/actions_catalog.json").read_text())
-        gc = catalog["categories"]["gc"]
-        source_to_parent = {m["file"]: gc["entrypoint"] for m in gc["modules"]}
-    except (OSError, KeyError, json.JSONDecodeError) as exc:
-        print(f"cannot load GC route catalog: {exc}", file=sys.stderr)
-        return 1
     for wf, job, _ in GATES:
-        basename = Path(wf).name
-        if basename in source_to_parent:
-            wf = str(Path(".github/workflows") / source_to_parent[basename])
-            parent_text = (REPO_ROOT / wf).read_text(encoding="utf-8")
-            module = next(m for m in gc["modules"] if m.get("file") == basename)
-            if job == "gc-stress" or job == "gc-stress-shard":
-                continue  # Existing CI core gate, not a child in the GC parent.
-            job = f"{module['id']}__{job}"
-            if not re.search(rf"^  {re.escape(job)}:\s*$", parent_text, re.M):
-                problems.append(f"{wf}: GC caller `{job}` is missing")
-                continue
-            problems.extend(check_gate(parent_text, job, wf))
-            result_body = job_body(parent_text, module["id"])
-            result_needs = _block(result_body, "needs", 4)
-            if not re.search(rf"^\s*- {re.escape(job)}\s*$", result_needs, re.M):
-                problems.append(
-                    f"{wf}: suite result `{module['id']}` does not fan in `{job}`"
-                )
-            if not any(c.get("file") == basename for c in gc["modules"]):
-                problems.append(f"{wf}: catalog does not route {basename}")
-                continue
-            # The source workflow is gone; its jobs are inline and the suite
-            # schedule lives on the category workflow. Verify the route remains.
-            from actions_plan import select
-            crons = [t["cron"] for m in gc["modules"] for t in m.get("original_events", {}).get("schedule", [])]
-            if crons and not all(
-                select("gc", "schedule", {"schedule": cron}, catalog=catalog)["plan"]
-                for cron in crons
-            ):
-                problems.append("gc.yml: invalid GC cron route")
-            continue
         path = REPO_ROOT / wf
         if not path.exists():
             problems.append(f"{wf}: missing — a GC gate workflow was deleted")
             continue
         problems.extend(check_gate(path.read_text(encoding="utf-8"), job, wf))
+
+    # The job's `if:` asks the planner, so the planner answers for the schedule.
+    import ci_plan
+    planned = {job for cron in (ci_plan.NIGHTLY_CRON, ci_plan.SWEEP_CRON)
+               for job in ci_plan.plan(event="schedule", schedule=cron)["jobs"]}
+    planned |= {name for name, suite in ci_plan.SUITES.items() if suite.cron}
+    for wf, job, _ in GATES:
+        entry = {"gc-stress-shard": "gc-stress", "gc-root-dominance-statepoints": "gc-root-dominance"}.get(job, job)
+        if entry not in planned:
+            problems.append(f"{wf}: ci_plan.py runs `{job}` on no schedule")
 
     # The constant-group hazard is not specific to the GC gates -- it hits any
     # scheduled workflow, and it took out `gate-freshness` (the alarm) too. So
