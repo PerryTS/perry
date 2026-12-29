@@ -15,6 +15,8 @@ pub const L_BORN: u8 = 4;
 pub const L_FINALIZE: u8 = 8;
 /// The run's cell was pinned (see `page::F_PINNED`).
 pub const L_PINNED: u8 = 16;
+/// The full marker's bit (`cmark`; 32 is `poison::L_ZOMBIE`). Set with `fetch_or`.
+pub const L_FMARK: u8 = 64;
 
 #[inline]
 pub fn run_pages(run: usize) -> usize {
@@ -54,7 +56,11 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let mut s = L_BORN;
     // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
     if h.mode != super::Mode::Idle && !h.sabotage_births {
-        s |= L_MARK;
+        s |= h.lmark();
+        if h.judge && !old {
+            h.cm.live_bytes += n * PAGE;
+            h.cm.live_large += super::large_share(n);
+        }
         h.births_in_gc += 1;
     }
     if finalize {
@@ -63,7 +69,7 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     h.born += n * PAGE;
     h.born_large += super::large_share(n);
     if old {
-        s |= L_MARK | L_AGE;
+        s = (s & !L_FMARK) | L_MARK | L_AGE;
         h.old_bytes += n * PAGE;
     } else {
         h.young_large.push(run);
@@ -83,6 +89,11 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         }
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;
+    }
+    if old {
+        super::cmark::born_large(h, run);
+    } else if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+        super::cmark::slice(h, n * PAGE);
     }
     (run + LARGE_HDR) as *mut u8
 }

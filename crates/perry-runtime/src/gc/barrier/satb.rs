@@ -151,7 +151,9 @@ pub(crate) fn satb_log_value(bits: u64) {
         log.push(bits);
         log.len() >= SATB_CHUNK
     });
-    if full {
+    if full && crate::pheap::cmark::marking() {
+        SATB_LOG.with(|log| unsafe { crate::pheap::cmark::hand_over(&mut *log.get(), true) });
+    } else if full {
         satb_drain();
     }
 }
@@ -162,6 +164,12 @@ pub(crate) fn satb_log_value(bits: u64) {
 /// are marked and pushed as mark seeds; with no cycle on this thread it is a
 /// no-op, so a log filled by another thread's cycle drains to nothing.
 pub(in crate::gc) fn satb_drain() -> usize {
+    // cmark: while this heap's full marker runs, the log is its input and
+    // the chunk is handed over whole (`cmark::hand_over`).
+    if crate::pheap::cmark::marking() {
+        return SATB_LOG
+            .with(|log| unsafe { crate::pheap::cmark::hand_over(&mut *log.get(), false) });
+    }
     SATB_LOG.with(|log| {
         let mut n = 0;
         loop {

@@ -247,7 +247,11 @@ pub(super) fn incremental_mark_barrier_enable(valid_ptrs: &ValidPointerSet, mino
 }
 
 pub(super) fn incremental_mark_barrier_disable() {
-    satb::satb_disarm();
+    // cmark: the log of a full marking cycle outlives the young collections
+    // inside it; `cmark::close` closes it.
+    if !crate::pheap::cmark::owns_log() {
+        satb::satb_disarm();
+    }
     let was_active = INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| {
         let was_active = !cell.get().is_null();
         cell.set(std::ptr::null());
@@ -628,6 +632,13 @@ fn incremental_mark_barrier_value_active(value_bits: u64) -> bool {
 /// Returns `true` when a previously-white object was marked.
 #[inline]
 pub(crate) fn gc_weak_read_shade(value_bits: u64) -> bool {
+    // cmark: a weak slot is no edge of the snapshot, so its target can be
+    // white while the full marker runs, and no collection's barrier is up
+    // between the young collections of that cycle. The read hands the marker
+    // the value, as a store that dropped it would.
+    if crate::pheap::cmark::weak_read(value_bits) {
+        satb::satb_log_value(value_bits);
+    }
     incremental_mark_barrier_value(value_bits)
 }
 

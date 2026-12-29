@@ -1,0 +1,107 @@
+//! Who asks for a full while the full marker is on (`pheap::cmark`): the growth
+//! of the old bytes starts a cycle and does not mark in the pause; a cycle whose
+//! program enters code without write barriers proves nothing.
+use super::super::*;
+use super::support::*;
+use crate::pheap::{cmark, test_collections};
+
+const KEEP: u32 = 0;
+
+/// The guards of one test, with an old object in place.
+fn fixture() -> impl Sized {
+    let guard = CopyingNurseryTestGuard::new(1);
+    let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scan = ConservativeScanDisabledGuard::new();
+    let old = unsafe { alloc_old_test_object(1).0 } as usize;
+    js_shadow_slot_set(KEEP, ptr_bits(old));
+    (scan, triggers, guard)
+}
+fn marker_on() {
+    cmark::configure(true, 0, 0);
+    cmark::end_by_row_in_tests();
+}
+fn old_reclaim() -> (u64, u64) {
+    let (youngs, fulls) = test_collections();
+    let _ = gc_collect_old_reclaim(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes));
+    let (youngs_after, fulls_after) = test_collections();
+    (youngs_after - youngs, fulls_after - fulls)
+}
+fn young() -> (u64, u64) {
+    let (youngs, fulls) = test_collections();
+    let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
+    let (youngs_after, fulls_after) = test_collections();
+    (youngs_after - youngs, fulls_after - fulls)
+}
+
+#[test]
+fn an_old_reclaim_starts_a_cycle_and_the_next_young_request_ends_it() {
+    let _guards = fixture();
+    assert_eq!(old_reclaim(), (0, 1), "marker off: the full itself");
+    marker_on();
+    assert_eq!(old_reclaim(), (1, 0), "marker on: the young that starts it");
+    assert!(cmark::phase() == cmark::Phase::Marking);
+    assert!(cmark::is_the_old_reclaim());
+    assert_eq!(old_reclaim(), (0, 0), "the open cycle is the reclaim");
+    assert!(cmark::phase() == cmark::Phase::Marking);
+    cmark::run_to_end(0);
+    assert!(!cmark::is_the_old_reclaim(), "it is due now: the end");
+    assert_eq!(young(), (0, 1), "a cycle that is done ends at the request");
+    assert!(cmark::phase() == cmark::Phase::Idle);
+    assert!(!cmark::is_the_old_reclaim());
+}
+
+/// External bytes advance the marker, although the page heap hands out nothing:
+/// when they reach the limit of the open cycle, all of it is marked.
+#[test]
+fn external_births_mark_the_open_cycle() {
+    let _guards = fixture();
+    let keep = (js_shadow_slot_get(KEEP) & POINTER_MASK) as *mut crate::ObjectHeader;
+    // A chain of old objects behind the rooted one.
+    let mut next = 0;
+    for _ in 0..2000 {
+        let old = unsafe { alloc_old_test_object(1).0 };
+        crate::object::js_object_set_field(old, 0, crate::JSValue::from_bits(next));
+        next = ptr_bits(old as usize);
+    }
+    crate::object::js_object_set_field(keep, 0, crate::JSValue::from_bits(next));
+    marker_on();
+    assert_eq!(old_reclaim(), (1, 0));
+    assert!(!cmark::step_words(8), "the chain is not marked yet");
+    let (mut born, step) = (0, 1 << 10);
+    while cmark::phase() == cmark::Phase::Marking {
+        assert!(
+            !cmark::outgrown(),
+            "the limit came before the marking ended"
+        );
+        gc_note_external_side_alloc(step);
+        born += step;
+    }
+    assert!(cmark::phase() == cmark::Phase::Done && !cmark::is_the_old_reclaim());
+    assert_eq!(old_reclaim(), (0, 1), "the request that ends it");
+    gc_note_external_side_free(born);
+}
+
+/// The old bytes grew by a band during the marking: the reclaim runs now.
+#[test]
+fn an_outgrown_cycle_is_finished_by_the_reclaim() {
+    let _guards = fixture();
+    marker_on();
+    assert_eq!(old_reclaim(), (1, 0));
+    cmark::test_outgrow();
+    assert!(!cmark::is_the_old_reclaim());
+    assert_eq!(old_reclaim(), (0, 1));
+    assert!(cmark::phase() == cmark::Phase::Idle);
+}
+
+#[test]
+fn code_without_write_barriers_drops_an_open_cycle() {
+    let _guards = fixture();
+    marker_on();
+    assert_eq!(old_reclaim(), (1, 0));
+    cmark::run_to_end(0);
+    let cycles = cmark::stats().0;
+    crate::gc::barrier::js_gc_write_barriers_omitted();
+    assert_eq!(young(), (0, 1), "one exact full");
+    assert_eq!(cmark::stats().0, cycles, "the cycle was dropped, not used");
+    assert!(cmark::phase() == cmark::Phase::Idle);
+}

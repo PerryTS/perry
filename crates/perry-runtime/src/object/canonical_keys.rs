@@ -1132,10 +1132,18 @@ use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 /// its node. Outside a cycle this is one predictable branch.
 #[inline(always)]
 fn weak_hit(addr: usize, len: u32, node: u32) -> CanonicalKeys {
-    if !crate::gc::incremental_mark_barrier_globally_idle() {
+    weak_list_read(addr);
+    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
+}
+
+/// A key list leaves a table that holds it weakly (the trie, the class memo).
+/// Between the young collections of a full marking cycle no collection's
+/// barrier is up, so the log's byte is asked too.
+#[inline(always)]
+pub(crate) fn weak_list_read(addr: usize) {
+    if !crate::gc::incremental_mark_barrier_globally_idle() || crate::gc::satb_marking() {
         shade_weak_hit(addr);
     }
-    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
 }
 
 /// [`weak_hit`]'s barrier once a cycle may be marking. An image list is not

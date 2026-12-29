@@ -538,15 +538,15 @@ fn class_table_and_page_geometry() {
     let of = |bytes: usize| GEOM[class_of(bytes) as usize];
     assert_eq!(
         (of(16).hdr_words as usize * 8, of(16).nslots, of(16).bw),
-        (104, 249, 4)
+        (136, 247, 4)
     );
     assert_eq!(
         (of(32).hdr_words as usize * 8, of(32).nslots, of(32).bw),
-        (56, 126, 2)
+        (72, 125, 2)
     );
     assert_eq!(
         (of(256).hdr_words as usize * 8, of(256).nslots, of(256).bw),
-        (32, 15, 1)
+        (40, 15, 1)
     );
     assert_eq!(STATES, 62);
     for c in 0..SMALL_CLASSES {
@@ -557,8 +557,9 @@ fn class_table_and_page_geometry() {
             g.nslots as usize,
         );
         assert_eq!(bytes, g.words as usize * 8);
-        assert!(1 + 3 * g.bw as usize <= g.hdr_words as usize && n <= g.bw as usize * 64);
-        assert!(hb + n * bytes <= PAGE && hb + (n + 1) * bytes > PAGE && hb <= 104);
+        // Four bitmap rows: mark, age, born, fmark (the full marker).
+        assert!(1 + 4 * g.bw as usize <= g.hdr_words as usize && n <= g.bw as usize * 64);
+        assert!(hb + n * bytes <= PAGE && hb + (n + 1) * bytes > PAGE && hb <= 136);
         // A cell never starts at offset 16, which marks a large cell.
         assert!(hb >= 32);
         let pg = page::Page(alloc_small(c as u8, false) as usize & !(PAGE - 1));
@@ -590,10 +591,10 @@ fn headers_have_the_documented_layout() {
             rd8(pa + 6),
             rd8(pa + 7)
         ),
-        (4, 2, 0, 126, 7, 126)
+        (4, 2, 0, 125, 9, 125)
     );
     assert_eq!(rd8(pf + 3), 1);
-    assert_eq!((a - pa, f - pf), (56, 56));
+    assert_eq!((a - pa, f - pf), (72, 72));
     // Region header.
     assert_eq!(rd64(region) >> 48, 0x5048);
     let (ia, i_f) = ((pa - region) / PAGE, (pf - region) / PAGE);
@@ -1638,3 +1639,12 @@ fn an_eight_byte_word_holds_two_raw_words_of_a_32_bit_layout() {
     assert_eq!(super::scan::halves(word(1))[0], 0x40_1008);
     assert_eq!(super::scan::halves(word(2))[0], frame.third);
 }
+
+/// cmark: interleaving tests of the marker advanced on the program thread.
+/// Each test runs `step(k)`, one program action, `step(k)` for every k up to
+/// the cell size, ends the cycle, and requires the equality check to hold
+/// (`check_after_trace` panics on a missed cell). Objects here are shaped as
+/// the mass kinds are (words inside the cell, one hop to a storage cell);
+/// reference words are user pointers (`header + 8`), logged through the real
+/// pre-store barrier (`gc::satb_pre_store`).
+mod cmark_tests;

@@ -87,8 +87,12 @@ pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
 pub(crate) use shapes_runtime_base::{payload_slot_of_word, runtime_base_of_word};
+#[path = "shapes_cmark.rs"]
+mod shapes_cmark;
 #[path = "shapes_linked_birth.rs"]
 mod shapes_linked_birth;
+use shapes_cmark::log_stamped_shape_keys_marking;
+pub(crate) use shapes_cmark::{cmark_row_word_kind, cmark_row_words};
 #[path = "shapes_prototype.rs"]
 mod shapes_prototype;
 #[cfg(test)]
@@ -3137,14 +3141,6 @@ pub(crate) unsafe fn stamp_key_add_shape_id_with_carrier_note(
 pub(crate) unsafe fn log_stamped_shape_keys(id: u32) {
     if crate::gc::satb_marking() {
         log_stamped_shape_keys_marking(id);
-    }
-}
-
-#[cold]
-#[inline(never)]
-unsafe fn log_stamped_shape_keys_marking(id: u32) {
-    if let Some(record) = shape_record_of_receiver(id) {
-        crate::gc::satb_pre_store(record.keys_slot());
     }
 }
 

@@ -91,10 +91,13 @@ pub(crate) fn registered_class_keys_array(
         .get(&class_id)
         .copied();
     match entry {
-        Some((addr, field_count, key_count, node)) if addr != 0 => Some((
-            crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
-            field_count,
-        )),
+        Some((addr, field_count, key_count, node)) if addr != 0 => {
+            crate::object::canonical_keys::weak_list_read(addr);
+            Some((
+                crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
+                field_count,
+            ))
+        }
         _ => class_record_keys(class_id).map(|(keys, field_count, _)| (keys, field_count)),
     }
 }

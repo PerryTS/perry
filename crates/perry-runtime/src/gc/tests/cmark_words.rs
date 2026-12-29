@@ -1,0 +1,223 @@
+//! Sabotage words of the full marker (`pheap::cmark`) that no other test uses:
+//! each fixture is right without the word and loses an object, a shape row or
+//! the equality check with it.
+use super::super::*;
+use super::support::*;
+use crate::pheap::cmark;
+use std::cell::Cell;
+
+/// Shadow slots: an old object the marker has, and two of the fixture's own.
+const KEEP: u32 = 0;
+const A: u32 = 1;
+const B: u32 = 2;
+const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
+
+fn old_bits() -> u64 {
+    ptr_bits(unsafe { alloc_old_test_object(1).0 } as usize)
+}
+fn object(slot: u32) -> *mut crate::ObjectHeader {
+    (js_shadow_slot_get(slot) & POINTER_MASK) as *mut crate::ObjectHeader
+}
+fn store(slot: u32, word: u64) {
+    crate::object::js_object_set_field(object(slot), 0, crate::JSValue::from_bits(word));
+}
+fn header(bits: u64) -> usize {
+    (bits & POINTER_MASK) as usize - GC_HEADER_SIZE
+}
+fn alive(bits: u64) -> bool {
+    crate::pheap::is_cell_start(header(bits))
+}
+fn is_old(bits: u64) -> bool {
+    crate::pheap::cell_of(header(bits)).map(|cell| cell.generation) == Some(crate::pheap::Gen::Old)
+}
+fn grow_old() {
+    for _ in 0..4 {
+        let _ = gc_collect_minor();
+    }
+}
+
+fn fixture() -> impl Sized {
+    let guard = CopyingNurseryTestGuard::new(3);
+    let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scan = ConservativeScanDisabledGuard::new();
+    js_shadow_slot_set(KEEP, old_bits());
+    (scan, triggers, guard)
+}
+/// t0 has passed; the marker has scanned nothing yet.
+fn start(check: u8, sab: u16) {
+    cmark::configure(true, check, sab);
+    if check == 0 {
+        cmark::end_by_row_in_tests();
+    }
+    assert!(cmark::request_start());
+    let _ = gc_collect_minor();
+    assert!(cmark::phase() == cmark::Phase::Marking, "the cycle started");
+}
+fn end() {
+    cmark::run_to_end(0);
+    let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot {
+        kind: GcTriggerKind::Direct,
+        steps_before: Some(GcStepSnapshot::current()),
+    });
+    pheap_cycle::finish_pending_sweep();
+    assert!(cmark::phase() == cmark::Phase::Idle);
+    cmark::configure(false, 0, 0);
+}
+fn bites(word: &str, sab: u16, kept: fn(u16) -> bool) {
+    assert!(kept(0), "{word}: lost without the word");
+    assert!(
+        !kept(sab),
+        "{word}: the fixture does not depend on what the word takes away"
+    );
+}
+
+#[test]
+fn every_marker_word_is_a_known_word() {
+    for (word, _) in cmark::WORDS {
+        assert!(
+            crate::pheap::scan::SABOTAGE_WORDS.contains(&word),
+            "PHEAP_SABOTAGE={word} would end the process"
+        );
+    }
+}
+
+thread_local! {
+    static TABLE: Cell<u64> = const { Cell::new(0) };
+}
+/// A logged table: a young collection visits what was entered since the last
+/// one, and this word was not.
+fn scan_table(visitor: &mut RuntimeRootVisitor<'_>) {
+    if visitor.young_scope() {
+        return;
+    }
+    let mut word = TABLE.with(Cell::get);
+    if word != 0 {
+        visitor.visit_nanbox_u64_slot(&mut word);
+        TABLE.with(|table| table.set(word));
+    }
+}
+
+/// A table names an old object at t0 and gives it up inside the cycle, which no
+/// barrier logs: only the start's walk of the whole table reports it.
+#[test]
+fn youngscope_loses_what_a_table_named_at_the_start() {
+    bites("youngscope", cmark::SAB_YOUNGSCOPE, |sab| {
+        let _fixture = fixture();
+        let _scanners = ScopedRootScannerRegistryGuard::new();
+        gc_register_mutable_root_scanner(scan_table);
+        let child = old_bits();
+        TABLE.with(|table| table.set(child));
+        start(0, sab);
+        TABLE.with(|table| table.set(0));
+        assert!(cmark::step_words(usize::MAX));
+        store(KEEP, child);
+        end();
+        alive(child)
+    });
+}
+
+/// A young collection inside the cycle leaves the log open: a word dropped
+/// after it, and kept only by an object born in the cycle, is still logged.
+#[test]
+fn minordisarm_loses_a_word_dropped_after_a_young_collection() {
+    bites("minordisarm", cmark::SAB_MINORDISARM, |sab| {
+        let _fixture = fixture();
+        let child = old_bits();
+        store(KEEP, child);
+        start(0, sab);
+        let _ = gc_collect_minor();
+        assert!(cmark::phase() == cmark::Phase::Marking);
+        js_shadow_slot_set(A, old_bits());
+        store(KEEP, UNDEFINED);
+        store(A, child);
+        end();
+        alive(child)
+    });
+}
+
+/// The cell the starting collection promotes is born marked and the marker
+/// never scans it: its slots are reported by that collection.
+#[test]
+fn nopromoslots_loses_the_old_child_of_a_promoted_cell() {
+    bites("nopromoslots", cmark::SAB_NOPROMOSLOTS, |sab| {
+        let _fixture = fixture();
+        js_shadow_slot_set(A, ptr_bits(crate::object::js_object_alloc(0, 1) as usize));
+        let child = old_bits();
+        store(A, child);
+        let _ = gc_collect_minor();
+        assert!(!is_old(js_shadow_slot_get(A)), "a survivor, still young");
+        start(0, sab);
+        assert!(is_old(js_shadow_slot_get(A)), "promoted by the start");
+        end();
+        alive(child)
+    });
+}
+
+/// `Object.create(prototype)`, old, with the prototype named by its shape row
+/// only.
+fn object_of_an_unnamed_prototype() -> u64 {
+    let prototype = old_bits();
+    let made = crate::object::js_object_create_with_props(
+        f64::from_bits(prototype),
+        f64::from_bits(UNDEFINED),
+    );
+    js_shadow_slot_set(A, made.to_bits());
+    for name in [&b"cmark_word_a"[..], b"cmark_word_b"] {
+        let key = crate::string::intern_ascii_literal(name);
+        crate::object::js_object_set_field_by_name(object(A), key, 1.0);
+    }
+    grow_old();
+    assert!(is_old(js_shadow_slot_get(A)));
+    prototype
+}
+
+/// The words of a shape row are edges of the live cells that name the row.
+#[test]
+fn norows_loses_the_prototype_of_a_live_object() {
+    bites("norows", cmark::SAB_NOROWS, |sab| {
+        let _fixture = fixture();
+        let prototype = object_of_an_unnamed_prototype();
+        start(0, sab);
+        end();
+        alive(prototype)
+    });
+}
+
+/// The end of a cycle retires every shape row without a carrier note, and the
+/// marker is the only one that meets an old carrier.
+#[test]
+fn nonotes_retires_the_shape_of_a_live_object() {
+    bites("nonotes", cmark::SAB_NONOTES, |sab| {
+        let _fixture = fixture();
+        object_of_an_unnamed_prototype();
+        // SAFETY: a live object of this heap.
+        let shape = unsafe { crate::object::shapes::object_shape_stamp(object(A)) };
+        assert!(crate::object::shapes::shape_record_of_receiver(shape.0).is_some());
+        start(0, sab);
+        end();
+        crate::object::shapes::shape_record_of_receiver(shape.0).is_some()
+    });
+}
+
+/// The exact end compares the marker's row with an exact trace. A word that
+/// was not there at t0 (a stale word of the stack: here a slot that gets the
+/// address of an object dead at t0) is fed to the marker by the closing step.
+fn a_word_out_of_nowhere(sab: u16) {
+    let _fixture = fixture();
+    let dead = old_bits();
+    start(1, sab);
+    cmark::owe_all_in_tests();
+    assert!(cmark::step_words(usize::MAX));
+    js_shadow_slot_set(B, dead);
+    end();
+    assert!(alive(dead));
+}
+#[test]
+fn the_closing_step_takes_a_word_out_of_nowhere() {
+    a_word_out_of_nowhere(0);
+}
+#[test]
+#[should_panic(expected = "missed by the marker")]
+fn noclose_misses_a_word_out_of_nowhere() {
+    a_word_out_of_nowhere(cmark::SAB_NOCLOSE);
+}

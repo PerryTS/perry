@@ -22,6 +22,9 @@ pub struct Geom {
     pub inv: u32,
 }
 
+/// Bitmap rows of a page header: mark, age, born, and the full marker's `fmark` (`cmark`).
+const ROWS: usize = if super::cmark::BUILT { 4 } else { 3 };
+
 const fn geom(words: usize) -> Geom {
     let mut hdr = 4;
     let mut nslots;
@@ -29,7 +32,7 @@ const fn geom(words: usize) -> Geom {
     loop {
         nslots = (PAGE_WORDS - hdr) / words;
         bw = nslots.div_ceil(64);
-        if 1 + 3 * bw <= hdr {
+        if 1 + ROWS * bw <= hdr {
             break;
         }
         hdr += 1;
