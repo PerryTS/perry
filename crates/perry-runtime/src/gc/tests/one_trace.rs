@@ -53,8 +53,14 @@ fn a_window_that_dies_never_becomes_a_full() {
     let _isolation = GcTestIsolationGuard::new();
     let _pacing = force_moving_gc_pacing();
     test_rule_on();
-    for _ in 0..64 {
-        let _ = crate::arena::arena_alloc_gc_no_collect(1024, 8, GC_TYPE_STRING);
+    {
+        // The window is the fixture: no birth in it leaves the question to
+        // a collecting one.
+        use crate::arena::sabotage;
+        let _always = sabotage::Guard::arm(sabotage::NO_COLLECT_DECLINES);
+        for _ in 0..64 {
+            let _ = crate::arena::arena_alloc_gc_no_collect(1024, 8, GC_TYPE_STRING);
+        }
     }
     assert!(
         crate::pheap::young_bytes_since_gc() != 0,

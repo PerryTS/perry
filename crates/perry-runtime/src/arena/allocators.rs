@@ -802,6 +802,32 @@ fn no_collect_declines() -> bool {
     crate::pheap::young_due() || !crate::gc::birth_trigger_quiet()
 }
 
+/// A young birth that never declines new memory and never collects: it leaves
+/// the trigger owed to the next collecting birth. For a caller that has asked
+/// the trigger itself, or that may not collect and has no collecting path.
+/// Null only for a large cell of a type without young large storage.
+pub(crate) fn arena_alloc_gc_young_owing(size: usize, align: usize, obj_type: u8) -> *mut u8 {
+    let total = gc_padded_total_size(size, align);
+    if crate::gc::is_large_object_total_size_for_type(total, obj_type)
+        && !crate::gc::young_large_storage_admits(obj_type)
+    {
+        return std::ptr::null_mut();
+    }
+    super::alloc_sample::note(total, obj_type);
+    let finalize = hook_kind(obj_type);
+    let raw = if total <= crate::pheap::MAX_SMALL_BYTES {
+        let id = crate::pheap::state_of(total, finalize);
+        if crate::pheap::needs_refill(id) {
+            crate::pheap::owe_trigger();
+        }
+        crate::pheap::alloc_small(id)
+    } else {
+        crate::pheap::owe_trigger();
+        crate::pheap::alloc_large(total, false, finalize)
+    };
+    unsafe { init_young_header(raw, total, obj_type) }
+}
+
 #[cold]
 #[inline(never)]
 fn refill_trigger() {

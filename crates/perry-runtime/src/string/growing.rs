@@ -165,8 +165,18 @@ pub(crate) fn flatten(bits: u64) -> *const StringHeader {
             return buffer;
         }
         let (flat, data) = string_storage_alloc_no_collect(len).unwrap_or_else(|| {
+            // Declined for a collection this call may not run, or large.
             let size = std::mem::size_of::<StringHeader>() + len as usize;
-            let flat = crate::gc::malloc_flat_string_no_collect(size).cast::<StringHeader>();
+            let total = size + crate::gc::GC_HEADER_SIZE;
+            let string = crate::gc::GC_TYPE_STRING;
+            let flat = if crate::gc::is_large_object_total_size_for_type(total, string) {
+                crate::gc::malloc_flat_string_no_collect(size)
+            } else {
+                let flat = crate::arena::arena_alloc_gc_young_owing(size, 8, string);
+                crate::string::zero_alignment_padding_tail(flat, size);
+                flat
+            };
+            let flat = flat.cast::<StringHeader>();
             (flat, string_data(flat).cast_mut())
         });
         // The append checks the length before publishing the cell. Copying

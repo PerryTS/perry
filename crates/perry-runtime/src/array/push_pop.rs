@@ -346,10 +346,32 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         } else {
             let scope = gc::RuntimeHandleScope::new();
             let source = scope.root_raw_mut_ptr(arr);
-            let target =
-                crate::arena::arena_alloc_gc_old_born_tenured(new_size, 8, gc::GC_TYPE_ARRAY)
-                    as *mut ArrayHeader;
-            (target, source.get_raw_mut_ptr::<ArrayHeader>())
+            let mut target = ptr::null_mut();
+            if !source_requires_old_target {
+                // The young birth declined because a collection may be owed:
+                // ask here, then keep a source that is still young young.
+                gc::gc_check_trigger();
+                let head = source.get_raw_mut_ptr::<ArrayHeader>();
+                let header = head.cast::<u8>().sub(gc::GC_HEADER_SIZE) as *const gc::GcHeader;
+                if source_is_image
+                    || ((*header).gc_flags & gc::GC_FLAG_TENURED == 0
+                        && matches!(
+                            crate::arena::classify_heap_generation(head as usize),
+                            crate::arena::HeapGeneration::Nursery
+                        ))
+                {
+                    target =
+                        crate::arena::arena_alloc_gc_young_owing(new_size, 8, gc::GC_TYPE_ARRAY);
+                }
+            }
+            if target.is_null() {
+                target =
+                    crate::arena::arena_alloc_gc_old_born_tenured(new_size, 8, gc::GC_TYPE_ARRAY);
+            }
+            (
+                target as *mut ArrayHeader,
+                source.get_raw_mut_ptr::<ArrayHeader>(),
+            )
         };
         let shifted = array_front_offset(arr) != reserve;
         (*new_ptr).length = (*arr).length;
