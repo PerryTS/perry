@@ -1,0 +1,1 @@
+**perf(stream):** `on` of a readable stream, such as `req.on("data")`, enters the listener function directly instead of through two calls looked up by name. A JSON API that reads its requests this way serves about 2% more of them.
