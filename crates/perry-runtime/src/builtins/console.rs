@@ -1777,9 +1777,9 @@ pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) ->
         if key_bytes != target {
             continue;
         }
-        return Some(f64::from_bits(
-            crate::object::js_object_get_key_field(obj_ptr, i as u32).bits(),
-        ));
+        let value = crate::object::js_object_get_key_field(obj_ptr, i as u32);
+        // The place of a property the program has not written.
+        return (value.bits() != crate::value::TAG_HOLE).then(|| f64::from_bits(value.bits()));
     }
     None
 }
