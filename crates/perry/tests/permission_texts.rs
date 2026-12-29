@@ -48,6 +48,8 @@ export const same = (list) => new list.constructor(list.length).length;
         r#"import { computed, read, same } from "dep";
 const text = process.argv[2] ?? "return 1";
 const F = Function;
+console.log((Function as any)(text)(), Function?.(text)(), eval?.(text.slice(7)));
+console.log(Function(text)(), new Function("a", text)(0), eval(text.slice(7)));
 console.log(new F(text)(), F.apply(null, ["a", text])(0), (0, eval)(text.slice(7)));
 console.log(read(), same([1, 2, 3]));
 try {
@@ -69,11 +71,11 @@ try {
     };
     assert_eq!(
         with(r#", "permissions": { "*": [] }"#),
-        "1 1 1\n2 3\nEvalError true\n"
+        "1 1 1\n1 1 1\n1 1 1\n2 3\nEvalError true\n"
     );
     assert_eq!(
         with(r#", "permissions": { "dep": ["*"], "*": [] }"#),
-        "1 1 1\n2 3\n1\n"
+        "1 1 1\n1 1 1\n1 1 1\n2 3\n1\n"
     );
-    assert_eq!(with(""), "1 1 1\n2 3\n1\n");
+    assert_eq!(with(""), "1 1 1\n1 1 1\n1 1 1\n2 3\n1\n");
 }

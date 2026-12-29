@@ -836,6 +836,8 @@ pub extern "C" fn js_eval_in_scope(
     this_value: f64,
     strict: f64,
 ) -> f64 {
+    // The build judged this text: a mark on it has done its work.
+    let _ = crate::text_rule::enter();
     let value = crate::value::JSValue::from_bits(source.to_bits());
     if !value.is_any_string() {
         return source;

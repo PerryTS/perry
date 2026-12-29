@@ -103,14 +103,7 @@ pub(crate) fn enter() -> Entered {
 impl Entered {
     /// `Function(...texts)`.
     pub(crate) fn check_function(&self, texts: &[String]) {
-        self.check(texts, || {
-            let (body, parameters) = match texts.split_last() {
-                Some((body, parameters)) => (body.as_str(), parameters.join(",")),
-                None => ("", String::new()),
-            };
-            // As the compiler writes it (`dynamic_code::constant_source`).
-            format!("(function({parameters}){{\n{body}\n}})")
-        });
+        self.check(texts, || crate::codegen_abi::function_source(texts));
     }
 
     /// `eval(text)`.

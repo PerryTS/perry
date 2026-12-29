@@ -363,28 +363,6 @@ pub(super) fn static_call_prop_name(prop: &ast::MemberProp) -> Option<&str> {
     }
 }
 
-/// Issue #1132 — scope the native-instance param tags that
-/// `lower_call_inner`'s pre-scans register (createServer's
-/// `(req, res)`, http.get's `(res)`, fastify's `(req, reply)`, …) to the call expression that owns the
-/// handler arrow.
-///
-/// Those pre-scans `register_native_instance(...)` BEFORE the handler
-/// arrow's `lower_arrow` runs (so the arrow body can see the tag),
-/// which means the tag is pushed at the *enclosing* scope position —
-/// before the arrow's own `enter_scope` mark — so the arrow's
-/// `exit_scope` does NOT truncate it, so the tag would leak into the enclosing scope.
-///
-/// This function snapshots `native_instances.len()` here, runs the real
-/// lowering (which registers + uses the pre-scan tags while the
-/// handler arrow body is lowered, all within this call), then
-/// truncate back to the snapshot on the way out. The pre-scan tags
-/// only ever matter while their handler arrow's body is being lowered
-/// — which happens inside this `lower_call` invocation — so dropping
-/// them when the call returns restores any outer binding of the same
-/// name without affecting correctness. Nested calls each get their
-/// own snapshot, so an inner http.get's `(res)` tag is dropped when
-/// the inner call returns, re-exposing the outer createServer's
-/// `(res)` for any later use in the outer body.
 /// A call that `text_marks` put in.
 fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Option<Expr>> {
     if !matches!(&call.callee, ast::Callee::Expr(callee) if matches!(callee.as_ref(),
@@ -408,6 +386,28 @@ fn try_text_mark(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Opti
     }))
 }
 
+/// Issue #1132 — scope the native-instance param tags that
+/// `lower_call_inner`'s pre-scans register (createServer's
+/// `(req, res)`, http.get's `(res)`, fastify's `(req, reply)`, …) to the call expression that owns the
+/// handler arrow.
+///
+/// Those pre-scans `register_native_instance(...)` BEFORE the handler
+/// arrow's `lower_arrow` runs (so the arrow body can see the tag),
+/// which means the tag is pushed at the *enclosing* scope position —
+/// before the arrow's own `enter_scope` mark — so the arrow's
+/// `exit_scope` does NOT truncate it, so the tag would leak into the enclosing scope.
+///
+/// This function snapshots `native_instances.len()` here, runs the real
+/// lowering (which registers + uses the pre-scan tags while the
+/// handler arrow body is lowered, all within this call), then
+/// truncate back to the snapshot on the way out. The pre-scan tags
+/// only ever matter while their handler arrow's body is being lowered
+/// — which happens inside this `lower_call` invocation — so dropping
+/// them when the call returns restores any outer binding of the same
+/// name without affecting correctness. Nested calls each get their
+/// own snapshot, so an inner http.get's `(res)` tag is dropped when
+/// the inner call returns, re-exposing the outer createServer's
+/// `(res)` for any later use in the outer body.
 pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<Expr> {
     let ni_mark = ctx.native_instances.len();
     // #1723: snapshot/restore the one-shot #503 suppression flag around the

@@ -520,12 +520,19 @@ pub extern "C-unwind" fn js_function_ctor_from_strings(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    js_function_ctor_from_strings_impl(args_ptr, args_len, None)
+    direct_function(args_ptr, args_len)
 }
 
 #[unsafe(no_mangle)]
 #[cfg(panic = "abort")]
 pub extern "C" fn js_function_ctor_from_strings(args_ptr: *const f64, args_len: usize) -> f64 {
+    direct_function(args_ptr, args_len)
+}
+
+/// A call that names `Function`: the build judged its text, so a mark on it
+/// (`crate::text_rule`) has done its work.
+fn direct_function(args_ptr: *const f64, args_len: usize) -> f64 {
+    let _ = crate::text_rule::enter();
     js_function_ctor_from_strings_impl(args_ptr, args_len, None)
 }
 

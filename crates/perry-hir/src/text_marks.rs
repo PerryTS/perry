@@ -3,7 +3,9 @@
 //!
 //! The text of such a call is no part of the checked source, so the runtime
 //! runs it only with a mark (`perry-runtime/src/text_rule.rs`). A direct
-//! `eval(...)` or `Function(...)` needs none: it does not go through the value.
+//! `eval(...)` or `Function(...)` gets one too, though it does not go through
+//! the value: which spelling is direct is up to the lowering, and there the mark
+//! is dropped.
 //!
 //! `callee(a, text)` becomes `callee(a, MARK(callee, text))`. [`MARK`] gives
 //! `text` back and checks that `callee` is the runtime's own function, so a
@@ -57,9 +59,6 @@ fn member_name(prop: &ast::MemberProp) -> Option<String> {
 #[derive(Default)]
 struct Names {
     bound: BTreeSet<String>,
-    /// The module has its own `Function`, so a call by that name is a call of
-    /// a value.
-    own_function: bool,
 }
 
 impl Names {
@@ -103,9 +102,6 @@ impl Names {
 }
 
 impl Visit for Names {
-    fn visit_binding_ident(&mut self, name: &ast::BindingIdent) {
-        self.own_function |= name.sym == "Function";
-    }
     fn visit_var_declarator(&mut self, declarator: &ast::VarDeclarator) {
         if let Some(init) = &declarator.init {
             self.bind(&declarator.name, init);
@@ -250,19 +246,7 @@ impl Marks {
 
     fn call(&mut self, callee: &ast::Expr, args: &mut [ast::ExprOrSpread]) {
         if self.names.may_be(callee) {
-            let by_name = match crate::dynamic_code::peel(callee) {
-                ast::Expr::Ident(name) => match name.sym.as_ref() {
-                    "eval" => true,
-                    "Function" => {
-                        !self.names.own_function && args.iter().all(|arg| arg.spread.is_none())
-                    }
-                    _ => false,
-                },
-                _ => false,
-            };
-            if !by_name {
-                self.texts(callee, args, 0);
-            }
+            self.texts(callee, args, 0);
             return;
         }
         let ast::Expr::Member(member) = peel(callee) else {
@@ -315,7 +299,7 @@ mod tests {
 
     fn marks(source: &str) -> usize {
         let source = format!("const s = process.argv[2];\n{source};");
-        let module = perry_parser::parse_typescript(&source, "m.cjs").unwrap();
+        let module = perry_parser::parse_typescript(&source, "m.ts").unwrap();
         mark(&module).map_or(0, |marked| {
             let lowered = crate::lower_module(&marked, "m", "m.cjs").unwrap();
             format!("{lowered:?}").matches("\"js_text_mark\"").count()
@@ -325,6 +309,13 @@ mod tests {
     #[test]
     fn a_computed_text_given_to_a_value_is_marked() {
         for source in [
+            "eval(s)",
+            "eval?.(s)",
+            "Function(s)",
+            "Function?.('a', s)",
+            "(Function as any)(s)",
+            "new Function('a', s)",
+            "new (Function as any)(s)",
             "(0, eval)(s)",
             "globalThis.eval(s)",
             "const e = eval; e(s)",
@@ -351,11 +342,8 @@ mod tests {
     }
 
     #[test]
-    fn a_direct_call_a_constant_text_and_another_function_are_not_marked() {
+    fn a_constant_text_and_another_function_are_not_marked() {
         for source in [
-            "eval(s)",
-            "Function(s)",
-            "new Function('a', s)",
             "const F = Function; F('return 1')",
             "Function.apply(null, ['a', 'return a'])",
             "console.log(s)",
