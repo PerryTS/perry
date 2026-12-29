@@ -37,7 +37,7 @@ fn a_mistake_is_named() {
             &["Expression expected", "broken.ts:2:11", "const b = ;"],
         ),
         (
-            &["compile", "ok.ts", "--target", "linus"],
+            &["compile", "ok.ts", "--target", "linus", "-o", "new/app"],
             &["Did you mean `linux`?"],
         ),
         (
@@ -51,6 +51,7 @@ fn a_mistake_is_named() {
             assert!(text.contains(part), "{args:?} without {part:?}: {text}");
         }
     }
+    assert!(!folder.join("new").exists(), "a folder for a wrong target");
 }
 
 #[test]

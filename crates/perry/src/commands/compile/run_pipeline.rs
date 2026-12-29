@@ -141,19 +141,17 @@ fn run(
     let _line = compile_line::show(format, args.quiet, verbose);
     let mut args = args;
     args.input = crate::commands::run::resolve_entry_file(Some(&args.input))?;
-    let output = args.output.as_deref().and_then(Path::parent);
-    let output = output.filter(|folder| !folder.as_os_str().is_empty());
-    if let Some(folder) = output {
-        // The linker writes there minutes from now, and creates no folder.
-        fs::create_dir_all(folder)
-            .with_context(|| format!("Cannot create the output folder {}", folder.display()))?;
-    }
     let folders = [
-        output.unwrap_or(Path::new(".")).to_path_buf(),
+        output_folder(&args).unwrap_or(Path::new(".")).to_path_buf(),
         std::env::temp_dir(),
     ];
     run_with_input(args, parse_cache, walks, format, use_color, verbose)
         .map_err(|error| disk_space::explain(error, folders.iter().map(PathBuf::as_path)))
+}
+
+fn output_folder(args: &CompileArgs) -> Option<&Path> {
+    let folder = args.output.as_deref()?.parent()?;
+    (!folder.as_os_str().is_empty()).then_some(folder)
 }
 
 fn run_with_input(
@@ -182,6 +180,11 @@ fn run_with_input(
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
     explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
+    if let Some(folder) = output_folder(&args) {
+        // The linker writes there minutes from now, and creates no folder.
+        fs::create_dir_all(folder)
+            .with_context(|| format!("Cannot create the output folder {}", folder.display()))?;
+    }
     if args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
