@@ -786,7 +786,7 @@ fn gc_check_trigger_evaluate_from() {
     // Scan targets: this slow path is where the runtime serves what is owed to
     // the precise safepoint (no compiled poll will), after and outside the
     // evaluation's own collection.
-    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
         safepoint::serve_owed_at_allocation_point(evaluated);
     }
 }
@@ -808,7 +808,7 @@ fn gc_check_trigger_evaluate() -> bool {
 #[inline(always)]
 fn scheduled_at_allocation_point() -> bool {
     super::schedule::gc_schedule_enabled()
-        && crate::pheap::scan::scanning()
+        && crate::pheap::scan::any_point()
         && !gc_budgeted_cycle_active()
         && super::schedule::schedule_allocation_point_tick()
 }
@@ -977,7 +977,7 @@ fn gc_check_trigger_ladder(scheduled: bool) {
             // an explicit PERRY_GC_HEAP_LIMIT "a trigger is due" and "the
             // deferral is allowed" became exact complements and this branch was
             // dead — see `GC_MOVING_DEFER_SLACK_BYTES`.
-            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::scanning() {
+            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::any_point() {
                 let arena_total = crate::arena::arena_total_bytes();
                 let already_deferred = GC_SAFEPOINT_PENDING.with(Cell::get);
                 let deferred_at =
@@ -1082,7 +1082,7 @@ fn gc_check_trigger_ladder(scheduled: bool) {
     // point itself only assists: a minor here would scan conservatively,
     // decline the copy and finish the full.
     if gc_moving_loop_polls_enabled()
-        && !crate::pheap::scan::scanning()
+        && !crate::pheap::scan::any_point()
         && !GC_SAFEPOINT_PENDING.with(Cell::get)
         && gc_budgeted_full_holds_young_out()
         && young_pressure_beside_open_full()

@@ -26,9 +26,21 @@
 //! names a cell only when it is that cell's exact start (header + header
 //! size): a biased receiver is a handle, and a handle is a cell start.
 //!
+//! Where a pointer has 32 bits (wasm32), values keep their 8 bytes on 8-byte
+//! boundaries and raw words have 4 on 4-byte boundaries: each aligned 8-byte
+//! word is read once as a value and its two halves are raw candidates
+//! ([`raw_candidates`]). A raw word or biased handle that compiled code keeps
+//! in 64 bits is its low half, zero-extended.
+//!
 //! RULE NP-4 (resolving a candidate). `cells_named(a)`: the cell whose slot
 //! holds `a` (header address and interior included) and the cell that ends
 //! at `a`.
+//!
+//! RULE NP-6 (a target whose frames the scan does not read whole). wasm keeps
+//! locals and operands outside the linear memory. The scan there reads what
+//! compiled code stored to its linear-memory frame; a runtime frame names its
+//! values through handle scopes. A collection may therefore start only at a
+//! precise point, not wherever the program stands ([`any_point`]).
 
 use core::cell::{Cell as Tls, UnsafeCell};
 
@@ -180,6 +192,14 @@ macro_rules! capture_origin {
                 out("x9") _,
                 options(nostack, preserves_flags),
             );
+        }
+        // wasm: no register holds a value in memory's sight, and the stack
+        // grows down in linear memory: the record's own address (published,
+        // so it has one) lies below every frame that called this one.
+        #[cfg(target_family = "wasm")]
+        unsafe {
+            let rec: *mut $crate::pheap::scan::ScanOrigin = $rec;
+            (*rec).rsp = rec as usize & !7;
         }
     };
 }
@@ -417,6 +437,16 @@ pub fn comparing() -> bool {
 #[inline]
 pub fn scanning() -> bool {
     mode() == SCAN
+}
+
+/// May a collection start wherever the program stands? In scan mode, on a
+/// target whose scan reads every suspended frame whole. Then an allocation
+/// slow path collects at once and compiled code holds no poll. Elsewhere a
+/// collection that falls due at an allocation waits for the next precise
+/// point (rule NP-6 on wasm, precise roots otherwise).
+#[inline]
+pub fn any_point() -> bool {
+    crate::gc::conservative_scan_is_effective() && scanning()
 }
 
 /// `PHEAP_KEEPS=who` in scan mode.
@@ -671,6 +701,32 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
     (origin.rsp, top)
 }
 
+/// The two raw words in an 8-byte word of a target with 32-bit pointers, low
+/// address first (little-endian).
+#[cfg(any(test, target_pointer_width = "32"))]
+pub(crate) const fn halves(word: u64) -> [u32; 2] {
+    [word as u32, (word >> 32) as u32]
+}
+
+/// The candidate addresses of an 8-byte stack word read as raw words (0: none).
+#[cfg(target_pointer_width = "32")]
+#[inline]
+pub(crate) fn raw_candidates(word: u64, _tagged_pointers: bool) -> [usize; 2] {
+    halves(word).map(|half| if half < 0x1000 { 0 } else { half as usize })
+}
+
+/// The candidate address of a stack word read as a raw word (0: none).
+#[cfg(target_pointer_width = "64")]
+#[inline]
+pub(crate) fn raw_candidates(word: u64, tagged_pointers: bool) -> [usize; 1] {
+    let word = address_bits(word, tagged_pointers);
+    if (0x1000..1u64 << 48).contains(&word) {
+        [word as usize]
+    } else {
+        [0]
+    }
+}
+
 fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     let (holds, ends) = cells_named(a);
     if bias {
@@ -721,10 +777,12 @@ pub(crate) const fn address_bits(word: u64, tagged_pointers: bool) -> u64 {
     }
 }
 
-/// [`address_bits`] on this target.
+/// [`raw_candidates`] with this target's pointer-tag rule.
 #[inline]
-pub(crate) fn raw_address(word: u64) -> u64 {
-    address_bits(word, TAGGED_POINTERS)
+pub(crate) fn raw_addresses(word: u64) -> impl Iterator<Item = usize> {
+    raw_candidates(word, TAGGED_POINTERS)
+        .into_iter()
+        .filter(|&a| a != 0)
 }
 
 /// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap
@@ -744,21 +802,22 @@ pub(crate) fn named_as(word: u64, tagged_pointers: bool, f: &mut dyn FnMut(Cell,
                 f(cell, Form::Boxed);
             }
         }
-        return;
-    }
-    let word = address_bits(word, tagged_pointers);
-    if !(0x1000..1u64 << 48).contains(&word) {
-        return;
+        // With 32-bit pointers the same bits may be two raw words.
+        if cfg!(target_pointer_width = "64") {
+            return;
+        }
     }
     let sabotage = sabotage();
-    raw(word as usize, false, sabotage, f);
-    if sabotage & NOBIAS == 0 {
-        raw(
-            word as usize + perry_abi::RECEIVER_HANDLE_FLOOR,
-            true,
-            sabotage,
-            f,
-        );
+    for a in raw_candidates(word, tagged_pointers) {
+        if a == 0 {
+            continue;
+        }
+        raw(a, false, sabotage, f);
+        if sabotage & NOBIAS == 0 {
+            if let Some(a) = a.checked_add(perry_abi::RECEIVER_HANDLE_FLOOR) {
+                raw(a, true, sabotage, f);
+            }
+        }
     }
 }
 

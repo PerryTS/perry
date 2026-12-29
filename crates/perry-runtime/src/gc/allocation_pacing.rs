@@ -322,7 +322,7 @@ pub(crate) fn burst_boundary() -> bool {
     // that explicitly invokes a precise poll. Arm the same existing handoff
     // as alloc-point deferral, including the nursery arm's slack base.
     if super::policy::gc_moving_loop_polls_enabled()
-        && !crate::pheap::scan::scanning()
+        && !crate::pheap::scan::any_point()
         && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
     {
         super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE

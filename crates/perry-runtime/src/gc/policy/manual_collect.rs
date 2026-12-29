@@ -207,8 +207,12 @@ pub extern "C" fn js_gc_module_minor() -> f64 {
     if manual_gc_blocked_by_unsafe_zone() {
         return 0.0;
     }
-    let _scan =
-        super::roots::ManualGcScanGuard::force_full_scan(super::ConservativeScanSite::ManualMinor);
+    // Compiled code calls this symbol and has stored what it holds: where the
+    // scan cannot run (wasm) that is a precise point, not one inside a runtime
+    // allocation (`noroots::seed_births`).
+    let _scan = super::roots::conservative_scan_is_effective().then(|| {
+        super::roots::ManualGcScanGuard::force_full_scan(super::ConservativeScanSite::ManualMinor)
+    });
     super::gc_collect_minor() as f64
 }
 

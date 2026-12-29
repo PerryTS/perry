@@ -496,8 +496,8 @@ pub(crate) fn test_allocation_slow_path() {
     super::gc_check_trigger_evaluate_from();
 }
 
-/// Scan targets (`pheap::scan::scanning()`: the image has no root records and
-/// its compiled code holds no poll). Work owed to the precise safepoint is
+/// Scan targets (`pheap::scan::any_point()`: the scan reads every frame whole
+/// and compiled code holds no poll; wasm is not one). Work owed to the precise safepoint is
 /// served by the runtime, at the end of every evaluated allocation slow path:
 /// the collection the request asked for has run above (in scan mode the
 /// allocation point collects whatever the trigger ladder finds due, it never
@@ -556,7 +556,7 @@ pub(super) fn serve_owed_at_allocation_point(evaluated: bool) {
 /// Precise targets: nothing; their compiled poll serves the request.
 #[inline(always)]
 pub(crate) fn compiled_allocation_point() {
-    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
         serve_foreign_at_compiled_allocation();
     }
 }
@@ -625,7 +625,7 @@ pub(crate) fn value_call_point() {
 #[cold]
 #[inline(never)]
 fn serve_foreign_at_value_call() {
-    if crate::pheap::scan::scanning() {
+    if crate::pheap::scan::any_point() {
         serve_foreign_at_compiled_allocation();
     }
 }
@@ -651,7 +651,7 @@ pub extern "C" fn js_gc_native_entry() {
 /// Precise targets: nothing; their compiled poll serves the request.
 #[inline]
 pub(crate) fn external_birth_point() {
-    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::any_point() {
         evaluate_at_external_birth();
     }
 }
@@ -673,7 +673,7 @@ pub(crate) fn evaluate_at_external_birth() {
 /// entered by the runtime (compiled code never enters it there, see
 /// [`js_gc_loop_safepoint_armed`]).
 pub(crate) fn runtime_loop_safepoint() {
-    if !crate::pheap::scan::scanning() {
+    if !crate::pheap::scan::any_point() {
         js_gc_loop_safepoint();
         return;
     }
@@ -710,7 +710,7 @@ pub(crate) fn set_safepoint_pending(pending: bool) {
             // allocation slow path serves what is owed
             // ([`serve_owed_at_allocation_point`]), so it evaluates instead of
             // taking the published "nothing is due".
-            if crate::pheap::scan::scanning() {
+            if crate::pheap::scan::any_point() {
                 crate::gc::trigger_watermark::retire_trigger_watermark();
             }
         } else {
@@ -801,7 +801,7 @@ extern "C" fn js_gc_loop_safepoint_armed(pc: usize, sp: usize, fp: usize) {
     // `external_birth_point`, `runtime_loop_safepoint`, the microtask
     // boundary), never from here.
     debug_assert!(
-        !crate::pheap::scan::scanning(),
+        !crate::pheap::scan::any_point(),
         "js_gc_loop_safepoint reached on a scan target: its compiled code emits no poll"
     );
     loop_safepoint_armed(pc, sp, fp);

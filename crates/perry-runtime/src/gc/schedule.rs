@@ -378,9 +378,16 @@ pub fn schedule_liveness_report() -> Option<Result<String, String>> {
         return None;
     }
     if crate::pheap::scan::scanning() {
+        // Where the schedule is asked inside a loop body: at every evaluated
+        // allocation slow path, or (wasm) at the compiled loop polls.
+        let loop_points = if crate::pheap::scan::any_point() {
+            SCHEDULE_ALLOCATION_POINTS.load(Ordering::Relaxed)
+        } else {
+            super::instruments::loop_polls_reached()
+        };
         return Some(scan_schedule_verdict(
             gc_schedule_forced_collections(),
-            SCHEDULE_ALLOCATION_POINTS.load(Ordering::Relaxed),
+            loop_points,
         ));
     }
     Some(schedule_verdict(
