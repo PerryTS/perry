@@ -157,29 +157,38 @@ pub(super) unsafe fn dispatch_client_incoming_method(
     // String arguments go through `js_ffi_arg_ptr`, not a bare mask: an inline
     // SSO event name or encoding (`"data"`, `"end"`, `"utf8"` built at
     // runtime) has no header behind its bits (#11519). The natives copy the
-    // name out before returning.
+    // name out before returning. A value of any other type is passed as null.
+    let string_arg = |value: f64| {
+        if perry_runtime::JSValue::from_bits(value.to_bits()).is_any_string() {
+            perry_runtime::value::js_ffi_arg_ptr(value) as *const perry_runtime::StringHeader
+        } else {
+            std::ptr::null()
+        }
+    };
+    let callback_arg =
+        |value: f64| match !perry_runtime::closure::extract_closure_ptr(value).is_null() {
+            true => (value.to_bits() & PTR_MASK) as i64,
+            false => 0,
+        };
     let value = match method_name {
         "setEncoding" if !args.is_empty() => {
-            let ptr =
-                perry_runtime::value::js_ffi_arg_ptr(args[0]) as *const perry_runtime::StringHeader;
+            let ptr = string_arg(args[0]);
             unsafe {
                 js_http_incoming_message_set_encoding(handle, ptr);
             }
             self_ref
         }
         "on" | "addListener" if args.len() >= 2 => {
-            let event =
-                perry_runtime::value::js_ffi_arg_ptr(args[0]) as *const perry_runtime::StringHeader;
-            let callback = (args[1].to_bits() & PTR_MASK) as i64;
+            let event = string_arg(args[0]);
+            let callback = callback_arg(args[1]);
             unsafe {
                 js_http_on(handle, event, callback);
             }
             self_ref
         }
         "once" if args.len() >= 2 => {
-            let event =
-                perry_runtime::value::js_ffi_arg_ptr(args[0]) as *const perry_runtime::StringHeader;
-            let callback = (args[1].to_bits() & PTR_MASK) as i64;
+            let event = string_arg(args[0]);
+            let callback = callback_arg(args[1]);
             unsafe {
                 js_http_once(handle, event, callback);
             }

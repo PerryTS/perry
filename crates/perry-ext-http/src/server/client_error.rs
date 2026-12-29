@@ -275,6 +275,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             }
             true
         };
+        crate::socket_handover::release(socket.value());
         if !delivered {
             if !error.head_sent {
                 let _ = socket.write(default_response(&error.code), 0);

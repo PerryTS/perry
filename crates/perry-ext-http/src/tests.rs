@@ -288,10 +288,7 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
     let final_chunk =
         client_surface::streaming_body_chunk_value(b"", Some("base64"), &mut pending, true)
             .expect("base64 remainder must flush at end");
-    assert_eq!(
-        unsafe { extract_string_value(final_chunk) }.as_deref(),
-        Some("YWI=")
-    );
+    assert_eq!(extract_string_value(final_chunk).as_deref(), Some("YWI="));
 
     let mut pending = Vec::new();
     assert!(
@@ -301,13 +298,13 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
     let chunk =
         client_surface::streaming_body_chunk_value(&[0], Some("utf16le"), &mut pending, false)
             .expect("split UTF-16 code unit must decode when completed");
-    assert_eq!(unsafe { extract_string_value(chunk) }.as_deref(), Some("a"));
+    assert_eq!(extract_string_value(chunk).as_deref(), Some("a"));
     assert!(pending.is_empty());
 
     let mut pending = Vec::new();
     let mut utf8 = |body: &[u8], end| {
         client_surface::streaming_body_chunk_value(body, Some("utf8"), &mut pending, end)
-            .and_then(|chunk| unsafe { extract_string_value(chunk) })
+            .and_then(|chunk| extract_string_value(chunk))
     };
     assert_eq!(utf8(b"a\xe2", false).as_deref(), Some("a"));
     assert_eq!(utf8(b"\x82", false), None);

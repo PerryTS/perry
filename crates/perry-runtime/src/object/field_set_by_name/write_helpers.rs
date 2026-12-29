@@ -165,8 +165,11 @@ pub(crate) unsafe fn nm_field_set_override(
 ) -> bool {
     let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
     let key_len = (*key).byte_len as usize;
-    let property_name =
-        std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).unwrap_or("");
+    // The module's tables hold no key with a lone surrogate: the object does.
+    let Ok(property_name) = std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len))
+    else {
+        return false;
+    };
     let module_name = get_module_name_from_namespace(crate::value::js_nanbox_pointer(obj as i64));
     // Dynamic process values share the same live status as the bare intrinsic.
     // Do not record exitCode as a namespace override: that would shadow the

@@ -9,12 +9,6 @@
 // layout, exactly as `shape-identity-order.ts` does for an
 // ordinary object.
 //
-// RUN IT TWICE. This file is byte-identical to node with the latch off (the
-// default) AND with `PERRY_OBJECT_DICTIONARY_MIN_KEYS=0` set at COMPILE time,
-// which forces every receiver that publishes a key list into dictionary mode.
-// The second run is the point: it puts the whole file through the mode, so a
-// consumer of the shape's key list that nobody branched shows up here as a
-// diff rather than as a plausible-looking pass.
 //
 // PROVEN ABLE TO FAIL — each view was reddened by a sabotage applied to the
 // runtime and reverted, because a row that cannot redden is documentation.

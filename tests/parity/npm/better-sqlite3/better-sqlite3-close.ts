@@ -2,10 +2,12 @@
 // Refs #11919 item 7 — better-sqlite3 close() must eagerly release SQLite.
 import Database from "better-sqlite3";
 import { readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 declare function gc(): void;
 
-const path = `/tmp/perry-better-close-${process.pid}.db`;
+const path = join(tmpdir(), `perry-better-close-${process.pid}.db`);
 const closedMessage = "The database connection is not open";
 let diagnosticFailures = 0;
 

@@ -268,15 +268,14 @@ pub unsafe extern "C" fn perry_component_driver_new(
 ) -> *mut c_void {
     unsafe {
         new_bridge(
-            wasm,
-            wasm_len,
-            contract,
-            contract_len,
-            options,
-            options_len,
-            callback.map(ImportCallback::Origin),
-            free_callback,
-            resource_callback.map(LifecycleCallback::Origin),
+            Span(wasm, wasm_len),
+            Span(contract, contract_len),
+            Span(options, options_len),
+            Callbacks {
+                import: callback.map(ImportCallback::Origin),
+                free: free_callback,
+                resource: resource_callback.map(LifecycleCallback::Origin),
+            },
             context,
             true,
             error,

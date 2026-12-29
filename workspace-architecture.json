@@ -6,11 +6,9 @@
     "perry-runtime-static",
     "perry-stdlib-static",
     "perry-wasm-host",
-    "perry-ext-ads",
     "perry-ext-argon2",
     "perry-ext-better-sqlite3",
     "perry-ext-parcel-watcher",
-    "perry-ext-pdf",
     "perry-ext-sharp",
     "perry-ext-bun"
   ],
@@ -45,7 +43,6 @@
       "perry-container-compose",
       "perry-diagnostics",
       "perry-dispatch",
-      "perry-ext-ads",
       "perry-ext-argon2",
       "perry-ext-bcrypt",
       "perry-ext-better-sqlite3",
@@ -53,7 +50,6 @@
       "perry-ext-http",
       "perry-ext-net",
       "perry-ext-parcel-watcher",
-      "perry-ext-pdf",
       "perry-ext-sharp",
       "perry-ext-ws",
       "perry-ext-zlib",
@@ -193,13 +189,6 @@
       "decision": "keep",
       "what": "The binary that compiles and runs the documentation examples."
     },
-    "perry-ext-ads": {
-      "category": "binding",
-      "decision": "remove",
-      "migration": "remove",
-      "what": "perry/ads. Its archive is linked only by programs that import it.",
-      "platforms": "Shows no ad on any platform. Android answers no-sdk-linked, iOS too unless built with google-ads, a feature no build enables; every other platform answers unsupported-platform."
-    },
     "perry-ext-argon2": {
       "category": "binding",
       "decision": "externalize",
@@ -246,13 +235,6 @@
       "migration": "external-package",
       "what": "npm @parcel/watcher over notify. An archive of its own, linked only by programs that import it.",
       "platforms": "The package names cover macOS, Linux and Windows."
-    },
-    "perry-ext-pdf": {
-      "category": "binding",
-      "decision": "externalize",
-      "migration": "external-package",
-      "what": "@perryts/pdf: text, lines and pages. An archive of its own, linked only by programs that import it.",
-      "platforms": "Pure Rust with no platform code."
     },
     "perry-ext-sharp": {
       "category": "binding",
@@ -373,7 +355,7 @@
       "category": "platform-adapter",
       "decision": "keep",
       "what": "The Android and Wear OS backend, an archive for the NDK target.",
-      "platforms": "Missing: tray, menu bar, PDF view, command palette, split frames, app groups, sharing, the OS version. AdBanner is an empty placeholder."
+      "platforms": "Missing: tray, menu bar, PDF view, command palette, split frames, app groups, sharing, the OS version."
     },
     "perry-ui-apple": {
       "category": "platform-adapter",

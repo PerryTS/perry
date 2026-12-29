@@ -1,0 +1,1 @@
+`perry.permissions`, `perry.allowedHosts` and `--lockdown` also count a member of a builtin module that is exported by destructuring, taken from a namespace import (`import * as fs`) or passed on with `export *`. More packages are asked for a permission that they do use.

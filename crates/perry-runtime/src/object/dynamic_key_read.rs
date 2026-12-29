@@ -110,7 +110,9 @@ pub(crate) unsafe fn positional_slot_answer(
     if let Some((keys, bound)) = super::shapes::plain_positional_key_words(
         super::shapes::ordinary_dir_addr(),
         LayoutWord(shape_id),
-    ) && bound > 0
+    )
+        // A longer list is answered through its index.
+        && (1..=super::KEYS_INDEX_BUILD_THRESHOLD as usize).contains(&bound)
     {
         let words = keys.words();
         for i in 0..bound {

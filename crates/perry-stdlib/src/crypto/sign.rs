@@ -489,19 +489,23 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bits: f64) -> f64 {
-    let pem = crypto_key_input_to_public_pem(key_bits, KeyArg::PUBLIC);
-    let asym_type = classify_public_key_surrogate(&pem);
-    // Mirror `createPrivateKey`: Node throws on non-key material rather than
-    // producing a `type === undefined` key. jsonwebtoken's verify() does
-    // `try { createPublicKey(secret) } catch { createSecretKey(...) }`, so a
-    // string HMAC secret must make createPublicKey throw to reach the
-    // createSecretKey fallback (otherwise verify picks PUB_KEY_ALGS and rejects
-    // an HS256 token with "invalid algorithm"). Accept only classifiable public
-    // keys or PEM-headed input; reject everything else.
-    if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
-        throw_key_refusal(UNSUPPORTED_KEY);
-    }
-    new_key_object(&pem, KeyKind::Public, asym_type.unwrap_or(0))
+    // A public key that Perry cannot use, or cannot even read, gives a KeyObject
+    // that every use refuses.
+    let key = {
+        let pem = key_input_pem(key_bits, KeyArg::PUBLIC, false);
+        if let Some(public) = public_pem_from_text(&pem) {
+            let asym_type = classify_public_key_surrogate(&public);
+            Ok((public, asym_type.unwrap_or(ASYM_UNSUPPORTED)))
+        } else if let Some(public) = unsupported_public_key(&pem) {
+            Ok((public, ASYM_UNSUPPORTED))
+        } else if names_public_key(&pem) {
+            Ok((pem.to_string(), ASYM_UNSUPPORTED))
+        } else {
+            Err(key_refusal(&pem))
+        }
+    };
+    let (pem, asym_type) = key.unwrap_or_else(|refusal| throw_key_refusal(refusal));
+    new_key_object(&pem, KeyKind::Public, asym_type)
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -618,7 +622,8 @@ unsafe fn generate_key_pair(
                 let (bits, exponent) = rsa_keygen_options(options.get_nanbox_f64());
                 let key = generate_rsa_key(bits, exponent)?;
                 let public = rsa_public_key_to_pem(&RsaPublicKey::from(&key));
-                let private = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, Default::default());
+                let private =
+                    rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, pkcs8::LineEnding::LF);
                 (public, private.ok().map(|pem| pem.to_string()), 1)
             }
         },

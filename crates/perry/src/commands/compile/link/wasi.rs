@@ -416,8 +416,8 @@ pub(crate) fn link_wasi(
     };
     // Match the native strip escape hatches. In particular, keep DWARF intact:
     // neither relocation compression nor wasm-opt may rewrite these offsets.
-    let keep_symbols =
-        std::env::var("PERRY_KEEP_SYMBOLS").is_ok() || std::env::var("PERRY_DEBUG_SYMBOLS").is_ok();
+    let keep_symbols = std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
+        || perry_hir::compile_settings::get().debug_symbols;
     let optimizer = if keep_symbols {
         None
     } else {

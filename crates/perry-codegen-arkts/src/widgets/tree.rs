@@ -50,7 +50,6 @@ pub(crate) fn emit_treeview(
     extras.tree_view_instances.push(TreeViewInstance {
         field_id: field_id.clone(),
         root: root_node,
-        on_select_idx,
     });
 
     let select_call = match on_select_idx {

@@ -7,7 +7,7 @@
 //! `toString().includes("[native code]")` probes, and drops the remaining
 //! ~6 MB of unique function source on a tsc-sized bundle.
 //!
-//! Opt in with `--function-source=header` or `PERRY_FUNCTION_SOURCE=header`.
+//! Opt in with `--function-source=header`.
 //! Full source is the default so `fn.toString()` stays spec-identical and
 //! first-party worker serialization (`perry-threads`) keeps working.
 
@@ -27,10 +27,7 @@ pub(super) fn function_source_header_mode() -> bool {
     if let Some(overridden) = HEADER_MODE_OVERRIDE.with(Cell::get) {
         return overridden;
     }
-    matches!(
-        std::env::var("PERRY_FUNCTION_SOURCE").as_deref(),
-        Ok("header") | Ok("elide")
-    )
+    perry_hir::compile_settings::get().function_source_header
 }
 
 /// RAII override for unit tests. Restores the previous override on drop so

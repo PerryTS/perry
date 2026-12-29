@@ -237,6 +237,34 @@ pub fn proxy_get_prototype_of_impl(obj: f64) -> f64 {
         .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |f| f(obj))
 }
 
+/// What a Proxy itself says of its prototype.
+pub(crate) enum ProxyPrototype {
+    /// It has no `getPrototypeOf` trap: the prototype is its target's.
+    OfTarget(f64),
+    /// The trap's validated answer, an Object or `null`.
+    Trapped(f64),
+}
+
+static PROXY_PROTOTYPE_STEP: Hook<fn(f64) -> ProxyPrototype> = Hook::empty();
+/// One Proxy's part of [[GetPrototypeOf]] (10.5.1). Throws when it is revoked.
+/// Called only with a Proxy.
+#[inline]
+pub(crate) fn proxy_prototype_step(obj: f64) -> ProxyPrototype {
+    PROXY_PROTOTYPE_STEP.get().map_or_else(
+        || ProxyPrototype::Trapped(f64::from_bits(crate::value::TAG_NULL)),
+        |f| f(obj),
+    )
+}
+
+static PROXY_UNTRAPPED_PROTOTYPE_TARGET: Hook<fn(f64) -> Option<f64>> = Hook::empty();
+/// The target of a Proxy that is not revoked and whose handler certainly has no
+/// `getPrototypeOf`. Runs no JavaScript and does not allocate. `None` decides
+/// nothing.
+#[inline]
+pub(crate) fn proxy_untrapped_prototype_target(value: f64) -> Option<f64> {
+    PROXY_UNTRAPPED_PROTOTYPE_TARGET.get()?(value)
+}
+
 static PROXY_GET_OWN_PROPERTY_DESCRIPTOR: Hook<
     fn(
         &crate::gc::RuntimeHandleScope,
@@ -391,6 +419,9 @@ pub(crate) fn install() {
         .set(crate::proxy::reflect_misc::proxy_define_own_property_decoded);
     JS_PROXY_GET_PROTOTYPE_OF.set(crate::proxy::reflect_misc::js_proxy_get_prototype_of);
     PROXY_GET_PROTOTYPE_OF_IMPL.set(crate::proxy::reflect_misc::proxy_get_prototype_of_impl);
+    PROXY_PROTOTYPE_STEP.set(crate::proxy::reflect_misc::proxy_prototype_step);
+    PROXY_UNTRAPPED_PROTOTYPE_TARGET
+        .set(crate::proxy::reflect_misc::proxy_untrapped_prototype_target);
     PROXY_GET_OWN_PROPERTY_DESCRIPTOR.set(crate::proxy::reflect::proxy_get_own_property_descriptor);
     PROXY_IS_EXTENSIBLE.set(crate::proxy::reflect_misc::proxy_is_extensible);
     PROXY_PREVENT_EXTENSIONS.set(crate::proxy::reflect_misc::proxy_prevent_extensions);

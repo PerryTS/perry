@@ -18,6 +18,7 @@
 //! and every operation on a handle runs on that generation's store.
 
 use std::cell::{Cell, RefCell, UnsafeCell};
+use std::pin::Pin;
 use wasmi::{AsContext, AsContextMut, Caller, Engine, Store, StoreContextMut};
 
 /// The store context for one host operation: the generation's store at the
@@ -158,7 +159,7 @@ thread_local! {
     static MEMORY_GROWTHS: Cell<u64> = const { Cell::new(0) };
 }
 
-fn new_generation() -> Box<UnsafeCell<Generation>> {
+fn new_generation() -> Pin<Box<UnsafeCell<Generation>>> {
     let engine = Engine::default();
     let mut store = Store::new(&engine, ());
     count_memory_growths(&mut store);
@@ -168,7 +169,7 @@ fn new_generation() -> Box<UnsafeCell<Generation>> {
             "a fresh store accepts its memory observer"
         );
     }
-    Box::new(UnsafeCell::new(Generation {
+    Box::pin(UnsafeCell::new(Generation {
         engine,
         store,
         root_busy: Cell::new(false),
@@ -184,8 +185,8 @@ thread_local! {
     /// The memory observer installed into this agent's stores, installed into
     /// every later generation's store before any memory birth.
     static MEMORY_OBSERVER: Cell<Option<&'static wasmi::NativeMemoryObserver>> = const { Cell::new(None) };
-    /// Every live generation; the last one is current. Boxed: addresses are stable.
-    static GENERATIONS: RefCell<Vec<Box<UnsafeCell<Generation>>>> = RefCell::new(vec![new_generation()]);
+    /// Every live generation; the last one is current. A `Gen` points into its box.
+    static GENERATIONS: RefCell<Vec<Pin<Box<UnsafeCell<Generation>>>>> = RefCell::new(vec![new_generation()]);
     static CALLER_LEVELS: RefCell<Vec<CallerLevel>> = const { RefCell::new(Vec::new()) };
     /// Generations whose store a host operation is using, innermost last.
     static ACTIVE: RefCell<Vec<Gen>> = const { RefCell::new(Vec::new()) };

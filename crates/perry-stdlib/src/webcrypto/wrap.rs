@@ -454,6 +454,10 @@ unsafe fn unwrap_key(
             );
         }
     };
+    let usages = match key_usages_argument(&usages_bits, "unwrapKey", "7th") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     let recovered = with_key(
         crypto_key_bytes(unwrapping_key_bits.get_nanbox_u64()),
         // The algorithm's getters can throw.
@@ -468,7 +472,7 @@ unsafe fn unwrap_key(
         Err(rejection) => return rejection,
     };
     with_key(recovered, |recovered| {
-        import_unwrapped(recovered, &unwrapped_algo_bits, extractable, &usages_bits)
+        import_unwrapped(recovered, &unwrapped_algo_bits, extractable, usages)
     })
 }
 
@@ -682,7 +686,7 @@ unsafe fn import_unwrapped(
     recovered: &[u8],
     unwrapped_algo_bits: &perry_runtime::gc::RuntimeHandle<'_>,
     extractable: bool,
-    usages_bits: &perry_runtime::gc::RuntimeHandle<'_>,
+    usages: u32,
 ) -> *mut Promise {
     let unwrapped_name = match wrap_algo_name(unwrapped_algo_bits.get_nanbox_u64()) {
         Some(s) => s,
@@ -711,7 +715,7 @@ unsafe fn import_unwrapped(
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
-        usages_bits.get_nanbox_u64(),
+        usages,
         false,
         "Usages cannot be empty when importing a secret key.",
         "Unsupported key usage for the requested algorithm",

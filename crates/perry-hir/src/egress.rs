@@ -41,16 +41,13 @@
 //!   binary's egress is reliable" — depends on rejecting
 //!   non-literal hosts by default.
 //!
-//! ## What's NOT covered yet
-//!
-//! - `http.get(url)` / `https.request(...)` / `WebSocket(url)`
-//!   — these lower through the general-shape `NativeMethodCall`
-//!   variant which makes URL-arg extraction harder. The MVP covers
-//!   the highest-volume egress shape (`fetch` + `net.connect`) and
-//!   leaves the rest as a follow-up under the same shape.
+//! What a module connects to comes from its source
+//! ([`crate::stdlib_reach`]), see [`audit_egress_of_uses`].
 
 use crate::ir::{Expr, Module, Stmt};
+use crate::stdlib_reach::{StdlibUse, Target};
 use crate::walker::walk_expr_children;
+use std::collections::BTreeSet;
 
 /// One refused egress call site. The driver collects these from the
 /// walker and emits a single diagnostic that lists every site at
@@ -63,7 +60,7 @@ pub struct EgressViolation {
     /// The lowered call-site shape — `"fetch"`, `"net.connect"`,
     /// `"net.createConnection"`, etc. Used in the diagnostic so
     /// reviewers know which entrypoint is at fault.
-    pub kind: &'static str,
+    pub kind: String,
     /// The raw URL or host string when the argument was a string
     /// literal; `None` when the argument was non-literal (variable,
     /// expression, template with substitutions).
@@ -261,7 +258,7 @@ fn check_url(ctx: &mut WalkCtx, kind: &'static str, url: &Expr) {
             if !url_matches_allowlist(s, ctx.allowed_hosts) {
                 ctx.violations.push(EgressViolation {
                     source: ctx.source.clone(),
-                    kind,
+                    kind: kind.to_string(),
                     literal: Some(s.clone()),
                     reason: EgressRefusalReason::LiteralNotAllowed,
                 });
@@ -270,7 +267,7 @@ fn check_url(ctx: &mut WalkCtx, kind: &'static str, url: &Expr) {
         _ if !ctx.allow_dynamic_hosts => {
             ctx.violations.push(EgressViolation {
                 source: ctx.source.clone(),
-                kind,
+                kind: kind.to_string(),
                 literal: None,
                 reason: EgressRefusalReason::NonLiteralAndDynamicForbidden,
             });
@@ -289,7 +286,7 @@ fn check_host(ctx: &mut WalkCtx, kind: &'static str, host: &Expr) {
             if !host_matches_allowlist(s, ctx.allowed_hosts) {
                 ctx.violations.push(EgressViolation {
                     source: ctx.source.clone(),
-                    kind,
+                    kind: kind.to_string(),
                     literal: Some(s.clone()),
                     reason: EgressRefusalReason::LiteralNotAllowed,
                 });
@@ -298,13 +295,48 @@ fn check_host(ctx: &mut WalkCtx, kind: &'static str, host: &Expr) {
         _ if !ctx.allow_dynamic_hosts => {
             ctx.violations.push(EgressViolation {
                 source: ctx.source.clone(),
-                kind,
+                kind: kind.to_string(),
                 literal: None,
                 reason: EgressRefusalReason::NonLiteralAndDynamicForbidden,
             });
         }
         _ => {}
     }
+}
+
+/// The violations among `uses`, what the source at `source` takes from the
+/// runtime. A connecting function that is not called on the spot has a
+/// computed target.
+pub fn audit_egress_of_uses(
+    uses: &BTreeSet<StdlibUse>,
+    source: &str,
+    allowed_hosts: &[String],
+    allow_dynamic_hosts: bool,
+) -> Vec<EgressViolation> {
+    let mut violations = Vec::new();
+    for used in uses {
+        let Some(target) = &used.target else {
+            continue;
+        };
+        let (literal, allowed) = match target {
+            Target::Local => continue,
+            Target::Computed => (None, allow_dynamic_hosts),
+            Target::Url(url) => (Some(url), url_matches_allowlist(url, allowed_hosts)),
+            Target::Host(host) => (Some(host), host_matches_allowlist(host, allowed_hosts)),
+        };
+        if !allowed {
+            violations.push(EgressViolation {
+                source: source.to_string(),
+                kind: used.label(),
+                literal: literal.cloned(),
+                reason: match literal {
+                    Some(_) => EgressRefusalReason::LiteralNotAllowed,
+                    None => EgressRefusalReason::NonLiteralAndDynamicForbidden,
+                },
+            });
+        }
+    }
+    violations
 }
 
 /// Does `url` (a full URL string) satisfy any of the allowlist
@@ -320,7 +352,12 @@ pub fn url_matches_allowlist(url: &str, patterns: &[String]) -> bool {
         // starts with the literal prefix.
         if pat.contains("://") {
             if let Some(prefix) = pat.strip_suffix("/*") {
-                if url.starts_with(prefix) {
+                // The rest begins with the slash, and nothing in it may move the
+                // URL to another path.
+                let rest = url.strip_prefix(prefix);
+                let lower = url.to_ascii_lowercase();
+                let moves = ["\\", "/..", "%2e"].iter().any(|text| lower.contains(text));
+                if rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) && !moves {
                     return true;
                 }
                 continue;
@@ -382,7 +419,7 @@ fn host_of_url(url: &str) -> Option<&str> {
     let after_scheme = url.split_once("://")?.1;
     // Strip path/query/fragment + optional port.
     let host_with_port = after_scheme
-        .split(['/', '?', '#'])
+        .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or(after_scheme);
     let host = host_with_port

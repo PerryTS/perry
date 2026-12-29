@@ -57,7 +57,6 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             .args(["--no-cache", "-o"])
             .arg(&binary)
             .env("PERRY_NO_AUTO_OPTIMIZE", "1")
-            .env("PERRY_SKIP_BUILD", "1")
             .envs(gc_verify::COMPILE_ENV)
             .env("PERRY_WORKSPACE_ROOT", workspace)
             .output()

@@ -504,9 +504,12 @@ pub(in crate::derive) fn template_facts(
 /// not a birth key and that some named store after birth writes onto one of
 /// its objects (a data key a program store names: not internal, private,
 /// numeric, `__proto__` or `constructor`), ordered by its first store site,
-/// then by spelling. A store under a key the solve proves to be one String
-/// names that key; any other computed store, or a contract's, makes no late
-/// key: the runtime gives such a key the overflow.
+/// then by where the program first spells it (a table of names is in the order
+/// of its adds more often than in that of the alphabet, and every add out of
+/// the layout's order moves the object to another shape). A store under a key
+/// the solve proves to be one of a few Strings names those keys; any other
+/// computed store, or a contract's, makes no late key: the runtime gives such
+/// a key the overflow.
 pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Atom> {
     let literal = matches!(
         tpl.kind,
@@ -544,13 +547,35 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
     if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
         return Vec::new();
     }
-    let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
+    // A store of several keys adds them in an order the layout knows only where the
+    // program spells each of them (a table of names). `o[prefix + i]`, which the
+    // solve meets with the first key and then with any key, and `o[k]` in a
+    // `for (k in p)` reserve no slot: a key added out of layout order costs more
+    // than one of no layout.
+    let mut unordered: FxHashSet<SiteId> = m
+        .any_writers
+        .get(&tm)
+        .into_iter()
+        .flat_map(|w| w.post.iter().map(|&(s, _)| s))
+        .collect();
+    let mut keys_of: FxHashMap<SiteId, (Atom, bool)> = FxHashMap::default();
+    for &a in ts.iter().filter_map(|t| m.field_keys.get(t)).flatten() {
+        let spelled = m.str_literals.contains_key(&a);
+        for &s in m.writers.get(&(tm, a)).iter().flat_map(|w| &w.post) {
+            let (first, all_spelled) = keys_of.entry(s).or_insert((a, spelled));
+            *all_spelled &= spelled;
+            if *first != a && !*all_spelled {
+                unordered.insert(s);
+            }
+        }
+    }
+    let mut out: Vec<(SiteId, NodeId, &str, Atom)> = Vec::new();
     for t in ts {
         let Some(fk) = m.field_keys.get(t) else {
             continue;
         };
         for &a in fk {
-            if tpl.birth_keys.contains(&a) || out.iter().any(|&(_, _, b)| b == a) {
+            if tpl.birth_keys.contains(&a) || out.iter().any(|&(.., b)| b == a) {
                 continue;
             }
             let k = m.atoms[a as usize].as_str();
@@ -565,18 +590,19 @@ pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok])
             {
                 continue;
             }
-            let Some(first) = m
+            let first = m
                 .writers
                 .get(&(tm, a))
-                .and_then(|w| w.post.iter().next().copied())
-            else {
+                .and_then(|w| w.post.iter().copied().find(|s| !unordered.contains(s)));
+            let Some(first) = first else {
                 continue;
             };
-            out.push((first, k, a));
+            let spelled = m.str_literals.get(&a).copied().unwrap_or(NO_NODE);
+            out.push((first, spelled, k, a));
         }
     }
     out.sort();
-    out.into_iter().map(|(_, _, a)| a).collect()
+    out.into_iter().map(|(.., a)| a).collect()
 }
 
 /// The spelling of a Symbol key: a well-known symbol, a `Symbol.for` key, the

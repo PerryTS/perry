@@ -12,7 +12,6 @@ mod language_core;
 mod net_http;
 mod streams_events;
 mod third_party;
-mod utilities;
 mod web;
 
 use data_stores::declare_data_stores;
@@ -20,7 +19,6 @@ use language_core::declare_core;
 use net_http::declare_net_http;
 use streams_events::declare_streams_events;
 use third_party::declare_third_party;
-use utilities::declare_utilities;
 use web::declare_web;
 
 /// Stdlib / FFI runtime functions. Without these declarations, user code
@@ -36,14 +34,12 @@ pub fn declare_stdlib_ffi(module: &mut LlModule) {
     declare_net_http(module);
     // PostgreSQL, SQLite, OS, Crypto, Nanoid.
     declare_data_stores(module);
-    // bcrypt/argon2, perry/ads, perry/thread, JWT, sharp, cron,
+    // bcrypt/argon2, perry/thread, JWT, sharp, cron,
     // async_hooks/AsyncLocalStorage, DisposableStack, zlib, Buffer,
     // child_process.
     declare_third_party(module);
     // URL / URLSearchParams + WebSocket.
     declare_web(module);
-    // @perryts/pdf, date libs.
-    declare_utilities(module);
     // node:stream, EventEmitter, domain, StringDecoder, querystring.
     declare_streams_events(module);
     // Date, String, Object, Math, Atomics, Number, JSON, Map/Set, Error,

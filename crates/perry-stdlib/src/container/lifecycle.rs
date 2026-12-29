@@ -41,7 +41,7 @@ fn container_handle_to_js(handle: ContainerHandle) -> u64 {
 pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
-    let spec = match types::parse_container_spec(spec_ptr) {
+    let mut spec = match types::parse_container_spec(spec_ptr) {
         Ok(s) => s,
         Err(e) => {
             crate::container::executor::spawn_for_promise(promise as *mut u8, async move {
@@ -54,7 +54,9 @@ pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut
     crate::container::executor::spawn_for_promise_deferred(
         promise as *mut u8,
         async move {
-            maybe_verify_image(&spec.image).await?;
+            spec.image = verification::checked_image(&spec.image)
+                .await
+                .map_err(|e| e.to_string())?;
             let backend = get_global_backend()
                 .await
                 .map(Arc::clone)
@@ -85,7 +87,7 @@ pub unsafe extern "C" fn js_container_run(spec_ptr: *const StringHeader) -> *mut
 pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *mut Promise {
     let promise = js_promise_new_cross_thread();
 
-    let spec = match types::parse_container_spec(spec_ptr) {
+    let mut spec = match types::parse_container_spec(spec_ptr) {
         Ok(s) => s,
         Err(e) => {
             crate::container::executor::spawn_for_promise(promise as *mut u8, async move {
@@ -98,7 +100,9 @@ pub unsafe extern "C" fn js_container_create(spec_ptr: *const StringHeader) -> *
     crate::container::executor::spawn_for_promise_deferred(
         promise as *mut u8,
         async move {
-            maybe_verify_image(&spec.image).await?;
+            spec.image = verification::checked_image(&spec.image)
+                .await
+                .map_err(|e| e.to_string())?;
             let backend = get_global_backend()
                 .await
                 .map(Arc::clone)
@@ -140,6 +144,9 @@ pub unsafe extern "C" fn js_container_start(id_ptr: *const StringHeader) -> *mut
             Ok(b) => Arc::clone(b),
             Err(e) => return Err::<u64, String>(e.to_string()),
         };
+        verification::check_container(backend.as_ref(), &id)
+            .await
+            .map_err(|e| e.to_string())?;
         match backend.start(&id).await {
             Ok(()) => Ok(PROMISE_VOID_BITS),
             Err(e) => Err::<u64, String>(e.to_string()),

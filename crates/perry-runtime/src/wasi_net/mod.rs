@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 #[path = "../turnloop_net/abi.rs"]
 pub mod abi;
+pub use abi::BindOptions;
 #[path = "../event_pump/service_errors.rs"]
 pub(crate) mod errors;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
@@ -308,9 +309,11 @@ pub fn tcp_listen(
     subsystem: u8,
     addr: SocketAddr,
     backlog: u32,
-    reuse_port: bool,
+    options: impl Into<abi::BindOptions>,
     nodelay: bool,
 ) -> NetResult<SocketAddr> {
+    // An IPv6 socket of WASI takes no IPv4 client in any case.
+    let reuse_port = options.into().reuse_port;
     initialize();
     STATE.with(|state| {
         let mut state = state.borrow_mut();

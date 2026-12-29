@@ -81,8 +81,6 @@ bash ./scripts/release/release_sweep.sh
 **Useful flags:**
 - `--tier=N` or `--tier=N,M,P` — run only specified tiers
 - `--skip=N` — run everything except listed tiers
-- `--quick` — sets `PERRY_RELEASE_SWEEP_QUICK=1` (each tier may shorten
-  workload; not all tiers honor it yet)
 - `--gate-0.6.0` — exit non-zero unless every tier PASSes
 - `--allow-skip=<ids>` — under `--gate-0.6.0`, permit specific tier SKIPs
 

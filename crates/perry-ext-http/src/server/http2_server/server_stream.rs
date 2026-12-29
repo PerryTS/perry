@@ -79,6 +79,10 @@ pub(crate) fn own_request(stream_handle: i64) -> Option<i64> {
 /// the transport's abort nor the stream may name them afterwards.
 pub(crate) fn detach_exchange(response: i64) {
     clear_timer(response);
+    // It answers an HTTP/1 request and has no native state to detach.
+    if crate::server::response_lean::is_lean(response) {
+        return;
+    }
     let Some((route, stream)) = response_state(response).map(|s| (s.turnloop, s.h2_stream)) else {
         return;
     };
@@ -449,7 +453,7 @@ pub(crate) fn encoding_arg(encoding: Option<f64>) -> Option<f64> {
             true => encoding,
             false => unsafe { js_util_inspect(encoding, f64::from_bits(TAG_UNDEFINED)) },
         };
-        let name = unsafe { crate::extract_string_value(name) }.unwrap_or_default();
+        let name = crate::extract_string_value(name).unwrap_or_default();
         throw_with_code(
             &format!("Unknown encoding: {name}"),
             "ERR_UNKNOWN_ENCODING",

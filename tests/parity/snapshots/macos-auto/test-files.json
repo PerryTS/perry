@@ -22,13 +22,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "test_ads_compile_smoke": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "test_bun_plugin": {
       "status": "parity_fail",
       "issue": null,
@@ -309,13 +302,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "test_pdf_create_smoke": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "test_perry_gc_module": {
       "status": "parity_fail",
       "issue": null,
@@ -388,13 +374,6 @@
     },
     "test_thread_concat_site_cache": {
       "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "test_ui_adbanner_smoke": {
-      "status": "compile_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",

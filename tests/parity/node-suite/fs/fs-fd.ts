@@ -9,10 +9,11 @@
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { promisify } from "node:util";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const dir = "/tmp/perry_fs_fd_2749";
-fs.rmSync(dir, { recursive: true, force: true });
-fs.mkdirSync(dir, { recursive: true });
+const dir = fs.mkdtempSync(join(tmpdir(), "perry_fs_fd_2749-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 
 const file = dir + "/file.txt";
 fs.writeFileSync(file, "hello world");

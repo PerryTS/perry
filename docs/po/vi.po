@@ -3964,8 +3964,7 @@ msgstr "`@parcel/watcher`"
 
 #: src/packages/porting.md:57
 msgid ""
-"`node-fetch` uses Perry's `fetch`. The [API reference](../api/reference.md) "
-"shows which functions they have."
+"The [API reference](../api/reference.md) shows which functions they have."
 msgstr ""
 
 #: src/packages/porting.md:60
@@ -4303,7 +4302,7 @@ msgid "[Workers](worker-threads.md)"
 msgstr "[`worker_threads`](#worker_threads)"
 
 #: src/stdlib/overview.md:23
-msgid "Child processes, terminals, images, PDF files"
+msgid "Child processes, terminals, images"
 msgstr ""
 
 #: src/stdlib/overview.md:23
@@ -6708,7 +6707,7 @@ msgstr ""
 #: src/stdlib/other.md:3
 msgid ""
 "This page shows modules that have no page of their own: child processes, "
-"images, pseudo-terminals, file watching and PDF files."
+"images, pseudo-terminals and file watching."
 msgstr ""
 
 #: src/stdlib/other.md:6
@@ -6912,18 +6911,6 @@ msgstr ""
 msgid ""
 "Renaming a file gives a `delete` and a `create`. If you ask for a `backend` "
 "that is not there, the usual one of the system is used."
-msgstr ""
-
-#: src/stdlib/other.md:95
-#, fuzzy
-msgid "PDF files (`@perryts/pdf`)"
-msgstr "`@perryts/pdf`"
-
-#: src/stdlib/other.md:97
-msgid ""
-"Makes simple documents with text and lines. It has `createPdf`, "
-"`pdfNewPage`, `pdfAddText`, `pdfAddLine` and `pdfSave`, and nothing to read "
-"a PDF. The [API reference](../api/reference.md) has the arguments."
 msgstr ""
 
 #: src/stdlib/other.md:101
@@ -32700,10 +32687,6 @@ msgstr "[`@parcel/watcher-win32-arm64`](#parcelwatcher-win32-arm64)"
 msgid "[`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)"
 msgstr "[`@parcel/watcher-win32-x64`](#parcelwatcher-win32-x64)"
 
-#: src/api/reference.md:19
-msgid "[`@perryts/pdf`](#perrytspdf)"
-msgstr "[`@perryts/pdf`](#perrytspdf)"
-
 #: src/api/reference.md:20
 msgid "[`__disposable__`](#__disposable__)"
 msgstr "[`__disposable__`](#__disposable__)"
@@ -32851,10 +32834,6 @@ msgstr "[`module`](#module)"
 msgid "[`net`](#net)"
 msgstr "[`net`](#net)"
 
-#: src/api/reference.md:56
-msgid "[`node-fetch`](#node-fetch)"
-msgstr "[`node-fetch`](#node-fetch)"
-
 #: src/api/reference.md:57
 msgid "[`node-pty`](#node-pty)"
 msgstr "[`node-pty`](#node-pty)"
@@ -32882,10 +32861,6 @@ msgstr "[`perf_hooks`](#perf_hooks)"
 #: src/api/reference.md:63
 msgid "[`perry`](#perry)"
 msgstr "[`perry`](#perry)"
-
-#: src/api/reference.md:64
-msgid "[`perry/ads`](#perryads)"
-msgstr "[`perry/ads`](#perryads)"
 
 #: src/api/reference.md:65
 msgid "[`perry/audio`](#perryaudio)"
@@ -33261,30 +33236,6 @@ msgstr "`@parcel/watcher-win32-arm64`"
 #: src/api/reference.md:182
 msgid "`@parcel/watcher-win32-x64`"
 msgstr "`@parcel/watcher-win32-x64`"
-
-#: src/api/reference.md:188 src/native-libraries/governance.md:41
-msgid "`@perryts/pdf`"
-msgstr "`@perryts/pdf`"
-
-#: src/api/reference.md:192
-msgid "`createPdf` — module"
-msgstr "`createPdf` — module"
-
-#: src/api/reference.md:193
-msgid "`pdfAddLine` — module"
-msgstr "`pdfAddLine` — module"
-
-#: src/api/reference.md:194
-msgid "`pdfAddText` — module"
-msgstr "`pdfAddText` — module"
-
-#: src/api/reference.md:195
-msgid "`pdfNewPage` — module"
-msgstr "`pdfNewPage` — module"
-
-#: src/api/reference.md:196
-msgid "`pdfSave` — module"
-msgstr "`pdfSave` — module"
 
 #: src/api/reference.md:198
 msgid "`__disposable__`"
@@ -38255,10 +38206,6 @@ msgstr "`writableEnded` — thực thể"
 msgid "`write` — instance _(class: `Socket`)_"
 msgstr "`write` — instance _(class: `Socket`)_"
 
-#: src/api/reference.md:1961
-msgid "`node-fetch`"
-msgstr "`node-fetch`"
-
 #: src/api/reference.md:1975
 msgid "`node-pty`"
 msgstr "`node-pty`"
@@ -38520,38 +38467,6 @@ msgstr "`embeddedFiles`  module"
 #: src/api/reference.md:2128
 msgid "`readEmbedded` — module"
 msgstr "`readEmbedded`  module"
-
-#: src/api/reference.md:2134 src/native-libraries/governance.md:33
-msgid "`perry/ads`"
-msgstr "`perry/ads`"
-
-#: src/api/reference.md:2138
-msgid "`js_ads_banner_create` — module"
-msgstr "`js_ads_banner_create` — module"
-
-#: src/api/reference.md:2139
-msgid "`js_ads_banner_destroy` — module"
-msgstr "`js_ads_banner_destroy` — module"
-
-#: src/api/reference.md:2140
-msgid "`js_ads_interstitial_load` — module"
-msgstr "`js_ads_interstitial_load` — module"
-
-#: src/api/reference.md:2141
-msgid "`js_ads_interstitial_show` — module"
-msgstr "`js_ads_interstitial_show` — module"
-
-#: src/api/reference.md:2142
-msgid "`js_ads_request_consent` — module"
-msgstr "`js_ads_request_consent`  module"
-
-#: src/api/reference.md:2143
-msgid "`js_ads_rewarded_load` — module"
-msgstr "`js_ads_rewarded_load` — module"
-
-#: src/api/reference.md:2144
-msgid "`js_ads_rewarded_show` — module"
-msgstr "`js_ads_rewarded_show` — module"
 
 #: src/api/reference.md:2146
 msgid "`perry/audio`"
@@ -39572,11 +39487,6 @@ msgstr "`waitUntilExit` — instance _(class: `TuiApp`)_"
 #: src/api/reference.md:2493
 msgid "`write` — instance _(class: `TuiStdout`)_"
 msgstr "`write` — instance _(class: `TuiStdout`)_"
-
-#: src/api/reference.md:2499
-#, fuzzy
-msgid "`AdBanner` — module"
-msgstr "`Spinner` — module"
 
 #: src/api/reference.md:2500
 msgid "`App` — module"
@@ -48756,10 +48666,6 @@ msgid "Current status"
 msgstr "Tình trạng hiện tại"
 
 #: src/native-libraries/governance.md:33
-msgid "`perry-ext-ads`"
-msgstr "`perry-ext-ads`"
-
-#: src/native-libraries/governance.md:33
 msgid "Obsolete integration"
 msgstr "Tích hợp lỗi thời"
 
@@ -48856,10 +48762,6 @@ msgstr ""
 "darwin-x64`<br>`@parcel/watcher-linux-arm64-glibc`<br>`@parcel/watcher-linux-"
 "arm64-musl`<br>`@parcel/watcher-linux-x64-glibc`<br>`@parcel/watcher-linux-"
 "x64-musl`<br>`@parcel/watcher-win32-arm64`<br>`@parcel/watcher-win32-x64`"
-
-#: src/native-libraries/governance.md:41
-msgid "`perry-ext-pdf`"
-msgstr "`perry-ext-pdf`"
 
 #: src/native-libraries/governance.md:42
 msgid "`perry-ext-sharp`"

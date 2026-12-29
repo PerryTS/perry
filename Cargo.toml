@@ -33,8 +33,6 @@ members = [
     "crates/perry-ext-ws",
     "crates/perry-ext-net",
     "crates/perry-ext-http",
-    "crates/perry-ext-pdf",
-    "crates/perry-ext-ads",
     "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-bun",
     "crates/perry-wasm-host",
@@ -108,11 +106,9 @@ default-members = [
     "crates/perry-runtime-static",
     "crates/perry-stdlib-static",
     "crates/perry-wasm-host",
-    "crates/perry-ext-ads",
     "crates/perry-ext-argon2",
     "crates/perry-ext-better-sqlite3",
     "crates/perry-ext-parcel-watcher",
-    "crates/perry-ext-pdf",
     "crates/perry-ext-sharp",
     "crates/perry-ext-bun",
 ]
@@ -448,14 +444,6 @@ unimplemented = "deny"
 # convention (500+ sites), and `unsafe fn` is meaningless to those callers.
 # Rust-facing helpers should still document SAFETY at the site.
 not_unsafe_ptr_arg_deref = "allow"
-# For the same reason a `# Safety` section on each of those functions would
-# repeat one contract: the caller is generated code that passes live values.
-missing_safety_doc = "allow"
-# The parameters of an FFI entry are its ABI, and lowering functions pass the
-# values of one site. A struct built for one call hides which are read.
-too_many_arguments = "allow"
-# A nested type that one item uses reads better in place than behind a name.
-type_complexity = "allow"
 
 [workspace.dependencies]
 perry-codec = { path = "crates/perry-codec" }
@@ -664,6 +652,7 @@ perry-http-client = { path = "crates/perry-http-client" }
 # crate instead of those bindings taking an edge to perry-ext-http.
 perry-http-server = { path = "crates/perry-http-server" }
 perry-native-registration = { path = "crates/perry-native-registration", version = "0.5.1534" }
+perry-ext-argon2 = { path = "crates/perry-ext-argon2" }
 perry-ext-bcrypt = { path = "crates/perry-ext-bcrypt" }
 perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.

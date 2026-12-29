@@ -244,8 +244,13 @@ pub fn client_config_trusting(
 /// built again each time `tls.setDefaultCACertificates` replaces the roots.
 pub struct SharedConfig(Mutex<Option<(u64, Result<turnloop_tls::ClientConfig, String>)>>);
 
+impl Default for SharedConfig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SharedConfig {
-    #[allow(clippy::new_without_default, reason = "only statics hold one")]
     pub const fn new() -> Self {
         Self(Mutex::new(None))
     }

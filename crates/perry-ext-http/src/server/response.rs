@@ -1192,7 +1192,7 @@ fn check_declared_length(handle: i64, chunk: f64, ends: bool) {
         0 => false,
         req => {
             let method = unsafe { perry_ffi::runtime_get(handle_to_pointer_f64(req), b"method") };
-            unsafe { crate::extract_string_value(method) }.is_some_and(|m| m == "HEAD")
+            crate::extract_string_value(method).is_some_and(|m| m == "HEAD")
         }
     };
     let Some(sr) = response_state_mut(owner.get()) else {
@@ -1275,9 +1275,9 @@ fn encoded_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
 
 /// Whether a string written with `encoding` joins its head: Node compares the
 /// name, so `'utf-8'` does not.
-fn is_utf8(encoding: f64) -> bool {
+pub(crate) fn is_utf8(encoding: f64) -> bool {
     !crate::is_string_value(encoding)
-        || unsafe { crate::extract_string_value(encoding) }
+        || crate::extract_string_value(encoding)
             .is_none_or(|name| name.is_empty() || name == "utf8")
 }
 
@@ -1486,8 +1486,10 @@ pub(crate) fn finalize_buffered_end(
         ));
     }
 
-    if let Some(c) = final_chunk {
-        sr.buffered_body.extend_from_slice(&c);
+    match final_chunk {
+        Some(c) if sr.buffered_body.is_empty() => sr.buffered_body = c,
+        Some(c) => sr.buffered_body.extend_from_slice(&c),
+        None => {}
     }
     sr.headers_sent = true;
     sr.writable_ended = true;

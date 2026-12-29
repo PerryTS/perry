@@ -1,10 +1,13 @@
 // Synchronous fs calls that node declares as returning undefined, and
 // mkdirSync({ recursive: true }) returning the first directory it created.
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_sync_void";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
-const show = (label: string, v: unknown) => console.log(label + ":", typeof v, v);
+const PARENT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_sync_void-"));
+process.on("exit", () => fs.rmSync(PARENT, { recursive: true, force: true }));
+const ROOT = PARENT + "/root";
+const show = (label: string, v: unknown) => console.log(label + ":", typeof v, typeof v === "string" ? v.replace(PARENT, "<parent>") : v);
 
 show("mkdirSync", fs.mkdirSync(ROOT));
 show("mkdirSync recursive", fs.mkdirSync(ROOT + "/a/b/c", { recursive: true }));

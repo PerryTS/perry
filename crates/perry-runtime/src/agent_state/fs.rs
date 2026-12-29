@@ -49,7 +49,15 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
 }
 
 pub fn remove_file<P: AsRef<Path>>(path: P) -> io::Result<()> {
-    std::fs::remove_file(os_path(path.as_ref()))
+    let path = os_path(path.as_ref());
+    // `unlink` takes any link; Windows removes a link to a directory as a directory.
+    #[cfg(windows)]
+    if std::fs::symlink_metadata(&path)
+        .is_ok_and(|found| std::os::windows::fs::FileTypeExt::is_symlink_dir(&found.file_type()))
+    {
+        return std::fs::remove_dir(path);
+    }
+    std::fs::remove_file(path)
 }
 
 pub fn remove_dir<P: AsRef<Path>>(path: P) -> io::Result<()> {
@@ -113,19 +121,32 @@ pub fn is_file<P: AsRef<Path>>(path: P) -> bool {
     os_path(path.as_ref()).is_file()
 }
 
-/// `symlink` / `symlink_file` / `symlink_dir`: the link path resolves, the
-/// target is stored as written.
+/// `symlink`: the link path resolves, the target is stored as written.
 #[cfg(unix)]
 pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(target: P, link: Q) -> io::Result<()> {
     std::os::unix::fs::symlink(target, os_path(link.as_ref()))
 }
 
+/// A link of Windows is made for a file or for a directory, and as Node does,
+/// the target decides. Its separators are `\`: a relative target with `/` is
+/// stored as given and never resolves.
 #[cfg(windows)]
-pub fn symlink_file<P: AsRef<Path>, Q: AsRef<Path>>(target: P, link: Q) -> io::Result<()> {
-    std::os::windows::fs::symlink_file(target, os_path(link.as_ref()))
-}
-
-#[cfg(windows)]
-pub fn symlink_dir<P: AsRef<Path>, Q: AsRef<Path>>(target: P, link: Q) -> io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, os_path(link.as_ref()))
+pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(target: P, link: Q) -> io::Result<()> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let link = os_path(link.as_ref());
+    let target: Vec<u16> = (target.as_ref().as_os_str().encode_wide())
+        .map(|unit| {
+            if unit == u16::from(b'/') {
+                u16::from(b'\\')
+            } else {
+                unit
+            }
+        })
+        .collect();
+    let target = std::ffi::OsString::from_wide(&target);
+    if link.parent().is_some_and(|dir| dir.join(&target).is_dir()) {
+        std::os::windows::fs::symlink_dir(target, link)
+    } else {
+        std::os::windows::fs::symlink_file(target, link)
+    }
 }

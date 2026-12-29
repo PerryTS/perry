@@ -472,7 +472,7 @@ row: the test that reads one says what it does.
 | `PERRY_FACTS_ARRAY_STORE` | `0` | Writes into a proven array directly. |
 | `PERRY_FACTS_ARRAY_TIER` | `0` | Reads from a proven array directly. |
 | `PERRY_FACTS_BOUNDED_LOOPS` | `0` | Leaves out the collector check in a short loop without calls. |
-| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size. |
+| `PERRY_FACTS_COLD` | `0` | Compiles functions that seem never to run for size, and does not optimize them. |
 | `PERRY_FACTS_CONST_LENGTH` | `0` | Replaces the length of an array that never changes with a number. |
 | `PERRY_FACTS_DIRECT_NUMBER_CALLS` | `0` | Knows that a direct call returns a number. |
 | `PERRY_FACTS_FN_BASES` | `0` | Keeps the address of an array in a field over a whole method. |
@@ -721,7 +721,6 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | `PERRY_FIELD_REPR_VERIFY` | `1` | Checks how the fields of each object are stored at every collection. |
 | `PERRY_THENABLE_VERIFY` | `1` | Checks the fast test for a `then` method against the full one. |
 | `PERRY_HANDLE_OFF_MUTATOR_FATAL` | `1` | Stops the program when a native handle is freed on a wrong thread. |
-| `PERRY_STREAM_ID_QUARANTINE` | number | Sets how long the number of a closed stream is not used again. |
 | `PERRY_P6_DEBUG` | `1` | Prints the steps of HTTP client requests. |
 | `PERRY_DETERMINISTIC_NET` | `1` | Answers DNS and UDP inside the process, for tests that must not use the network. |
 | `PERRY_DYN_FAST_SCOPE` | `1` | Uses a faster lookup of variables in interpreted code; an experiment. |

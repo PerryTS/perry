@@ -3,6 +3,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { tmpdir } from "node:os";
 
 // Test 1: Path operations
 console.log("=== Test 1: Path Operations ===");
@@ -16,7 +17,9 @@ console.log(joined);  // /home/user
 
 // Test 2: File operations with error handling
 console.log("=== Test 2: File Operations ===");
-let testFile = "/tmp/cli_test.txt";
+const tempDir = fs.mkdtempSync(path.join(tmpdir(), "perry_cli_simulation-"));
+process.on("exit", () => fs.rmSync(tempDir, { recursive: true, force: true }));
+let testFile = tempDir + "/cli_test.txt";
 let testData = "line1\nline2\nline3";
 
 fs.writeFileSync(testFile, testData);

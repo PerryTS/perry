@@ -15,7 +15,7 @@ macro_rules! define_shape_object_kind {
     ($vis:vis) => {
         $crate::define_shape_object_kind!($vis, extra {});
     };
-    ($vis:vis, extra { $($(#[$extra_meta:meta])* $extra:ident = $extra_code:literal),* $(,)? }) => {
+    ($vis:vis, extra { $($(#[doc = $extra_doc:literal])* $(#[cfg($extra_cfg:meta)])? $extra:ident = $extra_code:literal),* $(,)? }) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         $vis enum ShapeObjectKind {
             /// An ordinary object whose own slots are proven plain data (a class
@@ -83,7 +83,7 @@ macro_rules! define_shape_object_kind {
             /// its ShapeId. Entered and left only by installing and removing
             /// the store (`array::subclass_elements`).
             OrdinaryIndexed,
-            $($(#[$extra_meta])* $extra,)*
+            $($(#[doc = $extra_doc])* $(#[cfg($extra_cfg)])? $extra,)*
         }
 
         impl ShapeObjectKind {
@@ -190,9 +190,7 @@ macro_rules! define_shape_object_kind {
                     ShapeObjectKind::Arguments => 13,
                     ShapeObjectKind::ArgumentsStrict => 14,
                     ShapeObjectKind::OrdinaryIndexed => 15,
-                    // The kind's attributes repeat here so a `#[cfg]` drops the
-                    // arm with the variant; its doc comment comes along too.
-                    $($(#[$extra_meta])* #[allow(unused_doc_comments)] ShapeObjectKind::$extra => {
+                    $($(#[cfg($extra_cfg)])? ShapeObjectKind::$extra => {
                         const _: () = assert!($extra_code > 15, "extra shape kinds follow the shared codes");
                         $extra_code
                     })*

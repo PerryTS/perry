@@ -633,11 +633,6 @@ jobs:
           # correctly do not link. Two groups preserve the real feature boundary
           # while compiling the expensive runtime only a few times, keeping the
           # gate inside its measured 120-minute backstop.
-          #
-          # There was a third group until P11: perry-ext-fetch, whose
-          # `external-fetch-symbols` mode had the same leak. That crate is gone
-          # — `node-fetch` routes to perry-stdlib's WHATWG fetch, which defined
-          # a superset of the same symbols.
           : > /tmp/ext-link.json
           run_link_group() {
             local group="$1"
@@ -1337,6 +1332,7 @@ jobs:
               cargo test -p perry-container-compose \
                 --test fixtures_tests \
                 --test round_trip \
+                --test verified_images \
                 -- --test-threads=2
           - name: A.3 — Workspace invariants
             run: |

@@ -396,6 +396,8 @@ extern "C" fn outer_thunk(
     // (`ReflectApply(original, this, args)`).
     let this_handle = scope.root_nanbox_f64(this.as_f64());
 
+    let rest_handle = scope.root_nanbox_f64(rest_value);
+
     let promise_ptr = js_promise_new();
     if promise_ptr.is_null() {
         return TAG_UNDEFINED_F64;
@@ -428,12 +430,15 @@ extern "C" fn outer_thunk(
     // the trailing arg. A fresh array keeps us from mutating the
     // dispatch-supplied rest array (and lets us tolerate a null/empty
     // rest cleanly).
-    let rest_bits = rest_value.to_bits();
-    let rest_arr_ptr = if (rest_bits & TAG_MASK) == POINTER_TAG {
-        (rest_bits & POINTER_MASK) as *const ArrayHeader
-    } else {
-        std::ptr::null()
+    let rest_array = || {
+        let rest_bits = rest_handle.get_nanbox_u64();
+        if (rest_bits & TAG_MASK) == POINTER_TAG {
+            (rest_bits & POINTER_MASK) as *const ArrayHeader
+        } else {
+            std::ptr::null()
+        }
     };
+    let rest_arr_ptr = rest_array();
     let rest_len = if rest_arr_ptr.is_null() {
         0
     } else {
@@ -441,6 +446,7 @@ extern "C" fn outer_thunk(
     };
 
     let mut combined = js_array_alloc((rest_len + 1) as u32);
+    let rest_arr_ptr = rest_array();
     if !rest_arr_ptr.is_null() && rest_len > 0 {
         let rest_data = unsafe { crate::array::array_elements_ptr(rest_arr_ptr) as *const f64 };
         for i in 0..rest_len {
@@ -642,10 +648,11 @@ extern "C" fn callbackify_outer_thunk(
     let callback_handle = scope.root_nanbox_f64(callback_value);
 
     let original_arg_len = rest_len - 1;
+    let given =
+        scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(rest_data, rest_len - 1) });
     let mut original_args = js_array_alloc(original_arg_len as u32);
-    for i in 0..original_arg_len {
-        let v = unsafe { *rest_data.add(i) };
-        original_args = js_array_push_f64(original_args, v);
+    for value in &given {
+        original_args = js_array_push_f64(original_args, value.get_nanbox_f64());
     }
     let original_args_handle = scope.root_raw_mut_ptr(original_args);
 

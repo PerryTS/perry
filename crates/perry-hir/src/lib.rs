@@ -56,6 +56,7 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
     )
 }
 pub mod builtin_write_flag;
+pub mod compile_settings;
 pub mod fact_flags;
 pub mod namespace_pairs;
 pub mod patched_builtins;
@@ -77,7 +78,9 @@ pub use analysis::{
     expr_is_shape_barrier, infer_expr_type, infer_refinable_expr_type,
 };
 pub use audit::{AuditManifest, ModuleAudit, audit_module};
-pub use capability::{CapabilityPolicy, CapabilityViolation, audit_module_capabilities};
+pub use capability::{
+    CapabilityPolicy, CapabilityViolation, audit_capabilities_of_uses, audit_module_capabilities,
+};
 pub use class_accessors::{
     ClassAccessorNames, ImportedClassAccessors, ImportedClassFields, install_imported_classes,
 };
@@ -93,7 +96,7 @@ pub use dynamic_import::{
     resolve_import_path_with_consts_and_params, resolve_import_path_with_context,
     resolve_worker_eval_source, resolve_worker_path, worker_url_literals,
 };
-pub use egress::{EgressRefusalReason, EgressViolation, audit_module_egress};
+pub use egress::{EgressRefusalReason, EgressViolation, audit_egress_of_uses, audit_module_egress};
 pub use enums::fix_imported_enums;
 pub use eval_classifier::{
     DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision, EvalSurface,
@@ -108,7 +111,7 @@ pub use js_transform::{
     ExportedNativeInstance, fix_cross_module_native_instances, fix_local_native_instances,
     transform_js_imports,
 };
-pub use lockdown::{LockdownViolation, audit_module_lockdown};
+pub use lockdown::{LockdownViolation, audit_lockdown_of_uses, audit_module_lockdown};
 pub use lower::{
     installs_reflect_metadata, lower_module, lower_module_full,
     lower_module_full_with_browser_context, lower_module_full_with_class_ids,
@@ -139,10 +142,9 @@ pub mod method_call;
 pub mod realm_reach;
 pub mod static_dynamic_code;
 pub mod stdio_reach;
+pub mod stdlib_reach;
 
-// Build-time schema shared with codegen; the runtime producer stays dependency-free.
-#[path = "../../perry-runtime-manifest/src/realm.rs"]
-pub mod realm_manifest;
+pub use perry_runtime_manifest::realm as realm_manifest;
 /// Browser compilation reads realm globals through the native host.
 pub const NATIVE_FRONTEND_HOST: bool = cfg!(feature = "native-frontend-host");
 pub use lower::native_frontend_host_constructor_name;

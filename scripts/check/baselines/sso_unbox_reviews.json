@@ -241,7 +241,7 @@
       "path": "crates/perry-runtime/src/dgram/listeners.rs",
       "function": "atom_of_value",
       "body_sha256": "21ea20bab5128f5960c987c79a2c55183970c2cff8473cc950b29b33b3acf587",
-      "claim": "Reviewed 2026-11-15 (introduced by 887474f1ad): every value passed here is an event atom this file boxed itself, from crate::string::property_atom_from_value (a heap property atom, minted from the value when no atom exists yet) or from atom_value of an atom pointer, so it always carries STRING_TAG and names a heap header. A user event value never reaches it unconverted.",
+      "claim": "Reviewed 2026-11-15 (introduced by 887474f1ad): every value passed here is an event atom this file boxed itself, from crate::string::property_atom_from_value (a heap property atom, minted from the value when no atom exists yet) or from atom_value of an atom pointer, so it always carries STRING_TAG and names a heap header. A user event value never reaches it unconverted. Re-reviewed 2026-12-29: emit_atom roots the listener and its arguments; the atom's boxing is unchanged.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/dgram/listeners.rs"
@@ -474,12 +474,12 @@
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "4b3de22cb8ef5f7a42525ef63b1ce6d53a44cbd410b1facc39e99836632b258f",
     "crates/perry-runtime/src/object/property_ops/put_value.rs": "f202101bb7131abb2fac55c534a19c46855e6d75fa99c9f3fd50f825e49fea1a",
     "crates/perry-runtime/src/array/join.rs": "f1a13047a61d16c687ecdecf7359a126b70ac2b0b55e7536d587457e9ce618b6",
-    "crates/perry-runtime/src/dgram/listeners.rs": "9745d2b263cbf72fe35ad642ed39e3a75a5b1993644625b2cb28df32f4ee42c4",
+    "crates/perry-runtime/src/dgram/listeners.rs": "926230bb1d69e31fb51a579930c99cff2df195814584c8d3f91a6a0b39a67a4a",
     "crates/perry-codegen/src/expr/rest_fields.rs": "24091eaad7503a41772c030590e0db04235be4d99aa7ed73969ad934e0cc067c",
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "6265a19653aa5ddfb299d6fa1d37ecf18c0726c872988706a2aea2d9e8de9a31",
     "crates/perry-runtime/src/object/property_key.rs": "fcd8efb511fc8db7e73d9e6b49c8063726297f660de922497fd2e6ed097a55fd",
     "crates/perry-runtime/src/object/key_add_edge.rs": "bf72ea3ad60f2ea7d4462eea637b847d0ccd4f43311d8a0375a7332e5739cb8a",
-    "crates/perry-runtime/src/object/layout_probe.rs": "a9301e93b3def9948c9480982c7a163529d8b639899afbecd2bacb394bec3b36",
+    "crates/perry-runtime/src/object/layout_probe.rs": "a95b6f2737f1338548c0758abbff2feb605f94806ad9ce50cf0ed66667520614",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "5057ebc271413f8282a785563f93c27e7039dba7747f6a1b4eba7fb3440bd9b4",
     "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "0eb8d37968c66387472f535a625665d58688b74a789202bfbd8cf7d2099e04c0"
   }

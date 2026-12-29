@@ -1621,15 +1621,7 @@
     "IDALLOC"
    ],
    "verdict": "no_heap_address",
-   "why": "Web Streams handle-id allocator state (next id, free/retired VecDeques, pooled HashSet of ids) in the fixed STREAM_HANDLE_ID band; ids index the process-global record registries in streams/state.rs, no addresses."
-  },
-  {
-   "file": "crates/perry-stdlib/src/streams/idalloc.rs",
-   "names": [
-    "QUARANTINE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Stream-id quarantine length limit read once from PERRY_STREAM_ID_QUARANTINE; a config value."
+   "why": "Web Streams handle-id allocator state (next id, free VecDeque of ids) in the fixed STREAM_HANDLE_ID band; ids index the process-global record registries in streams/state.rs, no addresses."
   },
   {
    "file": "crates/perry-runtime/src/cluster_sched.rs",
@@ -1670,6 +1662,14 @@
    ],
    "verdict": "process_global_allocation",
    "why": "Caches the SymbolHeader* for Symbol.for('NextInternalRequestMeta'); registered symbols are Box::into_raw leaked allocations (symbol/constructors.rs:~104), never in a thread arena."
+  },
+  {
+   "file": "crates/perry-runtime/src/symbol/properties.rs",
+   "names": [
+    "FOUND"
+   ],
+   "verdict": "process_global_allocation",
+   "why": "Caches the SymbolHeader* that SYMBOL_REGISTRY holds for Symbol.for('nodejs.util.inspect.custom'); registered symbols are Box::into_raw leaked allocations (symbol/constructors.rs), never in a thread arena."
   },
   {
    "file": "crates/perry-runtime/src/tui/tree.rs",

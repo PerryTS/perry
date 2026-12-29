@@ -493,7 +493,7 @@ fn keep_ir_retains_the_whole_scratch_dir_under_native_roots() {
 #[test]
 fn debug_symbols_do_not_change_the_temp_file_lifetime() {
     // #7144 question (b), answered by measurement rather than by inheriting the
-    // premise. `PERRY_DEBUG_SYMBOLS` was believed to make the `.ll` part of the
+    // premise. `--debug-symbols` was believed to make the `.ll` part of the
     // shipped object — "`-g` pulls the absolute `.ll` path plus `DW_AT_comp_dir`
     // into DWARF" — which would have required keeping the file at a stable path
     // for as long as the object lived. It does not: see
@@ -582,7 +582,7 @@ fn the_ll_directory_is_not_recorded_in_the_object_but_the_basename_is() {
 
 #[test]
 fn debug_symbols_do_not_change_what_the_object_records() {
-    // The measurement that retired the `PERRY_DEBUG_SYMBOLS` exemption. Perry's
+    // The measurement that retired the `--debug-symbols` exemption. Perry's
     // codegen emits no `DICompileUnit`/`DIFile`/`!dbg` metadata, and `clang -g`
     // on a `.ll` lowers debug info that is *in* the IR rather than synthesising
     // a compile unit for the input file — so `-g` adds no DWARF, and in

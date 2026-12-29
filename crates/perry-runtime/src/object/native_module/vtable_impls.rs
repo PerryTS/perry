@@ -40,8 +40,7 @@ pub(super) unsafe fn vt_get_own_field(
     if module_name.is_empty() {
         return None;
     }
-    let property_name =
-        std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).unwrap_or("");
+    let property_name = std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).ok()?;
     // A deleted member is no own property: the read skips
     // the module's tables and continues at the namespace's `[[Prototype]]`.
     'own: {
@@ -164,6 +163,18 @@ pub(super) unsafe fn own_keys_array(
     // Stable: the names that are no index keep their creation order.
     added.sort_by_key(|prop| index(prop).map_or(u64::MAX, u64::from));
     let named = added.split_off(added.partition_point(|prop| index(prop).is_some()));
+    let check_attrs = enumerable_only && native_namespace_has_attrs(obj);
+    // Decided before the first allocation below, which can move `obj`.
+    let members: Vec<&[u8]> = keys
+        .iter()
+        .copied()
+        .filter(|key| {
+            let key = std::str::from_utf8(key).unwrap_or("");
+            !native_namespace_member_absent(&module_name, key)
+                && (!check_attrs
+                    || super::get_property_attrs(obj as usize, key).is_none_or(|a| a.enumerable()))
+        })
+        .collect();
     let include_permission = matches!(
         module_name.as_str(),
         "process" | "process.namespace" | "process.default"
@@ -174,13 +185,7 @@ pub(super) unsafe fn own_keys_array(
         let key_str = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
         crate::array::js_array_push(out, JSValue::string_ptr(key_str));
     }
-    for key_bytes in keys {
-        if native_namespace_member_absent(
-            &module_name,
-            std::str::from_utf8(key_bytes).unwrap_or(""),
-        ) {
-            continue;
-        }
+    for key_bytes in members {
         let key_str =
             crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
         crate::array::js_array_push(out, JSValue::string_ptr(key_str));

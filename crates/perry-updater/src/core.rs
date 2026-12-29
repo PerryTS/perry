@@ -118,7 +118,7 @@ pub extern "C" fn perry_updater_verify_hash(file_path_val: i64, expected_hex_val
     if actual == expected { 1 } else { 0 }
 }
 
-fn compute_sha256_hex(path: &str) -> Option<String> {
+pub(crate) fn compute_sha256_hex(path: &str) -> Option<String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     let mut hasher = Sha256::new();
@@ -253,10 +253,9 @@ pub extern "C" fn perry_updater_verify_signature(
 /// and runs the same verification — any tampering with either the
 /// version string or the binary causes the signature to fail.
 ///
-/// Manifest schemaVersion 2+ uses this path. v1 manifests stay on
-/// `perry_updater_verify_signature` (digest-only) for backwards
-/// compatibility; `checkForUpdate` dispatches based on
-/// schemaVersion.
+/// `checkForUpdate` accepts only manifests of schemaVersion 2, which use this
+/// one. `perry_updater_verify_signature` (digest-only) stays for programs that
+/// call it themselves, such as copies of `@perry/updater`.
 ///
 /// `sig_b64`: base64-encoded 64-byte Ed25519 signature.
 /// `pubkey_b64`: base64-encoded 32-byte Ed25519 public key.
@@ -350,7 +349,7 @@ pub extern "C" fn perry_updater_verify_signature_v2(
 /// success, 0 on any IO failure.
 ///
 /// Creates the parent directory if missing. The write is atomic: writes to
-/// `<path>.tmp` then renames over `<path>`.
+/// `<path>.<pid>.tmp` then renames over `<path>`.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_write_sentinel(
     sentinel_path_val: i64,
@@ -371,7 +370,7 @@ pub extern "C" fn perry_updater_write_sentinel(
         let _ = std::fs::create_dir_all(parent);
     }
 
-    let tmp = format!("{}.tmp", path);
+    let tmp = format!("{}.{}.tmp", path, std::process::id());
     if std::fs::write(&tmp, payload.as_bytes()).is_err() {
         return 0;
     }

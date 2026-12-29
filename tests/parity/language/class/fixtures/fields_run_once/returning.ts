@@ -1,0 +1,7 @@
+export const other = { tag: "other" };
+export class B { v: any; #p = 1; constructor(m: any = 0) { this.v = m; if (m === 1) return this; if (m === 2) return other as any; if (m === 3) return 5 as any; if (m === 4) return null as any; if (m === 5) return (() => this)(); if (m === 6) return new Proxy(this, {}); if (m === 7) return Object.freeze(this); if (m === 8) return Symbol("q") as any; if (m === 9) return [1, 2] as any; if (m === 10) return (function () { return 1; }) as any; if (m === 11) return "str" as any; if (m === 12) return NaN as any; }
+  static has(o: any) { return #p in o; } p() { return this.#p; } }
+export class D extends B { d = "d"; #q = 2; constructor(m: any, r: any = 0) { super(m); if (r === 1) return this; if (r === 2) return { r2: 1 } as any; if (r === 3) return 5 as any; if (r === 4) return null as any; if (r === 5) return (() => this)(); if (r === 6) return undefined as any; if (r === 7) return new Proxy(this, {}); } static hasQ(o: any) { return #q in o; } q() { return this.#q; } }
+export class E extends D { e = "e"; }
+export class F extends E { f = "f"; constructor(m: any, r: any) { super(m, r); return this; } }
+export class NoSuper extends B { constructor(k: any) { if (k === 1) super(); if (k === 2) { super(); super(); } if (k === 3) return { ok: 1 } as any; if (k === 4) return undefined as any; if (k === 5) return this; if (k === 6) { const f = () => super(6); f(); return this; } if (k === 7) { try { super(); super(); } catch (e: any) { return this; } } if (k === 8) return 1 as any; } }

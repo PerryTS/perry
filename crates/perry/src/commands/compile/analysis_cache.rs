@@ -41,6 +41,7 @@ impl KeptAnalysis {
     ) -> Option<Self> {
         if super::debug_facts_budget::always_attempts()
             || perry_codegen::fallback_diag::enabled()
+            || perry_hir::compile_settings::get().lists_unknown_values()
             || cfg.host.is_some()
             || std::env::var_os("PERRY_OBJECT_CACHE_BUILD_ID").is_some()
             || std::env::vars_os().any(|(name, _)| name.to_str().is_some_and(is_diagnostic))

@@ -85,6 +85,15 @@ pub(crate) unsafe fn define_own_data_absent(
     key_value: f64,
     value: f64,
 ) -> Option<f64> {
+    append_by_edge(obj_value, key_value, value)
+        .or_else(|| define_own_data_from_shape(obj_value, key_value, value))
+}
+
+/// Step 1 alone, for a key `obj_value` does not hold: the append through the
+/// learned key-add edge. `None` wrote nothing and allocated nothing, so the
+/// caller's operands are good for another store.
+#[inline]
+pub(crate) unsafe fn append_by_edge(obj_value: f64, key_value: f64, value: f64) -> Option<f64> {
     let bits = obj_value.to_bits();
     if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG
         || !crate::value::addr_class::is_above_handle_band(
@@ -93,23 +102,22 @@ pub(crate) unsafe fn define_own_data_absent(
     {
         return None;
     }
-    let (mut obj_value, mut value) = (obj_value, value);
-    if let Some(key) = super::store_key::interned_key_for_store(key_value) {
-        let obj = (bits & crate::value::POINTER_MASK) as *mut ObjectHeader;
-        let mut refreshed: Option<(f64, f64, f64)> = None;
-        if let Some(stored) = super::object_set_field_by_name_transition_chain_proven_value(
-            obj,
-            key,
-            value,
-            &mut refreshed,
-        ) {
-            return Some(stored);
-        }
-        if let Some((o, _, v)) = refreshed {
-            (obj_value, value) = (o, v);
-        }
-    }
-    define_own_data_from_shape(obj_value, key_value, value)
+    let key = super::store_key::interned_key_for_store(key_value)?;
+    let obj = (bits & crate::value::POINTER_MASK) as *mut ObjectHeader;
+    // The chain-proven form takes no roots of its own. It would hand moved
+    // operands back in `refreshed`, which the callers do not read.
+    let mut refreshed: Option<(f64, f64, f64)> = None;
+    let stored = super::object_set_field_by_name_transition_chain_proven_value(
+        obj,
+        key,
+        value,
+        &mut refreshed,
+    );
+    debug_assert!(
+        refreshed.is_none(),
+        "a chain-proven append moved its operands"
+    );
+    stored
 }
 
 #[cold]
@@ -192,6 +200,7 @@ unsafe fn define_other(
 
 /// Step 2 on an ordinary, all-default, default-prototype layout: `key_value`
 /// found in the layout's list by content, its slot overwritten in place.
+/// A long list is left to the overwrites after it, which have an index.
 unsafe fn replace_listed_data(
     obj: *mut ObjectHeader,
     key_value: f64,
@@ -202,7 +211,7 @@ unsafe fn replace_listed_data(
     if !(record.kind_is(super::shapes::ShapeObjectKind::Ordinary)
         && record.summary() == 0
         && record.proto_id() == super::shapes::PROTO_ID_DEFAULT
-        && record.logical_key_count() != 0)
+        && (1..crate::object::KEYS_INDEX_BUILD_THRESHOLD).contains(&record.logical_key_count()))
     {
         return None;
     }
