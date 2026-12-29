@@ -67,9 +67,9 @@ pub const SAB_NOCLOSE: u16 = 64;
 pub const SAB_MINORDISARM: u16 = 128;
 /// The hand-over drops every logged word.
 pub const SAB_NOLOG: u16 = 256;
-/// The shape rows of t0 are not roots of the cycle.
+/// The marker does not follow the shape row a live cell names.
 pub const SAB_NOROWS: u16 = 512;
-/// A weak slot hands the program its value without logging it.
+/// `noweakread`: no weak read hands the marker its value ([`weak_read`]).
 pub const SAB_NOWEAKLOG: u16 = 1024;
 /// The starting collection does not report the slots of a cell it promotes.
 /// The marker never scans such a cell (it is born marked), so the old cells
@@ -95,9 +95,7 @@ pub const OW_IMAGE: u16 = 32;
 pub const OW_LATE: u16 = 64;
 /// A slot of a live young cell that names an old cell.
 pub const OW_YOUNG: u16 = 128;
-/// The shape rows (keys word, identity words) reported as roots.
-pub const OW_ROWS: u16 = 256;
-const OW_ALL: u16 = 511;
+const OW_ALL: u16 = 255;
 
 fn phase_bit(name: &str) -> u16 {
     match name {
@@ -425,7 +423,7 @@ impl Cm {
                     "minordisarm" => SAB_MINORDISARM,
                     "nolog" => SAB_NOLOG,
                     "norows" => SAB_NOROWS,
-                    "noweaklog" => SAB_NOWEAKLOG,
+                    "noweakread" | "noweaklog" => SAB_NOWEAKLOG,
                     "nopromoslots" => SAB_NOPROMOSLOTS,
                     _ => 0,
                 };
@@ -446,7 +444,6 @@ impl Cm {
                     "image" => OW_IMAGE,
                     "late" => OW_LATE,
                     "young" => OW_YOUNG,
-                    "rows" => OW_ROWS,
                     "all" => OW_ALL,
                     _ => 0,
                 };
@@ -982,6 +979,7 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
             if cm.check >= 2 {
                 cm.scanned_cells.push(header);
             }
+            unsafe { follow_row(cm, header) };
             if !cm.exact() && unsafe { crate::weakref::is_weak_holder_header(header as *mut _) } {
                 cm.weak.push(header);
                 continue;
@@ -1167,21 +1165,46 @@ pub fn start_edge(header: usize, root: bool) {
     }
 }
 
-/// SHAPE ROWS ARE ROOTS OF THE CYCLE: a word of a shape
-/// row (the keys array of a family, an identity's prototype or holder word),
-/// reported by the shape table's scanner in the starting collection whatever
-/// the row's carrier flags say. `bits`: a reference word or a bare user
-/// pointer. The marker reads objects raw and never follows a row.
-pub fn start_row_word(bits: u64) {
-    let h = heap();
-    if !h.cm.starting || h.cm.sab & SAB_NOROWS != 0 {
+/// A SHAPE ROW IS FOLLOWED ONLY FROM A LIVE CELL: the row's words (keys list,
+/// prototype, evaluation holder) are edges of the cell that names the row, as
+/// in the exact full (`gc::layout_slot_visit`), and the row gets the carrier
+/// notes that trace gives it, which the prunes after the cycle read.
+///
+/// # Safety
+/// `header` is an allocated cell of this heap.
+unsafe fn follow_row(cm: &mut Cm, header: usize) {
+    let ty = type_of(header);
+    if cm.sab & SAB_NOROWS != 0
+        || !(crate::gc_type_is_object!(ty) || ty == crate::gc::GC_TYPE_OBJECT_META)
+        || (*(header as *const crate::gc::GcHeader)).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
+    {
         return;
     }
-    if h.cm.closing && h.cm.owed & OW_ROWS == 0 {
-        return;
+    crate::object::shapes::cmark_row_words(ty, header + HEADER, &mut |w| visit_word(cm, w));
+}
+
+/// A young collection inside a cycle (its start included) scans `header`. A
+/// cell it promotes is born marked and the marker never scans it. Its words
+/// need nothing: each was reachable at t0, or logged when it was read from a
+/// weak place, or names a cell born since. Two things are not words: the
+/// shape row it names, and, for a weak holder, the slots only the end judges.
+#[inline(never)]
+pub fn young_scanned(h: *mut Heap, header: usize) {
+    let h = unsafe { &mut *h };
+    unsafe {
+        follow_row(&mut h.cm, header);
+        if crate::weakref::is_weak_holder_header(header as *mut _) {
+            h.cm.weak.push(header);
+        }
     }
-    h.cm.row_roots += 1;
-    visit_word(&mut h.cm, bits);
+}
+
+/// A weak holder is born. An old birth is marked and never scanned.
+#[inline]
+pub fn weak_holder_born(user: usize) {
+    if BUILT && heap().cm.live {
+        heap().cm.weak.push(user - HEADER);
+    }
 }
 pub fn marking() -> bool {
     BUILT && matches!(heap().cm.phase, Phase::Marking | Phase::Done)
@@ -2020,6 +2043,12 @@ pub fn begin_end() -> Vec<usize> {
     h.cm.phase = Phase::Idle;
     h.cm.end_cells = 0;
     let mut seeds = std::mem::take(&mut h.cm.weak);
+    // A holder noted at its birth or by a young trace may be noted twice, or
+    // have died young; its slot may even be free.
+    seeds.sort_unstable();
+    seeds.dedup();
+    seeds.retain(|&c| super::is_cell_start(c) && in_row(c));
+    let h = heap();
     h.cm.row_roots = seeds.len() as u64;
     super::for_each_remembered(&mut |parent, _, _| {
         if in_row(parent as usize) {

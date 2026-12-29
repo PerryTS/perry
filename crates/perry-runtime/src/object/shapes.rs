@@ -3165,7 +3165,16 @@ pub(crate) unsafe fn log_stamped_shape_keys(id: u32) {
 #[cold]
 #[inline(never)]
 unsafe fn log_stamped_shape_keys_marking(id: u32) {
-    if let Some(record) = shape_record_of_receiver(id) {
+    let record = shape_record_of_receiver(id);
+    // cmark: the table holds a row weakly, so a row found there becomes a
+    // strong edge here, whatever found it. Its words go to the marker, and the
+    // row is carried: the receiver may never be scanned in this cycle.
+    if crate::pheap::cmark::marking() {
+        note_full_trace_carrier(record);
+        for_each_row_word(record, &mut |word| {
+            crate::gc::gc_weak_read_shade(word);
+        });
+    } else if let Some(record) = record {
         crate::gc::satb_pre_store(record.keys_slot());
     }
 }
@@ -6636,30 +6645,48 @@ fn retire_shape_keys_entries(inner: &mut ShapeTableInner, keys: u64) {
 /// re-publishes the word) naming a from-space prototype after evacuation
 /// (#12313).
 pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    if crate::pheap::cmark::start_scans_whole_tables() {
-        cmark_row_roots();
-    }
     scan_shape_table_keys_mut(visitor);
     shapes_prototype::scan_shape_prototype_words_mut(visitor);
 }
 
-/// cmark: every row present when a full marking cycle
-/// starts is a root of that cycle. The table itself holds a keys array only
-/// while a carrier is noted and an identity word only for a minor; the marker
-/// reads objects raw and cannot follow `object -> row -> word`, so the rows'
-/// words are reported here once, at t0. Words written later are logged by the
-/// stamp (`log_stamped_shape_keys`) and by the identity word's store.
-fn cmark_row_roots() {
-    let table = &crate::state::state().shapes;
-    {
-        let inner = table.inner.borrow();
-        for (&keys, _) in inner.owned_families.iter() {
-            if keys != 0 {
-                crate::pheap::cmark::start_row_word(keys);
-            }
+/// cmark: the row the live cell at `user` names, for the marker: the edges
+/// and the notes `gc::layout_slot_visit` emits for that cell in a full trace.
+/// Rows are no roots; a row with a carrier note is reported by
+/// [`scan_shape_table_keys_mut`], in the starting collection as in a full.
+///
+/// # Safety
+/// `user` is a live object, or an `ObjectMeta` cell when `ty` says so.
+pub(crate) unsafe fn cmark_row_words(ty: u8, user: usize, visit: &mut dyn FnMut(u64)) {
+    let record = if ty == crate::gc::GC_TYPE_OBJECT_META {
+        let word = ((*(user as *const crate::object::ObjectMeta)).instance_birth >> 32) as u32;
+        if word == 0 {
+            return;
         }
+        shape_record_for_word(LayoutWord(word))
+    } else {
+        object_shape_record(user as *const crate::object::ObjectHeader)
+    };
+    if record.is_none() {
+        return;
     }
-    shapes_prototype::cmark_identity_word_roots();
+    note_full_trace_carrier(record);
+    if !old_generation_carrier_already_noted(record) && !crate::arena::pointer_in_nursery(user) {
+        note_old_generation_carrier(record);
+    }
+    for_each_row_word(record, visit);
+}
+
+unsafe fn for_each_row_word(record: Option<ShapeRecordRef>, visit: &mut dyn FnMut(u64)) {
+    for slot in [
+        crate::object::gc_shape_keys_edge_slot(record),
+        crate::object::gc_shape_prototype_edge_slot(record, false),
+        evaluation_holder_slot(record, false),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        visit(*slot);
+    }
 }
 
 /// Check mode's class table: which row word of the object at `parent` names

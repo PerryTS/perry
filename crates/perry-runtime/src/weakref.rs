@@ -168,6 +168,7 @@ fn weak_holder_register(holder: *const ObjectHeader) {
     if crate::gc::host_active() {
         return;
     }
+    crate::pheap::cmark::weak_holder_born(holder as usize);
     WEAK_HOLDERS.with(|holders| {
         holders.borrow_mut().insert(holder as usize);
     });
@@ -227,8 +228,12 @@ pub(crate) fn weak_collection_entries(obj: *const ObjectHeader) -> Vec<(f64, f64
         (0..(*store).len)
             .filter_map(|i| {
                 let entry = &*(*store).entries().add(i as usize);
-                (entry.key != TAG_UNDEFINED)
-                    .then(|| (f64::from_bits(entry.key), f64::from_bits(entry.value)))
+                (entry.key != TAG_UNDEFINED).then(|| {
+                    (
+                        read_barrier::weak_read_barrier_f64(entry.key),
+                        read_barrier::weak_read_barrier_f64(entry.value),
+                    )
+                })
             })
             .collect()
     }

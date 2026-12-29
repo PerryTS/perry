@@ -405,11 +405,25 @@ pub(crate) fn identity_edge_slot(proto_id: u64, dedupe: bool) -> Option<*mut u64
     }
 }
 
+/// cmark: `bits` leave an identity word while a cycle is open.
+#[cold]
+#[inline(never)]
+fn identity_word_read(bits: u64) {
+    if crate::pheap::cmark::marking() {
+        crate::gc::gc_weak_read_shade(bits);
+    }
+}
+
 /// The [[Prototype]] bits identity `proto_id` names, or 0.
 #[inline]
 pub(crate) fn identity_prototype_word(proto_id: u64) -> u64 {
     // SAFETY: a published word slot of this agent.
-    identity_word_slot(proto_id).map_or(0, |slot| unsafe { *slot })
+    let bits = identity_word_slot(proto_id).map_or(0, |slot| unsafe { *slot });
+    // The word is weak without a carrier: a read by identity is a weak read.
+    if crate::gc::satb_marking() {
+        identity_word_read(bits);
+    }
+    bits
 }
 
 /// The prototype word of shape `id`: the receiver's [[Prototype]] bits when
@@ -479,8 +493,9 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
     let words = unsafe { &mut table.slab_mut().protos };
     // `minor_scope`, not `young_scope`: a full pass roots nothing here, so the
     // young collection that starts a marking cycle must still root the young
-    // prototypes of its log (the cycle's own roots: `cmark_identity_word_roots`).
-    if visitor.minor_scope() {
+    // prototypes of its log. So must the collection that ends one: it does not
+    // scan an old carrier the marker has, as a minor does not.
+    if visitor.minor_scope() || crate::pheap::sweep::judging() {
         let mut log = std::mem::take(&mut words.young);
         log.sort_unstable();
         log.dedup();
@@ -506,20 +521,6 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
                 }
             });
         }
-    }
-}
-
-/// cmark: every identity word and chain node word, reported as a root of the
-/// starting marking cycle (`shapes::cmark_row_roots`).
-pub(crate) fn cmark_identity_word_roots() {
-    let table = &crate::state::state().shapes;
-    // SAFETY: the collector runs on the owning agent with the mutator stopped.
-    let words = unsafe { &mut table.slab_mut().protos };
-    words.for_each_word_keyed(|_, _, slot| unsafe { crate::pheap::cmark::start_row_word(*slot) });
-    unsafe {
-        crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
-            crate::pheap::cmark::start_row_word(*slot);
-        });
     }
 }
 

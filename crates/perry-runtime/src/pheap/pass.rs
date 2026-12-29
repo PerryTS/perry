@@ -134,6 +134,8 @@ pub struct EdgeFacts {
     pub cm_start: bool,
     /// cmark, check mode: the exact trace records the cell it scans.
     pub cm_check: bool,
+    /// cmark: a young collection inside a marking cycle ([`super::cmark::young_scanned`]).
+    pub cm_young: bool,
     /// cmark: this collection ends a marking cycle ([`Page::reached`]).
     pub judge: bool,
 }
@@ -143,6 +145,9 @@ impl EdgeFacts {
     pub fn cm_parent(&self, header: usize) {
         if self.cm_check {
             super::cmark::ctx_parent(self.heap, header);
+        }
+        if self.cm_young && header != 0 {
+            super::cmark::young_scanned(self.heap, header);
         }
     }
     #[inline(always)]
@@ -154,6 +159,7 @@ impl EdgeFacts {
             cm_start: heap().cm.starting,
             judge: heap().judge,
             cm_check: super::cmark::wants_parent(heap()),
+            cm_young: super::cmark::BUILT && heap().cm.live && heap().mode == Mode::Young,
         }
     }
 
