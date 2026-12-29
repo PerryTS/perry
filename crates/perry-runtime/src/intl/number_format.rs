@@ -1158,12 +1158,23 @@ pub(crate) fn push_style_suffix(
     _decimal_sep: char,
 ) {
     match r.style.as_str() {
-        // German (and most European) locales separate the percent sign from
-        // the number with a non-breaking space; en-US glues it directly on
-        // (test262 intl402/BigInt/prototype/toLocaleString/de-DE.js expects
-        // "8.878.000.000 %", en-US.js expects "8,878,000,000%" with no
-        // space — same `push_style_suffix` call, locale-gated literal).
+        // Without the CLDR percent table, German separates the percent sign
+        // with a no-break space (`8.878.000.000 %`) and every other locale
+        // glues it on (`8,878,000,000%`).
         "percent" => {
+            #[cfg(feature = "intl-display-names")]
+            if let Some((prefix, suffix)) =
+                super::percent_pattern::affixes(&r.locale, &r.numbering_system)
+            {
+                // A prefix follows the sign (tr `-%1.235`).
+                let at = parts
+                    .iter()
+                    .position(|(kind, _)| matches!(*kind, "integer" | "nan" | "infinity"))
+                    .unwrap_or(parts.len());
+                parts.splice(at..at, prefix);
+                parts.extend(suffix);
+                return;
+            }
             let de_style = r.locale.eq_ignore_ascii_case("de") || r.locale.starts_with("de-");
             if de_style {
                 parts.push(("literal", "\u{a0}".to_string()));

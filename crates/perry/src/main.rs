@@ -23,7 +23,7 @@ use crate::cli::{compile_line, dotenv, help, logger, terminal_progress, utc};
 
 // mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
 // Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
-#[cfg(all(unix, target_pointer_width = "64", not(test)))]
+#[cfg(all(any(unix, windows), target_pointer_width = "64", not(test)))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

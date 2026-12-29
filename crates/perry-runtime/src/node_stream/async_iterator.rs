@@ -831,11 +831,28 @@ extern "C" fn ns_readable_iter_on_end(
     // buffered chunks are still delivered by later `next()` calls, which then
     // observe the ended flag.
     if iterator_has_pending(iterator) {
-        iterator_mark_done(iterator);
-        iterator_remove_listeners(iterator);
-        iterator_resolve_all_pending_done(iterator);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let iterator = scope.root_nanbox_f64(iterator);
+        finish_iteration(iterator.get_nanbox_f64());
+        iterator_resolve_all_pending_done(iterator.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The iterator read its stream to the end. A stream that does not destroy
+/// itself then stays open, so its later errors are the program's to handle.
+fn finish_iteration(iterator: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    iterator_mark_done(iterator.get_nanbox_f64());
+    iterator_remove_listeners(iterator.get_nanbox_f64());
+    let stream = get_hidden_value(
+        iterator.get_nanbox_f64(),
+        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+    );
+    if stream.is_some_and(|stream| !stream_auto_destroy_enabled(stream)) {
+        release_error_listener(iterator.get_nanbox_f64());
+    }
 }
 
 /// `error` listener: reject a waiting `next()` or store the error for the next
@@ -1527,8 +1544,7 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
 
     // The stream has ended and the queue is drained → done.
     if iterator_stream_ended(iterator.get_nanbox_f64()) {
-        iterator_mark_done(iterator.get_nanbox_f64());
-        iterator_remove_listeners(iterator.get_nanbox_f64());
+        finish_iteration(iterator.get_nanbox_f64());
         return readable_iterator_done();
     }
 
@@ -1893,9 +1909,11 @@ pub(crate) fn held_readable_iterator(stream: f64) -> Option<f64> {
     get_hidden_value(stream, hidden_readable_flag_key())?;
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    hold_error_listener(stream.get_nanbox_f64());
+    let listener = scope.root_nanbox_f64(hold_error_listener(stream.get_nanbox_f64()));
     let iterator = build_readable_async_iterator(stream.get_nanbox_f64(), true);
     let iterator = scope.root_nanbox_f64(iterator);
+    let held = listener.get_nanbox_f64();
+    set_rooted_iterator_value(&iterator, READABLE_ITERATOR_HOLDS_ERROR_KEY, held);
     let stage = crate::runtime_state_key!(READABLE_ITERATOR_STAGE_KEY);
     set_hidden_value(iterator.get_nanbox_f64(), stage, f64::from_bits(TAG_TRUE));
     Some(iterator.get_nanbox_f64())

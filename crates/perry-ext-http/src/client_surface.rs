@@ -105,13 +105,7 @@ pub unsafe extern "C" fn js_http_client_request_listener_count(
             None => return 0.0,
         };
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let explicit = req.listeners.get(&event).map(|v| v.len()).unwrap_or(0);
-            let implicit_response = if event == "response" && req.response_callback != 0 {
-                1
-            } else {
-                0
-            };
-            (explicit + implicit_response) as f64
+            req.listeners.get(&event).map_or(0, Vec::len) as f64
         })
         .unwrap_or(0.0)
     }

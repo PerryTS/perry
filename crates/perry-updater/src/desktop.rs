@@ -21,19 +21,20 @@ use perry_runtime::StringHeader;
 /// target to replace is the AppImage file itself).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
-    // AppImage detection (Linux): $APPIMAGE points at the actual file on disk.
-    if let Ok(app_image) = std::env::var("APPIMAGE")
-        && !app_image.is_empty()
-    {
-        return alloc_string(&app_image);
-    }
-
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(_) => return alloc_string(""),
     };
 
     let canonical = exe.canonicalize().unwrap_or(exe);
+
+    if cfg!(target_os = "linux")
+        && let (Ok(image), Ok(mount)) = (std::env::var("APPIMAGE"), std::env::var("APPDIR"))
+        && !image.is_empty()
+        && is_inside(&canonical, &mount)
+    {
+        return alloc_string(&image);
+    }
 
     #[cfg(target_os = "macos")]
     {
@@ -49,6 +50,15 @@ pub extern "C" fn perry_updater_get_exe_path() -> *mut StringHeader {
     }
 
     alloc_string(&canonical.to_string_lossy())
+}
+
+/// Whether `exe` runs from the AppImage mounted at `mount`. Programs started by
+/// another AppImage inherit its variables, and must not replace that file.
+fn is_inside(exe: &std::path::Path, mount: &str) -> bool {
+    !mount.is_empty()
+        && std::path::Path::new(mount)
+            .canonicalize()
+            .is_ok_and(|mount| exe.starts_with(mount))
 }
 
 /// Sibling backup path: `<exe>.prev` (or `<bundle>.app.prev` on macOS).
@@ -196,7 +206,11 @@ where
                 return false;
             };
             let permissions = metadata.permissions();
-            if std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).is_err() {
+            // On disk before the rename, or a power failure can leave the
+            // name of the program on an incomplete file.
+            let ready = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))
+                .and_then(|()| std::fs::File::open(&staged)?.sync_all());
+            if ready.is_err() {
                 return false;
             }
             Some(permissions)
@@ -246,16 +260,20 @@ where
     let marker = format!("{}.rollback", prev);
     // The marker is write-ahead intent, not proof: the swap may have
     // committed, or the process may have died between the marker write and
-    // the swap, in which case prev still holds the only good backup. Nothing
-    // distinguishes the two states, so the armed path swaps nothing and
-    // deletes nothing; the next install refreshes prev and clears the marker.
-    if std::path::Path::new(&marker).exists() {
+    // the swap, in which case prev still holds the only good backup. It names
+    // the backup, so prev being that same file means there was no swap. In
+    // every other case the armed path swaps nothing and deletes nothing; the
+    // next install refreshes prev and clears the marker.
+    let backup = file_identity(&prev);
+    if std::path::Path::new(&marker).exists()
+        && (backup.is_empty() || std::fs::read_to_string(&marker).ok() != Some(backup.clone()))
+    {
         return true;
     }
     let Ok((prev, target)) = replacement_paths(&prev, target) else {
         return false;
     };
-    if std::fs::write(&marker, b"").is_err() {
+    if std::fs::write(&marker, backup).is_err() {
         return false;
     }
     if publish(&prev, &target).is_err() {
@@ -274,6 +292,16 @@ where
         let _ = remove_path(&marker);
     }
     true
+}
+
+/// Stays with a file or directory when it is renamed; empty when unknown.
+fn file_identity(path: &str) -> String {
+    #[cfg(unix)]
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        return std::os::unix::fs::MetadataExt::ino(&metadata).to_string();
+    }
+    let _ = path;
+    String::new()
 }
 
 fn invalid_paths() -> std::io::Error {

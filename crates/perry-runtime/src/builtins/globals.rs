@@ -224,21 +224,32 @@ fn extract_string_bytes_from_nanbox(value: f64) -> ExtractedStringBytes {
     }
 }
 
-fn throw_if_lone_surrogate(input: &ExtractedStringBytes) {
+/// The bytes to encode. A throw runs no destructors, so they are freed first.
+fn without_lone_surrogate(input: ExtractedStringBytes) -> Vec<u8> {
     if input.flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES != 0 {
+        drop(input);
         throw_uri_malformed();
     }
+    input.bytes
+}
+
+/// ToString(value) percent-decoded; a malformed escape throws, with the input
+/// freed before.
+fn decode_or_throw(value: f64, reserved: Option<&[u8]>) -> Vec<u8> {
+    let input = extract_coerced_bytes(value);
+    let decoded = percent_decode(&input, reserved);
+    drop(input);
+    decoded.unwrap_or_else(|()| throw_uri_malformed())
 }
 
 /// encodeURI(string) -> string
 #[unsafe(no_mangle)]
 pub extern "C" fn js_encode_uri(value: f64) -> i64 {
-    let input = extract_string_bytes_from_nanbox(value);
-    throw_if_lone_surrogate(&input);
+    let input = without_lone_surrogate(extract_string_bytes_from_nanbox(value));
     let mut safe = Vec::with_capacity(URI_UNESCAPED.len() + URI_RESERVED.len());
     safe.extend_from_slice(URI_UNESCAPED);
     safe.extend_from_slice(URI_RESERVED);
-    let encoded = percent_encode(&input.bytes, &safe);
+    let encoded = percent_encode(&input, &safe);
     let ptr = js_string_from_bytes(encoded.as_ptr(), encoded.len() as u32);
     ptr as i64
 }
@@ -246,18 +257,14 @@ pub extern "C" fn js_encode_uri(value: f64) -> i64 {
 /// decodeURI(string) -> string
 #[unsafe(no_mangle)]
 pub extern "C" fn js_decode_uri(value: f64) -> i64 {
-    let input = extract_coerced_bytes(value);
-    let decoded =
-        percent_decode(&input, Some(URI_RESERVED)).unwrap_or_else(|_| throw_uri_malformed());
-    string_from_decoded(&decoded)
+    string_from_decoded(&decode_or_throw(value, Some(URI_RESERVED)))
 }
 
 /// encodeURIComponent(string) -> string
 #[unsafe(no_mangle)]
 pub extern "C" fn js_encode_uri_component(value: f64) -> i64 {
-    let input = extract_string_bytes_from_nanbox(value);
-    throw_if_lone_surrogate(&input);
-    let encoded = percent_encode(&input.bytes, URI_COMPONENT_UNESCAPED);
+    let input = without_lone_surrogate(extract_string_bytes_from_nanbox(value));
+    let encoded = percent_encode(&input, URI_COMPONENT_UNESCAPED);
     let ptr = js_string_from_bytes(encoded.as_ptr(), encoded.len() as u32);
     ptr as i64
 }
@@ -265,9 +272,7 @@ pub extern "C" fn js_encode_uri_component(value: f64) -> i64 {
 /// decodeURIComponent(string) -> string
 #[unsafe(no_mangle)]
 pub extern "C" fn js_decode_uri_component(value: f64) -> i64 {
-    let input = extract_coerced_bytes(value);
-    let decoded = percent_decode(&input, None).unwrap_or_else(|_| throw_uri_malformed());
-    string_from_decoded(&decoded)
+    string_from_decoded(&decode_or_throw(value, None))
 }
 
 // ============================================================

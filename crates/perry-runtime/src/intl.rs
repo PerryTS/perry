@@ -95,6 +95,8 @@ mod list_data;
 mod number_format_currency_tests;
 #[cfg(feature = "intl-full-data")]
 mod number_pattern;
+#[cfg(feature = "intl-display-names")]
+mod percent_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
 #[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]

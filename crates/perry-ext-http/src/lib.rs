@@ -373,11 +373,10 @@ pub struct ClientRequestHandle {
     headers: request_headers::Headers,
     /// What the program writes, on its way to the socket.
     out: client_stream::Outgoing,
-    response_callback: i64,
-    response_raw_wrapper: i64,
-    /// EventEmitter listeners in their exact registration order. Persistent
-    /// and one-shot entries share a vector so mixed `on` / `once` calls retain
-    /// Node's dispatch, introspection, and removal ordering.
+    /// EventEmitter listeners in their exact registration order, the
+    /// constructor's `'response'` callback among them. Persistent and one-shot
+    /// entries share a vector so mixed `on` / `once` calls retain Node's
+    /// dispatch, introspection, and removal ordering.
     listeners: HashMap<String, Vec<ClientEventListener>>,
     timeout_ms: Option<u64>,
     /// When the socket of a request with a timeout was busy last.
@@ -663,8 +662,6 @@ impl ClientRequestHandle {
             url,
             headers: request_headers::Headers::default(),
             out: client_stream::Outgoing::default(),
-            response_callback: 0,
-            response_raw_wrapper: 0,
             listeners: HashMap::new(),
             timeout_ms: None,
             active_at: None,
@@ -715,7 +712,6 @@ fn make_request_handle(
     let handle = register_handle(ClientRequestHandle {
         async_id,
         headers: given.headers(),
-        response_callback: callback.get(),
         timeout_ms,
         agent_handle,
         agent_key,
@@ -726,10 +722,17 @@ fn make_request_handle(
             handle,
             "response",
             callback.get(),
-            true,
+            false,
         );
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            request.response_raw_wrapper = wrapper;
+            let listener = ClientEventListener {
+                callback: callback.get(),
+                raw_wrapper: wrapper,
+                once: true,
+            };
+            request
+                .listeners
+                .insert("response".to_string(), vec![listener]);
         });
     }
     // #4909 — `options.timeout` arms the inactivity timer as soon as the
@@ -1319,7 +1322,7 @@ pub unsafe extern "C" fn js_http_once(
             handle,
             &event,
             callback.get(),
-            false,
+            true,
         );
         let mut matched = false;
         with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {

@@ -17,10 +17,10 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
     let (class_id, payload) = boxed_primitive_payload_for_object(obj_ptr)?;
     match class_id {
         CLASS_ID_BOXED_STRING => {
-            let s = jsvalue_string_content(payload).unwrap_or_default();
+            let s = super::jsvalue_string_wtf8(payload).unwrap_or_default();
             Some(format!(
                 "[String: {}]",
-                super::array_layout::quote_inspect_string(&s)
+                super::array_layout::quote_inspect_wtf8(&s)
             ))
         }
         CLASS_ID_BOXED_NUMBER => Some(format!("[Number: {}]", format_util_number(payload))),
