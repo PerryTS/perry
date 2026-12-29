@@ -132,7 +132,7 @@ pub(in crate::builtins) fn console_args(m: &mut Model, call: CallId, name: &str)
                 },
             );
         }
-        let r = m.reason("sorted option of console.dir");
+        let r = m.reason("console argument (the sorted function of console.dir)");
         m.sink_node(sorted, r);
     }
     for (i, &a) in c.args.iter().enumerate() {
