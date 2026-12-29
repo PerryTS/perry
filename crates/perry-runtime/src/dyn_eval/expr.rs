@@ -662,7 +662,7 @@ pub(crate) fn assign_to_target_expr(ctx: &Ctx, e: &ast::Expr, value: f64, env_id
 
 // ── calls ──────────────────────────────────────────────────────────────────
 
-fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> {
+fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> crate::gc::HeldValues {
     // Evaluate every argument into rooted slots, then snapshot right before
     // the call (no allocation between the snapshot reads and the dispatch).
     let base = super::roots_len();
@@ -685,7 +685,7 @@ fn eval_args(ctx: &Ctx, args: &[ast::ExprOrSpread], env_idx: usize) -> Vec<f64> 
             idxs.push(root_push(v));
         }
     }
-    let snapshot: Vec<f64> = idxs.iter().map(|&i| root_get(i)).collect();
+    let snapshot: crate::gc::HeldValues = idxs.iter().map(|&i| root_get(i)).collect();
     let _ = base;
     snapshot
 }

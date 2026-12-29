@@ -539,10 +539,13 @@ fn pairs_array(params: *mut ObjectHeader) -> f64 {
 
 /// An array of the stored names (`first`) or values.
 fn column_array(params: *mut ObjectHeader, first: bool) -> f64 {
-    let pairs = stored_pairs(params);
-    let mut arr = js_array_alloc(pairs.len() as u32);
-    for (k, v) in pairs {
-        arr = js_array_push_f64(arr, if first { k } else { v });
+    let column: crate::gc::HeldValues = stored_pairs(params)
+        .into_iter()
+        .map(|(k, v)| if first { k } else { v })
+        .collect();
+    let mut arr = js_array_alloc(column.len() as u32);
+    for &value in &column {
+        arr = js_array_push_f64(arr, value);
     }
     entries_value(arr)
 }

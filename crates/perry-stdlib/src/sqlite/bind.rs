@@ -182,12 +182,14 @@ pub(crate) unsafe fn bind_node_sqlite_value(
     bind_rc(db, rc)
 }
 
-pub(crate) unsafe fn node_args_from_array(args_arr: *const ArrayHeader) -> Vec<f64> {
+pub(crate) unsafe fn node_args_from_array(
+    args_arr: *const ArrayHeader,
+) -> perry_runtime::gc::HeldValues {
     if args_arr.is_null() || ((args_arr as usize as u64) >> 48) != 0 {
-        return Vec::new();
+        return perry_runtime::gc::HeldValues::new();
     }
     let len = js_array_length(args_arr);
-    let mut args = Vec::with_capacity(len as usize);
+    let mut args = perry_runtime::gc::HeldValues::with_capacity(len as usize);
     for i in 0..len {
         args.push(f64_from_jsvalue(js_array_get(args_arr, i)));
     }

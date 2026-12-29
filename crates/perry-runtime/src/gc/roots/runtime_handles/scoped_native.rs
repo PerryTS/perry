@@ -457,6 +457,12 @@ impl Drop for RuntimeHandle<'_> {
 }
 
 impl<'scope> RuntimeHandle<'scope> {
+    /// The handle of one word, for an owner that names its own storage.
+    #[inline(always)]
+    pub(in crate::gc) fn of_word(word: u64) -> Self {
+        value_handle(word)
+    }
+
     /// A second handle holding the same value. It does not follow a later
     /// `set_*` on this one.
     #[inline(always)]

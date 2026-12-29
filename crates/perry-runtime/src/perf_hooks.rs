@@ -284,7 +284,9 @@ pub(crate) unsafe fn perf_entry_to_json(this: f64) -> f64 {
     }
     if is_resource_entry_object(src) {
         let n = RESOURCE_ENTRY_FIELD_COUNT as usize;
-        let fields: Vec<JSValue> = (0..n).map(|i| js_object_get_field(src, i as u32)).collect();
+        let fields: crate::gc::HeldValues = (0..n)
+            .map(|i| f64::from_bits(js_object_get_field(src, i as u32).bits()))
+            .collect();
         let out = js_object_alloc_with_shape(
             RESOURCE_ENTRY_JSON_SHAPE,
             RESOURCE_ENTRY_FIELD_COUNT,
@@ -292,7 +294,7 @@ pub(crate) unsafe fn perf_entry_to_json(this: f64) -> f64 {
             RESOURCE_ENTRY_KEYS.len() as u32,
         );
         for (i, v) in fields.iter().enumerate() {
-            js_object_set_field(out, i as u32, *v);
+            js_object_set_field(out, i as u32, JSValue::from_bits(v.to_bits()));
         }
         return crate::value::js_nanbox_pointer(out as i64);
     }
@@ -1244,13 +1246,13 @@ unsafe fn make_uv_metrics_info_object() -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
-unsafe fn collect_rest_args(rest: f64) -> Vec<f64> {
+unsafe fn collect_rest_args(rest: f64) -> crate::gc::HeldValues {
     let ptr = crate::value::js_nanbox_get_pointer(rest) as *const crate::array::ArrayHeader;
     if ptr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(ptr) as usize;
-    let mut args = Vec::with_capacity(len);
+    let mut args = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         args.push(crate::array::js_array_get_f64(ptr, i as u32));
     }

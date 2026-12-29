@@ -375,3 +375,36 @@ fn a_handle_roots_its_value_until_it_is_dropped() {
     assert!(alive(at));
     drop(handle);
 }
+
+/// A list of values roots its elements while it is filled, after it was
+/// returned, and while it is consumed by value.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_held_list_roots_its_values_until_it_is_consumed() {
+    #[inline(never)]
+    fn list(at: &mut Vec<usize>) -> crate::gc::HeldValues {
+        (0..3)
+            .map(|_| {
+                // The elements so far are named only by the list.
+                crate::gc::js_gc_collect();
+                let object = crate::object::js_object_alloc(0, 1);
+                at.push(!(object as usize));
+                crate::value::js_nanbox_pointer(object as i64)
+            })
+            .collect()
+    }
+    let before = RuntimeHandleScope::active_len_for_tests();
+    crate::pheap::scan::test_blind_scan();
+    let mut at = Vec::new();
+    let values = list(&mut at);
+    crate::gc::js_gc_collect();
+    assert!(at.iter().all(|&at| alive(at)), "a returned list holds them");
+    let mut values = values.into_iter();
+    assert!(values.next().is_some());
+    crate::gc::js_gc_collect();
+    assert!(at.iter().all(|&at| alive(at)), "a partly read one too");
+    drop(values);
+    assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+    crate::gc::js_gc_collect();
+    assert!(!at.iter().any(|&at| alive(at)));
+}

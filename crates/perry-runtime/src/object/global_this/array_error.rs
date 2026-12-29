@@ -1,13 +1,13 @@
 use super::*;
 
-pub(crate) fn global_this_rest_array_values(rest: f64) -> Vec<f64> {
+pub(crate) fn global_this_rest_array_values(rest: f64) -> crate::gc::HeldValues {
     let value = crate::value::JSValue::from_bits(rest.to_bits());
     if !value.is_pointer() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let arr = value.as_pointer::<crate::array::ArrayHeader>();
     if arr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(arr);
     (0..len)
@@ -506,10 +506,10 @@ fn throw_apply_range_error(message: &[u8]) -> ! {
     crate::exception::throw_core(crate::error::CoreError::range_error(msg))
 }
 
-unsafe fn function_apply_args(args_array: f64) -> Vec<f64> {
+unsafe fn function_apply_args(args_array: f64) -> crate::gc::HeldValues {
     let value = JSValue::from_bits(args_array.to_bits());
     if value.is_undefined() || value.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
@@ -548,10 +548,10 @@ unsafe fn function_apply_args(args_array: f64) -> Vec<f64> {
             std::ptr::null()
         };
         if arr.is_null() {
-            return Vec::new();
+            return crate::gc::HeldValues::new();
         }
         let len = crate::array::js_array_length(arr) as usize;
-        let mut out = Vec::with_capacity(len);
+        let mut out = crate::gc::HeldValues::with_capacity(len);
         for i in 0..len {
             out.push(f64::from_bits(
                 crate::array::js_array_get(arr, i as u32).bits(),
@@ -596,7 +596,7 @@ fn throw_type_error_message(message: &[u8]) -> ! {
 /// the conservative stack scanner's reach — so an already-collected heap
 /// pointer would go stale under a moving/evacuating cycle without explicit
 /// rooting.
-pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
+pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let array_handle = scope.root_nanbox_f64(args_array);
     let len_key = b"length";
@@ -634,7 +634,10 @@ pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
         );
         handles.push(scope.root_nanbox_f64(v));
     }
-    crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&handles)
+    handles
+        .iter()
+        .map(crate::gc::RuntimeHandle::get_nanbox_f64)
+        .collect()
 }
 
 /// Codegen entry for a statically known proxy's `call` / `apply` invocation.

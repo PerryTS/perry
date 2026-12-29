@@ -722,25 +722,25 @@ unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     string_value(out)
 }
 
-unsafe fn rest_values(rest_value: f64) -> Vec<f64> {
+unsafe fn rest_values(rest_value: f64) -> crate::gc::HeldValues {
     let rest = crate::value::JSValue::from_bits(rest_value.to_bits());
     if !rest.is_pointer() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let arr = rest.as_pointer::<crate::array::ArrayHeader>();
     if arr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let len = crate::array::js_array_length(arr) as usize;
-    let mut values = Vec::with_capacity(len);
+    let mut values = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         values.push(crate::array::js_array_get_f64(arr, i as u32));
     }
     values
 }
 
-unsafe fn first_arg_with_rest(first: f64, rest: f64) -> Vec<f64> {
-    let mut args = Vec::with_capacity(2);
+unsafe fn first_arg_with_rest(first: f64, rest: f64) -> crate::gc::HeldValues {
+    let mut args = crate::gc::HeldValues::with_capacity(2);
     args.push(first);
     args.extend(rest_values(rest));
     args

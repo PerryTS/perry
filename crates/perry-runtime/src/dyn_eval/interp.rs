@@ -315,8 +315,8 @@ fn interp_thunk_impl(
     let wasm_allowed = crate::closure::js_closure_get_capture_f64(closure, 6) != 0.0;
     let raw_args =
         (raw_args.to_bits() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader;
-    let args = if raw_args.is_null() {
-        Vec::new()
+    let args: crate::gc::HeldValues = if raw_args.is_null() {
+        crate::gc::HeldValues::new()
     } else {
         (0..crate::array::js_array_length(raw_args))
             .map(|index| crate::array::js_array_get_f64(raw_args, index))

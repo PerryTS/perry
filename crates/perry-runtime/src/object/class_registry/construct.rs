@@ -550,7 +550,7 @@ unsafe fn construct_apply_text_impl(
         );
     }
     let len = crate::array::js_array_length(arr_ptr) as usize;
-    let mut buf: Vec<f64> = Vec::with_capacity(len);
+    let mut buf: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         let v = crate::array::js_array_get(arr_ptr, i as u32);
         buf.push(f64::from_bits(v.bits()));
@@ -748,14 +748,14 @@ pub(crate) unsafe fn unwrap_bound_construct_chain(
     args_ptr: *const f64,
     args_len: usize,
     new_target: f64,
-) -> Option<(f64, Vec<f64>, f64)> {
+) -> Option<(f64, crate::gc::HeldValues, f64)> {
     let mut cur = func_value;
     let mut nt = new_target;
     let mut unwrapped = false;
-    let mut args: Vec<f64> = if args_ptr.is_null() {
-        Vec::new()
+    let mut args: crate::gc::HeldValues = if args_ptr.is_null() {
+        crate::gc::HeldValues::new()
     } else {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
+        crate::gc::HeldValues::from(std::slice::from_raw_parts(args_ptr, args_len))
     };
     loop {
         let Some(ptr) = bound_function_target_ptr(cur) else {

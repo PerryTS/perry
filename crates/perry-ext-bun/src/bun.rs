@@ -879,13 +879,14 @@ fn hooks_for(session: Handle, resolve: bool) -> Vec<PluginHook> {
 }
 
 fn callback_args(fields: &[(&str, &str)]) -> f64 {
+    let scope = TransientRootScope::enter();
     let values = fields
         .iter()
         .map(|(name, value)| {
-            (
-                *name,
-                JsValue::from_string_ptr(alloc_string(value).as_raw()),
-            )
+            let value = JsValue::from_string_ptr(alloc_string(value).as_raw());
+            // The next field's string is allocated while this one waits.
+            let _ = scope.root_nanbox(f64::from_bits(value.bits()));
+            (*name, value)
         })
         .collect::<Vec<_>>();
     f64::from_bits(alloc_null_proto_object(&values).bits())

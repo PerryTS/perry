@@ -1286,12 +1286,12 @@ pub extern "C" fn js_promise_try_spec(this_ctor: f64, callback: f64, rest: f64) 
     let cap = new_promise_capability(ctor_h.get_nanbox_f64());
     let cap_promise_h = scope.root_nanbox_f64(cap.promise);
     let rest_v = JSValue::from_bits(rest_h.get_nanbox_f64().to_bits());
-    let args: Vec<f64> = if rest_v.is_pointer() {
+    let args: crate::gc::HeldValues = if rest_v.is_pointer() {
         let arr = rest_v.as_pointer::<crate::array::ArrayHeader>();
         let n = unsafe { (*arr).length };
         (0..n).map(|i| js_array_get_f64(arr, i)).collect()
     } else {
-        Vec::new()
+        crate::gc::HeldValues::new()
     };
     let cap_resolve_h = scope.root_nanbox_f64(cap.resolve);
     let cap_reject_h = scope.root_nanbox_f64(cap.reject);

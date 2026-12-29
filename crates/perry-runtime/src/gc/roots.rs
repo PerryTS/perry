@@ -1,6 +1,7 @@
 use super::*;
 use std::any::Any;
 
+mod held_values;
 mod mutable_slot;
 mod rooted_values;
 pub(super) use mutable_slot::{MutableRootSlot, MutableRootSlotKind, mark_mutable_slot};
@@ -28,6 +29,7 @@ pub(super) use stack_maps::record_native_stack_walk_source;
 pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
+pub use held_values::HeldValues;
 pub use rooted_values::RootedValues;
 #[cfg(all(test, target_arch = "wasm32"))]
 pub(crate) use runtime_handles::RawArgsSabotage;

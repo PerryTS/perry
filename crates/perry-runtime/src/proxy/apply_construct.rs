@@ -33,7 +33,7 @@ fn forward_apply(target: f64, this_arg: f64, args_array: f64) -> f64 {
     } else {
         crate::array::js_array_length(arr_ptr) as usize
     };
-    let mut buf: Vec<f64> = Vec::with_capacity(len);
+    let mut buf: crate::gc::HeldValues = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         let v = crate::array::js_array_get(arr_ptr, i as u32);
         buf.push(f64::from_bits(v.bits()));

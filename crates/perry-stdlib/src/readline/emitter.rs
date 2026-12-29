@@ -89,7 +89,7 @@ unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
         "eventNames" => js_readline_event_names(handle),
         "emit" => {
             let event = value_to_string(arg(0));
-            let rest: Vec<f64> = (1..args.len()).map(arg).collect();
+            let rest: perry_runtime::gc::HeldValues = (1..args.len()).map(arg).collect();
             bool_to_f64(emit_values(handle, &event, &rest))
         }
         "setMaxListeners" => handle_value(js_readline_set_max_listeners(handle, arg(0))),
@@ -215,7 +215,7 @@ pub extern "C" fn js_readline_emit(
 ) -> f64 {
     let event = string_header_to_string(event);
     let len = perry_runtime::array::js_array_length(args);
-    let args: Vec<f64> = (0..len)
+    let args: perry_runtime::gc::HeldValues = (0..len)
         .map(|i| perry_runtime::array::js_array_get_f64(args, i))
         .collect();
     bool_to_f64(emit_values(handle, &event, &args))
@@ -290,7 +290,7 @@ extern "C" fn once_wrapper(
     events::remove_listener(captured_handle(closure), &event, callback, true);
     let rest = raw_ptr_from_value(rest.get_nanbox_f64()).unwrap_or_default();
     let rest = rest as *const perry_runtime::array::ArrayHeader;
-    let args: Vec<f64> = (0..perry_runtime::array::js_array_length(rest))
+    let args: perry_runtime::gc::HeldValues = (0..perry_runtime::array::js_array_length(rest))
         .map(|i| perry_runtime::array::js_array_get_f64(rest, i))
         .collect();
     // SAFETY: `args` outlives the call.

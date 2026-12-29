@@ -1283,7 +1283,9 @@ pub(crate) unsafe fn arguments_object_descriptor(
     ))
 }
 
-pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option<Vec<f64>> {
+pub(crate) unsafe fn arguments_object_to_vec(
+    obj: *const ObjectHeader,
+) -> Option<crate::gc::HeldValues> {
     if !is_arguments_object(obj) {
         return None;
     }
@@ -1299,7 +1301,7 @@ pub(crate) unsafe fn arguments_object_to_vec(obj: *const ObjectHeader) -> Option
             };
             if len <= born_len && !value.is_infinite() {
                 let state = arguments_state(obj)?;
-                let values: Option<Vec<f64>> =
+                let values: Option<crate::gc::HeldValues> =
                     (0..len).map(|i| present_element(state, i)).collect();
                 if let Some(values) = values {
                     return Some(values);

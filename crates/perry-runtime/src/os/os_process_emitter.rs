@@ -169,7 +169,7 @@ extern "C" fn process_once_raw_wrapper(
         };
     }
     let len = crate::array::js_array_length(arr) as usize;
-    let mut args = Vec::with_capacity(len);
+    let mut args = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         args.push(crate::array::js_array_get_f64(arr, i as u32));
     }

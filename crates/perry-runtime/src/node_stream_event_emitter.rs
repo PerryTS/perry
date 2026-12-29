@@ -1887,15 +1887,15 @@ fn remove_all_via_method(target: f64, event: f64) {
 }
 
 /// The listener (functions or once wrappers) stored for `event`, in order.
-fn stored_listeners(target: f64, event: f64) -> Vec<f64> {
+fn stored_listeners(target: f64, event: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let event = scope.root_nanbox_f64(event);
     let Some(events) = events_of(target) else {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     };
     let list = get_key(events, event.get_nanbox_f64());
     if is_undefined(list) {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     if is_array_value(list) {
         let arr = super::raw_ptr_from_value(list) as *const crate::array::ArrayHeader;
@@ -1905,9 +1905,9 @@ fn stored_listeners(target: f64, event: f64) -> Vec<f64> {
             .collect();
     }
     if is_callable_value(list) {
-        return vec![list];
+        return std::iter::once(list).collect();
     }
-    Vec::new()
+    crate::gc::HeldValues::new()
 }
 
 pub(super) fn stream_listener_count_for_event(stream: f64, event: f64) -> usize {
@@ -2249,7 +2249,7 @@ pub(super) fn emit_stream_event_from_array(
     };
     let mut args = [undefined_value(); 4];
     if len as usize > args.len() {
-        let args: Vec<f64> = (0..len)
+        let args: crate::gc::HeldValues = (0..len)
             .map(|i| crate::array::js_array_get_f64(args_arr, i))
             .collect();
         return emit_stream_event(stream, event, &args);

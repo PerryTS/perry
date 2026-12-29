@@ -117,14 +117,14 @@ fn promise_ptr_from_value(value: f64) -> Option<*mut crate::promise::Promise> {
     .then_some(raw as *mut crate::promise::Promise)
 }
 
-fn pending_promise_values(session: f64) -> Vec<f64> {
+fn pending_promise_values(session: f64) -> crate::gc::HeldValues {
     let value = get_hidden_value(session, KEY_PENDING_PROMISES);
     let raw = raw_ptr_from_value(value);
     if !JSValue::from_bits(value.to_bits()).is_pointer()
         || !crate::value::addr_class::is_plausible_heap_addr(raw)
         || unsafe { gc_type_for_ptr(raw) } != Some(crate::gc_array_type_pat!())
     {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let array = raw as *const ArrayHeader;
     let len = crate::array::js_array_length(array);
@@ -495,6 +495,7 @@ fn emit_event(session: f64, event: &str, message: f64) {
     if snapshot.is_empty() {
         return;
     }
+    let _listeners = crate::gc::PinnedValues::new(snapshot.iter().map(|entry| entry.0));
     if snapshot.iter().any(|(_, once)| *once) {
         remove_once_listeners(session, event_value);
     }
@@ -1111,7 +1112,7 @@ fn inspector_console_emit(kind: &str, first: f64, second: f64, third: f64) -> f6
     let args = values[..arg_count]
         .iter()
         .map(|value| inspector_console_arg(*value))
-        .collect::<Vec<_>>();
+        .collect::<crate::gc::HeldValues>();
     let args = array(&args);
     emit_to_sessions(
         "Runtime.consoleAPICalled",

@@ -441,15 +441,15 @@ fn callback_arg_to_i64(v: f64) -> i64 {
     (v.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64
 }
 
-fn rest_array_values(rest: f64) -> Vec<f64> {
+fn rest_array_values(rest: f64) -> crate::gc::HeldValues {
     let value = JSValue::from_bits(rest.to_bits());
     if !value.is_pointer() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
 
     let arr = value.as_pointer::<crate::array::ArrayHeader>();
     let len = crate::array::js_array_length(arr);
-    let mut values = Vec::with_capacity(len as usize);
+    let mut values = crate::gc::HeldValues::with_capacity(len as usize);
     for index in 0..len {
         values.push(crate::array::js_array_get_f64(arr, index));
     }

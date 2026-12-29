@@ -242,7 +242,7 @@ unsafe fn typed_array_from_plain_object(kind: u8, val: f64) -> *mut TypedArrayHe
 /// `typed_array_from_plain_object` doc above). Observable: the `@@iterator`
 /// validation/iteration, the `ToLength(Get(obj, "length"))` coercion, and
 /// each indexed `Get` all run here and may throw.
-unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
+unsafe fn typed_array_plain_object_values(val: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(val);
     let len = match typed_array_plain_object_source(val) {
@@ -253,7 +253,9 @@ unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
     for k in 0..len {
         raw.push(scope.root_nanbox_f64(object_like_get(rooted.get_nanbox_f64(), &k.to_string())));
     }
-    crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw)
+    raw.iter()
+        .map(crate::gc::RuntimeHandle::get_nanbox_f64)
+        .collect()
 }
 
 /// [`typed_array_plain_object_values`] up to the indexed reads: an array-like
@@ -301,7 +303,9 @@ unsafe fn typed_array_plain_object_source(val: f64) -> TypedArraySource {
             raw.push(scope.root_nanbox_f64(v));
         }
         return TypedArraySource::Values(
-            crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw),
+            raw.iter()
+                .map(crate::gc::RuntimeHandle::get_nanbox_f64)
+                .collect(),
         );
     }
     // Array-like path.
@@ -330,7 +334,7 @@ unsafe fn typed_array_plain_object_source(val: f64) -> TypedArraySource {
 /// non-callable `@@iterator` propagate); every other shape (arrays, strings,
 /// Maps, Sets, iterators, generators, buffers) goes through the shared
 /// `Array.from` materialization.
-pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
+pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(val);
     if is_plain_object_source(val) {
@@ -383,7 +387,7 @@ unsafe fn is_plain_object_source(val: f64) -> bool {
 }
 
 /// The values of any other source, through the shared `Array.from`.
-unsafe fn materialized_source_values(val: f64) -> Vec<f64> {
+unsafe fn materialized_source_values(val: f64) -> crate::gc::HeldValues {
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr = crate::array::js_array_from_value(val);
     // `js_array_from_value` allocated; re-root on the RESULT, which is the
@@ -398,7 +402,9 @@ unsafe fn materialized_source_values(val: f64) -> Vec<f64> {
             )
         })
         .collect();
-    crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw)
+    raw.iter()
+        .map(crate::gc::RuntimeHandle::get_nanbox_f64)
+        .collect()
 }
 
 /// Coerce a snapshot of raw element values per `kind` (observable, may throw)

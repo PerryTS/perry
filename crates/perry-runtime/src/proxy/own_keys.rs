@@ -67,12 +67,12 @@ fn key_identity(v: f64) -> Option<String> {
 
 /// Collect a (possibly proxy) value's own keys (string names then symbols),
 /// recursing through proxy targets so the no-trap path forwards correctly.
-fn target_own_keys(target: f64) -> Vec<f64> {
+fn target_own_keys(target: f64) -> crate::gc::HeldValues {
     if lookup(target).is_some() {
         let arr = js_proxy_own_keys(target);
         return read_array(arr);
     }
-    let mut out = Vec::new();
+    let mut out = crate::gc::HeldValues::new();
     let names = crate::object::js_object_get_own_property_names(target);
     out.extend(read_array(names));
     let syms = unsafe { crate::symbol::js_object_get_own_property_symbols(target) };
@@ -87,13 +87,13 @@ fn target_own_keys(target: f64) -> Vec<f64> {
     out
 }
 
-fn read_array(arr_value: f64) -> Vec<f64> {
+fn read_array(arr_value: f64) -> crate::gc::HeldValues {
     let ptr = (arr_value.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader;
     if ptr.is_null() {
-        return Vec::new();
+        return crate::gc::HeldValues::new();
     }
     let n = crate::array::js_array_length(ptr) as usize;
-    let mut out = Vec::with_capacity(n);
+    let mut out = crate::gc::HeldValues::with_capacity(n);
     for i in 0..n {
         out.push(f64::from_bits(
             crate::array::js_array_get(ptr, i as u32).bits(),
@@ -238,14 +238,14 @@ pub extern "C" fn js_proxy_own_keys(proxy_boxed: f64) -> f64 {
 /// keys.
 pub(crate) fn proxy_own_property_names(proxy_boxed: f64) -> f64 {
     let keys = read_array(js_proxy_own_keys(proxy_boxed));
-    let names: Vec<f64> = keys.into_iter().filter(|&k| is_string_key(k)).collect();
+    let names: crate::gc::HeldValues = keys.into_iter().filter(|&k| is_string_key(k)).collect();
     alloc_key_array(&names)
 }
 
 /// `Object.getOwnPropertySymbols(proxy)` — the symbol subset.
 pub(crate) fn proxy_own_property_symbols(proxy_boxed: f64) -> f64 {
     let keys = read_array(js_proxy_own_keys(proxy_boxed));
-    let syms: Vec<f64> = keys.into_iter().filter(|&k| is_symbol_key(k)).collect();
+    let syms: crate::gc::HeldValues = keys.into_iter().filter(|&k| is_symbol_key(k)).collect();
     alloc_key_array(&syms)
 }
 

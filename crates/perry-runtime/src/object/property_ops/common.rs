@@ -105,7 +105,7 @@ pub(crate) fn reflect_value_is_object(value: f64) -> bool {
 /// non-object `value`, matching Node's `CreateListFromArrayLike called on
 /// non-object`. Plain Arrays use the fast array accessors; any other object
 /// reads `.length` then `[0]..[length-1]` via the field getter.
-pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
+pub(crate) fn create_list_from_array_like(value: f64) -> crate::gc::HeldValues {
     // Fast path: a real Array.
     let bits = value.to_bits();
     let top16 = bits >> 48;
@@ -135,7 +135,7 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
             if crate::gc_type_is_array!(gc.obj_type) {
                 let arr = ptr as *const crate::array::ArrayHeader;
                 let len = crate::array::js_array_length(arr) as usize;
-                let mut out = Vec::with_capacity(len);
+                let mut out = crate::gc::HeldValues::with_capacity(len);
                 for i in 0..len {
                     let v = crate::array::js_array_get(arr, i as u32);
                     out.push(f64::from_bits(v.bits()));
@@ -164,15 +164,11 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
         0
     };
     // Every index key allocates, and a property read can run a getter: the
-    // source object and the elements read so far must survive both, so the
-    // list handed back holds their post-collection addresses (#10532 review).
-    // Only values a collection can relocate take a handle — an all-primitive
-    // argument list pays one scope and a tag test per element.
+    // source object and the elements read so far must survive both (#10532
+    // review). The list roots its own elements.
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(value);
-    let mut out = Vec::with_capacity(len);
-    let mut moved_keep = crate::gc::RootedSlice::new();
-    let mut moved = Vec::new();
+    let mut out = crate::gc::HeldValues::with_capacity(len);
     for i in 0..len {
         let idx_str = i.to_string();
         crate::gc::collection_point("reflect.list_from_array_like.index_key");
@@ -180,14 +176,7 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
         let obj_ptr =
             extract_pointer(source.get_nanbox_f64().to_bits()) as *const crate::ObjectHeader;
         let v = crate::object::js_object_get_field_by_name_f64(obj_ptr, key);
-        let word = crate::value::JSValue::from_bits(v.to_bits());
-        if word.is_pointer() || word.is_string() || word.is_bigint() {
-            moved.push((i, scope.root_nanbox_f64(v).held(&mut moved_keep)));
-        }
         out.push(v);
-    }
-    for (index, handle) in moved {
-        out[index] = handle.get_nanbox_f64();
     }
     out
 }
