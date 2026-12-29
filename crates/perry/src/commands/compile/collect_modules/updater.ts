@@ -6,7 +6,6 @@ import * as fs from "node:fs";
 import {
   compareVersions,
   verifyHash,
-  verifySignature,
   verifySignatureV2,
   computeFileSha256,
   writeSentinel,
@@ -27,8 +26,12 @@ export interface PlatformAsset {
   url: string;
   sha256: string;
   signature: string;
+  /** Bytes. The download has to have exactly this many. */
   size: number;
 }
+
+/** A program is far smaller, and a wrong manifest must not fill the disk. */
+const MAX_PROGRAM_BYTES = 1024 ** 3;
 
 export interface UpdateManifest {
   schemaVersion: number;
@@ -156,8 +159,11 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
   }
   const manifest = (await res.json()) as UpdateManifest;
 
-  if (manifest.schemaVersion !== 1 && manifest.schemaVersion !== 2) {
-    throw new Error(`updater: unsupported manifest schemaVersion ${manifest.schemaVersion}`);
+  if (manifest.schemaVersion !== 2) {
+    throw new Error(
+      `updater: the manifest must have schemaVersion 2 (got ${manifest.schemaVersion}). ` +
+      `Sign the update with "perry updater sign", which signs for version 2.`,
+    );
   }
 
   const cmp = compareVersions(opts.currentVersion, manifest.version);
@@ -167,11 +173,17 @@ export async function checkForUpdate(opts: UpdaterOptions): Promise<Update | nul
   const key = platformKey();
   const asset = manifest.platforms[key];
   if (!asset) return null;
+  if (!Number.isInteger(asset.size) || asset.size <= 0 || asset.size > MAX_PROGRAM_BYTES) {
+    throw new Error(
+      `updater: the manifest must state the size of the program as a whole number from 1 ` +
+      `to ${MAX_PROGRAM_BYTES} (got ${asset.size})`,
+    );
+  }
 
   const targetPath = getExePath();
   const stagedPath = `${targetPath}.staged`;
   const verify = (path: string) =>
-    verifyAsset(path, asset, opts.publicKey, manifest.version, manifest.schemaVersion);
+    verifyAsset(path, asset, opts.publicKey, manifest.version);
 
   return {
     version: manifest.version,
@@ -523,13 +535,12 @@ async function downloadAndVerify(
   if (!res.ok) {
     throw new Error(`updater: download failed: ${res.status}`);
   }
-  const buf = await res.arrayBuffer();
-  if (onProgress) onProgress(buf.byteLength, asset.size);
 
   // Only a file that passed every check gets the name that is installed.
   const tmp = temporaryPath(stagedPath);
   try {
-    fs.writeFileSync(tmp, Buffer.from(buf));
+    const received = await writeBody(res, tmp, asset.size);
+    if (onProgress) onProgress(received, asset.size);
     verify(tmp);
     fs.renameSync(tmp, stagedPath);
   } catch (error) {
@@ -538,27 +549,45 @@ async function downloadAndVerify(
   }
 }
 
+/** Writes the answer to `path`, and stops at the first byte beyond `size`. */
+async function writeBody(res: Response, path: string, size: number): Promise<number> {
+  const reader = res.body!.getReader();
+  const file = fs.openSync(path, "w");
+  let received = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > size) {
+        reader.cancel().catch(() => {});
+        throw new Error(`updater: the download is longer than the ${size} bytes of the manifest`);
+      }
+      let written = 0;
+      while (written < value.byteLength) written += fs.writeSync(file, value, written);
+    }
+  } finally {
+    fs.closeSync(file);
+  }
+  if (received < size) {
+    throw new Error(`updater: the download has ${received} bytes, and the manifest states ${size}`);
+  }
+  return received;
+}
+
 /** Throws unless `path` is the signed program of `version`. */
 function verifyAsset(
   path: string,
   asset: PlatformAsset,
   publicKey: string,
   version: string,
-  schemaVersion: number,
 ): void {
   if (verifyHash(path, asset.sha256) !== 1) {
     const actual = computeFileSha256(path) || "no file";
     throw new Error(`updater: SHA-256 mismatch — expected ${asset.sha256}, got ${actual}`);
   }
-  // Version 1 signs `SHA256(file)`, version 2 `SHA256(file) || version`.
-  const sigOk =
-    schemaVersion === 2
-      ? verifySignatureV2(path, asset.signature, publicKey, version)
-      : verifySignature(path, asset.signature, publicKey);
-  if (sigOk !== 1) {
-    throw new Error(
-      `updater: Ed25519 signature verification failed (schemaVersion ${schemaVersion})`,
-    );
+  if (verifySignatureV2(path, asset.signature, publicKey, version) !== 1) {
+    throw new Error("updater: Ed25519 signature verification failed");
   }
 }
 

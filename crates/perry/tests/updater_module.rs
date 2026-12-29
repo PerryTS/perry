@@ -22,6 +22,8 @@ enum Answer {
     Body(Vec<u8>),
     /// Half of the body, and then the connection ends.
     Cut(Vec<u8>),
+    /// The body again and again, for as long as somebody reads it.
+    Endless(Vec<u8>),
     Redirect(String),
 }
 
@@ -52,7 +54,9 @@ impl Server {
                 let path = request.split(' ').nth(1).unwrap_or("").to_string();
                 let answer = known.lock().unwrap().get(&path).cloned();
                 let (head, body) = match &answer {
-                    Some(Answer::Body(body)) => ("200 OK".to_string(), &body[..]),
+                    Some(Answer::Body(body) | Answer::Endless(body)) => {
+                        ("200 OK".to_string(), &body[..])
+                    }
                     Some(Answer::Cut(body)) => ("200 OK".to_string(), &body[..body.len() / 2]),
                     Some(Answer::Redirect(to)) => (format!("302 Found\r\nLocation: {to}"), &[][..]),
                     None => ("404 Not Found".to_string(), &[][..]),
@@ -61,11 +65,14 @@ impl Server {
                     Some(Answer::Cut(whole)) => whole.len(),
                     _ => body.len(),
                 };
-                let head = format!(
-                    "HTTP/1.1 {head}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
-                );
+                let endless = matches!(answer, Some(Answer::Endless(_)));
+                let length = match endless {
+                    true => String::new(),
+                    false => format!("Content-Length: {length}\r\n"),
+                };
+                let head = format!("HTTP/1.1 {head}\r\n{length}Connection: close\r\n\r\n");
                 let _ = socket.write_all(head.as_bytes());
-                let _ = socket.write_all(body);
+                while socket.write_all(body).is_ok() && endless {}
             }
         });
         Self { origin, answers }
@@ -181,12 +188,16 @@ impl Bench {
     }
 
     fn offer(&self, version: &str, asset: &serde_json::Value) {
+        self.offer_as(2, version, asset);
+    }
+
+    fn offer_as(&self, schema: u32, version: &str, asset: &serde_json::Value) {
         let os = match std::env::consts::OS {
             "macos" => "darwin",
             os => os,
         };
         let manifest = serde_json::json!({
-            "schemaVersion": 2,
+            "schemaVersion": schema,
             "version": version,
             "pubDate": "2030-01-31T10:00:00Z",
             "notes": "",
@@ -324,6 +335,32 @@ fn an_update_is_installed_only_when_every_check_passes() {
         "{output}"
     );
     assert!(output.contains("got no file"), "{output}");
+
+    // More than the manifest states, then less.
+    bench.server.set("/app", Answer::Endless(bench.new.clone()));
+    let output = bench.refused();
+    assert!(
+        output.contains("download: updater: the download is longer than"),
+        "{output}"
+    );
+    assert!(output.contains("staged: false"), "{output}");
+    bench
+        .server
+        .set("/app", Answer::Body(bench.old[1..].into()));
+    let output = bench.refused();
+    assert!(
+        output.contains("download: updater: the download has"),
+        "{output}"
+    );
+
+    // A manifest of version 1.
+    bench.offer_as(1, "1.0.1", &good);
+    let output = bench.refused();
+    assert!(
+        output.contains("error: updater: the manifest must have schemaVersion 2 (got 1)"),
+        "{output}"
+    );
+    bench.offer("1.0.1", &good);
 
     // Another file than the signed one, then one whose hash the manifest states.
     let mut changed = bench.new.clone();

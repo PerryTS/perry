@@ -253,10 +253,9 @@ pub extern "C" fn perry_updater_verify_signature(
 /// and runs the same verification — any tampering with either the
 /// version string or the binary causes the signature to fail.
 ///
-/// Manifest schemaVersion 2+ uses this path. v1 manifests stay on
-/// `perry_updater_verify_signature` (digest-only) for backwards
-/// compatibility; `checkForUpdate` dispatches based on
-/// schemaVersion.
+/// `checkForUpdate` accepts only manifests of schemaVersion 2, which use this
+/// one. `perry_updater_verify_signature` (digest-only) stays for programs that
+/// call it themselves, such as copies of `@perry/updater`.
 ///
 /// `sig_b64`: base64-encoded 64-byte Ed25519 signature.
 /// `pubkey_b64`: base64-encoded 32-byte Ed25519 public key.

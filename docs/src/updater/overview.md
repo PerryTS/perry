@@ -154,9 +154,9 @@ A JSON file at an `https://` address, with one entry for each system:
 ```
 
 The systems are `darwin-aarch64`, `darwin-x86_64`, `linux-x86_64`, `linux-aarch64`,
-`windows-x86_64` and `windows-aarch64`. Use `schemaVersion` 2: its signature covers the
-SHA-256 and the version. Version 1 signs only the SHA-256, so an attacker could offer an old
-program under a new number.
+`windows-x86_64` and `windows-aarch64`. `perry/updater` accepts only `schemaVersion` 2, whose
+signature covers the SHA-256 and the version. `size` is required: a download that is longer or
+shorter is refused, and so is a program of more than 1 GiB.
 
 ### 4. Check and install
 
@@ -199,7 +199,7 @@ the new one is unpacked beside it:
 |---|---|
 | `compareVersions(current, other)` | `-1`: `other` is newer, `0`: equal, `1`: older, `-2`: not a version |
 | `verifyHash(file, sha256)` | `1`: correct, `0`: not |
-| `verifySignatureV2(…)`, `verifySignature(…)` | the same, for a manifest of version 2 or 1 |
+| `verifySignatureV2(file, signature, publicKey, version)` | the same, for a signature of `perry updater sign` |
 | `computeFileSha256(file)` | the hash, or `""` |
 | `installUpdate(staged, target)`, `performRollback(target)` | `1`: done, `0`: failed and nothing changed |
 | `relaunch(program)` | process number, or `-1` |
@@ -208,7 +208,7 @@ the new one is unpacked beside it:
 | `writeSentinel(path, text)`, `clearSentinel(path)` | `1`: done, `0`: failed |
 | `readSentinel(path)` | the text |
 
-Check the file, then install and start it. This example has a manifest of version 1:
+Check the file, then install and start it:
 
 ```typescript
 {{#include ../../examples/updater/snippets.ts:verify-file}}

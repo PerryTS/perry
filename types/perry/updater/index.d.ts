@@ -12,12 +12,12 @@ export interface PlatformAsset {
   sha256: string;
   /** Base64 Ed25519 signature, as `perry updater sign` prints it. */
   signature: string;
-  /** Size in bytes. */
+  /** Size in bytes, at most 1 GiB. A longer or shorter download is refused. */
   size: number;
 }
 
 export interface UpdateManifest {
-  /** 2: the signature covers the hash and the version. 1: only the hash. */
+  /** 2, whose signature covers the hash and the version. Nothing else is accepted. */
   schemaVersion: number;
   version: string;
   pubDate: string;
@@ -103,9 +103,8 @@ export function computeFileSha256(filePath: string): string;
  * (NOT the hex string, NOT the file bytes themselves). Sign side must
  * compute SHA-256 → sign the raw 32 bytes with the Ed25519 secret key.
  *
- * **Use only with manifest schemaVersion 1**. Manifests at
- * schemaVersion 2+ MUST use `verifySignatureV2` so the version is
- * bound into the signed payload (see #229 — old-binary replay defense).
+ * The signature does not cover the version. `checkForUpdate` and
+ * `perry updater sign` use the one of `verifySignatureV2`, which does.
  *
  * @param sigB64    base64-encoded 64-byte signature
  * @param pubkeyB64 base64-encoded 32-byte public key
@@ -127,9 +126,7 @@ export function verifySignature(
  * pairing the old binary's URL + signature with a higher version
  * number in a tampered manifest.
  *
- * Manifest schemaVersion 2+ uses this path. v1 manifests stay on
- * `verifySignature` (digest-only); `checkForUpdate` chooses by
- * `manifest.schemaVersion`.
+ * `checkForUpdate` accepts only manifests of schemaVersion 2, which use it.
  *
  * Sign side: `payload = sha256(binary).digest() + version.encode("utf-8")`,
  * then sign `payload` with the Ed25519 secret key.

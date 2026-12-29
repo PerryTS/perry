@@ -32,7 +32,6 @@ async function loadUpdater(overrides = {}) {
   const native = {
     compareVersions: () => -1,
     verifyHash: () => 1,
-    verifySignature: () => 1,
     verifySignatureV2: () => 1,
     computeFileSha256: () => "",
     writeSentinel: (_path, payload) => {
@@ -255,7 +254,7 @@ test("a new install invalidates callbacks from the previous generation", async (
     globalThis.fetch = async () => ({
       ok: true,
       json: async () => ({
-        schemaVersion: 1,
+        schemaVersion: 2,
         version: "1.0.1",
         notes: "",
         platforms: {
@@ -273,6 +272,32 @@ test("a new install invalidates callbacks from the previous generation", async (
     oldTimer.callback();
     assert.equal(ctx.sentinel, installedSentinel);
     assert.ok(ctx.clearedTimers.includes(oldTimer));
+  } finally {
+    await ctx.restore();
+  }
+});
+
+test("a manifest needs version 2 and the size of the program", async () => {
+  const ctx = await loadUpdater();
+  const check = (schemaVersion, size) => {
+    const asset = { url: "https://example.test/app", sha256: "x", signature: "x", size };
+    const platforms = { "darwin-aarch64": asset };
+    const manifest = { schemaVersion, version: "1.0.1", notes: "", platforms };
+    globalThis.fetch = async () => ({ ok: true, json: async () => manifest });
+    return ctx.updater.checkForUpdate({
+      manifestUrl: "https://example.test/manifest.json",
+      publicKey: "key",
+      currentVersion: "1.0.0",
+    });
+  };
+  try {
+    assert.equal((await check(2, 1024 ** 3)).version, "1.0.1");
+    for (const version of [undefined, 1, 3, "2"]) {
+      await assert.rejects(check(version, 1), /must have schemaVersion 2/);
+    }
+    for (const size of [undefined, null, 0, -1, 1.5, "5", 1024 ** 3 + 1]) {
+      await assert.rejects(check(2, size), /must state the size/);
+    }
   } finally {
     await ctx.restore();
   }
