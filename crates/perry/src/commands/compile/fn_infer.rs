@@ -36,7 +36,7 @@ pub(crate) fn dump(modules: &perry_hir::ModuleMap) {
     ));
     let _ = std::fs::write(PathBuf::from(path), out);
     if std::env::var("PERRY_FNINFER_ONLY").is_ok_and(|v| v == "1") {
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
 }
 
