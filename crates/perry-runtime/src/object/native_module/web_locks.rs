@@ -361,6 +361,8 @@ fn web_locks_query_snapshot() -> f64 {
             .collect();
         (held, pending)
     });
+    let held = web_locks_snapshot_array(&held);
+    let pending = web_locks_snapshot_array(&pending);
     let snapshot = crate::object::js_object_alloc(0, 0);
     web_locks_set_field(snapshot, "held", web_locks_object_value(held));
     web_locks_set_field(snapshot, "pending", web_locks_object_value(pending));

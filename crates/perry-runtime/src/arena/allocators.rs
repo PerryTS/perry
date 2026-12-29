@@ -820,11 +820,11 @@ pub(crate) fn arena_alloc_gc_young_owing(size: usize, align: usize, obj_type: u8
     super::alloc_sample::note(total, obj_type);
     let finalize = hook_kind(obj_type);
     let raw = if total <= crate::pheap::MAX_SMALL_BYTES {
-        let id = crate::pheap::state_of(total, finalize);
-        if crate::pheap::needs_refill(id) {
+        let class = crate::pheap::class_of(total);
+        if crate::pheap::needs_refill(class, finalize) {
             crate::pheap::owe_trigger();
         }
-        crate::pheap::alloc_small(id)
+        crate::pheap::alloc_small(class, finalize)
     } else {
         crate::pheap::owe_trigger();
         crate::pheap::alloc_large(total, false, finalize)
