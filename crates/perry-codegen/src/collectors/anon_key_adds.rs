@@ -101,12 +101,10 @@ pub(crate) fn anon_receiver_added_keys(
                     },
                     [value],
                 ) = (callee.as_ref(), args.as_slice())
+                    && property == "push"
+                    && let Some(b) = binding_of(object)
                 {
-                    if property == "push" {
-                        if let Some(b) = binding_of(object) {
-                            pushes.push((b, value));
-                        }
-                    }
+                    pushes.push((b, value));
                 }
             }
             Expr::ArrayPush {

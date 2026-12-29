@@ -49,7 +49,6 @@ pub fn is_temporal_value(value: f64) -> bool {
 /// `value` is not a Temporal cell. The borrow is valid as long as the cell is
 /// live (which the caller's stack reference guarantees).
 #[inline]
-#[allow(clippy::needless_lifetimes)]
 pub fn temporal_value_ref<'a>(value: f64) -> Option<&'a TemporalValue> {
     let bits = value.to_bits();
     if !JSValue::from_bits(bits).is_pointer() {

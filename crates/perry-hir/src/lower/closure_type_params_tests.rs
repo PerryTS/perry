@@ -46,10 +46,10 @@ pub(crate) fn let_closure<'s>(stmts: &'s [Stmt], name: &str) -> &'s Expr {
 
 /// The closure in `expr` (or below it) whose first parameter is `param`.
 pub(crate) fn closure_with_param<'e>(expr: &'e Expr, param: &str) -> Option<&'e Expr> {
-    if let Expr::Closure { params, .. } = expr {
-        if params.first().is_some_and(|p| p.name == param) {
-            return Some(expr);
-        }
+    if let Expr::Closure { params, .. } = expr
+        && params.first().is_some_and(|p| p.name == param)
+    {
+        return Some(expr);
     }
     let mut found = None;
     crate::walker::walk_expr_children(expr, &mut |child| {

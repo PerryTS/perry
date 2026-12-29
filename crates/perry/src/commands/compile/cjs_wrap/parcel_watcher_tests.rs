@@ -81,7 +81,7 @@ fn watcher_javascript_wrapper_still_resolves_from_source() {
     let packages = std::collections::HashSet::from(["@parcel/watcher".to_string()]);
     let wrapped = wrap_commonjs_for_target(
         "module.exports = require('@parcel/watcher/wrapper');",
-        &dir.path().join("main.js"),
+        &dir.path().canonicalize().unwrap().join("main.js"),
         None,
         true,
         Some(&packages),

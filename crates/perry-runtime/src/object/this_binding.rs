@@ -354,7 +354,9 @@ impl<'scope> SuperNewTargetScope<'scope> {
                 if !super::object_is_shaped(obj) || (*obj).class_id == 0 {
                     return None;
                 }
-                Some(super::class_constructor_ref_value((*obj).class_id))
+                Some(super::class_constructor_ref_value(
+                    crate::object::class_registry::member_class_id((*obj).class_id),
+                ))
             });
             if let Some(target) = target {
                 js_new_target_set(target);
@@ -406,6 +408,7 @@ pub fn scan_dispatch_binding_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     DERIVED_SUPER_BINDING_STACK.with(|stack| {
         for entry in stack.borrow_mut().iter_mut() {
             visitor.visit_nanbox_u64_slot(&mut entry.this_bits);
+            visitor.visit_nanbox_u64_slot(&mut entry.bound_bits);
         }
     });
     crate::array::join_receivers::scan_join_receivers_mut(visitor);
@@ -420,6 +423,11 @@ pub(crate) struct DerivedSuperBinding {
     /// The receiver the activation constructs (NaN-boxed; a GC root, see
     /// [`scan_dispatch_binding_roots_mut`]).
     this_bits: u64,
+    /// The `this` an arrow function's `super()` bound, which is another object
+    /// when the parent constructor returned one (NaN-boxed, a GC root;
+    /// `undefined` until then). The entry is still found by `this_bits`, which
+    /// is what the arrow functions captured.
+    bound_bits: u64,
     /// The class whose constructor body this is (0 = not known to codegen).
     class_id: u32,
 }
@@ -440,21 +448,25 @@ pub(crate) struct DerivedSuperBinding {
 static DERIVED_SUPER_BINDING_STACK: crate::exception::marks::CatchStackKey<DerivedSuperBinding> =
     crate::exception::marks::CatchStackKey::new(|stacks| &stacks.derived_super_binding);
 
-/// The binding cell of the innermost active activation constructing
+/// The entry of the innermost active activation constructing
 /// `this_bits` as class `class_id` (0 on either side matches any class), or
 /// `None` when that constructor is not running: its binding is then settled
 /// and an arrow written in it reads `this` freely.
-fn derived_binding_slot_for(this_bits: u64, class_id: u32) -> Option<*mut u8> {
+fn with_derived_binding<R>(
+    this_bits: u64,
+    class_id: u32,
+    read: impl FnOnce(&mut DerivedSuperBinding) -> R,
+) -> Option<R> {
     DERIVED_SUPER_BINDING_STACK.with(|stack| {
         stack
-            .borrow()
-            .iter()
+            .borrow_mut()
+            .iter_mut()
             .rev()
             .find(|entry| {
                 entry.this_bits == this_bits
                     && (class_id == 0 || entry.class_id == 0 || entry.class_id == class_id)
             })
-            .map(|entry| entry.slot as *mut u8)
+            .map(read)
     })
 }
 
@@ -472,6 +484,7 @@ pub(crate) fn derived_super_scope_push_at(mark: usize, slot: *mut u8, this: f64,
     let entry = DerivedSuperBinding {
         slot: slot as usize,
         this_bits: this.to_bits(),
+        bound_bits: crate::value::TAG_UNDEFINED,
         class_id,
     };
     DERIVED_SUPER_BINDING_STACK.with(|stack| stack.borrow_mut().push(mark, entry));
@@ -512,21 +525,28 @@ pub(crate) fn derived_super_binding_check_marks(sp: usize) {
 }
 
 /// Bind the `this` of the derived constructor an arrow was written in (the
-/// activation constructing `this` as `class_id`) from that arrow's `super()`.
+/// activation constructing `this` as `class_id`) to `bound` from that arrow's
+/// `super()`.
 /// The base constructor has already run when this is called; a duplicate
 /// therefore throws at binding time, as required by EvaluateCall(super()).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32) -> f64 {
-    let Some(slot) = derived_binding_slot_for(this.to_bits(), class_id) else {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    };
-    unsafe {
-        if slot.read() != 0 {
-            return crate::error::js_throw_reference_error_this_before_super();
+pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32, bound: f64) -> f64 {
+    let refused = with_derived_binding(this.to_bits(), class_id, |entry| {
+        let slot = entry.slot as *mut u8;
+        unsafe {
+            if slot.read() != 0 {
+                return true;
+            }
+            // GC_STORE_AUDIT(STACK): generated derived-constructor binding cell
+            // stores a pointer-free byte.
+            slot.write(1);
         }
-        // GC_STORE_AUDIT(STACK): generated derived-constructor binding cell
-        // stores a pointer-free byte.
-        slot.write(1);
+        // GC_STORE_AUDIT(ROOT): scanned by `scan_dispatch_binding_roots_mut`.
+        entry.bound_bits = bound.to_bits();
+        false
+    });
+    if refused == Some(true) {
+        return crate::error::js_throw_reference_error_this_before_super();
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
@@ -534,18 +554,19 @@ pub extern "C" fn js_derived_super_bind_current(this: f64, class_id: u32) -> f64
 /// Throw when a separately-emitted arrow reads its derived constructor's
 /// lexical `this` (`this`, constructed as `class_id`) before that
 /// constructor's `super()` has initialized it. A constructor that is no
-/// longer running has no entry, and its arrows read `this` freely.
+/// longer running has no entry, and its arrows read `this` freely. Returns the
+/// bound `this`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_derived_this_check_current(this: f64, class_id: u32) -> f64 {
-    if let Some(slot) = derived_binding_slot_for(this.to_bits(), class_id) {
-        let slot = slot as *const u8;
-        unsafe {
-            if slot.read() == 0 {
-                return crate::error::js_throw_reference_error_this_before_super();
-            }
-        }
+    let entry = with_derived_binding(this.to_bits(), class_id, |entry| {
+        let initialized = unsafe { (entry.slot as *const u8).read() } != 0;
+        (initialized, entry.bound_bits)
+    });
+    match entry {
+        Some((false, _)) => crate::error::js_throw_reference_error_this_before_super(),
+        Some((true, bound)) if bound != crate::value::TAG_UNDEFINED => f64::from_bits(bound),
+        _ => this,
     }
-    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 /// Prologue of a static method's closure-convention entry
@@ -604,7 +625,7 @@ pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u6
     };
     let home = f64::from_bits(home);
     let is_home = super::class_registry::is_class_object_value(home)
-        && super::js_object_get_class_id(
+        && crate::object::object_member_class_id(
             crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<super::ObjectHeader>(),
         ) == class_id;
     // A private static method of the template's first evaluation has the class
@@ -728,7 +749,7 @@ fn method_entry_home(callee: i64) -> f64 {
 #[inline(always)]
 fn is_evaluation_of_template(home: f64, class_id: u32) -> bool {
     let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer();
-    super::js_object_get_class_id(object) == class_id
+    crate::object::object_member_class_id(object) == class_id
 }
 
 /// The brand of a call on `this` of a method whose home is `home`.
@@ -796,6 +817,32 @@ mod tests {
         _: crate::closure::JsThis,
     ) -> f64 {
         0.0
+    }
+
+    /// The entry keeps both the instance the arrows captured and the object
+    /// `super()` bound across a moving collection.
+    #[test]
+    fn an_arrow_bound_this_survives_a_collection() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = || {
+            let object = crate::object::js_object_alloc(0, 0);
+            scope.root_nanbox_f64(crate::value::js_nanbox_pointer(object as i64))
+        };
+        let (instance, returned) = (object(), object());
+        let mut called = 0u8;
+        super::js_derived_super_scope_push(&mut called, instance.get_nanbox_f64(), 7);
+        super::js_derived_super_bind_current(
+            instance.get_nanbox_f64(),
+            7,
+            returned.get_nanbox_f64(),
+        );
+        crate::gc::gc_collect_minor();
+        let bound = super::js_derived_this_check_current(instance.get_nanbox_f64(), 7);
+        let other_class = super::js_derived_this_check_current(instance.get_nanbox_f64(), 8);
+        super::js_derived_super_scope_pop();
+        assert_eq!(called, 1);
+        assert_eq!(bound.to_bits(), returned.get_nanbox_f64().to_bits());
+        assert_eq!(other_class.to_bits(), instance.get_nanbox_f64().to_bits());
     }
 
     #[test]

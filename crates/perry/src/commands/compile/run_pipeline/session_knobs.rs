@@ -45,7 +45,7 @@ pub(super) fn configure(
     if perry_codegen::fallback_diag::enabled() {
         perry_codegen::fallback_diag::reset();
     }
-    let typed_feedback = super::super::typed_feedback_profile::prepare(&args)?;
+    let typed_feedback = super::super::typed_feedback_profile::prepare(args)?;
 
     // #4826: fold `--libc musl` into the effective target up-front (before any
     // downstream code reads `args.target`) so the rest of the pipeline only
@@ -136,7 +136,7 @@ pub(super) fn configure(
     // layer observes it uniformly. Only set (never unset): the flag is an
     // explicit opt-in, and a `perry dev` session that asked for symbols once
     // wants them for the rest of the session.
-    let _unit_objects = post_link::begin_debug_symbols(&args);
+    let _unit_objects = post_link::begin_debug_symbols(args);
 
     // #10574: `--function-source=header` elides function bodies from the
     // image. Promote to `PERRY_FUNCTION_SOURCE` before rayon codegen so
@@ -195,8 +195,8 @@ pub(super) fn configure(
     // Codegen's clang invocation and the object/build cache keys read that
     // one var. Unset means the target triple's fixed baseline (x86-64-v3 on
     // x86-64), never the build box's CPU; `native` is an explicit opt-in.
-    bootstrap::promote_cpu_baseline_env(&args);
-    bootstrap::promote_debug_build_env(&args);
+    bootstrap::promote_cpu_baseline_env(args);
+    bootstrap::promote_debug_build_env(args);
 
     // `--trace <stages>` consolidates the scattered debug-dump knobs into one
     // flag. Parse it up-front (single-threaded, before codegen spawns rayon

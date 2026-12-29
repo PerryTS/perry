@@ -45,12 +45,10 @@ pub(super) fn normalized_hwm(
     let mut value = crate::runtime_state_key!(b"highWaterMark").read_value(opts.get_nanbox_f64());
     let mut name = "options.highWaterMark";
     let mut selected = crate::runtime_state_key!(b"highWaterMark");
-    if value.to_bits() == TAG_UNDEFINED || value.to_bits() == TAG_NULL {
-        if duplex {
-            value = specific.read_value(opts.get_nanbox_f64());
-            name = specific_name;
-            selected = specific;
-        }
+    if (value.to_bits() == TAG_UNDEFINED || value.to_bits() == TAG_NULL) && duplex {
+        value = specific.read_value(opts.get_nanbox_f64());
+        name = specific_name;
+        selected = specific;
     }
     if value.to_bits() == TAG_UNDEFINED || value.to_bits() == TAG_NULL {
         #[cfg(test)]
@@ -60,10 +58,12 @@ pub(super) fn normalized_hwm(
         return default_hwm(object_mode);
     }
     value = selected.read_value(opts.get_nanbox_f64());
-    if let Some(n) = jsvalue_as_f64(value) {
-        if n.is_finite() && n >= 0.0 && n.floor() == n {
-            return n;
-        }
+    if let Some(n) = jsvalue_as_f64(value)
+        && n.is_finite()
+        && n >= 0.0
+        && n.floor() == n
+    {
+        return n;
     }
     let message = format!(
         "The value of \"{name}\" is out of range. It must be >= 0. Received {}",

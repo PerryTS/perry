@@ -15,7 +15,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    collection of one kind, or every object a RegExp, or every object a
 ///    native Promise, or every primitive a Number and no object, or every
 ///    object a Buffer (a method `Buffer.prototype` owns), or every object a
-/// URL (a URL.prototype member). TOP cannot prove a native family.
+///    URL (a URL.prototype member). TOP cannot prove a native family.
 ///    R-NULLISH-FAMILY: `null`/`undefined` may sit beside the objects when
 ///    their family is DataView or TypedArray. Each is a TypeError arm: GetV
 ///    (7.3.2) runs ToObject (7.1.18), which throws for them before any
@@ -29,7 +29,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    accessor on `Object.prototype` (E23), no redefinition of a builtin
 ///    prototype's key (defineProperty on one or through ⊤) and no hard
 ///    operation on them, no program write onto them, no store into ⊤
-/// (which may be any of them).
+///    (which may be any of them).
 pub(crate) fn native_member(
     m: &Model,
     s: &crate::r#gen::ReadSite,

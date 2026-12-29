@@ -113,8 +113,7 @@ pub fn bigint_lane_bits(ta: *const TypedArrayHeader, index: i32) -> Option<u64> 
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         Some(*(slot as *const u64))
     }
@@ -142,8 +141,7 @@ pub fn set_bigint_lane_bits(ta: *mut TypedArrayHeader, index: i32, bits: u64) ->
         }
         let slot = data_ptr(ta).add(
             index as usize
-                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta))
-                    as usize,
+                * crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)),
         );
         *(slot as *mut u64) = bits;
         true
@@ -522,26 +520,26 @@ unsafe fn copy_typed_array(
         return;
     }
     let skind = crate::typedarray::element_kind(src);
-    if !typed_array_has_shared_backing(src) {
-        if let Some((dkind, dsize, dst)) = resolved_destination(ta, base) {
-            let ssize = crate::typedarray::elem_size_for_kind(skind);
-            let sp = data_ptr(src);
-            if skind == dkind {
-                std::ptr::copy(sp, dst, len * dsize);
-                return;
+    if !typed_array_has_shared_backing(src)
+        && let Some((dkind, dsize, dst)) = resolved_destination(ta, base)
+    {
+        let ssize = crate::typedarray::elem_size_for_kind(skind);
+        let sp = data_ptr(src);
+        if skind == dkind {
+            std::ptr::copy(sp, dst, len * dsize);
+            return;
+        }
+        let (s0, s1) = (sp as usize, sp as usize + len * ssize);
+        let (d0, d1) = (dst as usize, dst as usize + len * dsize);
+        if !bigint::is_bigint_kind(skind) && (s1 <= d0 || d1 <= s0) {
+            for i in 0..len {
+                store_raw(
+                    dst.add(i * dsize),
+                    dkind,
+                    load_number_raw(sp.add(i * ssize), skind),
+                );
             }
-            let (s0, s1) = (sp as usize, sp as usize + len * ssize);
-            let (d0, d1) = (dst as usize, dst as usize + len * dsize);
-            if !bigint::is_bigint_kind(skind) && (s1 <= d0 || d1 <= s0) {
-                for i in 0..len {
-                    store_raw(
-                        dst.add(i * dsize),
-                        dkind,
-                        load_number_raw(sp.add(i * ssize), skind),
-                    );
-                }
-                return;
-            }
+            return;
         }
     }
     // The kinds are validated: both sides are BigInt or neither is.

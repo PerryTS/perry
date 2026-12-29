@@ -879,6 +879,12 @@ extern "C" fn cluster_worker_kill(
         let _ = crate::os_hook_slots::js_process_kill(crate::os::js_process_pid(), signal);
         return TAG_UNDEFINED_F64;
     }
+    // Node's primary sends `signo || "SIGTERM"`: 0 is no liveness check here.
+    let signal = if crate::value::js_is_truthy(signal) == 0 {
+        TAG_UNDEFINED_F64
+    } else {
+        signal
+    };
     let _ = crate::child_process::cp_method_kill(std::ptr::null(), this, signal);
     TAG_UNDEFINED_F64
 }
@@ -1106,7 +1112,7 @@ fn copy_object_fields(src: f64, dst: f64) {
         return;
     }
     let keys = scope.root_raw_mut_ptr(keys);
-    let n = keys.with_const_ptr(|p| crate::array::js_array_length(p));
+    let n = keys.with_const_ptr(crate::array::js_array_length);
     for i in 0..n {
         let key_val = keys.with_const_ptr(|p| crate::array::js_array_get_f64(p, i));
         let Some(name) = value_to_string(key_val) else {
@@ -1133,13 +1139,12 @@ fn build_fork_options(settings: f64, env_arg: f64) -> *mut ObjectHeader {
     // doubles as argv[1], matching Node's worker argv convention.
     if JSValue::from_bits(get_field(settings.get_nanbox_f64(), b"execPath").to_bits())
         .is_undefined()
+        && let Some(exec) = value_to_string(get_field(settings.get_nanbox_f64(), b"exec"))
     {
-        if let Some(exec) = value_to_string(get_field(settings.get_nanbox_f64(), b"exec")) {
-            let is_self = crate::process::process_exec_path_string() == exec;
-            if is_self {
-                let exec = box_string(&exec);
-                set_field(opts.get_nanbox_f64(), b"execPath", exec);
-            }
+        let is_self = crate::process::process_exec_path_string() == exec;
+        if is_self {
+            let exec = box_string(&exec);
+            set_field(opts.get_nanbox_f64(), b"execPath", exec);
         }
     }
 

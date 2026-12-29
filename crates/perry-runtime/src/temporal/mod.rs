@@ -195,7 +195,6 @@ pub fn alloc_temporal_cell(value: TemporalValue) -> f64 {
 /// use internal slots instead of property getters. (#5587)
 #[cfg(feature = "temporal")]
 #[inline]
-#[allow(clippy::needless_lifetimes)]
 pub fn temporal_value_ref_or_subclass<'a>(value: f64) -> Option<&'a TemporalValue> {
     temporal_receiver_cell(value).and_then(temporal_value_ref)
 }

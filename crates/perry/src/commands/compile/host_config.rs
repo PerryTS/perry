@@ -185,117 +185,114 @@ pub(super) fn apply_pkg_and_toml_config(
         }
         found
     };
-    if let Some(pkg_json_path) = pkg_json_path.clone() {
-        if let Ok(content) = reads::read_to_string(&pkg_json_path) {
-            if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
-                if let Some(mode) = pkg.get("perry").and_then(|perry| perry.get("jsx")) {
-                    ctx.solid_jsx = super::solid_config::JsxMode::parse(mode)?;
+    if let Some(pkg_json_path) = pkg_json_path.clone()
+        && let Ok(content) = reads::read_to_string(&pkg_json_path)
+        && let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content)
+    {
+        if let Some(mode) = pkg.get("perry").and_then(|perry| perry.get("jsx")) {
+            ctx.solid_jsx = super::solid_config::JsxMode::parse(mode)?;
+        }
+        if let Some(aliases) = pkg
+            .get("perry")
+            .and_then(|p| p.get("packageAliases"))
+            .and_then(|a| a.as_object())
+        {
+            for (from, to) in aliases {
+                if let Some(to_str) = to.as_str() {
+                    match format {
+                        OutputFormat::Text => {
+                            println!("  Package alias: {} → {}", from, to_str)
+                        }
+                        OutputFormat::Json => {}
+                    }
+                    ctx.package_aliases.insert(from.clone(), to_str.to_string());
                 }
-                if let Some(aliases) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("packageAliases"))
-                    .and_then(|a| a.as_object())
-                {
-                    for (from, to) in aliases {
-                        if let Some(to_str) = to.as_str() {
-                            match format {
-                                OutputFormat::Text => {
-                                    println!("  Package alias: {} → {}", from, to_str)
-                                }
-                                OutputFormat::Json => {}
-                            }
-                            ctx.package_aliases.insert(from.clone(), to_str.to_string());
+            }
+        }
+        // #497: host-controlled allowlists for the two
+        // attack surfaces Perry itself introduced over Node:
+        // `perry.nativeLibrary` (transitive deps that link
+        // arbitrary native code) and `perry.compilePackages`
+        // (compiling untrusted TS into the binary). Both
+        // arrays default empty (= nothing allowed); patterns
+        // accept exact names, scope wildcards (`@scope/*`),
+        // or the universal `*` escape hatch.
+        if let Some(allow) = pkg.get("perry").and_then(|p| p.get("allow")) {
+            if let Some(arr) = allow.get("nativeLibrary").and_then(|v| v.as_array()) {
+                for entry in arr {
+                    if let Some(s) = entry.as_str() {
+                        ctx.allow_native_library.push(s.to_string());
+                    }
+                }
+            }
+            if let Some(allow_compile) = allow.get("compilePackages") {
+                allow_compile_packages_explicit = true;
+                // Scalar sugar: `true` / `"auto"` = universal trust
+                // (`"*"`), the companion to `compilePackages: "auto"`.
+                if compile_packages_means_auto(allow_compile) {
+                    ctx.allow_compile_packages.push("*".to_string());
+                } else if let Some(arr) = allow_compile.as_array() {
+                    for entry in arr {
+                        if let Some(s) = entry.as_str() {
+                            ctx.allow_compile_packages.push(s.to_string());
                         }
                     }
                 }
-                // #497: host-controlled allowlists for the two
-                // attack surfaces Perry itself introduced over Node:
-                // `perry.nativeLibrary` (transitive deps that link
-                // arbitrary native code) and `perry.compilePackages`
-                // (compiling untrusted TS into the binary). Both
-                // arrays default empty (= nothing allowed); patterns
-                // accept exact names, scope wildcards (`@scope/*`),
-                // or the universal `*` escape hatch.
-                if let Some(allow) = pkg.get("perry").and_then(|p| p.get("allow")) {
-                    if let Some(arr) = allow.get("nativeLibrary").and_then(|v| v.as_array()) {
-                        for entry in arr {
-                            if let Some(s) = entry.as_str() {
-                                ctx.allow_native_library.push(s.to_string());
-                            }
-                        }
+            }
+        }
+        if let Some(compile_pkgs_val) = pkg.get("perry").and_then(|p| p.get("compilePackages")) {
+            // The key is present — the host is pinning routing
+            // explicitly, so suppress the auto-compile default (even
+            // for `false` / `[]`, which mean "compile nothing").
+            compile_packages_explicit = true;
+            // #497: collect compilePackages entries here but
+            // defer the allowlist check until after env-var
+            // overrides apply (otherwise
+            // `PERRY_ALLOW_PERRY_FEATURES=1` couldn't unblock
+            // a build whose host hasn't opted in via
+            // package.json yet).
+            //
+            // Single trust-switch sugar: `"compilePackages": "auto"`
+            // (or `true`) is shorthand for the universal `["*"]`
+            // wildcard — "trust every reachable node_modules dep" —
+            // so a zero-config project need not hand-enumerate its
+            // graph. It expands to concrete installed names further
+            // below (same path as a literal `"*"`), and is still
+            // gated by `perry.allow.compilePackages`.
+            if compile_packages_means_auto(compile_pkgs_val) {
+                match format {
+                    OutputFormat::Text => {
+                        println!("  Compile package: auto (trust all reachable deps)")
                     }
-                    if let Some(allow_compile) = allow.get("compilePackages") {
-                        allow_compile_packages_explicit = true;
-                        // Scalar sugar: `true` / `"auto"` = universal trust
-                        // (`"*"`), the companion to `compilePackages: "auto"`.
-                        if compile_packages_means_auto(allow_compile) {
-                            ctx.allow_compile_packages.push("*".to_string());
-                        } else if let Some(arr) = allow_compile.as_array() {
-                            for entry in arr {
-                                if let Some(s) = entry.as_str() {
-                                    ctx.allow_compile_packages.push(s.to_string());
-                                }
-                            }
-                        }
-                    }
+                    OutputFormat::Json => {}
                 }
-                if let Some(compile_pkgs_val) =
-                    pkg.get("perry").and_then(|p| p.get("compilePackages"))
-                {
-                    // The key is present — the host is pinning routing
-                    // explicitly, so suppress the auto-compile default (even
-                    // for `false` / `[]`, which mean "compile nothing").
-                    compile_packages_explicit = true;
-                    // #497: collect compilePackages entries here but
-                    // defer the allowlist check until after env-var
-                    // overrides apply (otherwise
-                    // `PERRY_ALLOW_PERRY_FEATURES=1` couldn't unblock
-                    // a build whose host hasn't opted in via
-                    // package.json yet).
-                    //
-                    // Single trust-switch sugar: `"compilePackages": "auto"`
-                    // (or `true`) is shorthand for the universal `["*"]`
-                    // wildcard — "trust every reachable node_modules dep" —
-                    // so a zero-config project need not hand-enumerate its
-                    // graph. It expands to concrete installed names further
-                    // below (same path as a literal `"*"`), and is still
-                    // gated by `perry.allow.compilePackages`.
-                    if compile_packages_means_auto(compile_pkgs_val) {
+                ctx.compile_packages.insert("*".to_string());
+            } else if let Some(compile_pkgs) = compile_pkgs_val.as_array() {
+                for pkg_name in compile_pkgs {
+                    if let Some(name) = pkg_name.as_str() {
                         match format {
-                            OutputFormat::Text => {
-                                println!("  Compile package: auto (trust all reachable deps)")
-                            }
+                            OutputFormat::Text => println!("  Compile package: {}", name),
                             OutputFormat::Json => {}
                         }
-                        ctx.compile_packages.insert("*".to_string());
-                    } else if let Some(compile_pkgs) = compile_pkgs_val.as_array() {
-                        for pkg_name in compile_pkgs {
-                            if let Some(name) = pkg_name.as_str() {
-                                match format {
-                                    OutputFormat::Text => println!("  Compile package: {}", name),
-                                    OutputFormat::Json => {}
-                                }
-                                ctx.compile_packages.insert(name.to_string());
-                            }
-                        }
+                        ctx.compile_packages.insert(name.to_string());
                     }
                 }
-                // #8523: Node-API execution is an exact, host-owned opt-in.
-                // Dependencies cannot grant it to themselves and wildcard
-                // spellings are rejected instead of being interpreted as a
-                // broader trust policy.
-                // An entry is the package name, or `{"name": <pkg>, "wasm":
-                // {<entry .node path in the package>: [<wasm32 archive>, ...]}}`
-                // for a package whose addon a WASI program links statically
-                // (archive paths are relative to this package.json).
-                if let Some(native_addons) = pkg.get("perry").and_then(|p| p.get("nativeAddons")) {
-                    let entries = native_addons.as_array().ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "`perry.nativeAddons` must be an array of exact package names"
-                        )
-                    })?;
-                    for (index, entry) in entries.iter().enumerate() {
-                        let name = entry
+            }
+        }
+        // #8523: Node-API execution is an exact, host-owned opt-in.
+        // Dependencies cannot grant it to themselves and wildcard
+        // spellings are rejected instead of being interpreted as a
+        // broader trust policy.
+        // An entry is the package name, or `{"name": <pkg>, "wasm":
+        // {<entry .node path in the package>: [<wasm32 archive>, ...]}}`
+        // for a package whose addon a WASI program links statically
+        // (archive paths are relative to this package.json).
+        if let Some(native_addons) = pkg.get("perry").and_then(|p| p.get("nativeAddons")) {
+            let entries = native_addons.as_array().ok_or_else(|| {
+                anyhow::anyhow!("`perry.nativeAddons` must be an array of exact package names")
+            })?;
+            for (index, entry) in entries.iter().enumerate() {
+                let name = entry
                             .as_str()
                             .or_else(|| entry.get("name").and_then(|name| name.as_str()))
                             .ok_or_else(|| {
@@ -303,27 +300,27 @@ pub(super) fn apply_pkg_and_toml_config(
                                     "`perry.nativeAddons[{index}]` must be a package name string or {{\"name\": <package>, \"wasm\": {{<entry>: [<archive>, ...]}}}}"
                                 )
                             })?;
-                        let name = name.trim();
-                        if !is_exact_npm_package_name(name) {
-                            anyhow::bail!(
-                                "`perry.nativeAddons` accepts exact npm package names only; invalid entry `{name}`"
-                            );
-                        }
-                        ctx.native_addon_packages.insert(name.to_string());
-                        if let Some(wasm) = entry.get("wasm") {
-                            let config_root = pkg_json_path
-                                .parent()
-                                .ok_or_else(|| {
-                                    anyhow::anyhow!("project package.json has no parent directory")
-                                })?
-                                .to_path_buf();
-                            let addons = wasm.as_object().ok_or_else(|| {
+                let name = name.trim();
+                if !is_exact_npm_package_name(name) {
+                    anyhow::bail!(
+                        "`perry.nativeAddons` accepts exact npm package names only; invalid entry `{name}`"
+                    );
+                }
+                ctx.native_addon_packages.insert(name.to_string());
+                if let Some(wasm) = entry.get("wasm") {
+                    let config_root = pkg_json_path
+                        .parent()
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("project package.json has no parent directory")
+                        })?
+                        .to_path_buf();
+                    let addons = wasm.as_object().ok_or_else(|| {
                                 anyhow::anyhow!(
                                     "`perry.nativeAddons[{index}].wasm` must map each addon entry (`build/Release/<name>.node`) to its wasm32 archives"
                                 )
                             })?;
-                            for (addon_entry, archives) in addons {
-                                let archives = archives
+                    for (addon_entry, archives) in addons {
+                        let archives = archives
                                     .as_array()
                                     .filter(|archives| !archives.is_empty())
                                     .and_then(|archives| {
@@ -337,386 +334,375 @@ pub(super) fn apply_pkg_and_toml_config(
                                             "`perry.nativeAddons[{index}].wasm[\"{addon_entry}\"]` must be a non-empty array of archive paths"
                                         )
                                     })?;
-                                for archive in &archives {
-                                    anyhow::ensure!(
-                                        archive.is_file(),
-                                        "wasm archive {} of Node-API addon `{name}/{addon_entry}` does not exist",
-                                        archive.display()
-                                    );
-                                }
-                                ctx.native_addon_wasm
-                                    .entry(name.to_string())
-                                    .or_default()
-                                    .insert(
-                                        addon_entry.trim_start_matches("./").to_string(),
-                                        archives,
-                                    );
-                            }
+                        for archive in &archives {
+                            anyhow::ensure!(
+                                archive.is_file(),
+                                "wasm archive {} of Node-API addon `{name}/{addon_entry}` does not exist",
+                                archive.display()
+                            );
                         }
+                        ctx.native_addon_wasm
+                            .entry(name.to_string())
+                            .or_default()
+                            .insert(addon_entry.trim_start_matches("./").to_string(), archives);
                     }
                 }
-                // #9606: extracted Bun standalones can carry project-owned
-                // `.node` files that have no npm package identity. Keep those
-                // exact path grants separate from package grants: authorizing
-                // `native/addon.node` must not trust its directory, another
-                // addon, or a package under node_modules.
-                if let Some(native_addon_paths) = pkg
-                    .get("perry")
-                    .and_then(|perry| perry.get("nativeAddonPaths"))
-                {
-                    let entries = native_addon_paths.as_array().ok_or_else(|| {
+            }
+        }
+        // #9606: extracted Bun standalones can carry project-owned
+        // `.node` files that have no npm package identity. Keep those
+        // exact path grants separate from package grants: authorizing
+        // `native/addon.node` must not trust its directory, another
+        // addon, or a package under node_modules.
+        if let Some(native_addon_paths) = pkg
+            .get("perry")
+            .and_then(|perry| perry.get("nativeAddonPaths"))
+        {
+            let entries = native_addon_paths.as_array().ok_or_else(|| {
                         anyhow::anyhow!(
                             "`perry.nativeAddonPaths` must be an array of exact project-relative `.node` paths"
                         )
                     })?;
-                    let config_root = pkg_json_path
-                        .parent()
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("project package.json has no parent directory")
-                        })?
-                        .canonicalize()?;
-                    for (index, entry) in entries.iter().enumerate() {
-                        let value = entry.as_str().ok_or_else(|| {
-                            anyhow::anyhow!(
-                                "`perry.nativeAddonPaths[{index}]` must be a project-relative path string"
-                            )
-                        })?;
-                        let (relative, logical_id) = normalized_project_addon_path(value)
+            let config_root = pkg_json_path
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("project package.json has no parent directory"))?
+                .canonicalize()?;
+            for (index, entry) in entries.iter().enumerate() {
+                let value = entry.as_str().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "`perry.nativeAddonPaths[{index}]` must be a project-relative path string"
+                    )
+                })?;
+                let (relative, logical_id) = normalized_project_addon_path(value)
                             .ok_or_else(|| {
                                 anyhow::anyhow!(
                                     "`perry.nativeAddonPaths[{index}]` must name one exact project-relative `.node` file outside `node_modules`; invalid entry `{value}`"
                                 )
                             })?;
-                        let configured = config_root.join(&relative);
-                        let canonical = configured.canonicalize().map_err(|error| {
-                            anyhow::anyhow!(
-                                "configured Node-API addon `{}` is unavailable: {error}",
-                                configured.display()
-                            )
-                        })?;
-                        if !canonical.starts_with(&config_root) || !canonical.is_file() {
-                            anyhow::bail!(
-                                "configured Node-API addon `{}` must resolve to a file inside the host project",
-                                configured.display()
-                            );
-                        }
-                        ctx.native_addon_paths.insert(canonical, logical_id);
-                    }
+                let configured = config_root.join(&relative);
+                let canonical = configured.canonicalize().map_err(|error| {
+                    anyhow::anyhow!(
+                        "configured Node-API addon `{}` is unavailable: {error}",
+                        configured.display()
+                    )
+                })?;
+                if !canonical.starts_with(&config_root) || !canonical.is_file() {
+                    anyhow::bail!(
+                        "configured Node-API addon `{}` must resolve to a file inside the host project",
+                        configured.display()
+                    );
                 }
-                // #1680 (Phase 2 of #1677): build-time codegen steps. Each
-                // entry is a shell command (or `{ command, label }`) run
-                // before module collection so codegen libraries with an
-                // eval-free build-time output (`ajv/standalone`, `prisma
-                // generate`, …) emit native-compilable source. Read only
-                // from the host package.json — never a dependency's — so a
-                // transitive dep can't smuggle in a build command (same
-                // trust boundary as compilePackages). The run cwd is the
-                // host package.json's directory so relative script paths
-                // resolve correctly.
-                if let Some(steps) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("codegen"))
-                    .and_then(|v| v.as_array())
-                {
-                    ctx.codegen_dir = pkg_json_path.parent().map(Path::to_path_buf);
-                    for entry in steps {
-                        let step = if let Some(cmd) = entry.as_str() {
-                            Some(super::CodegenStep {
-                                label: None,
-                                command: cmd.to_string(),
-                            })
-                        } else if let Some(obj) = entry.as_object() {
-                            obj.get("command").and_then(|c| c.as_str()).map(|cmd| {
-                                super::CodegenStep {
-                                    label: obj
-                                        .get("label")
-                                        .and_then(|l| l.as_str())
-                                        .map(str::to_string),
-                                    command: cmd.to_string(),
-                                }
-                            })
-                        } else {
-                            None
-                        };
-                        if let Some(step) = step {
-                            ctx.codegen_steps.push(step);
-                        }
-                    }
-                }
-                // perry.fastMath: opt in to LLVM `reassoc` per-instruction
-                // FMF flags on f64 ops. Off by default — Perry produces
-                // bit-exact f64 with Node. See `docs/src/cli/fast-math.md`.
-                if let Some(fm) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("fastMath"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.fast_math = fm;
-                }
-                // perry.cacheDir: directory for Perry's on-disk caches.
-                // Default `<root>/node_modules/.cache/perry` (the
-                // find-cache-dir convention). Precedence: `--cache-dir` →
-                // `PERRY_CACHE_DIR` → perry.toml `[perry] cacheDir` →
-                // package.json `perry.cacheDir`. `compile.rs` already resolved
-                // `ctx.cache_dir` once before the build-cache probe ran;
-                // re-resolve here so the canonical config pass owns the read
-                // alongside its `perry.*` siblings and every later consumer
-                // (audit.json, object/link cache, sandbox profiles) sees the
-                // same value. `cache_dir_override` reads the env + perry.toml +
-                // package.json layers; `args.cache_dir` (the CLI flag) wins
-                // over all three — same merge `compile.rs` performs.
-                // See `docs/src/cli/cache-dir.md`.
-                let cache_dir_override = args
-                    .cache_dir
-                    .clone()
-                    .or_else(|| super::object_cache::cache_dir_override(&ctx.cache_root));
-                ctx.cache_dir = super::object_cache::resolve_cache_dir(
-                    &ctx.cache_root,
-                    cache_dir_override.as_deref(),
-                );
-                // #2309: perry.experiments.treeShake — host opt-in to
-                // tree-shaking / dead-code elimination (OR'd with the
-                // PERRY_TREE_SHAKE env var checked above).
-                if let Some(true) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("experiments"))
-                    .and_then(|e| e.get("treeShake"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.tree_shake = true;
-                }
-                // #2309 (Stage 2): perry.define — esbuild-style build-time
-                // substitutions. Only `process.env.<NAME>` keys are honored;
-                // values are JSON literals (string/bool/number/null). Host
-                // package.json only (same trust boundary as compilePackages).
-                if let Some(defines) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("define"))
-                    .and_then(|d| d.as_object())
-                {
-                    for (key, val) in defines {
-                        if let Some(dv) = json_to_define_value(val) {
-                            ctx.define.insert(key.clone(), dv);
-                        }
-                    }
-                }
-                // perry.fpContract: explicit contraction mode, separated
-                // from broad fast-math reassociation.
-                if let Some(v) = pkg.get("perry").and_then(|p| p.get("fpContract")) {
-                    let s = v
-                        .as_str()
-                        .ok_or_else(|| anyhow::anyhow!("perry.fpContract must be a string"))?;
-                    ctx.fp_contract_mode = parse_fp_contract_mode(s, "perry.fpContract")?;
-                    fp_contract_explicit = true;
-                }
-                // #503: perry.allowDynamicStdlibDispatch — either a boolean
-                // (`true` disables the refusal globally) or an array of
-                // npm package names allowed to use dynamic dispatch on
-                // stdlib namespaces. Absent / `false` keeps the default
-                // (refusal active for all packages including the host).
-                if let Some(v) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("allowDynamicStdlibDispatch"))
-                {
-                    if let Some(b) = v.as_bool() {
-                        ctx.refuse_dynamic_stdlib_dispatch = !b;
-                        if b {
-                            match format {
-                                OutputFormat::Text => println!(
-                                    "  Dynamic stdlib dispatch: ALLOWED globally (perry.allowDynamicStdlibDispatch: true)"
-                                ),
-                                OutputFormat::Json => {}
-                            }
-                        }
-                    } else if let Some(arr) = v.as_array() {
-                        for entry in arr {
-                            if let Some(name) = entry.as_str() {
-                                match format {
-                                    OutputFormat::Text => println!(
-                                        "  Dynamic stdlib dispatch: ALLOWED for `{}`",
-                                        name
-                                    ),
-                                    OutputFormat::Json => {}
-                                }
-                                ctx.allow_dynamic_stdlib_packages.insert(name.to_string());
-                            }
-                        }
-                    }
-                }
-                // #501: host's own package name. Used by the capability
-                // walker to identify host code (which gets `*`
-                // unconditionally). Falls back to None if the
-                // package.json has no `name`.
-                if let Some(name) = pkg.get("name").and_then(|n| n.as_str()) {
-                    ctx.host_package_name = Some(name.to_string());
-                }
-                // #501: perry.permissions — host-controlled
-                // per-package capability policy.
-                //
-                //   "perry": {
-                //     "permissions": {
-                //       "lodash": [],
-                //       "axios": ["net:fetch"],
-                //       "*": ["crypto"]
-                //     }
-                //   }
-                //
-                // Absent → pass disabled (existing builds compile
-                // unchanged). Present → strict; every dep stdlib call
-                // not in its policy (or the `*` default) fails the
-                // build at the offending source span.
-                if let Some(perms) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("permissions"))
-                    .and_then(|v| v.as_object())
-                {
-                    for (pkg_name, tokens) in perms {
-                        let token_list: Vec<String> = match tokens.as_array() {
-                            Some(arr) => arr
-                                .iter()
-                                .filter_map(|t| t.as_str().map(|s| s.to_string()))
-                                .collect(),
-                            None => continue,
-                        };
-                        ctx.permissions.insert(pkg_name.clone(), token_list);
-                    }
-                }
-                // #505: per-package opt-out from the build.rs sandbox.
-                // See docs/src/cli/sandbox-buildrs.md.
-                if let Some(arr) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("allowUnsandboxedBuild"))
-                    .and_then(|v| v.as_array())
-                {
-                    for entry in arr {
-                        if let Some(s) = entry.as_str() {
-                            ctx.allow_unsandboxed_build.push(s.to_string());
-                        }
-                    }
-                }
-                // #502: perry.allowedHosts — host-controlled
-                // egress allowlist. When set, every literal URL/host
-                // in `fetch(...)` and `net.connect(...)` call sites
-                // must match a pattern here (exact host,
-                // `*.subdomain.example.com`, `https://.../path/*`
-                // URL prefix, or `*` universal). When unset, the
-                // pass is disabled and existing builds compile
-                // unchanged.
-                if let Some(arr) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("allowedHosts"))
-                    .and_then(|v| v.as_array())
-                {
-                    for entry in arr {
-                        if let Some(s) = entry.as_str() {
-                            ctx.allowed_hosts.push(s.to_string());
-                        }
-                    }
-                }
-                // #504: perry.emitAttest — emit binary attestation
-                // sidecar at compile time. See docs/src/cli/emit-attest.md.
-                if let Some(ea) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("emitAttest"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.emit_attest = ea;
-                }
-                // #506 — emit kernel sandbox profile alongside the
-                // binary. See docs/src/cli/emit-sandbox.md.
-                if let Some(es) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("emitSandbox"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.emit_sandbox = es;
-                }
-                // #496: perry.lockdown — refuse the standard
-                // arbitrary-code-execution surfaces (perry-jsruntime,
-                // perry.nativeLibrary archives, child_process.*).
-                if let Some(ld) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("lockdown"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.lockdown = ld;
-                }
-                // `perry.dynamicCode.exclude`: subsystems a program with
-                // dynamic-code sites leaves out. Strict: an unknown or
-                // non-excludable name is an error, never silently ignored.
-                if let Some(config) = pkg.get("perry").and_then(|p| p.get("dynamicCode")) {
-                    ctx.dynamic_code_exclude = super::dynamic_code::parse_config(config)?;
-                    if matches!(format, OutputFormat::Text) && !ctx.dynamic_code_exclude.is_empty()
-                    {
-                        println!(
-                            "  Dynamic code: excluding {}",
-                            super::dynamic_code::describe(&ctx.dynamic_code_exclude)
-                        );
-                    }
-                }
-                // #5206: `perry.eval = "defer" | "error"` and/or
-                // `perry.strict = true` select strict-eval mode. `perry.eval`
-                // wins if both are present (most specific). Unknown
-                // `perry.eval` strings are ignored (default keeps "defer").
-                if let Some(strict) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("strict"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.strict_eval = strict;
-                    // #5230: the broad `perry.strict` covers dynamic imports too.
-                    ctx.strict_dynamic_import = strict;
-                    // #5245: …and recognized-but-unimplemented APIs.
-                    ctx.strict_unimplemented = strict;
-                }
-                if let Some(mode) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("eval"))
-                    .and_then(|v| v.as_str())
-                {
-                    match mode {
-                        "error" | "strict" => ctx.strict_eval = true,
-                        "defer" => ctx.strict_eval = false,
-                        _ => {}
-                    }
-                }
-                // #5230: dedicated `perry.dynamicImport = "defer" | "error"`
-                // overrides the broad `perry.strict` for dynamic-import sites.
-                if let Some(mode) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("dynamicImport"))
-                    .and_then(|v| v.as_str())
-                {
-                    match mode {
-                        "error" | "strict" => ctx.strict_dynamic_import = true,
-                        "defer" => ctx.strict_dynamic_import = false,
-                        _ => {}
-                    }
-                }
-                // #502: perry.allowedHosts — compile-time URL/host
-                // egress allowlist. Patterns: exact host, "*.foo.com"
-                // subdomain wildcard, "https://host/prefix*" URL
-                // prefix, or "*" universal escape hatch. Empty list
-                // disables the pass entirely.
-                if let Some(arr) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("allowedHosts"))
-                    .and_then(|v| v.as_array())
-                {
-                    for entry in arr {
-                        if let Some(s) = entry.as_str() {
-                            ctx.allowed_hosts.push(s.to_string());
-                        }
-                    }
-                }
-                if let Some(b) = pkg
-                    .get("perry")
-                    .and_then(|p| p.get("allowDynamicHosts"))
-                    .and_then(|v| v.as_bool())
-                {
-                    ctx.allow_dynamic_hosts = b;
+                ctx.native_addon_paths.insert(canonical, logical_id);
+            }
+        }
+        // #1680 (Phase 2 of #1677): build-time codegen steps. Each
+        // entry is a shell command (or `{ command, label }`) run
+        // before module collection so codegen libraries with an
+        // eval-free build-time output (`ajv/standalone`, `prisma
+        // generate`, …) emit native-compilable source. Read only
+        // from the host package.json — never a dependency's — so a
+        // transitive dep can't smuggle in a build command (same
+        // trust boundary as compilePackages). The run cwd is the
+        // host package.json's directory so relative script paths
+        // resolve correctly.
+        if let Some(steps) = pkg
+            .get("perry")
+            .and_then(|p| p.get("codegen"))
+            .and_then(|v| v.as_array())
+        {
+            ctx.codegen_dir = pkg_json_path.parent().map(Path::to_path_buf);
+            for entry in steps {
+                let step = if let Some(cmd) = entry.as_str() {
+                    Some(super::CodegenStep {
+                        label: None,
+                        command: cmd.to_string(),
+                    })
+                } else if let Some(obj) = entry.as_object() {
+                    obj.get("command")
+                        .and_then(|c| c.as_str())
+                        .map(|cmd| super::CodegenStep {
+                            label: obj
+                                .get("label")
+                                .and_then(|l| l.as_str())
+                                .map(str::to_string),
+                            command: cmd.to_string(),
+                        })
+                } else {
+                    None
+                };
+                if let Some(step) = step {
+                    ctx.codegen_steps.push(step);
                 }
             }
+        }
+        // perry.fastMath: opt in to LLVM `reassoc` per-instruction
+        // FMF flags on f64 ops. Off by default — Perry produces
+        // bit-exact f64 with Node. See `docs/src/cli/performance.md`.
+        if let Some(fm) = pkg
+            .get("perry")
+            .and_then(|p| p.get("fastMath"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.fast_math = fm;
+        }
+        // perry.cacheDir: directory for Perry's on-disk caches.
+        // Default `<root>/node_modules/.cache/perry` (the
+        // find-cache-dir convention). Precedence: `--cache-dir` →
+        // `PERRY_CACHE_DIR` → perry.toml `[perry] cacheDir` →
+        // package.json `perry.cacheDir`. `compile.rs` already resolved
+        // `ctx.cache_dir` once before the build-cache probe ran;
+        // re-resolve here so the canonical config pass owns the read
+        // alongside its `perry.*` siblings and every later consumer
+        // (audit.json, object/link cache, sandbox profiles) sees the
+        // same value. `cache_dir_override` reads the env + perry.toml +
+        // package.json layers; `args.cache_dir` (the CLI flag) wins
+        // over all three — same merge `compile.rs` performs.
+        // See `docs/src/cli/cache-dir.md`.
+        let cache_dir_override = args
+            .cache_dir
+            .clone()
+            .or_else(|| super::object_cache::cache_dir_override(&ctx.cache_root));
+        ctx.cache_dir =
+            super::object_cache::resolve_cache_dir(&ctx.cache_root, cache_dir_override.as_deref());
+        // #2309: perry.experiments.treeShake — host opt-in to
+        // tree-shaking / dead-code elimination (OR'd with the
+        // PERRY_TREE_SHAKE env var checked above).
+        if let Some(true) = pkg
+            .get("perry")
+            .and_then(|p| p.get("experiments"))
+            .and_then(|e| e.get("treeShake"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.tree_shake = true;
+        }
+        // #2309 (Stage 2): perry.define — esbuild-style build-time
+        // substitutions. Only `process.env.<NAME>` keys are honored;
+        // values are JSON literals (string/bool/number/null). Host
+        // package.json only (same trust boundary as compilePackages).
+        if let Some(defines) = pkg
+            .get("perry")
+            .and_then(|p| p.get("define"))
+            .and_then(|d| d.as_object())
+        {
+            for (key, val) in defines {
+                if let Some(dv) = json_to_define_value(val) {
+                    ctx.define.insert(key.clone(), dv);
+                }
+            }
+        }
+        // perry.fpContract: explicit contraction mode, separated
+        // from broad fast-math reassociation.
+        if let Some(v) = pkg.get("perry").and_then(|p| p.get("fpContract")) {
+            let s = v
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("perry.fpContract must be a string"))?;
+            ctx.fp_contract_mode = parse_fp_contract_mode(s, "perry.fpContract")?;
+            fp_contract_explicit = true;
+        }
+        // #503: perry.allowDynamicStdlibDispatch — either a boolean
+        // (`true` disables the refusal globally) or an array of
+        // npm package names allowed to use dynamic dispatch on
+        // stdlib namespaces. Absent / `false` keeps the default
+        // (refusal active for all packages including the host).
+        if let Some(v) = pkg
+            .get("perry")
+            .and_then(|p| p.get("allowDynamicStdlibDispatch"))
+        {
+            if let Some(b) = v.as_bool() {
+                ctx.refuse_dynamic_stdlib_dispatch = !b;
+                if b {
+                    match format {
+                        OutputFormat::Text => println!(
+                            "  Dynamic stdlib dispatch: ALLOWED globally (perry.allowDynamicStdlibDispatch: true)"
+                        ),
+                        OutputFormat::Json => {}
+                    }
+                }
+            } else if let Some(arr) = v.as_array() {
+                for entry in arr {
+                    if let Some(name) = entry.as_str() {
+                        match format {
+                            OutputFormat::Text => {
+                                println!("  Dynamic stdlib dispatch: ALLOWED for `{}`", name)
+                            }
+                            OutputFormat::Json => {}
+                        }
+                        ctx.allow_dynamic_stdlib_packages.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        // #501: host's own package name. Used by the capability
+        // walker to identify host code (which gets `*`
+        // unconditionally). Falls back to None if the
+        // package.json has no `name`.
+        if let Some(name) = pkg.get("name").and_then(|n| n.as_str()) {
+            ctx.host_package_name = Some(name.to_string());
+        }
+        // #501: perry.permissions — host-controlled
+        // per-package capability policy.
+        //
+        //   "perry": {
+        //     "permissions": {
+        //       "lodash": [],
+        //       "axios": ["net:fetch"],
+        //       "*": ["crypto"]
+        //     }
+        //   }
+        //
+        // Absent → pass disabled (existing builds compile
+        // unchanged). Present → strict; every dep stdlib call
+        // not in its policy (or the `*` default) fails the
+        // build at the offending source span.
+        if let Some(perms) = pkg
+            .get("perry")
+            .and_then(|p| p.get("permissions"))
+            .and_then(|v| v.as_object())
+        {
+            for (pkg_name, tokens) in perms {
+                let token_list: Vec<String> = match tokens.as_array() {
+                    Some(arr) => arr
+                        .iter()
+                        .filter_map(|t| t.as_str().map(|s| s.to_string()))
+                        .collect(),
+                    None => continue,
+                };
+                ctx.permissions.insert(pkg_name.clone(), token_list);
+            }
+        }
+        // #505: per-package opt-out from the build.rs sandbox.
+        // See docs/src/cli/security.md.
+        if let Some(arr) = pkg
+            .get("perry")
+            .and_then(|p| p.get("allowUnsandboxedBuild"))
+            .and_then(|v| v.as_array())
+        {
+            for entry in arr {
+                if let Some(s) = entry.as_str() {
+                    ctx.allow_unsandboxed_build.push(s.to_string());
+                }
+            }
+        }
+        // #502: perry.allowedHosts — host-controlled
+        // egress allowlist. When set, every literal URL/host
+        // in `fetch(...)` and `net.connect(...)` call sites
+        // must match a pattern here (exact host,
+        // `*.subdomain.example.com`, `https://.../path/*`
+        // URL prefix, or `*` universal). When unset, the
+        // pass is disabled and existing builds compile
+        // unchanged.
+        if let Some(arr) = pkg
+            .get("perry")
+            .and_then(|p| p.get("allowedHosts"))
+            .and_then(|v| v.as_array())
+        {
+            for entry in arr {
+                if let Some(s) = entry.as_str() {
+                    ctx.allowed_hosts.push(s.to_string());
+                }
+            }
+        }
+        // #504: perry.emitAttest — emit binary attestation
+        // sidecar at compile time. See docs/src/cli/security.md.
+        if let Some(ea) = pkg
+            .get("perry")
+            .and_then(|p| p.get("emitAttest"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.emit_attest = ea;
+        }
+        // #506 — emit kernel sandbox profile alongside the
+        // binary. See docs/src/cli/security.md.
+        if let Some(es) = pkg
+            .get("perry")
+            .and_then(|p| p.get("emitSandbox"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.emit_sandbox = es;
+        }
+        // #496: perry.lockdown — refuse the standard
+        // arbitrary-code-execution surfaces (perry-jsruntime,
+        // perry.nativeLibrary archives, child_process.*).
+        if let Some(ld) = pkg
+            .get("perry")
+            .and_then(|p| p.get("lockdown"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.lockdown = ld;
+        }
+        // `perry.dynamicCode.exclude`: subsystems a program with
+        // dynamic-code sites leaves out. Strict: an unknown or
+        // non-excludable name is an error, never silently ignored.
+        if let Some(config) = pkg.get("perry").and_then(|p| p.get("dynamicCode")) {
+            ctx.dynamic_code_exclude = super::dynamic_code::parse_config(config)?;
+            if matches!(format, OutputFormat::Text) && !ctx.dynamic_code_exclude.is_empty() {
+                println!(
+                    "  Dynamic code: excluding {}",
+                    super::dynamic_code::describe(&ctx.dynamic_code_exclude)
+                );
+            }
+        }
+        // #5206: `perry.eval = "defer" | "error"` and/or
+        // `perry.strict = true` select strict-eval mode. `perry.eval`
+        // wins if both are present (most specific). Unknown
+        // `perry.eval` strings are ignored (default keeps "defer").
+        if let Some(strict) = pkg
+            .get("perry")
+            .and_then(|p| p.get("strict"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.strict_eval = strict;
+            // #5230: the broad `perry.strict` covers dynamic imports too.
+            ctx.strict_dynamic_import = strict;
+            // #5245: …and recognized-but-unimplemented APIs.
+            ctx.strict_unimplemented = strict;
+        }
+        if let Some(mode) = pkg
+            .get("perry")
+            .and_then(|p| p.get("eval"))
+            .and_then(|v| v.as_str())
+        {
+            match mode {
+                "error" | "strict" => ctx.strict_eval = true,
+                "defer" => ctx.strict_eval = false,
+                _ => {}
+            }
+        }
+        // #5230: dedicated `perry.dynamicImport = "defer" | "error"`
+        // overrides the broad `perry.strict` for dynamic-import sites.
+        if let Some(mode) = pkg
+            .get("perry")
+            .and_then(|p| p.get("dynamicImport"))
+            .and_then(|v| v.as_str())
+        {
+            match mode {
+                "error" | "strict" => ctx.strict_dynamic_import = true,
+                "defer" => ctx.strict_dynamic_import = false,
+                _ => {}
+            }
+        }
+        // #502: perry.allowedHosts — compile-time URL/host
+        // egress allowlist. Patterns: exact host, "*.foo.com"
+        // subdomain wildcard, "https://host/prefix*" URL
+        // prefix, or "*" universal escape hatch. Empty list
+        // disables the pass entirely.
+        if let Some(arr) = pkg
+            .get("perry")
+            .and_then(|p| p.get("allowedHosts"))
+            .and_then(|v| v.as_array())
+        {
+            for entry in arr {
+                if let Some(s) = entry.as_str() {
+                    ctx.allowed_hosts.push(s.to_string());
+                }
+            }
+        }
+        if let Some(b) = pkg
+            .get("perry")
+            .and_then(|p| p.get("allowDynamicHosts"))
+            .and_then(|v| v.as_bool())
+        {
+            ctx.allow_dynamic_hosts = b;
         }
     }
 
@@ -856,8 +842,8 @@ pub(super) fn apply_pkg_and_toml_config(
 
     // #5206 — strict-eval precedence (last wins): package.json
     // `perry.eval`/`perry.strict` (read above) → perry.toml `[perry] eval` /
-    // `[perry] strict` → env `PERRY_ALLOW_EVAL=1` (forces OFF, back-compat) →
-    // CLI `--strict-eval`. The toml read is folded into the i18n/app-metadata
+    // `[perry] strict` → env `PERRY_ALLOW_EVAL=1` (forces OFF, back-compat).
+    // The toml read is folded into the i18n/app-metadata
     // perry.toml parse below; here we apply the env + CLI layers.
     if let Some(dir) = {
         let mut d = Some(project_root.to_path_buf());
@@ -870,45 +856,38 @@ pub(super) fn apply_pkg_and_toml_config(
             d = dir.parent().map(Path::to_path_buf);
         }
         found
-    } {
-        if let Some(table) = reads::read_to_string(dir.join("perry.toml"))
-            .ok()
-            .and_then(|s| s.parse::<toml::Table>().ok())
-        {
-            if let Some(perry_tbl) = table.get("perry").and_then(|v| v.as_table()) {
-                if let Some(mode) = perry_tbl.get("jsx") {
-                    ctx.solid_jsx =
-                        super::solid_config::JsxMode::parse(&serde_json::to_value(mode)?)?;
-                }
-                if let Some(strict) = perry_tbl.get("strict").and_then(|v| v.as_bool()) {
-                    ctx.strict_eval = strict;
-                    // #5230: broad `perry.strict` covers dynamic imports too.
-                    ctx.strict_dynamic_import = strict;
-                    // #5245: …and recognized-but-unimplemented APIs.
-                    ctx.strict_unimplemented = strict;
-                }
-                if let Some(mode) = perry_tbl.get("eval").and_then(|v| v.as_str()) {
-                    match mode {
-                        "error" | "strict" => ctx.strict_eval = true,
-                        "defer" => ctx.strict_eval = false,
-                        _ => {}
-                    }
-                }
-                // #5230: dedicated `perry.dynamicImport` overrides for imports.
-                if let Some(mode) = perry_tbl.get("dynamicImport").and_then(|v| v.as_str()) {
-                    match mode {
-                        "error" | "strict" => ctx.strict_dynamic_import = true,
-                        "defer" => ctx.strict_dynamic_import = false,
-                        _ => {}
-                    }
-                }
+    } && let Some(table) = reads::read_to_string(dir.join("perry.toml"))
+        .ok()
+        .and_then(|s| s.parse::<toml::Table>().ok())
+        && let Some(perry_tbl) = table.get("perry").and_then(|v| v.as_table())
+    {
+        if let Some(mode) = perry_tbl.get("jsx") {
+            ctx.solid_jsx = super::solid_config::JsxMode::parse(&serde_json::to_value(mode)?)?;
+        }
+        if let Some(strict) = perry_tbl.get("strict").and_then(|v| v.as_bool()) {
+            ctx.strict_eval = strict;
+            // #5230: broad `perry.strict` covers dynamic imports too.
+            ctx.strict_dynamic_import = strict;
+            // #5245: …and recognized-but-unimplemented APIs.
+            ctx.strict_unimplemented = strict;
+        }
+        if let Some(mode) = perry_tbl.get("eval").and_then(|v| v.as_str()) {
+            match mode {
+                "error" | "strict" => ctx.strict_eval = true,
+                "defer" => ctx.strict_eval = false,
+                _ => {}
+            }
+        }
+        // #5230: dedicated `perry.dynamicImport` overrides for imports.
+        if let Some(mode) = perry_tbl.get("dynamicImport").and_then(|v| v.as_str()) {
+            match mode {
+                "error" | "strict" => ctx.strict_dynamic_import = true,
+                "defer" => ctx.strict_dynamic_import = false,
+                _ => {}
             }
         }
     }
     // CLI flags opt in.
-    if args.strict_eval {
-        ctx.strict_eval = true;
-    }
     if args.strict_dynamic_import {
         ctx.strict_dynamic_import = true;
     }
@@ -1191,250 +1170,248 @@ pub(super) fn apply_pkg_and_toml_config(
     .map(|config| config.to_blob());
 
     ctx.app_metadata = app_metadata.clone();
-    if let Some(ref toml_dir) = toml_root {
-        if let Some(ref doc) = perry_toml {
-            if let Some(i18n) = doc.get("i18n").and_then(|v| v.as_table()) {
-                let locales: Vec<String> = i18n
-                    .get("locales")
-                    .and_then(|v| v.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let default_locale = i18n
-                    .get("default_locale")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("en")
-                    .to_string();
-                let dynamic = i18n
-                    .get("dynamic")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+    if let Some(ref toml_dir) = toml_root
+        && let Some(ref doc) = perry_toml
+    {
+        if let Some(i18n) = doc.get("i18n").and_then(|v| v.as_table()) {
+            let locales: Vec<String> = i18n
+                .get("locales")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default_locale = i18n
+                .get("default_locale")
+                .and_then(|v| v.as_str())
+                .unwrap_or("en")
+                .to_string();
+            let dynamic = i18n
+                .get("dynamic")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
 
-                // Parse [i18n.currencies] — locale → currency code
-                let mut currencies = HashMap::new();
-                if let Some(curr_table) = i18n.get("currencies").and_then(|v| v.as_table()) {
-                    for (locale, code) in curr_table {
-                        if let Some(code_str) = code.as_str() {
-                            currencies.insert(locale.clone(), code_str.to_string());
-                        }
+            // Parse [i18n.currencies] — locale → currency code
+            let mut currencies = HashMap::new();
+            if let Some(curr_table) = i18n.get("currencies").and_then(|v| v.as_table()) {
+                for (locale, code) in curr_table {
+                    if let Some(code_str) = code.as_str() {
+                        currencies.insert(locale.clone(), code_str.to_string());
                     }
-                }
-
-                if !locales.is_empty() {
-                    match format {
-                        OutputFormat::Text => println!(
-                            "  i18n: {} locale(s) [{}], default: {}",
-                            locales.len(),
-                            locales.join(", "),
-                            default_locale
-                        ),
-                        OutputFormat::Json => {}
-                    }
-
-                    // Load locale files
-                    let locales_dir = toml_dir.join("locales");
-                    for locale in &locales {
-                        let locale_file = locales_dir.join(format!("{}.json", locale));
-                        if locale_file.ask_exists() {
-                            if let Ok(json_content) = reads::read_to_string(&locale_file) {
-                                match serde_json::from_str::<BTreeMap<String, String>>(
-                                    &json_content,
-                                ) {
-                                    Ok(translations) => {
-                                        match format {
-                                            OutputFormat::Text => println!(
-                                                "    Loaded locales/{}.json ({} keys)",
-                                                locale,
-                                                translations.len()
-                                            ),
-                                            OutputFormat::Json => {}
-                                        }
-                                        i18n_translations.insert(locale.clone(), translations);
-                                    }
-                                    Err(e) => {
-                                        eprintln!(
-                                            "  Warning: Failed to parse locales/{}.json: {}",
-                                            locale, e
-                                        );
-                                    }
-                                }
-                            }
-                        } else {
-                            eprintln!("  Warning: Locale file locales/{}.json not found", locale);
-                        }
-                    }
-
-                    i18n_config = Some(perry_transform::i18n::I18nConfig {
-                        locales,
-                        default_locale,
-                        dynamic,
-                        currencies,
-                    });
                 }
             }
 
-            // --- [google_auth] config parsing (issues #674 / #1138) ---
-            //
-            // Shape:
-            //
-            //     [google_auth]
-            //     ios_client_id     = "..."
-            //     android_client_id = "..."
-            //     server_client_id  = "..."
-            //     default_scopes    = ["openid", "email", "profile"]
-            //
-            // The actual injection into the host bundle happens later:
-            //   - iOS / macOS: `inject_google_auth_info_plist` writes
-            //     `GIDClientID` / `GIDServerClientID` / `GIDDefaultScopes`
-            //     into the generated Info.plist; the Swift bridge in
-            //     `@perryts/google-auth` reads them at runtime via
-            //     `Bundle.main.infoDictionary`.
-            //   - Android: `inject_google_auth_strings_xml` (in
-            //     `build_and_run_android`) writes the server clientID
-            //     into `app/src/main/res/values/google_auth.xml`; the
-            //     Kotlin bridge reads it via
-            //     `R.string.google_auth_server_client_id`.
-            // This block validates types up-front so user typos
-            // (`ios_client_id = 42` etc.) surface at compile time
-            // instead of waiting for the native SDK to reject them
-            // at sign-in time.
-            if let Some(ga) = doc.get("google_auth").and_then(|v| v.as_table()) {
-                fn warn_non_string(key: &str, ga: &toml::Table) {
-                    if let Some(v) = ga.get(key) {
-                        if v.as_str().is_none() {
-                            eprintln!(
-                                "  Warning: perry.toml [google_auth].{} must be a string (got {:?}); ignoring.",
-                                key,
-                                v.type_str()
-                            );
-                        }
-                    }
+            if !locales.is_empty() {
+                match format {
+                    OutputFormat::Text => println!(
+                        "  i18n: {} locale(s) [{}], default: {}",
+                        locales.len(),
+                        locales.join(", "),
+                        default_locale
+                    ),
+                    OutputFormat::Json => {}
                 }
-                warn_non_string("ios_client_id", ga);
-                warn_non_string("android_client_id", ga);
-                // #1303 — project-relative search dir for the vendored
-                // optional framework (GoogleSignIn SDK). Consumed by the link
-                // step (`link/mod.rs::resolve_optional_framework_dir`) and the
-                // `perry publish` tarball; validated here only for type.
-                warn_non_string("framework_dir", ga);
-                warn_non_string("server_client_id", ga);
 
-                if let Some(scopes) = ga.get("default_scopes") {
-                    match scopes.as_array() {
-                        Some(arr) => {
-                            for (i, item) in arr.iter().enumerate() {
-                                if item.as_str().is_none() {
+                // Load locale files
+                let locales_dir = toml_dir.join("locales");
+                for locale in &locales {
+                    let locale_file = locales_dir.join(format!("{}.json", locale));
+                    if locale_file.ask_exists() {
+                        if let Ok(json_content) = reads::read_to_string(&locale_file) {
+                            match serde_json::from_str::<BTreeMap<String, String>>(&json_content) {
+                                Ok(translations) => {
+                                    match format {
+                                        OutputFormat::Text => println!(
+                                            "    Loaded locales/{}.json ({} keys)",
+                                            locale,
+                                            translations.len()
+                                        ),
+                                        OutputFormat::Json => {}
+                                    }
+                                    i18n_translations.insert(locale.clone(), translations);
+                                }
+                                Err(e) => {
                                     eprintln!(
-                                        "  Warning: perry.toml [google_auth].default_scopes[{}] must be a string (got {:?}); ignoring.",
-                                        i,
-                                        item.type_str()
+                                        "  Warning: Failed to parse locales/{}.json: {}",
+                                        locale, e
                                     );
                                 }
                             }
                         }
-                        None => {
-                            eprintln!(
-                                "  Warning: perry.toml [google_auth].default_scopes must be an array of strings (got {:?}); ignoring.",
-                                scopes.type_str()
-                            );
-                        }
+                    } else {
+                        eprintln!("  Warning: Locale file locales/{}.json not found", locale);
                     }
                 }
 
-                if let OutputFormat::Text = format {
-                    let configured = ["ios_client_id", "android_client_id", "server_client_id"]
-                        .iter()
-                        .filter(|k| ga.get(**k).and_then(|v| v.as_str()).is_some())
-                        .count();
-                    println!(
-                        "  google_auth: {} client id(s) configured (#1138)",
-                        configured
+                i18n_config = Some(perry_transform::i18n::I18nConfig {
+                    locales,
+                    default_locale,
+                    dynamic,
+                    currencies,
+                });
+            }
+        }
+
+        // --- [google_auth] config parsing (issues #674 / #1138) ---
+        //
+        // Shape:
+        //
+        //     [google_auth]
+        //     ios_client_id     = "..."
+        //     android_client_id = "..."
+        //     server_client_id  = "..."
+        //     default_scopes    = ["openid", "email", "profile"]
+        //
+        // The actual injection into the host bundle happens later:
+        //   - iOS / macOS: `inject_google_auth_info_plist` writes
+        //     `GIDClientID` / `GIDServerClientID` / `GIDDefaultScopes`
+        //     into the generated Info.plist; the Swift bridge in
+        //     `@perryts/google-auth` reads them at runtime via
+        //     `Bundle.main.infoDictionary`.
+        //   - Android: `inject_google_auth_strings_xml` (in
+        //     `build_and_run_android`) writes the server clientID
+        //     into `app/src/main/res/values/google_auth.xml`; the
+        //     Kotlin bridge reads it via
+        //     `R.string.google_auth_server_client_id`.
+        // This block validates types up-front so user typos
+        // (`ios_client_id = 42` etc.) surface at compile time
+        // instead of waiting for the native SDK to reject them
+        // at sign-in time.
+        if let Some(ga) = doc.get("google_auth").and_then(|v| v.as_table()) {
+            fn warn_non_string(key: &str, ga: &toml::Table) {
+                if let Some(v) = ga.get(key)
+                    && v.as_str().is_none()
+                {
+                    eprintln!(
+                        "  Warning: perry.toml [google_auth].{} must be a string (got {:?}); ignoring.",
+                        key,
+                        v.type_str()
                     );
                 }
             }
+            warn_non_string("ios_client_id", ga);
+            warn_non_string("android_client_id", ga);
+            // #1303 — project-relative search dir for the vendored
+            // optional framework (GoogleSignIn SDK). Consumed by the link
+            // step (`link/mod.rs::resolve_optional_framework_dir`) and the
+            // `perry publish` tarball; validated here only for type.
+            warn_non_string("framework_dir", ga);
+            warn_non_string("server_client_id", ga);
 
-            // --- [ads] config parsing (issue #867) ---
-            //
-            // Shape:
-            //
-            //     [ads]
-            //     ios_app_id     = "ca-app-pub-XXXX~YYYY"
-            //     android_app_id = "ca-app-pub-XXXX~ZZZZ"
-            //     test_device_ids = ["DEVICE_HASH"]
-            //     request_non_personalized_ads_only = false
-            //     att_usage_description = "We use your data to show relevant ads."
-            //
-            // The Google Mobile Ads SDK requires the per-platform App ID to be
-            // present in the host manifest *before* the app launches:
-            //   - iOS / Mac Catalyst: `inject_ads_info_plist` writes
-            //     `GADApplicationIdentifier` (and, when `att_usage_description`
-            //     is set, `NSUserTrackingUsageDescription` so the ATT prompt
-            //     can be shown) into the generated Info.plist.
-            //   - Android: `inject_ads_android_manifest` writes a
-            //     `<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID">`
-            //     element under `<application>` in AndroidManifest.xml.
-            // We validate types up front so a typo (`ios_app_id = 42`) fails at
-            // compile time rather than crashing the SDK's `start()` at launch.
-            if let Some(ads) = doc.get("ads").and_then(|v| v.as_table()) {
-                fn warn_non_string(key: &str, ads: &toml::Table) {
-                    if let Some(v) = ads.get(key) {
-                        if v.as_str().is_none() {
-                            eprintln!(
-                                "  Warning: perry.toml [ads].{} must be a string (got {:?}); ignoring.",
-                                key,
-                                v.type_str()
-                            );
-                        }
-                    }
-                }
-                fn warn_non_bool(key: &str, ads: &toml::Table) {
-                    if let Some(v) = ads.get(key) {
-                        if v.as_bool().is_none() {
-                            eprintln!(
-                                "  Warning: perry.toml [ads].{} must be a boolean (got {:?}); ignoring.",
-                                key,
-                                v.type_str()
-                            );
-                        }
-                    }
-                }
-                warn_non_string("ios_app_id", ads);
-                warn_non_string("android_app_id", ads);
-                warn_non_string("att_usage_description", ads);
-                warn_non_bool("request_non_personalized_ads_only", ads);
-
-                if let Some(ids) = ads.get("test_device_ids") {
-                    match ids.as_array() {
-                        Some(arr) => {
-                            for (i, item) in arr.iter().enumerate() {
-                                if item.as_str().is_none() {
-                                    eprintln!(
-                                        "  Warning: perry.toml [ads].test_device_ids[{}] must be a string (got {:?}); ignoring.",
-                                        i,
-                                        item.type_str()
-                                    );
-                                }
+            if let Some(scopes) = ga.get("default_scopes") {
+                match scopes.as_array() {
+                    Some(arr) => {
+                        for (i, item) in arr.iter().enumerate() {
+                            if item.as_str().is_none() {
+                                eprintln!(
+                                    "  Warning: perry.toml [google_auth].default_scopes[{}] must be a string (got {:?}); ignoring.",
+                                    i,
+                                    item.type_str()
+                                );
                             }
                         }
-                        None => {
-                            eprintln!(
-                                "  Warning: perry.toml [ads].test_device_ids must be an array of strings (got {:?}); ignoring.",
-                                ids.type_str()
-                            );
-                        }
+                    }
+                    None => {
+                        eprintln!(
+                            "  Warning: perry.toml [google_auth].default_scopes must be an array of strings (got {:?}); ignoring.",
+                            scopes.type_str()
+                        );
                     }
                 }
+            }
 
-                if let OutputFormat::Text = format {
-                    let configured = ["ios_app_id", "android_app_id"]
-                        .iter()
-                        .filter(|k| ads.get(**k).and_then(|v| v.as_str()).is_some())
-                        .count();
-                    println!("  ads: {} app id(s) configured (#867)", configured);
+            if let OutputFormat::Text = format {
+                let configured = ["ios_client_id", "android_client_id", "server_client_id"]
+                    .iter()
+                    .filter(|k| ga.get(**k).and_then(|v| v.as_str()).is_some())
+                    .count();
+                println!(
+                    "  google_auth: {} client id(s) configured (#1138)",
+                    configured
+                );
+            }
+        }
+
+        // --- [ads] config parsing (issue #867) ---
+        //
+        // Shape:
+        //
+        //     [ads]
+        //     ios_app_id     = "ca-app-pub-XXXX~YYYY"
+        //     android_app_id = "ca-app-pub-XXXX~ZZZZ"
+        //     test_device_ids = ["DEVICE_HASH"]
+        //     request_non_personalized_ads_only = false
+        //     att_usage_description = "We use your data to show relevant ads."
+        //
+        // The Google Mobile Ads SDK requires the per-platform App ID to be
+        // present in the host manifest *before* the app launches:
+        //   - iOS / Mac Catalyst: `inject_ads_info_plist` writes
+        //     `GADApplicationIdentifier` (and, when `att_usage_description`
+        //     is set, `NSUserTrackingUsageDescription` so the ATT prompt
+        //     can be shown) into the generated Info.plist.
+        //   - Android: `inject_ads_android_manifest` writes a
+        //     `<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID">`
+        //     element under `<application>` in AndroidManifest.xml.
+        // We validate types up front so a typo (`ios_app_id = 42`) fails at
+        // compile time rather than crashing the SDK's `start()` at launch.
+        if let Some(ads) = doc.get("ads").and_then(|v| v.as_table()) {
+            fn warn_non_string(key: &str, ads: &toml::Table) {
+                if let Some(v) = ads.get(key)
+                    && v.as_str().is_none()
+                {
+                    eprintln!(
+                        "  Warning: perry.toml [ads].{} must be a string (got {:?}); ignoring.",
+                        key,
+                        v.type_str()
+                    );
                 }
+            }
+            fn warn_non_bool(key: &str, ads: &toml::Table) {
+                if let Some(v) = ads.get(key)
+                    && v.as_bool().is_none()
+                {
+                    eprintln!(
+                        "  Warning: perry.toml [ads].{} must be a boolean (got {:?}); ignoring.",
+                        key,
+                        v.type_str()
+                    );
+                }
+            }
+            warn_non_string("ios_app_id", ads);
+            warn_non_string("android_app_id", ads);
+            warn_non_string("att_usage_description", ads);
+            warn_non_bool("request_non_personalized_ads_only", ads);
+
+            if let Some(ids) = ads.get("test_device_ids") {
+                match ids.as_array() {
+                    Some(arr) => {
+                        for (i, item) in arr.iter().enumerate() {
+                            if item.as_str().is_none() {
+                                eprintln!(
+                                    "  Warning: perry.toml [ads].test_device_ids[{}] must be a string (got {:?}); ignoring.",
+                                    i,
+                                    item.type_str()
+                                );
+                            }
+                        }
+                    }
+                    None => {
+                        eprintln!(
+                            "  Warning: perry.toml [ads].test_device_ids must be an array of strings (got {:?}); ignoring.",
+                            ids.type_str()
+                        );
+                    }
+                }
+            }
+
+            if let OutputFormat::Text = format {
+                let configured = ["ios_app_id", "android_app_id"]
+                    .iter()
+                    .filter(|k| ads.get(**k).and_then(|v| v.as_str()).is_some())
+                    .count();
+                println!("  ads: {} app id(s) configured (#867)", configured);
             }
         }
     }
@@ -1449,6 +1426,29 @@ pub(super) fn apply_pkg_and_toml_config(
     }
     let _ = (perry_toml, toml_root);
     Ok((i18n_config, i18n_translations))
+}
+
+fn parse_fp_contract_mode(value: &str, source: &str) -> Result<FpContractMode> {
+    FpContractMode::from_str(value.trim()).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{} must be one of `off`, `on`, or `fast` (got `{}`)",
+            source,
+            value
+        )
+    })
+}
+
+/// #2309 (Stage 2): convert a `perry.define` JSON value into a [`DefineValue`].
+/// Strings/bools/numbers/null are honored; arrays/objects are rejected
+/// (returns `None` — too complex to inline-fold safely).
+fn json_to_define_value(val: &serde_json::Value) -> Option<super::DefineValue> {
+    match val {
+        serde_json::Value::String(s) => Some(super::DefineValue::Str(s.clone())),
+        serde_json::Value::Bool(b) => Some(super::DefineValue::Bool(*b)),
+        serde_json::Value::Number(n) => n.as_f64().map(super::DefineValue::Number),
+        serde_json::Value::Null => Some(super::DefineValue::Null),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1556,28 +1556,5 @@ mod tests {
     fn explicit_wildcard_always_reports() {
         assert!(should_report_wildcard_expansion(false, 0, 0));
         assert!(should_report_wildcard_expansion(false, 3, 2));
-    }
-}
-
-fn parse_fp_contract_mode(value: &str, source: &str) -> Result<FpContractMode> {
-    FpContractMode::from_str(value.trim()).ok_or_else(|| {
-        anyhow::anyhow!(
-            "{} must be one of `off`, `on`, or `fast` (got `{}`)",
-            source,
-            value
-        )
-    })
-}
-
-/// #2309 (Stage 2): convert a `perry.define` JSON value into a [`DefineValue`].
-/// Strings/bools/numbers/null are honored; arrays/objects are rejected
-/// (returns `None` — too complex to inline-fold safely).
-fn json_to_define_value(val: &serde_json::Value) -> Option<super::DefineValue> {
-    match val {
-        serde_json::Value::String(s) => Some(super::DefineValue::Str(s.clone())),
-        serde_json::Value::Bool(b) => Some(super::DefineValue::Bool(*b)),
-        serde_json::Value::Number(n) => n.as_f64().map(super::DefineValue::Number),
-        serde_json::Value::Null => Some(super::DefineValue::Null),
-        _ => None,
     }
 }

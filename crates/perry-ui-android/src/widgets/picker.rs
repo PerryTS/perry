@@ -137,7 +137,7 @@ fn refresh_adapter(handle: i64, items: &[String]) {
                 .new_object_array(
                     items.len() as i32,
                     &str_class,
-                    &jni::objects::JObject::null(),
+                    jni::objects::JObject::null(),
                 )
                 .expect("Failed to create String array");
 

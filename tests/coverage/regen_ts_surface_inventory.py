@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_FILES = ROOT / "tests/fixtures/programs"
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
 from ci_compile_smoke_shard import sources  # noqa: E402
 
 INVENTORY_FILES = {
@@ -62,7 +62,7 @@ def collect_ffi() -> tuple[list[tuple[str, str]], collections.Counter[str], dict
     for rel in ("crates/perry-runtime/src", "crates/perry-stdlib/src"):
         for path in sorted((ROOT / rel).rglob("*.rs")):
             text = path.read_text(errors="ignore")
-            source = str(path.relative_to(ROOT))
+            source = path.relative_to(ROOT).as_posix()
             for match in FFI_RE.finditer(text):
                 name = match.group(1)
                 funcs.append((name, source))
@@ -199,9 +199,9 @@ def main() -> None:
 
     for group, (filename, title) in OUTPUTS.items():
         path = TEST_FILES / filename
-        path.write_text(render_fixture(filename, title, grouped_by_output[group], name_counts))
+        path.write_text(render_fixture(filename, title, grouped_by_output[group], name_counts), newline="\n")
         unique = {name for names in grouped_by_output[group].values() for name in names}
-        print(f"wrote {path.relative_to(ROOT)} ({len(unique)} names)")
+        print(f"wrote {path.relative_to(ROOT).as_posix()} ({len(unique)} names)")
 
     non_inventory_decls = sum(name_counts[name] for name in covered_names)
     print(f"non-inventory TS declarations: {non_inventory_decls}/{len(funcs)}")

@@ -157,10 +157,10 @@ fn encode(input: &str) -> String {
 
     // Copy basic code points to the output.
     for &cp in &input_cps {
-        if cp < 0x80 {
-            if let Some(c) = char::from_u32(cp) {
-                output.push(c);
-            }
+        if cp < 0x80
+            && let Some(c) = char::from_u32(cp)
+        {
+            output.push(c);
         }
     }
     let basic_length = output.len() as u32;

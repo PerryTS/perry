@@ -307,15 +307,15 @@ mod tests {
                             let rest = rest.trim_start_matches(|c: char| {
                                 c == '_' || c.is_ascii_alphanumeric()
                             });
-                            if let Some(lit) = rest.strip_prefix(",\"") {
-                                if lit.starts_with(|c: char| c.is_ascii_digit() || c == '-') {
-                                    offenders.push(format!(
-                                        "{}:{}: {}",
-                                        path.display(),
-                                        n + 1,
-                                        line.trim()
-                                    ));
-                                }
+                            if let Some(lit) = rest.strip_prefix(",\"")
+                                && lit.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                            {
+                                offenders.push(format!(
+                                    "{}:{}: {}",
+                                    path.display(),
+                                    n + 1,
+                                    line.trim()
+                                ));
                             }
                         }
                     }

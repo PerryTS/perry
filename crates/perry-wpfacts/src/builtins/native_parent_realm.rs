@@ -23,31 +23,30 @@ pub(super) fn method(m: &mut Model, np: Tok, native: &str, origin: Tok, name: &s
     // that member read as a value is (`loads::exact_realm_proto`):
     // `%AsyncFunction%` runs CreateDynamicFunction, a generator member
     // checks its receiver.
-    if let Some(born) = loads::exact_realm_proto(m, np) {
-        if !native_written(m, np, a) {
-            if let members::RealmFind::Own(p, holder) = members::realm_chain_find(born, name) {
-                let callee = match p.value {
-                    perry_hir::realm_manifest::RealmOwnValue::Reference(r)
-                        if holder.name != "Object.prototype" =>
-                    {
-                        members::realm_entry(r).filter(|e| {
-                            use perry_hir::realm_manifest::RealmKind as K;
-                            matches!(e.kind, K::Function | K::Method | K::Constructor)
-                        })
-                    }
-                    _ => None,
-                };
-                if let Some(e) = callee {
-                    m.native_missing
-                        .push((np, a, NativeMiss::Call(origin, call)));
-                    let f = m.tok(TokKind::BuiltinFn(Native::Member {
-                        identity: e.name,
-                        holder: None,
-                    }));
-                    m.call_tok(call, f, Some(origin));
-                    return;
-                }
+    if let Some(born) = loads::exact_realm_proto(m, np)
+        && !native_written(m, np, a)
+        && let members::RealmFind::Own(p, holder) = members::realm_chain_find(born, name)
+    {
+        let callee = match p.value {
+            perry_hir::realm_manifest::RealmOwnValue::Reference(r)
+                if holder.name != "Object.prototype" =>
+            {
+                members::realm_entry(r).filter(|e| {
+                    use perry_hir::realm_manifest::RealmKind as K;
+                    matches!(e.kind, K::Function | K::Method | K::Constructor)
+                })
             }
+            _ => None,
+        };
+        if let Some(e) = callee {
+            m.native_missing
+                .push((np, a, NativeMiss::Call(origin, call)));
+            let f = m.tok(TokKind::BuiltinFn(Native::Member {
+                identity: e.name,
+                holder: None,
+            }));
+            m.call_tok(call, f, Some(origin));
+            return;
         }
     }
     let born = members::realm_born(&format!("{native}.prototype")).filter(|b| {

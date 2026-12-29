@@ -73,16 +73,16 @@ pub(super) unsafe fn overflow(
     // one store, made here. The entry's kind is asked first, one test of its
     // attributes word: a fixed-slot reference never pays for the value's
     // barrier class.
-    if crate::object::overflow::holds_own_value(t, i) && crate::gc::barrier_scalar_child_skips(bits)
+    if crate::object::overflow::holds_own_value(t, i)
+        && crate::gc::barrier_scalar_child_skips(bits)
+        && let Some(slot) = crate::object::overflow::own_writable_value(t, i)
     {
-        if let Some(slot) = crate::object::overflow::own_writable_value(t, i) {
-            // The word may hold a reference the snapshot reaches, which the
-            // scalar drops.
-            crate::gc::satb_pre_store(slot);
-            // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
-            *slot = bits;
-            return 1;
-        }
+        // The word may hold a reference the snapshot reaches, which the
+        // scalar drops.
+        crate::gc::satb_pre_store(slot);
+        // GC_STORE_AUDIT(POINTER_FREE): a scalar word the barrier skips; the table owns this value word.
+        *slot = bits;
+        return 1;
     }
     if let Some(slot) = crate::object::overflow::fixed_slot_of(t, i) {
         let attrs = crate::object::overflow::entry_attrs(t.cast(), i);

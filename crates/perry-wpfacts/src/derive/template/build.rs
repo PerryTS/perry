@@ -104,11 +104,11 @@ pub(in crate::derive) fn template_facts(
                 )
             });
         }
-        if p != m.tok_index[&TokKind::ObjectProto] {
-            if let Some(r) = m.writer_escape_why(p) {
-                chain_problem
-                    .get_or_insert_with(|| format!("prototype {} escapes: {r}", m.tok_name(p)));
-            }
+        if p != m.tok_index[&TokKind::ObjectProto]
+            && let Some(r) = m.writer_escape_why(p)
+        {
+            chain_problem
+                .get_or_insert_with(|| format!("prototype {} escapes: {r}", m.tok_name(p)));
         }
         if let Some(ks) = m.accessor_keys.get(&p) {
             let unreached = Some(p) == objproto_tok && !chain_miss;

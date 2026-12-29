@@ -278,8 +278,7 @@ fn lifecycle_resolution_error_identifies_package_and_prior_progress() {
             "later-approved",
         ]),
     )
-    .err()
-    .expect("missing approved package must fail");
+    .expect_err("missing approved package must fail");
     let message = error.to_string();
     assert!(message.contains("later-approved@1.0.0"), "{message}");
     assert!(message.contains("completed: [first-approved]"), "{message}");

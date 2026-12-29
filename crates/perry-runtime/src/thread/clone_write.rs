@@ -582,10 +582,10 @@ impl Writer<'_> {
             }
             return SerializedValue::MessagePort(index as u32);
         }
-        if let Some(refuse) = self.uncloneable {
-            if refuse(bits) {
-                return self.unsupported("object");
-            }
+        if let Some(refuse) = self.uncloneable
+            && refuse(bits)
+        {
+            return self.unsupported("object");
         }
         // SharedArrayBuffer storage is process-global and never freed, so it
         // crosses by address and both threads see the same bytes (#4913).
@@ -894,7 +894,7 @@ impl Writer<'_> {
         // `perry/tui` handles, …) are ordinary objects whose state lives
         // outside the heap; a copy would be an empty `{}` (#6185).
         let obj = addr as *const crate::object::ObjectHeader;
-        let class_id = (*obj).class_id;
+        let class_id = crate::object::member_class_id((*obj).class_id);
         if let Some(name) =
             crate::event_target_hook_slots::native_class_name(class_id).or_else(|| {
                 crate::event_target_hook_slots::state_transfer_family(

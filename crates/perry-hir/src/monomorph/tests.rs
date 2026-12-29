@@ -1327,7 +1327,7 @@ fn fill_defaults_pads_before_appended_class_captures() {
         // #11759 (c′): `outer` may run more than once, so `new Doc(...)` is
         // the static construction guarded on Doc's first evaluation
         // (recorded on the instance in a guarded class environment).
-        fn construct<'a>(e: &'a Expr) -> Option<&'a Expr> {
+        fn construct(e: &Expr) -> Option<&Expr> {
             match e {
                 Expr::Conditional {
                     condition,
@@ -1342,18 +1342,16 @@ fn fill_defaults_pads_before_appended_class_captures() {
             }
         }
         for stmt in stmts {
-            if let Stmt::Return(Some(ret), _) = stmt {
-                if let Some(Expr::New {
+            if let Stmt::Return(Some(ret), _) = stmt
+                && let Some(Expr::New {
                     class_name,
                     args,
                     cap_args_appended,
                     ..
                 }) = construct(ret)
-                {
-                    if class_name == "Doc" {
-                        *out = Some((args, *cap_args_appended));
-                    }
-                }
+                && class_name == "Doc"
+            {
+                *out = Some((args, *cap_args_appended));
             }
         }
     }

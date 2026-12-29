@@ -184,20 +184,19 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     // `new <callee>(...args)` — spread arguments. Every per-constructor branch
     // consumes its arguments positionally, so the spread operand would arrive
     // as one argument holding the whole array. Construct the callee's value.
-    if let Some(args_ast) = new_expr.args.as_deref() {
-        if args_ast.iter().any(|a| a.spread.is_some())
-            && spread_new_takes_the_value(ctx, callee_expr)
-        {
-            let callee = lower_expr(ctx, callee_expr)?;
-            let args = lower_new_spread_args(ctx, args_ast)?;
-            return Ok(Expr::NewDynamicSpread {
-                byte_end: 0,
-                callee: Box::new(callee),
-                args,
-                byte_offset: new_byte_offset,
-                callee_text: None,
-            });
-        }
+    if let Some(args_ast) = new_expr.args.as_deref()
+        && args_ast.iter().any(|a| a.spread.is_some())
+        && spread_new_takes_the_value(ctx, callee_expr)
+    {
+        let callee = lower_expr(ctx, callee_expr)?;
+        let args = lower_new_spread_args(ctx, args_ast)?;
+        return Ok(Expr::NewDynamicSpread {
+            byte_end: 0,
+            callee: Box::new(callee),
+            args,
+            byte_offset: new_byte_offset,
+            callee_text: None,
+        });
     }
 
     // A built-in constructor with a spread argument (`new Date(...ymd)`,
@@ -268,17 +267,16 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
         // it apart from better-sqlite3's `Database`.
         if let Some((module, Some("Database" | "DatabaseSync"))) =
             ctx.lookup_native_module(callee_ident.sym.as_ref())
+            && module.strip_prefix("node:").unwrap_or(module) == "sqlite"
         {
-            if module.strip_prefix("node:").unwrap_or(module) == "sqlite" {
-                return Ok(Expr::New {
-                    byte_end: 0,
-                    class_name: "NodeSqliteDatabaseSync".to_string(),
-                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    cap_args_appended: 0,
-                });
-            }
+            return Ok(Expr::New {
+                byte_end: 0,
+                class_name: "NodeSqliteDatabaseSync".to_string(),
+                args: lower_optional_args(ctx, new_expr.args.as_deref())?,
+                type_args: Vec::new(),
+                byte_offset: new_byte_offset,
+                cap_args_appended: 0,
+            });
         }
         // Keep Bun's `Database` distinct from better-sqlite3's same-named
         // constructor while still allocating the shared native SQLite handle.
@@ -297,21 +295,17 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
         }
         let module_constructor = ctx
             .lookup_native_module(callee_ident.sym.as_ref())
-            .map(|(module_name, method)| {
+            .and_then(|(module_name, method)| {
                 (module_name == "module"
-                    && matches!(
-                        method.as_deref(),
-                        Some("Module") | Some("SourceMap") | Some("default")
-                    ))
+                    && matches!(method, Some("Module") | Some("SourceMap") | Some("default")))
                 .then(|| {
-                    if method.as_deref() == Some("SourceMap") {
+                    if method == Some("SourceMap") {
                         "SourceMap"
                     } else {
                         "Module"
                     }
                 })
-            })
-            .flatten();
+            });
         if let Some(method) = module_constructor {
             let args = new_expr
                 .args
@@ -442,31 +436,28 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     //    `Request`, `MessageChannel`, a multi-argument typed array) reaches the
     //    by-name tail, which a same-named user binding still captured; the
     //    recursive call builds `global_property_new_dynamic` there instead.
-    if let ast::Expr::Member(member) = callee_expr {
-        if let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(prop_ident)) =
+    if let ast::Expr::Member(member) = callee_expr
+        && let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(prop_ident)) =
             (peel_new_callee(member.obj.as_ref()), &member.prop)
-        {
-            if obj_ident.sym.as_ref() == "globalThis"
-                && !ctx.shadows_unqualified_global("globalThis")
-                && is_reified_global_builtin_constructor(prop_ident.sym.as_ref())
-            {
-                if prop_ident.sym.as_ref() == "Map" {
-                    return Ok(global_property_new_dynamic(
-                        "Map",
-                        lower_optional_args(ctx, new_expr.args.as_deref())?,
-                        new_byte_offset,
-                    ));
-                }
-                let mut synthetic = new_expr.clone();
-                synthetic.callee = Box::new(ast::Expr::Ident(ast::Ident::new(
-                    prop_ident.sym.clone(),
-                    prop_ident.span,
-                    Default::default(),
-                )));
-                ctx.global_intrinsic_new_once = true;
-                return lower_new(ctx, &synthetic);
-            }
+        && obj_ident.sym.as_ref() == "globalThis"
+        && !ctx.shadows_unqualified_global("globalThis")
+        && is_reified_global_builtin_constructor(prop_ident.sym.as_ref())
+    {
+        if prop_ident.sym.as_ref() == "Map" {
+            return Ok(global_property_new_dynamic(
+                "Map",
+                lower_optional_args(ctx, new_expr.args.as_deref())?,
+                new_byte_offset,
+            ));
         }
+        let mut synthetic = new_expr.clone();
+        *synthetic.callee = ast::Expr::Ident(ast::Ident::new(
+            prop_ident.sym.clone(),
+            prop_ident.span,
+            Default::default(),
+        ));
+        ctx.global_intrinsic_new_once = true;
+        return lower_new(ctx, &synthetic);
     }
 
     // Issue #237: pre-register the controller param of every
@@ -493,19 +484,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             }
             // #11142: inside a per-evaluation class declaration, `new C()`
             // constructs this evaluation, as `new C()` outside the body does.
-            if !force_global_intrinsic {
-                if let Some(self_id) =
+            if !force_global_intrinsic
+                && let Some(self_id) =
                     crate::lower_decl::fresh_class_decl_self_binding(ctx, source_class_name)
-                {
-                    return Ok(Expr::NewDynamic {
-                        cjs_class_ref: None,
-                        byte_end: 0,
-                        callee: Box::new(Expr::LocalGet(self_id)),
-                        args: lower_optional_args(ctx, new_expr.args.as_deref())?,
-                        byte_offset: new_byte_offset,
-                        callee_text: None,
-                    });
-                }
+            {
+                return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
+                    byte_end: 0,
+                    callee: Box::new(Expr::LocalGet(self_id)),
+                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
+                    byte_offset: new_byte_offset,
+                    callee_text: None,
+                });
             }
             // Hidden dynamic-function constructors reached through
             // `<function literal>.constructor` are pre-classified by
@@ -513,23 +503,21 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // must use the same kind-aware path (`new GeneratorFunction()`,
             // `new AsyncFunction(...)`, and async generators) instead of the
             // generic object-construction fallback.
-            if !force_global_intrinsic && ctx.local_decl_scope_depth(ident.sym.as_ref()) == Some(0)
-            {
-                if let Some(super::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
+            if !force_global_intrinsic
+                && ctx.local_decl_scope_depth(ident.sym.as_ref()) == Some(0)
+                && let Some(super::fn_ctor_env::FnCtorShape::DynCtor(kind)) =
                     ctx.fn_ctor_env.entries.get(ident.sym.as_str()).cloned()
-                {
-                    let args = new_expr.args.as_deref().unwrap_or(&[]);
-                    if let Some(folded) =
-                        super::const_fold_fn::try_const_fold_function_construct_kind(
-                            ctx,
-                            args,
-                            crate::eval_classifier::EvalSurface::NewFunction,
-                            new_expr.span,
-                            kind,
-                        )?
-                    {
-                        return Ok(folded);
-                    }
+            {
+                let args = new_expr.args.as_deref().unwrap_or(&[]);
+                if let Some(folded) = super::const_fold_fn::try_const_fold_function_construct_kind(
+                    ctx,
+                    args,
+                    crate::eval_classifier::EvalSurface::NewFunction,
+                    new_expr.span,
+                    kind,
+                )? {
+                    crate::eval_refusal::compiled(new_expr.span);
+                    return Ok(folded);
                 }
             }
             // The inner name of the class currently being lowered is a lexical
@@ -880,35 +868,32 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 });
             }
 
-            if matches!(class_name.as_str(), "MIMEType" | "MIMEParams") {
-                if let Some((module_name, Some(method_name))) =
+            if matches!(class_name.as_str(), "MIMEType" | "MIMEParams")
+                && let Some((module_name, Some(method_name))) =
                     ctx.lookup_native_module(&class_name)
-                {
-                    if matches!(module_name, "util" | "sys")
-                        && matches!(method_name, "MIMEType" | "MIMEParams")
-                    {
-                        let module_name = module_name.to_string();
-                        let method_name = method_name.to_string();
-                        let args = new_expr
-                            .args
-                            .as_ref()
-                            .map(|args| {
-                                args.iter()
-                                    .map(|a| lower_expr(ctx, &a.expr))
-                                    .collect::<Result<Vec<_>>>()
-                            })
-                            .transpose()?
-                            .unwrap_or_default();
-                        return Ok(Expr::NativeMethodCall {
-                            byte_offset: new_expr.span.lo.0,
-                            module: module_name,
-                            class_name: None,
-                            object: None,
-                            method: method_name,
-                            args,
-                        });
-                    }
-                }
+                && matches!(module_name, "util" | "sys")
+                && matches!(method_name, "MIMEType" | "MIMEParams")
+            {
+                let module_name = module_name.to_string();
+                let method_name = method_name.to_string();
+                let args = new_expr
+                    .args
+                    .as_ref()
+                    .map(|args| {
+                        args.iter()
+                            .map(|a| lower_expr(ctx, &a.expr))
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                return Ok(Expr::NativeMethodCall {
+                    byte_offset: new_expr.span.lo.0,
+                    module: module_name,
+                    class_name: None,
+                    object: None,
+                    method: method_name,
+                    args,
+                });
             }
 
             if let Some((module_name, method_name)) = ctx.lookup_native_module(&class_name) {
@@ -958,12 +943,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         args,
                     });
                 }
-                if let Some(class_name) = module_constructor_name(module_name, method_name) {
-                    if let Some(expr) =
+                if let Some(class_name) = module_constructor_name(module_name, method_name)
+                    && let Some(expr) =
                         lower_url_encoding_constructor(ctx, class_name, new_expr.args.as_deref())?
-                    {
-                        return Ok(expr);
-                    }
+                {
+                    return Ok(expr);
                 }
             }
 
@@ -973,24 +957,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // (`function URL(url) {...}` in scope) — `resolve_class_alias`
             // is name-keyed and not scope-aware, so it happily maps
             // `MyURL` -> `"URL"` without knowing `URL` was ever shadowed.
-            if let Some(resolved) = ctx.resolve_class_alias(&class_name) {
-                if is_url_encoding_constructor_name(&resolved)
-                    && !ctx.shadows_unqualified_global(&resolved)
-                {
-                    if let Some(expr) =
-                        lower_url_encoding_constructor(ctx, &resolved, new_expr.args.as_deref())?
-                    {
-                        return Ok(match callee_local_at_entry {
-                            Some(id) => ctx.guard_builtin_alias(
-                                id,
-                                source_class_name,
-                                expr,
-                                new_byte_offset,
-                            ),
-                            None => expr,
-                        });
+            if let Some(resolved) = ctx.resolve_class_alias(&class_name)
+                && is_url_encoding_constructor_name(&resolved)
+                && !ctx.shadows_unqualified_global(&resolved)
+                && let Some(expr) =
+                    lower_url_encoding_constructor(ctx, &resolved, new_expr.args.as_deref())?
+            {
+                return Ok(match callee_local_at_entry {
+                    Some(id) => {
+                        ctx.guard_builtin_alias(id, source_class_name, expr, new_byte_offset)
                     }
-                }
+                    None => expr,
+                });
             }
 
             if class_name == "Worker" {
@@ -1030,6 +1008,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     new_expr.span,
                     kind,
                 )? {
+                    crate::eval_refusal::compiled(new_expr.span);
                     return Ok(folded);
                 }
             }
@@ -1037,10 +1016,8 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // #1677 `new Function(...)` handling, when `Function` is not
             // shadowed. Phase 1 (#1679) first: when every argument is a
             // compile-time-constant string, fold the call into a real
-            // native function. Otherwise Phase 0 (#1678): refuse the
-            // runtime-unknown bucket with a precise diagnostic; log the
-            // const/known-codegen buckets and fall through to the existing
-            // placeholder lowering.
+            // native function. Otherwise classify and record the site; the
+            // interpreter builds the function at run time.
             if class_name == "Function" && !shadowed_by_user_binding {
                 let args_slice = new_expr.args.as_deref().unwrap_or(&[]);
                 if let Some(folded) = super::const_fold_fn::try_const_fold_function_construct(
@@ -1078,9 +1055,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         // fall through to `Expr::New { "Function" }`, which
                         // codegen routes to `js_function_ctor_from_strings`
                         // (the perry-runtime dyn-eval interpreter). The site
-                        // stays recorded for the end-of-compile notice, and
-                        // strict-eval mode already refused inside
-                        // `check_site` before this arm can be reached. The
+                        // stays recorded for the end-of-compile notice. The
                         // interpreter throws its own precise error (parse
                         // SyntaxError / named unsupported-construct
                         // TypeError) if the generated source is beyond it —
@@ -1242,13 +1217,13 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     },
                     None => true,
                 };
-                if let Some(pattern) = pattern_lit {
-                    if flags_arg_is_string_literal_or_absent {
-                        return Ok(Expr::RegExp {
-                            pattern,
-                            flags: flags_lit,
-                        });
-                    }
+                if let Some(pattern) = pattern_lit
+                    && flags_arg_is_string_literal_or_absent
+                {
+                    return Ok(Expr::RegExp {
+                        pattern,
+                        flags: flags_lit,
+                    });
                 }
                 // Dynamic-arg `new RegExp(...)`: pattern (or flags) is
                 // a runtime value. Fold to the same `RegExpDynamic`
@@ -1256,22 +1231,23 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 // produces — both lower to `js_regexp_new` with
                 // dynamically-resolved string handles. Followup to
                 // #957 / PR #959.
-                if let Some(args) = args_ast {
-                    if !args.is_empty() && args.iter().all(|a| a.spread.is_none()) {
-                        let pattern = lower_expr(ctx, &args[0].expr)?;
-                        let flags = if args.len() >= 2 {
-                            Some(Box::new(lower_expr(ctx, &args[1].expr)?))
-                        } else {
-                            None
-                        };
-                        return Ok(Expr::RegExpDynamic {
-                            pattern: Box::new(pattern),
-                            flags,
-                            // `new RegExp(x)` always constructs a fresh object —
-                            // never the identity shortcut (#5586).
-                            is_call: false,
-                        });
-                    }
+                if let Some(args) = args_ast
+                    && !args.is_empty()
+                    && args.iter().all(|a| a.spread.is_none())
+                {
+                    let pattern = lower_expr(ctx, &args[0].expr)?;
+                    let flags = if args.len() >= 2 {
+                        Some(Box::new(lower_expr(ctx, &args[1].expr)?))
+                    } else {
+                        None
+                    };
+                    return Ok(Expr::RegExpDynamic {
+                        pattern: Box::new(pattern),
+                        flags,
+                        // `new RegExp(x)` always constructs a fresh object —
+                        // never the identity shortcut (#5586).
+                        is_call: false,
+                    });
                 }
             }
             if matches!(
@@ -1517,40 +1493,40 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         // 2 } }` installs 2) or run code, so any other literal
                         // takes the runtime options read below.
                         'fast: {
-                            if let ast::Expr::Object(opts_obj) = opts_expr {
-                                if let [ast::PropOrSpread::Prop(p)] = opts_obj.props.as_slice() {
-                                    match p.as_ref() {
-                                        ast::Prop::KeyValue(kv) => {
-                                            let key = match &kv.key {
-                                                ast::PropName::Ident(i) => i.sym.to_string(),
-                                                ast::PropName::Str(s) => {
-                                                    s.value.as_str().unwrap_or("").to_string()
-                                                }
-                                                _ => break 'fast,
-                                            };
-                                            if key == "cause" {
-                                                let cause = lower_expr(ctx, &kv.value)?;
-                                                return Ok(Expr::ErrorNewWithCause {
-                                                    message: Box::new(msg),
-                                                    cause: Box::new(cause),
-                                                    byte_offset: new_byte_offset,
-                                                });
+                            if let ast::Expr::Object(opts_obj) = opts_expr
+                                && let [ast::PropOrSpread::Prop(p)] = opts_obj.props.as_slice()
+                            {
+                                match p.as_ref() {
+                                    ast::Prop::KeyValue(kv) => {
+                                        let key = match &kv.key {
+                                            ast::PropName::Ident(i) => i.sym.to_string(),
+                                            ast::PropName::Str(s) => {
+                                                s.value.as_str().unwrap_or("").to_string()
                                             }
-                                        }
-                                        ast::Prop::Shorthand(ident) => {
-                                            if ident.sym != *"cause" {
-                                                break 'fast;
-                                            }
-                                            let read = ast::Expr::Ident(ident.clone());
-                                            let cause = lower_expr(ctx, &read)?;
+                                            _ => break 'fast,
+                                        };
+                                        if key == "cause" {
+                                            let cause = lower_expr(ctx, &kv.value)?;
                                             return Ok(Expr::ErrorNewWithCause {
                                                 message: Box::new(msg),
                                                 cause: Box::new(cause),
                                                 byte_offset: new_byte_offset,
                                             });
                                         }
-                                        _ => {}
                                     }
+                                    ast::Prop::Shorthand(ident) => {
+                                        if ident.sym != *"cause" {
+                                            break 'fast;
+                                        }
+                                        let read = ast::Expr::Ident(ident.clone());
+                                        let cause = lower_expr(ctx, &read)?;
+                                        return Ok(Expr::ErrorNewWithCause {
+                                            message: Box::new(msg),
+                                            cause: Box::new(cause),
+                                            byte_offset: new_byte_offset,
+                                        });
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
@@ -1750,28 +1726,29 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
 
             // Handle other typed-array constructors (Int8/16/32, Uint16/32, Float32/64,
             // Uint8ClampedArray). Uint8Array stays on the Buffer path above.
-            if let Some(kind) = crate::ir::typed_array_kind_for_name(class_name.as_str()) {
-                if class_name != "Uint8Array" && !shadowed_by_user_binding {
-                    let args = new_expr
-                        .args
-                        .as_ref()
-                        .map(|args| {
-                            args.iter()
-                                .map(|a| lower_expr(ctx, &a.expr))
-                                .collect::<Result<Vec<_>>>()
-                        })
-                        .transpose()?
-                        .unwrap_or_default();
-                    if args.is_empty() {
-                        return Ok(Expr::TypedArrayNew { kind, arg: None });
-                    } else if args.len() == 1 {
-                        return Ok(Expr::TypedArrayNew {
-                            kind,
-                            arg: Some(Box::new(args.into_iter().next().unwrap())),
-                        });
-                    }
-                    // Multi-arg form (buffer, byteOffset, length): fall through.
+            if let Some(kind) = crate::ir::typed_array_kind_for_name(class_name.as_str())
+                && class_name != "Uint8Array"
+                && !shadowed_by_user_binding
+            {
+                let args = new_expr
+                    .args
+                    .as_ref()
+                    .map(|args| {
+                        args.iter()
+                            .map(|a| lower_expr(ctx, &a.expr))
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()?
+                    .unwrap_or_default();
+                if args.is_empty() {
+                    return Ok(Expr::TypedArrayNew { kind, arg: None });
+                } else if args.len() == 1 {
+                    return Ok(Expr::TypedArrayNew {
+                        kind,
+                        arg: Some(Box::new(args.into_iter().next().unwrap())),
+                    });
                 }
+                // Multi-arg form (buffer, byteOffset, length): fall through.
             }
 
             // #10359: no dedicated intrinsic arm matched a re-dispatched
@@ -1822,57 +1799,53 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         .collect()
                 })
                 .unwrap_or_default();
-            if ctx.lookup_class(&class_name).is_none() {
-                if let Some(resolved) = ctx.resolve_class_alias(&class_name) {
-                    if is_fetch_constructor_name(&resolved) || resolved == "WebSocket" {
-                        if is_fetch_constructor_name(&resolved) {
-                            ctx.uses_fetch = true;
-                        }
-                        if ctx.is_global_class_alias(&class_name)
-                            && let Some(id) = callee_local_at_entry
-                        {
-                            return Ok(Expr::NewDynamic {
-                                cjs_class_ref: None,
-                                byte_end: 0,
-                                callee: Box::new(Expr::LocalGet(id)),
-                                args,
-                                byte_offset: new_byte_offset,
-                                callee_text: None,
-                            });
-                        }
-                        // The alias holds the global (`const NativeHeaders =
-                        // globalThis.Headers`), but `Expr::New` names its class
-                        // by string: a program class of the same name (srvx's
-                        // `class Headers` wrapping the native one) would be
-                        // constructed in its place. Construct the global's value.
-                        if ctx.is_global_class_alias(&class_name)
-                            && global_name_has_user_binding(ctx, &resolved)
-                        {
-                            return Ok(global_property_new_dynamic(
-                                &resolved,
-                                args,
-                                new_byte_offset,
-                            ));
-                        }
-                        let construct = Expr::New {
-                            byte_end: 0,
-                            class_name: resolved,
-                            args,
-                            type_args,
-                            byte_offset: new_byte_offset,
-                            cap_args_appended: 0,
-                        };
-                        return Ok(match callee_local_at_entry {
-                            Some(id) => ctx.guard_builtin_alias(
-                                id,
-                                source_class_name,
-                                construct,
-                                new_byte_offset,
-                            ),
-                            None => construct,
-                        });
-                    }
+            if ctx.lookup_class(&class_name).is_none()
+                && let Some(resolved) = ctx.resolve_class_alias(&class_name)
+                && (is_fetch_constructor_name(&resolved) || resolved == "WebSocket")
+            {
+                if is_fetch_constructor_name(&resolved) {
+                    ctx.uses_fetch = true;
                 }
+                if ctx.is_global_class_alias(&class_name)
+                    && let Some(id) = callee_local_at_entry
+                {
+                    return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
+                        byte_end: 0,
+                        callee: Box::new(Expr::LocalGet(id)),
+                        args,
+                        byte_offset: new_byte_offset,
+                        callee_text: None,
+                    });
+                }
+                // The alias holds the global (`const NativeHeaders =
+                // globalThis.Headers`), but `Expr::New` names its class
+                // by string: a program class of the same name (srvx's
+                // `class Headers` wrapping the native one) would be
+                // constructed in its place. Construct the global's value.
+                if ctx.is_global_class_alias(&class_name)
+                    && global_name_has_user_binding(ctx, &resolved)
+                {
+                    return Ok(global_property_new_dynamic(
+                        &resolved,
+                        args,
+                        new_byte_offset,
+                    ));
+                }
+                let construct = Expr::New {
+                    byte_end: 0,
+                    class_name: resolved,
+                    args,
+                    type_args,
+                    byte_offset: new_byte_offset,
+                    cap_args_appended: 0,
+                };
+                return Ok(match callee_local_at_entry {
+                    Some(id) => {
+                        ctx.guard_builtin_alias(id, source_class_name, construct, new_byte_offset)
+                    }
+                    None => construct,
+                });
             }
             // A local/param binding lexically shadows any same-named outer
             // `let`/`const` class alias AND any same-named module-scope class
@@ -1935,8 +1908,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // returns `Expr::New { class_name }` before reaching here.
             if ctx.lookup_class(&class_name).is_none()
                 && ctx.resolve_class_alias(&class_name).is_none()
-            {
-                if let Some(local_id) = callee_local_at_entry.or_else(|| {
+                && let Some(local_id) = callee_local_at_entry.or_else(|| {
                     // #8040: the same nearer-class rule as the snapshot above —
                     // a re-lookup here must not resurrect the outer local the
                     // class shadows.
@@ -1945,32 +1917,32 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     } else {
                         ctx.lookup_local(&class_name)
                     }
-                }) {
-                    return Ok(Expr::NewDynamic {
-                        cjs_class_ref: None,
-                        byte_end: 0,
-                        callee: Box::new(Expr::LocalGet(local_id)),
-                        args,
-                        byte_offset: new_byte_offset,
-                        callee_text: None,
-                    });
-                }
-                // #4698: `new <imported-binding>()` where the binding is a
-                // function (or a `const`/`let` holding a closure) imported from
-                // another module is intentionally NOT rerouted here. At lowering
-                // time (single collect_modules pass) an imported class and an
-                // imported function are indistinguishable — both are unknown to
-                // `lookup_class`/`lookup_func` and both appear in the imported
-                // bindings — and the cross-module class-inline machinery in
-                // `collect_modules` relies on `new <ImportedClass>()` staying as
-                // `Expr::New { class_name }`. Rerouting to `NewDynamic` here
-                // broke that (the `dependency_is_transformed_before_importer…`
-                // test). Instead, the codegen `lower_new` fallback detects an
-                // imported *function/closure* value (a name that is NOT a
-                // registered class but IS an imported binding) and constructs it
-                // via `js_new_function_construct` — see
-                // `perry-codegen/src/lower_call/new.rs`.
+                })
+            {
+                return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
+                    byte_end: 0,
+                    callee: Box::new(Expr::LocalGet(local_id)),
+                    args,
+                    byte_offset: new_byte_offset,
+                    callee_text: None,
+                });
             }
+            // #4698: `new <imported-binding>()` where the binding is a
+            // function (or a `const`/`let` holding a closure) imported from
+            // another module is intentionally NOT rerouted here. At lowering
+            // time (single collect_modules pass) an imported class and an
+            // imported function are indistinguishable — both are unknown to
+            // `lookup_class`/`lookup_func` and both appear in the imported
+            // bindings — and the cross-module class-inline machinery in
+            // `collect_modules` relies on `new <ImportedClass>()` staying as
+            // `Expr::New { class_name }`. Rerouting to `NewDynamic` here
+            // broke that (the `dependency_is_transformed_before_importer…`
+            // test). Instead, the codegen `lower_new` fallback detects an
+            // imported *function/closure* value (a name that is NOT a
+            // registered class but IS an imported binding) and constructs it
+            // via `js_new_function_construct` — see
+            // `perry-codegen/src/lower_call/new.rs`.
             // A named native-module export whose public name is not a class
             // name still has a real runtime function value. Route `new` over
             // that value through the dynamic constructor check instead of the
@@ -2050,15 +2022,12 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 .next()
                 .map(|c| c.is_uppercase())
                 .unwrap_or(false)
+                && let Some((_module, Some(export))) = ctx.lookup_native_module(&class_name)
+                && export != class_name
+                && ctx.lookup_class(&class_name).is_none()
+                && ctx.lookup_local(&class_name).is_none()
             {
-                if let Some((_module, Some(export))) = ctx.lookup_native_module(&class_name) {
-                    if export != class_name
-                        && ctx.lookup_class(&class_name).is_none()
-                        && ctx.lookup_local(&class_name).is_none()
-                    {
-                        class_name = export.to_string();
-                    }
-                }
+                class_name = export.to_string();
             }
             // An identifier that resolves to no lexical, function, class,
             // import, native-module, or global-constructor binding fails while

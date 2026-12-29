@@ -25,10 +25,10 @@ fn declared(src: &str, name: &str) -> (Type, bool) {
     let mut found = Vec::new();
     each_list(&mut module, &mut |list| {
         for s in list.iter() {
-            if let Stmt::Let { name: of, ty, .. } = s {
-                if of == name {
-                    found.push(ty.clone());
-                }
+            if let Stmt::Let { name: of, ty, .. } = s
+                && of == name
+            {
+                found.push(ty.clone());
             }
         }
     });

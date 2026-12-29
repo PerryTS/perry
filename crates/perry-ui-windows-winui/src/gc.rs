@@ -27,7 +27,7 @@ thread_local! {
     /// (`MUTABLE_ROOT_SCANNER_TRAMPOLINES_REGISTERED`, perry-ffi/src/handle.rs),
     /// so a process-global latch would let the first thread consume it and
     /// leave every later heap running without this scanner — the #8530 shape
-    /// that `scripts/check_gc_scanner_latches.py` exists to reject. The
+    /// that `scripts/check/check_gc_scanner_latches.py` exists to reject. The
     /// registration itself is already idempotent per thread; this latch only
     /// keeps the common path off the registry mutex.
     static GC_REGISTERED: Cell<bool> = const { Cell::new(false) };

@@ -331,11 +331,11 @@ pub extern "C" fn js_child_process_get_process_status(handle_id_val: f64) -> *mu
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_kill_process(handle_id_val: f64) -> i32 {
     let handle_id = handle_id_val as u64;
-    if let Ok(mut registry) = PROCESS_REGISTRY.lock() {
-        if let Some(mut child) = registry.remove(&handle_id) {
-            let _ = child.kill();
-            return 1;
-        }
+    if let Ok(mut registry) = PROCESS_REGISTRY.lock()
+        && let Some(mut child) = registry.remove(&handle_id)
+    {
+        let _ = child.kill();
+        return 1;
     }
     0
 }

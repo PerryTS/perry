@@ -1,5 +1,5 @@
 // Representation-selection Phase 3b, #7034 §4: return-shape facts
-// (RFC docs/representation-selection-rfc.md §5.5-§5.7,
+// (internals/representation.md §12-§14,
 // collectors/ptr_shape_returns.rs).
 //
 // Behavioural guard for the two halves of the proof. Both must be BYTE-EXACT
@@ -22,7 +22,7 @@
 //     into a field whose constructor store was a plain finite number, read
 //     back by the caller — the caller never saw the producer's store,
 //  5. GC movement between the call and the field reads (the tagged-at-rest
-//     slot must be re-derived and rewritten, RFC §5.6),
+//     slot must be re-derived and rewritten, internals/representation.md §13),
 //  6. `finally` running after the return value is computed,
 //  7. producers that must NOT carry a fact: an aliased cache, a
 //     fall-through-to-undefined path, an indirect callee,
@@ -162,7 +162,7 @@ function readMixed(kind: number): string {
 // The churn must ESCAPE, or scalar replacement deletes it and the arena never
 // grows: measured, a 60 000-iteration loop over a non-escaping literal drives
 // ZERO collections, which would make every GC arm inert against this file
-// (#6942/#6946 — the failure mode `scripts/gc_repsel_matrix.sh` exists to
+// (#6942/#6946 — the failure mode `scripts/gc/gc_repsel_matrix.sh` exists to
 // report). The sink is module-level and periodically dropped, so the
 // allocations are genuinely live and then genuinely dead. Keep the budget in
 // sync with the matrix's liveness column.

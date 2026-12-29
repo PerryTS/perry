@@ -236,10 +236,8 @@ pub(crate) fn arm_crypto_hash_chain(
             // algorithm first, then the key.
             let is_hmac = create_method == "createHmac" || create_method == "Hmac";
             emit_validate_string_arg(ctx, &alg_box, if is_hmac { "hmac" } else { "algorithm" });
-            if is_hmac {
-                if let Some(kb) = &key_box_opt {
-                    emit_validate_crypto_key_arg(ctx, kb, "key");
-                }
+            if is_hmac && let Some(kb) = &key_box_opt {
+                emit_validate_crypto_key_arg(ctx, kb, "key");
             }
             let blk = ctx.block();
             let alg_handle = unbox_ffi_str_arg(blk, &alg_box);

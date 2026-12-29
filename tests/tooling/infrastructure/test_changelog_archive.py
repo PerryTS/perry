@@ -15,11 +15,16 @@ import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-FOLD = ROOT / "scripts" / "cut_release_notes.sh"
-GATE = ROOT / "scripts" / "check_changelog_archive.py"
-SOURCE = ROOT / "scripts" / "release_notes_source.sh"
+FOLD = ROOT / "scripts/release" / "cut_release_notes.sh"
+GATE = ROOT / "scripts/check" / "check_changelog_archive.py"
+SOURCE = ROOT / "scripts/release" / "release_notes_source.sh"
 
 ENTRIES = ("100-alpha.md", "9-beta.md", "unkeyed-slug.md")
+
+
+def remove_read_only(remove, path, _error):
+    os.chmod(path, 0o700)
+    remove(path)
 
 
 def run_script(script, args, root):
@@ -81,7 +86,8 @@ def git(root, *args):
 class ArchiveTest(unittest.TestCase):
     def fixture(self, entries=ENTRIES):
         root = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root)
+        # git makes its objects read-only, and Windows deletes no such file.
+        self.addCleanup(shutil.rmtree, root, onerror=remove_read_only)
         (root / "changelog.d").mkdir()
         (root / "changelog.d" / "README.md").write_text("# fragments\n")
         for name in entries:

@@ -163,7 +163,7 @@ pub(crate) unsafe fn try_overflow_own_overwrite(
 ) -> Result<f64, f64> {
     let k = crate::JSValue::from_bits(key.to_bits());
     let atom = if k.is_string() {
-        let p = k.as_string_ptr() as *const crate::StringHeader;
+        let p = k.as_string_ptr();
         if !crate::string::is_property_atom(p) {
             return Err(key);
         }
@@ -226,42 +226,42 @@ unsafe fn record_own_overwrite(
     if !record.object_kind().is_ordinary_layout() {
         return Some(false);
     }
-    if record.kind_is(shapes::ShapeObjectKind::Ordinary) {
-        if let Some(slot) = record.own_store_slot(key) {
-            let Some(slot) = slot else {
-                // Shape-proven absence cannot become an overwrite on another own-key lookup.
-                return Some(false);
-            };
-            // Attributes belong to the matched binding. An accessor,
-            // readonly intrinsic or private slot elsewhere on this shape
-            // cannot invalidate an ordinary writable property here.
-            if record.summary()
-                & (super::key_attrs::SUMMARY_BLOCKS_OVERWRITE | super::key_attrs::SUMMARY_PRIVATE)
-                != 0
-            {
-                let entry = super::key_attrs::keys_entry(
-                    record.keys() as usize as *const crate::ArrayHeader,
-                    slot as u32,
-                );
-                // An optional layout key is present while its slot holds a
-                // value (`key_view`, object model §3.2): overwriting it then
-                // is the plain overwrite of a writable data binding. While
-                // the slot holds the hole the key is absent and the store is
-                // an add, which this overwrite never makes.
-                if !super::key_attrs::entry_is_plain_writable_data(entry)
-                    || entry & super::key_attrs::ENTRY_OPTIONAL != 0
-                        && super::key_view::position_is_hole(obj, record.keys_view(), slot as u32)
-                {
-                    return Some(false);
-                }
-            }
-            let slot = super::key_attrs::key_storage_slot(
+    if record.kind_is(shapes::ShapeObjectKind::Ordinary)
+        && let Some(slot) = record.own_store_slot(key)
+    {
+        let Some(slot) = slot else {
+            // Shape-proven absence cannot become an overwrite on another own-key lookup.
+            return Some(false);
+        };
+        // Attributes belong to the matched binding. An accessor,
+        // readonly intrinsic or private slot elsewhere on this shape
+        // cannot invalidate an ordinary writable property here.
+        if record.summary()
+            & (super::key_attrs::SUMMARY_BLOCKS_OVERWRITE | super::key_attrs::SUMMARY_PRIVATE)
+            != 0
+        {
+            let entry = super::key_attrs::keys_entry(
                 record.keys() as usize as *const crate::ArrayHeader,
                 slot as u32,
-            ) as usize;
-            if store_proven_own_slot(obj, record, slot, value) {
-                return Some(true);
+            );
+            // An optional layout key is present while its slot holds a
+            // value (`key_view`, object model §3.2): overwriting it then
+            // is the plain overwrite of a writable data binding. While
+            // the slot holds the hole the key is absent and the store is
+            // an add, which this overwrite never makes.
+            if !super::key_attrs::entry_is_plain_writable_data(entry)
+                || entry & super::key_attrs::ENTRY_OPTIONAL != 0
+                    && super::key_view::position_is_hole(obj, record.keys_view(), slot as u32)
+            {
+                return Some(false);
             }
+        }
+        let slot = super::key_attrs::key_storage_slot(
+            record.keys() as usize as *const crate::ArrayHeader,
+            slot as u32,
+        ) as usize;
+        if store_proven_own_slot(obj, record, slot, value) {
+            return Some(true);
         }
     }
     None
@@ -1109,8 +1109,7 @@ unsafe fn array_bag_chain_blocks(bag: *mut ObjectHeader, key: &[u8]) -> bool {
     let array =
         crate::agent_ptrs::intrinsic_proto(super::builtin_proto::BuiltinProto::Array as usize);
     let word = (*array).parent_class_id;
-    if word >= shapes::SHAPE_ID_BASE
-        && word < super::layout_desc::UNSHADOWED_WORD_END
+    if (shapes::SHAPE_ID_BASE..super::layout_desc::UNSHADOWED_WORD_END).contains(&word)
         && super::prototype_chain::object_static_prototype(bag as usize)
             == Some(crate::value::js_nanbox_pointer(array as i64).to_bits())
     {

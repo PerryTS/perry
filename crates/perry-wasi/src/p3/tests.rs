@@ -90,11 +90,11 @@ fn async_wait_cancellation_releases_capacity_and_preserves_the_store() {
                 .await
                 .unwrap();
             assert!(started.elapsed() >= Duration::from_millis(5));
-            let mut zero = Box::pin(
+            let mut zero = std::pin::pin!(
                 <WasiClocks as monotonic_clock::HostWithStore<State>>::wait_for(&clock, 0),
             );
             assert!(poll_once(zero.as_mut()).await.unwrap().is_ok());
-            let mut past = Box::pin(
+            let mut past = std::pin::pin!(
                 <WasiClocks as monotonic_clock::HostWithStore<State>>::wait_until(&clock, 0),
             );
             assert!(poll_once(past.as_mut()).await.unwrap().is_ok());

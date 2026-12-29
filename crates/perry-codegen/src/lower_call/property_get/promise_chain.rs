@@ -50,8 +50,7 @@ pub(crate) fn try_lower_promise_chain_method(
                         args: inner_args,
                         ..
                     } | Expr::RegionCall { callee: inner_callee, args: inner_args, .. } = object
-                    {
-                        if let Expr::PropertyGet {
+                        && let Expr::PropertyGet {
                             object: inner_object,
                             property: inner_property, .. } = inner_callee.as_ref()
                         {
@@ -125,7 +124,6 @@ pub(crate) fn try_lower_promise_chain_method(
                                 );
                             }
                         }
-                    }
 
                     // #11789 sweep: the promise is held across the handler
                     // closures, each of which allocates.

@@ -507,10 +507,10 @@ fn validate_one_of_string(
     if jv.is_undefined() {
         return default_value.to_string();
     }
-    if let Some(value) = string_from_value(value) {
-        if allowed.iter().any(|allowed| value == *allowed) {
-            return value;
-        }
+    if let Some(value) = string_from_value(value)
+        && allowed.iter().any(|allowed| value == *allowed)
+    {
+        return value;
     }
     let expected = allowed
         .iter()
@@ -775,13 +775,11 @@ impl Default for SourceOptions {
 }
 
 fn source_options(options: f64, allow_string_filename: bool) -> SourceOptions {
-    if allow_string_filename {
-        if let Some(filename) = string_from_value(options) {
-            return SourceOptions {
-                filename,
-                ..SourceOptions::default()
-            };
-        }
+    if allow_string_filename && let Some(filename) = string_from_value(options) {
+        return SourceOptions {
+            filename,
+            ..SourceOptions::default()
+        };
     }
     let Some(options) = options_object_or_default(options) else {
         return SourceOptions::default();
@@ -1002,10 +1000,8 @@ fn context_from_arg(value: f64, arg_name: &str, options: ContextOptions) -> f64 
         throw_invalid_arg(&message);
     }
     let key = context_key(sandbox);
-    if !dont_contextify {
-        if let Some(existing) = owned_state::context_state(key) {
-            return f64::from_bits(existing.returned_bits);
-        }
+    if !dont_contextify && let Some(existing) = owned_state::context_state(key) {
+        return f64::from_bits(existing.returned_bits);
     }
     let state = new_context_state(sandbox, dont_contextify, options);
     let returned = f64::from_bits(state.returned_bits);

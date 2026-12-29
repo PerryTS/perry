@@ -108,10 +108,10 @@ fn assignment_named_evaluation_names_bare_identifier_rhs_functions() {
     );
 
     let names = closure_display_names(&module);
-    assert!(names.contains(&"arrow".to_string()), "{names:?}");
-    assert!(names.contains(&"fn".to_string()), "{names:?}");
-    assert!(names.contains(&"gen".to_string()), "{names:?}");
-    assert!(names.contains(&"cover".to_string()), "{names:?}");
+    assert!(names.iter().any(|i| i == "arrow"), "{names:?}");
+    assert!(names.iter().any(|i| i == "fn"), "{names:?}");
+    assert!(names.iter().any(|i| i == "gen"), "{names:?}");
+    assert!(names.iter().any(|i| i == "cover"), "{names:?}");
 }
 
 #[test]
@@ -127,9 +127,9 @@ fn assignment_named_evaluation_skips_non_identifier_lhs_and_sequence_rhs() {
     );
 
     let names = closure_display_names(&module);
-    assert!(!names.contains(&"fn".to_string()), "{names:?}");
-    assert!(!names.contains(&"xCover".to_string()), "{names:?}");
-    assert!(!names.contains(&"attr".to_string()), "{names:?}");
+    assert!(!names.iter().any(|i| i == "fn"), "{names:?}");
+    assert!(!names.iter().any(|i| i == "xCover"), "{names:?}");
+    assert!(!names.iter().any(|i| i == "attr"), "{names:?}");
 }
 
 #[test]
@@ -147,16 +147,10 @@ fn assignment_named_evaluation_names_anonymous_class_identifier_rhs_only() {
     // per-evaluation identity. NamedEvaluation is observable through `.name`,
     // so assert against the display-name metadata consumed by codegen.
     let class_names = class_display_names(&module);
-    assert!(class_names.contains(&"x".to_string()), "{class_names:?}");
-    assert!(class_names.contains(&"cls".to_string()), "{class_names:?}");
-    assert!(
-        !class_names.contains(&"xCls".to_string()),
-        "{class_names:?}"
-    );
-    assert!(
-        !class_names.contains(&"xCls2".to_string()),
-        "{class_names:?}"
-    );
+    assert!(class_names.iter().any(|i| i == "x"), "{class_names:?}");
+    assert!(class_names.iter().any(|i| i == "cls"), "{class_names:?}");
+    assert!(!class_names.iter().any(|i| i == "xCls"), "{class_names:?}");
+    assert!(!class_names.iter().any(|i| i == "xCls2"), "{class_names:?}");
 }
 
 #[test]

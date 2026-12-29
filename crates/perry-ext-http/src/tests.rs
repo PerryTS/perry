@@ -80,9 +80,15 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
             once: true,
         }],
     );
+    request_listeners.insert(
+        "response".to_string(),
+        vec![ClientEventListener {
+            callback: response_callback,
+            raw_wrapper: response_raw_wrapper,
+            once: true,
+        }],
+    );
     let request_handle = register_handle(ClientRequestHandle {
-        response_callback,
-        response_raw_wrapper,
         listeners: request_listeners,
         agent_key: "localhost::".to_string(),
         connection: crate::agent::Connection::Native,
@@ -136,10 +142,13 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     {
         let req = get_handle::<ClientRequestHandle>(request_handle)
             .expect("request handle should remain live");
-        assert_rewritten(response_callback, req.response_callback);
+        assert_rewritten(response_callback, req.listeners["response"][0].callback);
         assert_rewritten(request_socket, req.socket_handle);
         assert_rewritten(pool_agent, (req.pool_agent_bits & PTR_MASK) as i64);
-        assert_rewritten(response_raw_wrapper, req.response_raw_wrapper);
+        assert_rewritten(
+            response_raw_wrapper,
+            req.listeners["response"][0].raw_wrapper,
+        );
         assert_rewritten(request_listener, req.listeners["error"][0].callback);
         assert_rewritten(request_once_callback, req.listeners["timeout"][0].callback);
         assert_rewritten(
@@ -286,7 +295,7 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
 
     let mut pending = Vec::new();
     assert!(
-        client_surface::streaming_body_chunk_value(&[b'a'], Some("utf16le"), &mut pending, false,)
+        client_surface::streaming_body_chunk_value(b"a", Some("utf16le"), &mut pending, false,)
             .is_none()
     );
     let chunk =

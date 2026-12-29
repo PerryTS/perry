@@ -98,11 +98,11 @@ pub(super) fn reserve_constructor_stores(
         // field set, so a single lookup on the direct parent yields the complete chain.
         let mut inherited_field_names: std::collections::HashSet<String> =
             std::collections::HashSet::new();
-        if let Some(parent_name) = parent {
-            if let Some(parent_fields) = ctx.lookup_class_field_names(parent_name) {
-                for f in parent_fields {
-                    inherited_field_names.insert(f.clone());
-                }
+        if let Some(parent_name) = parent
+            && let Some(parent_fields) = ctx.lookup_class_field_names(parent_name)
+        {
+            for f in parent_fields {
+                inherited_field_names.insert(f.clone());
             }
         }
 
@@ -119,10 +119,10 @@ pub(super) fn reserve_constructor_stores(
         // Pull in accessor names from the parent chain. The parent's
         // registration stored the own+inherited union, so a single lookup
         // on the direct parent suffices.
-        if let Some(parent_name) = parent {
-            if let Some(parent_accessors) = ctx.lookup_class_accessor_names(parent_name) {
-                accessor_names.extend_from(parent_accessors);
-            }
+        if let Some(parent_name) = parent
+            && let Some(parent_accessors) = ctx.lookup_class_accessor_names(parent_name)
+        {
+            accessor_names.extend_from(parent_accessors);
         }
 
         // Own instance method names. A constructor `this.method = this.method.bind(this)`
@@ -168,11 +168,11 @@ pub(super) fn reserve_constructor_stores(
         // override, not a new own data field, or the field wins the
         // dynamic-dispatch lookup and instance reads see `undefined`
         // until the assignment statement runs.
-        if let Some(parent_name) = parent {
-            if let Some(parent_methods) = ctx.lookup_class_method_names(parent_name) {
-                for m in parent_methods {
-                    method_names.insert(m.clone());
-                }
+        if let Some(parent_name) = parent
+            && let Some(parent_methods) = ctx.lookup_class_method_names(parent_name)
+        {
+            for m in parent_methods {
+                method_names.insert(m.clone());
             }
         }
 
@@ -182,10 +182,10 @@ pub(super) fn reserve_constructor_stores(
         // (`constructor_store_keys`): the class's reservation order.
         let mut names: Vec<String> = Vec::new();
         for member in &class.body {
-            if let ast::ClassMember::Constructor(ctor) = member {
-                if let Some(ref body) = ctor.body {
-                    constructor_store_keys_of(Some(class), &body.stmts, &mut names);
-                }
+            if let ast::ClassMember::Constructor(ctor) = member
+                && let Some(ref body) = ctor.body
+            {
+                constructor_store_keys_of(Some(class), &body.stmts, &mut names);
             }
         }
         for fname in names {

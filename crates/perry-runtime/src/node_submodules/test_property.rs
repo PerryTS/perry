@@ -271,14 +271,13 @@ fn record_property_access(id: i64, access_type: &str, fallback: f64) -> f64 {
     PROPERTY_STATES.with(|states| {
         if let Some(state) = states.borrow_mut().iter_mut().find(|state| state.id == id) {
             state.accesses = accesses_value;
-            if let Some(access_index) = scheduled_index {
-                if let Some(index) = state
+            if let Some(access_index) = scheduled_index
+                && let Some(index) = state
                     .once
                     .iter()
                     .position(|once| once.access_index == access_index)
-                {
-                    state.once.remove(index);
-                }
+            {
+                state.once.remove(index);
             }
             state.access_count += 1;
         }

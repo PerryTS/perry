@@ -41,7 +41,8 @@ fn held(body: &str) -> String {
 /// rightly; a property descriptor's own values hold ⊤, its accessors.)
 #[test]
 fn an_absent_method_of_an_ordinary_builtin_object_is_final_after_a_computed_top_store() {
-    for make in ["Object.fromEntries([[process.argv[4] ?? 'q', 1]])"] {
+    {
+        let make = "Object.fromEntries([[process.argv[4] ?? 'q', 1]])";
         let src = held(&format!(
             "const j: any = {make};
              j.held = a;

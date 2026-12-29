@@ -770,7 +770,7 @@ fn span(e: &Expr) -> (u32, u32) {
 /// site no analysis recorded gets a `site` line with its reason, and each
 /// kind a `completeness` line: `hir` = `recorded` + `recordedThroughCopy`
 /// + `calleeOfCall` + `unrecorded`; `recordedNotInHir` (a recorded site
-/// with a source span that pairs with no HIR site) must be 0.
+///   with a source span that pairs with no HIR site) must be 0.
 pub(crate) fn census(
     modules: &[(&str, &Module)],
     sites: &[(usize, String, &'static str, u32)],
@@ -784,10 +784,10 @@ pub(crate) fn census(
         // Member reads in callee position belong to their call's record.
         let mut callees: FxHashSet<usize> = FxHashSet::default();
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {
-            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e {
-                if matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. }) {
-                    callees.insert(&**callee as *const Expr as usize);
-                }
+            if let Expr::Call { callee, .. } | Expr::CallSpread { callee, .. } = e
+                && matches!(**callee, Expr::PropertyGet { .. } | Expr::IndexGet { .. })
+            {
+                callees.insert(&**callee as *const Expr as usize);
             }
         });
         perry_hir::tdz_check::for_each_module_expr(m, &mut |e| {

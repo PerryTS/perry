@@ -270,10 +270,10 @@ fn url_encoding_constructor_brand(ctx: &LoweringContext, callee: &ast::Expr) -> 
             if let Some(ty) = class_type(name) {
                 return Some(ty);
             }
-            if let Some(resolved) = ctx.resolve_class_alias(name) {
-                if let Some(ty) = class_type(&resolved) {
-                    return Some(ty);
-                }
+            if let Some(resolved) = ctx.resolve_class_alias(name)
+                && let Some(ty) = class_type(&resolved)
+            {
+                return Some(ty);
             }
             ctx.lookup_native_module(name)
                 .and_then(|(module_name, method_name)| {
@@ -291,10 +291,10 @@ fn url_encoding_constructor_brand(ctx: &LoweringContext, callee: &ast::Expr) -> 
             if obj_name == "globalThis" && ctx.lookup_local("globalThis").is_none() {
                 return class_type(prop_name);
             }
-            if let Some(module_name) = ctx.lookup_builtin_module_alias(obj_name) {
-                if let Some(ty) = module_constructor_type(module_name, Some(prop_name)) {
-                    return Some(ty);
-                }
+            if let Some(module_name) = ctx.lookup_builtin_module_alias(obj_name)
+                && let Some(ty) = module_constructor_type(module_name, Some(prop_name))
+            {
+                return Some(ty);
             }
             if let Some((module_name, None)) = ctx.lookup_native_module(obj_name) {
                 return module_constructor_type(module_name, Some(prop_name));
@@ -639,12 +639,11 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
                 // `_ => Type::Any` catch-all below), so `m`'s for-of fell
                 // off the Map fast path and produced 0 iterations + raw
                 // pointer-bits keys.
-                if matches!(member.obj.as_ref(), ast::Expr::This(_)) {
-                    if let Some(class_name) = &ctx.current_class {
-                        if let Some(ty) = ctx.lookup_class_field_type(class_name, prop_name) {
-                            return ty.clone();
-                        }
-                    }
+                if matches!(member.obj.as_ref(), ast::Expr::This(_))
+                    && let Some(class_name) = &ctx.current_class
+                    && let Some(ty) = ctx.lookup_class_field_type(class_name, prop_name)
+                {
+                    return ty.clone();
                 }
                 let obj_ty = infer_type_from_expr(&member.obj, ctx);
                 match (&obj_ty, prop_name) {
@@ -1374,10 +1373,10 @@ fn method_return_may_depend_on_receiver_type(
     if known_receiver_method_name(method_name) {
         return true;
     }
-    if let ast::Expr::Ident(ident) = receiver {
-        if ident_has_known_static_method_return(ctx, ident.sym.as_ref(), method_name) {
-            return true;
-        }
+    if let ast::Expr::Ident(ident) = receiver
+        && ident_has_known_static_method_return(ctx, ident.sym.as_ref(), method_name)
+    {
+        return true;
     }
     expr_may_have_typed_receiver(receiver, ctx)
 }
@@ -1446,43 +1445,43 @@ pub(crate) fn infer_call_return_type(callee: &ast::Expr, ctx: &LoweringContext) 
                 {
                     return Type::Named("Readable".to_string());
                 }
-                if method_name == "open" {
-                    if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                        let namespace_is_fs_promises = matches!(
-                            ctx.lookup_native_module(obj.sym.as_ref()),
-                            Some((module, None)) if is_fs_promises_module(module)
-                        ) || ctx
-                            .lookup_builtin_module_alias(obj.sym.as_ref())
-                            .is_some_and(is_fs_promises_module);
-                        if namespace_is_fs_promises {
-                            return Type::Promise(Box::new(filehandle_type()));
-                        }
+                if method_name == "open"
+                    && let ast::Expr::Ident(obj) = member.obj.as_ref()
+                {
+                    let namespace_is_fs_promises = matches!(
+                        ctx.lookup_native_module(obj.sym.as_ref()),
+                        Some((module, None)) if is_fs_promises_module(module)
+                    ) || ctx
+                        .lookup_builtin_module_alias(obj.sym.as_ref())
+                        .is_some_and(is_fs_promises_module);
+                    if namespace_is_fs_promises {
+                        return Type::Promise(Box::new(filehandle_type()));
                     }
                 }
-                if method_name == "opendir" {
-                    if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                        let namespace_is_fs_promises = matches!(
-                            ctx.lookup_native_module(obj.sym.as_ref()),
-                            Some((module, None)) if is_fs_promises_module(module)
-                        ) || ctx
-                            .lookup_builtin_module_alias(obj.sym.as_ref())
-                            .is_some_and(is_fs_promises_module);
-                        if namespace_is_fs_promises {
-                            return Type::Promise(Box::new(dir_type()));
-                        }
+                if method_name == "opendir"
+                    && let ast::Expr::Ident(obj) = member.obj.as_ref()
+                {
+                    let namespace_is_fs_promises = matches!(
+                        ctx.lookup_native_module(obj.sym.as_ref()),
+                        Some((module, None)) if is_fs_promises_module(module)
+                    ) || ctx
+                        .lookup_builtin_module_alias(obj.sym.as_ref())
+                        .is_some_and(is_fs_promises_module);
+                    if namespace_is_fs_promises {
+                        return Type::Promise(Box::new(dir_type()));
                     }
                 }
-                if method_name == "opendirSync" {
-                    if let ast::Expr::Ident(obj) = member.obj.as_ref() {
-                        let namespace_is_fs = matches!(
-                            ctx.lookup_native_module(obj.sym.as_ref()),
-                            Some((module, None)) if is_fs_module(module)
-                        ) || ctx
-                            .lookup_builtin_module_alias(obj.sym.as_ref())
-                            .is_some_and(is_fs_module);
-                        if namespace_is_fs {
-                            return dir_type();
-                        }
+                if method_name == "opendirSync"
+                    && let ast::Expr::Ident(obj) = member.obj.as_ref()
+                {
+                    let namespace_is_fs = matches!(
+                        ctx.lookup_native_module(obj.sym.as_ref()),
+                        Some((module, None)) if is_fs_module(module)
+                    ) || ctx
+                        .lookup_builtin_module_alias(obj.sym.as_ref())
+                        .is_some_and(is_fs_module);
+                    if namespace_is_fs {
+                        return dir_type();
                     }
                 }
                 if method_name == "toString" {

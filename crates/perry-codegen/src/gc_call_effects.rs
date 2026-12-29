@@ -18,9 +18,9 @@
 //! exemption, each with its reason, are in `scripts/gc_call_effects/seeds.txt`):
 //!
 //! * `Leaf`      reaches no collector entry, poll, JS entry, unaudited
-//!               indirect call or unknown external symbol;
+//!   indirect call or unknown external symbol;
 //! * `AllocOnly` reaches a collector only through a collector entry point
-//!               (the allocation trigger), never JS or a poll;
+//!   (the allocation trigger), never JS or a poll;
 //! * `ThrowOnly` additionally reaches JS only through the throw funnel;
 //! * `Reenters`  everything else.
 //!
@@ -384,10 +384,9 @@ fn direct_callee_span(line: &str) -> Option<(&str, usize)> {
         trimmed.len() - rest.len()
     } else if let Some(pos) = trimmed.find(" = invoke ") {
         pos + " = invoke ".len()
-    } else if let Some(pos) = trimmed.find("call ") {
-        pos + "call ".len()
     } else {
-        return None;
+        let pos = trimmed.find("call ")?;
+        pos + "call ".len()
     };
     let tail = &trimmed[opcode..];
     let bytes = tail.as_bytes();
@@ -484,14 +483,13 @@ pub(crate) fn annotate_transitive_leaf_calls(
         return;
     }
     body.rewrite(|out, _, line| {
-        if let Op::Call(site) = line.op {
-            if let (false, false, Some(callee), Some(at)) =
+        if let Op::Call(site) = line.op
+            && let (false, false, Some(callee), Some(at)) =
                 (site.asm, site.leaf, site.callee, site.args_end)
-            {
-                let callee = out.body().global(callee);
-                if callee.is_some_and(|callee| known_leaf_callees.contains(callee)) {
-                    return out.push_leaf_marked(line, at);
-                }
+        {
+            let callee = out.body().global(callee);
+            if callee.is_some_and(|callee| known_leaf_callees.contains(callee)) {
+                return out.push_leaf_marked(line, at);
             }
         }
         out.keep(line);
@@ -936,7 +934,7 @@ mod tests {
         let calls_throwing = void_function("calls_throwing", &["throwing"]);
         let functions = [&leaf, &guarded, &calls_guarded, &throwing, &calls_throwing];
 
-        let silent = super::frame_silent_functions(&test_effects(), &functions);
+        let silent = super::frame_silent_functions(test_effects(), &functions);
         for name in ["leaf", "guarded", "calls_guarded"] {
             assert!(
                 silent.contains(name),

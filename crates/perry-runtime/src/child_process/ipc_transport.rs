@@ -260,14 +260,14 @@ impl Read for IpcStream {
         if buf.is_empty() {
             return Ok(0);
         }
-        if self.read_remaining == 0 {
-            if let Err(error) = self.begin_read_frame() {
-                return if error.kind() == io::ErrorKind::UnexpectedEof {
-                    Ok(0)
-                } else {
-                    Err(error)
-                };
-            }
+        if self.read_remaining == 0
+            && let Err(error) = self.begin_read_frame()
+        {
+            return if error.kind() == io::ErrorKind::UnexpectedEof {
+                Ok(0)
+            } else {
+                Err(error)
+            };
         }
         let len = buf.len().min(self.read_remaining as usize);
         let read = self.raw_io(buf.as_mut_ptr(), len, false)?;

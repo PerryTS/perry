@@ -522,17 +522,16 @@ pub fn export_cert_from_keychain(
         if !line.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        if let Some(quote_start) = line.find('"') {
-            if let Some(quote_end) = line.rfind('"') {
-                if quote_end > quote_start {
-                    let name = &line[quote_start + 1..quote_end];
-                    let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
-                    let hash_end = line.find(" \"").unwrap_or(line.len());
-                    if hash_end > after_paren {
-                        let hash = line[after_paren..hash_end].trim().to_string();
-                        identities.push((hash, name.to_string()));
-                    }
-                }
+        if let Some(quote_start) = line.find('"')
+            && let Some(quote_end) = line.rfind('"')
+            && quote_end > quote_start
+        {
+            let name = &line[quote_start + 1..quote_end];
+            let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
+            let hash_end = line.find(" \"").unwrap_or(line.len());
+            if hash_end > after_paren {
+                let hash = line[after_paren..hash_end].trim().to_string();
+                identities.push((hash, name.to_string()));
             }
         }
     }
@@ -671,9 +670,9 @@ pub fn create_p12_from_cert_content(
     p12_password: &str,
     display_name: &str,
 ) -> Result<String> {
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
 
-    let cert_der = perry_base64::engine::general_purpose::STANDARD
+    let cert_der = perry_codec::base64::engine::general_purpose::STANDARD
         .decode(cert_content_b64)
         .context("Failed to decode certificate from Apple")?;
 
@@ -681,7 +680,7 @@ pub fn create_p12_from_cert_content(
     let cert_pem_path = p12_output_path.with_extension("cer.pem");
     let cert_pem = format!(
         "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
-        perry_base64::engine::general_purpose::STANDARD
+        perry_codec::base64::engine::general_purpose::STANDARD
             .encode(&cert_der)
             .as_bytes()
             .chunks(76)

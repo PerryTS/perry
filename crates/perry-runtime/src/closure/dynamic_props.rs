@@ -381,10 +381,10 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     // SAFETY: `ptr` is a proven, live closure cell.
     unsafe { crate::object::birth_unborn_family_of(ptr) };
     if let Some(proto_bits) = closure_static_prototype(ptr) {
-        if prop == "__proto__" {
-            if let Some(v) = inherited_dunder_proto(proto_bits) {
-                return v;
-            }
+        if prop == "__proto__"
+            && let Some(v) = inherited_dunder_proto(proto_bits)
+        {
+            return v;
         }
         if let Some(v) = closure_proto_chain_get(ptr, proto_bits, prop, key) {
             return v;

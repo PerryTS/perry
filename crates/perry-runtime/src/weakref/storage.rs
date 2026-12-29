@@ -375,7 +375,7 @@ pub(crate) unsafe fn grow(map: crate::gc::RuntimeHandle<'_>) -> *mut WeakStorage
     // A1_UNPROVEN: record-first: WeakRef holder layout word (kind-A/B question for S0f).
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(owner as *mut _));
     let bits = JSValue::pointer(fresh.cast()).bits();
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state) as *const u64);
+    crate::gc::satb_pre_store(std::ptr::addr_of!((*meta).native_state));
     (*meta).native_state = bits;
     crate::gc::runtime_write_barrier_slot(
         meta as usize,

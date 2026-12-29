@@ -69,8 +69,10 @@ fn request(owner: f64, upgrade: bool, port: u16, secure: bool, callback: i64) ->
     });
     let listener = crate::ClientEventListener::persistent(callback);
     let request = perry_ffi::register_handle(ClientRequestHandle {
-        response_callback: if upgrade { 0 } else { callback },
-        listeners: HashMap::from_iter(upgrade.then(|| ("upgrade".into(), vec![listener]))),
+        listeners: HashMap::from([(
+            if upgrade { "upgrade" } else { "response" }.into(),
+            vec![listener],
+        )]),
         out: crate::client_stream::Outgoing::new(raw_headers, false),
         agent_key: format!("127.0.0.1:{port}:"),
         connection: crate::agent::Connection::Native,

@@ -387,7 +387,7 @@ fn create_import_function(import_value: f64, name: &str) -> f64 {
         2,
     ));
     let closure_ptr = closure.get_raw_mut_ptr::<ClosureHeader>();
-    let import_ptr = heap_object_ptr(import.get_nanbox_f64()).unwrap_or(std::ptr::null_mut());
+    let import_ptr = heap_object_ptr(import.get_nanbox_f64()).unwrap_or_default();
     crate::closure::closure_set_capture_ref(closure_ptr, 0, import_ptr as i64);
     crate::closure::js_closure_set_capture_f64(
         closure_ptr,
@@ -798,10 +798,10 @@ pub extern "C" fn js_wasi_start(
     });
     let exit = WASI_EXIT_CODE.with(|slot| slot.replace(previous_exit));
     if let Err(error) = outcome {
-        if host::is_exit_marker(error.value()) {
-            if let Some(code) = exit {
-                return code as u32 as f64;
-            }
+        if host::is_exit_marker(error.value())
+            && let Some(code) = exit
+        {
+            return code as u32 as f64;
         }
         crate::exception::rethrow_caught(error);
     }
@@ -1021,10 +1021,10 @@ fn finalize_memory_option(options: f64) -> f64 {
 
 fn import_from_closure(this: crate::closure::JsThis, closure: *const ClosureHeader) -> f64 {
     let this = this.as_f64();
-    if let Some(obj) = heap_object_ptr(this) {
-        if is_wasi_import_object(obj) {
-            return this;
-        }
+    if let Some(obj) = heap_object_ptr(this)
+        && is_wasi_import_object(obj)
+    {
+        return this;
     }
     ptr_value(crate::closure::closure_capture_ref(closure, 0) as *mut ObjectHeader)
 }

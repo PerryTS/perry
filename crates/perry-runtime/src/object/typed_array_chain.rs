@@ -151,7 +151,7 @@ pub(crate) unsafe fn builtin_set_receiver(recv: f64) -> Option<*mut TypedArrayHe
     let (_, kind_proto) = default_chain(addr)?;
     let ta_proto = typed_array_prototype()?;
     let key = b"set";
-    if own_data(kind_proto, key)? != None
+    if own_data(kind_proto, key)?.is_some()
         || prototype_link(kind_proto)? != POINTER_TAG | ta_proto as u64
     {
         return None;

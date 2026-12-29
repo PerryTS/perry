@@ -398,17 +398,17 @@ pub(crate) fn install(
     {
         let c: &FnCtx<'_> = ctx;
         crate::collectors::for_each_expr_in_stmts(body, &mut |e| {
-            if let Some((id, offset)) = site(e) {
-                if let Some(kind) = super::typed_element::hold_site_kind(c, offset) {
-                    // A site that may receive a view (R-TA-VIEW) makes the
-                    // hold a view hold (`emit_compute_view`).
-                    if c.wpfacts.ta_view_elements.contains(&offset) {
-                        views.insert(id);
-                    }
-                    let entry = kinds.entry(id).or_insert(Some(kind));
-                    if *entry != Some(kind) {
-                        *entry = None;
-                    }
+            if let Some((id, offset)) = site(e)
+                && let Some(kind) = super::typed_element::hold_site_kind(c, offset)
+            {
+                // A site that may receive a view (R-TA-VIEW) makes the
+                // hold a view hold (`emit_compute_view`).
+                if c.wpfacts.ta_view_elements.contains(&offset) {
+                    views.insert(id);
+                }
+                let entry = kinds.entry(id).or_insert(Some(kind));
+                if *entry != Some(kind) {
+                    *entry = None;
                 }
             }
         });
@@ -1064,25 +1064,23 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
             if call.is_none() && main_path_call(c, e) {
                 call = Some(format!("{e:?}").chars().take(160).collect());
             }
-            if let Some((id, offset)) = site(e) {
-                if let (Some(kind), Some((held_kind, hold))) = (
+            if let Some((id, offset)) = site(e)
+                && let (Some(kind), Some((held_kind, hold))) = (
                     super::typed_element::hold_site_kind(c, offset),
                     c.ta_held.get(&id),
-                ) {
-                    if *held_kind == kind
-                        && !candidates.iter().any(|(i, _)| *i == id)
-                        && !super::ta_resolve::is_resolved(c, id)
-                    {
-                        let mut hold = hold.clone();
-                        if hold.source.is_empty() {
-                            match local_home(c, id) {
-                                Some(slot) => hold.source = slot,
-                                None => return,
-                            }
-                        }
-                        candidates.push((id, hold));
+                )
+                && *held_kind == kind
+                && !candidates.iter().any(|(i, _)| *i == id)
+                && !super::ta_resolve::is_resolved(c, id)
+            {
+                let mut hold = hold.clone();
+                if hold.source.is_empty() {
+                    match local_home(c, id) {
+                        Some(slot) => hold.source = slot,
+                        None => return,
                     }
                 }
+                candidates.push((id, hold));
             }
         });
     }
@@ -1639,7 +1637,7 @@ fn call_in_line(t: &str) -> LineCall<'_> {
     }
     let callee = rest.match_indices('@').find_map(|(at, _)| {
         let name = &rest[at + 1..];
-        let end = name.find(|c: char| c == '(' || c == ' ' || c == ',')?;
+        let end = name.find(['(', ' ', ','])?;
         (name.as_bytes()[end] == b'(').then(|| &name[..end])
     });
     if callee.is_some_and(|c| c.starts_with("llvm.")) {

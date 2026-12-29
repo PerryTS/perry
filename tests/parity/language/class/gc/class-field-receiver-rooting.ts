@@ -32,7 +32,7 @@
 // asserts the stored values are never stale. The direct arms pin the existing
 // zero-cost repair; `Runner.run` pins the explicit compound-receiver repair.
 //
-// Verified directly against `scripts/gc_root_dominance_check.py` on this
+// Verified directly against `scripts/gc/gc_root_dominance_check.py` on this
 // exact shape (both `--stale-registers` and `--statepoints`, both lowerings):
 // zero hazards. See changelog.d/ for the full note.
 

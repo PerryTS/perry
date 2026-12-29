@@ -2,7 +2,7 @@ from collections import defaultdict
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/top_births'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts/debug/top_births'))
 
 from causal import expand
 NA=2**32-1

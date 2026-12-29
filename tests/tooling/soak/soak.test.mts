@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { SOAK_DAYS, addDaysIso, todayIso } from '../../../scripts/soak/constants.mts'
+import { SOAK_DAYS, addDaysIso, todayIso } from '../../../scripts/deps/soak/constants.mts'
 import {
   checkCargoConfig,
   checkCatalogParity,
@@ -21,7 +21,7 @@ import {
   parseDependabotBlocks,
   parseExcludeEntries,
   staleExcludes,
-} from '../../../scripts/soak/soak.mts'
+} from '../../../scripts/deps/soak/soak.mts'
 
 // A pin published yesterday is inside its window; one published long ago
 // has expired. Built relative to today so the tests never go stale.
@@ -134,7 +134,7 @@ test('catalog parity: entries after a blank line are still checked', () => {
 })
 
 test('taze config: window must be imported, not hand-copied', () => {
-  const good = "import { SOAK_DAYS } from './scripts/soak/constants.mts'\nexport default { maturityPeriod: SOAK_DAYS }\n"
+  const good = "import { SOAK_DAYS } from './scripts/deps/soak/constants.mts'\nexport default { maturityPeriod: SOAK_DAYS }\n"
   assert.equal(checkTazeConfig(good, 't').length, 0)
   assert.equal(checkTazeConfig('export default { maturityPeriod: 7 }\n', 't').length, 1)
   assert.equal(checkTazeConfig('export default {}\n', 't').length, 2)
@@ -239,7 +239,7 @@ test('main --check passes against the tracked repo surfaces', () => {
 // End to end through the entrypoint guard: the CLI must resolve as main
 // (realpath + file URL) and exit 0 on a clean tree.
 test('CLI: node soak.mts --check --quiet exits 0', () => {
-  const script = fileURLToPath(new URL('../../../scripts/soak/soak.mts', import.meta.url))
+  const script = fileURLToPath(new URL('../../../scripts/deps/soak/soak.mts', import.meta.url))
   const res = spawnSync(process.execPath, [script, '--check', '--quiet'], { encoding: 'utf8' })
   assert.equal(res.status, 0, res.stderr)
 })

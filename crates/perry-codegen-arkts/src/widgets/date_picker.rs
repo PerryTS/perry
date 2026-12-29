@@ -1,5 +1,4 @@
 // This module is part of the perry-codegen-arkts crate (issue #4772).
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 /// Issue #4772 — `DatePicker(year, month, onChange)` → ArkUI

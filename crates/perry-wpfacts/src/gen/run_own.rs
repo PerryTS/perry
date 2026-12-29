@@ -84,10 +84,11 @@ impl RunOwnLocals {
             match s {
                 Stmt::Let { id, init, .. } => {
                     let Some(e) = init else { continue };
-                    if refs.stays(*id) && !params.contains(id) {
-                        if let Some(own) = self.born(module, e, fresh) {
-                            self.locals.insert(*id, own);
-                        }
+                    if refs.stays(*id)
+                        && !params.contains(id)
+                        && let Some(own) = self.born(module, e, fresh)
+                    {
+                        self.locals.insert(*id, own);
                     }
                     if !runs_nothing(e, fresh) {
                         fresh = None;

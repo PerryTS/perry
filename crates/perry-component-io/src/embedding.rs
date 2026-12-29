@@ -522,7 +522,6 @@ unsafe extern "C" fn raw_socket<E: Embedding>(p: abi::Opaque, raw: *mut usize) -
                 turnloop::RawTransport::Fd(fd) => Ok(fd as usize),
                 #[cfg(windows)]
                 turnloop::RawTransport::Socket(socket) => Ok(socket),
-                #[allow(unreachable_patterns)]
                 _ => Err(invalid()),
             })?;
             Ok(())

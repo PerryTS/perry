@@ -739,8 +739,7 @@ fn budgeted_step() {
 /// An old two-key keys array nothing but the caller names.
 unsafe fn old_unreferenced_keys_array() -> *mut crate::array::ArrayHeader {
     let arr = crate::array::js_array_alloc(2);
-    let elements =
-        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+    let elements = crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader);
     for (i, name) in ["imm_restamp_a", "imm_restamp_b"].into_iter().enumerate() {
         elements.add(i).write(young_payload(name));
     }

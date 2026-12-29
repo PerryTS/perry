@@ -244,11 +244,11 @@ pub(crate) fn mark_rejection_handled(promise: *mut Promise) {
         if !t.unhandled.is_empty() {
             t.unhandled.retain(|p| *p != key);
         }
-        if !t.reported.is_empty() {
-            if let Some(pos) = t.reported.iter().position(|p| *p == key) {
-                t.reported.remove(pos);
-                t.pending_handled.push(key);
-            }
+        if !t.reported.is_empty()
+            && let Some(pos) = t.reported.iter().position(|p| *p == key)
+        {
+            t.reported.remove(pos);
+            t.pending_handled.push(key);
         }
     });
 }

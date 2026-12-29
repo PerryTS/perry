@@ -6,34 +6,34 @@ pub fn rewrite_expr(expr: &mut Expr) {
     // Match the exact `{value: V, done: bool}` shape and replace
     // BEFORE recursing — once we've rewritten, the children are
     // already visited inside the new IterResultSet's child expression.
-    if let Expr::Object(props) = expr {
-        if props.len() == 2 {
-            let has_value = props.iter().any(|(k, _)| k == "value");
-            let has_done = props.iter().any(|(k, _)| k == "done");
-            if has_value && has_done {
-                // Resolve done to a literal bool.
-                let done_expr = props
+    if let Expr::Object(props) = expr
+        && props.len() == 2
+    {
+        let has_value = props.iter().any(|(k, _)| k == "value");
+        let has_done = props.iter().any(|(k, _)| k == "done");
+        if has_value && has_done {
+            // Resolve done to a literal bool.
+            let done_expr = props
+                .iter()
+                .find(|(k, _)| k == "done")
+                .map(|(_, v)| v.clone())
+                .unwrap();
+            let done_bool = match &done_expr {
+                Expr::Bool(b) => Some(*b),
+                _ => None,
+            };
+            if let Some(done_b) = done_bool {
+                let mut value_expr = props
                     .iter()
-                    .find(|(k, _)| k == "done")
+                    .find(|(k, _)| k == "value")
                     .map(|(_, v)| v.clone())
                     .unwrap();
-                let done_bool = match &done_expr {
-                    Expr::Bool(b) => Some(*b),
-                    _ => None,
-                };
-                if let Some(done_b) = done_bool {
-                    let mut value_expr = props
-                        .iter()
-                        .find(|(k, _)| k == "value")
-                        .map(|(_, v)| v.clone())
-                        .unwrap();
-                    // Recurse INTO the value expression first so nested
-                    // iter-result allocs (rare but possible inside
-                    // user-side returns) are also rewritten.
-                    rewrite_expr(&mut value_expr);
-                    *expr = Expr::IterResultSet(Box::new(value_expr), done_b);
-                    return;
-                }
+                // Recurse INTO the value expression first so nested
+                // iter-result allocs (rare but possible inside
+                // user-side returns) are also rewritten.
+                rewrite_expr(&mut value_expr);
+                *expr = Expr::IterResultSet(Box::new(value_expr), done_b);
+                return;
             }
         }
     }

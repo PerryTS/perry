@@ -1,4 +1,3 @@
-#![allow(clippy::too_many_arguments)]
 use crate::*;
 
 pub(crate) fn collect_state_bindings(init: &[Stmt]) -> HashMap<LocalId, StateBinding> {
@@ -100,12 +99,11 @@ pub(crate) fn collect_visibility_bindings(module: &Module) -> HashMap<LocalId, V
     // intentionally skip (the runtime branch only fires after main()
     // returns control to ArkUI in the harvest model anyway).
     for stmt in &module.init {
-        if let Stmt::Expr(e) = stmt {
-            if let Some((target_id, hide)) = extract_widget_set_hidden_literal(e) {
-                if let Some(binding) = map.get_mut(&target_id) {
-                    binding.initial_hidden = hide;
-                }
-            }
+        if let Stmt::Expr(e) = stmt
+            && let Some((target_id, hide)) = extract_widget_set_hidden_literal(e)
+            && let Some(binding) = map.get_mut(&target_id)
+        {
+            binding.initial_hidden = hide;
         }
     }
 

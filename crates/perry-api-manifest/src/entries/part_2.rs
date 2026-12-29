@@ -740,6 +740,7 @@ pub(crate) const API_MANIFEST_PART_2: &[ApiEntry] = &[
         TypeSpec::Any,
     ),
     property("readline", "promises"),
+    class("readline", "Interface"),
     method("readline", "clearLine", false, None),
     method("readline", "clearScreenDown", false, None),
     method("readline", "cursorTo", false, None),

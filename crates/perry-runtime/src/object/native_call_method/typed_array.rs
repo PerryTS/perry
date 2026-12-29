@@ -72,7 +72,7 @@ pub(crate) unsafe fn typed_array_method_tower(
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.
-            let cmp = if args.len() >= 1 {
+            let cmp = if !args.is_empty() {
                 crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
@@ -86,7 +86,7 @@ pub(crate) unsafe fn typed_array_method_tower(
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "toSorted" => {
-            let cmp = if args.len() >= 1 {
+            let cmp = if !args.is_empty() {
                 crate::array::js_validate_array_comparator(args.at(0))
                     as *const crate::closure::ClosureHeader
             } else {
@@ -344,7 +344,7 @@ pub(crate) unsafe fn typed_array_method_tower(
                     n.trunc() as i32
                 }
             };
-            let start = if args.len() >= 1 {
+            let start = if !args.is_empty() {
                 to_idx(args.at(0))
             } else {
                 0
@@ -361,7 +361,7 @@ pub(crate) unsafe fn typed_array_method_tower(
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "subarray" => {
-            let (has_begin, begin) = if args.len() >= 1 {
+            let (has_begin, begin) = if !args.is_empty() {
                 (1, args.at(0))
             } else {
                 (0, f64::NAN)

@@ -51,12 +51,11 @@ unsafe extern "system" fn window_default_wnd_proc(
             let window_id = HWND_TO_WINDOW.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied());
             if let Some(wid) = window_id {
                 let root = WINDOW_ROOTS.with(|m| m.borrow().get(&wid).copied());
-                if let Some(root_handle) = root {
-                    if let Some(child_hwnd) = crate::widgets::get_hwnd(root_handle) {
+                if let Some(root_handle) = root
+                    && let Some(child_hwnd) = crate::widgets::get_hwnd(root_handle) {
                         let _ = MoveWindow(child_hwnd, 0, 0, width, height, true);
                         crate::layout::layout_widget(root_handle, width, height);
                     }
-                }
             }
             LRESULT(0)
         }
@@ -105,8 +104,8 @@ unsafe extern "system" fn window_default_wnd_proc(
                         break;
                     }
                     let parent_handle = crate::widgets::find_handle_by_hwnd(parent_hwnd);
-                    if parent_handle > 0 {
-                        if let (Some(color), Some(brush)) = (
+                    if parent_handle > 0
+                        && let (Some(color), Some(brush)) = (
                             crate::widgets::get_bg_color(parent_handle),
                             crate::widgets::get_bg_brush(parent_handle),
                         ) {
@@ -114,7 +113,6 @@ unsafe extern "system" fn window_default_wnd_proc(
                             SetBkMode(hdc, TRANSPARENT);
                             return LRESULT(brush.0 as isize);
                         }
-                    }
                     walk = parent_hwnd;
                 } else {
                     break;
@@ -134,17 +132,15 @@ unsafe extern "system" fn window_default_wnd_proc(
         WM_ERASEBKGND => {
             use windows::Win32::Graphics::Gdi::HDC;
             let window_id = HWND_TO_WINDOW.with(|m| m.borrow().get(&(hwnd.0 as isize)).copied());
-            if let Some(wid) = window_id {
-                if let Some(root) = WINDOW_ROOTS.with(|m| m.borrow().get(&wid).copied()) {
-                    if let Some(brush) = crate::widgets::get_bg_brush(root) {
+            if let Some(wid) = window_id
+                && let Some(root) = WINDOW_ROOTS.with(|m| m.borrow().get(&wid).copied())
+                    && let Some(brush) = crate::widgets::get_bg_brush(root) {
                         let hdc = HDC(wparam.0 as *mut _);
                         let mut rect = RECT::default();
                         let _ = GetClientRect(hwnd, &mut rect);
                         windows::Win32::Graphics::Gdi::FillRect(hdc, &rect, brush);
                         return LRESULT(1);
                     }
-                }
-            }
             crate::theme::erase_background(hwnd, HDC(wparam.0 as *mut _))
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),

@@ -489,7 +489,7 @@ fn qualify_effects(effects: &mut [RealmEffect], q: &dyn Fn(&str) -> String) {
         }
     }
     fn name(n: &mut Cow<'static, str>, q: &dyn Fn(&str) -> String) {
-        *n = Cow::Owned(q(&**n));
+        *n = Cow::Owned(q(n));
     }
     fn operand(o: &mut RealmOperand, q: &dyn Fn(&str) -> String) {
         match o {
@@ -696,10 +696,10 @@ pub fn validate(surfaces: &[HostSurface], realm: &dyn StaticRealm) -> Result<(),
                 ));
             }
         }
-        if s.realm.is_some() {
-            if let Some(other) = global_realm.replace(&s.provider) {
-                at(format!("realm.global is also set by provider {other}"));
-            }
+        if s.realm.is_some()
+            && let Some(other) = global_realm.replace(&s.provider)
+        {
+            at(format!("realm.global is also set by provider {other}"));
         }
     }
     if errors.is_empty() {
@@ -941,7 +941,6 @@ fn object(
 /// `construct` of object `o` (`HostConstruct`): on an interface object
 /// whose own `prototype` is its interface's prototype object; a
 /// constructor operation, or exactly the illegal constructor.
-#[allow(clippy::too_many_arguments)]
 fn construct(
     s: &HostSurface,
     o: &HostObject,
@@ -1062,7 +1061,6 @@ fn member(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn call(
     s: &HostSurface,
     at: &str,

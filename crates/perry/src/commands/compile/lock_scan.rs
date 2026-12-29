@@ -31,7 +31,6 @@ use super::{CompilationContext, is_android_target, windows_target_arch};
 /// running the full compile pipeline.
 pub fn collect_native_archives_for_lock(
     project_root: &Path,
-    _input: Option<&Path>,
     target: Option<&str>,
     format: OutputFormat,
 ) -> Result<Vec<crate::commands::perry_lock::ArchiveEntry>> {
@@ -47,37 +46,33 @@ pub fn collect_native_archives_for_lock(
     }
 
     for_each_native_library_package(&node_modules, &mut |pkg_dir, pkg_name| {
-        if let Some(manifest) = parse_native_library_manifest(pkg_dir, pkg_name, target)? {
-            if let Some(tc) = manifest.target_config.as_ref() {
-                if !tc.available {
-                    return Ok(());
+        if let Some(manifest) = parse_native_library_manifest(pkg_dir, pkg_name, target)?
+            && let Some(tc) = manifest.target_config.as_ref()
+        {
+            if !tc.available {
+                return Ok(());
+            }
+            if let Some(prebuilt) = tc.prebuilt.as_ref()
+                && prebuilt.exists()
+            {
+                archives.push(ArchiveEntry {
+                    package: manifest.module.clone(),
+                    target_key: derive_target_key(target),
+                    path: prebuilt.clone(),
+                });
+            }
+            for backend in &tc.backends {
+                if !backend.available {
+                    continue;
                 }
-                if let Some(prebuilt) = tc.prebuilt.as_ref() {
-                    if prebuilt.exists() {
-                        archives.push(ArchiveEntry {
-                            package: manifest.module.clone(),
-                            target_key: derive_target_key(target),
-                            path: prebuilt.clone(),
-                        });
-                    }
-                }
-                for backend in &tc.backends {
-                    if !backend.available {
-                        continue;
-                    }
-                    if let Some(prebuilt) = backend.prebuilt.as_ref() {
-                        if prebuilt.exists() {
-                            archives.push(ArchiveEntry {
-                                package: format!(
-                                    "{}:{}",
-                                    manifest.module,
-                                    backend.backend.as_str()
-                                ),
-                                target_key: derive_target_key(target),
-                                path: prebuilt.clone(),
-                            });
-                        }
-                    }
+                if let Some(prebuilt) = backend.prebuilt.as_ref()
+                    && prebuilt.exists()
+                {
+                    archives.push(ArchiveEntry {
+                        package: format!("{}:{}", manifest.module, backend.backend.as_str()),
+                        target_key: derive_target_key(target),
+                        path: prebuilt.clone(),
+                    });
                 }
             }
         }
@@ -196,27 +191,27 @@ pub(crate) fn run_lock_verify_for_compile(
             if !tc.available {
                 continue;
             }
-            if let Some(prebuilt) = tc.prebuilt.as_ref() {
-                if prebuilt.exists() {
-                    archives.push(ArchiveEntry {
-                        package: manifest.module.clone(),
-                        target_key: derive_target_key(target),
-                        path: prebuilt.clone(),
-                    });
-                }
+            if let Some(prebuilt) = tc.prebuilt.as_ref()
+                && prebuilt.exists()
+            {
+                archives.push(ArchiveEntry {
+                    package: manifest.module.clone(),
+                    target_key: derive_target_key(target),
+                    path: prebuilt.clone(),
+                });
             }
             for backend in &tc.backends {
                 if !backend.available {
                     continue;
                 }
-                if let Some(prebuilt) = backend.prebuilt.as_ref() {
-                    if prebuilt.exists() {
-                        archives.push(ArchiveEntry {
-                            package: format!("{}:{}", manifest.module, backend.backend.as_str()),
-                            target_key: derive_target_key(target),
-                            path: prebuilt.clone(),
-                        });
-                    }
+                if let Some(prebuilt) = backend.prebuilt.as_ref()
+                    && prebuilt.exists()
+                {
+                    archives.push(ArchiveEntry {
+                        package: format!("{}:{}", manifest.module, backend.backend.as_str()),
+                        target_key: derive_target_key(target),
+                        path: prebuilt.clone(),
+                    });
                 }
             }
         }
@@ -282,7 +277,7 @@ mod lock_integration_tests {
     fn collect_archives_no_node_modules() {
         let dir = tempfile::tempdir().unwrap();
         let archives =
-            collect_native_archives_for_lock(dir.path(), None, Some("macos"), OutputFormat::Json)
+            collect_native_archives_for_lock(dir.path(), Some("macos"), OutputFormat::Json)
                 .expect("succeeds with no deps");
         assert!(archives.is_empty());
     }
@@ -314,9 +309,8 @@ mod lock_integration_tests {
         )
         .unwrap();
 
-        let archives =
-            collect_native_archives_for_lock(project, None, Some("macos"), OutputFormat::Json)
-                .expect("scan");
+        let archives = collect_native_archives_for_lock(project, Some("macos"), OutputFormat::Json)
+            .expect("scan");
         assert_eq!(archives.len(), 1);
         assert_eq!(archives[0].package, "@bloom/engine");
         // Derived from host arch so the test passes on both arm64 Mac dev
@@ -361,7 +355,7 @@ mod lock_integration_tests {
         .unwrap();
 
         let mut archives =
-            collect_native_archives_for_lock(project, None, Some("linux"), OutputFormat::Json)
+            collect_native_archives_for_lock(project, Some("linux"), OutputFormat::Json)
                 .expect("scan");
         archives.sort_by(|a, b| a.package.cmp(&b.package));
 

@@ -47,11 +47,12 @@ pub(super) fn with_session<R>(session: i64, f: impl FnOnce(&mut H2Conn) -> R) ->
         )
     })?;
     // The borrow ends before writes, TLS processing, GC or event callbacks.
-    if !wire.is_empty() && socket.is_current() {
-        if net::write(socket.value(), &conn::joined(wire), 0).is_err() {
-            net::destroy(socket.value());
-            return Some(result);
-        }
+    if !wire.is_empty()
+        && socket.is_current()
+        && net::write(socket.value(), &conn::joined(wire), 0).is_err()
+    {
+        net::destroy(socket.value());
+        return Some(result);
     }
     if socket.is_current() {
         match deadline {
@@ -369,7 +370,6 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn listen(
     server_handle: i64,
     path: Option<&str>,

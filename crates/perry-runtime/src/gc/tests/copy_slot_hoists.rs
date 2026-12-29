@@ -40,9 +40,7 @@ fn weak_target_cleared_by_minor(sabotaged: bool) -> bool {
         js_gc_register_global_root(&mut root as *mut u64 as i64);
         assert!(
             unsafe {
-                crate::weakref::is_weak_holder_header(
-                    header_from_user_ptr(holder as *const u8) as *mut GcHeader
-                )
+                crate::weakref::is_weak_holder_header(header_from_user_ptr(holder as *const u8))
             },
             "premise: a WeakRef is a weak holder"
         );
@@ -87,7 +85,7 @@ fn remembering_fact_disagreements(sabotaged: bool) -> (usize, Vec<ParentRemember
         let (old, old_fields) = unsafe { alloc_old_test_object(2) };
         let (young, young_fields) = unsafe { alloc_nursery_test_object(2) };
         let malloc = alloc_tracked_test_symbol() as *mut u8;
-        let header = |user: *mut u8| unsafe { header_from_user_ptr(user) as *mut GcHeader };
+        let header = |user: *mut u8| unsafe { header_from_user_ptr(user) };
         let parents = [
             header(old as *mut u8),
             header(young as *mut u8),

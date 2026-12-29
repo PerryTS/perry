@@ -272,7 +272,7 @@ export interface ComposeService {
   /** Container image */
   image?: string;
   /** Explicit container name (required for cross-service DNS today — see
-   *  `docs/src/container/networking.md#cross-service-dns`) */
+   *  `docs/src/container/compose.md#networks`) */
   container_name?: string;
   /** Build configuration */
   build?: {

@@ -1478,10 +1478,10 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     // with neither through the builtin, which asks `_writev`.
     let write = scope
         .root_nanbox_f64(crate::runtime_state_key!(b"_write").read_value(stream.get_nanbox_f64()));
-    if user_hook_value(write.get_nanbox_f64()).is_none() {
-        if let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64()) {
-            write.set_nanbox_f64(hidden);
-        }
+    if user_hook_value(write.get_nanbox_f64()).is_none()
+        && let Some(hidden) = writable_hidden_write(stream.get_nanbox_f64())
+    {
+        write.set_nanbox_f64(hidden);
     }
     if !is_callable_value(write.get_nanbox_f64()) {
         throw_missing_stream_method("The _write() method is not implemented");

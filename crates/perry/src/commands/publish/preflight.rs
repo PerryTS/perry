@@ -78,7 +78,6 @@ pub(super) fn run_security_audit_step(
 
 /// Pre-flight validation for iOS App Store / TestFlight — detect common rejection reasons.
 /// Extracted from `run_async` (line ~1558) so the runner stays under the file-size cap.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ios_preflight_validation(
     ios_distribute: Option<&str>,
     provisioning_profile_path: Option<&str>,
@@ -110,26 +109,25 @@ pub(super) fn ios_preflight_validation(
                 if let Some(app_id_pos) = plist_xml.find("<key>application-identifier</key>") {
                     let after_key =
                         &plist_xml[app_id_pos + "<key>application-identifier</key>".len()..];
-                    if let Some(s_start) = after_key.find("<string>") {
-                        if let Some(s_end) = after_key.find("</string>") {
-                            let app_identifier = &after_key[s_start + "<string>".len()..s_end];
-                            // application-identifier is "TEAMID.bundle.id" — strip team prefix
-                            let profile_bundle_id = if let Some(dot_pos) = app_identifier.find('.')
-                            {
-                                &app_identifier[dot_pos + 1..]
-                            } else {
-                                app_identifier
-                            };
+                    if let Some(s_start) = after_key.find("<string>")
+                        && let Some(s_end) = after_key.find("</string>")
+                    {
+                        let app_identifier = &after_key[s_start + "<string>".len()..s_end];
+                        // application-identifier is "TEAMID.bundle.id" — strip team prefix
+                        let profile_bundle_id = if let Some(dot_pos) = app_identifier.find('.') {
+                            &app_identifier[dot_pos + 1..]
+                        } else {
+                            app_identifier
+                        };
 
-                            if profile_bundle_id != bundle_id && profile_bundle_id != "*" {
-                                errors.push(format!(
+                        if profile_bundle_id != bundle_id && profile_bundle_id != "*" {
+                            errors.push(format!(
                                     "Provisioning profile bundle ID mismatch:\n\
                                      \x20\x20  Profile: {} (from {})\n\
                                      \x20\x20  Project: {} (from perry.toml)\n\
                                      \x20\x20  Fix: Create a new provisioning profile for \"{}\" at developer.apple.com",
                                     app_identifier, profile_path, bundle_id, bundle_id
                                 ));
-                            }
                         }
                     }
                 }
@@ -137,58 +135,58 @@ pub(super) fn ios_preflight_validation(
                 // Check if profile has expired
                 if let Some(exp_pos) = plist_xml.find("<key>ExpirationDate</key>") {
                     let after_key = &plist_xml[exp_pos + "<key>ExpirationDate</key>".len()..];
-                    if let Some(d_start) = after_key.find("<date>") {
-                        if let Some(d_end) = after_key.find("</date>") {
-                            let expiry_str = &after_key[d_start + "<date>".len()..d_end];
-                            // ISO 8601 dates sort lexicographically; compare with rough "now"
-                            let now = {
-                                let d = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_secs();
-                                // Convert epoch seconds to YYYY-MM-DD (approx, good enough for comparison)
-                                let days = d / 86400;
-                                let years = 1970 + days / 365;
-                                let remaining_days = days % 365;
-                                let month = remaining_days / 30 + 1;
-                                let day = remaining_days % 30 + 1;
-                                format!("{:04}-{:02}-{:02}", years, month, day)
-                            };
-                            // Only compare date portion (first 10 chars)
-                            let expiry_date = if expiry_str.len() >= 10 {
-                                &expiry_str[..10]
-                            } else {
-                                expiry_str
-                            };
-                            let now_date = &now[..10];
-                            if expiry_date < now_date {
-                                errors.push(format!(
-                                    "Provisioning profile expired on {}.\n\
+                    if let Some(d_start) = after_key.find("<date>")
+                        && let Some(d_end) = after_key.find("</date>")
+                    {
+                        let expiry_str = &after_key[d_start + "<date>".len()..d_end];
+                        // ISO 8601 dates sort lexicographically; compare with rough "now"
+                        let now = {
+                            let d = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs();
+                            // Convert epoch seconds to YYYY-MM-DD (approx, good enough for comparison)
+                            let days = d / 86400;
+                            let years = 1970 + days / 365;
+                            let remaining_days = days % 365;
+                            let month = remaining_days / 30 + 1;
+                            let day = remaining_days % 30 + 1;
+                            format!("{:04}-{:02}-{:02}", years, month, day)
+                        };
+                        // Only compare date portion (first 10 chars)
+                        let expiry_date = if expiry_str.len() >= 10 {
+                            &expiry_str[..10]
+                        } else {
+                            expiry_str
+                        };
+                        let now_date = &now[..10];
+                        if expiry_date < now_date {
+                            errors.push(format!(
+                                "Provisioning profile expired on {}.\n\
                                      \x20\x20  Download a fresh profile from developer.apple.com",
-                                    expiry_date
-                                ));
-                            }
+                                expiry_date
+                            ));
                         }
                     }
                 }
 
                 // Extract and validate team ID matches
-                if let Some(expected_team) = apple_team_id {
-                    if let Some(team_pos) = plist_xml.find("<key>TeamIdentifier</key>") {
-                        let after_key = &plist_xml[team_pos + "<key>TeamIdentifier</key>".len()..];
-                        if let Some(s_start) = after_key.find("<string>") {
-                            if let Some(s_end) = after_key.find("</string>") {
-                                let profile_team = &after_key[s_start + "<string>".len()..s_end];
-                                if profile_team != expected_team {
-                                    errors.push(format!(
+                if let Some(expected_team) = apple_team_id
+                    && let Some(team_pos) = plist_xml.find("<key>TeamIdentifier</key>")
+                {
+                    let after_key = &plist_xml[team_pos + "<key>TeamIdentifier</key>".len()..];
+                    if let Some(s_start) = after_key.find("<string>")
+                        && let Some(s_end) = after_key.find("</string>")
+                    {
+                        let profile_team = &after_key[s_start + "<string>".len()..s_end];
+                        if profile_team != expected_team {
+                            errors.push(format!(
                                         "Provisioning profile team ID mismatch:\n\
                                          \x20\x20  Profile: {}\n\
                                          \x20\x20  Config:  {}\n\
                                          \x20\x20  Ensure the profile was created under the correct team",
                                         profile_team, expected_team
                                     ));
-                                }
-                            }
                         }
                     }
                 }
@@ -287,7 +285,6 @@ pub(super) fn ios_preflight_validation(
 
 /// Pre-flight validation for macOS App Store / Both distribution.
 /// Extracted from `run_async` (line ~1757) so the runner stays under the file-size cap.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn macos_preflight_validation(
     macos_distribute: Option<&str>,
     icon: Option<&str>,

@@ -86,7 +86,6 @@ static NEXT_MODULE_ID: AtomicU64 = AtomicU64::new(1);
 
 fn diagnostics_enabled() -> bool {
     std::env::var_os("PERRY_WASM_TRACE").is_some()
-        || std::env::var_os("PERRY_WASM_DIAGNOSTICS").is_some()
 }
 
 fn trace_module(module: &ModuleInner, event: &str) {
@@ -440,7 +439,7 @@ fn instantiate_with_import_callbacks(
                     import_kind,
                 )
             })
-            .unwrap_or(std::ptr::null_mut());
+            .unwrap_or_default();
         if !resolved.is_null() {
             let external = extern_in(resolved, module.0.generation).ok_or_else(|| {
                 WasmHostError::Link(format!(
@@ -476,10 +475,9 @@ fn instantiate_with_import_callbacks(
                         callback_module.as_str(),
                         "wasi_snapshot_preview1" | "wasi_unstable"
                     ) && callback_name == "proc_exit"
+                        && let Some(Val::I32(code)) = params.first()
                     {
-                        if let Some(Val::I32(code)) = params.first() {
-                            callback_exit_code.store(*code, Ordering::Relaxed);
-                        }
+                        callback_exit_code.store(*code, Ordering::Relaxed);
                     }
                     if let Some(callback) = import_callback {
                         let mut arg_kinds = Vec::with_capacity(params.len());
@@ -1213,7 +1211,6 @@ const JS_NULL_BITS: u64 = 0x7FFC_0000_0000_0002;
 
 /// Shared marshalling for both C call paths: decode the argument arrays, run
 /// the export, and encode the results into the caller's output arrays.
-#[allow(clippy::too_many_arguments)]
 fn call_export_c_abi(
     inst: &mut WasmInstanceHandle,
     index: usize,
@@ -1286,7 +1283,6 @@ fn call_export_c_abi(
 /// Call an export previously resolved by
 /// [`perry_wasm_host_instance_export_handle`].
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export_by_handle(
     inst: *mut WasmInstanceHandle,
     handle: usize,
@@ -1324,7 +1320,6 @@ pub extern "C" fn perry_wasm_host_call_export_by_handle(
 }
 
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub extern "C" fn perry_wasm_host_call_export(
     inst: *mut WasmInstanceHandle,
     name: *const c_char,

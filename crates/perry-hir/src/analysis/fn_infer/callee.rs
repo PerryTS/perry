@@ -261,12 +261,12 @@ pub(super) fn infer_callees(m: &Module, units: &[Unit<'_>]) -> CalleeFacts {
             ) =>
         {
             out.value_calls += 1;
-            if let Some(s) = val(callee, &st).ids() {
-                if s.iter().all(|c| matches!(c, CalleeId::Func(_))) {
-                    out.value_calls_resolved += 1;
-                    if s.len() == 1 {
-                        out.value_calls_single += 1;
-                    }
+            if let Some(s) = val(callee, &st).ids()
+                && s.iter().all(|c| matches!(c, CalleeId::Func(_)))
+            {
+                out.value_calls_resolved += 1;
+                if s.len() == 1 {
+                    out.value_calls_single += 1;
                 }
             }
         }

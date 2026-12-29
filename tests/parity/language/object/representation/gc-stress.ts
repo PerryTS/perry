@@ -2,8 +2,8 @@
 //
 // Every other file in the representation corpus is a small, fast correctness
 // test -- and measurably performs ZERO garbage collections, which makes every
-// GC env-var arm inert against it (see docs/representation-selection-rfc.md
-// 5.6 and issues #6942 / #6946). This file is the corpus member that actually
+// GC env-var arm inert against it (see internals/representation.md
+// §13 and issues #6942 / #6946). This file is the corpus member that actually
 // reaches the collector: each representation-selected local is held live
 // ACROSS escaping allocation churn, so a collection can land while the
 // representation's value is in flight.
@@ -15,7 +15,7 @@
 //   * the local is READ AFTER the churn call in the same iteration, so a
 //     collection at the allocation point must not have invalidated it.
 //
-// Keep the churn budget in sync with the harness: `scripts/gc_repsel_matrix.sh`
+// Keep the churn budget in sync with the harness: `scripts/gc/gc_repsel_matrix.sh`
 // reports how many GC cycles each arm actually drove (`PERRY_GC_TRACE=1`), and
 // this file is the corpus member expected to be LIVE. If a collector change
 // raises the trigger, this test silently stops collecting -- the harness

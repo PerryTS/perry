@@ -1,78 +1,59 @@
-# Introduction
+# Perry
 
-Perry is a native TypeScript compiler that compiles TypeScript source code directly to native executables. No JavaScript runtime, no JIT warmup, no V8 — your TypeScript compiles to a real binary.
+Perry compiles TypeScript and JavaScript to native programs. The result is one file that
+runs without Node.js and without a JavaScript engine inside. This book is for people who
+write programs with Perry, who connect native libraries to it, or who work on Perry
+itself.
 
 ```typescript
 {{#include ../examples/getting-started/intro_hello.ts}}
 ```
 
 ```bash
-$ perry hello.ts -o hello
-$ ./hello
-Hello from Perry!
+perry hello.ts -o hello
+./hello
 ```
 
-## Why Perry?
+## Where to start
 
-- **Native performance** — Compiles to machine code via LLVM. Integer-heavy code like Fibonacci runs 2x faster than Node.js.
-- **Real multi-threading** — `parallelMap` and `spawn` give you actual OS threads with compile-time safety. No isolates, no message passing overhead. [Something no JS runtime can do](threading/overview.md).
-- **Small binaries** — A hello world is ~300KB. Perry detects what runtime features you use and only links what's needed.
-- **Native UI** — Build desktop and mobile apps with declarative TypeScript that compiles to real AppKit, UIKit, GTK4, Win32, or DOM widgets.
-- **Terminal UI** — Build interactive CLIs with [ink-shape React hooks](tui/overview.md) (`useState`, `useEffect`, `useApp`) on a native cell-grid renderer. No Node, no reconciler — just a single static binary.
-- **7 targets** — macOS, iOS, Android, Windows, Linux, Web, and WebAssembly from the same source code.
-- **Familiar ecosystem** — Use npm packages like `fastify`, `mysql2`, `redis`, `bcrypt`, `lodash`, and more — compiled natively.
-- **Node.js compatibility** — ~95% behavioral parity with Node, including real (non-stub) implementations of `fs`, `http`/`https`/`http2`, `net`/`tls`, `crypto`, `stream`, `events`, `child_process`, `worker_threads`, `process`, and the WHATWG web globals. Against Node's own test suite (node v26), Perry passes ~97% of cases.
-- **Zero config** — Point Perry at a `.ts` (or `.js`) file and get a binary. No `tsconfig.json` required.
+- **New here?** [Install Perry](getting-started/installation.md), then write
+  [your first program](getting-started/hello-world.md).
+- **You have a Node.js program?** Read [Node.js modules](stdlib/node-modules.md) and
+  [npm packages](packages/porting.md), then run `perry check src/`.
+- **You want an app with windows and buttons?** See [Native UI](ui/overview.md) and the
+  [platforms](platforms/overview.md).
+- **You want to call C, Rust or Swift code?** See
+  [Native files](language/native-files.md) and
+  [native bindings](native-libraries/overview.md).
+- **You want to change Perry?** See [Architecture](contributing/architecture.md).
 
-## What Perry Compiles
+## What works
 
-Perry supports a practical subset of TypeScript:
+| | |
+|---|---|
+| Language | Most of TypeScript and JavaScript. [What works](language/supported-features.md) |
+| Node.js | Every built-in module can be imported; a few are partial. [Node.js modules](stdlib/node-modules.md) |
+| npm packages | Compiled from their JavaScript. [npm packages](packages/porting.md) |
+| Bun | The `Bun` object, with the APIs that Perry has. [Bun programs](cli/bun-platform.md) |
+| User interface | Native controls on desktop, phone, watch and TV; HTML on the web. [Native UI](ui/overview.md) |
+| Threads | Functions on all processor cores, checked while compiling. [Threads](threading/overview.md) |
+| Platforms | macOS, Windows, Linux, iOS, visionOS, tvOS, watchOS, Android, Wear OS, HarmonyOS, web, WASI. [Platforms](platforms/overview.md) |
 
-- Variables, functions, classes, enums, interfaces
-- Async/await, closures, generators
-- Destructuring, spread, template literals
-- Arrays, Maps, Sets, typed arrays
-- Regular expressions, JSON, Promises
-- Module imports/exports
-- Generic type erasure
+## What does not work
 
-Perry also compiles **plain JavaScript** — `.js`, `.cjs`, `.mjs`, and `.jsx`
-source files are parsed as JavaScript and lowered through the same native
-pipeline, so no TypeScript annotations are required. Dynamic JS patterns aren't
-all guaranteed, but most JavaScript projects compile and run.
+- Perry does not check types unless you ask for it with `--type-check`.
+- A program cannot load JavaScript files or plugins that were not there when you
+  compiled it.
+- The methods of built-in prototypes cannot be replaced, and decorators cannot replace
+  a class or a method.
+- Addons for V8 or NAN do not work. Node-API addons do, if you allow them.
 
-See [Supported Features](language/supported-features.md) for the complete list.
+[What does not work](language/limitations.md) has the full list with ways around it.
 
-## Quick Example: Native App
+## How it works
 
-```typescript
-{{#include ../examples/ui/counter.ts}}
-```
-
-```bash
-$ perry counter.ts -o counter
-$ ./counter  # Opens a native macOS/Windows/Linux window
-```
-
-This produces a ~3MB native app with real platform widgets — no Electron, no WebView.
-
-## How It Works
-
-```
-TypeScript (.ts)
-    ↓ Parse (SWC)
-    ↓ Lower to HIR
-    ↓ Transform (inline, closure conversion, async)
-    ↓ Codegen (LLVM)
-    ↓ Link (system linker)
-    ↓
-Native Executable
-```
-
-Perry uses [SWC](https://swc.rs/) for TypeScript parsing and [LLVM](https://llvm.org/) for native code generation. Types are erased at compile time (like `tsc`), and values are represented at runtime using NaN-boxing for efficient 64-bit tagged values.
-
-## Next Steps
-
-- [Install Perry](getting-started/installation.md)
-- [Write your first program](getting-started/hello-world.md)
-- [Build a native app](getting-started/first-app.md)
+Perry reads the source with [SWC](https://swc.rs/), analyzes the whole program,
+translates it to [LLVM](https://llvm.org/) and links the result with its own runtime,
+which holds the garbage collector, the event loop and the Node.js modules. Only the parts
+of the runtime that the program uses are linked. Types are not needed at run time, so
+they are removed.

@@ -178,7 +178,7 @@ impl Model {
             .unwrap_or(0);
         let succ_cap: usize = self.nodes.iter().map(|n| n.succ.capacity()).sum();
         let delta_cap = self.pending.retained_bytes() / std::mem::size_of::<u32>();
-        let big: usize = self.nodes.iter().filter(|n| n.pts.is_hashed()).count();
+        let big: usize = self.nodes.iter().filter(|n| n.pts.is_large()).count();
         let mut hubs: Vec<(usize, usize)> = self
             .nodes
             .iter()
@@ -285,14 +285,14 @@ impl Model {
             let mut rules = Vec::new();
             for &h in &hosts {
                 for c in self.nodes[h as usize].cons.iter() {
-                    if let Cons::FieldTruthy { key, test, dst } = *c {
-                        if dst == n {
-                            rules.push(format!(
-                                "fieldtruthy host {h} key {} test {test} (body {})",
-                                self.key_name(key),
-                                body(self, h)
-                            ));
-                        }
+                    if let Cons::FieldTruthy { key, test, dst } = *c
+                        && dst == n
+                    {
+                        rules.push(format!(
+                            "fieldtruthy host {h} key {} test {test} (body {})",
+                            self.key_name(key),
+                            body(self, h)
+                        ));
                     }
                 }
             }

@@ -136,7 +136,7 @@ mod tests {
         assert!(once(&format!("class /* a */ Leaf {body} {later}")).is_empty());
         // Layouts refuse a decorated class, found here or not.
         let decorated = once(&format!("@hold class Leaf {body} {later}"));
-        assert!(!decorated.contains(&"later".to_string()));
+        assert!(!decorated.iter().any(|i| i == "later"));
     }
 
     #[test]

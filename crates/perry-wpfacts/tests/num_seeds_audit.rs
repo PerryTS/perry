@@ -55,10 +55,10 @@ fn source_counts(root: &Path) -> BTreeMap<String, usize> {
                     n += 1;
                 }
                 depth += line.matches('{').count() as i64 - line.matches('}').count() as i64;
-                if let Some(d) = test_depth {
-                    if depth <= d {
-                        test_depth = None;
-                    }
+                if let Some(d) = test_depth
+                    && depth <= d
+                {
+                    test_depth = None;
                 }
             }
             if n > 0 {

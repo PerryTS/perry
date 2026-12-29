@@ -768,10 +768,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // Approved Node-API payloads are a relocatable authenticated sibling of
     // the executable. Run this even on a link-cache hit so a changed payload
     // refreshes distribution bytes without needlessly relinking the host.
-    if let Some(sidecar) = stage_native_addon_sidecar(&ctx, &exe_path, target.as_deref())? {
-        if matches!(format, OutputFormat::Text) {
-            println!("Wrote Node-API sidecar: {}", sidecar.display());
-        }
+    if let Some(sidecar) = stage_native_addon_sidecar(&ctx, &exe_path, target.as_deref())?
+        && matches!(format, OutputFormat::Text)
+    {
+        println!("Wrote Node-API sidecar: {}", sidecar.display());
     }
 
     platform_staging::stage(
@@ -788,10 +788,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if let Some(report) = &reach_report {
         report.finish(&exe_path)?;
     }
-    if let Some(report) = source_need {
-        if let Err(e) = report.finish(&exe_path) {
-            eprintln!("[source-need] warning: {e:#}");
-        }
+    if let Some(report) = source_need
+        && let Err(e) = report.finish(&exe_path)
+    {
+        eprintln!("[source-need] warning: {e:#}");
     }
 
     // Finish editing the executable before copying/sealing an app bundle.
@@ -860,10 +860,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         obj_fingerprints.iter().filter_map(Clone::clone).collect();
 
     emit_attestation_sidecar(&ctx, &exe_path, format);
-    if let Some(layout) = macos_bundle_layout.as_ref() {
-        if exe_path != layout.executable {
-            emit_attestation_sidecar(&ctx, &layout.executable, format);
-        }
+    if let Some(layout) = macos_bundle_layout.as_ref()
+        && exe_path != layout.executable
+    {
+        emit_attestation_sidecar(&ctx, &layout.executable, format);
     }
 
     print_binary_size(format, &exe_path);
@@ -876,7 +876,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // ahead-of-time-unsupported site that was compiled to a deferred runtime
     // error instead of blocking the build — runtime-unknown `eval(...)` /
     // `new Function(<dynamic body>)` and non-resolvable dynamic `import(...)`.
-    // Strict mode (`--strict-eval` / `--strict-dynamic-import` / `perry.eval =
+    // Strict mode (`--strict-dynamic-import` / `perry.eval =
     // "error"` / `perry.dynamicImport = "error"` / `perry.strict`) never reaches
     // here for a covered site — it fails the build earlier. Text format only
     // (JSON consumers get a clean machine-readable result on stdout).

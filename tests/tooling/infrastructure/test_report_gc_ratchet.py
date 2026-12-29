@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from scripts.report_gc_ratchet import MARKER, regression_rows, report, state_from
+from scripts.gc.report_gc_ratchet import MARKER, regression_rows, report, state_from
 
 REPO = "PerryTS/perry"
 TICK = chr(96)
@@ -158,14 +158,10 @@ class IncidentTests(unittest.TestCase):
             self.assertIsNotNone(match, f"workflow is missing job {job_id}")
             return match.group(1)
 
-        measurement = job_block("gc-ratchet__gc-ratchet")
-        reporting = job_block("gc-ratchet__report-main-result")
+        measurement = job_block("gc-ratchet")
+        reporting = job_block("gc-ratchet-report")
         self.assertNotIn("issues: write", measurement)
-        needs = re.search(
-            r"(?m)^    needs:\n((?:^      - [^\n]+\n)+)", reporting
-        )
-        self.assertIsNotNone(needs, "reporting job must declare its dependencies")
-        self.assertIn("- gc-ratchet__gc-ratchet", needs.group(1))
+        self.assertIn("    needs: [plan, gc-ratchet]\n", reporting)
         self.assertIn("issues: write", reporting)
         self.assertIn("always()", reporting)
         self.assertIn("refs/heads/main", reporting)

@@ -616,10 +616,10 @@ fn collect_closures_stmts<'a>(units: &mut Vec<Unit<'a>>, parent: Option<usize>, 
             Stmt::Expr(Expr::LocalSet(_, v)) if matches!(v.as_ref(), Expr::Closure { .. }) => None,
             _ => None,
         };
-        if let (Some(n), Some(u)) = (named, units.get_mut(first)) {
-            if u.name.is_empty() {
-                u.name = n.clone();
-            }
+        if let (Some(n), Some(u)) = (named, units.get_mut(first))
+            && u.name.is_empty()
+        {
+            u.name = n.clone();
         }
     }
 }
@@ -919,10 +919,10 @@ pub fn infer_module(m: &Module, cfg: InferConfig) -> ModuleInference {
             walk_stmts(u.body, &mut on_stmt, &mut on_expr);
         }
         for (id, f) in bound.into_iter().chain(bound_set) {
-            if let Some(prev) = closure_of_local.insert(id, f) {
-                if prev != f {
-                    reassigned.insert(id);
-                }
+            if let Some(prev) = closure_of_local.insert(id, f)
+                && prev != f
+            {
+                reassigned.insert(id);
             }
         }
         reassigned.extend(set_ids);
@@ -1030,10 +1030,10 @@ pub fn infer_module(m: &Module, cfg: InferConfig) -> ModuleInference {
         let mut seen: HashSet<LocalId> = HashSet::new();
         let mut multi: HashSet<LocalId> = HashSet::new();
         let mut on_stmt = |s: &Stmt| {
-            if let Stmt::Let { id, .. } = s {
-                if !seen.insert(*id) {
-                    multi.insert(*id);
-                }
+            if let Stmt::Let { id, .. } = s
+                && !seen.insert(*id)
+            {
+                multi.insert(*id);
             }
         };
         let mut on_expr = |_: &Expr| {};
@@ -1389,12 +1389,12 @@ fn collect_param_uses(units: &[Unit<'_>]) -> HashMap<LocalId, Vec<String>> {
                 } => (object.as_ref(), property),
                 _ => return,
             };
-            if let Expr::LocalGet(id) = object {
-                if ids.contains(id) {
-                    let v = out.entry(*id).or_default();
-                    if !v.contains(property) {
-                        v.push(property.clone());
-                    }
+            if let Expr::LocalGet(id) = object
+                && ids.contains(id)
+            {
+                let v = out.entry(*id).or_default();
+                if !v.contains(property) {
+                    v.push(property.clone());
                 }
             }
         };
@@ -1520,10 +1520,10 @@ fn round(cx: &Ctx<'_>, st: &State, m: &Module) -> State {
                     // is probably of that type (callee demand).
                     if let Some(ps) = st.params.get(&fid) {
                         for (a, t) in args.iter().zip(ps.iter()) {
-                            if let Expr::LocalGet(id) = a {
-                                if is_concrete(t) {
-                                    hint_v.push((*id, t.clone()));
-                                }
+                            if let Expr::LocalGet(id) = a
+                                && is_concrete(t)
+                            {
+                                hint_v.push((*id, t.clone()));
                             }
                         }
                     }
@@ -1537,18 +1537,18 @@ fn round(cx: &Ctx<'_>, st: &State, m: &Module) -> State {
             ) =>
             {
                 for (side, other) in [(left, right), (right, left)] {
-                    if let Expr::LocalGet(id) = side.as_ref() {
-                        if is_numeric(&ty_of(other, &env, cx)) {
-                            hint_v.push((*id, Type::Number));
-                        }
+                    if let Expr::LocalGet(id) = side.as_ref()
+                        && is_numeric(&ty_of(other, &env, cx))
+                    {
+                        hint_v.push((*id, Type::Number));
                     }
                 }
             }
             Expr::NewDynamic { callee, args, .. } => {
-                if let Expr::LocalGet(l) = callee.as_ref() {
-                    if let Some(fid) = cx.closure_of_local.get(l) {
-                        calls.push((*fid, args.iter().map(|a| ty_of(a, &env, cx)).collect()));
-                    }
+                if let Expr::LocalGet(l) = callee.as_ref()
+                    && let Some(fid) = cx.closure_of_local.get(l)
+                {
+                    calls.push((*fid, args.iter().map(|a| ty_of(a, &env, cx)).collect()));
                 }
             }
             Expr::New {
@@ -1666,10 +1666,10 @@ fn round(cx: &Ctx<'_>, st: &State, m: &Module) -> State {
                 if let Some(g) = &used {
                     t = narrow_to_use(&t, g);
                 }
-                if matches!(t, Type::Never) {
-                    if let Some(h) = hints.get(&p.id) {
-                        t = h.clone();
-                    }
+                if matches!(t, Type::Never)
+                    && let Some(h) = hints.get(&p.id)
+                {
+                    t = h.clone();
                 }
             }
             if matches!(t, Type::Never) {
@@ -1723,10 +1723,10 @@ fn unit_stats(cx: &Ctx<'_>, st: &State, ui: usize) -> FnStats {
             if is_receiver_concrete(&ty_of(o, &env, cx)) {
                 s.prop_ops_concrete += 1;
             }
-            if let Expr::LocalGet(id) = o {
-                if param_ids.contains(id) {
-                    hot.insert(*id);
-                }
+            if let Expr::LocalGet(id) = o
+                && param_ids.contains(id)
+            {
+                hot.insert(*id);
             }
         }
         let operands = match e {
@@ -1750,10 +1750,10 @@ fn unit_stats(cx: &Ctx<'_>, st: &State, ui: usize) -> FnStats {
                 s.arith_ops_concrete += 1;
             }
             for side in [l, r] {
-                if let Expr::LocalGet(id) = side.as_ref() {
-                    if param_ids.contains(id) {
-                        hot.insert(*id);
-                    }
+                if let Expr::LocalGet(id) = side.as_ref()
+                    && param_ids.contains(id)
+                {
+                    hot.insert(*id);
                 }
             }
         }

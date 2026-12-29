@@ -7,10 +7,10 @@ pub(super) fn should_exclude_file(path: &Path) -> bool {
     ];
     let name = path.file_name().unwrap_or_default().to_string_lossy();
 
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        if exclude_extensions.contains(&ext) {
-            return true;
-        }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && exclude_extensions.contains(&ext)
+    {
+        return true;
     }
     if name.starts_with('_')
         && path
@@ -204,14 +204,14 @@ pub(super) fn resolve_file_deps(project_dir: &Path) -> Vec<(String, PathBuf)> {
     for key in ["dependencies", "devDependencies"] {
         if let Some(obj) = pkg.get(key).and_then(|v| v.as_object()) {
             for (name, value) in obj {
-                if let Some(spec) = value.as_str() {
-                    if let Some(rel_path) = spec.strip_prefix("file:") {
-                        let resolved = project_dir.join(rel_path).canonicalize().ok();
-                        if let Some(abs_path) = resolved {
-                            if abs_path.is_dir() {
-                                deps.push((name.clone(), abs_path));
-                            }
-                        }
+                if let Some(spec) = value.as_str()
+                    && let Some(rel_path) = spec.strip_prefix("file:")
+                {
+                    let resolved = project_dir.join(rel_path).canonicalize().ok();
+                    if let Some(abs_path) = resolved
+                        && abs_path.is_dir()
+                    {
+                        deps.push((name.clone(), abs_path));
                     }
                 }
             }

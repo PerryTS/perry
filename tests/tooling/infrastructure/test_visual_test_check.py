@@ -5,15 +5,15 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts/run_visual_test_check.sh"
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/test/run_visual_test_check.sh"
 
 
 class VisualManifestTests(unittest.TestCase):
     def check_pair(self, labels, headings):
         with tempfile.TemporaryDirectory(prefix="visual-manifest-") as tmp:
             root = Path(tmp)
-            (root / "scripts").mkdir()
-            script = root / "scripts" / SCRIPT.name
+            (root / "scripts/test").mkdir(parents=True)
+            script = root / "scripts/test" / SCRIPT.name
             shutil.copyfile(SCRIPT, script)
             docs = root / "docs/examples/ui/styling"
             docs.mkdir(parents=True)

@@ -150,13 +150,13 @@ fn lower_read(ctx: &mut FnCtx<'_>, site: u32, read: &Expr, rest: bool) -> Result
     let held = tiers
         && crate::expr::index_get::field_base::servable(ctx, read).is_some_and(|s| agrees(s.rep));
     // PR-D: a loop that holds the field's element base serves the read.
-    if held {
-        if let Some(value) = crate::expr::index_get::field_base::try_lower_read(ctx, site, read)? {
-            if rest {
-                crate::expr::rest_elems::probe(ctx, "call", "held", site);
-            }
-            return Ok((value, true));
+    if held
+        && let Some(value) = crate::expr::index_get::field_base::try_lower_read(ctx, site, read)?
+    {
+        if rest {
+            crate::expr::rest_elems::probe(ctx, "call", "held", site);
         }
+        return Ok((value, true));
     }
     let floor = in_floor(ctx, site, read).filter(|f| tiers && agrees(f.2));
     let value = match floor {

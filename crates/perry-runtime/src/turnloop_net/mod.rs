@@ -827,11 +827,11 @@ pub fn timer_park(id: i64) -> NetResult<()> {
         return Ok(());
     };
     with_driver(|driver| {
-        if let Some(at) = driver.now().checked_add(PARK_AHEAD) {
-            if driver.timer_reset(handle, at) {
-                census::note_timer_park();
-                return Ok(());
-            }
+        if let Some(at) = driver.now().checked_add(PARK_AHEAD)
+            && driver.timer_reset(handle, at)
+        {
+            census::note_timer_park();
+            return Ok(());
         }
         // Expired, closing, or a clock near the end of its range: fall back to
         // the destroying path, which is what the caller asked for.
@@ -1255,10 +1255,10 @@ pub(crate) fn dispatch(completion: Completion) {
             #[cfg(windows)]
             with_driver(|driver| {
                 NET.with(|net| {
-                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id) {
-                        if entry.pipe_eof_timer.is_some() {
-                            let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
-                        }
+                    if let Some(entry) = net.borrow_mut().entries.get_mut(&id)
+                        && entry.pipe_eof_timer.is_some()
+                    {
+                        let _ = windows_pipe::arm_eof(driver, Name::Id(id), entry);
                     }
                 })
             });

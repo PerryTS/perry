@@ -61,7 +61,7 @@ pub(super) fn candidate(ctx: &FnCtx<'_>, callee: &Expr, argc: usize) -> Option<P
     if !captures.iter().all(|r| *r == TypedParamRep::F64) {
         return None;
     }
-    let public = crate::fn_info::closure_body_symbol(&ctx.strings.module_prefix(), body.func_id);
+    let public = crate::fn_info::closure_body_symbol(ctx.strings.module_prefix(), body.func_id);
     let typed = crate::codegen::typed_f64_closure_name(&public);
     let symbol = if captures.is_empty() {
         typed

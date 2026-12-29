@@ -2,7 +2,7 @@
 //! type, why, and whether the developer can do anything about it.
 //!
 //! Perry's speed comes from proving static types and selecting unboxed
-//! representations (`docs/representation-selection-rfc.md`). When a proof
+//! representations (`internals/representation.md`). When a proof
 //! fails the value stays NaN-boxed and the fast paths silently do not fire.
 //! Before this module the only way to find out *which* values failed was to
 //! read LLVM IR — which is how #7034 discovered, by accident, that
@@ -561,7 +561,6 @@ impl Entry {
     ///   of the site, so the ordinal already implies it, and a second
     ///   enforcement point that no sabotage can kill is how #7171 ended up
     ///   with four green holes in its first pass. One discriminant, one test.
-    #[allow(clippy::type_complexity)]
     fn dedup_key(
         &self,
     ) -> (
@@ -1162,7 +1161,6 @@ pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn select_typed(
     position: Position,
     name: &str,

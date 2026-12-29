@@ -535,7 +535,7 @@ unsafe fn annotate_source_tree(
     };
     let obj_type = gc_obj_type(ptr);
     let remember = || {
-        let index = containers.with_const_ptr(|array| crate::array::js_array_length(array));
+        let index = containers.with_const_ptr(crate::array::js_array_length);
         let grown = containers.with_mut_ptr(|array| {
             crate::array::js_array_push_f64(array, f64::from_bits(value.bits()))
         });

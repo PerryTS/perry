@@ -444,7 +444,6 @@ fn install_block_into(arena: &mut Arena, block: ArenaBlock) {
 /// Hand one page's finished run to the index, either DESCRIBED (untraced
 /// promotion — the parse can reconstruct it) or STORED (traced promotion — only
 /// the about-to-be-cleared marks know which objects are live).
-#[allow(clippy::too_many_arguments)]
 fn flush_page_run(
     describe: bool,
     page: usize,

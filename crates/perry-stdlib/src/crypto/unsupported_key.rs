@@ -25,7 +25,7 @@ struct Value<'a> {
 
 /// Takes the first DER value off `input`.
 fn next<'a>(input: &mut &'a [u8]) -> Option<Value<'a>> {
-    let all: &'a [u8] = *input;
+    let all: &'a [u8] = input;
     let (&tag, rest) = all.split_first()?;
     let (&first, rest) = rest.split_first()?;
     let (length, rest) = if first < 0x80 {
@@ -57,7 +57,7 @@ fn take<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
 }
 
 /// The content of the only value of `input`, when it has `tag`.
-fn only<'a>(mut input: &'a [u8], tag: u8) -> Option<&'a [u8]> {
+fn only(mut input: &[u8], tag: u8) -> Option<&[u8]> {
     take(&mut input, tag).filter(|_| input.is_empty())
 }
 
@@ -163,14 +163,14 @@ fn is_rsa_key(key: &[u8]) -> bool {
 }
 
 /// Whether `length` is that of an ML-DSA or ML-KEM key: the seed, the expanded
-/// key, both, or the expanded key with the public one, bare or as DER.
+/// key, or the expanded key with the public one, bare or as DER. Perry reads the
+/// form with seed and expanded key, so one that comes here does not match.
 fn is_ml_key(length: usize, seed: usize, expanded: usize, public: usize) -> bool {
     [
         seed,
         seed + 2,
         expanded,
         expanded + 4,
-        seed + expanded + 10,
         expanded + public + 4,
     ]
     .contains(&length)

@@ -366,10 +366,9 @@ mod tests {
             if line.contains("getelementptr inbounds i8, ptr %")
                 && line.trim_end().ends_with(|c: char| c.is_ascii_digit())
                 && line.contains(", i64 %")
+                && let Some(name) = line.trim().split(" = ").next()
             {
-                if let Some(name) = line.trim().split(" = ").next() {
-                    return name.trim_start_matches('%').to_string();
-                }
+                return name.trim_start_matches('%').to_string();
             }
         }
         panic!("no entry-address getelementptr in store block:\n{blk}");

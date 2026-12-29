@@ -62,10 +62,8 @@ fn build_and_run_android_impl(
 
     // Wear OS: overlay the watch form-factor onto the copied phone template
     // (manifest feature + standalone meta-data, Wear minSdk, androidx.wear dep).
-    if wear {
-        if let Err(e) = apply_wear_overlay(&build_dir, format) {
-            bail!("Failed to apply Wear OS template overlay: {}", e);
-        }
+    if wear && let Err(e) = apply_wear_overlay(&build_dir, format) {
+        bail!("Failed to apply Wear OS template overlay: {}", e);
     }
 
     // Create jniLibs directory and copy .so
@@ -90,7 +88,6 @@ fn build_and_run_android_impl(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if let Ok(entries) = std::fs::read_dir(staging_dir) {
-        let mut bundled = 0usize;
         for entry in entries.flatten() {
             let path = entry.path();
             // Only sibling `.so` files; the main output was already copied as
@@ -111,28 +108,19 @@ fn build_and_run_android_impl(
             };
             match std::fs::copy(&path, jni_dir.join(name)) {
                 Ok(_) => {
-                    bundled += 1;
                     if let OutputFormat::Text = format {
-                        println!("  Bundled companion library: {}", name.to_string_lossy());
+                        println!("  Added the library {}", name.to_string_lossy());
                     }
                 }
                 Err(e) => {
                     if let OutputFormat::Text = format {
                         println!(
-                            "Warning: failed to bundle companion library {}: {}",
+                            "Warning: could not add the library {}: {}",
                             name.to_string_lossy(),
                             e
                         );
                     }
                 }
-            }
-        }
-        if bundled > 0 {
-            if let OutputFormat::Text = format {
-                println!(
-                    "  Bundled {} companion .so into jniLibs/arm64-v8a (#1527)",
-                    bundled
-                );
             }
         }
     }
@@ -169,42 +157,41 @@ fn build_and_run_android_impl(
     // singleTop launch mode is also enabled so foreground URL deliveries
     // route through `onNewIntent` instead of relaunching the Activity.
     let manifest_path = build_dir.join("app/src/main/AndroidManifest.xml");
-    if manifest_path.exists() {
-        if let Err(e) = inject_android_deeplinks(&manifest_path, project_root, format) {
-            if let OutputFormat::Text = format {
-                println!("Warning: deep-link intent filters not applied: {}", e);
-            }
-        }
+    if manifest_path.exists()
+        && let Err(e) = inject_android_deeplinks(&manifest_path, project_root, format)
+        && let OutputFormat::Text = format
+    {
+        println!("Warning: could not add the deep links: {}", e);
     }
 
     // #1138 — write the configured Google Sign In server clientID
     // into a string resource the @perryts/google-auth Kotlin bridge
     // reads via R.string.google_auth_server_client_id.
-    if let Err(e) = inject_google_auth_android_resources(&build_dir, project_root, format) {
-        if let OutputFormat::Text = format {
-            println!(
-                "Warning: [google_auth] not applied to Android resources: {}",
-                e
-            );
-        }
+    if let Err(e) = inject_google_auth_android_resources(&build_dir, project_root, format)
+        && let OutputFormat::Text = format
+    {
+        println!("Warning: could not add the Google sign-in client ID: {}", e);
     }
 
     // #867 — inject the Google Mobile Ads `APPLICATION_ID` meta-data into
     // AndroidManifest.xml from `[ads].android_app_id` in perry.toml.
-    if let Err(e) = inject_ads_android_manifest(&build_dir, project_root, format) {
-        if let OutputFormat::Text = format {
-            println!("Warning: [ads] not applied to AndroidManifest.xml: {}", e);
-        }
+    if let Err(e) = inject_ads_android_manifest(&build_dir, project_root, format)
+        && let OutputFormat::Text = format
+    {
+        println!("Warning: could not add the Google Mobile Ads app ID: {}", e);
     }
 
     // #1138 — when `@perryts/google-auth` is installed under
     // node_modules, copy its `crate-android/kotlin/*.kt` sources
     // into the Gradle project + merge its declared gradle deps so
     // the Kotlin bridge compiles into the produced APK.
-    if let Err(e) = wire_native_lib_kotlin_sources(&build_dir, project_root, format) {
-        if let OutputFormat::Text = format {
-            println!("Warning: nativeLibrary Kotlin sources not wired: {}", e);
-        }
+    if let Err(e) = wire_native_lib_kotlin_sources(&build_dir, project_root, format)
+        && let OutputFormat::Text = format
+    {
+        println!(
+            "Warning: could not add the Kotlin code of the native libraries: {}",
+            e
+        );
     }
 
     // #1139 — build any [[widget]] entries declared in perry.toml
@@ -229,7 +216,7 @@ fn build_and_run_android_impl(
         Ok(n) if n > 0 => {
             if let OutputFormat::Text = format {
                 println!(
-                    "  Embedded {} Glance widget{} into the APK",
+                    "  Added {} home-screen widget{} to the app",
                     n,
                     if n == 1 { "" } else { "s" }
                 );
@@ -238,7 +225,7 @@ fn build_and_run_android_impl(
         Ok(_) => {}
         Err(e) => {
             if let OutputFormat::Text = format {
-                println!("Warning: Glance widget build path failed: {}", e);
+                println!("Warning: could not build the home-screen widgets: {}", e);
             }
         }
     }
@@ -256,8 +243,7 @@ fn build_and_run_android_impl(
         match wrapper_status {
             Ok(s) if s.success() => {}
             _ => bail!(
-                "Failed to generate Gradle wrapper. Install Gradle: brew install gradle\n\
-                 Or install Android Studio which includes Gradle."
+                "`gradle wrapper` failed; install Gradle (https://gradle.org/install) and try again"
             ),
         }
     }
@@ -273,7 +259,7 @@ fn build_and_run_android_impl(
     }
 
     if let OutputFormat::Text = format {
-        println!("Running Gradle assembleDebug...");
+        println!("Building the Android app...");
     }
 
     // Run gradle build. `gradlew` is `build_dir.join("gradlew")`, which is a
@@ -322,8 +308,8 @@ fn build_and_run_android_impl(
 ///      runs without a companion phone app.
 ///   3. `androidx.wear:wear` — pulls in `BoxInsetLayout` / swipe-to-dismiss so
 ///      round screens and the back gesture behave like a native Wear app.
-/// minSdk is also raised to 30 (Wear OS 3), the floor Google Play requires for
-/// watch APKs.
+///      minSdk is also raised to 30 (Wear OS 3), the floor Google Play requires for
+///      watch APKs.
 fn apply_wear_overlay(build_dir: &Path, format: OutputFormat) -> Result<()> {
     // --- AndroidManifest.xml ---
     let manifest_path = build_dir.join("app/src/main/AndroidManifest.xml");
@@ -435,7 +421,7 @@ pub fn inject_google_auth_android_resources(
     std::fs::write(res_dir.join("google_auth.xml"), xml)?;
 
     if let OutputFormat::Text = format {
-        println!("  google_auth: wrote res/values/google_auth.xml (#1138)");
+        println!("  Added the Google sign-in client ID to the app");
     }
     Ok(())
 }
@@ -519,7 +505,7 @@ pub fn inject_ads_android_manifest(
     std::fs::write(&manifest_path, updated)?;
 
     if let OutputFormat::Text = format {
-        println!("  ads: injected GoogleMobileAds APPLICATION_ID meta-data (#867)");
+        println!("  Added the Google Mobile Ads app ID to the app");
     }
     Ok(())
 }
@@ -690,7 +676,7 @@ pub fn wire_native_lib_kotlin_sources(
         && matches!(format, OutputFormat::Text)
     {
         println!(
-            "  nativeLibrary: wired {} Kotlin source(s) + {} gradle dep(s) + {} uses-feature(s)",
+            "  Added from native libraries: {} Kotlin file(s), {} Gradle package(s), {} device feature(s)",
             kotlin_copied,
             gradle_deps.len(),
             uses_features.len()

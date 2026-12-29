@@ -139,13 +139,13 @@ unsafe fn dispatch_string_iterator_method_inner(
     let iter_obj = || js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
     match method_name {
         "next" => {
-            if honor_override {
-                if let Some(result) = crate::object::call_overridden_iterator_next(
+            if honor_override
+                && let Some(result) = crate::object::call_overridden_iterator_next(
                     iter_obj(),
                     STRING_ITERATOR_CLASS_ID,
-                ) {
-                    return result;
-                }
+                )
+            {
+                return result;
             }
             let backing = f64::from_bits(js_object_get_field(iter_obj(), 0).bits());
             let arr_h = scope.root_nanbox_f64(backing);

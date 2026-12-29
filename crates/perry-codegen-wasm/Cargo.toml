@@ -10,11 +10,10 @@ workspace = true
 
 [dependencies]
 perry-hir.workspace = true
-perry-codegen-js.workspace = true
 perry-dispatch.workspace = true
 anyhow.workspace = true
 wasm-encoder = "0.258"
-perry-base64.workspace = true
+perry-codec.workspace = true
 
 [dev-dependencies]
 perry-parser.workspace = true

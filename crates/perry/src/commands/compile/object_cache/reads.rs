@@ -96,6 +96,10 @@ pub(crate) type KeptEntries = PassResults<(u64, Option<FileState>), (), Vec<Arc<
 
 /// What tells a file of entries apart from an earlier one of its name. Every
 /// writer renames a new file into place, so none changes under its state.
+///
+/// Without an inode, two files of one length written within one tick of the
+/// clock look the same. The entries of the earlier one still answer their
+/// questions or are not used: the module is compiled again, never wrongly.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FileState {
     len: u64,
@@ -128,7 +132,7 @@ impl FileState {
 type CachedObject = (PathBuf, Vec<String>, Vec<(u32, perry_codegen::BirthShape)>);
 
 impl ObjectCache {
-    fn told_path_for(&self, key: u64) -> Option<PathBuf> {
+    pub(super) fn told_path_for(&self, key: u64) -> Option<PathBuf> {
         self.cache_dir
             .as_ref()
             .map(|d| d.join(format!("{key:016x}.reads")))
@@ -199,10 +203,10 @@ impl ObjectCache {
                 }
             }
         }
-        if let Some(query) = changed {
-            if std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1") {
-                eprintln!("  • cache entry not reusable: key={key:016x} other answer to {query}");
-            }
+        if let Some(query) = changed
+            && std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1")
+        {
+            eprintln!("  • cache entry not reusable: key={key:016x} other answer to {query}");
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
         Ok(None)

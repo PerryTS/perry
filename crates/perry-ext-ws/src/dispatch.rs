@@ -145,7 +145,7 @@ fn string_arg(value: f64) -> *const StringHeader {
     if value.is_short_string() {
         value_string(value)
             .map(|s| alloc_string(&s).as_raw() as *const StringHeader)
-            .unwrap_or(std::ptr::null())
+            .unwrap_or_default()
     } else {
         value.as_string_ptr()
     }

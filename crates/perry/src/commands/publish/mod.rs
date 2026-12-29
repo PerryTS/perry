@@ -145,8 +145,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         toml::from_str(&content).context("Failed to parse perry.toml")?
     } else {
         bail!(
-            "No perry.toml found in {}. Run 'perry init' first.",
-            project_dir.display()
+            "No perry.toml found in {}. Run `perry init` first.",
+            crate::cli::paths::plain_paths(&project_dir.display().to_string())
         );
     };
 
@@ -254,10 +254,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
 
     // --- Resolve CPU baseline (#6125) — see resolve_build_march ---
     let build_march = resolve_build_march(args.march.as_deref(), config.build.as_ref());
-    if is_linux {
-        if let (OutputFormat::Text, Some(march)) = (&format, &build_march) {
-            println!("  CPU:       {} baseline", style(march).bold());
-        }
+    if is_linux && let (OutputFormat::Text, Some(march)) = (&format, &build_march) {
+        println!("  CPU:       {} baseline", style(march).bold());
     }
 
     // --- Resolve server URL ---
@@ -290,15 +288,15 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     };
 
     // Update perry.toml if version changed
-    if version != toml_version {
-        if let Ok(content) = fs::read_to_string(&perry_toml_path) {
-            let updated = content.replace(
-                &format!("version = \"{}\"", toml_version),
-                &format!("version = \"{}\"", version),
-            );
-            if updated != content {
-                fs::write(&perry_toml_path, &updated).ok();
-            }
+    if version != toml_version
+        && let Ok(content) = fs::read_to_string(&perry_toml_path)
+    {
+        let updated = content.replace(
+            &format!("version = \"{}\"", toml_version),
+            &format!("version = \"{}\"", version),
+        );
+        if updated != content {
+            fs::write(&perry_toml_path, &updated).ok();
         }
     }
 
@@ -546,11 +544,11 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             }
             save_config(&saved)?;
             // Re-read perry.toml since setup may have updated it
-            if let Ok(content) = fs::read_to_string(&perry_toml_path) {
-                if let Ok(reloaded) = toml::from_str::<PerryToml>(&content) {
-                    ios_distribute = reloaded.ios.as_ref().and_then(|i| i.distribute.clone());
-                    config = reloaded;
-                }
+            if let Ok(content) = fs::read_to_string(&perry_toml_path)
+                && let Ok(reloaded) = toml::from_str::<PerryToml>(&content)
+            {
+                ios_distribute = reloaded.ios.as_ref().and_then(|i| i.distribute.clone());
+                config = reloaded;
             }
             println!();
         }
@@ -798,10 +796,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     let provisioning_profile_b64 = if let Some(ref path_str) = provisioning_profile_path {
         let path = Path::new(path_str);
         if path.exists() {
-            use perry_base64::Engine;
+            use perry_codec::base64::Engine;
             let data = fs::read(path)
                 .with_context(|| format!("Failed to read provisioning profile: {path_str}"))?;
-            Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+            Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
         } else {
             None
         }
@@ -812,10 +810,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     let android_keystore_b64 = if let Some(ref path_str) = android_keystore_path {
         let path = Path::new(path_str);
         if path.exists() {
-            use perry_base64::Engine;
+            use perry_codec::base64::Engine;
             let data = fs::read(path)
                 .with_context(|| format!("Failed to read Android keystore: {path_str}"))?;
-            Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+            Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
         } else {
             None
         }
@@ -830,11 +828,11 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         } else if let Some(ref path_str) = apple_certificate_path {
             let path = Path::new(path_str);
             if path.exists() {
-                use perry_base64::Engine;
+                use perry_codec::base64::Engine;
                 let data = fs::read(path)
                     .with_context(|| format!("Failed to read .p12 certificate: {path_str}"))?;
                 (
-                    Some(perry_base64::engine::general_purpose::STANDARD.encode(&data)),
+                    Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)),
                     apple_certificate_password,
                 )
             } else {
@@ -858,10 +856,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             let cert_b64 = if let Some(ref path_str) = notarize_cert_path {
                 let path = Path::new(path_str);
                 if path.exists() {
-                    use perry_base64::Engine;
+                    use perry_codec::base64::Engine;
                     let data = fs::read(path)
                         .with_context(|| format!("Failed to read notarize .p12: {path_str}"))?;
-                    Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
                 } else {
                     None
                 }
@@ -899,10 +897,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let cert_b64 = if let Some(ref path_str) = installer_cert_path {
             let path = Path::new(path_str);
             if path.exists() {
-                use perry_base64::Engine;
+                use perry_codec::base64::Engine;
                 let data = fs::read(path)
                     .with_context(|| format!("Failed to read installer .p12: {path_str}"))?;
-                Some(perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                Some(perry_codec::base64::engine::general_purpose::STANDARD.encode(&data))
             } else {
                 None
             }
@@ -1029,10 +1027,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             {
                 println!("  Signing:   Google Cloud KMS (EV code signing)");
             }
-        } else if is_ios || is_macos || is_tvos || is_watchos {
-            if let Some(ref id) = apple_identity {
-                println!("  Signing:   {id}");
-            }
+        } else if (is_ios || is_macos || is_tvos || is_watchos)
+            && let Some(ref id) = apple_identity
+        {
+            println!("  Signing:   {id}");
         }
         if is_android && android_distribute.as_deref() == Some("playstore") {
             println!("  Distribute: Google Play");
@@ -1268,10 +1266,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     std::path::PathBuf::from(path_str)
                 };
                 if path.exists() {
-                    use perry_base64::Engine;
-                    fs::read(&path)
-                        .ok()
-                        .map(|data| perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    use perry_codec::base64::Engine;
+                    fs::read(&path).ok().map(|data| {
+                        perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)
+                    })
                 } else {
                     None
                 }
@@ -1285,10 +1283,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     std::path::PathBuf::from(path_str)
                 };
                 if path.exists() {
-                    use perry_base64::Engine;
-                    fs::read(&path)
-                        .ok()
-                        .map(|data| perry_base64::engine::general_purpose::STANDARD.encode(&data))
+                    use perry_codec::base64::Engine;
+                    fs::read(&path).ok().map(|data| {
+                        perry_codec::base64::engine::general_purpose::STANDARD.encode(&data)
+                    })
                 } else {
                     None
                 }
@@ -1377,8 +1375,8 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
 
     // Base64-encode tarball for safe transmission (perry hub uses text-based multipart parsing,
     // which corrupts raw binary. Base64 is pure ASCII and round-trips safely.)
-    use perry_base64::Engine;
-    let tarball_b64 = perry_base64::engine::general_purpose::STANDARD.encode(&tarball);
+    use perry_codec::base64::Engine;
+    let tarball_b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&tarball);
 
     // `reqwest::Client::new()` had no timeout here and a publish upload is a
     // whole project tarball, so the budget is generous rather than default.
@@ -1412,37 +1410,30 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         let body = resp.text();
 
         // Handle specific error codes with helpful messages
-        if let Ok(err_json) = serde_json::from_str::<serde_json::Value>(&body) {
-            if let Some(code) = err_json
+        if let Ok(err_json) = serde_json::from_str::<serde_json::Value>(&body)
+            && let Some(code) = err_json
                 .get("error")
                 .and_then(|e| e.get("code"))
                 .and_then(|c| c.as_str())
-            {
-                match code {
-                    "PUBLISH_LIMIT_REACHED" => {
-                        let msg = err_json
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Monthly publish limit reached");
-                        eprintln!();
-                        eprintln!("  {} {}", style("!").yellow().bold(), msg);
-                        eprintln!();
-                        bail!("Publish limit reached");
-                    }
-                    "ACCOUNT_REQUIRED" => {
-                        let msg = err_json
-                            .get("error")
-                            .and_then(|e| e.get("message"))
-                            .and_then(|m| m.as_str())
-                            .unwrap_or("Account required for multiple projects");
-                        eprintln!();
-                        eprintln!("  {} {}", style("!").yellow().bold(), msg);
-                        eprintln!();
-                        bail!("Account required");
-                    }
-                    _ => {}
+        {
+            match code {
+                "PUBLISH_LIMIT_REACHED" => {
+                    let msg = err_json
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Monthly publish limit reached");
+                    bail!("{msg}");
                 }
+                "ACCOUNT_REQUIRED" => {
+                    let msg = err_json
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("Account required for multiple projects");
+                    bail!("{msg}");
+                }
+                _ => {}
             }
         }
 
@@ -1533,20 +1524,17 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                 ws_retries += 1;
                 if ws_retries > max_ws_retries {
                     if let Some(ref pb) = pb {
-                        pb.abandon_with_message(format!(
-                            "WebSocket {} — lost after {max_ws_retries} retries",
-                            $why
-                        ));
+                        pb.finish_and_clear();
                     }
                     bail!(
-                        "WebSocket {} and could not be re-established after {max_ws_retries} retries (no build result received)",
+                        "lost the connection to the build server ({}) and could not reconnect in {max_ws_retries} attempts; run `perry publish` again",
                         $why
                     );
                 }
                 let delay = std::cmp::min(ws_retries as u64 * 2, 30);
                 if let OutputFormat::Text = format {
                     if let Some(ref pb) = pb {
-                        pb.println(format!("    {} Connection lost ({}), reconnecting in {delay}s ({ws_retries}/{max_ws_retries})...", style("!").yellow(), $why));
+                        pb.println(format!("    {} Connection lost ({}), trying again in {delay}s ({ws_retries}/{max_ws_retries})...", style("!").yellow(), $why));
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_secs(delay));
@@ -1576,7 +1564,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
             let msg = match ws.read_message(WS_IDLE) {
                 Ok(Some(m)) => m,
                 Err(_e) => {
-                    reconnect_or_bail!("errored");
+                    reconnect_or_bail!("network error");
                     continue 'ws_loop;
                 }
                 Ok(None) => {
@@ -1586,7 +1574,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     if done {
                         break;
                     }
-                    reconnect_or_bail!("stream ended");
+                    reconnect_or_bail!("no answer from the server");
                     continue 'ws_loop;
                 }
             };
@@ -1597,7 +1585,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     if done {
                         break;
                     }
-                    reconnect_or_bail!("closed by server");
+                    reconnect_or_bail!("closed by the server");
                     continue 'ws_loop;
                 }
                 Message::Binary(_) => continue,
@@ -1640,10 +1628,10 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     }
                 }
                 ServerMessage::Log { line, stream, .. } => {
-                    if let Some(ref pb) = pb {
-                        if stream == "stderr" {
-                            pb.println(format!("    {}", style(&line).dim()));
-                        }
+                    if let Some(ref pb) = pb
+                        && stream == "stderr"
+                    {
+                        pb.println(format!("    {}", style(&line).dim()));
                     }
                 }
                 ServerMessage::Progress { percent, .. } => {
@@ -1682,14 +1670,9 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                     stage: _,
                 } => {
                     if let Some(ref pb) = pb {
-                        pb.abandon_with_message(format!(
-                            "{} {} ({})",
-                            style("✗").red().bold(),
-                            message,
-                            code
-                        ));
+                        pb.finish_and_clear();
                     }
-                    bail!("Build error [{}]: {}", code, message);
+                    bail!("the build failed: {message} ({code})");
                 }
                 ServerMessage::Complete {
                     success,
@@ -1698,21 +1681,16 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
                 } => {
                     build_success = success;
                     done = true;
+                    if !success {
+                        bail!("the build failed after {duration_secs:.1}s");
+                    }
                     if let OutputFormat::Text = format {
                         println!();
-                        if success {
-                            println!(
-                                "  {} Build completed in {:.1}s",
-                                style("✓").green().bold(),
-                                duration_secs
-                            );
-                        } else {
-                            println!(
-                                "  {} Build failed after {:.1}s",
-                                style("✗").red().bold(),
-                                duration_secs
-                            );
-                        }
+                        println!(
+                            "  {} Build completed in {:.1}s",
+                            style("✓").green().bold(),
+                            duration_secs
+                        );
                     }
                     break;
                 }
@@ -1737,98 +1715,99 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         }
 
         // Download artifact
-        if build_success && !args.no_download {
-            if let (Some(url), Some(name)) = (download_url, artifact_name) {
-                if let OutputFormat::Text = format {
-                    print!("  Downloading {name}...");
-                    std::io::stdout().flush().ok();
-                }
-
-                fs::create_dir_all(&args.output)?;
-                // `name` is supplied verbatim by the build server over the
-                // WebSocket. Reduce it to a bare, traversal-free file name so a
-                // malicious hub cannot write outside the output directory
-                // (GHSA-x55v-q459-68ch).
-                let safe_name = sanitize_artifact_name(&name)?;
-                let dest = args.output.join(&safe_name);
-
-                if let Some(ref src_path) = download_path {
-                    // `download_path` is also server-controlled. A filesystem
-                    // path is only meaningful when the hub shares this machine's
-                    // filesystem; honoring it for a remote hub would let a
-                    // malicious server copy out any file the user can read
-                    // (GHSA-x55v-q459-68ch, Path B). Fall back to HTTP otherwise.
-                    if !server_is_local(&server_url) {
-                        bail!(
-                            "Hub at {server_url} reported a local artifact path ({src_path}) but is not a local hub; refusing to read from an arbitrary local path"
-                        );
-                    }
-                    // Local path available (self-hosted hub on this machine) - copy directly
-                    fs::copy(src_path, &dest)
-                        .with_context(|| format!("Failed to copy artifact from {src_path}"))?;
-                } else {
-                    // Remote hub - download via HTTP
-                    let full_url = if url.starts_with("http://") || url.starts_with("https://") {
-                        url.clone()
-                    } else {
-                        format!("{server_url}{url}")
-                    };
-                    // Buffered rather than streamed, exactly as before — the
-                    // base64 sniff below needs the whole body anyway. The
-                    // default 32 MiB ceiling would refuse a real app bundle, so
-                    // it is raised here rather than in the default.
-                    let resp = client
-                        .clone()
-                        .max_body(2 * 1024 * 1024 * 1024)
-                        .execute(Request::get(&full_url))
-                        .context("Failed to download artifact")?;
-
-                    if !resp.is_success() {
-                        bail!("Download failed: {}", resp.status);
-                    }
-
-                    let bytes = resp.body;
-                    // The hub may store artifacts as base64 (perry runtime doesn't
-                    // decode Buffer.from(data, 'base64')). Detect and decode.
-                    let data = if bytes.len() > 4
-                        && bytes.iter().all(|&b| {
-                            b.is_ascii_alphanumeric()
-                                || b == b'+'
-                                || b == b'/'
-                                || b == b'='
-                                || b == b'\n'
-                                || b == b'\r'
-                        }) {
-                        use perry_base64::Engine;
-                        perry_base64::engine::general_purpose::STANDARD
-                            .decode(&bytes)
-                            .unwrap_or(bytes)
-                    } else {
-                        bytes.to_vec()
-                    };
-                    fs::write(&dest, &data)?;
-                }
-
-                if let OutputFormat::Text = format {
-                    println!(
-                        " {} → {}",
-                        style("done").green(),
-                        style(dest.display()).bold()
-                    );
-                    println!();
-                }
-
-                if let OutputFormat::Text = format {
-                    println!(
-                        "  {} {}",
-                        style("Ready!").green().bold(),
-                        style(format!("Open with: open {}", dest.display())).dim()
-                    );
-                    println!();
-                }
-
-                downloaded = true;
+        if build_success
+            && !args.no_download
+            && let (Some(url), Some(name)) = (download_url, artifact_name)
+        {
+            if let OutputFormat::Text = format {
+                print!("  Downloading {name}...");
+                std::io::stdout().flush().ok();
             }
+
+            fs::create_dir_all(&args.output)?;
+            // `name` is supplied verbatim by the build server over the
+            // WebSocket. Reduce it to a bare, traversal-free file name so a
+            // malicious hub cannot write outside the output directory
+            // (GHSA-x55v-q459-68ch).
+            let safe_name = sanitize_artifact_name(&name)?;
+            let dest = args.output.join(&safe_name);
+
+            if let Some(ref src_path) = download_path {
+                // `download_path` is also server-controlled. A filesystem
+                // path is only meaningful when the hub shares this machine's
+                // filesystem; honoring it for a remote hub would let a
+                // malicious server copy out any file the user can read
+                // (GHSA-x55v-q459-68ch, Path B). Fall back to HTTP otherwise.
+                if !server_is_local(&server_url) {
+                    bail!(
+                        "the build server {server_url} sent a file path ({src_path}) instead of a download, so Perry did not read it"
+                    );
+                }
+                // Local path available (self-hosted hub on this machine) - copy directly
+                fs::copy(src_path, &dest)
+                    .with_context(|| format!("Failed to copy artifact from {src_path}"))?;
+            } else {
+                // Remote hub - download via HTTP
+                let full_url = if url.starts_with("http://") || url.starts_with("https://") {
+                    url.clone()
+                } else {
+                    format!("{server_url}{url}")
+                };
+                // Buffered rather than streamed, exactly as before — the
+                // base64 sniff below needs the whole body anyway. The
+                // default 32 MiB ceiling would refuse a real app bundle, so
+                // it is raised here rather than in the default.
+                let resp = client
+                    .clone()
+                    .max_body(2 * 1024 * 1024 * 1024)
+                    .execute(Request::get(&full_url))
+                    .context("Failed to download artifact")?;
+
+                if !resp.is_success() {
+                    bail!("Download failed: {}", resp.status);
+                }
+
+                let bytes = resp.body;
+                // The hub may store artifacts as base64 (perry runtime doesn't
+                // decode Buffer.from(data, 'base64')). Detect and decode.
+                let data = if bytes.len() > 4
+                    && bytes.iter().all(|&b| {
+                        b.is_ascii_alphanumeric()
+                            || b == b'+'
+                            || b == b'/'
+                            || b == b'='
+                            || b == b'\n'
+                            || b == b'\r'
+                    }) {
+                    use perry_codec::base64::Engine;
+                    perry_codec::base64::engine::general_purpose::STANDARD
+                        .decode(&bytes)
+                        .unwrap_or(bytes)
+                } else {
+                    bytes.to_vec()
+                };
+                fs::write(&dest, &data)?;
+            }
+
+            if let OutputFormat::Text = format {
+                println!(
+                    " {} → {}",
+                    style("done").green(),
+                    style(dest.display()).bold()
+                );
+                println!();
+            }
+
+            if cfg!(target_os = "macos") && matches!(format, OutputFormat::Text) {
+                println!(
+                    "  {} {}",
+                    style("Ready!").green().bold(),
+                    style(format!("Open with: open {}", dest.display())).dim()
+                );
+                println!();
+            }
+
+            downloaded = true;
         }
         break; // terminal result handled above
     } // end 'ws_loop
@@ -1843,7 +1822,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
     // not go green with an empty release; re-running the publish recovers it.
     if !args.no_download && !downloaded && !published {
         bail!(
-            "Build reported success but no artifact was received from the hub (connection likely interrupted). Re-run `perry publish`."
+            "the build finished, but the build server did not send the app; run `perry publish` again"
         );
     }
 
@@ -1867,7 +1846,7 @@ fn sanitize_artifact_name(name: &str) -> Result<String> {
 
     if is_unsafe {
         bail!(
-            "Server sent an unsafe artifact name {name:?}; refusing to write outside the output directory"
+            "the build server sent an unsafe file name ({name:?}), so Perry did not save the file"
         );
     }
     Ok(trimmed.to_string())

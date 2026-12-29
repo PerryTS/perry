@@ -2,7 +2,7 @@
 //! functions, nodes, and the constraint vocabulary the solver understands.
 //!
 //! Every relation here has a one-line text form in the relations dump
-//! (`dump::write_relations`), which `scripts/wpfacts_recompute.py` re-solves
+//! (`dump::write_relations`), which `tests/integration/facts/wpfacts_recompute.py` re-solves
 //! independently from the same rules (design 6.6).
 
 use crate::pts::{FxHashMap, Pts};
@@ -2857,6 +2857,11 @@ pub struct Model {
     /// The `[util.inspect.custom]` calls among them, until a function that
     /// can run them is found (`Model::inspect_hook_found`).
     pub inspect_hook_calls: crate::pts::FxHashSet<CallId>,
+    /// The `@@hasInstance` calls of `instanceof`.
+    pub has_instance_calls: crate::pts::FxHashSet<CallId>,
+    /// The left sides code other than `%Function.prototype%[@@hasInstance]`
+    /// receives (`Model::note_has_instance_hook`).
+    pub has_instance_hooks: Vec<NodeId>,
     /// The `join` calls of the Array.prototype.toString model (ECMA-262
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
@@ -4056,6 +4061,9 @@ pub struct Model {
     /// Birth keys / definite keys of `new f()` instances, from the
     /// construction-phase analysis of `f`'s body.
     pub fn_birth: FxHashMap<FnIdx, (Vec<Atom>, Vec<Atom>)>,
+    /// Rule FN-OWN (`ctor_phase::own_keys`): the keys every object `new f()`
+    /// hands out owns, and the chain reads of `f`'s body they depend on.
+    pub fn_own: FxHashMap<FnIdx, (Vec<Atom>, Vec<Atom>)>,
     /// Diagnostics (`PERRY_FACTS_EXPLAIN=1`): where ⊤ first entered each
     /// node: (source node or `NO_NODE`, reason id). Never read by facts.
     pub explain: bool,
@@ -4273,7 +4281,7 @@ pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX, SYM_ANY};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the
-/// relations (`scripts/wpfacts_recompute.py` `unesc` is the inverse):
+/// relations (`tests/integration/facts/wpfacts_recompute.py` `unesc` is the inverse):
 /// `\\` `\*` `\s` `\n` `\r` `\t`, other whitespace or control characters as
 /// `\u{hex}`, and the empty key as `\e`.
 pub fn esc_key(s: &str) -> String {

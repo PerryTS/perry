@@ -77,8 +77,8 @@ fn response_cycles_are_collected() {
                     .unwrap()
                     .push(response.get_nanbox_f64());
             }
-            let holder = perry_runtime::weakref::js_weakref_new(response.get_nanbox_f64());
-            holder
+
+            perry_runtime::weakref::js_weakref_new(response.get_nanbox_f64())
         };
         weak.push(scope.root_nanbox_f64(value::js_nanbox_pointer(holder as i64)));
     }

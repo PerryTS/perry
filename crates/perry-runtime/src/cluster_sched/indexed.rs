@@ -289,9 +289,9 @@ pub(crate) fn query(
 pub(crate) fn remove(worker: u64, request: u64, key: &str) {
     let mut keys = primary_keys().lock().unwrap();
     let key = format!("listen/{key}");
-    if let Some(Binding::Indexed(group)) = keys.get(&key) {
-        if group.remove(worker, Some(request)) {
-            keys.remove(&key);
-        }
+    if let Some(Binding::Indexed(group)) = keys.get(&key)
+        && group.remove(worker, Some(request))
+    {
+        keys.remove(&key);
     }
 }

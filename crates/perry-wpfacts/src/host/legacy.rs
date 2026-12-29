@@ -250,13 +250,14 @@ fn load_kind(m: &mut Model, t: Tok, k: K, key: Key, dst: NodeId) {
 /// prototype chain defines is hidden unless [LegacyOverrideBuiltIns]; it is
 /// filed until the chain may have lost it.
 fn named_load(m: &mut Model, p: &Props, n: &'static Named, t: Tok, key: Key, dst: NodeId) {
-    if let Key::Named(a) = key {
-        if !n.override_builtins && chain_defines(m, p.proto, a) {
-            if !m.host_named_hidden.contains(&(t, a, dst)) {
-                m.host_named_hidden.push((t, a, dst));
-            }
-            return;
+    if let Key::Named(a) = key
+        && !n.override_builtins
+        && chain_defines(m, p.proto, a)
+    {
+        if !m.host_named_hidden.contains(&(t, a, dst)) {
+            m.host_named_hidden.push((t, a, dst));
         }
+        return;
     }
     getter(m, n.props.get, "<named>", t, dst);
 }

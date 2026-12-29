@@ -29,23 +29,23 @@ pub(crate) fn begin_full_trace() {
     }
     // Armed only when the provider has something to decide this trace, so a
     // program that never parked a reclaimable id pays nothing per word.
-    if let Some(hook) = POOL_TRACE.with(Cell::get) {
-        if (hook.phase)(0) {
-            POOL_TRACE_ARMED.with(|armed| armed.set(true));
-        }
+    if let Some(hook) = POOL_TRACE.with(Cell::get)
+        && (hook.phase)(0)
+    {
+        POOL_TRACE_ARMED.with(|armed| armed.set(true));
     }
 }
 
 pub(crate) fn finish_full_trace() {
-    if FETCH_TRACE_ARMED.with(|armed| armed.replace(false)) {
-        if let Some(hook) = FETCH_TRACE.with(Cell::get) {
-            (hook.phase)(1);
-        }
+    if FETCH_TRACE_ARMED.with(|armed| armed.replace(false))
+        && let Some(hook) = FETCH_TRACE.with(Cell::get)
+    {
+        (hook.phase)(1);
     }
-    if POOL_TRACE_ARMED.with(|armed| armed.replace(false)) {
-        if let Some(hook) = POOL_TRACE.with(Cell::get) {
-            (hook.phase)(1);
-        }
+    if POOL_TRACE_ARMED.with(|armed| armed.replace(false))
+        && let Some(hook) = POOL_TRACE.with(Cell::get)
+    {
+        (hook.phase)(1);
     }
     FULL_TRACE_ACTIVE.with(|active| {
         assert!(active.replace(false), "no full trace active");

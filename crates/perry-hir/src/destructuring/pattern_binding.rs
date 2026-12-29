@@ -66,14 +66,14 @@ pub(super) fn lower_default_named(
     default_expr: &ast::Expr,
     binding_name: Option<&str>,
 ) -> Result<Expr> {
-    if let Some(name) = binding_name {
-        if crate::lower::expr_assign::rhs_accepts_assignment_name(default_expr) {
-            let old = ctx.assignment_inferred_name.replace(name.to_string());
-            ctx.class_is_default = is_class_expr(default_expr);
-            let result = lower_expr(ctx, default_expr);
-            ctx.assignment_inferred_name = old;
-            return result;
-        }
+    if let Some(name) = binding_name
+        && crate::lower::expr_assign::rhs_accepts_assignment_name(default_expr)
+    {
+        let old = ctx.assignment_inferred_name.replace(name.to_string());
+        ctx.class_is_default = is_class_expr(default_expr);
+        let result = lower_expr(ctx, default_expr);
+        ctx.assignment_inferred_name = old;
+        return result;
     }
     lower_expr(ctx, default_expr)
 }
@@ -783,19 +783,16 @@ pub(crate) fn lower_pattern_binding_into(
                             ast::PropName::Ident(ident) => {
                                 let key = ident.sym.to_string();
                                 static_keys.push(key.clone());
-                                if source_is_global_this {
-                                    if let ast::Pat::Ident(alias) = kv.value.as_ref() {
-                                        if let Some(class_name) =
-                                            global_this_constructor_alias(&key)
-                                        {
-                                            ctx.register_global_class_alias(
-                                                alias.id.sym.to_string(),
-                                                class_name.to_string(),
-                                            );
-                                            if is_global_this_fetch_constructor(class_name) {
-                                                ctx.uses_fetch = true;
-                                            }
-                                        }
+                                if source_is_global_this
+                                    && let ast::Pat::Ident(alias) = kv.value.as_ref()
+                                    && let Some(class_name) = global_this_constructor_alias(&key)
+                                {
+                                    ctx.register_global_class_alias(
+                                        alias.id.sym.to_string(),
+                                        class_name.to_string(),
+                                    );
+                                    if is_global_this_fetch_constructor(class_name) {
+                                        ctx.uses_fetch = true;
                                     }
                                 }
                                 Expr::PropertyGet {
@@ -808,19 +805,16 @@ pub(crate) fn lower_pattern_binding_into(
                             ast::PropName::Str(s) => {
                                 let key = s.value.as_str().unwrap_or("").to_string();
                                 static_keys.push(key.clone());
-                                if source_is_global_this {
-                                    if let ast::Pat::Ident(alias) = kv.value.as_ref() {
-                                        if let Some(class_name) =
-                                            global_this_constructor_alias(&key)
-                                        {
-                                            ctx.register_global_class_alias(
-                                                alias.id.sym.to_string(),
-                                                class_name.to_string(),
-                                            );
-                                            if is_global_this_fetch_constructor(class_name) {
-                                                ctx.uses_fetch = true;
-                                            }
-                                        }
+                                if source_is_global_this
+                                    && let ast::Pat::Ident(alias) = kv.value.as_ref()
+                                    && let Some(class_name) = global_this_constructor_alias(&key)
+                                {
+                                    ctx.register_global_class_alias(
+                                        alias.id.sym.to_string(),
+                                        class_name.to_string(),
+                                    );
+                                    if is_global_this_fetch_constructor(class_name) {
+                                        ctx.uses_fetch = true;
                                     }
                                 }
                                 Expr::PropertyGet {
@@ -890,15 +884,12 @@ pub(crate) fn lower_pattern_binding_into(
                         // rest, and nested destructuring leaves.
                         ctx.shadow_native_instance_if_present(&name);
                         static_keys.push(name.clone());
-                        if source_is_global_this {
-                            if let Some(class_name) = global_this_constructor_alias(&name) {
-                                ctx.register_global_class_alias(
-                                    name.clone(),
-                                    class_name.to_string(),
-                                );
-                                if is_global_this_fetch_constructor(class_name) {
-                                    ctx.uses_fetch = true;
-                                }
+                        if source_is_global_this
+                            && let Some(class_name) = global_this_constructor_alias(&name)
+                        {
+                            ctx.register_global_class_alias(name.clone(), class_name.to_string());
+                            if is_global_this_fetch_constructor(class_name) {
+                                ctx.uses_fetch = true;
                             }
                         }
                         let ty = assign
@@ -1062,10 +1053,8 @@ mod iterator_close_tests {
                             return true;
                         }
                     }
-                    Stmt::Try { body, .. } => {
-                        if check(body) {
-                            return true;
-                        }
+                    Stmt::Try { body, .. } if check(body) => {
+                        return true;
                     }
                     _ => {}
                 }

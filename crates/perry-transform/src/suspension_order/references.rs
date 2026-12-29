@@ -322,10 +322,9 @@ fn for_each_var<'a>(
         if let Stmt::Let {
             id, name, lexical, ..
         } = stmt
+            && (!nested || !lexical)
         {
-            if !nested || !lexical {
-                f(*id, name, nested);
-            }
+            f(*id, name, nested);
         }
         perry_hir::walker::stmt_for_each_child(stmt, &mut |child| for_each_var([child], true, f));
     }
@@ -410,10 +409,10 @@ pub(crate) fn scan_module(module: &Module) {
         Expr::Call { callee, args, .. } => {
             if let (Expr::ExternFuncRef { name, .. }, [_, key, getter, _]) =
                 (callee.as_ref(), args.as_slice())
+                && name == "js_object_define_accessor"
+                && !matches!(getter, Expr::Undefined)
             {
-                if name == "js_object_define_accessor" && !matches!(getter, Expr::Undefined) {
-                    names.accessors.extend(string_of(key));
-                }
+                names.accessors.extend(string_of(key));
             }
         }
         _ => {}

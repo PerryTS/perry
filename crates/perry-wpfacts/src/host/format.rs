@@ -53,7 +53,7 @@ pub(crate) fn util_format(m: &mut Model, call: CallId, name: &str, rest: u8) {
             c.spread.len(),
             m.calls
                 .get(c.site as usize)
-                .map_or(false, |s| s.first_arg_fixed),
+                .is_some_and(|s| s.first_arg_fixed),
             m.calls.get(c.site as usize).map_or(0, |s| s.args.len()),
             m.calls.get(c.site as usize).map_or(0, |s| s.spread.len()),
             m.calls.get(c.site as usize).map_or(0, |s| s.ret),

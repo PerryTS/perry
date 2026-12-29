@@ -378,7 +378,7 @@ fn lookup<'a>(scope: &[&'a Binds], v: &str) -> Option<&'a Bound> {
 }
 
 /// The text transcriber `body` makes under the bindings `scope`.
-fn transcribe<'a>(body: &[Tt], scope: &[&'a Binds], out: &mut String) {
+fn transcribe(body: &[Tt], scope: &[&Binds], out: &mut String) {
     let mut i = 0;
     while i < body.len() {
         match &body[i] {

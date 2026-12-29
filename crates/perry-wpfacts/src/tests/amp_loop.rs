@@ -114,7 +114,8 @@ fn k8_unknown_call_holds_no_realm() {
 /// field `n` holds only the program's number and `x.toFixed` is proven.
 #[test]
 fn k2_contract_escape_writes_no_key() {
-    for h in ["process.stdout.write(o as any);"] {
+    {
+        let h = "process.stdout.write(o as any);";
         let src = format!(
             "const o = {{ m() {{ return 1; }}, n: 5 }};\n{h}\nconst x = o.n;\nconst r = /*A*/ x.toFixed(1);\nconsole.log(r);\n"
         );

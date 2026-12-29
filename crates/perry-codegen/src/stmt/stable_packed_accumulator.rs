@@ -9,16 +9,6 @@ use perry_hir::{Expr, Stmt};
 
 use crate::expr::FnCtx;
 
-/// `PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR` gate (default on): admit reduce
-/// accumulators into the fast clone's numeric proof. `=0`/`off`/`false` keeps
-/// the pre-existing lowering (dynamic `+` per element) for A/B bisection.
-pub(super) fn packed_loop_numeric_accumulators_enabled() -> bool {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED
-        .get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR"))
-}
-
 /// Fail-closed walk: is `expr` numeric with every leaf provable numeric
 /// INSIDE the fast clone? Leaves are literals, the exact `array[counter]`
 /// read (proven raw f64 by the clone's guard — the caller only admits
@@ -411,9 +401,6 @@ pub(super) fn collect_numeric_element_lets(
     counter_id: u32,
 ) -> std::collections::BTreeSet<u32> {
     let mut lets = std::collections::BTreeSet::new();
-    if !packed_loop_numeric_accumulators_enabled() {
-        return lets;
-    }
     let mut writes = std::collections::BTreeMap::new();
     collect_local_writes(body, &mut writes);
     let declared = declared_locals(body);
@@ -462,9 +449,6 @@ pub(super) fn collect_numeric_accumulators_over(
     foreign_reads_tested: bool,
     element_lets: &std::collections::BTreeSet<u32>,
 ) -> Vec<u32> {
-    if !packed_loop_numeric_accumulators_enabled() {
-        return Vec::new();
-    }
     let mut writes = std::collections::BTreeMap::new();
     collect_local_writes(body, &mut writes);
     let declared = declared_locals(body);

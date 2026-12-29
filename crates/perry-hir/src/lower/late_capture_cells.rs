@@ -199,10 +199,10 @@ impl Early<'_> {
 
 /// Does `stmt` name the binding `id`, nested functions included?
 fn mentions(stmt: &Stmt, id: LocalId) -> bool {
-    if let Stmt::Let { id: declared, .. } = stmt {
-        if *declared == id {
-            return true;
-        }
+    if let Stmt::Let { id: declared, .. } = stmt
+        && *declared == id
+    {
+        return true;
     }
     if let Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) = stmt {
         return ids.contains(&id);

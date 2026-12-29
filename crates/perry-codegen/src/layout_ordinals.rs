@@ -172,40 +172,38 @@ impl ProgramLayoutOrdinals {
             if input.role == LayoutRole::Native || matches!(input.key, LayoutKey::Native(_)) {
                 return Err("program entry cannot extend the native catalog".into());
             }
-            if let LayoutKey::Identity(identity, shape) = &input.key {
-                if native_empty
-                    && input.role == LayoutRole::OtherStatic
-                    && shape.is_empty_ordinary()
-                {
-                    if *identity == 0 || *identity != input.requested_shape_id {
-                        return Err("identity key disagrees with requested identity".into());
-                    }
-                    if !empty_ordinary.contains(identity) {
-                        empty_ordinary.push(*identity);
-                    }
-                    continue;
-                }
-            }
-            if let LayoutKey::Identity(identity, _) = &input.key {
+            if let LayoutKey::Identity(identity, shape) = &input.key
+                && native_empty
+                && input.role == LayoutRole::OtherStatic
+                && shape.is_empty_ordinary()
+            {
                 if *identity == 0 || *identity != input.requested_shape_id {
                     return Err("identity key disagrees with requested identity".into());
                 }
-            }
-            if let Some(previous) = sorted.insert(input.key.clone(), input.clone()) {
-                if previous != input {
-                    return Err("same full layout key has conflicting tags or role".into());
+                if !empty_ordinary.contains(identity) {
+                    empty_ordinary.push(*identity);
                 }
+                continue;
+            }
+            if let LayoutKey::Identity(identity, _) = &input.key
+                && (*identity == 0 || *identity != input.requested_shape_id)
+            {
+                return Err("identity key disagrees with requested identity".into());
+            }
+            if let Some(previous) = sorted.insert(input.key.clone(), input.clone())
+                && previous != input
+            {
+                return Err("same full layout key has conflicting tags or role".into());
             }
         }
         // A requested identity owns precisely one content.
         let mut identities = BTreeMap::new();
         for input in sorted.values() {
-            if input.requested_shape_id != 0 {
-                if let Some(old) = identities.insert(input.requested_shape_id, &input.key) {
-                    if old != &input.key {
-                        return Err("requested identity names distinct full contents".into());
-                    }
-                }
+            if input.requested_shape_id != 0
+                && let Some(old) = identities.insert(input.requested_shape_id, &input.key)
+                && old != &input.key
+            {
+                return Err("requested identity names distinct full contents".into());
             }
         }
         for input in sorted.values().filter(|i| i.role == LayoutRole::LazyImage) {
@@ -612,14 +610,18 @@ impl OrdinalEntry {
 /// Windows debug binary has run with cells.
 pub fn names_words_by_cell(executable: bool, triple: Option<&str>) -> bool {
     let triple = triple.map_or_else(crate::codegen::default_target_triple, str::to_string);
-    let opt_level = std::env::var("PERRY_LL_OPT_LEVEL").ok();
-    build_names_words_by_cell(executable, opt_level.as_deref(), &triple)
+    build_names_words_by_cell(executable, is_debug_build(), &triple)
 }
 
-fn build_names_words_by_cell(executable: bool, opt_level: Option<&str>, triple: &str) -> bool {
+/// Is this a debug build (`PERRY_LL_OPT_LEVEL=0`, which `--debug` sets)?
+pub(crate) fn is_debug_build() -> bool {
+    std::env::var("PERRY_LL_OPT_LEVEL").is_ok_and(|level| level.trim() == "0")
+}
+
+fn build_names_words_by_cell(executable: bool, debug: bool, triple: &str) -> bool {
     use crate::fn_record::RecordFormat;
     executable
-        && opt_level.is_some_and(|level| level.trim() == "0")
+        && debug
         && !triple.contains("wasm")
         && RecordFormat::of(triple) != RecordFormat::Coff
         && !crate::target_layout::target_is_ilp32(triple)
@@ -1143,14 +1145,15 @@ impl PlanIndex {
             if let LayoutKey::Identity(_, shape) = &entry.key {
                 by_content.entry(hash_of(shape)).or_insert(i);
             }
-            if let LayoutKey::Descriptor { symbol, .. } = &entry.key {
-                if entry.role == LayoutRole::ClassFamily && entry.band == 0 && entry.proto_kind == 0
-                {
-                    family_descriptors
-                        .entry(symbol.clone())
-                        .or_default()
-                        .push(i);
-                }
+            if let LayoutKey::Descriptor { symbol, .. } = &entry.key
+                && entry.role == LayoutRole::ClassFamily
+                && entry.band == 0
+                && entry.proto_kind == 0
+            {
+                family_descriptors
+                    .entry(symbol.clone())
+                    .or_default()
+                    .push(i);
             }
         }
         Self {

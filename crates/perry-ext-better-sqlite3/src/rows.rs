@@ -76,7 +76,7 @@ impl RowShape {
     /// other columns.
     pub(crate) fn of(mode: Mode, prepared: &Statement<'_>) -> Self {
         match mode {
-            Mode::Flat => Self::Flat(Record::new(prepared.column_names().into_iter().enumerate())),
+            Mode::Flat => Self::Flat(Record::new(prepared.column_names().enumerate())),
             Mode::Pluck => Self::Pluck,
             Mode::Raw => Self::Raw,
             Mode::Expand => {

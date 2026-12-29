@@ -9,19 +9,19 @@ use super::*;
 /// elements are exactly what `for...of` would yield in JS:
 ///
 ///   * Array / lazy-array  → returned unchanged (no copy; the index
-///                           loop reads it directly).
+///     loop reads it directly).
 ///   * Map                 → array of `[key, value]` pair arrays
-///                           (matches `map[Symbol.iterator]()` ===
-///                           `map.entries()`), so `for (const [k,v] of
+///     (matches `map[Symbol.iterator]()` ===
+///     `map.entries()`), so `for (const [k,v] of
 ///                           m)` destructures correctly.
 ///   * Set                 → array of values.
 ///   * String              → array of code-point substrings (JS spreads
-///                           a string by code point, not UTF-16 unit).
+///     a string by code point, not UTF-16 unit).
 ///   * anything else        → drive the iterator protocol: obtain the
-///                           default iterator via `js_get_iterator`
-///                           (custom `[Symbol.iterator]`, perry
-///                           generator objects, …) and collect `.value`s
-///                           with [`js_iterator_to_array`].
+///     default iterator via `js_get_iterator`
+///     (custom `[Symbol.iterator]`, perry
+///     generator objects, …) and collect `.value`s
+///     with [`js_iterator_to_array`].
 ///
 /// Returns a NaN-boxed (POINTER_TAG) Array JSValue. Returning the boxed
 /// f64 (rather than a raw pointer) keeps the HIR `Stmt::Let` holder typed
@@ -493,15 +493,15 @@ fn async_from_sync_call_raw(iter: f64, method: &[u8], args: &[f64]) -> Result<Op
             }
         }
     });
-    let result = match outcome {
+
+    match outcome {
         Some(value) => Ok(Some(value)),
         None => {
             let exc = crate::exception::js_get_exception();
             crate::exception::js_clear_exception();
             Err(exc)
         }
-    };
-    result
+    }
 }
 
 /// Invoke a pre-fetched method value with `this` = `iter`. Mirrors
@@ -536,15 +536,15 @@ fn async_from_sync_call_cached_raw(
             )
         }
     });
-    let result = match outcome {
+
+    match outcome {
         Some(value) => Ok(Some(value)),
         None => {
             let exc = crate::exception::js_get_exception();
             crate::exception::js_clear_exception();
             Err(exc)
         }
-    };
-    result
+    }
 }
 
 fn async_from_sync_close(iter: f64) {
@@ -936,7 +936,7 @@ fn spread_values_into(
     // Root it FIRST — before anything here allocates — and SHADOW the argument
     // with readers, so the pre-collection address is not nameable below. Every
     // handle is NaN-boxed, so a read-back is `get_nanbox_f64` and this module
-    // stays out of `scripts/raw_handle_debt.py`'s ledger.
+    // stays out of `scripts/check/raw_handle_debt.py`'s ledger.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_h = scope.root_nanbox_f64(value);
     let value = &value_h;
@@ -1597,7 +1597,7 @@ fn drain_iterator_into(dest: *mut ArrayHeader, iter_f64: f64) -> *mut ArrayHeade
     //
     // Every handle here is NaN-boxed rather than `root_raw_*_ptr`, so reading
     // one back is a `get_nanbox_f64` at the point of use and the module stays
-    // out of `scripts/raw_handle_debt.py`'s ledger.
+    // out of `scripts/check/raw_handle_debt.py`'s ledger.
     let scope = crate::gc::RuntimeHandleScope::new();
 
     // The iterator is rooted FIRST, before anything in this function allocates:

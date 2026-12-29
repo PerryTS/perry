@@ -2,11 +2,11 @@ use super::*;
 
 impl<'a> Gen<'a> {
     fn imported_value(&mut self, imp: &Import, name: &str) -> NodeId {
-        if imp.resolved_path.is_none() {
-            if let Some(ns) = self.builtin_module_value(&imp.source) {
-                let key = self.m.atom(name);
-                return self.load(ns, Key::Named(key));
-            }
+        if imp.resolved_path.is_none()
+            && let Some(ns) = self.builtin_module_value(&imp.source)
+        {
+            let key = self.m.atom(name);
+            return self.load(ns, Key::Named(key));
         }
         self.m.top_val(&format!(
             "import from native/unresolved module {}",
@@ -41,7 +41,7 @@ impl<'a> Gen<'a> {
                     // With a manifest signature the extern is its own
                     // function value (R-EXT-CALLEE); without one it stays
                     // unknown code, as at a direct read (`gen_call.rs`).
-                    let target = g.path_index[p.unwrap()] as u32;
+                    let target = g.path_index[p.unwrap()];
                     match g
                         .native_import(imp, target, e)
                         .filter(|s| s.handed)

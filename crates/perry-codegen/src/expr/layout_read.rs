@@ -1334,8 +1334,7 @@ pub(crate) fn begin_store(
 /// Are compiler-owned family stores emitted for this target?
 fn family_stores_enabled(ctx: &FnCtx<'_>) -> bool {
     !(crate::target_layout::target_is_ilp32(ctx.target_triple)
-        || ctx.target_triple.contains("wasm")
-        || !crate::layout_desc::layouts_enabled(true, ctx.target_triple))
+        || ctx.target_triple.contains("wasm"))
 }
 
 /// One store of a family constructor's run (object model step 2c): `ok` (an
@@ -1440,20 +1439,17 @@ pub(crate) fn run_value(e: &Expr, keys: &[&str]) -> RunValue {
     if free(e, keys) {
         return RunValue::Free;
     }
-    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if property == "bind"
-                && args.len() <= 3
-                && matches!(object.as_ref(), Expr::PropertyGet { object: o, property: k, .. }
+        && property == "bind"
+        && args.len() <= 3
+        && matches!(object.as_ref(), Expr::PropertyGet { object: o, property: k, .. }
                     if matches!(o.as_ref(), Expr::This) && keys.contains(&k.as_str()))
-                && args.iter().all(|a| free(a, keys))
-            {
-                return RunValue::Bind;
-            }
-        }
+        && args.iter().all(|a| free(a, keys))
+    {
+        return RunValue::Bind;
     }
     RunValue::Runs
 }

@@ -2,8 +2,7 @@
 resolver = "2"
 members = [
     "crates/perry-gc-effects",
-    "crates/perry-hex",
-    "crates/perry-base64",
+    "crates/perry-codec",
     "crates/perry",
     "crates/perry-parser",
     "crates/perry-api-manifest",
@@ -46,11 +45,9 @@ members = [
     "crates/perry-wasm-host-native",
 
     "crates/perry-container-compose",
-    "crates/perry-container-e2e",
     "crates/perry-stdlib",
     "crates/perry-diagnostics",
     "crates/perry-ui",
-    "crates/perry-ui-model",
     "crates/perry-ui-macos",
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
@@ -63,16 +60,12 @@ members = [
     "crates/perry-ui-watchos",
     "crates/perry-ui-tvos",
     "crates/perry-ui-geisterhand",
-    "crates/perry-codegen-js",
-    "crates/perry-codegen-swiftui",
+    "crates/perry-codegen-widget",
     "crates/perry-codegen-arkts",
-    "crates/perry-codegen-glance",
-    "crates/perry-codegen-wear-tiles",
     "crates/perry-codegen-wasm",
     "crates/perry-ui-test",
     "crates/perry-doc-tests",
     "crates/perry-updater",
-    "crates/perry-update-manifest",
     "crates/perry-runtime-static",
     "crates/perry-stdlib-static",
     "docs/examples/_fixtures/native-libraries/my-bindings",
@@ -251,9 +244,8 @@ codegen-units = 1
 [profile.release.package.perry-ext-ws]
 codegen-units = 1
 
-# Fast developer profile. Keep Cargo's standard `dev` profile genuinely quick
-# and debuggable; `perry-dev` remains as a compatibility profile for CI and
-# scripts that rely on its established target/perry-dev artifact directory.
+# The plain debug profile (`--profile dev`): quick to compile and debuggable. A
+# bare cargo command uses `perry-dev` (`[build] profile` in .cargo/config.toml).
 # Debug info and assertions stay enabled, but panic=abort keeps compiled Perry
 # runtime archives on the same exception-transport strategy as production.
 [profile.dev]
@@ -292,7 +284,7 @@ debug-assertions = false
 opt-level = 3
 debug-assertions = false
 
-# Optimized local developer profile retained for existing tests and CI.
+# The local developer profile, and the default of a bare cargo command.
 [profile.perry-dev]
 inherits = "release"
 debug = "line-tables-only"
@@ -456,10 +448,17 @@ unimplemented = "deny"
 # convention (500+ sites), and `unsafe fn` is meaningless to those callers.
 # Rust-facing helpers should still document SAFETY at the site.
 not_unsafe_ptr_arg_deref = "allow"
+# For the same reason a `# Safety` section on each of those functions would
+# repeat one contract: the caller is generated code that passes live values.
+missing_safety_doc = "allow"
+# The parameters of an FFI entry are its ABI, and lowering functions pass the
+# values of one site. A struct built for one call hides which are read.
+too_many_arguments = "allow"
+# A nested type that one item uses reads better in place than behind a name.
+type_complexity = "allow"
 
 [workspace.dependencies]
-perry-hex = { path = "crates/perry-hex" }
-perry-base64 = { path = "crates/perry-base64" }
+perry-codec = { path = "crates/perry-codec" }
 # SWC for TypeScript parsing
 swc_ecma_parser = "48.0"
 swc_ecma_ast = "31.0"
@@ -580,7 +579,7 @@ notify = "9.0"
 # HTTP. No tokio-ecosystem crate is declared here any more: `tokio`,
 # `tokio-tungstenite`, `tokio-rustls`, `reqwest`, `hyper` and `hyper-util` were
 # removed with tokio (final tokio lane) — every socket, TLS session and HTTP
-# exchange runs on turnloop. `python3 scripts/tokio_inventory.py` fails if any
+# exchange runs on turnloop. `python3 scripts/check/tokio_inventory.py` fails if any
 # tokio package reappears in Cargo.lock.
 # The `http` types crate. Already in the graph via hyper/reqwest/turnloop-http;
 # named here so perry-stdlib can reach `StatusCode::canonical_reason` directly.
@@ -676,16 +675,11 @@ perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
 perry-ui-apple = { path = "crates/perry-ui-apple" }
-perry-ui-model = { path = "crates/perry-ui-model" }
-perry-codegen-js = { path = "crates/perry-codegen-js" }
-perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }
+perry-codegen-widget = { path = "crates/perry-codegen-widget" }
 perry-codegen-arkts = { path = "crates/perry-codegen-arkts" }
-perry-codegen-glance = { path = "crates/perry-codegen-glance" }
-perry-codegen-wear-tiles = { path = "crates/perry-codegen-wear-tiles" }
 perry-codegen-wasm = { path = "crates/perry-codegen-wasm" }
 perry-audio-miniaudio = { path = "crates/perry-audio-miniaudio" }
 perry-updater = { path = "crates/perry-updater" }
-perry-update-manifest = { path = "crates/perry-update-manifest" }
 
 # Release codegen with debug assertions ON, for the GC root-scanning guards
 # that only exist under `cfg(debug_assertions)` — above all

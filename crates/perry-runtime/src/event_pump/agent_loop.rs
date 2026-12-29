@@ -219,7 +219,7 @@ pub struct LoopStats {
     /// routing — P1 net, P2 process, P3 JS timers and P4 pool together.
     ///
     /// NOT "net completions", which this comment used to claim and which an
-    /// instrument then quoted: `scripts/turnloop/server_ab.py` justified its
+    /// instrument then quoted: `scripts/bench/http_server_ab.py` justified its
     /// "turnloop really carried the I/O" check with those words, so a server
     /// that had declined its listener to hyper but armed a keep-alive deadline
     /// would still have shown a non-zero count and passed. Nonzero here means
@@ -948,13 +948,12 @@ pub(super) fn install_unrouted_for_test(profile: Profile) -> bool {
 pub(super) fn turn_for_test(budget: std::time::Duration) {
     AGENT_LOOP.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if let Some(agent) = slot.as_mut() {
-            if let Ok(info) = agent
+        if let Some(agent) = slot.as_mut()
+            && let Ok(info) = agent
                 .driver
                 .turn(turnloop::Timeout::After(budget), &mut agent.completions)
-            {
-                agent.record(&info);
-            }
+        {
+            agent.record(&info);
         }
     });
     dispatch_staged();
@@ -1100,15 +1099,15 @@ fn park_turn(deadline: Instant) -> Park {
 /// another.
 fn note_timer_expiry(expired: Option<Handle>) {
     AGENT_LOOP.with(|slot| {
-        if let Ok(mut slot) = slot.try_borrow_mut() {
-            if let Some(agent) = slot.as_mut() {
-                agent.stats.timer_expiries += 1;
-                // A one-shot timer's expiry is terminal: its operation retired,
-                // so the handle can no longer be reset and must be closed
-                // before the next deadline is armed.
-                if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
-                    let _ = agent.driver.close(handle, TIMER_TOKEN);
-                }
+        if let Ok(mut slot) = slot.try_borrow_mut()
+            && let Some(agent) = slot.as_mut()
+        {
+            agent.stats.timer_expiries += 1;
+            // A one-shot timer's expiry is terminal: its operation retired,
+            // so the handle can no longer be reset and must be closed
+            // before the next deadline is armed.
+            if let Some((handle, _)) = agent.timer.take_if(|(h, _)| Some(*h) == expired) {
+                let _ = agent.driver.close(handle, TIMER_TOKEN);
             }
         }
     });
@@ -1248,10 +1247,10 @@ pub(super) fn issue_turn() {
         let Ok(mut slot) = slot.try_borrow_mut() else {
             return;
         };
-        if let Some(agent) = slot.as_mut() {
-            if let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions) {
-                agent.record(&info);
-            }
+        if let Some(agent) = slot.as_mut()
+            && let Ok(info) = agent.driver.turn(Timeout::Now, &mut agent.completions)
+        {
+            agent.record(&info);
         }
     });
 }
@@ -1552,9 +1551,9 @@ fn print_extra_stats() {
 
 fn print_stats(id: AgentId, stats: LoopStats) {
     // `agent=` is APPENDED, never inserted. Two instruments parse this line
-    // positionally — `scripts/turnloop/server_ab.py` matches the literal
+    // positionally — `scripts/bench/http_server_ab.py` matches the literal
     // prefix `[perry-loop] driver=turnloop` as its arm marker, and
-    // `scripts/turnloop_p0_loop_stats.py` has a regex anchored on
+    // `scripts/test/turnloop_loop_stats.py` has a regex anchored on
     // `driver=turnloop turns=… turn_errors=…` — so a new field in the middle
     // would make the A/B harness reject every sample as "wrong arm", which is
     // exactly the check that stops it comparing a tree against itself.

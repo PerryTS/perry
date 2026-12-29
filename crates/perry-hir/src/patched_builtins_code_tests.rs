@@ -45,7 +45,7 @@ fn a_declared_type_is_no_code() {
             format!("export interface T extends {n} {{}}"),
             format!("export default interface T extends {n} {{}}"),
             format!("import type {{ {n} as A }} from 'm';"),
-            format!("import type * as T from 'm';"),
+            "import type * as T from 'm';".to_string(),
             format!("export type {{ {n} as A }} from 'm';"),
         ] {
             same(&typed, "");

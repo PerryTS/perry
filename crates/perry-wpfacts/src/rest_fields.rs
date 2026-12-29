@@ -185,7 +185,7 @@ impl Holds {
             return Vec::new();
         }
         self.buf.clear();
-        node.pts.members_into(&mut self.buf);
+        node.pts.sorted_into(&mut self.buf);
         let mut out: Vec<TmplId> = self
             .buf
             .iter()

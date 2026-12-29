@@ -409,7 +409,7 @@ pub(crate) unsafe fn set_entry_on(obj: *mut ObjectHeader, symbol: usize, entry: 
     };
     let table = super::overflow::table(obj);
     if !table.is_null() {
-        super::overflow::set_entry_attrs(obj as *mut ObjectHeader, table, pos, entry);
+        super::overflow::set_entry_attrs(obj, table, pos, entry);
         return;
     }
     let _no_move = crate::gc::GcSuppressScope::new();
@@ -553,10 +553,7 @@ pub(crate) unsafe fn delete_on(addr: usize, obj: *mut ObjectHeader, symbol: usiz
             return true;
         }
     }
-    if !super::overflow::delete_key_bits(obj, crate::value::POINTER_TAG | symbol as u64) {
-        return false;
-    }
-    true
+    super::overflow::delete_key_bits(obj, crate::value::POINTER_TAG | symbol as u64)
 }
 
 /// The entry of `obj`'s own present symbol key `symbol`, read from `obj`'s
@@ -749,7 +746,7 @@ pub(crate) unsafe fn born_on_layout(
     } else {
         shapes::stamp_object_shape_id_with_carrier_note(obj, word);
     }
-    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj)) as *mut u64;
+    let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
     for (i, &bits) in values.iter().enumerate() {
         debug_assert!(!crate::value::JSValue::from_bits(bits).is_pointer());
         crate::gc::runtime_store_jsvalue_slot_layout_deferred(

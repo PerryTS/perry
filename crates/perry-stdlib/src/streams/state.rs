@@ -168,7 +168,8 @@ const OBJECT_ADDRESS_END: usize = super::native::BODY_READER;
 /// sentinel (`usize::MAX` tee lock, the body consumer's reader).
 #[inline]
 pub(super) fn object_at(id: usize) -> Option<f64> {
-    if in_band(id) || id < 0x1000 || id >= OBJECT_ADDRESS_END {
+    let sentinel = id >= OBJECT_ADDRESS_END;
+    if in_band(id) || id < 0x1000 || sentinel {
         return None;
     }
     Some(perry_runtime::value::js_nanbox_pointer(id as i64))
@@ -599,7 +600,7 @@ impl ReadableStreamData {
     pub(super) fn set_tee_cancel_promise(&self, promise: Option<*mut Promise>) {
         self.set_slot(
             rs_slot::TEE_CANCEL_PROMISE,
-            promise_value(promise.unwrap_or(std::ptr::null_mut())),
+            promise_value(promise.unwrap_or_default()),
         )
     }
 
@@ -716,7 +717,7 @@ impl ReadableStreamData {
     pub(super) fn set_native_promise(&self, promise: Option<*mut Promise>) {
         self.set_slot(
             rs_slot::NATIVE_PROMISE,
-            promise_value(promise.unwrap_or(std::ptr::null_mut())),
+            promise_value(promise.unwrap_or_default()),
         )
     }
     pub(super) fn body_consumer_promise(&self) -> *mut Promise {
@@ -1519,7 +1520,6 @@ pub(super) fn with_reader<R>(r: ReaderRef, f: impl FnOnce(&mut ReaderData) -> R)
 }
 
 /// True while `r` names a reader.
-#[allow(dead_code)]
 pub(super) fn reader_exists(r: ReaderRef) -> bool {
     reader_object(r).is_some()
 }

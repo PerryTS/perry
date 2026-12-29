@@ -221,7 +221,7 @@ fn private_evaluation_field_get(
     let name = intern_private_name(name.as_bytes()).unwrap();
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let name = private_instance_value_name(class_id, &name, receiver.get_nanbox_f64(), owner);
+    let name = private_instance_value_name(class_id, name, receiver.get_nanbox_f64(), owner);
     Some(name.get(receiver.get_nanbox_f64()))
 }
 
@@ -298,7 +298,7 @@ fn private_evaluation_field_set(
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     let value = scope.root_nanbox_f64(value);
-    let name = private_instance_value_name(class_id, &name, receiver.get_nanbox_f64(), owner);
+    let name = private_instance_value_name(class_id, name, receiver.get_nanbox_f64(), owner);
     if name.set_cached(receiver.get_nanbox_f64(), value.get_nanbox_f64()) {
         return true;
     }

@@ -156,10 +156,10 @@ pub(crate) fn try_fold_symbol_well_known_member(
         }
         ast::MemberProp::Computed(computed) => match computed.expr.as_ref() {
             ast::Expr::Lit(ast::Lit::Str(s)) => {
-                if let Some(prop_name) = s.value.as_str() {
-                    if let Some(symbol) = well_known_symbol_member(prop_name) {
-                        return Ok(Some(symbol));
-                    }
+                if let Some(prop_name) = s.value.as_str()
+                    && let Some(symbol) = well_known_symbol_member(prop_name)
+                {
+                    return Ok(Some(symbol));
                 }
             }
             _ => {
@@ -261,53 +261,53 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // Surface aligned with Node 20+ spec (`url` / `dirname` / `filename`
     // / `main`). Bun-only aliases (`dir` / `path` / `file`) intentionally
     // omitted — adding them would silently break code moving Perry → Node.
-    if let ast::Expr::MetaProp(mp) = member.obj.as_ref() {
-        if matches!(mp.kind, ast::MetaPropKind::ImportMeta) {
-            #[cfg(feature = "native-frontend-host")]
-            if crate::NATIVE_FRONTEND_HOST {
-                let object = Box::new(super::native_compiled_module::import_meta());
-                let index = match &member.prop {
-                    ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
-                    ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
-                    ast::MemberProp::PrivateName(_) => unreachable!(),
-                };
-                return Ok(Expr::IndexGet {
-                    object,
-                    index: Box::new(index),
-                    byte_offset: crate::lower::member_token(member),
-                    byte_end: 0,
-                    element_offset: member.span.lo.0,
-                });
-            }
-            let property = match &member.prop {
-                ast::MemberProp::Ident(ident) => Some(ident.sym.as_ref()),
-                ast::MemberProp::Computed(computed) => match computed.expr.as_ref() {
-                    ast::Expr::Lit(ast::Lit::Str(value)) => value.value.as_str(),
-                    _ => None,
-                },
-                _ => None,
+    if let ast::Expr::MetaProp(mp) = member.obj.as_ref()
+        && matches!(mp.kind, ast::MetaPropKind::ImportMeta)
+    {
+        #[cfg(feature = "native-frontend-host")]
+        if crate::NATIVE_FRONTEND_HOST {
+            let object = Box::new(super::native_compiled_module::import_meta());
+            let index = match &member.prop {
+                ast::MemberProp::Ident(name) => Expr::String(name.sym.to_string()),
+                ast::MemberProp::Computed(key) => lower_expr(ctx, &key.expr)?,
+                ast::MemberProp::PrivateName(_) => unreachable!(),
             };
-            if let Some(property) = property {
-                let (url, dirname, filename) = super::expr_misc::import_meta_paths(ctx);
-                return Ok(match property {
-                    "url" => Expr::String(url),
-                    "main" => Expr::Bool(ctx.is_entry_module),
-                    "dirname" => Expr::String(dirname),
-                    "filename" => Expr::String(filename),
-                    "require" => super::expr_misc::import_meta_require_value(
-                        ctx,
-                        crate::lower::member_token(member),
-                    ),
-                    "resolve" => super::expr_misc::import_meta_resolve_value(
-                        ctx,
-                        crate::lower::member_token(member),
-                    ),
-                    // Unknown property — undefined matches the spec'd
-                    // "missing property on a frozen object" behavior of
-                    // import.meta in Node / Bun.
-                    _ => Expr::Undefined,
-                });
-            }
+            return Ok(Expr::IndexGet {
+                object,
+                index: Box::new(index),
+                byte_offset: crate::lower::member_token(member),
+                byte_end: 0,
+                element_offset: member.span.lo.0,
+            });
+        }
+        let property = match &member.prop {
+            ast::MemberProp::Ident(ident) => Some(ident.sym.as_ref()),
+            ast::MemberProp::Computed(computed) => match computed.expr.as_ref() {
+                ast::Expr::Lit(ast::Lit::Str(value)) => value.value.as_str(),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(property) = property {
+            let (url, dirname, filename) = super::expr_misc::import_meta_paths(ctx);
+            return Ok(match property {
+                "url" => Expr::String(url),
+                "main" => Expr::Bool(ctx.is_entry_module),
+                "dirname" => Expr::String(dirname),
+                "filename" => Expr::String(filename),
+                "require" => super::expr_misc::import_meta_require_value(
+                    ctx,
+                    crate::lower::member_token(member),
+                ),
+                "resolve" => super::expr_misc::import_meta_resolve_value(
+                    ctx,
+                    crate::lower::member_token(member),
+                ),
+                // Unknown property — undefined matches the spec'd
+                // "missing property on a frozen object" behavior of
+                // import.meta in Node / Bun.
+                _ => Expr::Undefined,
+            });
         }
     }
 
@@ -319,49 +319,46 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // untouched: node-targeting bundles feature-detect Bun exactly that way
     // and must keep taking their node paths. The call form
     // (`Bun.stringWidth(...)`) lowers via `expr_call/module_static.rs`.
-    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-        if obj_ident.sym.as_ref() == "Bun"
-            && !ctx.shadows_unqualified_global("Bun")
-            && ctx.lookup_native_module("Bun").is_none()
-        {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                if matches!(
-                    prop_ident.sym.as_ref(),
-                    "stdin"
-                        | "stdout"
-                        | "stderr"
-                        | "stringWidth"
-                        | "plugin"
-                        | "hash"
-                        | "YAML"
-                        | "TOML"
-                        | "semver"
-                        | "JSONL"
-                        | "deepEquals"
-                        | "stripANSI"
-                        | "wrapAnsi"
-                        | "which"
-                        | "sleep"
-                        | "sleepSync"
-                        | "zstdDecompress"
-                        | "zstdDecompressSync"
-                        | "gc"
-                        | "generateHeapSnapshot"
-                        | "file"
-                        | "write"
-                        | "Glob"
-                        | "pathToFileURL"
-                        | "fileURLToPath"
-                ) {
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(Expr::NativeModuleRef("bun".to_string())),
-                        property: prop_ident.sym.as_ref().to_string(),
-                    });
-                }
-            }
-        }
+    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        && obj_ident.sym.as_ref() == "Bun"
+        && !ctx.shadows_unqualified_global("Bun")
+        && ctx.lookup_native_module("Bun").is_none()
+        && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && matches!(
+            prop_ident.sym.as_ref(),
+            "stdin"
+                | "stdout"
+                | "stderr"
+                | "stringWidth"
+                | "plugin"
+                | "hash"
+                | "YAML"
+                | "TOML"
+                | "semver"
+                | "JSONL"
+                | "deepEquals"
+                | "stripANSI"
+                | "wrapAnsi"
+                | "which"
+                | "sleep"
+                | "sleepSync"
+                | "zstdDecompress"
+                | "zstdDecompressSync"
+                | "gc"
+                | "generateHeapSnapshot"
+                | "file"
+                | "write"
+                | "Glob"
+                | "pathToFileURL"
+                | "fileURLToPath"
+        )
+    {
+        return Ok(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: crate::lower::member_token(member),
+            object: Box::new(Expr::NativeModuleRef("bun".to_string())),
+            property: prop_ident.sym.as_ref().to_string(),
+        });
     }
 
     // Promise statics are receiver-sensitive: ECMA-262 uses their `this`
@@ -379,20 +376,20 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                 },
                 ast::MemberProp::PrivateName(_) => None,
             };
-            if let Some(static_member) = static_member {
-                if crate::analysis::is_builtin_static_function_member("Promise", static_member) {
-                    return Ok(Expr::PropertyGet {
+            if let Some(static_member) = static_member
+                && crate::analysis::is_builtin_static_function_member("Promise", static_member)
+            {
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(Expr::PropertyGet {
                         byte_end: 0,
                         byte_offset: crate::lower::member_token(member),
-                        object: Box::new(Expr::PropertyGet {
-                            byte_end: 0,
-                            byte_offset: crate::lower::member_token(member),
-                            object: Box::new(Expr::GlobalGet(0)),
-                            property: "Promise".to_string(),
-                        }),
-                        property: static_member.to_string(),
-                    });
-                }
+                        object: Box::new(Expr::GlobalGet(0)),
+                        property: "Promise".to_string(),
+                    }),
+                    property: static_member.to_string(),
+                });
             }
         }
     }
@@ -401,24 +398,22 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // shapes recognized BEFORE the regular process.X arm below, since the
     // double-Member shape (Member(Member(process, stream), prop)) doesn't
     // match the simple `process.X` Ident-then-prop dispatch. (#347 Phase 3.)
-    if let ast::Expr::Member(inner_member) = member.obj.as_ref() {
-        if let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref() {
-            if root_ident.sym.as_ref() == "process" && !ctx.shadows_unqualified_global("process") {
-                if let (ast::MemberProp::Ident(stream_ident), ast::MemberProp::Ident(prop_ident)) =
-                    (&inner_member.prop, &member.prop)
-                {
-                    let stream = stream_ident.sym.as_ref();
-                    let prop = prop_ident.sym.as_ref();
-                    match (stream, prop) {
-                        ("stdin", "isTTY") => return Ok(Expr::ProcessStdinIsTTY),
-                        ("stdout", "isTTY") => return Ok(Expr::ProcessStdoutIsTTY),
-                        ("stderr", "isTTY") => return Ok(Expr::ProcessStderrIsTTY),
-                        ("stdout", "columns") => return Ok(Expr::ProcessStdoutColumns),
-                        ("stdout", "rows") => return Ok(Expr::ProcessStdoutRows),
-                        _ => {}
-                    }
-                }
-            }
+    if let ast::Expr::Member(inner_member) = member.obj.as_ref()
+        && let ast::Expr::Ident(root_ident) = inner_member.obj.as_ref()
+        && root_ident.sym.as_ref() == "process"
+        && !ctx.shadows_unqualified_global("process")
+        && let (ast::MemberProp::Ident(stream_ident), ast::MemberProp::Ident(prop_ident)) =
+            (&inner_member.prop, &member.prop)
+    {
+        let stream = stream_ident.sym.as_ref();
+        let prop = prop_ident.sym.as_ref();
+        match (stream, prop) {
+            ("stdin", "isTTY") => return Ok(Expr::ProcessStdinIsTTY),
+            ("stdout", "isTTY") => return Ok(Expr::ProcessStdoutIsTTY),
+            ("stderr", "isTTY") => return Ok(Expr::ProcessStderrIsTTY),
+            ("stdout", "columns") => return Ok(Expr::ProcessStdoutColumns),
+            ("stdout", "rows") => return Ok(Expr::ProcessStdoutRows),
+            _ => {}
         }
     }
 
@@ -439,192 +434,188 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     ctx.lookup_native_module(obj_name),
                     Some(("process", None)) | Some(("process.namespace", None))
                 ));
-        if is_process_obj {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                let prop = prop_ident.sym.as_ref();
-                if prop != "sourceMapsEnabled"
-                    || matches!(
-                        ctx.lookup_native_module(obj_name),
-                        Some(("process.namespace", None))
-                    )
-                {
-                    if let Some(expr) =
-                        process_metadata_native_property(prop, crate::lower::member_token(member))
-                    {
-                        return Ok(expr);
-                    }
+        if is_process_obj && let ast::MemberProp::Ident(prop_ident) = &member.prop {
+            let prop = prop_ident.sym.as_ref();
+            if (prop != "sourceMapsEnabled"
+                || matches!(
+                    ctx.lookup_native_module(obj_name),
+                    Some(("process.namespace", None))
+                ))
+                && let Some(expr) =
+                    process_metadata_native_property(prop, crate::lower::member_token(member))
+            {
+                return Ok(expr);
+            }
+            match prop {
+                "argv" => return Ok(Expr::ProcessArgv),
+                "platform" => return Ok(Expr::OsPlatform),
+                "arch" => return Ok(Expr::OsArch),
+                "pid" => return Ok(Expr::ProcessPid),
+                "ppid" => return Ok(Expr::ProcessPpid),
+                "version" => return Ok(Expr::ProcessVersion),
+                "versions" => return Ok(Expr::ProcessVersions),
+                "stdin" => return Ok(Expr::ProcessStdin),
+                "stdout" => return Ok(Expr::ProcessStdout),
+                "stderr" => return Ok(Expr::ProcessStderr),
+                "env" => return Ok(Expr::ProcessEnv),
+                // #1349: process.execArgv is the array of runtime CLI
+                // flags the interpreter was started with (`["--inspect",
+                // ...]` for Node). Perry binaries are AOT — there's no
+                // runtime flag list to forward — so the empty array is
+                // the correct shape. Without this, the bare read
+                // returns a 0 sentinel and `Array.isArray(...)` /
+                // `.length` / iteration all explode.
+                "execArgv" => return Ok(Expr::Array(Vec::new(), None)),
+                // #1348: process.release — object describing the
+                // current runtime release. Node returns at least
+                // `{ name, sourceUrl, headersUrl }`. Perry binaries
+                // are AOT and shouldn't pretend to be a Node download
+                // tarball, but consumers feature-detect on
+                // `process.release.name === "node"`, so we match that
+                // shape with empty source/headers URLs.
+                "release" => {
+                    return Ok(Expr::Object(vec![
+                        ("name".to_string(), Expr::String("node".to_string())),
+                        ("sourceUrl".to_string(), Expr::String(String::new())),
+                        ("headersUrl".to_string(), Expr::String(String::new())),
+                    ]));
                 }
-                match prop {
-                    "argv" => return Ok(Expr::ProcessArgv),
-                    "platform" => return Ok(Expr::OsPlatform),
-                    "arch" => return Ok(Expr::OsArch),
-                    "pid" => return Ok(Expr::ProcessPid),
-                    "ppid" => return Ok(Expr::ProcessPpid),
-                    "version" => return Ok(Expr::ProcessVersion),
-                    "versions" => return Ok(Expr::ProcessVersions),
-                    "stdin" => return Ok(Expr::ProcessStdin),
-                    "stdout" => return Ok(Expr::ProcessStdout),
-                    "stderr" => return Ok(Expr::ProcessStderr),
-                    "env" => return Ok(Expr::ProcessEnv),
-                    // #1349: process.execArgv is the array of runtime CLI
-                    // flags the interpreter was started with (`["--inspect",
-                    // ...]` for Node). Perry binaries are AOT — there's no
-                    // runtime flag list to forward — so the empty array is
-                    // the correct shape. Without this, the bare read
-                    // returns a 0 sentinel and `Array.isArray(...)` /
-                    // `.length` / iteration all explode.
-                    "execArgv" => return Ok(Expr::Array(Vec::new(), None)),
-                    // #1348: process.release — object describing the
-                    // current runtime release. Node returns at least
-                    // `{ name, sourceUrl, headersUrl }`. Perry binaries
-                    // are AOT and shouldn't pretend to be a Node download
-                    // tarball, but consumers feature-detect on
-                    // `process.release.name === "node"`, so we match that
-                    // shape with empty source/headers URLs.
-                    "release" => {
-                        return Ok(Expr::Object(vec![
-                            ("name".to_string(), Expr::String("node".to_string())),
-                            ("sourceUrl".to_string(), Expr::String(String::new())),
-                            ("headersUrl".to_string(), Expr::String(String::new())),
-                        ]));
-                    }
-                    // #1378: process.features — object of boolean capability
-                    // flags. Consumers feature-detect on individual fields
-                    // (e.g. `process.features.openssl_is_boringssl`). Lower
-                    // to an inline object literal matching the Node shape.
-                    // All Perry flags are `false` except `ipv6` (the
-                    // runtime's `node:dgram`/network stack handles it) —
-                    // the literal mirrors what we actually link in.
-                    "features" => return Ok(process_features_literal()),
-                    // #1400 / #3108: process.sourceMapsEnabled — live boolean
-                    // reflecting setSourceMapsEnabled(). Perry compiles AOT
-                    // and ships no source-map resolver, so the flag drives
-                    // nothing observable, but it round-trips through the
-                    // setter (starting `false`) so `typeof ... === "boolean"`
-                    // holds and toggles are observable. Lower to a 0-arg
-                    // native getter that reads the runtime flag.
-                    "sourceMapsEnabled" => {
-                        return Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::member_token(member),
-                            module: "process".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: "sourceMapsEnabled".to_string(),
-                            args: Vec::new(),
-                        });
-                    }
-                    // #1412: `process.moduleLoadList` is Node's list of
-                    // built-in modules already loaded into the
-                    // interpreter. Perry AOT-compiles every reachable
-                    // module into the binary — there is no runtime
-                    // module loader and no observable "load list", so
-                    // the spec-compatible value is an empty array. Code
-                    // that probes the shape (Array.isArray, .length,
-                    // .includes(name)) now does the right thing instead
-                    // of crashing on the 0.0 sentinel.
-                    "moduleLoadList" => return Ok(Expr::Array(vec![], None)),
-                    "finalization" => {
-                        return Ok(process_native_property(
-                            "finalization",
-                            crate::lower::member_token(member),
-                        ));
-                    }
-                    // #1379: process.config — object describing build-time
-                    // config (`{ variables, target_defaults }` in Node).
-                    // Perry has no `node-gyp`-style build to surface, but
-                    // consumers feature-detect on `process.config.variables`
-                    // existing (or specific fields like `target_arch`), so
-                    // return the shape with empty sub-objects rather than
-                    // letting the bare read fall through to the 0 sentinel.
-                    "config" => {
-                        return Ok(Expr::Object(vec![
-                            ("variables".to_string(), Expr::Object(Vec::new())),
-                            ("target_defaults".to_string(), Expr::Object(Vec::new())),
-                        ]));
-                    }
-                    "report" => {
-                        return Ok(process_native_property(
-                            "report",
-                            crate::lower::member_token(member),
-                        ));
-                    }
-                    // #1346: process.argv0 / execPath / title — Node
-                    // documents these as strings (program-invocation
-                    // name / resolved-binary path / OS-displayed
-                    // title). Perry was hitting the 0.0 sentinel and
-                    // `typeof process.argv0 === "string"` failed; any
-                    // `.length` / `.endsWith(...)` then crashed.
-                    //
-                    // Lower all three to `process.argv[0]` — Perry's
-                    // own argv[0] is already the binary path / name
-                    // we'd want for argv0 and execPath, and is a
-                    // reasonable default for `title` (Node defaults
-                    // to argv[0] too until something assigns `.title`).
-                    // Settable `process.title` is tracked separately
-                    // (#1401); the shape-only read is what closes #1346.
-                    "argv0" | "execPath" => {
-                        return Ok(Expr::IndexGet {
-                            element_offset: 0,
-                            byte_offset: crate::lower::member_token(member),
-                            byte_end: 0,
-                            object: Box::new(Expr::ProcessArgv),
-                            index: Box::new(Expr::Number(0.0)),
-                        });
-                    }
-                    "title" => {
-                        // #1401: title is settable; route through a
-                        // runtime cell that falls back to argv[0].
-                        return Ok(Expr::ProcessTitle);
-                    }
-                    // #1350: process.exitCode value-read. Default is
-                    // `undefined` until something assigns to it; after a
-                    // write the previously-stored value round-trips. The
-                    // assignment side intercepts `process.exitCode = v`
-                    // in `lower_expr.rs` and routes to
-                    // `js_process_exit_code_set`. Both helpers share a
-                    // thread-local cell in `perry-runtime/src/process.rs`.
-                    "exitCode" => {
-                        return Ok(Expr::Call {
-                            byte_end: 0,
-                            callee: Box::new(Expr::ExternFuncRef {
-                                name: "js_process_exit_code_get".to_string(),
-                                param_types: vec![],
-                                return_type: Type::Number,
-                            }),
-                            args: vec![],
-                            type_args: vec![],
-                            byte_offset: crate::lower::member_token(member),
-                            callee_text: None,
-                        });
-                    }
-                    _ => {}
-                }
-                // #1343: a `process.<method>` read used as a VALUE. The
-                // call form (`process.cwd()`) is intercepted in expr_call
-                // and lowered to its dedicated `ProcessCwd`/etc. variant
-                // before reaching here, so this only fires for bare reads
-                // (`typeof process.cwd`, `const f = process.cwd`). The arms
-                // above cover process *properties* (argv/env/pid/…); anything
-                // the API manifest classifies as a process *method* is a
-                // callable function value in Node. Lower it to a
-                // `NativeModuleRef("process")` property read so the codegen
-                // typeof short-circuit (which consults `module_has_symbol`)
-                // reports "function" — exactly the already-working
-                // `crypto.<method>` namespace path. Without this, `process`
-                // lowers to a `GlobalGet` and `typeof process.cwd` read
-                // "undefined" even though `process.cwd()` works.
-                let prop = prop_ident.sym.as_ref();
-                if matches!(
-                    perry_api_manifest::module_has_symbol("process", prop).map(|e| &e.kind),
-                    Some(perry_api_manifest::ApiKind::Method { .. })
-                ) {
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
+                // #1378: process.features — object of boolean capability
+                // flags. Consumers feature-detect on individual fields
+                // (e.g. `process.features.openssl_is_boringssl`). Lower
+                // to an inline object literal matching the Node shape.
+                // All Perry flags are `false` except `ipv6` (the
+                // runtime's `node:dgram`/network stack handles it) —
+                // the literal mirrors what we actually link in.
+                "features" => return Ok(process_features_literal()),
+                // #1400 / #3108: process.sourceMapsEnabled — live boolean
+                // reflecting setSourceMapsEnabled(). Perry compiles AOT
+                // and ships no source-map resolver, so the flag drives
+                // nothing observable, but it round-trips through the
+                // setter (starting `false`) so `typeof ... === "boolean"`
+                // holds and toggles are observable. Lower to a 0-arg
+                // native getter that reads the runtime flag.
+                "sourceMapsEnabled" => {
+                    return Ok(Expr::NativeMethodCall {
                         byte_offset: crate::lower::member_token(member),
-                        object: Box::new(Expr::NativeModuleRef("process".to_string())),
-                        property: prop.to_string(),
+                        module: "process".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: "sourceMapsEnabled".to_string(),
+                        args: Vec::new(),
                     });
                 }
+                // #1412: `process.moduleLoadList` is Node's list of
+                // built-in modules already loaded into the
+                // interpreter. Perry AOT-compiles every reachable
+                // module into the binary — there is no runtime
+                // module loader and no observable "load list", so
+                // the spec-compatible value is an empty array. Code
+                // that probes the shape (Array.isArray, .length,
+                // .includes(name)) now does the right thing instead
+                // of crashing on the 0.0 sentinel.
+                "moduleLoadList" => return Ok(Expr::Array(vec![], None)),
+                "finalization" => {
+                    return Ok(process_native_property(
+                        "finalization",
+                        crate::lower::member_token(member),
+                    ));
+                }
+                // #1379: process.config — object describing build-time
+                // config (`{ variables, target_defaults }` in Node).
+                // Perry has no `node-gyp`-style build to surface, but
+                // consumers feature-detect on `process.config.variables`
+                // existing (or specific fields like `target_arch`), so
+                // return the shape with empty sub-objects rather than
+                // letting the bare read fall through to the 0 sentinel.
+                "config" => {
+                    return Ok(Expr::Object(vec![
+                        ("variables".to_string(), Expr::Object(Vec::new())),
+                        ("target_defaults".to_string(), Expr::Object(Vec::new())),
+                    ]));
+                }
+                "report" => {
+                    return Ok(process_native_property(
+                        "report",
+                        crate::lower::member_token(member),
+                    ));
+                }
+                // #1346: process.argv0 / execPath / title — Node
+                // documents these as strings (program-invocation
+                // name / resolved-binary path / OS-displayed
+                // title). Perry was hitting the 0.0 sentinel and
+                // `typeof process.argv0 === "string"` failed; any
+                // `.length` / `.endsWith(...)` then crashed.
+                //
+                // Lower all three to `process.argv[0]` — Perry's
+                // own argv[0] is already the binary path / name
+                // we'd want for argv0 and execPath, and is a
+                // reasonable default for `title` (Node defaults
+                // to argv[0] too until something assigns `.title`).
+                // Settable `process.title` is tracked separately
+                // (#1401); the shape-only read is what closes #1346.
+                "argv0" | "execPath" => {
+                    return Ok(Expr::IndexGet {
+                        element_offset: 0,
+                        byte_offset: crate::lower::member_token(member),
+                        byte_end: 0,
+                        object: Box::new(Expr::ProcessArgv),
+                        index: Box::new(Expr::Number(0.0)),
+                    });
+                }
+                "title" => {
+                    // #1401: title is settable; route through a
+                    // runtime cell that falls back to argv[0].
+                    return Ok(Expr::ProcessTitle);
+                }
+                // #1350: process.exitCode value-read. Default is
+                // `undefined` until something assigns to it; after a
+                // write the previously-stored value round-trips. The
+                // assignment side intercepts `process.exitCode = v`
+                // in `lower_expr.rs` and routes to
+                // `js_process_exit_code_set`. Both helpers share a
+                // thread-local cell in `perry-runtime/src/process.rs`.
+                "exitCode" => {
+                    return Ok(Expr::Call {
+                        byte_end: 0,
+                        callee: Box::new(Expr::ExternFuncRef {
+                            name: "js_process_exit_code_get".to_string(),
+                            param_types: vec![],
+                            return_type: Type::Number,
+                        }),
+                        args: vec![],
+                        type_args: vec![],
+                        byte_offset: crate::lower::member_token(member),
+                        callee_text: None,
+                    });
+                }
+                _ => {}
+            }
+            // #1343: a `process.<method>` read used as a VALUE. The
+            // call form (`process.cwd()`) is intercepted in expr_call
+            // and lowered to its dedicated `ProcessCwd`/etc. variant
+            // before reaching here, so this only fires for bare reads
+            // (`typeof process.cwd`, `const f = process.cwd`). The arms
+            // above cover process *properties* (argv/env/pid/…); anything
+            // the API manifest classifies as a process *method* is a
+            // callable function value in Node. Lower it to a
+            // `NativeModuleRef("process")` property read so the codegen
+            // typeof short-circuit (which consults `module_has_symbol`)
+            // reports "function" — exactly the already-working
+            // `crypto.<method>` namespace path. Without this, `process`
+            // lowers to a `GlobalGet` and `typeof process.cwd` read
+            // "undefined" even though `process.cwd()` works.
+            let prop = prop_ident.sym.as_ref();
+            if matches!(
+                perry_api_manifest::module_has_symbol("process", prop).map(|e| &e.kind),
+                Some(perry_api_manifest::ApiKind::Method { .. })
+            ) {
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(Expr::NativeModuleRef("process".to_string())),
+                    property: prop.to_string(),
+                });
             }
         }
         // `globalThis.process` returns an object whose `.env`/`.argv`/
@@ -632,14 +623,13 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         // shim, `globalThis.process.env` walks through generic
         // PropertyGet dispatch and hits a 0.0 sentinel. Matches the
         // static `process.env` fast path above.
-        if obj_ident.sym.as_ref() == "globalThis" {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                if prop_ident.sym.as_ref() == "process" {
-                    // `globalThis.process` on its own — fall through
-                    // to generic handling below (returns 0.0 sentinel,
-                    // which is fine as the outer chain handles env/etc.).
-                }
-            }
+        if obj_ident.sym.as_ref() == "globalThis"
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+            && prop_ident.sym.as_ref() == "process"
+        {
+            // `globalThis.process` on its own — fall through
+            // to generic handling below (returns 0.0 sentinel,
+            // which is fine as the outer chain handles env/etc.).
         }
     }
     // Handle `globalThis.process.X` (and any PropertyGet whose object
@@ -657,90 +647,87 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
             &inner.prop,
             ast::MemberProp::Ident(p) if p.sym.as_ref() == "process"
         );
-        if inner_is_global_process {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                let prop = prop_ident.sym.as_ref();
-                if prop != "sourceMapsEnabled" {
-                    if let Some(expr) =
-                        process_metadata_native_property(prop, crate::lower::member_token(member))
-                    {
-                        return Ok(expr);
-                    }
+        if inner_is_global_process && let ast::MemberProp::Ident(prop_ident) = &member.prop {
+            let prop = prop_ident.sym.as_ref();
+            if prop != "sourceMapsEnabled"
+                && let Some(expr) =
+                    process_metadata_native_property(prop, crate::lower::member_token(member))
+            {
+                return Ok(expr);
+            }
+            match prop {
+                "argv" => return Ok(Expr::ProcessArgv),
+                "platform" => return Ok(Expr::OsPlatform),
+                "arch" => return Ok(Expr::OsArch),
+                "pid" => return Ok(Expr::ProcessPid),
+                "ppid" => return Ok(Expr::ProcessPpid),
+                "version" => return Ok(Expr::ProcessVersion),
+                "versions" => return Ok(Expr::ProcessVersions),
+                "env" => return Ok(Expr::ProcessEnv),
+                "execArgv" => return Ok(Expr::Array(Vec::new(), None)),
+                "release" => {
+                    return Ok(Expr::Object(vec![
+                        ("name".to_string(), Expr::String("node".to_string())),
+                        ("sourceUrl".to_string(), Expr::String(String::new())),
+                        ("headersUrl".to_string(), Expr::String(String::new())),
+                    ]));
                 }
-                match prop {
-                    "argv" => return Ok(Expr::ProcessArgv),
-                    "platform" => return Ok(Expr::OsPlatform),
-                    "arch" => return Ok(Expr::OsArch),
-                    "pid" => return Ok(Expr::ProcessPid),
-                    "ppid" => return Ok(Expr::ProcessPpid),
-                    "version" => return Ok(Expr::ProcessVersion),
-                    "versions" => return Ok(Expr::ProcessVersions),
-                    "env" => return Ok(Expr::ProcessEnv),
-                    "execArgv" => return Ok(Expr::Array(Vec::new(), None)),
-                    "release" => {
-                        return Ok(Expr::Object(vec![
-                            ("name".to_string(), Expr::String("node".to_string())),
-                            ("sourceUrl".to_string(), Expr::String(String::new())),
-                            ("headersUrl".to_string(), Expr::String(String::new())),
-                        ]));
-                    }
-                    "features" => return Ok(process_features_literal()),
-                    // #3108: live boolean toggle — see the matching arm above.
-                    "sourceMapsEnabled" => {
-                        return Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::member_token(member),
-                            module: "process".to_string(),
-                            class_name: None,
-                            object: None,
-                            method: "sourceMapsEnabled".to_string(),
-                            args: Vec::new(),
-                        });
-                    }
-                    "moduleLoadList" => return Ok(Expr::Array(vec![], None)),
-                    "finalization" => {
-                        return Ok(process_native_property(
-                            "finalization",
-                            crate::lower::member_token(member),
-                        ));
-                    }
-                    "config" => {
-                        return Ok(Expr::Object(vec![
-                            ("variables".to_string(), Expr::Object(Vec::new())),
-                            ("target_defaults".to_string(), Expr::Object(Vec::new())),
-                        ]));
-                    }
-                    "report" => {
-                        return Ok(process_native_property(
-                            "report",
-                            crate::lower::member_token(member),
-                        ));
-                    }
-                    "argv0" | "execPath" => {
-                        return Ok(Expr::IndexGet {
-                            element_offset: 0,
-                            byte_offset: crate::lower::member_token(member),
-                            byte_end: 0,
-                            object: Box::new(Expr::ProcessArgv),
-                            index: Box::new(Expr::Number(0.0)),
-                        });
-                    }
-                    "title" => return Ok(Expr::ProcessTitle),
-                    "exitCode" => {
-                        return Ok(Expr::Call {
-                            byte_end: 0,
-                            callee: Box::new(Expr::ExternFuncRef {
-                                name: "js_process_exit_code_get".to_string(),
-                                param_types: vec![],
-                                return_type: Type::Number,
-                            }),
-                            args: vec![],
-                            type_args: vec![],
-                            byte_offset: crate::lower::member_token(member),
-                            callee_text: None,
-                        });
-                    }
-                    _ => {}
+                "features" => return Ok(process_features_literal()),
+                // #3108: live boolean toggle — see the matching arm above.
+                "sourceMapsEnabled" => {
+                    return Ok(Expr::NativeMethodCall {
+                        byte_offset: crate::lower::member_token(member),
+                        module: "process".to_string(),
+                        class_name: None,
+                        object: None,
+                        method: "sourceMapsEnabled".to_string(),
+                        args: Vec::new(),
+                    });
                 }
+                "moduleLoadList" => return Ok(Expr::Array(vec![], None)),
+                "finalization" => {
+                    return Ok(process_native_property(
+                        "finalization",
+                        crate::lower::member_token(member),
+                    ));
+                }
+                "config" => {
+                    return Ok(Expr::Object(vec![
+                        ("variables".to_string(), Expr::Object(Vec::new())),
+                        ("target_defaults".to_string(), Expr::Object(Vec::new())),
+                    ]));
+                }
+                "report" => {
+                    return Ok(process_native_property(
+                        "report",
+                        crate::lower::member_token(member),
+                    ));
+                }
+                "argv0" | "execPath" => {
+                    return Ok(Expr::IndexGet {
+                        element_offset: 0,
+                        byte_offset: crate::lower::member_token(member),
+                        byte_end: 0,
+                        object: Box::new(Expr::ProcessArgv),
+                        index: Box::new(Expr::Number(0.0)),
+                    });
+                }
+                "title" => return Ok(Expr::ProcessTitle),
+                "exitCode" => {
+                    return Ok(Expr::Call {
+                        byte_end: 0,
+                        callee: Box::new(Expr::ExternFuncRef {
+                            name: "js_process_exit_code_get".to_string(),
+                            param_types: vec![],
+                            return_type: Type::Number,
+                        }),
+                        args: vec![],
+                        type_args: vec![],
+                        byte_offset: crate::lower::member_token(member),
+                        callee_text: None,
+                    });
+                }
+                _ => {}
             }
         }
     }
@@ -760,54 +747,51 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // node:util) — Node exposes these as registered `Symbol.for(...)`
     // values, and computed keys expect those exact descriptions.
     // See #1201 and util.promisify.custom parity.
-    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-        if prop_ident.sym.as_ref() == "custom" {
-            // Case A: `inspect.custom` where `inspect` is a named import from
-            // node:util, and the analogous `promisify.custom`.
-            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                if let Some((module_name, Some(method_name))) =
-                    ctx.lookup_native_module(obj_ident.sym.as_ref())
-                {
-                    if module_name == "util" || module_name == "node:util" {
-                        if method_name == "inspect" {
-                            return Ok(Expr::SymbolFor(Box::new(Expr::String(
-                                "nodejs.util.inspect.custom".to_string(),
-                            ))));
-                        }
-                        if method_name == "promisify" {
-                            return Ok(Expr::SymbolFor(Box::new(Expr::String(
-                                "nodejs.util.promisify.custom".to_string(),
-                            ))));
-                        }
-                    }
-                }
+    if let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && prop_ident.sym.as_ref() == "custom"
+    {
+        // Case A: `inspect.custom` where `inspect` is a named import from
+        // node:util, and the analogous `promisify.custom`.
+        if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+            && let Some((module_name, Some(method_name))) =
+                ctx.lookup_native_module(obj_ident.sym.as_ref())
+            && (module_name == "util" || module_name == "node:util")
+        {
+            if method_name == "inspect" {
+                return Ok(Expr::SymbolFor(Box::new(Expr::String(
+                    "nodejs.util.inspect.custom".to_string(),
+                ))));
             }
-            // Case B: `util.inspect.custom` where `util` is a whole-module
-            // alias (`import * as util from "node:util"` or
-            // `import util from "node:util"`), and the analogous
-            // `util.promisify.custom`.
-            if let ast::Expr::Member(inner) = member.obj.as_ref() {
-                if let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(inner_prop)) =
-                    (inner.obj.as_ref(), &inner.prop)
-                {
-                    let obj_name = obj_ident.sym.to_string();
-                    let is_util_module = obj_name == "util"
-                        || ctx.lookup_builtin_module_alias(&obj_name) == Some("util");
-                    if is_util_module {
-                        match inner_prop.sym.as_ref() {
-                            "inspect" => {
-                                return Ok(Expr::SymbolFor(Box::new(Expr::String(
-                                    "nodejs.util.inspect.custom".to_string(),
-                                ))));
-                            }
-                            "promisify" => {
-                                return Ok(Expr::SymbolFor(Box::new(Expr::String(
-                                    "nodejs.util.promisify.custom".to_string(),
-                                ))));
-                            }
-                            _ => {}
-                        }
+            if method_name == "promisify" {
+                return Ok(Expr::SymbolFor(Box::new(Expr::String(
+                    "nodejs.util.promisify.custom".to_string(),
+                ))));
+            }
+        }
+        // Case B: `util.inspect.custom` where `util` is a whole-module
+        // alias (`import * as util from "node:util"` or
+        // `import util from "node:util"`), and the analogous
+        // `util.promisify.custom`.
+        if let ast::Expr::Member(inner) = member.obj.as_ref()
+            && let (ast::Expr::Ident(obj_ident), ast::MemberProp::Ident(inner_prop)) =
+                (inner.obj.as_ref(), &inner.prop)
+        {
+            let obj_name = obj_ident.sym.to_string();
+            let is_util_module =
+                obj_name == "util" || ctx.lookup_builtin_module_alias(&obj_name) == Some("util");
+            if is_util_module {
+                match inner_prop.sym.as_ref() {
+                    "inspect" => {
+                        return Ok(Expr::SymbolFor(Box::new(Expr::String(
+                            "nodejs.util.inspect.custom".to_string(),
+                        ))));
                     }
+                    "promisify" => {
+                        return Ok(Expr::SymbolFor(Box::new(Expr::String(
+                            "nodejs.util.promisify.custom".to_string(),
+                        ))));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -818,13 +802,11 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.to_string();
         let is_path_module = ctx.is_builtin_module_namespace(&obj_name, "path");
-        if is_path_module {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                match prop_ident.sym.as_ref() {
-                    "sep" => return Ok(Expr::PathSep),
-                    "delimiter" => return Ok(Expr::PathDelimiter),
-                    _ => {}
-                }
+        if is_path_module && let ast::MemberProp::Ident(prop_ident) = &member.prop {
+            match prop_ident.sym.as_ref() {
+                "sep" => return Ok(Expr::PathSep),
+                "delimiter" => return Ok(Expr::PathDelimiter),
+                _ => {}
             }
         }
     }
@@ -832,121 +814,118 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // path.win32.sep / path.win32.delimiter (and path.posix.sep/.delimiter)
     // — sub-namespace constants. Lower directly to string literals; no
     // runtime call needed (issue #1162).
-    if let ast::Expr::Member(inner) = member.obj.as_ref() {
-        if let (ast::Expr::Ident(root_ident), ast::MemberProp::Ident(sub_prop)) =
+    if let ast::Expr::Member(inner) = member.obj.as_ref()
+        && let (ast::Expr::Ident(root_ident), ast::MemberProp::Ident(sub_prop)) =
             (inner.obj.as_ref(), &inner.prop)
-        {
-            let root_name = root_ident.sym.to_string();
-            let is_path_root = ctx.is_builtin_module_namespace(&root_name, "path");
-            if is_path_root {
-                let sub = sub_prop.sym.as_ref();
-                if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                    let prop = prop_ident.sym.as_ref();
-                    match (sub, prop) {
-                        ("win32", "sep") => return Ok(Expr::String("\\".to_string())),
-                        ("win32", "delimiter") => return Ok(Expr::String(";".to_string())),
-                        ("posix", "sep") => return Ok(Expr::String("/".to_string())),
-                        ("posix", "delimiter") => return Ok(Expr::String(":".to_string())),
-                        _ => {}
-                    }
+    {
+        let root_name = root_ident.sym.to_string();
+        let is_path_root = ctx.is_builtin_module_namespace(&root_name, "path");
+        if is_path_root {
+            let sub = sub_prop.sym.as_ref();
+            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
+                let prop = prop_ident.sym.as_ref();
+                match (sub, prop) {
+                    ("win32", "sep") => return Ok(Expr::String("\\".to_string())),
+                    ("win32", "delimiter") => return Ok(Expr::String(";".to_string())),
+                    ("posix", "sep") => return Ok(Expr::String("/".to_string())),
+                    ("posix", "delimiter") => return Ok(Expr::String(":".to_string())),
+                    _ => {}
                 }
             }
         }
     }
 
     // Check if this is a process.env.VARNAME or process.env[expr] access
-    if let ast::Expr::Member(inner_member) = member.obj.as_ref() {
-        if let ast::Expr::Ident(obj_ident) = inner_member.obj.as_ref() {
-            if obj_ident.sym.as_ref() == "process" && !ctx.shadows_unqualified_global("process") {
-                if let ast::MemberProp::Ident(prop_ident) = &inner_member.prop {
-                    if prop_ident.sym.as_ref() == "env" {
-                        // This is process.env access
-                        match &member.prop {
-                            ast::MemberProp::Ident(var_ident) => {
-                                // process.env.VARNAME (static key)
-                                let var_name = var_ident.sym.to_string();
-                                // #5009: honor a build-time `perry.define` of
-                                // `process.env.<NAME>` by substituting the
-                                // literal here — before `EnvGet` (a live
-                                // runtime env lookup) is emitted. esbuild-style
-                                // define semantics: the define wins over the
-                                // runtime environment, in every context and
-                                // regardless of tree-shaking.
-                                if let Some(lit) = env_define_literal(&var_name) {
-                                    return Ok(lit);
-                                }
-                                return Ok(Expr::EnvGet(var_name));
-                            }
-                            ast::MemberProp::Computed(computed) => {
-                                // process.env["NAME"] with a string-literal key
-                                // is a *static* access — lower to EnvGet so it
-                                // matches the dot form (and #2309 build-time
-                                // folding sees it). Non-literal keys stay
-                                // dynamic.
-                                if let ast::Expr::Lit(ast::Lit::Str(s)) = computed.expr.as_ref() {
-                                    if let Some(name) = s.value.as_str() {
-                                        // #5009: same define substitution as the
-                                        // dot form above.
-                                        if let Some(lit) = env_define_literal(name) {
-                                            return Ok(lit);
-                                        }
-                                        return Ok(Expr::EnvGet(name.to_string()));
-                                    }
-                                }
-                                // process.env[expr] (dynamic key)
-                                let key_expr = Box::new(lower_expr(ctx, &computed.expr)?);
-                                return Ok(Expr::EnvGetDynamic(key_expr));
-                            }
-                            _ => {}
-                        }
-                    }
+    if let ast::Expr::Member(inner_member) = member.obj.as_ref()
+        && let ast::Expr::Ident(obj_ident) = inner_member.obj.as_ref()
+        && obj_ident.sym.as_ref() == "process"
+        && !ctx.shadows_unqualified_global("process")
+        && let ast::MemberProp::Ident(prop_ident) = &inner_member.prop
+        && prop_ident.sym.as_ref() == "env"
+    {
+        // This is process.env access
+        match &member.prop {
+            ast::MemberProp::Ident(var_ident) => {
+                // process.env.VARNAME (static key)
+                let var_name = var_ident.sym.to_string();
+                // #5009: honor a build-time `perry.define` of
+                // `process.env.<NAME>` by substituting the
+                // literal here — before `EnvGet` (a live
+                // runtime env lookup) is emitted. esbuild-style
+                // define semantics: the define wins over the
+                // runtime environment, in every context and
+                // regardless of tree-shaking.
+                if let Some(lit) = env_define_literal(&var_name) {
+                    return Ok(lit);
                 }
+                return Ok(Expr::EnvGet(var_name));
             }
+            ast::MemberProp::Computed(computed) => {
+                // process.env["NAME"] with a string-literal key
+                // is a *static* access — lower to EnvGet so it
+                // matches the dot form (and #2309 build-time
+                // folding sees it). Non-literal keys stay
+                // dynamic.
+                if let ast::Expr::Lit(ast::Lit::Str(s)) = computed.expr.as_ref()
+                    && let Some(name) = s.value.as_str()
+                {
+                    // #5009: same define substitution as the
+                    // dot form above.
+                    if let Some(lit) = env_define_literal(name) {
+                        return Ok(lit);
+                    }
+                    return Ok(Expr::EnvGet(name.to_string()));
+                }
+                // process.env[expr] (dynamic key)
+                let key_expr = Box::new(lower_expr(ctx, &computed.expr)?);
+                return Ok(Expr::EnvGetDynamic(key_expr));
+            }
+            _ => {}
         }
     }
 
     // Check for Math constants (e.g., Math.PI, Math.E)
-    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-        if obj_ident.sym.as_ref() == "Math" && !ctx.shadows_unqualified_global("Math") {
-            if let Some(prop_name) = static_member_prop_name(&member.prop) {
-                let val = match prop_name.as_str() {
-                    "PI" => Some(std::f64::consts::PI),
-                    "E" => Some(std::f64::consts::E),
-                    "LN2" => Some(std::f64::consts::LN_2),
-                    "LN10" => Some(std::f64::consts::LN_10),
-                    "LOG2E" => Some(std::f64::consts::LOG2_E),
-                    "LOG10E" => Some(std::f64::consts::LOG10_E),
-                    "SQRT2" => Some(std::f64::consts::SQRT_2),
-                    "SQRT1_2" => Some(std::f64::consts::FRAC_1_SQRT_2),
-                    _ => None,
-                };
-                if let Some(v) = val {
-                    return Ok(Expr::Number(v));
-                }
-            }
+    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        && obj_ident.sym.as_ref() == "Math"
+        && !ctx.shadows_unqualified_global("Math")
+        && let Some(prop_name) = static_member_prop_name(&member.prop)
+    {
+        let val = match prop_name.as_str() {
+            "PI" => Some(std::f64::consts::PI),
+            "E" => Some(std::f64::consts::E),
+            "LN2" => Some(std::f64::consts::LN_2),
+            "LN10" => Some(std::f64::consts::LN_10),
+            "LOG2E" => Some(std::f64::consts::LOG2_E),
+            "LOG10E" => Some(std::f64::consts::LOG10_E),
+            "SQRT2" => Some(std::f64::consts::SQRT_2),
+            "SQRT1_2" => Some(std::f64::consts::FRAC_1_SQRT_2),
+            _ => None,
+        };
+        if let Some(v) = val {
+            return Ok(Expr::Number(v));
         }
     }
 
     // Check for Number constants (e.g., Number.MAX_SAFE_INTEGER)
-    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-        if obj_ident.sym.as_ref() == "Number" && !ctx.shadows_unqualified_global("Number") {
-            if let Some(prop_name) = static_member_prop_name(&member.prop) {
-                let val = match prop_name.as_str() {
-                    "MAX_SAFE_INTEGER" => Some(9007199254740991.0),
-                    "MIN_SAFE_INTEGER" => Some(-9007199254740991.0),
-                    "MAX_VALUE" => Some(f64::MAX),
-                    // smallest denormal (5e-324), not smallest normal
-                    "MIN_VALUE" => Some(f64::from_bits(1)),
-                    "EPSILON" => Some(f64::EPSILON),
-                    "POSITIVE_INFINITY" => Some(f64::INFINITY),
-                    "NEGATIVE_INFINITY" => Some(f64::NEG_INFINITY),
-                    "NaN" => Some(f64::NAN),
-                    _ => None,
-                };
-                if let Some(v) = val {
-                    return Ok(Expr::Number(v));
-                }
-            }
+    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        && obj_ident.sym.as_ref() == "Number"
+        && !ctx.shadows_unqualified_global("Number")
+        && let Some(prop_name) = static_member_prop_name(&member.prop)
+    {
+        let val = match prop_name.as_str() {
+            "MAX_SAFE_INTEGER" => Some(9007199254740991.0),
+            "MIN_SAFE_INTEGER" => Some(-9007199254740991.0),
+            "MAX_VALUE" => Some(f64::MAX),
+            // smallest denormal (5e-324), not smallest normal
+            "MIN_VALUE" => Some(f64::from_bits(1)),
+            "EPSILON" => Some(f64::EPSILON),
+            "POSITIVE_INFINITY" => Some(f64::INFINITY),
+            "NEGATIVE_INFINITY" => Some(f64::NEG_INFINITY),
+            "NaN" => Some(f64::NAN),
+            _ => None,
+        };
+        if let Some(v) = val {
+            return Ok(Expr::Number(v));
         }
     }
 
@@ -956,26 +935,25 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // name is a real global typed-array ctor not shadowed by a local binding.
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.as_ref();
-        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-            if prop_ident.sym.as_ref() == "BYTES_PER_ELEMENT" {
-                if let Some(kind) = crate::ir::typed_array_kind_for_name(obj_name) {
-                    let shadowed = ctx.shadows_unqualified_global(obj_name);
-                    if !shadowed {
-                        let bytes = match kind {
-                            crate::ir::TYPED_ARRAY_KIND_INT8
-                            | crate::ir::TYPED_ARRAY_KIND_UINT8
-                            | crate::ir::TYPED_ARRAY_KIND_UINT8_CLAMPED => 1.0,
-                            crate::ir::TYPED_ARRAY_KIND_INT16
-                            | crate::ir::TYPED_ARRAY_KIND_UINT16
-                            | crate::ir::TYPED_ARRAY_KIND_FLOAT16 => 2.0,
-                            crate::ir::TYPED_ARRAY_KIND_INT32
-                            | crate::ir::TYPED_ARRAY_KIND_UINT32
-                            | crate::ir::TYPED_ARRAY_KIND_FLOAT32 => 4.0,
-                            _ => 8.0, // Float64 / BigInt64 / BigUint64
-                        };
-                        return Ok(Expr::Number(bytes));
-                    }
-                }
+        if let ast::MemberProp::Ident(prop_ident) = &member.prop
+            && prop_ident.sym.as_ref() == "BYTES_PER_ELEMENT"
+            && let Some(kind) = crate::ir::typed_array_kind_for_name(obj_name)
+        {
+            let shadowed = ctx.shadows_unqualified_global(obj_name);
+            if !shadowed {
+                let bytes = match kind {
+                    crate::ir::TYPED_ARRAY_KIND_INT8
+                    | crate::ir::TYPED_ARRAY_KIND_UINT8
+                    | crate::ir::TYPED_ARRAY_KIND_UINT8_CLAMPED => 1.0,
+                    crate::ir::TYPED_ARRAY_KIND_INT16
+                    | crate::ir::TYPED_ARRAY_KIND_UINT16
+                    | crate::ir::TYPED_ARRAY_KIND_FLOAT16 => 2.0,
+                    crate::ir::TYPED_ARRAY_KIND_INT32
+                    | crate::ir::TYPED_ARRAY_KIND_UINT32
+                    | crate::ir::TYPED_ARRAY_KIND_FLOAT32 => 4.0,
+                    _ => 8.0, // Float64 / BigInt64 / BigUint64
+                };
+                return Ok(Expr::Number(bytes));
             }
         }
     }
@@ -984,30 +962,25 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // runtime value, so the member folds to its number here, as the named import's does.
     if let (ast::Expr::Member(inner), ast::MemberProp::Ident(prop_ident)) =
         (member.obj.as_ref(), &member.prop)
-    {
-        if let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(enum_ident)) =
+        && let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(enum_ident)) =
             (inner.obj.as_ref(), &inner.prop)
-        {
-            if ctx.lookup_local(ns_ident.sym.as_ref()).is_none()
-                && matches!(
-                    ctx.lookup_native_module(ns_ident.sym.as_ref()),
-                    Some(("perry/ui", None))
-                )
-            {
-                if let Some(members) = perry_ui_model::const_enum_members(enum_ident.sym.as_ref()) {
-                    let name = prop_ident.sym.as_ref();
-                    return match members.iter().find(|m| m.name == name) {
-                        Some(m) => Ok(Expr::Number(m.value as f64)),
-                        None => crate::lower_bail!(
-                            member.span,
-                            "perry/ui.{} has no member '{}'",
-                            enum_ident.sym,
-                            name
-                        ),
-                    };
-                }
-            }
-        }
+        && ctx.lookup_local(ns_ident.sym.as_ref()).is_none()
+        && matches!(
+            ctx.lookup_native_module(ns_ident.sym.as_ref()),
+            Some(("perry/ui", None))
+        )
+        && let Some(members) = perry_dispatch::ui_model::const_enum_members(enum_ident.sym.as_ref())
+    {
+        let name = prop_ident.sym.as_ref();
+        return match members.iter().find(|m| m.name == name) {
+            Some(m) => Ok(Expr::Number(m.value as f64)),
+            None => crate::lower_bail!(
+                member.span,
+                "perry/ui.{} has no member '{}'",
+                enum_ident.sym,
+                name
+            ),
+        };
     }
 
     // Check if this is an enum member access (e.g., Color.Red)
@@ -1019,16 +992,16 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
             if let ast::MemberProp::Ident(prop_ident) = &member.prop {
                 let member_name = prop_ident.sym.to_string();
                 if let Some((_, value)) = members.iter().find(|(name, _)| *name == member_name) {
-                    if matches!(value, crate::ir::EnumValue::Computed) {
-                        if let Some(id) = ctx.lookup_local(&obj_name) {
-                            return Ok(Expr::IndexGet {
-                                element_offset: 0,
-                                byte_offset: crate::lower::member_token(member),
-                                byte_end: 0,
-                                object: Box::new(Expr::LocalGet(id)),
-                                index: Box::new(Expr::String(member_name)),
-                            });
-                        }
+                    if matches!(value, crate::ir::EnumValue::Computed)
+                        && let Some(id) = ctx.lookup_local(&obj_name)
+                    {
+                        return Ok(Expr::IndexGet {
+                            element_offset: 0,
+                            byte_offset: crate::lower::member_token(member),
+                            byte_end: 0,
+                            object: Box::new(Expr::LocalGet(id)),
+                            index: Box::new(Expr::String(member_name)),
+                        });
                     }
                     return Ok(Expr::EnumMember {
                         enum_name: obj_name,
@@ -1110,15 +1083,16 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                 != Some(source_name)
         }) || ctx.resolve_class_self_binding(source_name).is_some();
         let obj_name = ctx.resolve_class_name(source_name);
-        if !local_shadows_class && ctx.lookup_class(&obj_name).is_some() {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                let field_name = prop_ident.sym.to_string();
-                if ctx.has_static_field(&obj_name, &field_name) {
-                    return Ok(Expr::StaticFieldGet {
-                        class_name: obj_name,
-                        field_name,
-                    });
-                }
+        if !local_shadows_class
+            && ctx.lookup_class(&obj_name).is_some()
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            let field_name = prop_ident.sym.to_string();
+            if ctx.has_static_field(&obj_name, &field_name) {
+                return Ok(Expr::StaticFieldGet {
+                    class_name: obj_name,
+                    field_name,
+                });
             }
         }
     }
@@ -1127,13 +1101,11 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
         let obj_name = obj_ident.sym.as_ref();
         let is_os_module = ctx.is_builtin_module_namespace(obj_name, "os");
-        if is_os_module {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                match prop_ident.sym.as_ref() {
-                    "EOL" => return Ok(Expr::OsEOL),
-                    "devNull" => return Ok(Expr::OsDevNull),
-                    _ => {}
-                }
+        if is_os_module && let ast::MemberProp::Ident(prop_ident) = &member.prop {
+            match prop_ident.sym.as_ref() {
+                "EOL" => return Ok(Expr::OsEOL),
+                "devNull" => return Ok(Expr::OsDevNull),
+                _ => {}
             }
         }
     }
@@ -1154,25 +1126,25 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
             e
         }
         let inner = unwrap_member_obj(member.obj.as_ref());
-        if !matches!(member.prop, ast::MemberProp::PrivateName(_)) {
-            if let ast::Expr::Ident(obj_ident) = inner {
-                let obj_name = obj_ident.sym.to_string();
-                if ctx.is_proxy_local(&obj_name) {
-                    let proxy_expr = if let Some(id) = ctx.lookup_local(&obj_name) {
-                        Expr::LocalGet(id)
-                    } else {
-                        lower_expr(ctx, &member.obj)?
-                    };
-                    let key_expr = match &member.prop {
-                        ast::MemberProp::Ident(i) => Expr::String(i.sym.to_string()),
-                        ast::MemberProp::Computed(c) => lower_expr(ctx, &c.expr)?,
-                        ast::MemberProp::PrivateName(_) => unreachable!("guarded above"),
-                    };
-                    return Ok(Expr::ProxyGet {
-                        proxy: Box::new(proxy_expr),
-                        key: Box::new(key_expr),
-                    });
-                }
+        if !matches!(member.prop, ast::MemberProp::PrivateName(_))
+            && let ast::Expr::Ident(obj_ident) = inner
+        {
+            let obj_name = obj_ident.sym.to_string();
+            if ctx.is_proxy_local(&obj_name) {
+                let proxy_expr = if let Some(id) = ctx.lookup_local(&obj_name) {
+                    Expr::LocalGet(id)
+                } else {
+                    lower_expr(ctx, &member.obj)?
+                };
+                let key_expr = match &member.prop {
+                    ast::MemberProp::Ident(i) => Expr::String(i.sym.to_string()),
+                    ast::MemberProp::Computed(c) => lower_expr(ctx, &c.expr)?,
+                    ast::MemberProp::PrivateName(_) => unreachable!("guarded above"),
+                };
+                return Ok(Expr::ProxyGet {
+                    proxy: Box::new(proxy_expr),
+                    key: Box::new(key_expr),
+                });
             }
         }
     }
@@ -1183,26 +1155,21 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // NativeMethodCall/getter, but `constructor` is metadata, not a stream
     // method. Lower it back to the named module export so typeof/name reads
     // see the callable constructor.
-    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-        if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-            if prop_ident.sym.as_ref() == "constructor" {
-                if let Some(("stream", class_name)) =
-                    ctx.lookup_native_instance(obj_ident.sym.as_ref())
-                {
-                    if matches!(
-                        class_name,
-                        "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                    ) {
-                        return Ok(Expr::PropertyGet {
-                            byte_end: 0,
-                            byte_offset: crate::lower::member_token(member),
-                            object: Box::new(Expr::NativeModuleRef("stream".to_string())),
-                            property: class_name.to_string(),
-                        });
-                    }
-                }
-            }
-        }
+    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && prop_ident.sym.as_ref() == "constructor"
+        && let Some(("stream", class_name)) = ctx.lookup_native_instance(obj_ident.sym.as_ref())
+        && matches!(
+            class_name,
+            "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
+        )
+    {
+        return Ok(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: crate::lower::member_token(member),
+            object: Box::new(Expr::NativeModuleRef("stream".to_string())),
+            property: class_name.to_string(),
+        });
     }
 
     // Check for native instance property access (e.g., response.status, response.ok)
@@ -1216,479 +1183,480 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         let native_instance = ctx
             .lookup_native_instance(&obj_name)
             .map(|(m, c)| (m.to_string(), c.to_string()));
-        if let Some((module_name, class_name)) = native_instance {
-            if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                let property_name = prop_ident.sym.to_string();
-                // #wall (follow-redirects): JS object-metadata / prototype-chain
-                // properties are never native instance methods/getters. Reading
-                // `inst.prototype` / `inst.__proto__` / `inst.constructor` on a
-                // value the HIR tagged as a native instance (e.g. `const lN =
-                // Readable.from(...)`) must NOT route to the 0-arg
-                // NativeMethodCall fallback below — that lowers to
-                // `js_native_call_method_nullsafe(inst, "prototype", 0 args)`,
-                // which *invokes* the resolved value → `TypeError: prototype is
-                // not a function`. Node returns the real metadata value (e.g.
-                // `undefined` for an instance's `.prototype`). Lower these as a
-                // plain PropertyGet so the runtime reads the property instead of
-                // calling it. (`constructor` for the bare-stream classes is also
-                // remapped to the module export above; this catches the general
-                // case for every other native-instance module/class.)
-                if matches!(
+        if let Some((module_name, class_name)) = native_instance
+            && let ast::MemberProp::Ident(prop_ident) = &member.prop
+        {
+            let property_name = prop_ident.sym.to_string();
+            // #wall (follow-redirects): JS object-metadata / prototype-chain
+            // properties are never native instance methods/getters. Reading
+            // `inst.prototype` / `inst.__proto__` / `inst.constructor` on a
+            // value the HIR tagged as a native instance (e.g. `const lN =
+            // Readable.from(...)`) must NOT route to the 0-arg
+            // NativeMethodCall fallback below — that lowers to
+            // `js_native_call_method_nullsafe(inst, "prototype", 0 args)`,
+            // which *invokes* the resolved value → `TypeError: prototype is
+            // not a function`. Node returns the real metadata value (e.g.
+            // `undefined` for an instance's `.prototype`). Lower these as a
+            // plain PropertyGet so the runtime reads the property instead of
+            // calling it. (`constructor` for the bare-stream classes is also
+            // remapped to the module export above; this catches the general
+            // case for every other native-instance module/class.)
+            if matches!(
+                property_name.as_str(),
+                "prototype" | "__proto__" | "constructor"
+            ) {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            }
+            // Issue #562: stream subclass instances (e.g.
+            // `class W extends WritableStream`) carry the bare-stream
+            // module/class tag for inherited-method dispatch
+            // (`w.pipeTo(...)` / `w.getWriter()`), but they ALSO
+            // declare their own fields (`w.seenLengths` / `w.config`).
+            // Without this gate, every plain field read would route
+            // through the NativeMethodCall arm in `lower_call.rs`,
+            // miss the streams' known-method match, fall through to
+            // the receiver-less zero-sentinel, and read as 0. Only
+            // route to NativeMethodCall when the property name is a
+            // known stream API method/property — let everything else
+            // fall through to regular object property access.
+            if matches!(
+                module_name.as_str(),
+                "readable_stream"
+                    | "writable_stream"
+                    | "transform_stream"
+                    | "readable_stream_reader"
+                    | "writable_stream_writer"
+            ) && !is_stream_api_member(&module_name, &property_name)
+            {
+                // Issue #562 + #wall (debug `_.colors`): a Web-Streams
+                // instance / subclass carries the bare-stream tag for
+                // inherited-method dispatch but ALSO holds user-declared
+                // own fields (`w.seenLengths`, `x.colors = [...]`). A bare
+                // read of any name that is NOT a known Web-Streams API
+                // method/getter must be a plain own-property GET — NOT the
+                // 0-arg NativeMethodCall fallback (which would *invoke* the
+                // stored value). The matching write lowers to a generic
+                // PropertySet that the runtime routes to the per-handle
+                // expando side-table (`object/handle_expando.rs`), so the
+                // value persists and reads back. Real stream methods/getters
+                // (handled by `is_stream_api_member` above) keep dispatching.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "fetch" && !is_fetch_response_getter_name(&property_name) {
+                // Same heap-object rule for fetch `Response` instances: an
+                // arbitrary property read that is not a known Response data
+                // getter (`status`/`ok`/`headers`/…) must be a plain
+                // own-property GET, not an invoking 0-arg native call. Body
+                // methods (`res.json()`/`res.text()`/`res.clone()`) come in
+                // via the call path and keep dispatching.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "util" | "sys")
+                && matches!(class_name.as_str(), "MIMEType" | "MIMEParams")
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "url"
+                && class_name == "URLPattern"
+                && is_url_pattern_data_property(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if is_worker_messaging_heap_object(&module_name, &class_name) {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "stream" | "node:stream")
+                && is_classic_stream_method_name(&property_name)
+            {
+                // Classic Node streams materialize core stream and
+                // EventEmitter methods as closure-valued fields on the
+                // stream object. A bare method read (`r.read`, `r.on`)
+                // must return that callable value, not invoke the native
+                // receiver method with no args.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "stream" | "node:stream")
+                && !is_classic_stream_getter_name(&property_name)
+            {
+                // #wall (debug `_.colors`): a classic Node stream instance
+                // is a heap object that also carries user-assigned OWN
+                // properties (`_.colors = [...]`, library bookkeeping fields,
+                // etc.). A bare read of any name that is NOT a known stream
+                // method (handled by the arm above) and NOT a known stream
+                // property getter (the allowlist below) must be a plain
+                // own-property GET — NOT the 0-arg NativeMethodCall fallback,
+                // which lowers to `js_native_call_method_nullsafe(inst,
+                // "<name>", 0 args)` and *invokes* the stored value
+                // (`_.colors` is an array → `TypeError: value is not a
+                // function`). Node just returns the property. The matching
+                // write (`_.colors = v`) already lowers to a generic
+                // PropertySet on the heap object, so the value persists and
+                // reads back. Known getters (`destroyed`, `readableLength`,
+                // …) still keep the NativeMethodCall fallback below so the
+                // codegen NativeModSig table dispatches them to their FFI.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "net"
+                && matches!(class_name.as_str(), "Socket" | "Stream")
+                && is_net_socket_method_name(&property_name)
+            {
+                // `new net.Socket().write` / `net.Stream().destroy` are
+                // method-value reads, not zero-arg native calls. Keep the
+                // PropertyGet shape so runtime handle-property dispatch
+                // can bind a callable to the socket handle.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "console"
+                && class_name == "Console"
+                && is_console_instance_method_name(&property_name)
+            {
+                // `new Console(...).log` is a method value read, not a
+                // zero-arg native getter. The call form still lowers
+                // through NativeMethodCall; bare reads stay as PropertyGet
+                // so runtime lookup can return a bound callable.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if class_name == "AsyncLocalStorage"
+                && matches!(
                     property_name.as_str(),
-                    "prototype" | "__proto__" | "constructor"
-                ) {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                }
-                // Issue #562: stream subclass instances (e.g.
-                // `class W extends WritableStream`) carry the bare-stream
-                // module/class tag for inherited-method dispatch
-                // (`w.pipeTo(...)` / `w.getWriter()`), but they ALSO
-                // declare their own fields (`w.seenLengths` / `w.config`).
-                // Without this gate, every plain field read would route
-                // through the NativeMethodCall arm in `lower_call.rs`,
-                // miss the streams' known-method match, fall through to
-                // the receiver-less zero-sentinel, and read as 0. Only
-                // route to NativeMethodCall when the property name is a
-                // known stream API method/property — let everything else
-                // fall through to regular object property access.
-                if matches!(
-                    module_name.as_str(),
-                    "readable_stream"
-                        | "writable_stream"
-                        | "transform_stream"
-                        | "readable_stream_reader"
-                        | "writable_stream_writer"
-                ) && !is_stream_api_member(&module_name, &property_name)
-                {
-                    // Issue #562 + #wall (debug `_.colors`): a Web-Streams
-                    // instance / subclass carries the bare-stream tag for
-                    // inherited-method dispatch but ALSO holds user-declared
-                    // own fields (`w.seenLengths`, `x.colors = [...]`). A bare
-                    // read of any name that is NOT a known Web-Streams API
-                    // method/getter must be a plain own-property GET — NOT the
-                    // 0-arg NativeMethodCall fallback (which would *invoke* the
-                    // stored value). The matching write lowers to a generic
-                    // PropertySet that the runtime routes to the per-handle
-                    // expando side-table (`object/handle_expando.rs`), so the
-                    // value persists and reads back. Real stream methods/getters
-                    // (handled by `is_stream_api_member` above) keep dispatching.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "fetch" && !is_fetch_response_getter_name(&property_name) {
-                    // Same heap-object rule for fetch `Response` instances: an
-                    // arbitrary property read that is not a known Response data
-                    // getter (`status`/`ok`/`headers`/…) must be a plain
-                    // own-property GET, not an invoking 0-arg native call. Body
-                    // methods (`res.json()`/`res.text()`/`res.clone()`) come in
-                    // via the call path and keep dispatching.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "util" | "sys")
-                    && matches!(class_name.as_str(), "MIMEType" | "MIMEParams")
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "url"
-                    && class_name == "URLPattern"
-                    && is_url_pattern_data_property(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if is_worker_messaging_heap_object(&module_name, &class_name) {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "stream" | "node:stream")
-                    && is_classic_stream_method_name(&property_name)
-                {
-                    // Classic Node streams materialize core stream and
-                    // EventEmitter methods as closure-valued fields on the
-                    // stream object. A bare method read (`r.read`, `r.on`)
-                    // must return that callable value, not invoke the native
-                    // receiver method with no args.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "stream" | "node:stream")
-                    && !is_classic_stream_getter_name(&property_name)
-                {
-                    // #wall (debug `_.colors`): a classic Node stream instance
-                    // is a heap object that also carries user-assigned OWN
-                    // properties (`_.colors = [...]`, library bookkeeping fields,
-                    // etc.). A bare read of any name that is NOT a known stream
-                    // method (handled by the arm above) and NOT a known stream
-                    // property getter (the allowlist below) must be a plain
-                    // own-property GET — NOT the 0-arg NativeMethodCall fallback,
-                    // which lowers to `js_native_call_method_nullsafe(inst,
-                    // "<name>", 0 args)` and *invokes* the stored value
-                    // (`_.colors` is an array → `TypeError: value is not a
-                    // function`). Node just returns the property. The matching
-                    // write (`_.colors = v`) already lowers to a generic
-                    // PropertySet on the heap object, so the value persists and
-                    // reads back. Known getters (`destroyed`, `readableLength`,
-                    // …) still keep the NativeMethodCall fallback below so the
-                    // codegen NativeModSig table dispatches them to their FFI.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "net"
-                    && matches!(class_name.as_str(), "Socket" | "Stream")
-                    && is_net_socket_method_name(&property_name)
-                {
-                    // `new net.Socket().write` / `net.Stream().destroy` are
-                    // method-value reads, not zero-arg native calls. Keep the
-                    // PropertyGet shape so runtime handle-property dispatch
-                    // can bind a callable to the socket handle.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "console"
-                    && class_name == "Console"
-                    && is_console_instance_method_name(&property_name)
-                {
-                    // `new Console(...).log` is a method value read, not a
-                    // zero-arg native getter. The call form still lowers
-                    // through NativeMethodCall; bare reads stay as PropertyGet
-                    // so runtime lookup can return a bound callable.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if class_name == "AsyncLocalStorage"
-                    && matches!(
-                        property_name.as_str(),
-                        "run" | "getStore" | "enterWith" | "exit" | "disable"
-                    )
-                {
-                    // `als.getStore` / `als.run` etc. are method-VALUE reads,
-                    // not zero-arg native calls. A bare read (`const { getStore
-                    // } = als`, `const gs = als.getStore`, `typeof als.getStore`
-                    // — Next.js' cacheComponents / patch-fetch async-storage
-                    // setup) must return the callable BOUND METHOD, not invoke
-                    // `getStore()` with no args (which returns the store →
-                    // undefined → `TypeError: getStore is not a function` at
-                    // server startup, before `✓ Ready`). Keep PropertyGet so the
-                    // runtime handle-property dispatch
-                    // (`dispatch_async_local_storage_property`) binds the method;
-                    // the call form `als.getStore()` still dispatches via the
-                    // runtime handle method dispatch. Mirrors the EventEmitter /
-                    // Console / net.Socket method-value-read arms above.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "Agent"
-                    && property_name == "close"
-                {
-                    return Ok(Expr::Undefined);
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "Agent"
-                    && matches!(
-                        property_name.as_str(),
-                        "keepSocketAlive" | "reuseSocket" | "getName" | "destroy"
-                    )
-                {
-                    // A bare read of an Agent method (`typeof a.getName`)
-                    // should produce a callable bound-method value, not invoke
-                    // the native method with zero arguments.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "dns" | "dns/promises")
-                    && class_name == "Resolver"
-                    && is_dns_resolver_method_name(&property_name)
-                {
-                    // `dns.Resolver`/`dns/promises.Resolver` instances expose
-                    // callable method-valued fields. A bare method read
-                    // (`typeof r.resolve4`) returns that closure rather than
-                    // invoking the receiver stub as a 0-arg getter.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "dgram"
-                    && class_name == "Socket"
-                    && is_dgram_socket_method_name(&property_name)
-                {
-                    // `dgram.createSocket()` returns a socket-shaped stub
-                    // object whose methods are callable fields. A bare method
-                    // read (`typeof s.close`) should observe that closure
-                    // instead of invoking the receiver stub as a getter.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "inspector" | "inspector/promises")
-                    && class_name == "Session"
-                    && matches!(
-                        property_name.as_str(),
-                        "connect" | "connectToMainThread" | "disconnect" | "post" | "on" | "once"
-                    )
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "net"
-                    && matches!(
-                        class_name.as_str(),
-                        "Socket" | "Server" | "BlockList" | "SocketAddress"
-                    )
-                {
-                    // These families are ordinary payload objects. A bare
-                    // member read resolves their prototype, including getters;
-                    // method values must not invoke a zero-argument FFI call.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "net"
-                    && ((class_name == "Socket" && is_net_socket_method_name(&property_name))
-                        || (class_name == "Server" && is_net_server_method_name(&property_name)))
-                {
-                    // `net.Socket` / `net.Server` method reads are callable
-                    // values. The call form still lowers through the native
-                    // method table; only bare reads use property dispatch.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "Headers" && is_headers_method_name(&property_name) {
-                    // A bare Fetch Headers method read (`headers.entries`) is a
-                    // function value, not a zero-arg native call. The call form
-                    // (`headers.entries()`) is handled by expr_call lowering.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "worker_threads"
-                    && class_name == "MessageChannel"
-                    && matches!(property_name.as_str(), "port1" | "port2")
-                {
-                    // #3157: `new MessageChannel()` returns a real heap object
-                    // `{ port1, port2 }`. Reading `chan.port1` must be a plain
-                    // object field load (returning the port object, whose
-                    // methods are closure-valued fields) — NOT a zero-arg
-                    // native getter, which would discard the same-process
-                    // paired-port delivery. The port objects themselves are not
-                    // registered native instances, so `port.postMessage(...)` /
-                    // `port.on(...)` already lower as ordinary object-method
-                    // calls (invoking the bound closures). parentPort stays on
-                    // the native-receiver dispatch path (it's a singleton
-                    // handle, not a real object).
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "worker_threads"
-                    && class_name == "Worker"
-                    && is_worker_instance_value_property(&property_name)
-                {
-                    // `Worker` exposes data properties (`threadName`,
-                    // `resourceLimits`) and method-valued properties (`ref`,
-                    // `terminate`, ...). Bare reads must return those object
-                    // fields; only call expressions should dispatch through
-                    // the native method table.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(
-                    module_name.as_str(),
-                    "readable_stream"
-                        | "writable_stream"
-                        | "transform_stream"
-                        | "readable_stream_reader"
-                        | "writable_stream_writer"
-                ) && !matches!(
+                    "run" | "getStore" | "enterWith" | "exit" | "disable"
+                )
+            {
+                // `als.getStore` / `als.run` etc. are method-VALUE reads,
+                // not zero-arg native calls. A bare read (`const { getStore
+                // } = als`, `const gs = als.getStore`, `typeof als.getStore`
+                // — Next.js' cacheComponents / patch-fetch async-storage
+                // setup) must return the callable BOUND METHOD, not invoke
+                // `getStore()` with no args (which returns the store →
+                // undefined → `TypeError: getStore is not a function` at
+                // server startup, before `✓ Ready`). Keep PropertyGet so the
+                // runtime handle-property dispatch
+                // (`dispatch_async_local_storage_property`) binds the method;
+                // the call form `als.getStore()` still dispatches via the
+                // runtime handle method dispatch. Mirrors the EventEmitter /
+                // Console / net.Socket method-value-read arms above.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "Agent"
+                && property_name == "close"
+            {
+                return Ok(Expr::Undefined);
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "Agent"
+                && matches!(
                     property_name.as_str(),
-                    // Getter properties keep the 0-arg NativeMethodCall below
-                    // (they really are getters); everything else here is a
-                    // callable method.
-                    "locked"
-                        | "desiredSize"
-                        | "closed"
-                        | "ready"
-                        | "readable"
-                        | "writable"
-                        | "byobRequest"
-                ) {
-                    // #1642: a value-read of a Web Streams *method* (not a
-                    // getter) must yield a callable bound-method reference, not
-                    // a 0-arg getter call. `lower_member` is reached only for
-                    // value-reads (the call form `rs.getReader()` is handled by
-                    // `expr_call::lower_call`), so emit a plain `PropertyGet`;
-                    // the codegen binds it via `js_class_method_bind` so
-                    // `typeof rs.getReader === "function"` and `const f =
-                    // rs.getReader; f()` both work.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "ClientRequest"
-                    && is_http_client_request_method_name(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "http"
-                    && class_name == "IncomingMessage"
-                    && is_http_incoming_message_method_name(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "IncomingMessage"
-                    && is_http_incoming_message_runtime_property_name(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "ServerResponse"
-                    && is_http_server_response_method_name(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if matches!(module_name.as_str(), "http" | "https")
-                    && class_name == "ServerResponse"
-                    && is_http_server_response_runtime_property_name(&property_name)
-                {
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if is_native_dispatch_member(&module_name, &class_name, &property_name) {
-                    // #wall (debug `_.colors` / `_.init`): INVERTED DEFAULT.
-                    // A bare native-instance member READ defaults to a
-                    // plain `PropertyGet` (the final `else` below). It only
-                    // reaches this INVOKING `NativeMethodCall { args: [] }`
-                    // dispatch path when the property is a *known* native
-                    // method/getter that must dispatch through the codegen
-                    // NATIVE_MODULE_TABLE / per-class FFI
-                    // (`is_native_dispatch_member`). A catch-all `else` here would lower every non-method
-                    // property read of a value the HIR mis-tagged native under a module NOT covered by the
-                    // per-module arms above (the bundled `debug` package's `createDebug` value) to a 0-arg
-                    // native call that *invoked* the stored value: `_.colors` (an array) →
-                    // `value is not a function`; `_.init` (a function) called with 0 args → `Cannot set
-                    // properties of null`. Real native method calls `x.method(args)` arrive via the
-                    // call-expression path (local_natives.rs / lower_call),
-                    // NOT this bare-read block, so they are unaffected.
-                    //
-                    // Issue #577 — `req.method` / `res.statusCode` etc.
-                    // get rewritten to `__get_<name>` so the property
-                    // read dispatches through NATIVE_MODULE_TABLE entries
-                    // with class_filter = Some("IncomingMessage" |
-                    // "ServerResponse"). Mapping table is the set of
-                    // properties exposed via per-class FFI getters in
-                    // perry-ext-http. Anything not in the set
-                    // falls back to the existing bare-method-name
-                    // dispatch (covers `request.headers` on fastify
-                    // and similar).
-                    let property_name = if matches!(module_name.as_str(), "http" | "https") {
-                        match (class_name.as_str(), property_name.as_str()) {
+                    "keepSocketAlive" | "reuseSocket" | "getName" | "destroy"
+                )
+            {
+                // A bare read of an Agent method (`typeof a.getName`)
+                // should produce a callable bound-method value, not invoke
+                // the native method with zero arguments.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "dns" | "dns/promises")
+                && class_name == "Resolver"
+                && is_dns_resolver_method_name(&property_name)
+            {
+                // `dns.Resolver`/`dns/promises.Resolver` instances expose
+                // callable method-valued fields. A bare method read
+                // (`typeof r.resolve4`) returns that closure rather than
+                // invoking the receiver stub as a 0-arg getter.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "dgram"
+                && class_name == "Socket"
+                && is_dgram_socket_method_name(&property_name)
+            {
+                // `dgram.createSocket()` returns a socket-shaped stub
+                // object whose methods are callable fields. A bare method
+                // read (`typeof s.close`) should observe that closure
+                // instead of invoking the receiver stub as a getter.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "inspector" | "inspector/promises")
+                && class_name == "Session"
+                && matches!(
+                    property_name.as_str(),
+                    "connect" | "connectToMainThread" | "disconnect" | "post" | "on" | "once"
+                )
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "net"
+                && matches!(
+                    class_name.as_str(),
+                    "Socket" | "Server" | "BlockList" | "SocketAddress"
+                )
+            {
+                // These families are ordinary payload objects. A bare
+                // member read resolves their prototype, including getters;
+                // method values must not invoke a zero-argument FFI call.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "net"
+                && ((class_name == "Socket" && is_net_socket_method_name(&property_name))
+                    || (class_name == "Server" && is_net_server_method_name(&property_name)))
+            {
+                // `net.Socket` / `net.Server` method reads are callable
+                // values. The call form still lowers through the native
+                // method table; only bare reads use property dispatch.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "Headers" && is_headers_method_name(&property_name) {
+                // A bare Fetch Headers method read (`headers.entries`) is a
+                // function value, not a zero-arg native call. The call form
+                // (`headers.entries()`) is handled by expr_call lowering.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "worker_threads"
+                && class_name == "MessageChannel"
+                && matches!(property_name.as_str(), "port1" | "port2")
+            {
+                // #3157: `new MessageChannel()` returns a real heap object
+                // `{ port1, port2 }`. Reading `chan.port1` must be a plain
+                // object field load (returning the port object, whose
+                // methods are closure-valued fields) — NOT a zero-arg
+                // native getter, which would discard the same-process
+                // paired-port delivery. The port objects themselves are not
+                // registered native instances, so `port.postMessage(...)` /
+                // `port.on(...)` already lower as ordinary object-method
+                // calls (invoking the bound closures). parentPort stays on
+                // the native-receiver dispatch path (it's a singleton
+                // handle, not a real object).
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "worker_threads"
+                && class_name == "Worker"
+                && is_worker_instance_value_property(&property_name)
+            {
+                // `Worker` exposes data properties (`threadName`,
+                // `resourceLimits`) and method-valued properties (`ref`,
+                // `terminate`, ...). Bare reads must return those object
+                // fields; only call expressions should dispatch through
+                // the native method table.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(
+                module_name.as_str(),
+                "readable_stream"
+                    | "writable_stream"
+                    | "transform_stream"
+                    | "readable_stream_reader"
+                    | "writable_stream_writer"
+            ) && !matches!(
+                property_name.as_str(),
+                // Getter properties keep the 0-arg NativeMethodCall below
+                // (they really are getters); everything else here is a
+                // callable method.
+                "locked"
+                    | "desiredSize"
+                    | "closed"
+                    | "ready"
+                    | "readable"
+                    | "writable"
+                    | "byobRequest"
+            ) {
+                // #1642: a value-read of a Web Streams *method* (not a
+                // getter) must yield a callable bound-method reference, not
+                // a 0-arg getter call. `lower_member` is reached only for
+                // value-reads (the call form `rs.getReader()` is handled by
+                // `expr_call::lower_call`), so emit a plain `PropertyGet`;
+                // the codegen binds it via `js_class_method_bind` so
+                // `typeof rs.getReader === "function"` and `const f =
+                // rs.getReader; f()` both work.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "ClientRequest"
+                && is_http_client_request_method_name(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if module_name == "http"
+                && class_name == "IncomingMessage"
+                && is_http_incoming_message_method_name(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "IncomingMessage"
+                && is_http_incoming_message_runtime_property_name(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "ServerResponse"
+                && is_http_server_response_method_name(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if matches!(module_name.as_str(), "http" | "https")
+                && class_name == "ServerResponse"
+                && is_http_server_response_runtime_property_name(&property_name)
+            {
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
+            } else if is_native_dispatch_member(&module_name, &class_name, &property_name) {
+                // #wall (debug `_.colors` / `_.init`): INVERTED DEFAULT.
+                // A bare native-instance member READ defaults to a
+                // plain `PropertyGet` (the final `else` below). It only
+                // reaches this INVOKING `NativeMethodCall { args: [] }`
+                // dispatch path when the property is a *known* native
+                // method/getter that must dispatch through the codegen
+                // NATIVE_MODULE_TABLE / per-class FFI
+                // (`is_native_dispatch_member`). A catch-all `else` here would lower every non-method
+                // property read of a value the HIR mis-tagged native under a module NOT covered by the
+                // per-module arms above (the bundled `debug` package's `createDebug` value) to a 0-arg
+                // native call that *invoked* the stored value: `_.colors` (an array) →
+                // `value is not a function`; `_.init` (a function) called with 0 args → `Cannot set
+                // properties of null`. Real native method calls `x.method(args)` arrive via the
+                // call-expression path (local_natives.rs / lower_call),
+                // NOT this bare-read block, so they are unaffected.
+                //
+                // Issue #577 — `req.method` / `res.statusCode` etc.
+                // get rewritten to `__get_<name>` so the property
+                // read dispatches through NATIVE_MODULE_TABLE entries
+                // with class_filter = Some("IncomingMessage" |
+                // "ServerResponse"). Mapping table is the set of
+                // properties exposed via per-class FFI getters in
+                // perry-ext-http. Anything not in the set
+                // falls back to the existing bare-method-name
+                // dispatch (covers `request.headers` on fastify
+                // and similar).
+                let property_name = if matches!(module_name.as_str(), "http" | "https") {
+                    match (class_name.as_str(), property_name.as_str()) {
                             ("ClientRequest", "method")
                             | ("ClientRequest", "protocol")
                             | ("ClientRequest", "host")
@@ -1731,73 +1699,67 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             }
                             _ => property_name,
                         }
-                    } else {
-                        property_name
-                    };
-                    let class_filter =
-                        if matches!(module_name.as_str(), "http" | "https" | "events" | "net") {
-                            Some(class_name.clone())
-                        } else {
-                            None
-                        };
-                    // For properties that map to FFI functions, generate a NativeMethodCall
-                    // with no args (property getter)
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::NativeMethodCall {
-                        byte_offset: crate::lower::member_token(member),
-                        module: module_name,
-                        class_name: class_filter,
-                        object: Some(Box::new(object_expr)),
-                        method: property_name,
-                        args: Vec::new(),
-                    });
                 } else {
-                    // INVERTED DEFAULT (#wall debug `_.colors` / `_.init`): a
-                    // bare native-instance member read that is NOT a known
-                    // native dispatch member is a plain own-property GET — it
-                    // READS the stored value instead of INVOKING it as a 0-arg
-                    // native method call. This is what makes a value the HIR
-                    // mis-tagged native under an uncovered module (the bundled
-                    // `debug` package's `createDebug`) read `_.colors` / `_.init`
-                    // as ordinary properties (Node's behaviour) rather than
-                    // calling them. Writes to native handles already lower to a
-                    // generic PropertySet routed through the per-handle expando
-                    // side-table (`object/handle_expando.rs`), so the value
-                    // persists and reads back here.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                }
+                    property_name
+                };
+                let class_filter =
+                    if matches!(module_name.as_str(), "http" | "https" | "events" | "net") {
+                        Some(class_name.clone())
+                    } else {
+                        None
+                    };
+                // For properties that map to FFI functions, generate a NativeMethodCall
+                // with no args (property getter)
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::NativeMethodCall {
+                    byte_offset: crate::lower::member_token(member),
+                    module: module_name,
+                    class_name: class_filter,
+                    object: Some(Box::new(object_expr)),
+                    method: property_name,
+                    args: Vec::new(),
+                });
+            } else {
+                // INVERTED DEFAULT (#wall debug `_.colors` / `_.init`): a
+                // bare native-instance member read that is NOT a known
+                // native dispatch member is a plain own-property GET — it
+                // READS the stored value instead of INVOKING it as a 0-arg
+                // native method call. This is what makes a value the HIR
+                // mis-tagged native under an uncovered module (the bundled
+                // `debug` package's `createDebug`) read `_.colors` / `_.init`
+                // as ordinary properties (Node's behaviour) rather than
+                // calling them. Writes to native handles already lower to a
+                // generic PropertySet routed through the per-handle expando
+                // side-table (`object/handle_expando.rs`), so the value
+                // persists and reads back here.
+                let object_expr = lower_expr(ctx, &member.obj)?;
+                return Ok(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(object_expr),
+                    property: property_name,
+                });
             }
         }
     }
 
     // Inline `new TextDecoder(...).encoding | .fatal | .ignoreBOM`.
-    if let ast::Expr::New(new_expr) = member.obj.as_ref() {
-        if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
-            if class_ident.sym.as_ref() == "TextDecoder"
-                && !ctx.shadows_unqualified_global("TextDecoder")
-                && !super::constructs_written_global(ctx, new_expr)
-            {
-                if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                    let prop_name = prop_ident.sym.as_ref();
-                    if matches!(prop_name, "encoding" | "fatal" | "ignoreBOM") {
-                        if let Some(d) =
-                            super::expr_new::lower_text_decoder_new(ctx, new_expr.args.as_deref())?
-                        {
-                            return Ok(match prop_name {
-                                "encoding" => Expr::TextDecoderEncoding(Box::new(d)),
-                                "fatal" => Expr::TextDecoderFatal(Box::new(d)),
-                                _ => Expr::TextDecoderIgnoreBom(Box::new(d)),
-                            });
-                        }
-                    }
-                }
-            }
+    if let ast::Expr::New(new_expr) = member.obj.as_ref()
+        && let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref()
+        && class_ident.sym.as_ref() == "TextDecoder"
+        && !ctx.shadows_unqualified_global("TextDecoder")
+        && !super::constructs_written_global(ctx, new_expr)
+        && let ast::MemberProp::Ident(prop_ident) = &member.prop
+    {
+        let prop_name = prop_ident.sym.as_ref();
+        if matches!(prop_name, "encoding" | "fatal" | "ignoreBOM")
+            && let Some(d) = super::expr_new::lower_text_decoder_new(ctx, new_expr.args.as_deref())?
+        {
+            return Ok(match prop_name {
+                "encoding" => Expr::TextDecoderEncoding(Box::new(d)),
+                "fatal" => Expr::TextDecoderFatal(Box::new(d)),
+                _ => Expr::TextDecoderIgnoreBom(Box::new(d)),
+            });
         }
     }
 
@@ -1836,20 +1798,19 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // resolves to `js_template_raw(arr)` — a thread-local lookup of the
     // raw-strings array registered by the matching
     // `Expr::TaggedTemplateStrings` build at the call site.
-    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-        if prop_ident.sym.as_ref() == "raw" {
-            if let ast::Expr::Ident(ident) = member.obj.as_ref() {
-                let recv_ty = ctx.lookup_local_type(ident.sym.as_ref());
-                let is_array = match recv_ty {
-                    Some(crate::types::Type::Array(_)) | Some(crate::types::Type::Tuple(_)) => true,
-                    Some(crate::types::Type::Named(n)) if n == "TemplateStringsArray" => true,
-                    _ => false,
-                };
-                if is_array {
-                    let arr_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::TemplateRaw(Box::new(arr_expr)));
-                }
-            }
+    if let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && prop_ident.sym.as_ref() == "raw"
+        && let ast::Expr::Ident(ident) = member.obj.as_ref()
+    {
+        let recv_ty = ctx.lookup_local_type(ident.sym.as_ref());
+        let is_array = match recv_ty {
+            Some(crate::types::Type::Array(_)) | Some(crate::types::Type::Tuple(_)) => true,
+            Some(crate::types::Type::Named(n)) if n == "TemplateStringsArray" => true,
+            _ => false,
+        };
+        if is_array {
+            let arr_expr = lower_expr(ctx, &member.obj)?;
+            return Ok(Expr::TemplateRaw(Box::new(arr_expr)));
         }
     }
 

@@ -18,7 +18,7 @@ pub(crate) fn keyread(g: &Gen) {
     for (i, f) in m.funcs.iter().enumerate() {
         let module = g.modules.get(f.module as usize);
         let file = module.map_or("", |(p, _)| *p);
-        let hit = keyread_fn(&NAMES, &f.name, file)
+        let hit = keyread_fn(NAMES, &f.name, file)
             || NAMES.contains(&f.name.as_str())
             || f.name.contains("KeyframeTrack")
             || f.name.contains("PropertyBinding")

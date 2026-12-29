@@ -33,29 +33,29 @@ fn scan_stmt_call_sites(
         Stmt::Let { init, .. } => {
             if let Some(e) = init {
                 // Allowed shape: top-level Call { callee: FuncRef(prod) }
-                if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-                    if matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id)) {
-                        // The CALL ITSELF is fine. But its args may
-                        // themselves contain producer calls in unsafe
-                        // positions; recurse into args only.
-                        for a in args {
-                            scan_expr_call_sites(a, candidates, out);
-                        }
-                        return;
+                if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+                    && matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id))
+                {
+                    // The CALL ITSELF is fine. But its args may
+                    // themselves contain producer calls in unsafe
+                    // positions; recurse into args only.
+                    for a in args {
+                        scan_expr_call_sites(a, candidates, out);
                     }
+                    return;
                 }
                 scan_expr_call_sites(e, candidates, out);
             }
         }
         Stmt::Expr(e) => {
             // Allowed shape: top-level Stmt::Expr(Call { callee: FuncRef(prod) })
-            if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e {
-                if matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id)) {
-                    for a in args {
-                        scan_expr_call_sites(a, candidates, out);
-                    }
-                    return;
+            if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = e
+                && matches!(callee.as_ref(), Expr::FuncRef(id) if candidates.contains_key(id))
+            {
+                for a in args {
+                    scan_expr_call_sites(a, candidates, out);
                 }
+                return;
             }
             scan_expr_call_sites(e, candidates, out);
         }
@@ -138,12 +138,11 @@ fn scan_expr_call_sites(
     candidates: &HashMap<FuncId, ProducerInfo>,
     out: &mut HashSet<FuncId>,
 ) {
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-        if let Expr::FuncRef(id) = callee.as_ref() {
-            if candidates.contains_key(id) {
-                out.insert(*id);
-            }
-        }
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+        && let Expr::FuncRef(id) = callee.as_ref()
+        && candidates.contains_key(id)
+    {
+        out.insert(*id);
     }
     walk_expr_children(e, &mut |child| scan_expr_call_sites(child, candidates, out));
 }
@@ -324,11 +323,11 @@ impl ClosureFuncRefCollector<'_> {
     fn visit_stmt(&mut self, stmt: &Stmt) {
         let mut walker = StmtRefAllWalker {
             visit: &mut |e: &Expr| {
-                if let Expr::FuncRef(id) = e {
-                    if self.candidates.contains_key(id) {
-                        self.out.insert(*id);
-                        *self.found = true;
-                    }
+                if let Expr::FuncRef(id) = e
+                    && self.candidates.contains_key(id)
+                {
+                    self.out.insert(*id);
+                    *self.found = true;
                 }
             },
         };

@@ -679,8 +679,8 @@ mod tests {
         assert!(JsValue::UNDEFINED.is_undefined());
         assert!(JsValue::NULL.is_null());
         assert!(JsValue::TRUE.is_bool());
-        assert_eq!(JsValue::TRUE.to_bool(), true);
-        assert_eq!(JsValue::FALSE.to_bool(), false);
+        assert!(JsValue::TRUE.to_bool());
+        assert!(!JsValue::FALSE.to_bool());
     }
 
     /// A long string the runtime still appends to shares the tag of an inline
@@ -758,7 +758,7 @@ mod tests {
             (JsValue::NULL, "null"),
             (JsValue::TRUE, "true"),
             (JsValue::FALSE, "false"),
-            (JsValue::from_number(3.14), "number"),
+            (JsValue::from_number(2.5), "number"),
             (JsValue::from_int32(42), "number"),
         ];
         for (val, kind) in cases {
@@ -826,7 +826,7 @@ mod tests {
         for (val, kind) in [
             (JsValue::UNDEFINED, "undefined"),
             (JsValue::NULL, "null"),
-            (JsValue::from_number(3.14), "number"),
+            (JsValue::from_number(2.5), "number"),
             (JsValue::TRUE, "bool"),
             (JsValue::from_int32(42), "number"),
             (JsValue::from_bits(POINTER_TAG | 0x5678), "pointer"),

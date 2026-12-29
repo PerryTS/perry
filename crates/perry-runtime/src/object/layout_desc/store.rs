@@ -492,19 +492,18 @@ pub(super) unsafe fn family_overwrite(obj: *mut ObjectHeader, bytes: &[u8], valu
     }
     // A family layout without an overflow: the descriptor's index names the
     // key's slot.
-    if let Some(d) = family_desc_of(obj) {
-        if d.slot_count <= super::super::object_inline_capacity(obj) {
-            let Some(pos) = desc_position_by_bytes(d, bytes) else {
-                return false;
-            };
-            let k = &*d.keys.add(pos as usize);
-            if k.attrs != LAYOUT_KEY_LATE || family_slot_word(obj, k.slot) == crate::value::TAG_HOLE
-            {
-                return false;
-            }
-            super::super::store_object_field_slot(obj, k.slot as usize, value);
-            return true;
+    if let Some(d) = family_desc_of(obj)
+        && d.slot_count <= super::super::object_inline_capacity(obj)
+    {
+        let Some(pos) = desc_position_by_bytes(d, bytes) else {
+            return false;
+        };
+        let k = &*d.keys.add(pos as usize);
+        if k.attrs != LAYOUT_KEY_LATE || family_slot_word(obj, k.slot) == crate::value::TAG_HOLE {
+            return false;
         }
+        super::super::store_object_field_slot(obj, k.slot as usize, value);
+        return true;
     }
     let Some(record) = super::super::shapes::object_shape_record(obj) else {
         return false;
@@ -551,24 +550,23 @@ pub(crate) enum FamilyAdd {
 
 pub(crate) unsafe fn family_add_kind(obj: *mut ObjectHeader, bytes: &[u8]) -> Option<FamilyAdd> {
     // A family layout without an overflow: the descriptor's index answers.
-    if !super::super::overflow::has_overflow(obj) {
-        if let Some(d) = family_desc_of(obj) {
-            if d.slot_count <= super::super::object_inline_capacity(obj) {
-                return match desc_position_by_bytes(d, bytes) {
-                    Some(pos) => {
-                        let k = &*d.keys.add(pos as usize);
-                        (k.attrs & LAYOUT_KEY_LATE != 0
-                            && family_slot_word(obj, k.slot) == crate::value::TAG_HOLE)
-                            .then_some(FamilyAdd::Late {
-                                pos,
-                                slot: k.slot,
-                                attrs: k.attrs,
-                            })
-                    }
-                    None => Some(FamilyAdd::Other),
-                };
+    if !super::super::overflow::has_overflow(obj)
+        && let Some(d) = family_desc_of(obj)
+        && d.slot_count <= super::super::object_inline_capacity(obj)
+    {
+        return match desc_position_by_bytes(d, bytes) {
+            Some(pos) => {
+                let k = &*d.keys.add(pos as usize);
+                (k.attrs & LAYOUT_KEY_LATE != 0
+                    && family_slot_word(obj, k.slot) == crate::value::TAG_HOLE)
+                    .then_some(FamilyAdd::Late {
+                        pos,
+                        slot: k.slot,
+                        attrs: k.attrs,
+                    })
             }
-        }
+            None => Some(FamilyAdd::Other),
+        };
     }
     let record = super::super::shapes::object_shape_record(obj)?;
     let keys = record.keys() as usize as *const crate::array::ArrayHeader;
@@ -810,10 +808,10 @@ pub(super) unsafe fn family_store_admits(obj: *const ObjectHeader) -> bool {
     let Some(record) = super::super::shapes::shape_record_of_receiver(word) else {
         return false;
     };
-    if let Some(index) = record.family_desc_index_plus_one().checked_sub(1) {
-        if literal_birth::family_at(index).is_some() {
-            return true;
-        }
+    if let Some(index) = record.family_desc_index_plus_one().checked_sub(1)
+        && literal_birth::family_at(index).is_some()
+    {
+        return true;
     }
     super::super::key_view::summary_may_have_holes(record.summary())
         && !super::super::overflow::has_overflow(obj)

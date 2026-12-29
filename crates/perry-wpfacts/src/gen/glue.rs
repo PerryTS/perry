@@ -50,7 +50,6 @@ impl<'a> Gen<'a> {
     /// a constant key the definition is an accessor key on every layout that
     /// does not hold the key as data, and either descriptor a key of a
     /// prototype (`Cons::DefineKey`), not E5 HARD.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define_property(
         &mut self,
         fx: &Fx,
@@ -195,7 +194,6 @@ impl<'a> Gen<'a> {
     /// constant key; any other run defines a computed key. `own`: the
     /// descriptor's own get and set values when it is a literal written in
     /// place (else they are read from `desc`).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn define_keyed(
         &mut self,
         fx: &Fx,
@@ -339,10 +337,10 @@ impl<'a> Gen<'a> {
             // code runs here; the close itself is `arrayRecordClose`'s model.
             // Rule RP2: the record's source local (`s` of `arrayRecordNeedsIterator(s = s)`).
             "arrayRecordNeedsIterator" => {
-                if let Some(Expr::LocalSet(s, v)) = source_args.first() {
-                    if matches!(v.as_ref(), Expr::LocalGet(x) if x == s) {
-                        self.record_locals.insert((fx.module, *s));
-                    }
+                if let Some(Expr::LocalSet(s, v)) = source_args.first()
+                    && matches!(v.as_ref(), Expr::LocalGet(x) if x == s)
+                {
+                    self.record_locals.insert((fx.module, *s));
                 }
                 self.prim_node(prim::BOOL)
             }
@@ -417,12 +415,10 @@ impl<'a> Gen<'a> {
                 // Rule RP2: the payload of a guarded record of source `s`.
                 if let (Some(Expr::LocalGet(s)), Some(Expr::LocalSet(p, _))) =
                     (source_args.first(), source_args.get(1))
+                    && method == "arrayRecordPayload"
+                    && self.record_locals.contains(&(fx.module, *s))
                 {
-                    if method == "arrayRecordPayload"
-                        && self.record_locals.contains(&(fx.module, *s))
-                    {
-                        self.record_locals.insert((fx.module, *p));
-                    }
+                    self.record_locals.insert((fx.module, *p));
                 }
                 let out = self.tmp("glue-pass");
                 // `arrayRecordPayload(s, p = value, s = undefined)` is the
@@ -437,12 +433,12 @@ impl<'a> Gen<'a> {
                     }
                 }
                 // The payload of a for-of record is iterated by the loop.
-                if method == "arrayRecordPayload" {
-                    if let Some(a) = arg(0) {
-                        let it = self.iterate(a);
-                        let io = self.iter_out_node(fx);
-                        self.m.edge(it, io);
-                    }
+                if method == "arrayRecordPayload"
+                    && let Some(a) = arg(0)
+                {
+                    let it = self.iterate(a);
+                    let io = self.iter_out_node(fx);
+                    self.m.edge(it, io);
                 }
                 out
             }
@@ -490,15 +486,14 @@ impl<'a> Gen<'a> {
                 self.m.add_prim(io, prim::UNDEF);
                 // A for-of loop reads its value only after a step that is
                 // not done: the yielded values (`Model::yield_key`).
-                if let Some(Expr::LocalSet(value, out)) = source_args.get(2) {
-                    if matches!(out.as_ref(), Expr::NativeMethodCall { method, .. } if method == "iteratorStepOutput")
-                    {
-                        let yk = self.m.yield_key();
-                        let yv = self.load(res, yk);
-                        let y = self.step_yield_node(fx, *value);
-                        self.m.edge(yv, y);
-                        self.m.edge(all, y);
-                    }
+                if let Some(Expr::LocalSet(value, out)) = source_args.get(2)
+                    && matches!(out.as_ref(), Expr::NativeMethodCall { method, .. } if method == "iteratorStepOutput")
+                {
+                    let yk = self.m.yield_key();
+                    let yv = self.load(res, yk);
+                    let y = self.step_yield_node(fx, *value);
+                    self.m.edge(yv, y);
+                    self.m.edge(all, y);
                 }
                 self.prim_node(prim::BOOL)
             }
@@ -581,17 +576,14 @@ impl<'a> Gen<'a> {
                 // The target's init guard runs its body here when it has not
                 // run yet: what that body throws, this call throws.
                 if let Some(Expr::ExternFuncRef { name, .. }) = source_args.first() {
-                    let t = self
-                        .imports_of(fx.module as usize)
-                        .into_iter()
-                        .find_map(|i| {
-                            let binds = i.specifiers.iter().any(|sp| match sp {
-                                perry_hir::ImportSpecifier::Named { local, .. }
-                                | perry_hir::ImportSpecifier::Default { local }
-                                | perry_hir::ImportSpecifier::Namespace { local } => local == name,
-                            });
-                            binds.then_some(i.resolved_path.as_ref()).flatten()
+                    let t = self.imports_of(fx.module as usize).iter().find_map(|i| {
+                        let binds = i.specifiers.iter().any(|sp| match sp {
+                            perry_hir::ImportSpecifier::Named { local, .. }
+                            | perry_hir::ImportSpecifier::Default { local }
+                            | perry_hir::ImportSpecifier::Namespace { local } => local == name,
                         });
+                        binds.then_some(i.resolved_path.as_ref()).flatten()
+                    });
                     if let Some(t) = t.and_then(|p| self.path_index.get(p).copied()) {
                         let rt = self.module_raise(t);
                         let r = self.region();
@@ -619,35 +611,35 @@ impl<'a> Gen<'a> {
                     // `require_path` caches the record the registry answers
                     // under its file name. A CommonJS wrapper stores its
                     // record there itself; a JSON module does not.
-                    if let Some(Expr::String(path)) = source_args.first() {
-                        if std::path::Path::new(path).is_absolute() {
-                            let key = Key::Named(self.m.atom(path));
-                            let site = self.m.anon_store_site();
-                            let region = self.m.thrown;
-                            self.m.cons(
-                                self.m.cjs_cache,
-                                Cons::Store {
-                                    key,
-                                    src: value,
-                                    site,
-                                    region,
-                                },
-                            );
-                        }
+                    if let Some(Expr::String(path)) = source_args.first()
+                        && std::path::Path::new(path).is_absolute()
+                    {
+                        let key = Key::Named(self.m.atom(path));
+                        let site = self.m.anon_store_site();
+                        let region = self.m.thrown;
+                        self.m.cons(
+                            self.m.cjs_cache,
+                            Cons::Store {
+                                key,
+                                src: value,
+                                site,
+                                region,
+                            },
+                        );
                     }
                 }
                 // The partial publication hands over the module's factory:
                 // the runtime's path entry keeps it and calls it, with no
                 // receiver and no arguments, when the module is required
                 // again after its cache entry was deleted.
-                if method == "registerPathModulePartial" {
-                    if let Some(factory) = arg(2) {
-                        // It runs inside a later require: a lazy module body.
-                        let lazy = Some(self.m.lazy_raise);
-                        let region = std::mem::replace(&mut self.m.gen_region, lazy);
-                        let _ = self.call_value(factory, ThisArg::Undef, vec![], vec![]);
-                        self.m.gen_region = region;
-                    }
+                if method == "registerPathModulePartial"
+                    && let Some(factory) = arg(2)
+                {
+                    // It runs inside a later require: a lazy module body.
+                    let lazy = Some(self.m.lazy_raise);
+                    let region = std::mem::replace(&mut self.m.gen_region, lazy);
+                    let _ = self.call_value(factory, ThisArg::Undef, vec![], vec![]);
+                    self.m.gen_region = region;
                 }
                 self.prim_node(prim::UNDEF)
             }
@@ -740,7 +732,7 @@ impl<'a> Gen<'a> {
                         // The runtime also accepts directory package-main and
                         // index paths. Keep those on the summary until their
                         // resolver is modeled here as well.
-                        std::path::Path::new(path).is_dir()
+                        crate::gen_cjs::on_disk(path).1
                     }
                     _ => true,
                 };

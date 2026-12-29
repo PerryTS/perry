@@ -39,7 +39,9 @@ struct State {
     safe_integers: bool,
     /// The values of `bind()`.
     bound: Option<Arc<Vec<SqliteValue>>>,
-    /// The iteration in progress, which locks the statement.
+    /// An iteration is in progress.
+    locked: bool,
+    /// Its cursor, except during a step: a SQL function can read this state.
     cursor: Option<Cursor>,
     /// Which iterator the cursor belongs to.
     iteration: u32,
@@ -67,6 +69,7 @@ impl SqliteStmtHandle {
                 mode: Mode::Flat,
                 safe_integers,
                 bound: None,
+                locked: false,
                 cursor: None,
                 iteration: 0,
             }),
@@ -78,36 +81,44 @@ impl SqliteStmtHandle {
     }
 
     pub(crate) fn is_locked(&self) -> bool {
-        self.state().cursor.is_some()
+        self.state().locked
     }
 
     /// Lock the statement with `cursor` and return the number of its iterator.
     pub(crate) fn lock(&self, cursor: Cursor) -> Result<u32, Failure> {
         let mut state = self.state();
         // A getter among the arguments can have locked it since the call began.
-        if state.cursor.is_some() {
+        if state.locked {
             return Err(Failure::Type(STATEMENT_BUSY));
         }
+        state.locked = true;
         state.cursor = Some(cursor);
         state.iteration = state.iteration.wrapping_add(1);
         Ok(state.iteration)
     }
 
-    /// Run `f` on the cursor of iterator number `iteration`, if it is not done.
-    pub(crate) fn with_cursor<R>(
-        &self,
-        iteration: u32,
-        f: impl FnOnce(&mut Cursor) -> R,
-    ) -> Option<R> {
+    /// The cursor of iterator number `iteration`, if it is not done.
+    pub(crate) fn take_cursor(&self, iteration: u32) -> Option<Cursor> {
         let mut state = self.state();
         if state.iteration != iteration {
             return None;
         }
-        state.cursor.as_mut().map(f)
+        state.cursor.take()
+    }
+
+    pub(crate) fn put_cursor(&self, cursor: Cursor) {
+        self.state().cursor = Some(cursor);
     }
 
     pub(crate) fn unlock(&self) {
-        self.state().cursor = None;
+        self.state().locked = false;
+    }
+
+    /// End an iteration that was left half way.
+    pub(crate) fn abandon(&self) {
+        let mut state = self.state();
+        state.locked = false;
+        state.cursor = None;
     }
 }
 
@@ -120,7 +131,7 @@ pub(crate) fn call(stmt_handle: Handle) -> Result<Call, Failure> {
             mode: state.mode,
             safe_integers: state.safe_integers,
             bound: state.bound.clone(),
-            locked: state.cursor.is_some(),
+            locked: state.locked,
         }
     })
     .ok_or(Failure::Type(DATABASE_NOT_OPEN))

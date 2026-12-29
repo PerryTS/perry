@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+SCRIPTS = Path(__file__).resolve().parents[3] / "scripts/ci"
 sys.path.insert(0, str(SCRIPTS))
 import ci_test_scope as scope
 
@@ -16,7 +16,7 @@ def package(name, *dependencies):
     return {
         "name": name,
         "manifest_path": f"/workspace/crates/{name}/Cargo.toml",
-        "dependencies": [{"name": dep} for dep in dependencies],
+        "dependencies": [{"name": dep, "kind": None} for dep in dependencies],
     }
 
 
@@ -47,21 +47,21 @@ class CargoTestScopeTests(unittest.TestCase):
         return set(output.getvalue().splitlines())
 
     def test_unit_shards_cover_each_selected_package_once(self):
-        for path in ("scripts/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
+        for path in ("rust-toolchain.toml", "crates/perry-runtime/src/lib.rs"):
             with self.subTest(path=path):
                 shards = ("runtime", "compiler", "libraries", "analysis", "extensions", "components", "stdlib")
                 parts = {name: self.selected(path, shard=name) for name in shards}
                 self.assertEqual(parts["runtime"], {"perry-runtime"})
                 self.assertIn("perry", parts["compiler"])
                 self.assertIn("perry-stdlib", parts["stdlib"])
-                if path.startswith("scripts/"):
+                if path == "rust-toolchain.toml":
                     self.assertIn("perry-ext-net", parts["extensions"])
                     self.assertIn("perry-wpfacts", parts["analysis"])
                     self.assertIn("perry-component-host", parts["components"])
                     self.assertIn("perry-parser", parts["libraries"])
                 self.assertCountEqual([p for part in parts.values() for p in part], self.selected(path))
         with self.assertRaises(SystemExit):
-            self.selected("scripts/ci_test_scope.py", shard="typo")
+            self.selected("rust-toolchain.toml", shard="typo")
 
     def test_library_target_detection(self):
         for kind in ("lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro",
@@ -122,10 +122,10 @@ class CargoTestScopeTests(unittest.TestCase):
     def test_metadata_only_selects_nothing(self):
         self.assertEqual(self.selected("Cargo.toml", "Cargo.lock", "CLAUDE.md"), set())
 
-    def test_full_and_infra_still_include_extensions(self):
+    def test_full_and_unknown_paths_still_include_extensions(self):
         expected = {p["name"] for p in self.metadata["packages"]} - scope.EXCLUDED
         self.assertEqual(self.selected(full=True), expected)
-        self.assertEqual(self.selected("scripts/ci_test_scope.py"), expected)
+        self.assertEqual(self.selected("rust-toolchain.toml"), expected)
 
 
 if __name__ == "__main__":

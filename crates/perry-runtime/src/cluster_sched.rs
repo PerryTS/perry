@@ -416,10 +416,11 @@ fn drain_json_frames(
         match acc[pos..].iter().position(|&b| b == b'\n') {
             Some(rel) => {
                 let line = &acc[pos..pos + rel];
-                if !line.is_empty() && !try_consume_query_reply(line) {
-                    if let Ok(s) = std::str::from_utf8(line) {
-                        on_message(s.to_string());
-                    }
+                if !line.is_empty()
+                    && !try_consume_query_reply(line)
+                    && let Ok(s) = std::str::from_utf8(line)
+                {
+                    on_message(s.to_string());
                 }
                 pos += rel + 1;
             }
@@ -580,8 +581,10 @@ impl<'a> FlatV8Reader<'a> {
                     return None;
                 }
                 let units = bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|&pair| u16::from_le_bytes(pair))
                     .collect::<Vec<_>>();
                 String::from_utf16(&units).ok()
             }

@@ -34,8 +34,10 @@ pub struct CompatibilityIssue {
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueKind {
-    /// eval() or new Function() usage
-    DynamicCode,
+    /// eval() usage
+    Eval,
+    /// new Function() usage
+    NewFunction,
     /// Dynamic import()
     DynamicImport,
     /// Explicit 'any' type
@@ -51,12 +53,24 @@ pub enum IssueKind {
 impl IssueKind {
     pub fn severity(&self) -> &'static str {
         match self {
-            IssueKind::DynamicCode => "error",
+            IssueKind::Eval | IssueKind::NewFunction => "warning",
             IssueKind::DynamicImport => "error",
             IssueKind::UnsupportedSyntax => "error",
             IssueKind::AnyType => "warning",
             IssueKind::DynamicPropertyAccess => "warning",
             IssueKind::MissingTypes => "warning",
+        }
+    }
+
+    pub fn code(&self) -> DiagnosticCode {
+        match self {
+            IssueKind::Eval => DiagnosticCode::EvalUsage,
+            IssueKind::NewFunction => DiagnosticCode::NewFunctionUsage,
+            IssueKind::DynamicImport => DiagnosticCode::DynamicImport,
+            IssueKind::AnyType => DiagnosticCode::AnyTypeUsage,
+            IssueKind::DynamicPropertyAccess => DiagnosticCode::DynamicPropertyAccess,
+            IssueKind::UnsupportedSyntax => DiagnosticCode::UnsupportedFeature,
+            IssueKind::MissingTypes => DiagnosticCode::MissingTypeAnnotation,
         }
     }
 }
@@ -391,28 +405,27 @@ fn is_supported_node_builtin(name: &str) -> bool {
 ///      covers hand-rolled layouts without walking a huge tree.
 fn package_declares_types(package_path: &Path) -> bool {
     let manifest = package_path.join("package.json");
-    if let Ok(content) = fs::read_to_string(&manifest) {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-            for key in ["types", "typings"] {
-                if let Some(rel) = json.get(key).and_then(|v| v.as_str()) {
-                    let rel = rel.trim_start_matches("./");
-                    let direct = package_path.join(rel);
-                    if direct.exists() {
-                        return true;
-                    }
-                    // npm allows the extensionless form (`"types": "./index"`).
-                    if direct.extension().is_none()
-                        && package_path.join(format!("{rel}.d.ts")).exists()
-                    {
-                        return true;
-                    }
+    if let Ok(content) = fs::read_to_string(&manifest)
+        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&content)
+    {
+        for key in ["types", "typings"] {
+            if let Some(rel) = json.get(key).and_then(|v| v.as_str()) {
+                let rel = rel.trim_start_matches("./");
+                let direct = package_path.join(rel);
+                if direct.exists() {
+                    return true;
                 }
-            }
-            if let Some(exports) = json.get("exports") {
-                if exports_mentions_types(exports) {
+                // npm allows the extensionless form (`"types": "./index"`).
+                if direct.extension().is_none() && package_path.join(format!("{rel}.d.ts")).exists()
+                {
                     return true;
                 }
             }
+        }
+        if let Some(exports) = json.get("exports")
+            && exports_mentions_types(exports)
+        {
+            return true;
         }
     }
 
@@ -546,12 +559,11 @@ pub fn check_package_compatibility(
 fn extract_version(content: &str) -> Option<String> {
     // Simple extraction without full JSON parsing
     for line in content.lines() {
-        if line.contains("\"version\"") {
-            if let Some(start) = line.find(": \"") {
-                if let Some(end) = line[start + 3..].find('"') {
-                    return Some(line[start + 3..start + 3 + end].to_string());
-                }
-            }
+        if line.contains("\"version\"")
+            && let Some(start) = line.find(": \"")
+            && let Some(end) = line[start + 3..].find('"')
+        {
+            return Some(line[start + 3..start + 3 + end].to_string());
         }
     }
     None
@@ -660,6 +672,13 @@ fn dynamic_import_lines(source: &str) -> std::collections::HashSet<u32> {
     out
 }
 
+/// The scan does not read the argument, so the sentence says which text it is about.
+fn interpreted_text_message(call: &str) -> String {
+    format!(
+        "{call} runs text known only at run time in Perry's interpreter, which does not support all of the language"
+    )
+}
+
 /// Scan source code for compatibility issues using pattern matching
 fn scan_source_for_issues(path: &Path, source: &str) -> Vec<CompatibilityIssue> {
     let mut issues = Vec::new();
@@ -674,8 +693,8 @@ fn scan_source_for_issues(path: &Path, source: &str) -> Vec<CompatibilityIssue> 
             issues.push(CompatibilityIssue {
                 file: path.to_path_buf(),
                 line: Some(line_num),
-                kind: IssueKind::DynamicCode,
-                message: "eval() cannot be compiled to native code".to_string(),
+                kind: IssueKind::Eval,
+                message: interpreted_text_message("eval()"),
             });
         }
 
@@ -684,8 +703,8 @@ fn scan_source_for_issues(path: &Path, source: &str) -> Vec<CompatibilityIssue> 
             issues.push(CompatibilityIssue {
                 file: path.to_path_buf(),
                 line: Some(line_num),
-                kind: IssueKind::DynamicCode,
-                message: "new Function() cannot be compiled to native code".to_string(),
+                kind: IssueKind::NewFunction,
+                message: interpreted_text_message("new Function()"),
             });
         }
 
@@ -813,15 +832,6 @@ pub fn compatibility_to_diagnostics(packages: &[PackageCompatibility]) -> Diagno
 
     for package in packages {
         for issue in &package.issues {
-            let code = match issue.kind {
-                IssueKind::DynamicCode => DiagnosticCode::EvalUsage,
-                IssueKind::DynamicImport => DiagnosticCode::DynamicImport,
-                IssueKind::AnyType => DiagnosticCode::AnyTypeUsage,
-                IssueKind::DynamicPropertyAccess => DiagnosticCode::DynamicPropertyAccess,
-                IssueKind::UnsupportedSyntax => DiagnosticCode::UnsupportedFeature,
-                IssueKind::MissingTypes => DiagnosticCode::MissingTypeAnnotation,
-            };
-
             let severity_fn = if issue.kind.severity() == "error" {
                 Diagnostic::error
             } else {
@@ -836,7 +846,7 @@ pub fn compatibility_to_diagnostics(packages: &[PackageCompatibility]) -> Diagno
 
             diagnostics.push(
                 severity_fn(
-                    code,
+                    issue.kind.code(),
                     format!(
                         "[{}@{}] {}{}",
                         package.name,

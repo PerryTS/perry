@@ -60,11 +60,11 @@ fn acquire_pipe_locks(readable_id: usize, writable_id: usize) -> Result<PipeLock
 /// drop the record (no wrapper of it exists, so the quarantine has nothing to
 /// keep) and retire the bare id. A second release finds no record.
 fn release_pipe_reader(readable_id: usize, reader_id: usize) {
-    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut() {
-        if s.reader_handle() == Some(reader_id) {
-            s.set_reader_handle(None);
-            s.take_read_requests();
-        }
+    if let Some(s) = rs_rec(RsRef(readable_id)).as_deref_mut()
+        && s.reader_handle() == Some(reader_id)
+    {
+        s.set_reader_handle(None);
+        s.take_read_requests();
     }
     // The pipe's reader is never handed to JS: unlocking the stream drops
     // the last reference to it.
@@ -78,10 +78,10 @@ fn release_pipe_reader(readable_id: usize, reader_id: usize) {
 /// (close-fulfilled then a late rejection) finds no record and does nothing.
 fn release_pipe_locks(readable_id: usize, writable_id: usize, locks: PipeLockIds) {
     release_pipe_reader(readable_id, locks.reader_id);
-    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut() {
-        if s.writer_handle == Some(locks.writer_id) {
-            s.writer_handle = None;
-        }
+    if let Some(s) = ws_rec(WsRef(writable_id)).as_deref_mut()
+        && s.writer_handle == Some(locks.writer_id)
+    {
+        s.writer_handle = None;
     }
     if remove_writer(WriterRef(locks.writer_id)).is_some() {
         idalloc::retire_unused_id(locks.writer_id);

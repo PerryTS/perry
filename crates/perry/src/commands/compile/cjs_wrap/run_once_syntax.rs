@@ -65,37 +65,28 @@ impl Visit for Uses {
         }
         // A proven non-loader builtin does not expose module records. An
         // unknown/computed name still visits the process capability below.
-        if let ast::Callee::Expr(callee) = &c.callee {
-            if let ast::Expr::Member(m) = callee.as_ref() {
-                if matches!(m.obj.as_ref(), ast::Expr::Ident(i) if i.sym == *"process")
-                    && name(m).as_deref() == Some("getBuiltinModule")
-                {
-                    if let [arg] = c.args.as_slice() {
-                        if arg.spread.is_none() {
-                            if let ast::Expr::Lit(ast::Lit::Str(source)) = arg.expr.as_ref() {
-                                if !native_capability(source.value.to_string_lossy().as_ref()) {
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if let ast::Callee::Expr(callee) = &c.callee
+            && let ast::Expr::Member(m) = callee.as_ref()
+            && matches!(m.obj.as_ref(), ast::Expr::Ident(i) if i.sym == *"process")
+            && name(m).as_deref() == Some("getBuiltinModule")
+            && let [arg] = c.args.as_slice()
+            && arg.spread.is_none()
+            && let ast::Expr::Lit(ast::Lit::Str(source)) = arg.expr.as_ref()
+            && !native_capability(source.value.to_string_lossy().as_ref())
+        {
+            return;
         }
         // The only unescaped require value: an ordinary literal call. Its
         // module result cannot expose the loader except the module/vm APIs.
         if matches!(&c.callee, ast::Callee::Expr(e) if matches!(e.as_ref(), ast::Expr::Ident(i) if i.sym == *"require"))
+            && let [arg] = c.args.as_slice()
+            && arg.spread.is_none()
+            && let ast::Expr::Lit(ast::Lit::Str(s)) = arg.expr.as_ref()
         {
-            if let [arg] = c.args.as_slice() {
-                if arg.spread.is_none() {
-                    if let ast::Expr::Lit(ast::Lit::Str(s)) = arg.expr.as_ref() {
-                        if native_capability(s.value.to_string_lossy().as_ref()) {
-                            self.0 += 1;
-                        }
-                        return;
-                    }
-                }
+            if native_capability(s.value.to_string_lossy().as_ref()) {
+                self.0 += 1;
             }
+            return;
         }
         c.visit_children_with(self);
     }
@@ -182,16 +173,14 @@ pub(super) fn descriptor_capability_uses(module: &ast::Module) -> u32 {
     }
     impl Visit for Candidates {
         fn visit_call_expr(&mut self, c: &ast::CallExpr) {
-            if let ast::Callee::Expr(e) = &c.callee {
-                if let ast::Expr::Member(m) = e.as_ref() {
-                    if matches!(m.obj.as_ref(), ast::Expr::Ident(i) if i.sym == *"Object")
-                        && name(m).as_deref() == Some("getOwnPropertyDescriptor")
-                        && c.args.len() == 2
-                        && c.args.iter().all(|a| a.spread.is_none())
-                    {
-                        self.count += 1;
-                    }
-                }
+            if let ast::Callee::Expr(e) = &c.callee
+                && let ast::Expr::Member(m) = e.as_ref()
+                && matches!(m.obj.as_ref(), ast::Expr::Ident(i) if i.sym == *"Object")
+                && name(m).as_deref() == Some("getOwnPropertyDescriptor")
+                && c.args.len() == 2
+                && c.args.iter().all(|a| a.spread.is_none())
+            {
+                self.count += 1;
             }
             c.visit_children_with(self);
         }

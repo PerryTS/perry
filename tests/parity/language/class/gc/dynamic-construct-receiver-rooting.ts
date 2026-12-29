@@ -23,7 +23,7 @@
 // back as garbage through it.
 //
 // CLAUDE.md's "known-weak areas" calls this the sibling class the static IR
-// checker is structurally blind to: `scripts/gc_root_dominance_check.py` reads
+// checker is structurally blind to: `scripts/gc/gc_root_dominance_check.py` reads
 // emitted LLVM IR, and none of this is in the emitted IR — it is Rust.
 //
 // LIVE BY CONSTRUCTION. Each constructor allocates hard enough to reach the

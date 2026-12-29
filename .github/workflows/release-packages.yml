@@ -224,7 +224,7 @@ jobs:
             # landed on the release branch, and from the pending queue when it
             # has not. Keying this on changelog.d/ alone refused every release
             # that folded first, which is now the documented order.
-            if ! ./scripts/release_notes_source.sh "$TAG" >/dev/null; then
+            if ! ./scripts/release/release_notes_source.sh "$TAG" >/dev/null; then
               echo "::error::no release-note entries for $TAG — neither changelog/$TAG/ nor the pending queue in changelog.d/ has any; nothing to release."
               exit 1
             fi
@@ -295,6 +295,15 @@ jobs:
             echo "checkout-sha=$CHECKOUT_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "mode=$MODE  tag=${TAG:-<none — stage-only build>}  checkout-ref=$CHECKOUT_REF  checkout-sha=$CHECKOUT_SHA"
+      # Last step, so a run that preflight refuses leaves no tag.
+      - name: Tag the nightly commit
+        if: steps.resolve.outputs.mode == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          SHA: ${{ steps.resolve.outputs.checkout-sha }}
+        run: ./scripts/release/nightly_tag.sh
 
   # ---------------------------------------------------------------------------
   # Gate: wait for Tests + Simulator Tests to pass on this commit before we
@@ -322,7 +331,7 @@ jobs:
     #   queue + Tests wall-time).
     timeout-minutes: 120
     steps:
-      # The gate below runs scripts/release_gate_runs.py, so it needs the
+      # The gate below runs scripts/release/release_gate_runs.py, so it needs the
       # tree preflight resolved, checked the same way as the build jobs.
       - name: Checkout repository (inline git)
         shell: bash
@@ -417,7 +426,7 @@ jobs:
                   type == "string" and
                   (test("(^/|[\\\\\\r\\n]|(^|/)\\.\\.?(/|$)|//)") | not) and
                   (test("^changelog[.]d/[^/]+.*$") or
-                   test("^scripts/linux-[^/]+[.]Dockerfile$") or
+                   test("^scripts/build/linux-[^/]+[.]Dockerfile$") or
                    . == ".github/workflows/release-packages.yml");
                 .status == "ahead" and .behind_by == 0 and
                 .base_commit.sha == $base and .merge_base_commit.sha == $base and
@@ -479,7 +488,7 @@ jobs:
                 runs_file=$(mktemp)
                 jobs_dir=$(mktemp -d)
                 gh api "/repos/$REPO/actions/workflows/$wf_file/runs?head_sha=$WF_SHA&per_page=20" > "$runs_file"
-                simulator_state=$(python3 scripts/release_gate_runs.py \
+                simulator_state=$(python3 scripts/release/release_gate_runs.py \
                   --runs "$runs_file" --jobs-dir "$jobs_dir" --sha "$WF_SHA" --fetch-jobs --repo "$REPO")
                 rm -rf "$runs_file" "$jobs_dir"
                 count=1
@@ -560,7 +569,7 @@ jobs:
               retry_on_error=1
               # Look for ANY successful run on this SHA (order-independent).
               success_url=$(echo "$api_out" | jq -r '.workflow_runs[] | select(.head_sha == "'"$WF_SHA"'") | .html_url' | head -1)
-              # test.yml is tiered (scripts/ci_plan.py): a push-to-main SWEEP
+              # test.yml is tiered (scripts/ci/ci_plan.py): a push-to-main SWEEP
               # or a PR-tier run on this SHA is green too, but only a FULL-tier
               # run carries the release-grade suites (parity, compile-smoke,
               # doc-tests, ...). Its fan-in job is NAMED `full-suite-gate` for
@@ -569,7 +578,7 @@ jobs:
                 runs_file=$(mktemp)
                 jobs_dir=$(mktemp -d)
                 echo "$api_out" > "$runs_file"
-                state=$(python3 scripts/release_gate_runs.py --runs "$runs_file" \
+                state=$(python3 scripts/release/release_gate_runs.py --runs "$runs_file" \
                   --jobs-dir "$jobs_dir" --sha "$WF_SHA" --fetch-jobs)
                 rm -rf "$runs_file" "$jobs_dir"
                 case "$state" in
@@ -851,7 +860,7 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      # llvm-tools: scripts/check_std_symbolizer.sh (run by the archive
+      # llvm-tools: scripts/release/check_std_symbolizer.sh (run by the archive
       # freshness check on the runner) reads the archives with rustc's own
       # llvm-nm. The container legs below install no LLVM on the runner, so
       # without it the check has no nm of LLVM 22+ and fails closed.
@@ -982,7 +991,7 @@ jobs:
         if: matrix.musl_image == ''
         shell: bash
         run: |
-          source scripts/release_rustflags.sh
+          source scripts/release/release_rustflags.sh
           if [[ "$RUNNER_OS" == Windows && "$RUNNER_ARCH" == X64 ]]; then
             (
               release_flags aarch64-linux-android
@@ -1037,13 +1046,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          governed_ext_packages=$(./scripts/release_ext_packages.sh)
+          governed_ext_packages=$(./scripts/release/release_ext_packages.sh)
           ext_args=""
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
           # The UI archive bundles the runtime too: only this invocation gives it
-          # the stdlib's build of it (scripts/check_ui_runtime_build.sh).
+          # the stdlib's build of it (scripts/release/check_ui_runtime_build.sh).
           core_args="-p perry -p perry-runtime-static -p perry-stdlib-static -p perry-ui-windows ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if cargo build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
@@ -1102,7 +1111,7 @@ jobs:
         if: runner.os != 'Windows' && matrix.old_glibc_image == '' && matrix.musl_image == ''
         run: |
           set -euo pipefail
-          governed_ext_packages=$(./scripts/release_ext_packages.sh)
+          governed_ext_packages=$(./scripts/release/release_ext_packages.sh)
           ext_args=""
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
@@ -1143,7 +1152,7 @@ jobs:
           docker build \
             --build-arg "OLD_GLIBC_IMAGE=$OLD_GLIBC_IMAGE" \
             --tag perry-glibc-2.31-llvm23 \
-            --file scripts/linux-glibc-2.31.Dockerfile \
+            --file scripts/build/linux-glibc-2.31.Dockerfile \
             .
           # build_linux_*.sh build with mbx, which perry-mbx-cache installed on
           # the runner (a static musl binary): hand the container that binary.
@@ -1189,7 +1198,7 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
             perry-glibc-2.31-llvm23 \
-            bash scripts/build_linux_glibc_2_31.sh "$TARGET"
+            bash scripts/build/linux_glibc_2_31.sh "$TARGET"
 
           # Keep old-sysroot objects isolated from the noble GTK4 build. Only
           # the outputs release packaging consumes cross that boundary.
@@ -1231,7 +1240,7 @@ jobs:
             --build-arg "GLIBC_IMAGE=$MUSL_GLIBC_IMAGE" \
             --build-arg "WITH_LLD=${PERRY_RELEASE_WASI:-0}" \
             --tag perry-musl-llvm23 \
-            --file scripts/linux-musl-llvm23.Dockerfile \
+            --file scripts/build/linux-musl-llvm23.Dockerfile \
             .
           # build_linux_*.sh build with mbx, which perry-mbx-cache installed on
           # the runner (a static musl binary): hand the container that binary.
@@ -1275,7 +1284,7 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
             perry-musl-llvm23 \
-            bash scripts/build_linux_musl.sh "$TARGET"
+            bash scripts/build/linux_musl.sh "$TARGET"
 
           # Same boundary as the old-sysroot leg: only the artifacts packaging
           # consumes cross back into target/.
@@ -1322,9 +1331,9 @@ jobs:
         if: runner.os == 'macOS' && matrix.target == 'aarch64-apple-darwin'
         run: |
           for triple in aarch64-apple-ios aarch64-apple-ios-sim; do
-            # One invocation: see scripts/check_stdlib_runtime_build.sh.
+            # One invocation: see scripts/release/check_stdlib_runtime_build.sh.
             mbx build --profile prod --target "$triple" -p perry-runtime-static -p perry-stdlib-static
-            ./scripts/check_stdlib_runtime_build.sh "target/$triple/prod"
+            ./scripts/release/check_stdlib_runtime_build.sh "target/$triple/prod"
             # lto=false: see "Build UI library (macOS)".
             CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target "$triple" -p perry-ui-ios
           done
@@ -1453,7 +1462,7 @@ jobs:
           # pwsh has no `set -e`; this one is mandatory, so fail the step on a
           # non-zero exit (otherwise the best-effort UI build below, which resets
           # $LASTEXITCODE, could mask a runtime/stdlib failure).
-          # One invocation: see scripts/check_stdlib_runtime_build.sh.
+          # One invocation: see scripts/release/check_stdlib_runtime_build.sh.
           cargo build --profile prod --target aarch64-linux-android -p perry-runtime-static -p perry-stdlib-static
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # #4823 (option 1): the Android UI backend so a WinGet/Scoop-installed
@@ -1503,18 +1512,18 @@ jobs:
               # that is not shipped. Drop them with the std bitcode before the
               # sidecar is computed: it is keyed to the archive's exact bytes,
               # and perry ignores a sidecar of other bytes.
-              python scripts/strip-archive-members.py --strip-debug "$dir/perry_stdlib.lib"
+              python scripts/release/strip_archive_members.py --strip-debug "$dir/perry_stdlib.lib"
             fi
             echo "::group::sidecars $dir"
             time ./scripts/gc_call_effects/sidecars.sh "$dir"
             echo "::endgroup::"
           done
           if [ "$RUNNER_OS" = "Windows" ]; then
-            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+            ./scripts/release/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
             android=target/aarch64-linux-android/prod
             if [ "$RUNNER_ARCH" = "X64" ]; then
-              ./scripts/check_stdlib_runtime_build.sh "$android"
-              ./scripts/check_stdlib_runtime_build.sh "$android" libperry_ui_android.a
+              ./scripts/release/check_stdlib_runtime_build.sh "$android"
+              ./scripts/release/check_stdlib_runtime_build.sh "$android" libperry_ui_android.a
             fi
           fi
 
@@ -1528,9 +1537,9 @@ jobs:
             exit 1
           fi
           # shellcheck disable=SC2086
-          ./scripts/check_runtime_symbols.sh $libs
+          ./scripts/release/check_runtime_symbols.sh $libs
           for lib in $(find -H target -path "*/prod/perry_stdlib.lib"); do
-            ./scripts/check_coff_layout_readers.sh "$lib"
+            ./scripts/release/check_coff_layout_readers.sh "$lib"
           done
 
       - name: Download the matching WASI runtime
@@ -1555,7 +1564,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           for key in WASI_SDK_PATH WASMTIME; do
             printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -1564,7 +1573,7 @@ jobs:
         if: env.PERRY_RELEASE_WASI == '1' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          . ./scripts/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
+          . ./scripts/wasi/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
           foreach ($key in @('WASI_SDK_PATH', 'WASMTIME')) {
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
@@ -1577,10 +1586,10 @@ jobs:
           set -euo pipefail
           compiler="target/${{ matrix.target }}/prod/perry"
           if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_release_check.py --compiler "$compiler" \
+          python scripts/wasi/wasi_release_check.py --compiler "$compiler" \
             --bundle wasi-release/perry-cross-wasm32-wasip2.tar.gz --revision "$EXPECTED_SHA" \
             --output "$RUNNER_TEMP/perry-wasi-release-validation"
-          python scripts/wasi_release.py install --revision "$EXPECTED_SHA" \
+          python scripts/wasi/wasi_release.py install --revision "$EXPECTED_SHA" \
             --bundle wasi-release/perry-cross-wasm32-wasip2.tar.gz \
             --output "target/${{ matrix.target }}/prod/wasm32-wasip2/release"
       - name: Qualify the release compiler with its packaged wasip1 runtime
@@ -1602,10 +1611,10 @@ jobs:
             ln -s "$(command -v python)" "$probe_path/python"
             ln -s "$(command -v node)" "$probe_path/node"
           fi
-          PATH="$probe_path" python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
+          PATH="$probe_path" python scripts/wasi/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
             --bundle wasip1-release/perry-cross-wasm32-wasip1.tar.gz --revision "$EXPECTED_SHA" \
             --output "$RUNNER_TEMP/perry-wasip1-release-validation"
-          python scripts/wasi_release.py install --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
+          python scripts/wasi/wasi_release.py install --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
             --bundle wasip1-release/perry-cross-wasm32-wasip1.tar.gz \
             --output "target/${{ matrix.target }}/prod/wasm32-wasip1/release"
       - name: Upload packaged WASI qualification evidence
@@ -1692,7 +1701,7 @@ jobs:
           for lib in staging/libperry_runtime*.a; do
             [ -f "$lib.gc-effects" ] || { echo "::error::$lib has no .gc-effects sidecar"; exit 1; }
           done
-          node scripts/publish/archive-kind.mts --stage-host staging host-staging
+          node scripts/release/publish/archive-kind.mts --stage-host staging host-staging
           tar czf ${{ matrix.artifact }}.tar.gz -C host-staging .
 
       # Bundle xwin.exe so `perry setup windows` can download the MS CRT + Windows
@@ -1846,7 +1855,7 @@ jobs:
               }
             }
           }
-          node scripts/publish/archive-kind.mts --stage-host staging host-staging
+          node scripts/release/publish/archive-kind.mts --stage-host staging host-staging
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path host-staging/* -DestinationPath "${{ matrix.artifact }}.zip"
 
@@ -1996,7 +2005,7 @@ jobs:
   #   manifest.json         (schema_version, perry_version, source_revision,
   #                          target_triple, sha256+size per file)
   # The android and iOS bundles (and build-wasi's two) also become the
-  # @perryts/perry-target-<triple> npm packages (scripts/stage-npm.sh).
+  # @perryts/perry-target-<triple> npm packages (scripts/release/stage_npm.sh).
   #
   # Each matrix entry runs on the natural host runner for its toolchain:
   #   - Apple targets: macos-15 (real Xcode + SDKs)
@@ -2218,7 +2227,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          source scripts/release_rustflags.sh
+          source scripts/release/release_rustflags.sh
           release_flags "${{ matrix.target }}"
           if [ "$RUNNER_OS" = "Windows" ]; then
             # The vendored OpenSSL's Configure needs Locale::Maketext::Simple,
@@ -2245,16 +2254,16 @@ jobs:
           # we wired above; perry-ui-windows builds against the MSVC SDK
           # already on windows-latest.
           if [ "$RUNNER_OS" = "Windows" ]; then
-            # One invocation: see scripts/check_ui_runtime_build.sh.
+            # One invocation: see scripts/release/check_ui_runtime_build.sh.
             cargo build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static -p ${{ matrix.ui_crate }}
           else
-            # One invocation: see scripts/check_stdlib_runtime_build.sh.
+            # One invocation: see scripts/release/check_stdlib_runtime_build.sh.
             mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static
-            ./scripts/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod"
+            ./scripts/release/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod"
             # lto=false: see "Build UI library (macOS)" in the build job.
             CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
             case "${{ matrix.target }}" in
-              *-linux-android) ./scripts/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod" "${{ matrix.ui_lib }}" ;;
+              *-linux-android) ./scripts/release/check_stdlib_runtime_build.sh "target/${{ matrix.target }}/prod" "${{ matrix.ui_lib }}" ;;
             esac
           fi
 
@@ -2274,8 +2283,8 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             # Built under the profile's thin LTO, the UI archive carries bitcode
             # no native link reads: about 60% of the file.
-            python scripts/strip-archive-members.py "target/${{ matrix.target }}/prod/${{ matrix.ui_lib }}"
-            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+            python scripts/release/strip_archive_members.py "target/${{ matrix.target }}/prod/${{ matrix.ui_lib }}"
+            ./scripts/release/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
           fi
 
       - name: Verify runtime archive is fresh (#4856)
@@ -2285,9 +2294,9 @@ jobs:
           lib="target/${{ matrix.target }}/prod/libperry_runtime.a"
           # Windows MSVC emits perry_runtime.lib (no `lib` prefix).
           [ -f "$lib" ] || lib="target/${{ matrix.target }}/prod/perry_runtime.lib"
-          ./scripts/check_runtime_symbols.sh "$lib"
+          ./scripts/release/check_runtime_symbols.sh "$lib"
           stdlib="target/${{ matrix.target }}/prod/perry_stdlib.lib"
-          [ ! -f "$stdlib" ] || ./scripts/check_coff_layout_readers.sh "$stdlib"
+          [ ! -f "$stdlib" ] || ./scripts/release/check_coff_layout_readers.sh "$stdlib"
 
       # --- Package + manifest ----------------------------------------------
       # Manifest schema (per issue #1083):
@@ -2353,7 +2362,7 @@ jobs:
               --argjson size "$(sz "$STAGING/$f")" \
               '$acc + [{path: $path, sha256: $sha, size: $size}]')
           done
-          # The WASI bundle schema: stage-npm.sh turns this into the target
+          # The WASI bundle schema: stage_npm.sh turns this into the target
           # package's target.json, which perry matches against its own build.
           jq -n --arg v "$PERRY_VERSION" --arg t "$TARGET" --arg r "$SOURCE_REVISION" \
             --argjson files "$files_json" \
@@ -2449,13 +2458,13 @@ jobs:
   # Tag-last core (cut-release mode only): every build leg is green and
   # every exact npm tarball is public + registry-verified, so NOW create the
   # tag + GitHub Release. Release notes are cut from changelog.d/ fragments —
-  # same contract as scripts/cut_release_notes.sh, whose --notes-only mode this
+  # same contract as scripts/release/cut_release_notes.sh, whose --notes-only mode this
   # job calls with --version $TAG: it reads the release's own archive
   # changelog/vX.Y.Z/ when the fold already landed on the release branch, and
   # the pending queue otherwise (warning that the fold is still owed). The fold
   # itself is a release-branch step BEFORE the tag, so the archive is part of
   # the reviewed commit:
-  #   ./scripts/cut_release_notes.sh --fold vX.Y.Z
+  #   ./scripts/release/cut_release_notes.sh --fold vX.Y.Z
   # ---------------------------------------------------------------------------
   create-release:
     needs: [preflight, build, build-cross, npm-publish]
@@ -2554,8 +2563,8 @@ jobs:
             reuse_tag=1
           fi
 
-          notes_dir=$(./scripts/release_notes_source.sh "$TAG")
-          ./scripts/cut_release_notes.sh --notes-only --version "$TAG" > /tmp/release-notes-full.md
+          notes_dir=$(./scripts/release/release_notes_source.sh "$TAG")
+          ./scripts/release/cut_release_notes.sh --notes-only --version "$TAG" > /tmp/release-notes-full.md
           # GitHub rejects a release body over 125,000 characters with
           # `HTTP 422: body is too long`. v0.5.1519 carried 1505 changelog.d
           # fragments -- the first tag since v0.5.1220 on 2026-07-04 -- and
@@ -2597,9 +2606,12 @@ jobs:
             # The tag already exists at this SHA; do not pass --target.
             gh release create "$TAG" -R "$REPO" \
               --title "$TAG" --notes-file /tmp/release-notes.md
-          else
-            gh release create "$TAG" -R "$REPO" \
-              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md
+          elif ! gh release create "$TAG" -R "$REPO" \
+              --target "$SHA" --title "$TAG" --notes-file /tmp/release-notes.md; then
+            # GITHUB_TOKEN may not tag a commit whose workflow files differ from
+            # main. npm is already published here, so say how to finish.
+            echo "::error::could not create release $TAG. With HTTP 403 or 404, the workflow files of $SHA differ from main and GITHUB_TOKEN may not tag it. If tag $TAG does not exist, a maintainer creates it (the gh login needs the workflow scope): gh api repos/$REPO/git/refs -f ref=refs/tags/$TAG -f sha=$SHA. Then re-run the failed jobs of this run; they reuse the tag." >&2
+            exit 1
           fi
           echo "Created release $TAG at $SHA"
 
@@ -2675,11 +2687,17 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if gh api "repos/$REPO/git/ref/tags/$TAG" --silent 2>/dev/null; then
-            echo "::error::nightly tag $TAG already exists; rerun tomorrow or use a new commit."
+          # Preflight made the tag (scripts/release/nightly_tag.sh says why).
+          # No --target: GitHub would compare its workflow files with main again.
+          tagged=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha) || {
+            echo "::error::nightly tag $TAG is missing; start a new nightly run."
+            exit 1
+          }
+          if [ "$tagged" != "$SHA" ]; then
+            echo "::error::nightly tag $TAG points at $tagged, not $SHA."
             exit 1
           fi
-          gh release create "$TAG" -R "$REPO" --target "$SHA" \
+          gh release create "$TAG" -R "$REPO" --verify-tag \
             --title "Perry $TAG" --notes "Automated nightly build from commit $SHA." \
             --draft --prerelease
 
@@ -2860,7 +2878,7 @@ jobs:
             echo "::notice::no packed target/ext artifact in this run"
             exit 0
           fi
-          bash scripts/publish/sign-target-assets.sh assets/perry-linux-x86_64.tar.gz npm-targets assets
+          bash scripts/release/publish/sign-target-assets.sh assets/perry-linux-x86_64.tar.gz npm-targets assets
 
       - name: Upload all assets to the release
         env:
@@ -2972,7 +2990,7 @@ jobs:
                 system "cargo", "build", "--profile", "prod", "-p", "perry-runtime", "-p", "perry-stdlib", "-p", "perry-runtime-static", "-p", "perry-stdlib-static"
                 system "cargo", "run", "--release", "-p", "perry-gc-effects", "--", "sidecars", "target/prod"
                 bin.install "target/prod/perry"
-                system "node", "scripts/publish/archive-kind.mts", "--stage-host", "target/prod", "host-staging"
+                system "node", "scripts/release/publish/archive-kind.mts", "--stage-host", "target/prod", "host-staging"
                 lib.install Dir["host-staging/libperry_*.a"] + Dir["host-staging/libperry_*.a.gc-effects"]
               end
             end
@@ -3070,7 +3088,7 @@ jobs:
 
       - name: Build .deb packages
         run: |
-          node scripts/publish/archive-kind.mts --stage-host staging apt-host
+          node scripts/release/publish/archive-kind.mts --stage-host staging apt-host
           rm -rf staging
           mv apt-host staging
           VERSION="${{ steps.release.outputs.version }}"
@@ -3521,7 +3539,7 @@ jobs:
 
       - name: Pin npm to the 11 major (same as npm-publish)
         run: |
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/deps/soak/constants.mts")"
           [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
           npm install -g npm@11 --min-release-age="$soak_days"
 
@@ -3534,10 +3552,10 @@ jobs:
       - name: Materialize npm packages
         env:
           PERRY_SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
-        run: ./scripts/stage-npm.sh release-artifacts/
+        run: ./scripts/release/stage_npm.sh release-artifacts/
 
       - name: Pack the exact publication tarballs (size budget enforced)
-        run: node scripts/publish/prepare-ci-packages.mts
+        run: node scripts/release/publish/prepare-ci-packages.mts
 
       # Nightlies skip npm, but `perry target add` and the ext auto-fetch on a
       # nightly download the same tarballs from its GitHub release:
@@ -3565,14 +3583,14 @@ jobs:
           PERRY_CLI_UPDATE_SIGNING_KEY=$(openssl rand -base64 32)
           export PERRY_CLI_UPDATE_SIGNING_KEY
           export PERRY_CLI_UPDATE_KEY_ID=stage-throwaway
-          bash scripts/publish/sign-target-assets.sh \
+          bash scripts/release/publish/sign-target-assets.sh \
             release-artifacts/release-archive-perry-linux-x86_64/perry-linux-x86_64.tar.gz npm "$work/assets"
 
       - name: Install the WASI toolchain for the target package smoke
         shell: bash
         run: |
           set -euo pipefail
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           echo "WASI_SDK_PATH=$WASI_SDK_PATH" >> "$GITHUB_ENV"
 
@@ -3716,7 +3734,7 @@ jobs:
         # npm/cli#9088. Pinned to the 11 major: npm 12 changed `npm pack
         # --json` output and has not been through a publish here.
         run: |
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/deps/soak/constants.mts")"
           [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
           npm install -g npm@11 --min-release-age="$soak_days"
 
@@ -3729,12 +3747,12 @@ jobs:
       - name: Materialize npm packages
         env:
           PERRY_SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
-        run: ./scripts/stage-npm.sh release-artifacts/
+        run: ./scripts/release/stage_npm.sh release-artifacts/
 
       - name: Pack the exact publication tarballs
         # Fails on NPM_PACKED_SIZE_BUDGET before any `npm publish` below, so an
         # oversize package can never leave a cut half-published.
-        run: node scripts/publish/prepare-ci-packages.mts
+        run: node scripts/release/publish/prepare-ci-packages.mts
 
       # publish-assets attaches these to the GitHub release, byte-identical to
       # what npm gets, for `perry target add` and the ext auto-fetch.
@@ -3759,7 +3777,7 @@ jobs:
         env:
           # Repository/org Actions secret, exposed only to this scan step.
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
-        run: node scripts/publish/scan-ci-packages.mts
+        run: node scripts/release/publish/scan-ci-packages.mts
 
       - name: Record that Socket is intentionally skipped
         if: env.SOCKET_SCAN != 'true'
@@ -3771,7 +3789,7 @@ jobs:
         run: |
           set -euo pipefail
           # The expected set is DERIVED from the manifest the previous step
-          # generates from ALL_PACKAGES (scripts/publish/constants.mts) and
+          # generates from ALL_PACKAGES (scripts/release/publish/constants.mts) and
           # already validates against it. This used to hardcode `9`, which went
           # silently wrong when the musl legs were dropped pending #9382:
           # ALL_PACKAGES became 6 platforms + wrapper = 7, stage-npm staged 6,
@@ -3878,7 +3896,7 @@ jobs:
               # waits again. What must never happen is the wrapper going out
               # over a platform that is not really there.
               echo "=== verifying every platform package is visible before publishing the wrapper ==="
-              if ! node scripts/publish/platform-visibility.mjs npm-publish-manifest.json; then
+              if ! node scripts/release/publish/platform-visibility.mjs npm-publish-manifest.json; then
                 echo "::error::Refusing to publish the wrapper: platform visibility verification failed. Rerun this job to resume." >&2
                 failed="$failed $name@$version (platform visibility failed)"
                 continue

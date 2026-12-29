@@ -61,18 +61,15 @@ pub(crate) unsafe fn define_own_data_from_shape(
     } else {
         None
     };
-    if let Some(record) = record {
-        if record.kind_is(super::shapes::ShapeObjectKind::Ordinary)
-            && record.summary() == 0
-            && record.proto_id() == super::shapes::PROTO_ID_DEFAULT
-            && record.logical_key_count() != 0
-        {
-            if let Some(slot) = record.plain_own_identity_slot(key_value.to_bits()) {
-                if super::shape_store::store_proven_own_slot(obj, record, slot as usize, value) {
-                    return Some(value);
-                }
-            }
-        }
+    if let Some(record) = record
+        && record.kind_is(super::shapes::ShapeObjectKind::Ordinary)
+        && record.summary() == 0
+        && record.proto_id() == super::shapes::PROTO_ID_DEFAULT
+        && record.logical_key_count() != 0
+        && let Some(slot) = record.plain_own_identity_slot(key_value.to_bits())
+        && super::shape_store::store_proven_own_slot(obj, record, slot as usize, value)
+    {
+        return Some(value);
     }
     define_other(obj_value, key_value, value, record)
 }
@@ -515,10 +512,10 @@ unsafe fn definition_admitted(obj_bits: u64, key_value: f64) -> Option<Admitted>
         return absent.then_some(Admitted::Overflow(key));
     }
     let keys = super::object_keys(obj);
-    if !keys.is_null() {
-        if let Some(pos) = super::keys_find_property_slot_by_bytes(keys, keys.count(), bytes) {
-            return Some(Admitted::Own(pos as u32));
-        }
+    if !keys.is_null()
+        && let Some(pos) = super::keys_find_property_slot_by_bytes(keys, keys.count(), bytes)
+    {
+        return Some(Admitted::Own(pos));
     }
     Some(Admitted::Fresh(key))
 }

@@ -45,7 +45,6 @@ mod tests {
     /// `records` is `(instruction_offset, roots, derived, repeat)` — roots as
     /// `(dwarf_reg, offset)`, derived as `(base_index, dwarf_reg, offset)`;
     /// empty lists with `repeat` set encode the repeat flag.
-    #[allow(clippy::type_complexity)]
     fn one_map_with_derived(
         function: u64,
         records: &[(u32, Vec<(u16, i32)>, Vec<(u32, u16, i32)>, bool)],
@@ -101,7 +100,7 @@ mod tests {
     #[test]
     fn decodes_frame_location() {
         let bytes = simple(0x1000, 0x10, -8);
-        let (records, roots, _) = parse_gc_map(&bytes, 0).expect("valid map");
+        let (records, roots, _) = parse_gc_map(bytes, 0).expect("valid map");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].pc, 0x1010);
         assert_eq!(records[0].function_address, 0x1000);
@@ -150,7 +149,7 @@ mod tests {
                 ((origin + 0x40) as u64, 32, vec![(0x10, vec![(29, -16)])]),
             ],
         );
-        let (records, _, _) = parse_gc_map(&blob, origin).expect("valid map");
+        let (records, _, _) = parse_gc_map(blob, origin).expect("valid map");
         let starts: Vec<usize> = records.iter().map(|r| r.function_address).collect();
         assert_eq!(starts, [origin - 0x3000, origin + 0x40]);
 
@@ -168,9 +167,9 @@ mod tests {
         let mut records = Vec::new();
         let mut roots = Vec::new();
         let mut derived = Vec::new();
-        append_gc_map_section(&mut records, &mut roots, &mut derived, &first, 0)
+        append_gc_map_section(&mut records, &mut roots, &mut derived, first, 0)
             .expect("first image map");
-        append_gc_map_section(&mut records, &mut roots, &mut derived, &second, 0)
+        append_gc_map_section(&mut records, &mut roots, &mut derived, second, 0)
             .expect("second image map");
 
         assert_eq!(records.len(), 2);
@@ -193,7 +192,7 @@ mod tests {
                 &mut records,
                 &mut roots,
                 &mut derived,
-                &simple(function, 0x20, -8),
+                simple(function, 0x20, -8),
                 0,
             )
             .expect("valid test map");
@@ -459,7 +458,7 @@ mod tests {
                 (0x30, vec![], true),
             ],
         );
-        let (records, roots, _) = parse_gc_map(&bytes, 0).expect("valid map");
+        let (records, roots, _) = parse_gc_map(bytes, 0).expect("valid map");
         assert_eq!(records.len(), 3);
         assert_eq!(roots.len(), 2, "the repeats must not append new roots");
         for record in &records {
@@ -482,7 +481,7 @@ mod tests {
                 (0x20, vec![], vec![], true),
             ],
         );
-        let (records, roots, derived) = parse_gc_map(&bytes, 0).expect("valid map");
+        let (records, roots, derived) = parse_gc_map(bytes, 0).expect("valid map");
         assert_eq!(records.len(), 2);
         assert_eq!(roots.len(), 2);
         assert_eq!(
@@ -512,7 +511,7 @@ mod tests {
         let bytes =
             one_map_with_derived(0x1000, &[(0x10, vec![(29, -8)], vec![(1, 31, 24)], false)]);
         assert!(
-            parse_gc_map(&bytes, 0).is_none(),
+            parse_gc_map(bytes, 0).is_none(),
             "base index 1 of 1 roots must not decode"
         );
     }
@@ -520,7 +519,7 @@ mod tests {
     #[test]
     fn decodes_negative_and_ascending_root_offsets() {
         let bytes = one_map(0x1000, &[(0, vec![(29, -64), (29, -8), (31, 24)], false)]);
-        let (_, roots, _) = parse_gc_map(&bytes, 0).expect("valid map");
+        let (_, roots, _) = parse_gc_map(bytes, 0).expect("valid map");
         assert_eq!(
             roots,
             vec![
@@ -546,7 +545,7 @@ mod tests {
         // stack allocation — 66 root slots in one real module. A single FP/SP
         // bit cannot express that, which is what forced the 2-bit base tag.
         let bytes = one_map(0x1000, &[(0x10, vec![(19, -40), (29, -8)], false)]);
-        let (_, roots, _) = parse_gc_map(&bytes, 0).expect("valid map");
+        let (_, roots, _) = parse_gc_map(bytes, 0).expect("valid map");
         assert_eq!(
             roots,
             vec![
@@ -1017,7 +1016,7 @@ mod fp_offset_trailing_sub_tests {
 /// #7984: the prologue shape LLVM emits when SVE is on.
 ///
 /// Every word here was read out of a real aarch64-Linux binary with
-/// `objdump -d` — `benchmarks/gc_ratchet/probes/01_nursery_churn.ts` built by
+/// `objdump -d` — `benchmarks/gates/gc_ratchet/probes/01_nursery_churn.ts` built by
 /// this compiler with `PERRY_TARGET_CPU=neoverse-n2`, function `main`, which is
 /// the module body and carries 100 stack-map records. The same probe built
 /// `-mcpu=neoverse-n1` produces neither the interleaved stores nor the `addvl`,

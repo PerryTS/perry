@@ -1,74 +1,45 @@
-# Privacy & Telemetry
+# Privacy and telemetry
 
-Perry sends no telemetry unless you accept the first-run prompt (or explicitly
-set `telemetry.enabled = true` in `~/.perry/config.toml`). This setting is the
-master consent gate for every telemetry channel. If it is false or missing,
-nothing is sent, even when `compatibility_reports = "on"`. The environment
-overrides `PERRY_NO_TELEMETRY=1` and `CI=true` always win as well.
+The `perry` command can send anonymous statistics about its use. It sends nothing until you agree. Programs that
+you compile never send anything to Perry.
 
-## 1. Master consent and generic usage analytics — `telemetry.enabled`
+**When you use Perry in a terminal for the first time, it asks. Just pressing Enter means yes.**
 
-Counts `perry compile`, `perry init`, `perry publish` invocations on a
-background HTTP POST. Sends: command name, platform (`darwin`/`linux`/...),
-Perry version, success/error status, and an anonymous client UUID.
-
-## 2. Compatibility reports — `telemetry.compatibility_reports` (#849)
-
-Additional opt-in for "I hit an unsupported TS/Node feature and bailed."
-This channel is available only while the master `enabled` consent is true.
-It sends a structured report when the compiler emits one of these diagnostic codes:
-`UnsupportedBinaryOp`, `UnsupportedExpression`, `UnsupportedStatement`,
-`DynamicPropertyAccess`, `ImplicitCoercion`, `UnresolvedImport`, `NoOpStub`.
-
-Three modes:
-
-- `off` — never send. Sink isn't even installed; zero overhead.
-- `ask` (default) — when a qualifying diagnostic fires, prompt once per
-  session: `[y] just this once / [a] always / [n] not this time / [N] never`.
-- `on` — always send (after dedup + redaction). No prompt.
-
-**What's sent (the entire payload schema):**
-
-```json
-{
-  "perry_version": "0.5.x",
-  "client_id": "uuid",
-  "code": "UnsupportedExpression",
-  "category": "gap-categorical",
-  "stage": "hir-lower",
-  "snippet_hash": "sha256:...",
-  "snippet_redacted": "let <id1> = await <id2>();",
-  "ts_feature": "decorator",
-  "node_api": "node:async_hooks.createHook",
-  "os": "darwin-arm64",
-  "node_target": "20"
-}
-```
-
-**What's NEVER sent:** raw source, file paths, project names, env vars, your
-program's stdout/stderr, dependency tree, or anything tied to identity
-beyond the existing anonymous `client_id`. Snippets are redacted before
-hashing — string literals → `"<str>"`, numbers → `<num>`, identifiers
-(except built-ins like `console`, `Math`, `Promise`) → `<id1>`, `<id2>`,
-capped at 200 chars, with a hard reject if any invariant fails.
-
-A local 30-day dedup cache at `~/.perry/.report-cache` prevents resending
-the same `snippet_hash` on every reload.
-
-## Inspecting & managing
-
-```bash
-perry doctor                          # shows current mode, sent/queued counts
-perry doctor --show-pending-reports   # print redacted payloads queued this run
-perry doctor --clear-report-cache     # wipe the 30-day dedup cache
-```
-
-To opt out at the file level, edit `~/.perry/config.toml`:
+To turn it off, or to never be asked, set `PERRY_NO_TELEMETRY=1`, or write in `~/.perry/config.toml`:
 
 ```toml
 [telemetry]
-enabled = false                  # all telemetry off
-compatibility_reports = "off"    # optional; master opt-out already wins
+enabled = false
 ```
 
-See also the [`PERRY_NO_TELEMETRY` row in the perry.toml reference](perry-toml.md).
+Nothing is sent in CI (`CI=true`).
+
+## What is sent
+
+If you said yes, the commands `compile`, `init` and `publish` send: the name of the command, your operating
+system, the version of Perry, whether it worked, and a random number that stands for your installation.
+
+There is a second kind, for code that Perry cannot compile. It exists only if the first is on, and it asks each
+time. Its setting is `compatibility_reports` in the same section:
+
+| Value | Meaning |
+|---|---|
+| `"ask"` | Default: ask before a report is sent. |
+| `"on"` | Send without asking. |
+| `"off"` | Never. |
+
+Such a report has the kind of the error, the feature or Node function, the system, and the piece of code with
+its names, texts and numbers replaced, at most 200 characters:
+
+```text
+let <id1> = await <id2>();
+```
+
+It does not have your source code, file names, project name, environment variables or list of packages. The same
+report is sent at most once in 30 days.
+
+```bash
+perry doctor                          # what is turned on
+perry doctor --show-pending-reports   # the reports that wait
+perry doctor --clear-report-cache     # forget which were sent
+```

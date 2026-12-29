@@ -1308,20 +1308,20 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         let p = (parent_val.to_bits() & crate::value::POINTER_MASK) as usize;
         if super::super::class_registry::is_class_object_ptr(p as *const u8) {
             let parent_cid =
-                crate::object::js_object_get_class_id(p as *const crate::object::ObjectHeader);
-            if parent_cid != 0 {
-                if let Some(obj) = subclass_this_object_ptr(this_box) {
-                    // A fresh class object's constructor environment
-                    // is per evaluation. Replaying by class id alone
-                    // consults the template-wide declaration snapshot
-                    // and drops captured values such as a factory's
-                    // `tag`. Use the class-object replay path so this
-                    // exact parent's `__perry_ctor_caps` supplies its
-                    // synthesized capture params.
-                    return super::super::class_constructors::replay_class_object_constructor(
-                        parent_val, parent_cid, obj, args_ptr, args_len,
-                    );
-                }
+                crate::object::object_member_class_id(p as *const crate::object::ObjectHeader);
+            if parent_cid != 0
+                && let Some(obj) = subclass_this_object_ptr(this_box)
+            {
+                // A fresh class object's constructor environment
+                // is per evaluation. Replaying by class id alone
+                // consults the template-wide declaration snapshot
+                // and drops captured values such as a factory's
+                // `tag`. Use the class-object replay path so this
+                // exact parent's `__perry_ctor_caps` supplies its
+                // synthesized capture params.
+                return super::super::class_constructors::replay_class_object_constructor(
+                    parent_val, parent_cid, obj, args_ptr, args_len,
+                );
             }
             return undef;
         }
@@ -1339,7 +1339,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             let obj = subclass_this_object_ptr(this_box)?;
             super::super::native_module::bound_native_parent(
                 crate::object::class_registry::js_get_dynamic_parent_value(
-                    crate::object::js_object_get_class_id(obj),
+                    crate::object::object_member_class_id(obj),
                 ),
             )
         });
@@ -1368,24 +1368,24 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         }
         None => None,
     };
-    if let Some((module, method)) = bound_native_parent.as_ref() {
-        if super::super::native_module::normalize_native_module_alias(module.as_str()) == "events" {
-            let options = if args_len != 0 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                undef
-            };
-            match method.as_str() {
-                "EventEmitter" => {
-                    return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options);
-                }
-                "EventEmitterAsyncResource" => {
-                    return crate::stream_hooks::js_event_emitter_async_resource_subclass_init(
-                        this_box, options,
-                    );
-                }
-                _ => {}
+    if let Some((module, method)) = bound_native_parent.as_ref()
+        && super::super::native_module::normalize_native_module_alias(module.as_str()) == "events"
+    {
+        let options = if args_len != 0 && !args_ptr.is_null() {
+            *args_ptr
+        } else {
+            undef
+        };
+        match method.as_str() {
+            "EventEmitter" => {
+                return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options);
             }
+            "EventEmitterAsyncResource" => {
+                return crate::stream_hooks::js_event_emitter_async_resource_subclass_init(
+                    this_box, options,
+                );
+            }
+            _ => {}
         }
     }
     if bound_native_parent
@@ -1474,12 +1474,11 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     }
     // `class X extends v8.Serializer` (and the other codec classes): the
     // export throws when it is called, and its state goes onto the receiver.
-    if let Some((module, method)) = bound_native_parent.as_ref() {
-        if module == "v8"
-            && crate::object::nm_v8_subclass_init(method, this_box, args_ptr, args_len)
-        {
-            return undef;
-        }
+    if let Some((module, method)) = bound_native_parent.as_ref()
+        && module == "v8"
+        && crate::object::nm_v8_subclass_init(method, this_box, args_ptr, args_len)
+    {
+        return undef;
     }
     // `class C extends Gzip` (any native module constructor whose state the
     // instance carries): the state is attached to the receiver, the receiver
@@ -1491,52 +1490,51 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     // see the base, so an implicit constructor, an explicit `super(...args)`
     // and a dynamic heritage all build the one instance. An export with no
     // in-place form answers undefined and keeps the paths below.
-    if let Some((module, method)) = bound_native_parent.as_ref() {
-        if subclass_this_object_ptr(this_box).is_some() {
-            let module =
-                super::super::native_module::normalize_native_module_alias(module.as_str());
-            let options = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                undef
-            };
-            // Who owns the constructor answers the in-place init: the
-            // runtime's own natives run their init here (installed or not:
-            // the hook below is filled only by the zlib features and a
-            // runtime-only link never fills it); every other export asks the
-            // hook. A second runtime-owned native gets its own arm.
-            let initialized = match (module, method.as_str()) {
-                // `class X extends AssertionError`: node declares
-                // `class AssertionError extends Error`, so `super(options)`
-                // initializes the derived receiver.
-                ("assert" | "assert/strict", "AssertionError") => {
-                    super::super::assert::js_assert_assertion_error_init_receiver(this_box, options)
-                }
-                ("assert" | "assert/strict", "Assert") => {
-                    super::super::assert::js_assert_assert_init_receiver(this_box, options)
-                }
-                _ => {
-                    let ptr = crate::value::JS_NATIVE_SUBCLASS_INIT
-                        .load(std::sync::atomic::Ordering::SeqCst);
-                    if ptr.is_null() {
-                        undef
-                    } else {
-                        let init: crate::value::JsNativeSubclassInitFn = std::mem::transmute(ptr);
-                        init(
-                            module.as_ptr(),
-                            module.len(),
-                            method.as_ptr(),
-                            method.len(),
-                            this_box,
-                            args_ptr,
-                            args_len,
-                        )
-                    }
-                }
-            };
-            if !crate::value::JSValue::from_bits(initialized.to_bits()).is_undefined() {
-                return undef;
+    if let Some((module, method)) = bound_native_parent.as_ref()
+        && subclass_this_object_ptr(this_box).is_some()
+    {
+        let module = super::super::native_module::normalize_native_module_alias(module.as_str());
+        let options = if args_len >= 1 && !args_ptr.is_null() {
+            *args_ptr
+        } else {
+            undef
+        };
+        // Who owns the constructor answers the in-place init: the
+        // runtime's own natives run their init here (installed or not:
+        // the hook below is filled only by the zlib features and a
+        // runtime-only link never fills it); every other export asks the
+        // hook. A second runtime-owned native gets its own arm.
+        let initialized = match (module, method.as_str()) {
+            // `class X extends AssertionError`: node declares
+            // `class AssertionError extends Error`, so `super(options)`
+            // initializes the derived receiver.
+            ("assert" | "assert/strict", "AssertionError") => {
+                super::super::assert::js_assert_assertion_error_init_receiver(this_box, options)
             }
+            ("assert" | "assert/strict", "Assert") => {
+                super::super::assert::js_assert_assert_init_receiver(this_box, options)
+            }
+            _ => {
+                let ptr =
+                    crate::value::JS_NATIVE_SUBCLASS_INIT.load(std::sync::atomic::Ordering::SeqCst);
+                if ptr.is_null() {
+                    undef
+                } else {
+                    let init: crate::value::JsNativeSubclassInitFn = std::mem::transmute(ptr);
+                    init(
+                        module.as_ptr(),
+                        module.len(),
+                        method.as_ptr(),
+                        method.len(),
+                        this_box,
+                        args_ptr,
+                        args_len,
+                    )
+                }
+            }
+        };
+        if !crate::value::JSValue::from_bits(initialized.to_bits()).is_undefined() {
+            return undef;
         }
     }
     // #10448: `class X extends Transform` (and Readable/Writable/Duplex)
@@ -1577,20 +1575,20 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     // Perry's runtime (`bound_native_callable_export_value("stream",
     // "Stream")`, #10430's `new Stream()` fix), so — unlike `PassThrough` —
     // this one-line dispatch arm is not a no-op.
-    if let Some((module, method)) = bound_native_parent.as_ref() {
-        if super::super::native_module::normalize_native_module_alias(module.as_str()) == "stream" {
-            let opts = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                undef
-            };
-            if crate::object::native_this_alias::run_node_stream_subclass_init(
-                method.as_str(),
-                this_box,
-                opts,
-            ) {
-                return undef;
-            }
+    if let Some((module, method)) = bound_native_parent.as_ref()
+        && super::super::native_module::normalize_native_module_alias(module.as_str()) == "stream"
+    {
+        let opts = if args_len >= 1 && !args_ptr.is_null() {
+            *args_ptr
+        } else {
+            undef
+        };
+        if crate::object::native_this_alias::run_node_stream_subclass_init(
+            method.as_str(),
+            this_box,
+            opts,
+        ) {
+            return undef;
         }
     }
     // #10454: `class X extends http.ServerResponse` — `ServerResponse` is a
@@ -1631,7 +1629,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             subclass_this_object_ptr(this_box)
                 .map(|obj| {
                     crate::object::class_registry::js_get_dynamic_parent_value(
-                        crate::object::js_object_get_class_id(obj),
+                        crate::object::object_member_class_id(obj),
                     )
                 })
                 .unwrap_or(parent_val)
@@ -1658,7 +1656,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             subclass_this_object_ptr(this_box)
                 .map(|obj| {
                     crate::object::class_registry::js_get_dynamic_parent_value(
-                        crate::object::js_object_get_class_id(obj),
+                        crate::object::object_member_class_id(obj),
                     )
                 })
                 .unwrap_or(parent_val)
@@ -1689,7 +1687,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                 return None;
             }
             let obj = subclass_this_object_ptr(this_box)?;
-            let cid = crate::object::js_object_get_class_id(obj);
+            let cid = crate::object::object_member_class_id(obj);
             let stash = crate::object::class_registry::js_get_dynamic_parent_value(cid);
             super::super::class_registry::identify_global_builtin_constructor(stash)
         });
@@ -1752,7 +1750,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             }
             let obj = subclass_this_object_ptr(this_box)?;
             match super::super::class_registry::fetch_parent_kind_in_chain(
-                crate::object::js_object_get_class_id(obj),
+                crate::object::object_member_class_id(obj),
             ) {
                 Some(1) => Some("Request"),
                 Some(2) => Some("Response"),
@@ -1834,33 +1832,33 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     // perform its [[Construct]] work for `super()`. Construct it with the
     // current subclass as newTarget so the result carries the builtin's real
     // internal slots while inheriting from the subclass prototype.
-    if let Some(name) = kind {
-        if is_uncallable_builtin_super_parent(name) {
-            let Some(obj) = subclass_this_object_ptr(this_box) else {
-                return undef;
-            };
-            let cid = crate::object::js_object_get_class_id(obj);
-            if cid == 0 {
-                return undef;
-            }
-            // A per-evaluation class object is its own newTarget. Collapsing it
-            // to the shared template ClassRef loses that evaluation's
-            // prototype and private brand when the builtin allocates a
-            // replacement receiver (#9503). Static/inlined construction does
-            // not always publish the runtime cell, so retain the ClassRef
-            // fallback when no matching dynamic newTarget is active.
-            let active_new_target = crate::object::js_new_target_get();
-            let active_matches =
-                super::super::class_registry::js_value_is_constructor(active_new_target);
-            let new_target = if active_matches {
-                active_new_target
-            } else {
-                crate::object::class_constructor_ref_value(cid)
-            };
-            return crate::object::js_new_function_construct_with_new_target(
-                parent_val, args_ptr, args_len, new_target,
-            );
+    if let Some(name) = kind
+        && is_uncallable_builtin_super_parent(name)
+    {
+        let Some(obj) = subclass_this_object_ptr(this_box) else {
+            return undef;
+        };
+        let cid = crate::object::object_member_class_id(obj);
+        if cid == 0 {
+            return undef;
         }
+        // A per-evaluation class object is its own newTarget. Collapsing it
+        // to the shared template ClassRef loses that evaluation's
+        // prototype and private brand when the builtin allocates a
+        // replacement receiver (#9503). Static/inlined construction does
+        // not always publish the runtime cell, so retain the ClassRef
+        // fallback when no matching dynamic newTarget is active.
+        let active_new_target = crate::object::js_new_target_get();
+        let active_matches =
+            super::super::class_registry::js_value_is_constructor(active_new_target);
+        let new_target = if active_matches {
+            active_new_target
+        } else {
+            crate::object::class_constructor_ref_value(cid)
+        };
+        return crate::object::js_new_function_construct_with_new_target(
+            parent_val, args_ptr, args_len, new_target,
+        );
     }
     match kind {
         Some(name @ ("Request" | "Response" | "Headers" | "Blob" | "FormData")) => {
@@ -1894,20 +1892,20 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             let bits = parent_val.to_bits();
             const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
             let usable = crate::closure::is_closure_bits(bits);
-            if !usable && parent_missing {
-                if let Some(obj) = subclass_this_object_ptr(this_box) {
-                    let cid = crate::object::js_object_get_class_id(obj);
-                    if let Some(addr) = super::super::class_registry::parent_closure_in_chain(cid) {
-                        callee = f64::from_bits(POINTER_TAG | addr as u64);
-                    } else if let Some(parent_cid) = crate::object::get_parent_class_id(cid) {
-                        if parent_cid != 0
-                            && !is_uncallable_builtin_super_parent_class_id(parent_cid)
-                        {
-                            return super::super::class_constructors::run_class_constructor_on_this_flat(
-                                parent_cid, obj as i64, args_ptr, args_len,
-                            );
-                        }
-                    }
+            if !usable
+                && parent_missing
+                && let Some(obj) = subclass_this_object_ptr(this_box)
+            {
+                let cid = crate::object::object_member_class_id(obj);
+                if let Some(addr) = super::super::class_registry::parent_closure_in_chain(cid) {
+                    callee = f64::from_bits(POINTER_TAG | addr as u64);
+                } else if let Some(parent_cid) = crate::object::get_parent_class_id(cid)
+                    && parent_cid != 0
+                    && !is_uncallable_builtin_super_parent_class_id(parent_cid)
+                {
+                    return super::super::class_constructors::run_class_constructor_on_this_flat(
+                        parent_cid, obj as i64, args_ptr, args_len,
+                    );
                 }
             }
             crate::object::set_construct_callee(callee);

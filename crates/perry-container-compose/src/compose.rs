@@ -21,7 +21,7 @@ fn service_spec_hash(svc: &ComposeService) -> String {
     let mut h = Md5::new();
     h.update(json.as_bytes());
     let bytes = h.finalize();
-    perry_hex::encode(&bytes[..8])
+    perry_codec::hex::encode(&bytes[..8])
 }
 
 static COMPOSE_ENGINES: std::sync::LazyLock<std::sync::Mutex<IndexMap<u64, Arc<ComposeEngine>>>> =
@@ -878,15 +878,13 @@ impl ComposeEngine {
             }
         }
 
-        if remove_volumes {
-            if let Some(volumes) = &self.spec.volumes {
-                for decl_name in volumes.keys() {
-                    if self.is_external_volume(decl_name) {
-                        continue;
-                    }
-                    let runtime_name = self.resolve_volume_name(decl_name);
-                    let _ = self.backend.remove_volume(&runtime_name).await;
+        if remove_volumes && let Some(volumes) = &self.spec.volumes {
+            for decl_name in volumes.keys() {
+                if self.is_external_volume(decl_name) {
+                    continue;
                 }
+                let runtime_name = self.resolve_volume_name(decl_name);
+                let _ = self.backend.remove_volume(&runtime_name).await;
             }
         }
 

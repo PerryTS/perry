@@ -10,6 +10,9 @@ pub use perry_hir::fx::{FxBuild, FxHashMap, FxHashSet, FxHasher};
 use std::cell::Cell;
 use std::rc::Rc;
 
+mod words;
+use words::Words;
+
 const SMALL_MAX: usize = 48;
 
 /// A set of token ids: none or one member by value, more as shared storage.
@@ -34,13 +37,18 @@ pub struct SetData {
     /// every entry, so one id names one content for ever: storage that
     /// grows in place leaves the table and enters it again.
     id: Cell<u64>,
+    /// Rule GROWN-NAME: not 0: a name of this content (`SetTable::grown`).
+    /// Two sets with one name are equal; equal sets may have two names.
+    name: Cell<u32>,
+    /// Changed by `SetData::insert` alone, which updates `hash` and drops
+    /// `name`: a name that outlives its content makes two sets equal.
     items: Items,
 }
 
 #[derive(Clone, Debug)]
 enum Items {
     Sorted(Vec<u32>),
-    Hashed(FxHashSet<u32>),
+    Words(Words),
 }
 
 /// A copy is never interned: only the table's own entry is.
@@ -49,6 +57,7 @@ impl Clone for SetData {
         SetData {
             hash: self.hash,
             id: Cell::new(0),
+            name: Cell::new(0),
             items: self.items.clone(),
         }
     }
@@ -67,13 +76,14 @@ impl SetData {
     fn from_sorted(v: Vec<u32>) -> Self {
         let hash = v.iter().fold(0u64, |h, &t| h.wrapping_add(mix(t)));
         let items = if v.len() > SMALL_MAX {
-            Items::Hashed(v.into_iter().collect())
+            Items::Words(v.into_iter().collect())
         } else {
             Items::Sorted(v)
         };
         SetData {
             hash,
             id: Cell::new(0),
+            name: Cell::new(0),
             items,
         }
     }
@@ -81,14 +91,14 @@ impl SetData {
     fn len(&self) -> usize {
         match &self.items {
             Items::Sorted(v) => v.len(),
-            Items::Hashed(s) => s.len(),
+            Items::Words(s) => s.len(),
         }
     }
 
     fn contains(&self, t: u32) -> bool {
         match &self.items {
             Items::Sorted(v) => v.binary_search(&t).is_ok(),
-            Items::Hashed(s) => s.contains(&t),
+            Items::Words(s) => s.contains(t),
         }
     }
 
@@ -101,23 +111,26 @@ impl SetData {
                     true
                 }
             },
-            Items::Hashed(s) => s.insert(t),
+            Items::Words(s) => s.insert(t),
         };
         if new {
             self.hash = self.hash.wrapping_add(mix(t));
-            if let Items::Sorted(v) = &mut self.items {
-                if v.len() > SMALL_MAX {
-                    self.items = Items::Hashed(std::mem::take(v).into_iter().collect());
-                }
+            self.name.set(0);
+            if let Items::Sorted(v) = &mut self.items
+                && v.len() > SMALL_MAX
+            {
+                self.items = Items::Words(std::mem::take(v).into_iter().collect());
             }
         }
         new
     }
 
     fn all_in(&self, other: &SetData) -> bool {
-        match &self.items {
-            Items::Sorted(v) => v.iter().all(|&t| other.contains(t)),
-            Items::Hashed(s) => s.iter().all(|&t| other.contains(t)),
+        match (&self.items, &other.items) {
+            (Items::Sorted(v), _) => v.iter().all(|&t| other.contains(t)),
+            (Items::Words(a), Items::Words(b)) => a.all_in(b),
+            // More members than `other` can hold.
+            (Items::Words(_), Items::Sorted(_)) => false,
         }
     }
 }
@@ -157,9 +170,9 @@ impl Pts {
         }
     }
 
-    /// Stored as a hash set (more than `SMALL_MAX` members).
-    pub(crate) fn is_hashed(&self) -> bool {
-        matches!(self, Pts::Set(s) if matches!(s.items, Items::Hashed(_)))
+    /// Stored as words of bits (more than `SMALL_MAX` members).
+    pub(crate) fn is_large(&self) -> bool {
+        matches!(self, Pts::Set(s) if matches!(s.items, Items::Words(_)))
     }
 
     /// Storage-level insert outside a solve (no interning; copies shared
@@ -207,43 +220,18 @@ impl Pts {
             Pts::Small(v) => out.extend(*v),
             Pts::Set(s) => match &s.items {
                 Items::Sorted(v) => out.extend_from_slice(v),
-                Items::Hashed(h) => {
-                    let at = out.len();
-                    out.extend(h.iter().copied());
-                    sort_u32(&mut out[at..]);
-                }
+                Items::Words(w) => out.extend(w.iter()),
             },
         }
     }
 
-    /// The least member `keep` holds (`None`: it holds none), found without
-    /// sorting: the answer a search of the sorted members gives.
+    /// The least member `keep` holds (`None`: it holds none).
     pub(crate) fn min_where(&self, mut keep: impl FnMut(u32) -> bool) -> Option<u32> {
         match self {
             Pts::Small(v) => v.filter(|&t| keep(t)),
             Pts::Set(s) => match &s.items {
                 Items::Sorted(v) => v.iter().copied().find(|&t| keep(t)),
-                Items::Hashed(h) => {
-                    let mut least = None;
-                    for &t in h {
-                        if least.is_none_or(|b| t < b) && keep(t) {
-                            least = Some(t);
-                        }
-                    }
-                    least
-                }
-            },
-        }
-    }
-
-    /// Append the members to `out` in storage order (for order-free uses:
-    /// a membership test over every member).
-    pub(crate) fn members_into(&self, out: &mut Vec<u32>) {
-        match self {
-            Pts::Small(v) => out.extend(*v),
-            Pts::Set(s) => match &s.items {
-                Items::Sorted(v) => out.extend_from_slice(v),
-                Items::Hashed(h) => out.extend(h.iter().copied()),
+                Items::Words(w) => w.iter().find(|&t| keep(t)),
             },
         }
     }
@@ -254,62 +242,6 @@ impl Pts {
         self.sorted_into(&mut v);
         v
     }
-}
-
-thread_local! {
-    static RADIX_TMP: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Sorts `v` ascending. A hashed set's members (more than `SMALL_MAX`) take
-/// a least-significant-digit radix sort over the 11-bit digits their
-/// largest member uses: two passes for any id below 2^22, where a
-/// comparison sort costs n log n. Ascending order of u32 values is one
-/// order, so the result is exactly the comparison sort's.
-pub(crate) fn sort_u32(v: &mut [u32]) {
-    const RADIX_MIN: usize = 128;
-    const BITS: u32 = 11;
-    const MASK: u32 = (1 << BITS) - 1;
-    if v.len() < RADIX_MIN {
-        v.sort_unstable();
-        return;
-    }
-    fn pass(src: &[u32], dst: &mut [u32], shift: u32) {
-        let mut at = [0usize; 1 << BITS];
-        for &x in src {
-            at[((x >> shift) & MASK) as usize] += 1;
-        }
-        let mut sum = 0;
-        for c in at.iter_mut() {
-            let n = *c;
-            *c = sum;
-            sum += n;
-        }
-        for &x in src {
-            let d = ((x >> shift) & MASK) as usize;
-            dst[at[d]] = x;
-            at[d] += 1;
-        }
-    }
-    let max = v.iter().copied().max().unwrap_or(0);
-    RADIX_TMP.with(|t| {
-        let mut tmp = t.borrow_mut();
-        tmp.clear();
-        tmp.resize(v.len(), 0);
-        let mut in_v = true;
-        let mut shift = 0;
-        while shift < 32 && (shift == 0 || max >> shift != 0) {
-            if in_v {
-                pass(v, &mut tmp, shift);
-            } else {
-                pass(&tmp, v, shift);
-            }
-            in_v = !in_v;
-            shift += BITS;
-        }
-        if !in_v {
-            v.copy_from_slice(&tmp);
-        }
-    });
 }
 
 /// One solve's interned sets: content hash -> the one interned set of that
@@ -349,6 +281,21 @@ pub struct SetTable {
     /// Statistics of that memo: [records learnt, hits, times emptied at the
     /// bound, most records held, the hits that were made at a pop].
     pub offered_stats: [u64; 5],
+    /// Rule GROWN-NAME (cost only): (name of a set, token) -> name of the set
+    /// with that token added. Nodes that receive the same tokens one at a
+    /// time pass through the same contents, and each step of each node finds
+    /// the equal interned set: the name answers in place of a scan of all
+    /// members. A memo of results, dropped at any time (`GROWN_MAX`,
+    /// `clear`).
+    grown: FxHashMap<(u32, u32), u32>,
+    /// The last name given (`SetData::name`); none is given twice.
+    last_name: u32,
+    /// The solve without rule GROWN-NAME (tests compare the two).
+    #[cfg(test)]
+    pub grown_off: bool,
+    /// Members compared to find an equal set of more than `SMALL_MAX`.
+    #[cfg(test)]
+    pub scanned: Cell<u64>,
     /// The solve without rule OFFERED (`PERRY_FACTS_OFFERED=0`; tests
     /// compare the two).
     pub offered_off: bool,
@@ -364,6 +311,10 @@ fn offered_key(a: u64, d: u32) -> [u32; 3] {
 /// delivery it would have saved.
 const SUBSETS_MAX: usize = 1 << 20;
 
+/// The memo of rule GROWN-NAME is emptied when it holds this many (13 bytes
+/// a slot: under 32 MB with the table's slack).
+const GROWN_MAX: usize = 7 << 18;
+
 impl SetTable {
     fn find(&self, hash: u64, len: usize, eq: impl Fn(&SetData) -> bool) -> Option<Rc<SetData>> {
         let hit = |s: &&Rc<SetData>| s.len() == len && eq(s);
@@ -371,6 +322,22 @@ impl SetTable {
             return Some(s.clone());
         }
         self.more.get(&hash)?.iter().find(hit).cloned()
+    }
+
+    /// `o` holds every member of `s` and `new`, whose union is named `name`
+    /// (0: no name). Rule GROWN-NAME: an equal name answers without a scan.
+    fn holds_all(&self, o: &SetData, s: &SetData, new: &[u32], name: u32) -> bool {
+        let named = name != 0 && o.name.get() == name;
+        if named && !cfg!(any(test, debug_assertions)) {
+            return true;
+        }
+        #[cfg(test)]
+        if !named && s.len() > SMALL_MAX {
+            self.scanned.set(self.scanned.get() + s.len() as u64);
+        }
+        let held = new.iter().all(|&t| o.contains(t)) && s.all_in(o);
+        assert!(held || !named, "GROWN-NAME: two contents have name {name}");
+        held
     }
 
     fn insert(&mut self, s: &Rc<SetData>) {
@@ -413,7 +380,8 @@ impl SetTable {
         if s.id.get() != 0 {
             return Pts::Set(s);
         }
-        if let Some(found) = self.find(s.hash, s.len(), |o| s.all_in(o)) {
+        let eq = |o: &SetData| self.holds_all(o, &s, &[], s.name.get());
+        if let Some(found) = self.find(s.hash, s.len(), eq) {
             return Pts::Set(found);
         }
         self.insert(&s);
@@ -423,10 +391,53 @@ impl SetTable {
     /// A node no longer holds `p`: a set only the table still holds leaves
     /// it (and its storage is freed).
     pub(crate) fn release(&mut self, p: Pts) {
-        if let Pts::Set(s) = &p {
-            if s.id.get() != 0 && Rc::strong_count(s) == 2 {
-                self.remove(s);
+        if let Pts::Set(s) = &p
+            && s.id.get() != 0
+            && Rc::strong_count(s) == 2
+        {
+            self.remove(s);
+        }
+    }
+
+    /// Rule GROWN-NAME: the name of interned set `s` with `new` added, and
+    /// the key it is recorded under. `None` when the rule does not apply:
+    /// a scan of a small set costs no more than the memo.
+    fn grown_name(&mut self, s: &SetData, new: &[u32]) -> Option<((u32, u32), u32)> {
+        #[cfg(test)]
+        if self.grown_off {
+            return None;
+        }
+        let &[t] = new else { return None };
+        // Two names a call at most.
+        if s.id.get() == 0 || s.len() <= SMALL_MAX || self.last_name >= u32::MAX - 2 {
+            return None;
+        }
+        if s.name.get() == 0 {
+            self.last_name += 1;
+            s.name.set(self.last_name);
+        }
+        if self.grown.len() >= GROWN_MAX {
+            self.grown = Default::default();
+        }
+        let key = (s.name.get(), t);
+        let name = *self.grown.entry(key).or_insert_with(|| {
+            self.last_name += 1;
+            self.last_name
+        });
+        Some((key, name))
+    }
+
+    /// Rule GROWN-NAME: `p` is the interned set that `grown_name` answered
+    /// `grown` for. A set found by a scan has a name of its own: from now on
+    /// the memo answers that one, so the next step is found by name.
+    fn grown_learn(&mut self, grown: Option<((u32, u32), u32)>, p: &SetData) {
+        let Some((key, name)) = grown else { return };
+        match p.name.get() {
+            0 => p.name.set(name),
+            had if had != name => {
+                self.grown.insert(key, had);
             }
+            _ => {}
         }
     }
 
@@ -445,7 +456,7 @@ impl SetTable {
                 if len == 1 {
                     return Pts::Small(Some(new[0]));
                 }
-                let hash = v.iter().fold(hash, |h, &t| h.wrapping_add(mix(t)));
+                let hash = v.as_ref().map_or(hash, |&t| hash.wrapping_add(mix(t)));
                 let eq = |o: &SetData| v.iter().chain(new).all(|&t| o.contains(t));
                 if let Some(found) = self.find(hash, len, eq) {
                     return Pts::Set(found);
@@ -459,6 +470,7 @@ impl SetTable {
             }
             Pts::Set(mut s) => {
                 let held = s.id.get();
+                let grown_name = self.grown_name(&s, new);
                 if Rc::strong_count(&s) == 1 + (held != 0) as usize {
                     if held != 0 {
                         self.remove(&s);
@@ -467,20 +479,27 @@ impl SetTable {
                     for &t in new {
                         data.insert(t);
                     }
+                    if let Some((_, name)) = grown_name {
+                        data.name.set(name);
+                    }
                     // The grown content enters the table under a new id.
                     let grown = Rc::as_ptr(&s);
                     let p = self.intern(Pts::Set(s));
-                    if self.stale_id_sabotage && held != 0 {
-                        if let Pts::Set(r) = &p {
-                            if Rc::as_ptr(r) == grown {
-                                r.id.set(held);
-                            }
-                        }
+                    if self.stale_id_sabotage
+                        && held != 0
+                        && let Pts::Set(r) = &p
+                        && Rc::as_ptr(r) == grown
+                    {
+                        r.id.set(held);
+                    }
+                    if let Pts::Set(r) = &p {
+                        self.grown_learn(grown_name, r);
                     }
                     return p;
                 }
                 let hash = s.hash.wrapping_add(hash);
-                let eq = |o: &SetData| new.iter().all(|&t| o.contains(t)) && s.all_in(o);
+                let name = grown_name.map_or(0, |(_, name)| name);
+                let eq = |o: &SetData| self.holds_all(o, &s, new, name);
                 let next = match self.find(hash, len, eq) {
                     Some(found) => found,
                     None => {
@@ -494,6 +513,7 @@ impl SetTable {
                         made
                     }
                 };
+                self.grown_learn(grown_name, &next);
                 self.release(Pts::Set(s));
                 Pts::Set(next)
             }
@@ -534,6 +554,7 @@ impl SetTable {
         self.more = Default::default();
         self.subsets = Default::default();
         self.offered = Default::default();
+        self.grown = Default::default();
     }
 
     /// Rule OFFERED: the epoch at which the set with id `a` was last offered

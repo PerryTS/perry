@@ -262,10 +262,10 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     if ended() {
         return perry_runtime::promise::js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
     }
-    if let Some(waiting) = with_ws(WsRef(id), |s| s.pending_abort.as_ref().map(|a| a.promise)) {
-        if let Some(promise) = waiting {
-            return promise;
-        }
+    if let Some(waiting) = with_ws(WsRef(id), |s| s.pending_abort.as_ref().map(|a| a.promise))
+        && let Some(promise) = waiting
+    {
+        return promise;
     }
     #[cfg(test)]
     super::pipe_gc::collect_at(super::pipe_gc::Point::PromiseBirth);
@@ -285,7 +285,6 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     promise.get_raw_mut_ptr()
 }
 
-#[allow(improper_ctypes)]
 unsafe extern "C" {
     fn js_abort_controller_new() -> *mut ObjectHeader;
     fn js_abort_controller_signal(controller: *mut ObjectHeader) -> *mut ObjectHeader;
@@ -411,7 +410,7 @@ pub(super) unsafe fn settle_with(
                 return;
             }
             perry_runtime::promise::async_step::js_promise_resolved_catching(value)
-                .unwrap_or_else(|error| js_promise_rejected(error))
+                .unwrap_or_else(js_promise_rejected)
         }
         Err(error) => js_promise_rejected(error.get_nanbox_f64()),
     };
@@ -477,7 +476,7 @@ extern "C" fn writable_write_fulfilled(
 ) -> f64 {
     let stream_id = captured_stream(closure, 0);
     let written = with_ws(WsRef(stream_id), |s| {
-        let request = std::mem::replace(&mut s.in_flight, std::ptr::null_mut());
+        let request = std::mem::take(&mut s.in_flight);
         s.queue_total_size = (s.queue_total_size - s.in_flight_size).max(0.0);
         s.in_flight_size = 0.0;
         request
@@ -510,7 +509,7 @@ pub(super) unsafe fn write_failed(stream_id: usize, error: f64) {
             s.clear_algorithms();
         }
         s.in_flight_size = 0.0;
-        std::mem::replace(&mut s.in_flight, std::ptr::null_mut())
+        std::mem::take(&mut s.in_flight)
     });
     if let Some(request) = request.filter(|request| !request.is_null()) {
         js_promise_reject(request, error.get_nanbox_f64());
@@ -531,7 +530,7 @@ extern "C" fn writable_close_fulfilled(
         s.state = WritableState::Closed;
         s.error_value = TAG_UNDEFINED;
         s.close_in_flight = false;
-        let close = std::mem::replace(&mut s.close_request, std::ptr::null_mut());
+        let close = std::mem::take(&mut s.close_request);
         [
             close,
             s.pending_abort
@@ -562,7 +561,7 @@ extern "C" fn writable_close_rejected(
     let failed = with_ws(WsRef(stream_id), |s| {
         s.close_in_flight = false;
         [
-            std::mem::replace(&mut s.close_request, std::ptr::null_mut()),
+            std::mem::take(&mut s.close_request),
             s.pending_abort
                 .take()
                 .map_or(std::ptr::null_mut(), |abort| abort.promise),
@@ -601,7 +600,7 @@ fn writer_promise(
 ) -> *mut Promise {
     s.writer_handle
         .and_then(|writer| writer_rec(WriterRef(writer)).as_deref().map(get))
-        .unwrap_or(std::ptr::null_mut())
+        .unwrap_or_default()
 }
 
 /// Resolve the writer's `ready`. The pump of a pipe hooks it and writes at
@@ -865,7 +864,7 @@ unsafe fn reject_close_and_closed(stream_id: usize) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let settled = with_ws(WsRef(stream_id), |s| {
         s.abort_running = false;
-        let close = std::mem::replace(&mut s.close_request, std::ptr::null_mut());
+        let close = std::mem::take(&mut s.close_request);
         (
             [close, writer_promise(s, |w| w.closed_promise)]
                 .map(|promise| scope.root_raw_mut_ptr(promise)),
@@ -1055,14 +1054,13 @@ pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
         })
     });
     with_ws(WsRef(stream_id), |s| s.writer_handle = None);
-    if let Some(waiting) = waiting {
-        if waiting
+    if let Some(waiting) = waiting
+        && waiting
             .iter()
             .any(|promise| !promise.get_raw_mut_ptr::<Promise>().is_null())
-        {
-            let error = scope.root_nanbox_u64(writer_released_error());
-            reject_all(&waiting, &error);
-        }
+    {
+        let error = scope.root_nanbox_u64(writer_released_error());
+        reject_all(&waiting, &error);
     }
     super::expando::stream_expando_clear(writer_id);
     super::idalloc::retire_writer_if_released(writer_id);

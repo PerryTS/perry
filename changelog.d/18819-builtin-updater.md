@@ -1,0 +1,1 @@
+`perry/updater` does the whole update of a compiled app: `checkForUpdate`, `initUpdater` and `markHealthy` are part of it, so there is no `@perry/updater` folder to copy any more; a project that has one keeps working. `perry types` now writes the types of `perry/updater`.

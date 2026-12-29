@@ -261,8 +261,8 @@ pub(in crate::gc) fn effective_next_arena_trigger() -> usize {
 }
 
 /// Default base nursery high-water cap, in MiB. Named rather than inline
-/// because `docs/src/internals/garbage-collector.md` documents it and
-/// `scripts/check_gc_doc_claims.py` re-derives the documented number from this
+/// because `docs/src/internals/gc-pacing.md` documents it and
+/// `scripts/check/check_gc_doc_claims.py` re-derives the documented number from this
 /// definition.
 pub(in crate::gc) const SCAVENGE_NURSERY_CAP_DEFAULT_MB: usize = 16;
 

@@ -491,14 +491,14 @@ pub unsafe extern "C" fn js_bun_sql_new(config_value: f64, options_value: f64) -
     let handle = open_bun_sqlite_database(path, effective_options.get_nanbox_f64(), url_mode);
     let client = scope.root_nanbox_f64(make_client(handle, onclose.get_nanbox_f64()));
 
-    if let Some(onconnect) = onconnect {
-        if let Some(callback) = closure_ptr_from_value(onconnect.get_nanbox_f64()) {
-            js_closure_call1(
-                callback,
-                perry_runtime::closure::plain_call_receiver(),
-                client.get_nanbox_f64(),
-            );
-        }
+    if let Some(onconnect) = onconnect
+        && let Some(callback) = closure_ptr_from_value(onconnect.get_nanbox_f64())
+    {
+        js_closure_call1(
+            callback,
+            perry_runtime::closure::plain_call_receiver(),
+            client.get_nanbox_f64(),
+        );
     }
     client.get_nanbox_f64()
 }

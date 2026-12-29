@@ -6,7 +6,6 @@ use crate::lower_conditional::lower_test;
 use crate::native_value::{BoundedBufferIndex, BoundsProof, BoundsState, LengthSource};
 use crate::types::{DOUBLE, I1, I32};
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     ctx: &mut FnCtx<'_>,
     init: Option<&Stmt>,
@@ -196,16 +195,15 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
         // sync, so keeping it registered is always valid).
         if ctx.integer_locals.contains(&hoist.counter_id)
             && !ctx.i32_counter_slots.contains_key(&hoist.counter_id)
+            && let Some(counter_slot) = ctx.locals.get(&hoist.counter_id).cloned()
         {
-            if let Some(counter_slot) = ctx.locals.get(&hoist.counter_id).cloned() {
-                let i32_slot = ctx.func.alloca_entry(I32);
-                // Initialize from the current double value.
-                let cur_dbl = ctx.block().load(DOUBLE, &counter_slot);
-                let cur_i32 = ctx.block().fptosi(DOUBLE, &cur_dbl, I32);
-                ctx.block().store(I32, &cur_i32, &i32_slot);
-                ctx.i32_counter_slots.insert(hoist.counter_id, i32_slot);
-                hoist_counter_i32_was_fresh = true;
-            }
+            let i32_slot = ctx.func.alloca_entry(I32);
+            // Initialize from the current double value.
+            let cur_dbl = ctx.block().load(DOUBLE, &counter_slot);
+            let cur_i32 = ctx.block().fptosi(DOUBLE, &cur_dbl, I32);
+            ctx.block().store(I32, &cur_i32, &i32_slot);
+            ctx.i32_counter_slots.insert(hoist.counter_id, i32_slot);
+            hoist_counter_i32_was_fresh = true;
         }
 
         hoisted_slot
@@ -361,51 +359,51 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
             matches!(op, perry_hir::CompareOp::Lt)
                 && loop_counter_bounds_are_safe(ctx, counter_id, update, body)
         });
-    if let Some((counter_id, bound_id, _op)) = local_bound_classification {
-        if local_bound_index_bounds_are_safe {
-            if let Some(buffer_ids) = ctx.min_length_bounds.get(&bound_id).cloned() {
-                for buffer_local_id in buffer_ids {
-                    // `Math.min(a.length, ...)` read the length once; the body
-                    // may run JS, which can detach a receiver whose length is
-                    // not fixed.
-                    if ctx
-                        .receiver_descriptors
-                        .buffer_view(buffer_local_id)
-                        .is_some_and(|view| view.length_fixed)
-                    {
-                        ctx.bounded_buffer_index_pairs.push(BoundedBufferIndex {
-                            index_local_id: counter_id,
-                            buffer_local_id,
-                            scope_id: loop_proof_scope_id,
-                            bounds_width_units: 1,
-                            bounds: BoundsState::Proven {
-                                proof: BoundsProof::MinLength,
-                            },
-                        });
-                    }
+    if let Some((counter_id, bound_id, _op)) = local_bound_classification
+        && local_bound_index_bounds_are_safe
+    {
+        if let Some(buffer_ids) = ctx.min_length_bounds.get(&bound_id).cloned() {
+            for buffer_local_id in buffer_ids {
+                // `Math.min(a.length, ...)` read the length once; the body
+                // may run JS, which can detach a receiver whose length is
+                // not fixed.
+                if ctx
+                    .receiver_descriptors
+                    .buffer_view(buffer_local_id)
+                    .is_some_and(|view| view.length_fixed)
+                {
+                    ctx.bounded_buffer_index_pairs.push(BoundedBufferIndex {
+                        index_local_id: counter_id,
+                        buffer_local_id,
+                        scope_id: loop_proof_scope_id,
+                        bounds_width_units: 1,
+                        bounds: BoundsState::Proven {
+                            proof: BoundsProof::MinLength,
+                        },
+                    });
                 }
             }
-            let alloc_bound_ids: Vec<u32> = ctx
-                .receiver_descriptors
-                .buffer_views()
-                .filter_map(|(buffer_local_id, view)| match &view.length_source {
-                    Some(LengthSource::Local { id, addend }) if *id == bound_id && *addend >= 0 => {
-                        Some(buffer_local_id)
-                    }
-                    _ => None,
-                })
-                .collect();
-            for buffer_local_id in alloc_bound_ids {
-                ctx.bounded_buffer_index_pairs.push(BoundedBufferIndex {
-                    index_local_id: counter_id,
-                    buffer_local_id,
-                    scope_id: loop_proof_scope_id,
-                    bounds_width_units: 1,
-                    bounds: BoundsState::Proven {
-                        proof: BoundsProof::LoopGuard,
-                    },
-                });
-            }
+        }
+        let alloc_bound_ids: Vec<u32> = ctx
+            .receiver_descriptors
+            .buffer_views()
+            .filter_map(|(buffer_local_id, view)| match &view.length_source {
+                Some(LengthSource::Local { id, addend }) if *id == bound_id && *addend >= 0 => {
+                    Some(buffer_local_id)
+                }
+                _ => None,
+            })
+            .collect();
+        for buffer_local_id in alloc_bound_ids {
+            ctx.bounded_buffer_index_pairs.push(BoundedBufferIndex {
+                index_local_id: counter_id,
+                buffer_local_id,
+                scope_id: loop_proof_scope_id,
+                bounds_width_units: 1,
+                bounds: BoundsState::Proven {
+                    proof: BoundsProof::LoopGuard,
+                },
+            });
         }
     }
     if let Some(fact) = super::counter_range::classify_for_counter_range(
@@ -678,14 +676,15 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     // (LLVM `add` without `nsw`) if the guard failed, but nothing reads this
     // slot then — only the fast cond block does, and it is unreachable with a
     // false flag.
-    if let Some(ref dyn_bound) = dynamic_i32_bound {
-        if dyn_bound.counter_is_private && !ctx.block().is_terminated() {
-            let slot = dyn_bound.counter_i32_slot.clone();
-            let blk = ctx.block();
-            let cur = blk.load(I32, &slot);
-            let next = blk.add(I32, &cur, "1");
-            blk.store(I32, &next, &slot);
-        }
+    if let Some(ref dyn_bound) = dynamic_i32_bound
+        && dyn_bound.counter_is_private
+        && !ctx.block().is_terminated()
+    {
+        let slot = dyn_bound.counter_i32_slot.clone();
+        let blk = ctx.block();
+        let cur = blk.load(I32, &slot);
+        let next = blk.add(I32, &cur, "1");
+        blk.store(I32, &next, &slot);
     }
     if !ctx.block().is_terminated() {
         let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
@@ -708,10 +707,8 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     // it — a canonical-i32 counter's slot is its ONLY storage and must
     // survive the loop (a Let-site parallel shadow is likewise maintained
     // by every write and stays registered).
-    if hoist_counter_i32_was_fresh {
-        if let Some(hoist) = hoist_classification {
-            ctx.i32_counter_slots.remove(&hoist.counter_id);
-        }
+    if hoist_counter_i32_was_fresh && let Some(hoist) = hoist_classification {
+        ctx.i32_counter_slots.remove(&hoist.counter_id);
     }
     if hoisted_length_slot.is_some() {
         let arr_id = hoisted_length_arr_id.expect("a cached length has a receiver");
@@ -725,10 +722,10 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     // Pop the i32 counter slot we inserted for the `i < n` number-bound
     // path, but only if *we* were the ones that inserted it (the Let site
     // may have already provided a slot, which should outlive the loop).
-    if local_bound_counter_i32_was_fresh {
-        if let Some((counter_id, _, _)) = local_bound_classification {
-            ctx.i32_counter_slots.remove(&counter_id);
-        }
+    if local_bound_counter_i32_was_fresh
+        && let Some((counter_id, _, _)) = local_bound_classification
+    {
+        ctx.i32_counter_slots.remove(&counter_id);
     }
     let _ = i32_local_bound_slot;
     // The runtime-guarded `any`-bound path needs no cleanup: it either reuses

@@ -201,7 +201,7 @@ fn only_eligible_programs_carry_a_cache() {
             .with_const_ptr::<RegExpHeader, _>(|re| unsafe { GcProgram::from_regexp(&scope, re) })
             .unwrap();
         let program = super::super::perex_api::bind_program(owner, &mut Budget::new(WORK)).unwrap();
-        let initial = program.with_view(|p| dfa::initial_words(p)).unwrap();
+        let initial = program.with_view(dfa::initial_words).unwrap();
         assert_eq!(initial.is_some(), eligible, "/{pattern}/");
         let runs = searched(pattern, "", &["zzz", "xaab", "ab"], CaptureMode::Full);
         for (_, words) in &runs {

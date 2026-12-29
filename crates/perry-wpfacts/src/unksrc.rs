@@ -98,6 +98,6 @@ pub(crate) fn call_fn(m: &crate::model::Model, call: u32) -> u32 {
     m.calls
         .get(call as usize)
         .and_then(|c| m.node_fn.get(c.ret as usize))
-        .map(|&f| f as u32)
+        .copied()
         .unwrap_or(u32::MAX)
 }

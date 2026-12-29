@@ -18,10 +18,10 @@ fn runtime_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("PERRY_RUNTIME_DIR") {
         return PathBuf::from(dir);
     }
-    std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target"))
-        .join("debug")
+    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
+        .parent()
+        .expect("Perry binary directory")
+        .to_path_buf()
 }
 
 /// Compile and run `src`; the `# proven_set_method_call` report lines of key

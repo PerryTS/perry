@@ -35,7 +35,7 @@ pub extern "C" fn perry_host_intl_namespace_new_v1(object_proto: u64) -> HostObj
             // The installer threads raw intrinsic pointers across its own
             // allocations (as the stock bootstrap does): no collection inside.
             let _no_move = crate::gc::GcSuppressScope::new();
-            namespace.with_mut_ptr(|raw| crate::intl::install_intl_namespace(raw));
+            namespace.with_mut_ptr(crate::intl::install_intl_namespace);
         }
         let tag = crate::string::js_string_from_bytes(b"Intl".as_ptr(), 4);
         let tag = scope.root_nanbox_f64(crate::value::js_nanbox_string(tag as i64));

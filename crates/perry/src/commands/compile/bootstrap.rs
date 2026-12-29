@@ -119,7 +119,6 @@ pub(super) fn maybe_init_type_checker(
 /// `CompilationContext` as the user entry. Returns `(canonical_path,
 /// plugin_id)` pairs so the orchestrator can later embed the plugin
 /// IDs in the final binary.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn bundle_extensions_into_ctx(
     ext_dir: &Path,
     args: &CompileArgs,
@@ -217,7 +216,6 @@ pub(super) fn admit_open_native_addons(ctx: &mut CompilationContext) -> bool {
 /// `prepared_sources` are the module sources pass 1 prepared; pass 2 uses
 /// each one prepared for the settings and classification it computes, and
 /// they are dropped when it returns.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn rerun_collect_with_class_field_types(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
@@ -549,19 +547,17 @@ fn module_provides_export(
             } if exported == export_name => {
                 if let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
                     super::cached_resolve_import(&source, module_path, ctx)
+                    && module_provides_export(ctx, &resolved, &imported, seen)
                 {
-                    if module_provides_export(ctx, &resolved, &imported, seen) {
-                        return true;
-                    }
+                    return true;
                 }
             }
             perry_hir::Export::ExportAll { source } if export_name != "default" => {
                 if let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
                     super::cached_resolve_import(&source, module_path, ctx)
+                    && module_provides_export(ctx, &resolved, export_name, seen)
                 {
-                    if module_provides_export(ctx, &resolved, export_name, seen) {
-                        return true;
-                    }
+                    return true;
                 }
             }
             _ => {}
@@ -766,24 +762,24 @@ pub(super) fn recompute_common_project_root(ctx: &mut CompilationContext) {
                 }
             }
         }
-        if let Some(new_root) = common {
-            if !new_root.as_os_str().is_empty() {
-                ctx.project_root = new_root;
-                // Re-set module names based on the new project root
-                let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
-                for path in paths {
-                    if let Some(module) = ctx.native_modules.get_mut(&path) {
-                        let filename = path
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("module.ts");
-                        module.name = path
-                            .strip_prefix(&ctx.project_root)
-                            .ok()
-                            .and_then(|p| p.to_str())
-                            .map(|s| s.to_string())
-                            .unwrap_or_else(|| filename.to_string());
-                    }
+        if let Some(new_root) = common
+            && !new_root.as_os_str().is_empty()
+        {
+            ctx.project_root = new_root;
+            // Re-set module names based on the new project root
+            let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
+            for path in paths {
+                if let Some(module) = ctx.native_modules.get_mut(&path) {
+                    let filename = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("module.ts");
+                    module.name = path
+                        .strip_prefix(&ctx.project_root)
+                        .ok()
+                        .and_then(|p| p.to_str())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| filename.to_string());
                 }
             }
         }
@@ -1011,7 +1007,7 @@ pub(super) fn enforce_lockdown_policy(ctx: &CompilationContext) -> Result<()> {
 /// Validate --min-windows-version. Accepted: "7", "8", "10". Anything
 /// else is a hard error so typos like `--min-windows-version=11` fail
 /// loudly instead of silently behaving like the default. See issue #303
-/// and `docs/src/platforms/windows-7.md`.
+/// and `docs/src/platforms/windows.md`.
 pub(super) fn validate_min_windows_version(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
@@ -1023,7 +1019,7 @@ pub(super) fn validate_min_windows_version(
         other => {
             anyhow::bail!(
                 "--min-windows-version: expected '7', '8', or '10', got '{}'. \
-                 See docs/src/platforms/windows-7.md for the trade-offs.",
+                 See docs/src/platforms/windows.md for the trade-offs.",
                 other
             );
         }
@@ -1067,14 +1063,13 @@ pub(super) fn validate_windows_subsystem(
 
     // 2. CLI left at default — consult perry.toml [windows] subsystem.
     let project_root = find_project_root_for_resources(&args.input, true);
-    if let Ok(content) = std::fs::read_to_string(project_root.join("perry.toml")) {
-        if let Ok(doc) = content.parse::<toml::Table>() {
-            if let Some(sub) = super::app_metadata::toml_string(&doc, "windows", "subsystem") {
-                check(&sub, "perry.toml [windows] subsystem")?;
-                ctx.windows_subsystem = sub;
-                return Ok(());
-            }
-        }
+    if let Ok(content) = std::fs::read_to_string(project_root.join("perry.toml"))
+        && let Ok(doc) = content.parse::<toml::Table>()
+        && let Some(sub) = super::app_metadata::toml_string(&doc, "windows", "subsystem")
+    {
+        check(&sub, "perry.toml [windows] subsystem")?;
+        ctx.windows_subsystem = sub;
+        return Ok(());
     }
 
     // 3. Stays "auto" (ctx default) — import heuristic decides.
@@ -1309,7 +1304,7 @@ pub(super) fn run_post_collect_preflight(
             }
             IntentsFormat::Markdown => tools_markdown(tools),
             #[cfg(feature = "backend-swiftui")]
-            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+            IntentsFormat::Swift => perry_codegen_widget::swiftui::emit_app_intents(tools)
                 .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
             #[cfg(not(feature = "backend-swiftui"))]
             IntentsFormat::Swift => anyhow::bail!(

@@ -1883,7 +1883,7 @@ pub(crate) unsafe fn object_home_edit_present(
         // Keyed edits touch only their keys' positions (an install on a wide
         // object is one lookup, not a walk of the list).
         for &pos in at.iter().filter(|&&pos| pos != NOT_OWN) {
-            if first_change.map_or(true, |f| pos < f) && changes_at(pos as usize) {
+            if first_change.is_none_or(|f| pos < f) && changes_at(pos as usize) {
                 first_change = Some(pos);
             }
         }

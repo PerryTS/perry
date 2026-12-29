@@ -149,12 +149,11 @@ fn installed_bodies(ir: &str) -> Vec<String> {
         }
     };
     for line in ir.lines() {
-        if let Some(at) = line.find("$info = ") {
-            if line.starts_with('@') {
-                if let Some(code) = line[at..].split("{ ptr @").nth(1) {
-                    push(code.split(',').next().unwrap_or_default());
-                }
-            }
+        if let Some(at) = line.find("$info = ")
+            && line.starts_with('@')
+            && let Some(code) = line[at..].split("{ ptr @").nth(1)
+        {
+            push(code.split(',').next().unwrap_or_default());
         }
     }
     for (at, _) in ir.match_indices("@js_closure_alloc") {

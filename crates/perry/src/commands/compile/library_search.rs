@@ -201,12 +201,12 @@ pub(super) fn find_llvm_tool(tool_name: &str) -> Option<PathBuf> {
     } else {
         "which"
     };
-    if let Ok(output) = Command::new(which_cmd).arg(tool_name).output() {
-        if output.status.success() {
-            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !path.is_empty() {
-                return Some(PathBuf::from(path.lines().next().unwrap_or(&path)));
-            }
+    if let Ok(output) = Command::new(which_cmd).arg(tool_name).output()
+        && output.status.success()
+    {
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !path.is_empty() {
+            return Some(PathBuf::from(path.lines().next().unwrap_or(&path)));
         }
     }
 
@@ -386,14 +386,14 @@ pub(super) fn find_lld_link() -> Option<PathBuf> {
         return Some(standalone);
     }
     // PATH fallback.
-    if let Ok(output) = Command::new("where").arg("lld-link").output() {
-        if output.status.success() {
-            let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if let Some(first) = s.lines().next() {
-                let p = PathBuf::from(first);
-                if p.exists() {
-                    return Some(p);
-                }
+    if let Ok(output) = Command::new("where").arg("lld-link").output()
+        && output.status.success()
+    {
+        let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if let Some(first) = s.lines().next() {
+            let p = PathBuf::from(first);
+            if p.exists() {
+                return Some(p);
             }
         }
     }
@@ -1127,6 +1127,14 @@ fn push_executable_relative_host_candidates(
     }
 }
 
+/// Goes after the executable's own directory: a compiler built with one profile
+/// must not link what an earlier build with the other one left in the checkout.
+fn push_development_candidates(candidates: &mut Vec<PathBuf>, name: &str) {
+    for profile in ["perry-dev", "debug"] {
+        candidates.push(PathBuf::from(format!("target/{profile}/{name}")));
+    }
+}
+
 /// The resolved binary, then the invoked path when that is a symlink to it:
 /// `current_exe()` on macOS returns the link, and the archives ship beside
 /// the real binary. Resolved first so a link's directory holding another
@@ -1299,10 +1307,10 @@ pub(super) fn collect_library_candidates_from(
     // the perry binary is copied to /usr/local/bin but the source tree lives
     // elsewhere). Checked first so an explicit override always wins.
     for env_var in ["PERRY_RUNTIME_DIR", "PERRY_LIB_DIR"] {
-        if let Ok(dir) = std::env::var(env_var) {
-            if !dir.is_empty() {
-                candidates.push(PathBuf::from(&dir).join(name));
-            }
+        if let Ok(dir) = std::env::var(env_var)
+            && !dir.is_empty()
+        {
+            candidates.push(PathBuf::from(&dir).join(name));
         }
     }
 
@@ -1310,6 +1318,7 @@ pub(super) fn collect_library_candidates_from(
     // to avoid linking host-platform libraries into the wrong target
     if let Some(triple) = rust_target_triple(target) {
         candidates.push(PathBuf::from(format!("target/{}/release/{}", triple, name)));
+        candidates.push(PathBuf::from(format!("target/{triple}/perry-dev/{name}")));
         candidates.push(PathBuf::from(format!("target/{}/debug/{}", triple, name)));
         // When targeting the host platform (e.g. --target windows on Windows),
         // also check the default target/release/ directory since native builds
@@ -1317,13 +1326,11 @@ pub(super) fn collect_library_candidates_from(
         #[cfg(target_os = "windows")]
         if is_native_windows_target(target) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
             candidates.extend(winget_lib_candidates(name));
         }
         #[cfg(target_os = "linux")]
         if is_native_linux_target(target) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         }
         // #6716: `--target macos` on a macOS host is host-native, not a
         // cross-compile — `cargo build --release -p perry-ui-macos` (the
@@ -1335,7 +1342,6 @@ pub(super) fn collect_library_candidates_from(
         #[cfg(target_os = "macos")]
         if matches!(target, Some("macos")) {
             candidates.push(PathBuf::from(format!("target/release/{}", name)));
-            candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         }
         // Also check directories relative to the perry executable.
         for exe in &executable_paths(exe) {
@@ -1360,6 +1366,7 @@ pub(super) fn collect_library_candidates_from(
                 // `target/aarch64-apple-ios-sim/release/`.
                 if let Some(target_dir) = dir.parent() {
                     candidates.push(target_dir.join(triple).join("release").join(name));
+                    candidates.push(target_dir.join(triple).join("perry-dev").join(name));
                     candidates.push(target_dir.join(triple).join("debug").join(name));
                 }
                 // When cargo install'd, check the original source tree's target dir
@@ -1422,14 +1429,17 @@ pub(super) fn collect_library_candidates_from(
                 }
             }
         }
+        if candidates.contains(&PathBuf::from(format!("target/release/{name}"))) {
+            push_development_candidates(&mut candidates, name);
+        }
         push_package_candidates(&mut candidates, name, triple, exe, home);
     } else {
         // Host build: search host directories
         candidates.push(PathBuf::from(format!("target/release/{}", name)));
-        candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         for exe in &executable_paths(exe) {
             push_executable_relative_host_candidates(&mut candidates, exe, name);
         }
+        push_development_candidates(&mut candidates, name);
         // When cargo install'd, check the original source tree's target dir
         let source_target = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/release")
@@ -1457,7 +1467,7 @@ fn instrumented_hint() -> &'static str {
     if super::optimized_libs::instrumented_variant_requested() {
         "\n- This compile sets a GC/diagnostic instrument knob (or PERRY_GC_TRACE / \
          PERRY_CHECK_CONTRACTS), so it links the instrumented archives. Build them with \
-         scripts/build_instr_runtime.sh <target-triple> from the perry workspace, or unset \
+         scripts/build/instr_runtime.sh <target-triple> from the perry workspace, or unset \
          the knob to link the default (instrument-free) archives."
     } else {
         ""
@@ -1593,7 +1603,7 @@ fn locate_optional_archive(name: &str, target: Option<&str>, program: &str) -> O
             ..
         }) => {
             eprintln!("error: {program} links `{name}`; {message}");
-            std::process::exit(1);
+            crate::compile_line::exit(1);
         }
         Err(Missed { refused: None, .. }) => None,
     }
@@ -1686,10 +1696,10 @@ pub(super) fn find_harmonyos_sdk() -> Option<PathBuf> {
         None
     }
 
-    if let Ok(env_path) = std::env::var("OHOS_SDK_HOME") {
-        if let Some(sdk) = normalize(PathBuf::from(env_path)) {
-            return Some(sdk);
-        }
+    if let Ok(env_path) = std::env::var("OHOS_SDK_HOME")
+        && let Some(sdk) = normalize(PathBuf::from(env_path))
+    {
+        return Some(sdk);
     }
 
     let home = std::env::var("HOME").ok().map(PathBuf::from);

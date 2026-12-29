@@ -6,7 +6,7 @@
 //! strings and vtables in archive order, and the kernel maps the whole
 //! 64 KiB window around each first read. `hot_data_order.txt` lists the
 //! runtime data sections a corpus of ordinary programs reads, most widely
-//! read first (`scripts/hot_data_order.py` records them under lackey and
+//! read first (`scripts/build/hot_data_order.py` records them under lackey and
 //! builds the list). The link places them at the front of `.rodata` and of
 //! `.data.rel.ro`, in the same linker script as the hot-text run, so what a
 //! program reads is packed and the rest stays unmapped.
@@ -21,7 +21,7 @@
 //!   and a digest of its bytes and relocations. Merged sections
 //!   (`.rodata.str1.1`, `.rodata.cst16`) are pooled by the linker and stay
 //!   where it puts them. A key the archives no longer hold matches nothing;
-//!   `scripts/hot_data_order.py check` is the gate.
+//!   `scripts/build/hot_data_order.py check` is the gate.
 //! * GNU ld: the `.rodata` rule must follow the page alignment that starts
 //!   the read-only segment, and an `INSERT AFTER .fini` lands in front of
 //!   it, so the rule repeats that alignment; the linker's own alignment then
@@ -105,16 +105,17 @@ pub(super) enum Target {
 /// pool, which changes with every edited string of the CGU.
 fn target_section_name(name: &str) -> String {
     for prefix in [".text.unlikely.", ".text.hot.", ".text."] {
-        if let Some(rest) = name.strip_prefix(prefix) {
-            if !rest.is_empty() && !rest.starts_with(".L") {
-                return format!("{prefix}{}", super::hot_text_order::symbol_key(rest));
-            }
+        if let Some(rest) = name.strip_prefix(prefix)
+            && !rest.is_empty()
+            && !rest.starts_with(".L")
+        {
+            return format!("{prefix}{}", super::hot_text_order::symbol_key(rest));
         }
     }
-    if let Some((kind, rest)) = split_name(name) {
-        if !rest.starts_with(".L") {
-            return format!("{kind}:{}", super::hot_text_order::symbol_key(rest));
-        }
+    if let Some((kind, rest)) = split_name(name)
+        && !rest.starts_with(".L")
+    {
+        return format!("{kind}:{}", super::hot_text_order::symbol_key(rest));
     }
     name.find("..L").map_or(name, |at| &name[..at]).to_string()
 }
@@ -122,7 +123,7 @@ fn target_section_name(name: &str) -> String {
 /// One relocation: offset, ELF type, addend, target.
 pub(super) type Reloc = (u64, u32, i64, Target);
 
-/// The hash-free identity of a data section (`scripts/hot_data_order.py`
+/// The hash-free identity of a data section (`scripts/build/hot_data_order.py`
 /// holds the twin). A named section is keyed by its symbol; an unnamed
 /// constant by an FNV-1a digest of its size, its bytes and its relocations
 /// in offset order: each by offset and type, then a named target by its key
@@ -404,7 +405,7 @@ pub(super) fn placement(archives: &[&Path]) -> Option<Placement> {
 mod tests {
     use super::*;
 
-    /// The vectors `scripts/hot_data_order.py selftest` checks too.
+    /// The vectors `scripts/build/hot_data_order.py selftest` checks too.
     #[test]
     fn keys_name_the_symbol_or_digest_an_unnamed_constant() {
         let cases: &[(&str, &[u8], u64, Vec<Reloc>, Option<&str>)] = &[

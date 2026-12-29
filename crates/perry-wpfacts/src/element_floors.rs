@@ -86,10 +86,10 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
         };
     }
     for ((mi, offset), floor) in sites {
-        if let (Some(floor), Some(mb)) = (floor, bindings.get_mut(mi as usize)) {
-            if floor > 0 {
-                mb.element_floors.push((offset, floor));
-            }
+        if let (Some(floor), Some(mb)) = (floor, bindings.get_mut(mi as usize))
+            && floor > 0
+        {
+            mb.element_floors.push((offset, floor));
         }
     }
 }

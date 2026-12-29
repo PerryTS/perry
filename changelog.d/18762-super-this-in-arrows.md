@@ -1,0 +1,1 @@
+fix(codegen): an arrow function that calls `super()` binds the `this` of the constructor around it, also when the parent returns another object or is a built-in class, and a second `super()` through an arrow function throws a `ReferenceError` after the constructor ended too.

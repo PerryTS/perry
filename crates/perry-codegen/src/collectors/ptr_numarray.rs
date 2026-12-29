@@ -1,5 +1,5 @@
-//! Representation-selection Phase 4a.3 (RFC `docs/representation-selection-rfc.md`
-//! §4 `Array<number>` row, §5.7): numeric-array locals proven for GUARD-FREE
+//! Representation-selection Phase 4a.3 (`internals/representation.md`
+//! §14): numeric-array locals proven for GUARD-FREE
 //! element access (`Ptr<NumArray>`).
 //!
 //! ## What this proves
@@ -445,7 +445,7 @@ impl<'a> UseWalk<'a> {
                 };
                 if !numeric_array_ty {
                     // #7112: this verdict is CORRECT but the report used to
-                    // throw it away. `benchmarks/suite/11_prime_sieve.ts`
+                    // throw it away. `benchmarks/arrays/prime-sieve.ts`
                     // declares `const sieve: boolean[]` and reports 0
                     // `ptr-numarray` candidates — which reads as "this program
                     // has no array worth promoting", for a program whose
@@ -465,10 +465,10 @@ impl<'a> UseWalk<'a> {
                     }
                     return;
                 }
-                if let Some(init) = init {
-                    if let Some(fact) = self.provenance(init) {
-                        self.candidates.insert(*id, fact);
-                    }
+                if let Some(init) = init
+                    && let Some(fact) = self.provenance(init)
+                {
+                    self.candidates.insert(*id, fact);
                 }
             }
         });
@@ -565,12 +565,12 @@ impl<'a> UseWalk<'a> {
     /// tracked array itself" (number|undefined — valid exactly where a
     /// ToNumber/short-circuit context absorbs the undefined).
     fn value_or_element_is_numeric(&self, tracked: u32, e: &Expr) -> bool {
-        if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                if *id == tracked && self.key_is_provably_numeric(index) {
-                    return true;
-                }
-            }
+        if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e
+            && let Expr::LocalGet(id) = object.as_ref()
+            && *id == tracked
+            && self.key_is_provably_numeric(index)
+        {
+            return true;
         }
         self.value_is_numeric(tracked, e)
     }
@@ -680,14 +680,14 @@ impl<'a> UseWalk<'a> {
             // element invariants, but the KEY expression may itself contain a
             // bare reference; keep it simple and require numeric).
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.is_candidate(*id) {
-                        if !self.key_is_provably_numeric(index) {
-                            self.disq(*id);
-                        }
-                        self.walk_expr(index);
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.is_candidate(*id)
+                {
+                    if !self.key_is_provably_numeric(index) {
+                        self.disq(*id);
                     }
+                    self.walk_expr(index);
+                    return;
                 }
                 self.walk_expr(object);
                 self.walk_expr(index);
@@ -701,17 +701,15 @@ impl<'a> UseWalk<'a> {
                 value,
                 ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.is_candidate(*id) {
-                        if !self.key_is_provably_numeric(index)
-                            || !self.value_is_numeric(*id, value)
-                        {
-                            self.disq(*id);
-                        }
-                        self.walk_expr(index);
-                        self.walk_expr(value);
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.is_candidate(*id)
+                {
+                    if !self.key_is_provably_numeric(index) || !self.value_is_numeric(*id, value) {
+                        self.disq(*id);
                     }
+                    self.walk_expr(index);
+                    self.walk_expr(value);
+                    return;
                 }
                 self.walk_expr(object);
                 self.walk_expr(index);
@@ -728,16 +726,15 @@ impl<'a> UseWalk<'a> {
             } => {
                 if let (Expr::LocalGet(id), Expr::LocalGet(rid)) =
                     (target.as_ref(), receiver.as_ref())
+                    && id == rid
+                    && self.is_candidate(*id)
                 {
-                    if id == rid && self.is_candidate(*id) {
-                        if !self.key_is_provably_numeric(key) || !self.value_is_numeric(*id, value)
-                        {
-                            self.disq(*id);
-                        }
-                        self.walk_expr(key);
-                        self.walk_expr(value);
-                        return;
+                    if !self.key_is_provably_numeric(key) || !self.value_is_numeric(*id, value) {
+                        self.disq(*id);
                     }
+                    self.walk_expr(key);
+                    self.walk_expr(value);
+                    return;
                 }
                 self.walk_expr(target);
                 self.walk_expr(key);
@@ -750,13 +747,13 @@ impl<'a> UseWalk<'a> {
             Expr::PropertyGet {
                 object, property, ..
             } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.is_candidate(*id) {
-                        if property != "length" {
-                            self.disq(*id);
-                        }
-                        return;
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.is_candidate(*id)
+                {
+                    if property != "length" {
+                        self.disq(*id);
                     }
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -772,11 +769,11 @@ impl<'a> UseWalk<'a> {
                 self.walk_expr(value);
             }
             Expr::PropertyUpdate { object, .. } => {
-                if let Expr::LocalGet(id) = object.as_ref() {
-                    if self.is_candidate(*id) {
-                        self.disq(*id);
-                        return;
-                    }
+                if let Expr::LocalGet(id) = object.as_ref()
+                    && self.is_candidate(*id)
+                {
+                    self.disq(*id);
+                    return;
                 }
                 self.walk_expr(object);
             }
@@ -805,11 +802,11 @@ impl<'a> UseWalk<'a> {
                 perry_hir::walker::walk_expr_children(e, &mut |c| self.walk_expr(c));
             }
             Expr::ObjectFreeze(t) | Expr::ObjectSeal(t) | Expr::ObjectPreventExtensions(t) => {
-                if let Expr::LocalGet(id) = t.as_ref() {
-                    if self.is_candidate(*id) {
-                        self.disq(*id);
-                        return;
-                    }
+                if let Expr::LocalGet(id) = t.as_ref()
+                    && self.is_candidate(*id)
+                {
+                    self.disq(*id);
+                    return;
                 }
                 self.walk_expr(t);
             }

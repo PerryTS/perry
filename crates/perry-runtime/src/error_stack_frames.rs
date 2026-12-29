@@ -1,7 +1,7 @@
 //! #9486 — real, named frames in `Error.prototype.stack`.
 //!
 //! Split out of `error.rs` to keep that file under the 2,000-line CI cap
-//! (`scripts/check_file_size.sh`); included from there with
+//! (`scripts/check/check_file_size.sh`); included from there with
 //! `#[path = "error_stack_frames.rs"] mod stack_frames;`, so `use super::*`
 //! resolves against `error.rs`.
 //!
@@ -193,11 +193,11 @@ pub(crate) fn encode_pcs(pcs: &[usize], out: &mut [u8; MAX_CAPTURED_FRAMES * PC_
 /// [`PC_CHARS`], or that contains a character outside the alphabet, decodes to
 /// nothing rather than to garbage addresses.
 fn decode_pcs(blob: &[u8]) -> Vec<usize> {
-    if blob.is_empty() || blob.len() % PC_CHARS != 0 {
+    if blob.is_empty() || !blob.len().is_multiple_of(PC_CHARS) {
         return Vec::new();
     }
     let mut out = Vec::with_capacity(blob.len() / PC_CHARS);
-    for chunk in blob.chunks_exact(PC_CHARS) {
+    for chunk in blob.as_chunks::<PC_CHARS>().0 {
         let mut v: u64 = 0;
         for &c in chunk {
             match decode_char(c) {
@@ -633,10 +633,10 @@ fn describe_unnamed_native_ip(ip: usize, image_base: usize) -> String {
         if let Some((name, off)) = static_symbol_for_ip(ip, image_base) {
             return format!("rt:{name}+{off:#x}");
         }
-    } else if executable_image_base() == Some(image_base) {
-        if let Some(off) = ip.checked_sub(image_base) {
-            return format!("rt+{off:#x}");
-        }
+    } else if executable_image_base() == Some(image_base)
+        && let Some(off) = ip.checked_sub(image_base)
+    {
+        return format!("rt+{off:#x}");
     }
     format!("{ip:#x}")
 }
@@ -880,10 +880,10 @@ fn symbol_for_ip(
     // code placed after the bundle) and is dropped rather than reported
     // under its neighbour's name. WebAssembly has no unwind tables to read.
     #[cfg(not(any(windows, target_family = "wasm")))]
-    if let Some(fn_start) = crate::eh_walker::function_start_for(ip as u64) {
-        if fn_start != start as u64 {
-            return None;
-        }
+    if let Some(fn_start) = crate::eh_walker::function_start_for(ip as u64)
+        && fn_start != start as u64
+    {
+        return None;
     }
     #[cfg(target_vendor = "apple")]
     if names

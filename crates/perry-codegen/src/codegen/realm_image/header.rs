@@ -74,13 +74,13 @@ pub(crate) fn object_word(
     } else {
         ObjectExotic::Ordinary
     };
-    if class_id == 0 || exotic == ObjectExotic::NativeNamespace {
-        if object_class_id(exotic) != class_id {
-            return Err(format!(
-                "realm {}: class id disagrees with its birth",
-                cell.name
-            ));
-        }
+    if (class_id == 0 || exotic == ObjectExotic::NativeNamespace)
+        && object_class_id(exotic) != class_id
+    {
+        return Err(format!(
+            "realm {}: class id disagrees with its birth",
+            cell.name
+        ));
     }
     let members = cell
         .properties

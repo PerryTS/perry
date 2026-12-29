@@ -110,7 +110,6 @@ fn forward_program<'s>(
 
 /// Split's forward search over `bound`, from the start (#10165). The caller
 /// has established that nothing can observe the skipped sticky attempts.
-#[allow(clippy::too_many_arguments)]
 fn forward_split(
     scope: &RuntimeHandleScope,
     input: &RuntimeHandle<'_>,

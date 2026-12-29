@@ -18,7 +18,7 @@ console.log(seen);
 }
 
 fn objects(pf: &ProgramFacts) -> usize {
-    field(tmpl(pf, "Box"), "v").kind.builtin_objs as usize
+    field(tmpl(pf, "Box"), "v").kind.builtin_objs
 }
 
 #[test]

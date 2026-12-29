@@ -82,7 +82,6 @@ fn eligible(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
 }
 
 /// Lower a typed-array element update, or return `None` for the generic path.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn try_lower(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -198,7 +197,6 @@ pub(super) fn try_lower(
 /// The generic steps on a value `old` read by a complete `[[Get]]` or a
 /// declined fast arm: ToNumeric, the numeric step, the complete `[[Set]]`.
 /// Returns the expression's value (`new` for prefix, `old_num` for postfix).
-#[allow(clippy::too_many_arguments)]
 fn emit_generic_step(
     ctx: &mut FnCtx<'_>,
     group: &rooting::RootedGroup<'_>,
@@ -269,7 +267,6 @@ fn emit_generic_step_with<'f>(
 /// owner, another kind, a lying annotation) runs the complete `[[Get]]` and
 /// then the generic steps above, so its ToPropertyKey runs twice like
 /// GetValue + PutValue, and a BigInt stays a BigInt.
-#[allow(clippy::too_many_arguments)]
 fn lower_kind(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -376,7 +373,6 @@ fn lane_update_sabotaged() -> bool {
 /// The receiver is the operand group's, re-read at the head of the exit
 /// (its hot re-read does not dominate that block) and again at the
 /// `[[Set]]`; the rooting depth is the same at the exit and at the join.
-#[allow(clippy::too_many_arguments)]
 fn lower_kind_lane(
     ctx: &mut FnCtx<'_>,
     object: &Expr,

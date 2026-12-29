@@ -14,9 +14,7 @@ fn closure(info: &'static perry_ffi::JsFunctionInfo, holder: f64) -> i64 {
     let scope = TransientRootScope::enter();
     let holder = scope.root_nanbox(holder);
     let callback = perry_ffi::alloc_closure(info, 1);
-    unsafe {
-        perry_ffi::set_closure_capture_f64(callback as *mut RawClosureHeader, 0, holder.get())
-    };
+    unsafe { perry_ffi::set_closure_capture_f64(callback, 0, holder.get()) };
     callback as i64
 }
 unsafe extern "C" fn connection(c: *const RawClosureHeader, _: JsThis, socket: f64) -> f64 {

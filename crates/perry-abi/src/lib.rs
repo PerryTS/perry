@@ -34,6 +34,7 @@ pub mod builtin_records;
 pub mod facts;
 pub mod layouts;
 pub mod shape_record;
+pub mod source_path;
 pub mod spread_table;
 pub use layouts::*;
 pub mod realm_header;
@@ -1192,7 +1193,7 @@ pub const JS_CLOSURE_CALL_ENTRIES: [&str; JS_CLOSURE_CALL_MAX_ARGS + 1] = [
 ];
 /// Every runtime entry point native code (emitted or Rust) calls to run a JS
 /// function. Each takes the receiver after the function, can run arbitrary JS
-/// and therefore collect: `scripts/gc_root_dominance_check.py` reads its
+/// and therefore collect: `scripts/gc/gc_root_dominance_check.py` reads its
 /// poll-capable set from THIS list.
 pub const JS_CALL_ENTRIES: [&str; 2 * (JS_CLOSURE_CALL_MAX_ARGS + 1) + 6] = [
     "js_closure_call0",

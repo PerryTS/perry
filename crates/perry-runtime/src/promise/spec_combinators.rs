@@ -40,7 +40,7 @@ fn is_undef(v: f64) -> bool {
 
 /// NaN-box a possibly-null raw heap pointer so it can be parked in a
 /// `RuntimeHandleScope` (#7497). NaN-boxed rather than `root_raw_*_ptr` so
-/// `scripts/raw_handle_debt.py` stays where it is — the round trip through
+/// `scripts/check/raw_handle_debt.py` stays where it is — the round trip through
 /// `get_nanbox_f64` is the RE-READ, which is the whole point: no call site below
 /// may keep a pre-collection address nameable.
 #[inline]
@@ -623,12 +623,12 @@ crate::perry_thread_local! {
 }
 
 #[inline]
-#[allow(unused_variables)]
 fn note_fast_arm_element(taken: bool) {
     #[cfg(test)]
     if taken {
         FAST_ARM_ELEMENTS.with(|c| c.set(c.get() + 1));
     }
+    let _ = taken;
 }
 
 /// True iff `resolve_fn` is the intrinsic `Promise.resolve` — i.e. the reified
