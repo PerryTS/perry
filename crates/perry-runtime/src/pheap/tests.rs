@@ -1638,3 +1638,19 @@ fn an_eight_byte_word_holds_two_raw_words_of_a_32_bit_layout() {
     assert_eq!(super::scan::halves(word(1))[0], 0x40_1008);
     assert_eq!(super::scan::halves(word(2))[0], frame.third);
 }
+
+/// The address compiled code keeps for an activation is this thread's own
+/// class states, the ones the slow arms recognise.
+#[test]
+fn compiled_code_is_given_this_threads_states() {
+    let here = js_pheap_states();
+    assert_eq!(here, states_hot_addr());
+    assert_eq!(state_index(here), Some(0));
+    assert_eq!(state_index(unsafe { here.add(3 * 64) }), Some(3));
+    let there = std::thread::spawn(|| {
+        let own = js_pheap_states();
+        assert_eq!(own, states_hot_addr());
+        own as usize
+    });
+    assert_ne!(there.join().unwrap(), here as usize);
+}

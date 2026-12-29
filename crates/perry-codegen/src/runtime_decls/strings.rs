@@ -1413,7 +1413,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_create_family_contract_check", VOID, &[PTR, DOUBLE]);
     module.declare_function("js_shape_run_static_seed", VOID, &[]);
     // Inline bump-allocator state accessor + slow path. Ordinary allocation
-    // kernels cache `js_inline_arena_state` at function entry. Self-recursive
+    // kernels keep `js_pheap_states` for the activation. Self-recursive
     // allocators resolve it in a public wrapper and forward it as a hidden body
     // parameter. Both forms then read/write the bump-pointer state via fixed
     // GEPs (data=0, offset=8, size=16). When the bump check fails, codegen calls
@@ -1435,6 +1435,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
         // The page heap's class states and their refill entry.
         module.add_external_tls_global("PERRY_PHEAP_STATES", "[62 x [8 x i64]]", "initialexec");
+        module.declare_function("js_pheap_states", PTR, &[]);
         module.declare_function("js_layarea_refill", VOID, &[PTR, I64]);
     }
     module.declare_function("js_object_delete_field", I32, &[I64, I64]);

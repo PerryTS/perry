@@ -41,7 +41,7 @@ fn allocate(
         Some(state) => state.clone(),
         None => crate::expr::load_inline_arena_state(ctx),
     };
-    let bump = crate::expr::arena_bump_bytes(ctx.target_triple, size);
+    let bump = crate::expr::arena_bump_bytes(size);
     let blk = ctx.block();
     let (offset_ptr, offset) = super::arena_load(blk, &arena, &state, arena.offset);
     let next = blk.add(I64, &offset, &bump.to_string());

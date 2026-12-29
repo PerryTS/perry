@@ -101,7 +101,9 @@ const EMPTY: ClassState = ClassState {
 pub struct States(UnsafeCell<[ClassState; STATES]>);
 unsafe impl Sync for States {}
 
-#[unsafe(no_mangle)]
+// No stable name on Windows: a `no_mangle` thread-local does not build there
+// (`agent_ptrs::PERRY_AGENT_PTRS`), and compiled code asks `js_pheap_states`.
+#[cfg_attr(not(windows), unsafe(no_mangle))]
 #[thread_local]
 pub static PERRY_PHEAP_STATES: States = States(UnsafeCell::new([EMPTY; STATES]));
 
@@ -570,6 +572,19 @@ pub(crate) fn heap_hot_addr() -> *mut u8 {
 /// [`PERRY_PHEAP_STATES`]'s address on this thread, for `HotTls::fill`.
 pub(crate) fn states_hot_addr() -> *mut u8 {
     std::ptr::addr_of!(PERRY_PHEAP_STATES) as *mut u8
+}
+
+/// This thread's [`PERRY_PHEAP_STATES`], for compiled code whose image has no
+/// fixed offset to it (every target but an ELF executable). The address holds
+/// for the thread's life; the caller keeps it for one activation. A leaf.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_pheap_states() -> *mut u8 {
+    #[cfg(feature = "external-gc")]
+    assert!(
+        !crate::gc::host_active(),
+        "standalone arena operation under external GC"
+    );
+    state(0) as *mut u8
 }
 
 #[inline]

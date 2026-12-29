@@ -33,6 +33,8 @@ use crate::expr::{FnCtx, variant_name};
 //   every file in this directory stays under 2000 lines.
 #[cfg(test)]
 mod alloc_hot_tests;
+#[cfg(test)]
+mod birth_target_tests;
 mod atomics;
 pub(crate) mod atomics_inline;
 #[cfg(test)]

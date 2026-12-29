@@ -657,7 +657,7 @@ fn emit_instance_alloc_inner(
                 format!("c:{class_name}:{cid}:{total_size}"),
                 total_size,
             );
-            let bump = crate::expr::arena_bump_bytes(ctx.target_triple, total_size).to_string();
+            let bump = crate::expr::arena_bump_bytes(total_size).to_string();
             let blk = ctx.block();
 
             // offset = state.offset (at byte offset 8 in InlineArenaState).
