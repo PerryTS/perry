@@ -7,6 +7,71 @@ unsafe fn atom(name: &str) -> (u64, u64) {
     (crate::JSValue::string_ptr(key).bits(), hash)
 }
 
+/// A binding tells a stored `undefined` from an absent key, own inline, own
+/// spilled and past the receiver; an inherited `undefined` is declined.
+#[test]
+fn a_listed_binding_tells_undefined_from_absent() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| unsafe {
+            crate::gc::initialize_runtime_fixture();
+            let _no_move = crate::gc::GcSuppressScope::new();
+            const UNDEFINED: u64 = crate::value::TAG_UNDEFINED;
+            let put = |object: *mut ObjectHeader, key: u64, bits: u64| {
+                crate::object::js_object_set_field_by_name(
+                    object,
+                    (key & POINTER_MASK) as *const crate::StringHeader,
+                    f64::from_bits(bits),
+                )
+            };
+            let object = crate::object::js_object_alloc(0, 2);
+            crate::object::mark_object_plain_ordinary(object);
+            let keys: Vec<_> = (0..24).map(|n| atom(&format!("listed_{n}"))).collect();
+            for (n, &(key, _)) in keys.iter().enumerate() {
+                let bits = if n % 2 == 0 {
+                    UNDEFINED
+                } else {
+                    (n as f64).to_bits()
+                };
+                put(object, key, bits);
+            }
+            let proto = crate::object::js_object_alloc(0, 2);
+            crate::object::mark_object_plain_ordinary(proto);
+            let (inherited, ih) = atom("listed_inherited");
+            let (held, hh) = atom("listed_inherited_undefined");
+            put(proto, inherited, 41.0f64.to_bits());
+            put(proto, held, UNDEFINED);
+            crate::object::js_object_set_prototype_of(
+                crate::value::js_nanbox_pointer(object as i64),
+                crate::value::js_nanbox_pointer(proto as i64),
+            );
+            let dir = test_dir();
+            let biased = (object as usize).wrapping_sub(perry_abi::RECEIVER_HANDLE_FLOOR) as i64;
+            let binding = |key, hash| perry_probe_get_binding(dir, biased, key, hash).to_bits();
+            let (gone, gh) = atom("listed_never_stored");
+            for round in 0..2 {
+                for (n, &(key, hash)) in keys.iter().enumerate() {
+                    let bits = if n % 2 == 0 {
+                        UNDEFINED
+                    } else {
+                        (n as f64).to_bits()
+                    };
+                    assert_eq!(binding(key, hash), bits, "key {n} round {round}");
+                }
+                assert_eq!(binding(inherited, ih), 41.0f64.to_bits());
+                assert_eq!(binding(gone, gh), TAG_HOLE);
+                // The complete read answers it. Before the index is derived
+                // the walk may find it present itself.
+                let inherited_undefined = binding(held, hh);
+                assert!([TAG_HOLE, UNDEFINED].contains(&inherited_undefined));
+                assert_eq!(perry_probe_get(dir, biased, gone, gh).to_bits(), UNDEFINED);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn owned_table_reads_do_not_derive_the_record_index() {
     std::thread::Builder::new()
@@ -48,6 +113,27 @@ fn owned_table_reads_do_not_derive_the_record_index() {
                 "the existing table must answer before record derivation"
             );
             assert_eq!(perry_probe_get_binding(dir, biased, fixed, hash), 7.0);
+            // A binding tells a stored `undefined` from an absent key.
+            let (held, hh) = atom("owned_undefined");
+            crate::object::js_object_set_field_by_name(
+                object,
+                (held & POINTER_MASK) as *const crate::StringHeader,
+                f64::from_bits(crate::value::TAG_UNDEFINED),
+            );
+            let (gone, gh) = atom("owned_never_stored");
+            for (key, hash, binding) in [
+                (held, hh, crate::value::TAG_UNDEFINED),
+                (gone, gh, TAG_HOLE),
+            ] {
+                assert_eq!(
+                    perry_probe_get(dir, biased, key, hash).to_bits(),
+                    crate::value::TAG_UNDEFINED
+                );
+                assert_eq!(
+                    perry_probe_get_binding(dir, biased, key, hash).to_bits(),
+                    binding
+                );
+            }
             let proto = crate::object::js_object_alloc(0, 1);
             crate::object::mark_object_plain_ordinary(proto);
             let (inherited, ih) = atom("owned_inherited");

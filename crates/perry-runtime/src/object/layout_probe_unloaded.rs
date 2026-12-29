@@ -5,7 +5,7 @@ use super::*;
 use crate::codegen_abi::LayoutWord;
 
 #[inline(never)]
-pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn get<const SITE: bool, const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -19,9 +19,9 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
         return v;
     }
     if SITE {
-        return site_memo::miss_hole::<ABSENT, LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
+        return site_memo::miss_hole::<LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
     }
-    own_hole::<ABSENT>(
+    own_hole(
         dir,
         obj,
         r,
@@ -34,7 +34,7 @@ pub(super) unsafe fn get<const ABSENT: bool, const SITE: bool, const LAZY_HASH: 
 /// Finish a proved inline load without retaining a ShapeRecord through the
 /// lookup loop. The unproved and hole cases derive their record at the exit.
 #[inline(always)]
-pub(super) unsafe fn finish<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn finish<const SITE: bool, const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -45,18 +45,18 @@ pub(super) unsafe fn finish<const ABSENT: bool, const SITE: bool, const LAZY_HAS
 ) -> f64 {
     // A spilled key's load ([`SPILL_LOAD`]) is read by [`value_at`] here.
     if load & SPILL_LOAD != 0 {
-        return get::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, memo);
+        return get::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, memo);
     }
     let v = *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
         as *const f64);
     if v.to_bits() != TAG_HOLE {
         return v;
     }
-    hole_at::<ABSENT, SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, memo)
+    hole_at::<SITE, LAZY_HASH>(dir, obj, key_bits, hash, pos, memo)
 }
 
 #[inline(never)]
-unsafe fn hole_at<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
+unsafe fn hole_at<const SITE: bool, const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -65,10 +65,10 @@ unsafe fn hole_at<const ABSENT: bool, const SITE: bool, const LAZY_HASH: bool>(
     memo: *const site_memo::ReadSiteMemo,
 ) -> f64 {
     if SITE {
-        return site_memo::miss_hole::<ABSENT, LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
+        return site_memo::miss_hole::<LAZY_HASH>(dir, obj, pos, key_bits, hash, memo);
     }
     let r = record_of(dir, LayoutWord((*obj).parent_class_id));
-    own_hole::<ABSENT>(
+    own_hole(
         dir,
         obj,
         r,
@@ -85,7 +85,7 @@ pub(super) static UNDERIVED_ENTRIES: std::sync::atomic::AtomicUsize =
 
 /// Keep the indexed loop's text exit from retaining the record and word.
 #[inline(never)]
-pub(super) unsafe fn underived<const ABSENT: bool, const LAZY_HASH: bool>(
+pub(super) unsafe fn underived<const LAZY_HASH: bool>(
     dir: *const u8,
     obj: *const ObjectHeader,
     key_bits: u64,
@@ -94,7 +94,7 @@ pub(super) unsafe fn underived<const ABSENT: bool, const LAZY_HASH: bool>(
     #[cfg(test)]
     UNDERIVED_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let word = (*obj).parent_class_id;
-    probe_get_underived::<ABSENT>(
+    probe_get_underived(
         dir,
         obj,
         LayoutWord(word),

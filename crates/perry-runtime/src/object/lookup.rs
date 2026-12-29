@@ -163,8 +163,7 @@ unsafe fn next(dir: *const u8, obj: *const ObjectHeader, key: Key) -> Step {
         Next::End => Step::End,
         // An `%Object.prototype%` not born yet that will not list the key.
         Next::Unknown
-            if own_store::past_object_default::<true>(dir, obj, r, key.bits, key.hash)
-                .to_bits()
+            if own_store::past_object_default(dir, obj, r, key.bits, key.hash).to_bits()
                 != TAG_HOLE =>
         {
             Step::End
