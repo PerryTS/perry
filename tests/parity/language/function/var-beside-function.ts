@@ -103,3 +103,106 @@ function bothAtEntry() {
   return [...seen, old(), P(), old === P].join();
 }
 console.log(bothAtEntry());
+
+// A call before the declaration: every form is bound at entry, with and without
+// a `var` of the same name after it.
+function calledPlain() {
+  const early = P();
+  function P() { return 1; }
+  return early;
+}
+function calledPlainVar() {
+  const early = P();
+  function P() { return 1; }
+  var P = function () { return 2; };
+  return [early, P()].join();
+}
+console.log(calledPlain(), calledPlainVar());
+
+function calledAsync() {
+  const early = P();
+  async function P() { return 1; }
+  return early;
+}
+async function calledAsyncVar() {
+  const early = P();
+  async function P() { return 1; }
+  var P = async function () { return 2; };
+  return [await early, await P()].join();
+}
+
+function calledGenerator() {
+  const early = P();
+  function* P() { yield 1; }
+  return [...early].join();
+}
+function calledGeneratorVar() {
+  const early = P();
+  function* P() { yield 1; }
+  var P = function* () { yield 2; };
+  return [...early, ...P()].join();
+}
+console.log(calledGenerator(), calledGeneratorVar());
+
+async function drain(it) {
+  const out = [];
+  for await (const v of it) out.push(v);
+  return out;
+}
+function calledAsyncGenerator() {
+  const early = P();
+  async function* P() { yield 1; }
+  return drain(early);
+}
+async function calledAsyncGeneratorVar() {
+  const early = P();
+  async function* P() { yield 1; }
+  var P = async function* () { yield 2; };
+  return [...(await drain(early)), ...(await drain(P()))].join();
+}
+
+function calledTwice() {
+  const early = P();
+  function P() { return 1; }
+  function P() { return 2; }
+  return early;
+}
+function calledTwiceVar() {
+  const early = P();
+  function P() { return 1; }
+  function P() { return 2; }
+  var P = function () { return 3; };
+  return [early, P()].join();
+}
+console.log(calledTwice(), calledTwiceVar());
+
+const calledInArrow = () => {
+  const early = P();
+  function P() { return 1; }
+  return early;
+};
+const calledInArrowVar = () => {
+  const early = P();
+  function P() { return 1; }
+  var P = function () { return 2; };
+  return [early, P()].join();
+};
+class D {
+  plain() {
+    const early = P();
+    function P() { return 1; }
+    return early;
+  }
+  withVar() {
+    const early = P();
+    function P() { return 1; }
+    var P = function () { return 2; };
+    return [early, P()].join();
+  }
+}
+console.log(calledInArrow(), calledInArrowVar(), new D().plain(), new D().withVar());
+
+(async () => {
+  console.log(await calledAsync(), await calledAsyncVar());
+  console.log((await calledAsyncGenerator()).join(), await calledAsyncGeneratorVar());
+})();
