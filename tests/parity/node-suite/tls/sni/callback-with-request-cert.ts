@@ -29,7 +29,7 @@ for (const [label, create] of servers) {
   const server = create({ key, cert, ca: read("cause-ca"), requestCert: true, SNICallback });
   let judged: (verdict: string) => void;
   server.on("tlsClientError", (error: any, socket: any) => judged(`refused ${error.code} ${socket.authorizationError}`));
-  server.on(label === "http2" ? "session" : "secureConnection", (it: any) => judged(`authorized ${(it.socket ?? it).authorized}`));
+  server.on(label === "http2" ? "session" : "secureConnection", (it: any) => judged(`authorized ${(label === "http2" ? it.socket : it).authorized}`));
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   for (const servername of [...Object.keys(contexts), "other.test"]) {
     for (const [name, given] of clients) {
