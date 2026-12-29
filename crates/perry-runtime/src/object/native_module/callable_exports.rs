@@ -1909,7 +1909,7 @@ pub(crate) unsafe fn nm_attach_child_process(
 
 /// `fs.exists` calls back with the answer alone, so it carries a promise form.
 #[inline(always)]
-pub(crate) unsafe fn nm_attach_fs(property_name: &str, value: f64, _closure_addr: usize) -> f64 {
+pub(crate) fn attach_fs_members(property_name: &str, value: f64) -> f64 {
     if property_name == "exists" {
         with_promise_form(value, crate::fs::exists_promise_form)
     } else {
