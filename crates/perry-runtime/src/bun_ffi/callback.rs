@@ -389,6 +389,9 @@ pub(crate) fn register_callback(
     let index = {
         let mut callbacks = CALLBACKS.lock().unwrap();
         if callbacks.len() >= MAX_CALLBACKS {
+            // The throw abandons this frame without dropping the guard, and
+            // the error's allocation may scan the table.
+            drop(callbacks);
             crate::fs::validate::throw_error_with_code(
                 &format!("bun:ffi JSCallback exhausted its {MAX_CALLBACKS}-slot process pool"),
                 "ERR_OUT_OF_RANGE",
