@@ -59,10 +59,11 @@ pub(crate) enum NmMember {
     ReadonlyConstant { enumerable: bool },
     /// An fs stream class or `fs.promises`: a configurable accessor.
     FsAccessor,
-    /// `fs.constants`, `process.permission`: non-writable, non-configurable data.
+    /// `fs.constants`, `os.constants`, `process.permission` and the like:
+    /// non-writable, non-configurable data.
     ReadonlyData,
-    /// Writable data (`module`, `async_hooks` and `vm` members are not
-    /// configurable).
+    /// Writable data. Not configurable: the members Node has as fixed
+    /// accessors, such as `crypto.webcrypto`.
     Data { configurable: bool },
 }
 
@@ -82,6 +83,34 @@ impl NmMember {
 /// # Safety
 /// `obj` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) -> Option<bool> {
+    match nm_member_of(obj, key)? {
+        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
+        _ => None,
+    }
+}
+
+/// The attributes of `key` when `obj` is a native namespace whose tables make it
+/// a non-configurable member: `[[DefineOwnProperty]]` checks a definition
+/// against them. Does not allocate.
+///
+/// # Safety
+/// `obj` must point to a live `ObjectHeader`.
+pub(crate) unsafe fn nm_fixed_attrs(
+    obj: *const ObjectHeader,
+    key: f64,
+) -> Option<super::PropertyAttrs> {
+    let (writable, enumerable) = match nm_member_of(obj, key)? {
+        NmMember::ReadonlyConstant { enumerable } => (false, enumerable),
+        NmMember::ReadonlyData => (false, true),
+        NmMember::Data {
+            configurable: false,
+        } => (true, true),
+        _ => return None,
+    };
+    Some(super::PropertyAttrs::new(writable, enumerable, false))
+}
+
+unsafe fn nm_member_of(obj: *const ObjectHeader, key: f64) -> Option<NmMember> {
     if (*obj).class_id != super::native_module::NATIVE_MODULE_CLASS_ID {
         return None;
     }
@@ -97,13 +126,10 @@ pub(crate) unsafe fn nm_readonly_constant(obj: *const ObjectHeader, key: f64) ->
         crate::value::JSValue::from_bits(key.to_bits()),
         &mut key_buf,
     )?;
-    match (nm_namespace_ops()?.member)(
+    (nm_namespace_ops()?.member)(
         std::str::from_utf8(module).ok()?,
         std::str::from_utf8(name).ok()?,
-    )? {
-        NmMember::ReadonlyConstant { enumerable } => Some(enumerable),
-        _ => None,
-    }
+    )
 }
 
 /// `[[Delete]]` of an own member of a native namespace (`delete console.log`,

@@ -1952,6 +1952,8 @@ pub(crate) unsafe fn nm_get_own_descriptor(
         ));
     };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let enumerable =
+        super::get_property_attrs(obj as usize, key_name).is_none_or(|a| a.enumerable());
     Some(match member {
         NmMember::FsAccessor => {
             let get = super::native_module::fs_namespace_descriptor_getter_value(key_name);
@@ -1960,7 +1962,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
             } else {
                 super::native_module::fs_namespace_descriptor_setter_value(key_name)
             };
-            build_accessor_descriptor(get, set, true, true)
+            build_accessor_descriptor(get, set, enumerable, true)
         }
         // Through the `process` constant registry: a descriptor read needs the
         // `process` value, whose every source installs that registry row.
@@ -1977,7 +1979,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
                     build_data_descriptor(value, false, enumerable, false)
                 }
                 NmMember::Data { configurable } => {
-                    build_data_descriptor(value, true, true, configurable)
+                    build_data_descriptor(value, true, enumerable, configurable)
                 }
                 _ => build_data_descriptor(value, false, true, false),
             }
@@ -1997,17 +1999,23 @@ pub(crate) fn nm_member(module: &str, key: &str) -> Option<super::NmMember> {
     if !native_module_has_enumerable_key(module, key) {
         return None;
     }
+    // The default export of some modules is an object of its own.
+    let module = module.strip_suffix(".default").unwrap_or(module);
     Some(match (module, key) {
         (
             "fs",
             "ReadStream" | "WriteStream" | "FileReadStream" | "FileWriteStream" | "Utf8Stream"
             | "promises",
         ) => NmMember::FsAccessor,
-        ("fs", "constants")
-        | ("process" | "process.namespace" | "process.default", "permission") => {
-            NmMember::ReadonlyData
-        }
-        ("module" | "async_hooks" | "vm", _) => NmMember::Data {
+        ("fs" | "os", "constants")
+        | ("constants", _)
+        | ("util.types", "isKeyObject" | "isCryptoKey")
+        | ("tls", "rootCertificates")
+        | ("process" | "process.namespace", "permission") => NmMember::ReadonlyData,
+        // These `constants` are built at each read, so no value is their own.
+        ("crypto" | "buffer" | "perf_hooks", "constants")
+        | ("crypto", "webcrypto" | "subtle" | "getRandomValues")
+        | ("events", "defaultMaxListeners" | "captureRejections") => NmMember::Data {
             configurable: false,
         },
         _ => NmMember::Data { configurable: true },
