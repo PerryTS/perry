@@ -121,7 +121,7 @@ exit:
              entry:\n  %whole = fptosi double %d to i64\n\
              \x20 %derived = getelementptr i8, ptr %p, i64 16\n  br label %loop\n\
              loop:\n  %i = phi i64 [ 3, %entry ], [ %next, %loop ]\n\
-             \x20 %acc = phi i64 [ 0, %entry ], [ %sum, %loop ]\n{body}\
+             {body}\
              \x20 %next = add nuw nsw i64 %i, 1\n\
              \x20 %done = icmp eq i64 %next, 1000\n\
              \x20 br i1 %done, label %exit, label %loop\n\
@@ -137,7 +137,7 @@ exit:
             (
                 "an element behind the base",
                 "  %k = sub i64 %i, 3\n  %e = getelementptr i64, ptr %p, i64 %k\n  \
-                 %v = load i64, ptr %e\n  %sum = add i64 0, 0\n",
+                 store i64 0, ptr %e\n  %sum = add i64 0, 0\n",
             ),
             (
                 "a boxed base",
@@ -148,7 +148,7 @@ exit:
             (
                 "a base that is live as a derived pointer alone",
                 "  %k = sub i64 %i, 3\n  %e = getelementptr i64, ptr %derived, i64 %k\n  \
-                 %v = load i64, ptr %e\n  %sum = add i64 0, 0\n",
+                 store i64 0, ptr %e\n  %sum = add i64 0, 0\n",
             ),
             (
                 "a box carried as a double",
@@ -183,8 +183,7 @@ exit:
                  %sum = add i64 %w, %i\n",
             ),
         ] {
-            let ir = counted(body, "").replace("%acc = phi i64 [ 0, %entry ], [ %sum, %loop ]", "");
-            let (_, after, loops) = reduce(&ir);
+            let (_, after, loops) = reduce(&counted(body, ""));
             assert_eq!(loops, 1, "{what}:\n{after}");
         }
     }
@@ -197,8 +196,7 @@ exit:
             "  %o = mul i64 %i, 5\n  %sum = add i64 %o, 1\n",
             "  %back = sub i64 %i, 3\n  %e = getelementptr i64, ptr %p, i64 %back\n  \
              store i64 0, ptr %e\n",
-        )
-        .replace("%acc = phi i64 [ 0, %entry ], [ %sum, %loop ]", "");
+        );
         let (_, after, loops) = reduce(&ir);
         assert_eq!(loops, 1, "{after}");
         // Exactly the counter is in the loop, and nothing new before it.
