@@ -1,0 +1,4 @@
+server open
+connected object
+server data ping
+client data pong

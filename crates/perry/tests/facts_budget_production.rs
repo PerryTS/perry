@@ -48,6 +48,10 @@ fn run(dir: &std::path::Path, exe: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn read_exe(dir: &std::path::Path, name: &str) -> Vec<u8> {
+    std::fs::read(dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))).unwrap()
+}
+
 #[test]
 fn past_the_budget_the_build_finishes_without_facts() {
     let dir = tempfile::tempdir().unwrap();
@@ -94,7 +98,7 @@ fn past_the_budget_the_build_finishes_without_facts() {
         "{}",
         String::from_utf8_lossy(&off_opt.stderr)
     );
-    let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+    let bytes = |n: &str| read_exe(dir.path(), n);
     assert!(
         bytes("cut_env") == bytes("off"),
         "a stopped analysis must build the facts-off binary"
@@ -246,7 +250,7 @@ fn past_the_budget_a_replaced_builtin_is_called() {
                 );
                 assert_eq!(run(dir.path(), exe), *want, "{name} {exe} {allow:?}");
             }
-            let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+            let bytes = |n: &str| read_exe(dir.path(), n);
             assert!(
                 bytes("cut") == bytes("off"),
                 "{name} {allow:?}: a stopped analysis must build the facts-off binary"
@@ -286,7 +290,7 @@ console.log(Array.isArray([]) as any);"#,
                 "{exe}: {got}"
             );
         }
-        let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+        let bytes = |n: &str| read_exe(dir.path(), n);
         assert!(bytes("cut") == bytes("off"), "{source}");
     }
 }
@@ -303,7 +307,7 @@ fn a_debug_build_past_the_budget_is_the_facts_off_build() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        (std::fs::read(dir.path().join(exe)).unwrap(), err)
+        (read_exe(dir.path(), exe), err)
     };
     let (own, own_err) = build("own", &[], &[]);
     let (unlimited, _) = build("unlimited", &[], &["--facts-budget", "unlimited"]);
@@ -333,8 +337,7 @@ fn past_the_memory_limit_the_build_finishes_without_facts() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        let bytes = std::fs::read(dir.path().join(exe)).unwrap();
-        (bytes, err)
+        (read_exe(dir.path(), exe), err)
     };
     let (full, err) = build("full", &[], &[]);
     assert!(!err.contains("whole-program analysis"), "{err}");

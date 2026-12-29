@@ -243,7 +243,7 @@ async function main() {
   console.log("sync", JSON.stringify([...glob.scanSync({ cwd })].sort()));
   console.log("dot", JSON.stringify([...glob.scanSync({ cwd, dot: true })].sort()));
   console.log("ignore", JSON.stringify([...glob.scanSync({ cwd, ignore: ["sub/**"] })].sort()));
-  console.log("absolute", [...glob.scanSync({ cwd, absolute: true })].every((x) => x.startsWith(cwd + "/")));
+  console.log("absolute", [...glob.scanSync({ cwd, absolute: true })].every((x) => x.startsWith(cwd.replaceAll("\\", "/") + "/")));
   console.log("dirs", [...new Bun.Glob("**").scanSync({ cwd, onlyFiles: false })].includes("sub/deep"));
   const sync = glob.scanSync(cwd);
   console.log("next", JSON.stringify(sync.next()));
@@ -322,23 +322,29 @@ main();
 
 #[test]
 fn bun_module_url_aliases() {
-    let stdout = compile_and_run(
-        r#"
+    // A file URL of Windows has a drive, and its path has `\`.
+    let (url, path) = if cfg!(windows) {
+        ("file:///C:/tmp", r"C:\tmp\")
+    } else {
+        ("file:///tmp", "/tmp/")
+    };
+    let source = r#"
 import { pathToFileURL, fileURLToPath } from "bun";
 import * as bun from "bun";
-console.log(pathToFileURL("/tmp/a b.txt").href);
-console.log(fileURLToPath("file:///tmp/a%20b.txt"));
-console.log(bun.pathToFileURL("/tmp/x y.txt").href);
-console.log(bun.fileURLToPath("file:///tmp/x%20y.txt"));
-"#,
+console.log(pathToFileURL(String.raw`PATHa b.txt`).href);
+console.log(fileURLToPath("URL/a%20b.txt"));
+console.log(bun.pathToFileURL(String.raw`PATHx y.txt`).href);
+console.log(bun.fileURLToPath("URL/x%20y.txt"));
+"#;
+    let stdout = compile_and_run(
+        &source
+            .replace("PATH", path)
+            .replace("\"URL", &format!("\"{url}")),
     );
-    let expected = "\
-file:///tmp/a%20b.txt
-/tmp/a b.txt
-file:///tmp/x%20y.txt
-/tmp/x y.txt
-";
-    assert_eq!(stdout, expected);
+    assert_eq!(
+        stdout,
+        format!("{url}/a%20b.txt\n{path}a b.txt\n{url}/x%20y.txt\n{path}x y.txt\n")
+    );
 }
 
 /// Node-targeting bundles feature-detect Bun via `typeof Bun`; the shim must

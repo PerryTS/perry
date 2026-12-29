@@ -84,17 +84,22 @@ unsafe fn file_url_pathname(obj: *const crate::object::ObjectHeader) -> String {
     )
 }
 
+/// On Windows a host names the server of a UNC path.
+fn file_url_host_is_allowed(host: &str) -> bool {
+    cfg!(windows) || host.is_empty() || host.eq_ignore_ascii_case("localhost")
+}
+
 unsafe fn is_valid_file_url_path_object(obj: *const crate::object::ObjectHeader) -> bool {
     let host = file_url_host(obj);
-    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+    if !file_url_host_is_allowed(&host) {
         return false;
     }
     !encoded_path_separator(&file_url_pathname(obj))
 }
 
-pub(crate) unsafe fn validate_file_url_path_object(obj: *const crate::object::ObjectHeader) {
+unsafe fn validate_file_url_path_object(obj: *const crate::object::ObjectHeader) {
     let host = file_url_host(obj);
-    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+    if !file_url_host_is_allowed(&host) {
         throw_type_error_with_code(
             "File URL host must be \"localhost\" or empty on this platform",
             "ERR_INVALID_FILE_URL_HOST",
@@ -102,7 +107,11 @@ pub(crate) unsafe fn validate_file_url_path_object(obj: *const crate::object::Ob
     }
     if encoded_path_separator(&file_url_pathname(obj)) {
         throw_type_error_with_code(
-            "File URL path must not include encoded / characters",
+            if cfg!(windows) {
+                "File URL path must not include encoded \\ or / characters"
+            } else {
+                "File URL path must not include encoded / characters"
+            },
             "ERR_INVALID_FILE_URL_PATH",
         );
     }

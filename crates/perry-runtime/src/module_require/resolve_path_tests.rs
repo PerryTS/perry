@@ -57,10 +57,7 @@ fn require_resolve_relative_files_use_the_requesting_module_directory() {
         assert_eq!(
             resolve(&base, specifier),
             Some(
-                fixture
-                    .0
-                    .join(target)
-                    .canonicalize()
+                crate::fs::real_path(fixture.0.join(target))
                     .unwrap()
                     .to_string_lossy()
                     .into_owned()

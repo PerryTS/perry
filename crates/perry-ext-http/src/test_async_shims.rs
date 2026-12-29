@@ -134,3 +134,11 @@ pub extern "C" fn js_tls_client_preflight(
 ) -> i32 {
     0
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_cancel(_job: u64) -> i32 {
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ffi_pool_turn(_budget_ms: u64) {}

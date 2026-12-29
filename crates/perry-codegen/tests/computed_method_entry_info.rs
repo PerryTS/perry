@@ -106,3 +106,30 @@ console.log(G.viaLocal(), new G().k());
         "no second entry info is defined for the declaration"
     );
 }
+
+/// The same member as a generator: its body names the info of its own entry, so
+/// a second body for the source-order registration names one that no module
+/// defines, and the link fails where dead code is resolved before it is dropped.
+#[test]
+fn source_order_static_generator_has_one_body() {
+    let ir = emit_ir(
+        r#"
+const K = "k";
+class G {
+  [K]() { return 2; }
+  static *each() { yield 1; }
+}
+console.log([...G.each()], new G().k());
+"#,
+        "static_generator_one_body",
+    );
+    assert!(
+        ir.contains("__each__clo$info = "),
+        "the declaration's entry"
+    );
+    assert!(
+        !ir.lines()
+            .any(|l| l.starts_with("define ") && l.contains("computed_method_named")),
+        "only the declaration's body is compiled"
+    );
+}
