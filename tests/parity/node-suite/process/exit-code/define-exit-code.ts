@@ -10,6 +10,8 @@ define({ enumerable: false });
 define({ configurable: true });
 define({ writable: true });
 define({ value: 5 });
+define({ value: 3 });
+define({ writable: false });
 define({ get: () => 5 });
 define({ enumerable: true });
 define({});

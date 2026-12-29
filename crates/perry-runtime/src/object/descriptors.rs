@@ -1982,7 +1982,7 @@ pub(crate) unsafe fn nm_get_own_descriptor(
                 }
                 NmMember::Data { configurable } => build_data_descriptor(
                     value,
-                    true,
+                    defined.writable(),
                     enumerable,
                     configurable && defined.configurable(),
                 ),
@@ -2011,7 +2011,13 @@ pub(crate) fn nm_member(module: &str, key: &str) -> Option<super::NmMember> {
             "fs",
             "ReadStream" | "WriteStream" | "FileReadStream" | "FileWriteStream" | "Utf8Stream"
             | "promises",
-        ) => NmMember::FsAccessor,
+        ) if !super::native_module::native_namespace_prop_stored(
+            super::nm_namespace_hooks::FS_ACCESSORS_REPLACED,
+            key,
+        ) =>
+        {
+            NmMember::FsAccessor
+        }
         ("fs" | "os", "constants")
         | ("constants", _)
         | ("util.types", "isKeyObject" | "isCryptoKey")

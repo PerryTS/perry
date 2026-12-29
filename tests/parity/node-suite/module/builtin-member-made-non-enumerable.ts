@@ -146,3 +146,38 @@ try { Object.defineProperty(os, "constants", { enumerable: true, get: () => 1 })
 console.log(typeof os.constants);
 Object.defineProperty(os, "hostname", { enumerable: true, get: () => () => "host" });
 console.log(os.hostname(), Object.keys(os).includes("hostname"), Object.getOwnPropertyDescriptor(os, "hostname")!.configurable);
+
+// An accessor of fs stays one until a definition or a delete replaces it.
+const files: any = fs;
+function kind(label: string, key: string) {
+  const { get, set, value, ...attributes }: any = Object.getOwnPropertyDescriptor(files, key) ?? {};
+  console.log(label, key, typeof get, typeof set, typeof value === "function" ? "function" : value, JSON.stringify(attributes),
+    typeof files[key], Object.keys(files).includes(key));
+}
+kind("born", "ReadStream");
+Object.defineProperty(files, "ReadStream", { enumerable: false });
+kind("hidden", "ReadStream");
+Object.defineProperty(files, "ReadStream", { value: 1 });
+kind("value", "ReadStream");
+Object.defineProperty(files, "ReadStream", { writable: true });
+kind("writable", "ReadStream");
+Object.defineProperty(files, "WriteStream", { writable: true });
+kind("no value", "WriteStream");
+Object.defineProperty(files, "Utf8Stream", { get: () => 9 });
+kind("getter", "Utf8Stream");
+Object.defineProperty(files, "Utf8Stream", { value: 10 });
+kind("getter to value", "Utf8Stream");
+files.FileWriteStream = 7;
+kind("assigned", "FileWriteStream");
+delete files.FileWriteStream;
+kind("deleted", "FileWriteStream");
+files.FileWriteStream = 8;
+kind("assigned after delete", "FileWriteStream");
+
+// A key that is no valid UTF-16 is not the empty key.
+const system: any = os;
+Object.defineProperty(system, "\uD800", { get: () => 5, configurable: true, enumerable: true });
+Object.defineProperty(system, "", { value: 7, configurable: true });
+Object.defineProperty(system, "\uD800", { writable: true });
+system["\uDC01"] = 8;
+console.log(system[""], system["\uD800"], system["\uDC01"], Object.hasOwn(system, "\uD800"), "\uD801" in system);

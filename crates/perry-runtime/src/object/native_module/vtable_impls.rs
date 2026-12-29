@@ -40,8 +40,7 @@ pub(super) unsafe fn vt_get_own_field(
     if module_name.is_empty() {
         return None;
     }
-    let property_name =
-        std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).unwrap_or("");
+    let property_name = std::str::from_utf8(std::slice::from_raw_parts(key_ptr, key_len)).ok()?;
     // A deleted member is no own property: the read skips
     // the module's tables and continues at the namespace's `[[Prototype]]`.
     'own: {

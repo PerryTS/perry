@@ -1132,10 +1132,13 @@ pub(crate) unsafe fn apply_property_descriptor(
         }
         // A namespace's fixed member: its module's table, not a stored key, is the
         // current property. A compatible definition can change only a writable one.
-        if let Some(attrs) = super::super::nm_namespace_hooks::nm_fixed_attrs(
+        if let Some((attrs, is_accessor)) = super::super::nm_namespace_hooks::nm_fixed_attrs(
             obj,
             f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits()),
         ) {
+            if is_accessor && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE)) {
+                return false;
+            }
             let current = across!(js_object_get_field_by_name(obj, key_str));
             let allowed = across!(nonconfigurable_redefine_allowed(
                 attrs,
@@ -1213,6 +1216,16 @@ pub(crate) unsafe fn apply_property_descriptor(
         let prior_set_slot = scope.root_nanbox_u64(existing_accessor.map(|a| a.set).unwrap_or(0));
 
         let is_namespace = (*obj).class_id == NATIVE_MODULE_CLASS_ID;
+        let member_key = f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits());
+        // An accessor that the module's table describes and no slot holds.
+        let is_table_accessor = is_namespace
+            && !had_existing_accessor
+            && super::super::nm_namespace_hooks::nm_is_fs_accessor(obj, member_key);
+        let becomes_data =
+            !has_accessor && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE));
+        if is_namespace && becomes_data {
+            super::super::nm_namespace_hooks::nm_replace_fs_accessor(obj, member_key);
+        }
 
         if has_accessor {
             // A new key of a builtin module is present once the module's table
@@ -1296,7 +1309,8 @@ pub(crate) unsafe fn apply_property_descriptor(
             // gives a new key `undefined`.
             let value_slot = scope.root_nanbox_u64(descriptor.read(DESC_VALUE).bits());
             let fills_member = is_namespace && !desc_has_value && !had_existing_accessor;
-            if fills_member && existing_attrs.is_some() {
+            let keeps_value = existing_attrs.is_some() && !(is_table_accessor && becomes_data);
+            if fills_member && keeps_value {
                 let current = across!(js_object_get_field_by_name(obj, key_str));
                 value_slot.set_nanbox_u64(current.bits());
             }
@@ -1359,9 +1373,7 @@ pub(crate) unsafe fn apply_property_descriptor(
         // Accessor → data conversion: the current property has no
         // [[Writable]], so an omitted `writable` defaults to FALSE (the
         // retained-attrs rule doesn't apply across the kind switch).
-        let accessor_to_data = had_existing_accessor
-            && !has_accessor
-            && (descriptor.has(DESC_VALUE) || descriptor.has(DESC_WRITABLE));
+        let accessor_to_data = (had_existing_accessor || is_table_accessor) && becomes_data;
         let writable_flag = descriptor.flag(b"writable");
         let enumerable_flag = descriptor.flag(b"enumerable");
         let configurable_flag = descriptor.flag(b"configurable");

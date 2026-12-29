@@ -1568,7 +1568,7 @@ unsafe fn native_module_namespace_has_property(
     key: *const crate::StringHeader,
 ) -> bool {
     let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key) else {
-        return false;
+        return !key.is_null() && ordinary_has_property(obj, key);
     };
     let own = read_native_module_name(obj)
         .as_deref()
