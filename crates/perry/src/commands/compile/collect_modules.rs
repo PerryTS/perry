@@ -2092,8 +2092,10 @@ fn collect_module_one(
                 }
             }
         } else {
-            if import.source == "perry/ads" && !import.type_only {
-                return Err(perry_ads_was_removed(&canonical));
+            if !import.type_only
+                && let Some(error) = removed_module(&import.source, &canonical)
+            {
+                return Err(error);
             }
             // Could not resolve - might be a Node.js builtin or missing module
             // Generated inputs must fail at collection time. Continuing with
@@ -2437,8 +2439,8 @@ fn collect_module_one(
                     }
                     ModuleKind::NativeRust => {}
                 }
-            } else if src == "perry/ads" {
-                return Err(perry_ads_was_removed(&canonical));
+            } else if let Some(error) = removed_module(src, &canonical) {
+                return Err(error);
             } else if let Some(attempted_path) =
                 super::resolve::attempted_relative_import_path(src, entry_path)
                     .filter(|p| !has_declaration_file(p))
@@ -2475,11 +2477,17 @@ fn collect_module_one(
     })
 }
 
-fn perry_ads_was_removed(importer: &Path) -> anyhow::Error {
-    anyhow::anyhow!(
-        "`perry/ads`, imported by {}, was removed because it never showed ads.",
+/// The error for a module that Perry had and removed.
+fn removed_module(source: &str, importer: &Path) -> Option<anyhow::Error> {
+    let why = match source {
+        "perry/ads" => "because it never showed ads",
+        "@perryts/pdf" => "from Perry. Use the npm package `pdf-lib` or `pdfkit` instead",
+        _ => return None,
+    };
+    Some(anyhow::anyhow!(
+        "`{source}`, imported by {}, was removed {why}.",
         importer.display()
-    )
+    ))
 }
 
 /// A re-export whose only target is a `.d.ts` (`./types` or `./types.js` next

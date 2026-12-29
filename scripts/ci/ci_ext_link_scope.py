@@ -128,24 +128,11 @@ def _self_test() -> int:
     if any(not p.startswith("perry-ext-") for p in pkgs):
         print(f"self-test FAILED: non-ext package in list: {pkgs}", file=sys.stderr)
         return 1
-    # The five that actually failed in #7650 must be covered by the derived
-    # list — if a rename drops one, this says so instead of quietly shrinking.
-    # #10685 removed perry-ext-lru-cache (native binding deleted); it was
-    # one of #7650's five and can never appear in the derived list again.
-    # The 9-package binding-audit batch removed perry-ext-node-forge
-    # (native binding deleted, real npm source compiles clean) for the
-    # same reason, and the mongodb binding removal dropped perry-ext-mongodb.
-    for name in (
-        "perry-ext-pdf",
-        "perry-ext-http",
-    ):
-        if name not in pkgs:
-            print(
-                f"self-test FAILED: {name} (one of #7650's five) is not in the "
-                f"derived package list",
-                file=sys.stderr,
-            )
-            return 1
+    # perry-ext-http failed in #7650 and must be in the derived list: if a rename
+    # drops it, this says so instead of quietly shrinking.
+    if "perry-ext-http" not in pkgs:
+        print("self-test FAILED: perry-ext-http is not in the derived package list", file=sys.stderr)
+        return 1
 
     print(f"ci_ext_link_scope self-test: ok ({len(pkgs)} ext crates)")
     return 0

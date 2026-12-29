@@ -302,13 +302,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "test_pdf_create_smoke": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "test_perry_gc_module": {
       "status": "parity_fail",
       "issue": null,

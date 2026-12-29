@@ -267,7 +267,7 @@ pub(crate) fn lower_module_decl(
                                 );
                                 continue;
                             }
-                            // `import { fetchText } from "node-fetch"`: a name the
+                            // `import { derive } from "argon2"`: a name the
                             // shim's manifest lacks binds nothing either.
                             if !is_node_core
                                 && imported != "default"

@@ -150,12 +150,6 @@
       "why": "Pending watcher events carry only a subscription u64 id plus Rust-owned PathBuf/String payloads and enum tags. Callback closures live in perry-ffi CallbackRoot handles, which scan_subscription_roots visits and rewrites."
     },
     {
-      "file": "crates/perry-ext-pdf/src/lib.rs",
-      "name": "WARNED",
-      "verdict": "not_a_gc_pointer",
-      "why": "HashSet of perry-ffi registry handle ids already found stale, kept only to log each once. Registry ids are indices into the ffi DashMap, not heap addresses."
-    },
-    {
       "file": "crates/perry-runtime/src/arena/alloc_sample.rs",
       "name": "UNTIL",
       "verdict": "not_a_gc_pointer",

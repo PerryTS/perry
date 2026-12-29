@@ -69,13 +69,6 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_perry_native_f32", DOUBLE, &[DOUBLE]);
     module.declare_function("js_perry_native_f64", DOUBLE, &[DOUBLE]);
 
-    // ========== node-fetch ==========
-    // #598: body arg is a NaN-boxed f64 (DOUBLE) so the runtime can
-    // distinguish strings from objects via the tag and JSON.stringify
-    // non-string bodies. Pre-fix this was I64 (raw unboxed pointer)
-    // Issue #604 followup — JSON-auto-parsing variant of `.data`. Returns
-    // a NaN-boxed JSValue (parsed object/array/number/bool/null when the
-    // response body is JSON, raw string otherwise) so `r.data.ok` works
     // ========== sharp / image ==========
     module.declare_function("js_sharp_auto_orient", I64, &[I64]);
     module.declare_function("js_sharp_avif", I64, &[I64, DOUBLE]);
