@@ -29,8 +29,9 @@ const _: () = assert!(
 
 /// Generic ThreadHeap entry: resolve this thread's cursor, proving and
 /// initializing it when necessary. Runtime callers can use it before gc_init.
-/// Compiled ELF executable entries take the same storage's native TLS address
-/// after gc_init; other output kinds and targets retain this generic entry.
+/// Compiled code asks only for a cell without a size class: an ELF executable
+/// through the same storage's native TLS address after gc_init, every other
+/// image here. Its other births bump `pheap::js_pheap_states`.
 /// The address is stable for the lifetime of the thread, across refills and GC.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_inline_arena_state() -> *mut InlineArenaState {

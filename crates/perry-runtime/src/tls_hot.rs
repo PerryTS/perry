@@ -151,9 +151,12 @@ pub(crate) struct HotTls {
     pub(crate) birth_extra_flags: *mut u8,
     pub(crate) incremental_mark_valid_ptrs: *mut u8,
     pub(crate) incremental_mark_minor_only: *mut u8,
-    // Keep subsequent codegen-visible offsets until the S3 ABI update. These
-    // inert words contain no pointers, owner keys or layout records.
-    _retired_layout_abi_padding: [usize; 2],
+    /// `pheap::PERRY_PHEAP_STATES`. Generated code on Apple aarch64 reads it at
+    /// [`HOT_TLS_PHEAP_STATES_OFFSET`].
+    pub(crate) pheap_states: *mut u8,
+    // Keep subsequent codegen-visible offsets until the S3 ABI update. This
+    // inert word contains no pointer, owner key or layout record.
+    _retired_layout_abi_padding: usize,
     // object/spill.rs
     pub(crate) learned_inline_fields: *mut u8,
     // gc/roots/temp_roots.rs
@@ -212,23 +215,19 @@ pub(crate) struct HotTls {
     pub(crate) typed_array_prototypes: *mut u8,
     pub(crate) builtin_prototype_nodes: *mut u8,
     pub(crate) pheap_heap: *mut u8,
-    pub(crate) pheap_states: *mut u8,
 }
 
 /// Byte offsets generated code hard-codes into its inline hot-cache access
 /// (`perry-codegen/src/expr/hot_tls.rs`, Apple aarch64 only). Pinned here
 /// with `offset_of!` so a field reorder fails to compile instead of silently
-/// reading the wrong cell. The LP64 values come first: codegen's
-/// `hot_tls_layout_is_what_codegen_assumes` reads the first literal. On ILP32
-/// (arm64_32, wasm32) the preceding pointer fields are 4 bytes; codegen does
-/// not emit the inline path there (ILP32 codegen is refused until #11378).
-#[cfg(target_pointer_width = "64")]
-pub const HOT_TLS_INLINE_STATE_OFFSET: usize = 8;
-#[cfg(target_pointer_width = "32")]
-pub const HOT_TLS_INLINE_STATE_OFFSET: usize = 4;
-const _: () = assert!(std::mem::offset_of!(HotTls, inline_state) == HOT_TLS_INLINE_STATE_OFFSET);
+/// reading the wrong cell. The values are LP64's: codegen emits no inline
+/// path on ILP32 (arm64_32, wasm32).
 /// `HotTls::agent_ptrs` (`perry-abi`), read by generated code on Apple aarch64.
 pub use crate::codegen_abi::HOT_TLS_AGENT_PTRS_OFFSET;
+/// `HotTls::pheap_states` (`perry-abi`), read by generated code on Apple aarch64.
+pub use crate::codegen_abi::HOT_TLS_PHEAP_STATES_OFFSET;
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::offset_of!(HotTls, pheap_states) == HOT_TLS_PHEAP_STATES_OFFSET);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::offset_of!(HotTls, agent_ptrs) == HOT_TLS_AGENT_PTRS_OFFSET);
 const _: () = assert!(std::mem::offset_of!(crate::arena::InlineArenaState, data) == 0);
@@ -266,7 +265,7 @@ impl HotTls {
         birth_extra_flags: std::ptr::null_mut(),
         incremental_mark_valid_ptrs: std::ptr::null_mut(),
         incremental_mark_minor_only: std::ptr::null_mut(),
-        _retired_layout_abi_padding: [0; 2],
+        _retired_layout_abi_padding: 0,
         learned_inline_fields: std::ptr::null_mut(),
         temp_roots: std::ptr::null_mut(),
         last_external_dirty_page: Cell::new(usize::MAX),

@@ -2960,31 +2960,25 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
     ctx.current_block = continue_idx;
 }
 
-/// #8591: return this invocation's cached inline-arena state.
-///
-/// Recursive allocator bodies may seed the cache from a hidden parameter;
-/// every other function lazily emits the ordinary entry accessor when its
-/// first inline allocation site is lowered.
+/// The shared bump state, for a cell without a size class.
 pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
     load_inline_arena_state_impl(ctx)
 }
 
 /// Does a cell of `size` bytes (header included) have a size
-/// class whose state generated code can address? The state is a constant TLS
-/// offset, so the target needs executable TLS.
-pub(crate) fn pheap_class_of(target: &str, size: u64) -> Option<u8> {
-    (size <= perry_abi::pheap_classes::MAX_SMALL_BYTES as u64
-        && size % 8 == 0
-        && agent_ptr::executable_tls(target))
-    .then(|| perry_abi::pheap_classes::class_of(size as usize))
+/// class? Its state is at a constant offset from [`pheap_states`], on every
+/// target.
+pub(crate) fn pheap_class_of(size: u64) -> Option<u8> {
+    (size <= perry_abi::pheap_classes::MAX_SMALL_BYTES as u64 && size % 8 == 0)
+        .then(|| perry_abi::pheap_classes::class_of(size as usize))
 }
 
 /// What a birth of `size` bytes adds to its bump state: the
 /// cell size of its class (`PERRY_PHEAP_STATES[class]` hands out whole
 /// cells), or `size` itself where the shared state is used. That state's
 /// limit is 0 for ever, so its site always takes the runtime call.
-pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
-    match pheap_class_of(target, size) {
+pub(crate) fn arena_bump_bytes(size: u64) -> u64 {
+    match pheap_class_of(size) {
         Some(class) => perry_abi::pheap_classes::cell_bytes(class) as u64,
         None => size,
     }
@@ -2994,8 +2988,8 @@ pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
 /// (`PERRY_PHEAP_STATES[class]`, 64 bytes each, same first three words as
 /// the shared `InlineArenaState`), or `None`: the shared state.
 pub(crate) fn class_arena_state(ctx: &mut FnCtx<'_>, size: u64) -> Option<String> {
-    let class = pheap_class_of(ctx.target_triple, size)?;
-    let base = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
+    let class = pheap_class_of(size)?;
+    let base = pheap_states(ctx);
     Some(ctx.block().gep(
         crate::types::I8,
         &base,
@@ -3019,6 +3013,28 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
         return ctx
             .func
             .entry_materialized_tls_address("PERRY_INLINE_ARENA_STATE");
+    }
+    if agent_ptr::executable_tls(ctx.target_triple) {
+        // A self-recursive allocator's hidden parameter (#8591).
+        let seeded = ctx.arena_state_slot.clone().expect("a seeded slot");
+        return ctx.block().load(PTR, &seeded);
+    }
+    // Elsewhere the slot (seeded or lazy) holds the class states' address
+    // ([`pheap_states`]). This state never opens, so its site goes on to a
+    // runtime birth of more than 2 KiB: it asks for the address itself.
+    ctx.block().call(PTR, "js_inline_arena_state", &[])
+}
+
+/// The address of this thread's class states (`PERRY_PHEAP_STATES`), one
+/// resolution per activation. An ELF executable names them at a fixed offset
+/// from the thread pointer. Every other image asks at its first birth
+/// (`HotTls` on Apple aarch64, else `js_pheap_states`) and keeps the address
+/// in an entry slot. The address is a constant of the thread, and an
+/// activation runs start to finish on one thread (`agent_ptr`, module docs):
+/// a resumed `await` or `yield` is a new activation, with a slot of its own.
+pub(crate) fn pheap_states(ctx: &mut FnCtx<'_>) -> String {
+    if agent_ptr::executable_tls(ctx.target_triple) {
+        return ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
     }
     // The state is resolved on the first allocation that actually executes,
     // not in the entry block: a function whose hot path never allocates
@@ -3050,33 +3066,24 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
 
     ctx.current_block = init_idx;
     let (fresh, init_pred) = if hot_tls::inline_hot_tls_enabled(ctx) {
-        // Apple aarch64: the runtime accessor is one hot-cache lookup, a
-        // field load and a lazy-init test — do those here and keep the call
-        // for the misses (no key, unpublished cache, uninitialised state).
+        // Apple aarch64: the accessor is one hot-cache lookup and a field load.
+        // Do those here and keep the call for the misses (no key, cache not
+        // published). A published cache has every field.
         let lookup = hot_tls::emit_hot_tls_lookup(ctx, "arena_state");
-        let ready_idx = ctx.new_block("arena_state.hot_tls.ready");
         let resolved_idx = ctx.new_block("arena_state.hot_tls.resolved");
-        let ready_label = ctx.block_label(ready_idx);
         let resolved_label = ctx.block_label(resolved_idx);
-        let slow_label = ctx.block_label(lookup.slow_idx);
-        let state_ptr =
-            hot_tls::hot_tls_field(ctx, &lookup.hot, hot_tls::HOT_TLS_INLINE_STATE_OFFSET);
-        let state = {
-            let blk = ctx.block();
-            let state = blk.load(PTR, &state_ptr);
-            let data = blk.load(PTR, &state);
-            let data_initialised = blk.icmp_ne(PTR, &data, "null");
-            let initialised = data_initialised;
-            blk.cond_br(&initialised, &ready_label, &slow_label);
-            state
-        };
-        ctx.current_block = ready_idx;
+        let field = hot_tls::hot_tls_field(
+            ctx,
+            &lookup.hot,
+            &crate::runtime_abi::HOT_TLS_PHEAP_STATES_OFFSET.to_string(),
+        );
+        let state = ctx.block().load(PTR, &field);
         ctx.block().store(PTR, &state, &arena_state_slot);
         let ready_pred = ctx.block().label.clone();
         ctx.block().br(&resolved_label);
 
         ctx.current_block = lookup.slow_idx;
-        let called = ctx.block().call(PTR, "js_inline_arena_state", &[]);
+        let called = ctx.block().call(PTR, "js_pheap_states", &[]);
         ctx.block().store(PTR, &called, &arena_state_slot);
         let slow_pred = ctx.block().label.clone();
         ctx.block().br(&resolved_label);
@@ -3087,7 +3094,7 @@ fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
             .phi(PTR, &[(&state, &ready_pred), (&called, &slow_pred)]);
         (resolved, ctx.block().label.clone())
     } else {
-        let fresh = ctx.block().call(PTR, "js_inline_arena_state", &[]);
+        let fresh = ctx.block().call(PTR, "js_pheap_states", &[]);
         ctx.block().store(PTR, &fresh, &arena_state_slot);
         (fresh, ctx.block().label.clone())
     };

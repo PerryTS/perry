@@ -385,7 +385,7 @@ fn emit_copy(
         );
     }
     publish_copy(ctx);
-    let states = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
+    let states = crate::expr::pheap_states(ctx);
     let table = crate::expr::agent_ptr::emit_agent_ptr_or(
         ctx,
         crate::runtime_abi::AGENT_PTR_SPREADS,
@@ -615,13 +615,10 @@ fn literal_global(ctx: &mut FnCtx<'_>, names: &str, counts: u64) -> String {
     name
 }
 
-/// Can [`COPY`] run? It writes the 64-bit header words, and it bumps the state
-/// of the result's size class, which generated code addresses in an
-/// executable's own TLS only.
+/// Can [`COPY`] run? It writes the 64-bit header words that a literal's
+/// emitted birth writes.
 fn in_place(target: &str) -> bool {
-    super::inline_birth::eligible(target, 0)
-        && !crate::target_layout::target_is_ilp32(target)
-        && crate::expr::agent_ptr::executable_tls(target)
+    super::inline_birth::eligible(target, 0) && !crate::target_layout::target_is_ilp32(target)
 }
 
 /// Define [`COPY`]: the handle of the finished copy, or 0. The source is an

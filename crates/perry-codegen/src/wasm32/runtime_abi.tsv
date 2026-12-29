@@ -3215,6 +3215,7 @@ js_perry_tui_use_state_tuple	i64	f64
 js_perry_tui_use_stdout	i64	
 js_perry_tui_wait_until_exit	f64	
 js_pheap_refill	void	ptr
+js_pheap_states	ptr	
 js_pod_scalar_write_compatible	i32s	f64,i32s
 js_pointer_event_new	f64	f64,f64,i32u,i32u
 js_private_brand_add	f64	f64,i32u
