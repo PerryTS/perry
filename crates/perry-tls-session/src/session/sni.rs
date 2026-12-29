@@ -122,9 +122,17 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The host name in a ClientHello body's `server_name` extension, normalised
-/// the way rustls normalises the name it keeps (trailing dot trimmed,
-/// lower-cased, and an IP literal or otherwise invalid DNS name is no name).
+/// The name in the ClientHello that `records` start with, as [`server_name`].
+pub fn sent_server_name(records: &[u8]) -> Option<String> {
+    match client_hello(records) {
+        Scan::Hello(body) => server_name(&body),
+        Scan::NeedMore | Scan::Invalid => None,
+    }
+}
+
+/// The host name in a ClientHello body's `server_name` extension, in the case
+/// the client sent, as Node reports it. As in rustls, a trailing dot is trimmed
+/// and an IP literal or otherwise invalid DNS name is no name.
 fn server_name(body: &[u8]) -> Option<String> {
     let mut r = Reader { bytes: body };
     r.take(2 + 32)?; // legacy_version, random
@@ -153,7 +161,7 @@ fn server_name(body: &[u8]) -> Option<String> {
                 return None;
             }
             let dns = turnloop_tls::rustls::pki_types::DnsName::try_from(name).ok()?;
-            return Some(dns.as_ref().to_ascii_lowercase());
+            return Some(dns.as_ref().to_owned());
         }
         return None;
     }

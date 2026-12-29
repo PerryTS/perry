@@ -1,27 +1,46 @@
 //! The functions a `tls.Server` asks about a client before its handshake.
 
+use perry_ext_net::Question;
+
+use super::turnloop_server::{Answer, answer};
 use super::*;
 
-/// Asks the server's `SNICallback` about the name a client sent. The answer
-/// goes to [`turnloop_server::answer_name`], now or later. As in Node, refusing
-/// the client is destroying its socket.
-pub(super) unsafe fn ask_name(server_id: i64, socket_id: i64, name: &str) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let answer = scope.root_nanbox(answer_function(socket_id));
-    let callback = servers()
+/// Asks a callback of the server. What it answers goes to
+/// [`turnloop_server::answer`], now or, from `SNICallback`, later. As in Node,
+/// refusing the client is destroying its socket.
+pub(super) unsafe fn ask(server_id: i64, socket_id: i64, question: Question) {
+    let (sni_callback, alpn_callback) = servers()
         .lock()
         .unwrap()
         .get(&server_id)
-        .map_or(0, |server| server.sni_callback);
+        .map(|server| (server.sni_callback, server.alpn_callback))
+        .unwrap_or_default();
+    let callback = match &question {
+        Question::Name(_) => sni_callback,
+        Question::Protocol(..) => alpn_callback,
+    };
     if callback == 0 {
-        return turnloop_server::answer_name(socket_id, None);
+        return answer(
+            socket_id,
+            match question {
+                Question::Name(_) => Answer::Context(None),
+                Question::Protocol(..) => Answer::Protocol(None),
+            },
+        );
     }
-    let asked = perry_ext_net::ask_name(
-        nanbox_handle(callback),
-        nanbox_handle(socket_id),
-        name,
-        answer.get(),
-    );
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_nanbox(nanbox_handle(callback));
+    let socket = nanbox_handle(socket_id);
+    let asked = match question {
+        Question::Name(name) => {
+            let answer = answer_function(socket_id);
+            perry_ext_net::ask_name(callback.get(), socket, &name, answer)
+        }
+        Question::Protocol(name, offered) => {
+            perry_ext_net::ask_protocol(callback.get(), socket, name.as_deref(), &offered)
+                .map(|chosen| answer(socket_id, Answer::Protocol(chosen)))
+        }
+    };
     if let Err(thrown) = asked {
         flow::destroy(socket_id, thrown);
     }
@@ -59,7 +78,7 @@ extern "C" fn answered(
             return undefined();
         }
         match server.read_answer(context) {
-            Ok(chosen) => turnloop_server::answer_name(socket_id, chosen),
+            Ok(chosen) => answer(socket_id, Answer::Context(chosen)),
             Err((_, message)) => {
                 flow::destroy(socket_id, build_error_object(&message));
             }

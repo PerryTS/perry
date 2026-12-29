@@ -43,7 +43,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use perry_ext_net::listen_args::{self, ListenTarget};
-use perry_ext_net::{Accepted, Asked, Asking, PeerIssuers, Selected, ServerTls};
+use perry_ext_net::{
+    Accepted, Asked, Asking, OptionError, PeerIssuers, Question, Selected, ServerOptions, ServerTls,
+};
 use perry_ffi::agent_post::{self, AgentJob};
 use perry_runtime::agent::current_agent;
 use perry_runtime::turnloop_net as tl;
@@ -356,20 +358,24 @@ fn on_accept(server_id: i64, socket_id: i64) {
     let acceptor = ACCEPTORS.with(|acceptors| {
         acceptors.borrow().get(&server_id).map(|acceptor| {
             (
-                acceptor.tls.accept_between(local_addr, peer_addr),
+                acceptor.tls.accepted(),
                 Asking::of(&acceptor.tls),
                 acceptor.allow_half_open,
                 acceptor.tls.handshake_timeout(),
             )
         })
     });
-    let Some(((config, accepted), asking, allow_half_open, handshake_timeout)) = acceptor else {
+    let Some((accepted, asking, allow_half_open, handshake_timeout)) = acceptor else {
         // The listener closed between the accept and its completion.
         let _ = tl::close(conn_id);
         tls_server_connection_finished(server_id);
         return;
     };
-    let session = match TlsSession::server(config) {
+    let session = match asking {
+        Some(_) => Ok(TlsSession::unstarted()),
+        None => TlsSession::server(accepted.config()),
+    };
+    let session = match session {
         Ok(session) => session,
         Err(error) => {
             handshake_failed_record(
@@ -499,7 +505,7 @@ fn failure_of(conn: &Conn) -> Option<SocketFailure> {
 /// Why a client never became a `'secureConnection'`.
 struct Failure {
     message: String,
-    code: Option<&'static str>,
+    code: Option<String>,
     authorization_error: Option<&'static str>,
 }
 
@@ -508,7 +514,7 @@ impl Failure {
     fn hang_up(authorization_error: Option<&'static str>) -> Self {
         Self {
             message: "socket hang up".to_string(),
-            code: Some("ECONNRESET"),
+            code: Some("ECONNRESET".to_string()),
             authorization_error,
         }
     }
@@ -564,7 +570,6 @@ fn handshake_failed_record(
                     own_certificate: Vec::new(),
                     cipher: None,
                     server_handle: Some(server_id),
-                    choice: None,
                     flow: Flow::new(allow_half_open),
                     quiet: false,
                 },
@@ -581,7 +586,7 @@ fn handshake_failed_record(
         server_id,
         socket_id,
         failure.message,
-        failure.code.map(str::to_string),
+        failure.code,
     ));
     tls_server_connection_finished(server_id);
     if hung_up && !heard {
@@ -641,7 +646,7 @@ fn fail(socket_id: i64, conn: &mut Conn, failure: SocketFailure) {
                 SocketFailure::Tls(message, code) => (message, code),
             };
             let mut failure = Failure::handshake(message);
-            failure.code = code;
+            failure.code = code.map(str::to_owned);
             refuse(socket_id, conn, failure);
             close_gracefully(socket_id, conn);
         }
@@ -713,7 +718,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
     let alpn_protocol = session
         .alpn_protocol()
         .map(|value| String::from_utf8_lossy(value).into_owned());
-    let servername = conn.accepted.servername().map(str::to_string);
+    let servername = session.server_name().map(str::to_string);
     let own_certificate = conn.accepted.certificate();
     let peer_issuers = conn.accepted.issuers(&chain);
     let peer_certificate = chain.into_iter().next().unwrap_or_default();
@@ -744,7 +749,6 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 own_certificate,
                 cipher,
                 server_handle: Some(conn.server_id),
-                choice: None,
                 flow: asked.map_or_else(|| Flow::new(conn.allow_half_open), |it| it.flow),
                 quiet: false,
             },
@@ -767,35 +771,57 @@ fn established(socket_id: i64, conn: &mut Conn) {
 }
 
 /// Ciphertext of the client: the session takes it, unless the program has to
-/// choose the context first.
+/// choose first.
 fn receive(socket_id: i64, conn: &mut Conn, bytes: &[u8]) {
-    match conn.asking.as_mut().map(|asking| asking.receive(bytes)) {
-        None => conn.session.receive(bytes),
-        Some(Asked::Wait) => return,
-        Some(Asked::Name(name)) => {
-            conn.accepted.asked(&name);
-            register_asked(socket_id, conn, &name);
-            let ask = PendingTlsEvent::ServerAsksName(conn.server_id, socket_id, name);
-            return push_tls_event(ask);
+    if let Some(asking) = &mut conn.asking {
+        let asked = asking.receive(bytes);
+        return follow(socket_id, conn, asked);
+    }
+    conn.session.receive(bytes);
+    advance(socket_id, conn);
+}
+
+/// Asks what is left to ask, or starts the handshake.
+fn follow(socket_id: i64, conn: &mut Conn, asked: Asked) {
+    match asked {
+        Asked::Wait => {}
+        Asked::Ask(question) => {
+            if let Question::Name(name) | Question::Protocol(Some(name), _) = &question {
+                conn.accepted.asked(name);
+            }
+            register_asked(socket_id, conn);
+            push_tls_event(PendingTlsEvent::ServerAsks(
+                conn.server_id,
+                socket_id,
+                question,
+            ));
         }
-        Some(Asked::Start(bytes)) => {
+        Asked::Start(bytes) => {
             conn.asking = None;
+            if let Err(error) = conn.session.start(conn.accepted.config()) {
+                let failure = SocketFailure::Tls(error.to_string(), None);
+                return fail(socket_id, conn, failure);
+            }
             conn.session.receive(&bytes);
+            advance(socket_id, conn);
         }
     }
-    advance(socket_id, conn);
 }
 
 /// Registers what the callback has as `this`; the end of the handshake completes
 /// it.
-fn register_asked(socket_id: i64, conn: &Conn, name: &str) {
+fn register_asked(socket_id: i64, conn: &Conn) {
+    if sockets().lock().unwrap().contains_key(&socket_id) {
+        return;
+    }
+    let name = conn.accepted.requested_name().map(str::to_owned);
     let socket = TlsSocketState {
         live_transport: true,
         local_addr: conn.local_addr,
         peer_addr: conn.peer_addr,
         allow_half_open: conn.allow_half_open,
         flow: Flow::new(conn.allow_half_open),
-        ..failed_server_socket(conn.server_id, Some(name.to_owned()))
+        ..failed_server_socket(conn.server_id, name)
     };
     let mut registry = sockets().lock().unwrap();
     liveness::step(socket.owner, false, liveness::socket_keeps_alive(&socket));
@@ -850,27 +876,50 @@ fn on_eof(socket_id: i64, conn: &mut Conn) {
 /// The server of a client that still waits for the answer of `SNICallback`.
 pub(super) fn waits(socket_id: i64) -> Option<Arc<ServerTls>> {
     with_conn(socket_id, |conn| {
-        let waits = conn.phase == Phase::Handshaking && conn.asking.is_some();
-        waits.then(|| conn.accepted.server())
+        let owes = conn.asking.as_ref().is_some_and(|it| it.owes_name());
+        (owes && conn.phase == Phase::Handshaking).then(|| conn.accepted.server())
     })
     .flatten()
 }
 
-/// What `SNICallback` chose for a client. Without an effect once the client was
-/// answered or is gone.
-pub(super) fn answer_name(socket_id: i64, chosen: Option<Selected>) {
+/// What a callback answered.
+pub(super) enum Answer {
+    /// The context that `SNICallback` chose.
+    Context(Option<Selected>),
+    /// The protocol that `ALPNCallback` chose, or none of them.
+    Protocol(Option<Vec<u8>>),
+}
+
+/// Without an effect once the client was answered or is gone.
+pub(super) fn answer(socket_id: i64, answer: Answer) {
     on_loop(move || {
         with_conn(socket_id, |conn| {
             if conn.phase != Phase::Handshaking {
                 return;
             }
-            if let Some(mut asking) = conn.asking.take() {
-                conn.accepted.answer(chosen);
-                conn.session.receive(&asking.sent());
-                advance(socket_id, conn);
+            let Some(asking) = &mut conn.asking else {
+                return;
+            };
+            match answer {
+                Answer::Context(_) if !asking.owes_name() => return,
+                Answer::Context(chosen) => conn.accepted.answer(chosen),
+                Answer::Protocol(chosen) => {
+                    if chosen.is_none() {
+                        asking.refused();
+                    }
+                    conn.accepted.answer_protocol(chosen);
+                }
             }
+            let asked = asking.next();
+            follow(socket_id, conn, asked);
         });
     });
+}
+
+/// `socket.setKeyCert(context)` before the handshake of a client starts;
+/// afterwards the client keeps what it got.
+pub(super) fn set_key_cert(socket_id: i64, options: ServerOptions) -> Result<(), OptionError> {
+    with_conn(socket_id, |conn| conn.accepted.set_key_cert(options)).unwrap_or(Ok(()))
 }
 
 /// Run the `'secureConnection'` listeners of a socket. What they send leaves
@@ -928,7 +977,7 @@ pub(super) fn end(socket_id: i64, bytes: Option<Vec<u8>>) {
     send(socket_id, move || {
         with_conn(socket_id, |conn| {
             if conn.phase == Phase::Handshaking {
-                if conn.asking.is_some() {
+                if conn.asking.as_ref().is_some_and(|it| it.owes_name()) {
                     return hang_up(socket_id, conn);
                 }
                 conn.early.extend(bytes.map(|bytes| (conn.taken, bytes)));
@@ -1004,7 +1053,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                 if conn.phase == Phase::Handshaking {
                     let failure = Failure {
                         message: "TLS handshake timeout".to_string(),
-                        code: Some("ERR_TLS_HANDSHAKE_TIMEOUT"),
+                        code: Some("ERR_TLS_HANDSHAKE_TIMEOUT".to_owned()),
                         authorization_error: None,
                     };
                     refuse(socket_id, conn, failure);
@@ -1070,7 +1119,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     let code = unsafe { c.code_str() }.unwrap_or("ECONNRESET");
                     let failure = Failure {
                         message: format!("read {code}"),
-                        code: Some(code),
+                        code: Some(code.to_owned()),
                         authorization_error: None,
                     };
                     refuse(handle, conn, failure);

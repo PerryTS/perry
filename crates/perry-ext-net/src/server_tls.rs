@@ -8,7 +8,6 @@
 //! remembered. When `SNICallback` answers a context with another `ca` than
 //! before, the session is not resumed and the client proves itself again.
 
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
@@ -25,10 +24,8 @@ use crate::tls::{self, Algorithms, NodeVerifier, PeerIssuers, permissive};
 use tickets::Tickets;
 
 mod asking;
-mod choice;
 mod tickets;
-pub use asking::{Asked, Asking, Selected, ask_name};
-pub use choice::Choice;
+pub use asking::{Asked, Asking, Question, Selected, ask_name, ask_protocol};
 
 /// An option that cannot be used: Node's `err.code`, empty for none, and a text.
 pub type OptionError = (&'static str, String);
@@ -54,6 +51,8 @@ pub struct ServerOptions {
     pub alpn: Vec<Vec<u8>>,
     /// The program has an `SNICallback`, asked about the name of every client.
     pub asks_name: bool,
+    /// It has an `ALPNCallback`, which chooses instead of `alpn`.
+    pub asks_protocol: bool,
     pub algorithms: Algorithms,
     /// `honorCipherOrder: false`.
     pub client_cipher_order: bool,
@@ -185,6 +184,7 @@ impl ServerOptions {
             accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
             // SAFETY: it is read before the next allocation.
             asks_name: unsafe { asks_name(field(b"SNICallback")) },
+            asks_protocol: unsafe { js_value_typeof_tag(field(b"ALPNCallback")) } == 5,
             handshake_timeout: handshake_timeout(field(b"handshakeTimeout")),
             client_cipher_order: unsafe { client_cipher_order(field(b"honorCipherOrder")) }
                 && context.client_cipher_order,
@@ -290,6 +290,7 @@ pub struct ServerTls {
     asks_name: bool,
     /// What `SNICallback` answered so far, by the number of the context.
     selected: Mutex<Vec<(u64, Selected)>>,
+    asks_protocol: bool,
     /// The last `ticketKeys` and `sessionTimeout` given as options, which
     /// `setSecureContext` keeps; `setTicketKeys` does not count.
     ticket_options: Mutex<(Option<[u8; 48]>, Option<u32>)>,
@@ -308,12 +309,18 @@ impl ServerTls {
             alpn: options.alpn,
             asks_name: options.asks_name,
             selected: Mutex::default(),
+            asks_protocol: options.asks_protocol,
             ticket_options: Mutex::new((options.ticket_keys, options.session_timeout)),
             // One of zero or less is none; the cap is that of a Node timer.
             handshake_timeout: Some(options.handshake_timeout.unwrap_or(120_000.0))
                 .filter(|ms| *ms > 0.0)
                 .map(|ms| Duration::from_millis(ms.clamp(1.0, f64::from(i32::MAX)) as u64)),
         }))
+    }
+
+    /// Whether an `ALPNCallback` chooses the protocol of every client.
+    pub fn asks_protocol(&self) -> bool {
+        self.asks_protocol
     }
 
     /// How long a client may take to complete the handshake.
@@ -424,34 +431,22 @@ impl ServerTls {
     /// What one connection handshakes with. Ask [`Accepted::client`] before
     /// anything is read from it.
     pub fn accept(self: &Arc<Self>) -> (Arc<ServerConfig>, Arc<Accepted>) {
-        self.accept_between(None, None)
+        let accepted = self.accepted();
+        (accepted.config(), accepted)
     }
 
-    /// [`ServerTls::accept`] for a server whose callbacks make a [`Choice`].
-    pub fn accept_between(
-        self: &Arc<Self>,
-        local: Option<SocketAddr>,
-        peer: Option<SocketAddr>,
-    ) -> (Arc<ServerConfig>, Arc<Accepted>) {
-        let default = self.default.read().unwrap().clone();
-        let mut config = (*default.config).clone();
-        let accepted = Arc::new(Accepted {
+    /// A connection whose callbacks have to answer before [`Accepted::config`].
+    pub fn accepted(self: &Arc<Self>) -> Arc<Accepted> {
+        Arc::new(Accepted {
             server: self.clone(),
-            default,
+            default: self.default.read().unwrap().clone(),
             selected: OnceLock::new(),
             served: OnceLock::new(),
             requested_name: OnceLock::new(),
-            ends: local
-                .zip(peer)
-                .map(|(local, peer)| choice::ends(local, peer)),
-            choice: OnceLock::new(),
             answer: OnceLock::new(),
-        });
-        if self.asks_name && self.request_cert && config.ticketer.enabled() {
-            config.ticketer = accepted.clone();
-        }
-        config.cert_resolver = accepted.clone();
-        (Arc::new(config), accepted)
+            protocol: OnceLock::new(),
+            key_cert: Mutex::default(),
+        })
     }
 }
 
@@ -564,10 +559,12 @@ pub struct Accepted {
     selected: OnceLock<Arc<Context>>,
     served: OnceLock<Arc<CertifiedKey>>,
     requested_name: OnceLock<String>,
-    ends: Option<choice::Ends>,
-    choice: OnceLock<Arc<Choice>>,
     /// That of `SNICallback`, which also decides when it chose no context.
     answer: OnceLock<Option<Arc<Context>>>,
+    /// That of `ALPNCallback`, empty for none.
+    protocol: OnceLock<Vec<u8>>,
+    /// The last `setKeyCert` of a callback.
+    key_cert: Mutex<Option<Arc<Context>>>,
 }
 
 /// `socket.authorized` and `socket.authorizationError`.
@@ -622,13 +619,6 @@ impl Accepted {
     pub fn requested_name(&self) -> Option<&str> {
         self.requested_name.get().map(String::as_str)
     }
-
-    /// The name that a client of this process gave, which can be one that TLS
-    /// does not send, or else the one it sent.
-    pub fn servername(&self) -> Option<&str> {
-        let chosen = self.choice.get().map(|choice| choice.servername());
-        chosen.or_else(|| self.requested_name())
-    }
 }
 
 /// rustls resolves on every ClientHello, a resuming one included.
@@ -644,25 +634,34 @@ impl ResolvesServerCert for Accepted {
                 None => self.server.named_context(name),
             };
         }
-        let ends = self.ends.as_ref();
-        if let Some(choice) = ends.and_then(|ends| Choice::claim(&self.server, ends)) {
-            let _ = self.choice.set(choice);
+        // Nor does a protocol count that `ALPNCallback` did not choose.
+        if self.server.asks_protocol && hello.alpn().is_some() && self.protocol.get().is_none() {
+            return None;
         }
-        let chosen = match self.choice.get() {
-            Some(choice) => choice.context().ok()?,
-            None => None,
-        };
-        let context = chosen.or(named).unwrap_or_else(|| self.default.clone());
-        // The versions are those of the default context. rustls does not say
-        // which one it chose, but OpenSSL lists TLS 1.3 ciphers only with 1.3.
-        let offered = |it: &CipherSuite| u16::from(*it) >> 8 == 0x13;
-        let tls13 = self.default.tls13 && hello.cipher_suites().iter().any(offered);
+        let by_name = named.is_some();
+        let context = named.unwrap_or_else(|| self.default.clone());
+        // The versions are those of the default context.
+        let tls13 = self.default.tls13 && offers_tls13(&hello);
         let context = self.selected.get_or_init(|| context);
         let algorithms = &self.default.algorithms;
         let schemes = algorithms.allowed(hello.signature_schemes().to_vec());
-        let key = context.key_for(&schemes, tls13)?;
+        // In TLS 1.3 the context of the name is chosen after the `setKeyCert`
+        // of `ALPNCallback`, and in TLS 1.2 before it.
+        let key_cert = self.key_cert.lock().unwrap().clone();
+        let serving = key_cert.filter(|_| !(tls13 && by_name));
+        let key = serving
+            .as_ref()
+            .unwrap_or(context)
+            .key_for(&schemes, tls13)?;
         Some(algorithms.limit_key(self.served.get_or_init(|| key).clone()))
     }
+}
+
+/// rustls does not say which version it chose, but OpenSSL lists TLS 1.3 ciphers
+/// only with 1.3.
+fn offers_tls13(hello: &ClientHello<'_>) -> bool {
+    let tls13 = |it: &CipherSuite| u16::from(*it) >> 8 == 0x13;
+    hello.cipher_suites().iter().any(tls13)
 }
 
 /// Whether an `addContext` name covers `name`: a `*` anywhere stands for any

@@ -90,26 +90,28 @@ pub struct Exporter {
     server_random: ServerRandom,
 }
 
+impl Default for Exporter {
+    fn default() -> Self {
+        Self {
+            log: Arc::default(),
+            server_random: ServerRandom::Pending(Vec::new()),
+        }
+    }
+}
+
 impl Exporter {
     /// `config` becomes the configuration of this session alone.
     pub fn client(config: &mut Arc<rustls::ClientConfig>) -> Self {
-        let exporter = Self::new();
+        let exporter = Self::default();
         Arc::make_mut(config).key_log = exporter.log.clone();
         exporter
     }
 
     /// `config` becomes the configuration of this session alone.
     pub fn server(config: &mut Arc<rustls::ServerConfig>) -> Self {
-        let exporter = Self::new();
+        let exporter = Self::default();
         Arc::make_mut(config).key_log = exporter.log.clone();
         exporter
-    }
-
-    fn new() -> Self {
-        Self {
-            log: Arc::default(),
-            server_random: ServerRandom::Pending(Vec::new()),
-        }
     }
 
     /// Show the bytes the server sends, in order.

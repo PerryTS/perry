@@ -242,7 +242,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
     let server = perry_ffi::register_handle(Http2SecureServer {
         handler: 0,
         tls_config: None,
-        sni_callback: f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()),
+        tls_callbacks: [f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits()); 2],
         plaintext: false,
         base: crate::server::server::HttpServer::with_handler(0),
         settings: Default::default(),

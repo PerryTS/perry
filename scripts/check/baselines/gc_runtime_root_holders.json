@@ -3228,12 +3228,6 @@
       "why": "Test fixture for client_dispatch_ext.rs recording seen this. No production storage."
     },
     {
-      "file": "crates/perry-ext-net/src/server_tls/choice.rs",
-      "name": "WAITING",
-      "verdict": "not_a_gc_pointer",
-      "why": "Weak Rust references to connection choices containing native TLS state, names and socket endpoints."
-    },
-    {
       "file": "crates/perry-ext-parcel-watcher/src/lib.rs",
       "name": "SUBSCRIPTIONS",
       "verdict": "not_a_gc_pointer",

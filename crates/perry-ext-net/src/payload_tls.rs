@@ -2,7 +2,7 @@
 
 use super::payload_transport::{self as p, TlsLayer, TlsWrite};
 use super::{payload_events as events, payload_io as io, payload_socket as socket};
-use crate::Asked;
+use crate::{Asked, Question};
 use perry_ffi::native_payload::OwnerLink;
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
@@ -44,8 +44,11 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
     }
-    fn accepted(&self) -> Option<&crate::Accepted> {
+    fn accepted(&self) -> Option<&std::sync::Arc<crate::Accepted>> {
         Self::accepted(self)
+    }
+    fn start(&mut self) -> Result<(), String> {
+        Self::start(self)
     }
     fn export_keying_material(
         &self,
@@ -238,26 +241,6 @@ pub(crate) fn install_client(
     )
 }
 
-/// Tells a [`crate::Choice`] between which addresses its connection is, once
-/// there is one.
-fn locate_choice(link: OwnerLink, choice: Option<&crate::Choice>) {
-    let Some(choice) = choice else {
-        return;
-    };
-    let ends = || unsafe {
-        let payload = p::socket_ptr(link).ok()?;
-        (*payload).ext.local.zip((*payload).ext.peer)
-    };
-    let known = ends().or_else(|| {
-        // A wrapper of a connected socket has not read them.
-        socket::update_addresses(link);
-        ends()
-    });
-    if let Some((local, peer)) = known {
-        choice.connected(local, peer);
-    }
-}
-
 /// HTTP supplies its cached verifier/configuration, retaining session
 /// resumption while the Socket owns the records through a later upgrade.
 pub(crate) fn install_client_config(
@@ -275,7 +258,6 @@ pub(crate) fn install_client_config(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
-    locate_choice(link, config.choice.as_deref());
     let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
@@ -527,7 +509,7 @@ pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
         let fields = &mut (*p::socket_ptr(link).map_err(|_| bad_fd("shutdown"))?).ext;
         if let Some(layer) = fields.tls.as_mut() {
             // Ended before `SNICallback` answered: that refuses the client.
-            if layer.asking.is_some() {
+            if layer.asking.as_ref().is_some_and(|it| it.owes_name()) {
                 hang_up(owner.get());
                 return Ok(());
             }
@@ -573,13 +555,6 @@ pub(crate) fn begin_connected(owner: f64) {
             .and_then(|payload| (*payload).ext.direct_tls.take())
     };
     let Some(direct) = initial else {
-        let choice = unsafe {
-            p::socket_ptr(link).ok().and_then(|payload| {
-                let layer = (*payload).ext.tls.as_ref()?;
-                layer.config.choice.clone()
-            })
-        };
-        locate_choice(link, choice.as_deref());
         if let Some(drive) = layer_drive(link) {
             drive(owner.get(), false);
         }
@@ -649,54 +624,157 @@ pub(crate) fn receive(owner: f64, bytes: &[u8], callback: bool) {
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
     let _account = p::AccountSocket(link);
-    let (drive, name) = unsafe {
+    let asked = unsafe {
         let Some(layer) = p::socket_ptr(link)
             .ok()
             .and_then(|payload| (*payload).ext.tls.as_mut())
         else {
             return;
         };
-        let asked = layer.asking.as_mut().map(|asking| asking.receive(bytes));
-        let name = match asked {
+        match layer.asking.as_mut() {
             None => {
                 layer.session.receive(bytes);
-                None
+                Err(layer.drive)
             }
-            Some(Asked::Wait) => return,
-            Some(Asked::Start(bytes)) => {
-                layer.asking = None;
-                layer.session.receive(&bytes);
-                None
-            }
-            Some(Asked::Name(name)) => Some(name),
-        };
-        (layer.drive, name)
+            Some(asking) => Ok(asking.receive(bytes)),
+        }
     };
-    match name {
-        Some(name) => ask(owner.get(), link, &name),
-        None => drive(owner.get(), callback),
+    match asked {
+        Ok(asked) => follow(owner.get(), link, asked, callback),
+        Err(drive) => drive(owner.get(), callback),
     }
 }
 
-/// The field of the socket's state that holds the server's `SNICallback`.
+/// The fields of the socket's state that hold the callbacks of the server.
 const SNI_CALLBACK: &str = "sniCallback";
+const ALPN_CALLBACK: &str = "alpnCallback";
 
-/// Has `callback` choose the context of an accepted `socket`.
-pub fn set_sni_callback(socket: f64, callback: f64) {
+/// Has the `SNICallback` and the `ALPNCallback` of its server choose for an
+/// accepted `socket`.
+pub fn set_server_callbacks(socket: f64, [sni, alpn]: [f64; 2]) {
+    if [sni, alpn].map(f64::to_bits) == [p::undefined().to_bits(); 2] {
+        return;
+    }
     let scope = TransientRootScope::enter();
-    let callback = scope.root_nanbox(callback);
-    p::record_set(socket::state(socket), SNI_CALLBACK, callback.get());
+    let state = scope.root_nanbox(socket::state(socket));
+    let [sni, alpn] = [sni, alpn].map(|it| scope.root_nanbox(it));
+    p::record_set(state.get(), SNI_CALLBACK, sni.get());
+    p::record_set(state.get(), ALPN_CALLBACK, alpn.get());
+    // The callbacks get a TLSSocket, though its handshake has not started.
+    p::record_set(
+        state.get(),
+        "encrypted",
+        f64::from_bits(JsValue::TRUE.bits()),
+    );
 }
 
-fn ask(owner: f64, link: OwnerLink, name: &str) {
+/// Asks what is left to ask, then starts the handshake. `owner` is rooted by
+/// the caller; an `SNICallback` goes on in [`answered`].
+fn follow(owner: f64, link: OwnerLink, mut asked: Asked, callback: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    let callback = scope.root_nanbox(p::record_get(state.get(), SNI_CALLBACK));
-    p::record_set(state.get(), SNI_CALLBACK, p::undefined());
-    // The error of a refused client comes with the name it asked for.
-    p::record_set(state.get(), "servername", events::string(name));
-    with_accepted(link, |accepted| accepted.asked(name));
+    loop {
+        match asked {
+            Asked::Wait => return,
+            Asked::Ask(Question::Name(name)) => return ask_name(owner.get(), link, &name),
+            Asked::Ask(Question::Protocol(name, offered)) => {
+                if !ask_protocol(owner.get(), link, name.as_deref(), &offered) {
+                    return;
+                }
+                let Some(next) = next_question(link) else {
+                    return;
+                };
+                asked = next;
+            }
+            Asked::Start(bytes) => {
+                let _account = p::AccountSocket(link);
+                // SAFETY: the projection ends before the drive, which can run JS.
+                let started = unsafe {
+                    p::socket_ptr(link).ok().and_then(|payload| {
+                        let layer = (*payload).ext.tls.as_mut()?;
+                        layer.asking = None;
+                        let started = layer.session.start();
+                        layer.session.receive(&bytes);
+                        Some(started.map(|()| layer.drive))
+                    })
+                };
+                match started {
+                    Some(Ok(drive)) => drive(owner.get(), callback),
+                    Some(Err(message)) => fail(owner.get(), &message, false),
+                    None => {}
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// `None` when the connection is gone.
+fn next_question(link: OwnerLink) -> Option<Asked> {
+    // SAFETY: a callback-free use of a projected payload.
+    let layer = unsafe { (*p::socket_ptr(link).ok()?).ext.tls.as_mut() }?;
+    Some(layer.asking.as_mut()?.next())
+}
+
+/// The callback in `field`, rooted by the caller; and the name the client sent
+/// is known from now on, also to the listeners of a refused client.
+fn asks(state: f64, link: OwnerLink, field: &str, name: Option<&str>) -> f64 {
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(state);
+    if let Some(name) = name {
+        p::record_set(state.get(), "servername", events::string(name));
+        with_accepted(link, |accepted| accepted.asked(name));
+    }
+    let callback = scope.root_nanbox(p::record_get(state.get(), field));
+    p::record_set(state.get(), field, p::undefined());
+    callback.get()
+}
+
+/// Whether the handshake goes on.
+fn ask_protocol(owner: f64, link: OwnerLink, name: Option<&str>, offered: &[Vec<u8>]) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let callback = asks(socket::state(owner.get()), link, ALPN_CALLBACK, name);
+    // SAFETY: both are live values, which the callee roots.
+    let chosen = match unsafe { crate::ask_protocol(callback, owner.get(), name, offered) } {
+        Ok(chosen) => chosen,
+        Err(thrown) => {
+            // Without an alert, as in Node.
+            socket::destroy(owner.get(), thrown);
+            return false;
+        }
+    };
+    if chosen.is_none() {
+        // SAFETY: a callback-free use of a projected payload.
+        let layer = unsafe { p::socket_ptr(link).ok().map(|it| &mut (*it).ext.tls) };
+        if let Some(asking) = layer.and_then(|it| it.as_mut()?.asking.as_mut()) {
+            asking.refused();
+        }
+    }
+    with_accepted(link, |accepted| accepted.answer_protocol(chosen)).is_some()
+}
+
+/// `socket.setKeyCert(context)`. It changes a client of a server until its
+/// handshake starts, and nothing on a client socket.
+pub fn set_key_cert(
+    socket: f64,
+    options: crate::ServerOptions,
+) -> Result<(), crate::server_tls::OptionError> {
+    let link = socket::transport_link(socket).ok();
+    let set = link.and_then(|link| {
+        with_accepted(link, |accepted| {
+            options.key_cert(true)?;
+            accepted.set_key_cert(options.clone())
+        })
+    });
+    set.unwrap_or_else(|| options.key_cert(false).map(drop))
+}
+
+fn ask_name(owner: f64, link: OwnerLink, name: &str) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let state = socket::state(owner.get());
+    let callback = scope.root_nanbox(asks(state, link, SNI_CALLBACK, Some(name)));
     let info = perry_ffi::js_function_info!(answered, 2; with_flags(perry_ffi::FN_BUILTIN));
     let answer = perry_ffi::alloc_closure(info, 1);
     // SAFETY: the fresh closure has one capture slot; nothing allocates before
@@ -760,18 +838,8 @@ unsafe extern "C" fn answered(
             return p::undefined();
         }
     };
-    let _account = p::AccountSocket(link);
-    // SAFETY: the projection ends before the drive, which can run JS.
-    let started = unsafe {
-        p::socket_ptr(link).ok().and_then(|payload| {
-            let layer = (*payload).ext.tls.as_mut()?;
-            let sent = layer.asking.take()?.sent();
-            layer.session.receive(&sent);
-            Some(layer.drive)
-        })
-    };
-    if let Some(drive) = started {
-        drive(owner.get(), false);
+    if let Some(next) = next_question(link) {
+        follow(owner.get(), link, next, false);
     }
     p::undefined()
 }
@@ -781,12 +849,15 @@ fn waits(link: OwnerLink) -> bool {
     // SAFETY: a callback-free read of a projected payload.
     unsafe { p::socket_ptr(link) }.is_ok_and(|payload| {
         let layer = unsafe { (*payload).ext.tls.as_ref() };
-        layer.is_some_and(|layer| layer.asking.is_some())
+        layer.is_some_and(|layer| layer.asking.as_ref().is_some_and(|it| it.owes_name()))
     })
 }
 
 /// `f` neither allocates in the JS heap nor runs JS.
-fn with_accepted<R>(link: OwnerLink, f: impl FnOnce(&crate::Accepted) -> R) -> Option<R> {
+fn with_accepted<R>(
+    link: OwnerLink,
+    f: impl FnOnce(&std::sync::Arc<crate::Accepted>) -> R,
+) -> Option<R> {
     // SAFETY: the payload is live and `f` keeps nothing of it.
     let layer = unsafe { (*p::socket_ptr(link).ok()?).ext.tls.as_ref() }?;
     layer.session.accepted().map(f)

@@ -125,15 +125,15 @@ fn undefined() -> f64 {
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-unsafe fn is_truthy(value: f64) -> bool {
+pub(super) unsafe fn is_truthy(value: f64) -> bool {
     unsafe extern "C" {
         fn js_is_truthy(value: f64) -> i32;
     }
     unsafe { js_is_truthy(value) != 0 }
 }
 
-/// The second value is the `SNICallback`, not rooted.
-pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64) {
+/// The second value is the `SNICallback` and the `ALPNCallback`, not rooted.
+pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, [f64; 2]) {
     let scope = TransientRootScope::enter();
     // SAFETY: the copy is rooted at once, and lives as long as `get`.
     let options = scope.root_nanbox(unsafe { own_options(options) });
@@ -179,7 +179,7 @@ pub(super) fn configure(options: f64, set: impl Fn(&str, f64)) -> (HttpsTls, f64
         certificate_cn: perry_ext_net::certificate_common_name(&config.certificate()),
         config,
     };
-    (tls, sni_callback.get())
+    (tls, [sni_callback.get(), callback.get()])
 }
 
 /// The wire format, which `server.ALPNProtocols` shows.
@@ -215,7 +215,7 @@ pub(super) unsafe extern "C" fn handshake(
     let on_secure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(secure, 0), 0);
     net::once(socket.get(), "secure", object::value(on_secure as i64));
     if config.asks() {
-        net::set_sni_callback(socket.get(), object::sni_callback(server.get()));
+        net::set_server_callbacks(socket.get(), object::tls_callbacks(server.get()));
     }
     if let Err(message) = net::install_server_tls(socket.get(), &config) {
         net::destroy_error(socket.get(), "ERR_TLS_HANDSHAKE_FAILED", &message);
