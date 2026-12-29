@@ -5956,17 +5956,6 @@ pub(crate) unsafe fn object_shape_record(
     shape_record_of_receiver((object_shape_stamp(obj)).0)
 }
 
-/// Whether `obj` is dead and its shape record is gone. A walk over objects that
-/// may be dead must skip it: on Windows a given back page faults on read, where
-/// elsewhere it reads as an absent record and the object shows no slot.
-#[inline]
-pub(crate) unsafe fn object_shape_row_faults(obj: *const crate::object::ObjectHeader) -> bool {
-    cfg!(windows) && {
-        let word = object_shape_stamp(obj);
-        word.0 != 0 && shape_record_for_word(word).is_none()
-    }
-}
-
 #[inline]
 pub(crate) unsafe fn object_layout_stamp(obj: *const crate::object::ObjectHeader) -> LayoutWord {
     object_shape_descriptor(obj)

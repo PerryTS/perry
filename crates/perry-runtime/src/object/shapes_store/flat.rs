@@ -421,7 +421,8 @@ mod reservation_floor_tests {
     }
 }
 
-#[cfg(test)]
+/// Not on Windows, where a retired page is not readable: see [`RESERVATION_READABLE`].
+#[cfg(all(test, not(windows)))]
 mod retired_page_tests {
     use super::*;
 
@@ -445,8 +446,7 @@ mod retired_page_tests {
     }
 
     /// A retired page reads as absent, and the same page can be committed and
-    /// written again afterwards. Not on Windows: see [`RESERVATION_READABLE`].
-    #[cfg(not(windows))]
+    /// written again afterwards.
     #[test]
     fn a_retired_page_reads_zero_and_commits_again() {
         let mut region = Region::new();

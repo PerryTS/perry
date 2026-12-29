@@ -491,7 +491,7 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
             return;
         }
         if crate::gc_type_is_object!((*header).obj_type)
-            && crate::object::shapes::object_shape_row_faults(hp.add(GC_HEADER_SIZE).cast())
+            && super::remembered::object_shape_row_faults(hp.add(GC_HEADER_SIZE).cast())
         {
             return;
         }
