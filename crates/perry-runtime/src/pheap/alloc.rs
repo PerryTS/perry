@@ -85,7 +85,11 @@ pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
         *pg.mark(i >> 6) |= 1u64 << (i & 63);
         *pg.age(i >> 6) |= 1u64 << (i & 63);
     }
-    heap().old_bytes += pg.cell_words() * 8;
+    let h = heap();
+    let bytes = pg.cell_words() * 8;
+    h.old_bytes += bytes;
+    // Its run was charged to the young window: an old cell is no part of it.
+    h.young_bytes = h.young_bytes.saturating_sub(bytes);
     crate::gc::trigger_watermark::retire_trigger_watermark(); // A trigger input moved
     c
 }
@@ -200,6 +204,7 @@ fn refill_slow(id: usize) {
                     (*st).limit = hb + e * bytes;
                     pg.set_scan(e);
                     h.young_bytes += (e - s) * bytes;
+                    h.born += (e - s) * bytes;
                     // With young collections on, the trigger reads `young_bytes`
                     // live against its watermark; only the control arm's reading
                     // (old + young as one number) moves here.
@@ -246,6 +251,7 @@ pub fn retire_all() {
             let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
             let s = ((*st).offset - hb) / bytes;
             h.young_bytes = h.young_bytes.saturating_sub((*st).limit - (*st).offset);
+            h.born -= (*st).limit - (*st).offset;
             // Slots from `s` on were never handed out, so the page's cursor
             // may go back to it.
             pg.set_scan(s);

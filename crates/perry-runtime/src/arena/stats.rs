@@ -291,39 +291,20 @@ pub(crate) fn arena_free_list_bytes() -> usize {
     arena_free_bytes()
 }
 
-/// Cumulative successful arena bytes, including synchronized generated bumps
-/// and reused holes. Collector bytes are included here and removed by the pacer.
 /// [`allocation_totals`] per arena: young, old, longlived, survivor 0, 1
-/// (LIFE I2 A reconciliation; instrumented runtime only).
+/// (LIFE I2 A reconciliation; instrumented runtime only). The page heap is one
+/// arena: its births are the first row.
 #[cfg(perry_gc_instruments)]
 pub(crate) fn allocation_totals_by_arena() -> [(usize, usize); 5] {
-    let get = |arena: &super::block::ArenaCell| unsafe {
-        let arena = &*arena.get();
-        (arena.allocated_bytes, arena.large_allocated_bytes)
-    };
-    [
-        ARENA.with(get),
-        OLD_ARENA.with(get),
-        LONGLIVED_ARENA.with(get),
-        SURVIVOR_ARENA_0.with(get),
-        SURVIVOR_ARENA_1.with(get),
-    ]
+    [allocation_totals(), (0, 0), (0, 0), (0, 0), (0, 0)]
 }
 
+/// Cumulative bytes born, and the share of large objects: every cell is a
+/// page-heap cell (`pheap::born_bytes`). A reading, not a counter update on
+/// the inline allocation path. Collector births are included here and removed
+/// by the pacer.
 pub(crate) fn allocation_totals() -> (usize, usize) {
-    let mut bytes = 0usize;
-    let mut large = 0usize;
-    let mut add = |arena: &super::block::ArenaCell| unsafe {
-        let arena = &*arena.get();
-        bytes = bytes.saturating_add(arena.allocated_bytes);
-        large = large.saturating_add(arena.large_allocated_bytes);
-    };
-    ARENA.with(&mut add);
-    OLD_ARENA.with(&mut add);
-    LONGLIVED_ARENA.with(&mut add);
-    SURVIVOR_ARENA_0.with(&mut add);
-    SURVIVOR_ARENA_1.with(&mut add);
-    (bytes, large)
+    crate::pheap::born_bytes()
 }
 
 /// The young occupancy: the bytes handed to the page heap's allocation states

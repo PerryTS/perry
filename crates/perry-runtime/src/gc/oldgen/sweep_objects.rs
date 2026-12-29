@@ -547,6 +547,9 @@ impl ArenaSweepObjectsState {
         self.freed_bytes = self.freed_bytes.saturating_add(paged.freed_bytes);
         self.dead_objects = self.dead_objects.saturating_add(paged.dead_objects);
         self.arena_live_bytes = self.arena_live_bytes.saturating_add(paged.live_bytes);
+        self.arena_large_live_bytes = self
+            .arena_large_live_bytes
+            .saturating_add(paged.large_live_bytes);
     }
 
     pub(super) fn maybe_print_diag(&self) {

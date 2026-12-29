@@ -117,6 +117,14 @@ struct Heap {
     /// No page below this address is free.
     pool_hint: usize,
     young_bytes: usize,
+    /// Every byte handed out to an allocation state or as a large run, never
+    /// taken back by a collection, and the share of large objects
+    /// ([`large_share`]). Both move only where a run is opened or closed;
+    /// [`born_bytes`] is the exact reading.
+    born: usize,
+    born_large: usize,
+    /// Bytes of the large objects the last full collection kept ([`large_share`]).
+    large_after_full: usize,
     young_budget: usize,
     /// A state was refilled by an entry that never
     /// collects (`js_layarea_refill`); the next collecting entry asks the
@@ -454,6 +462,9 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     mode: Mode::Idle,
     pool_hint: 0,
     young_bytes: 0,
+    born: 0,
+    born_large: 0,
+    large_after_full: 0,
     young_budget: usize::MAX,
     trigger_owed: false,
     old_bytes: 0,
@@ -910,6 +921,38 @@ pub fn young_bytes_since_gc() -> usize {
     heap().young_bytes
 }
 
+/// The bytes of a run of `pages` pages that count as a large object: all of
+/// them when its cell is above main's large-object size, else none.
+#[inline]
+fn large_share(pages: usize) -> usize {
+    let bytes = pages * PAGE;
+    if bytes > crate::gc::LARGE_OBJECT_THRESHOLD_BYTES {
+        bytes
+    } else {
+        0
+    }
+}
+
+/// Bytes at the end of the open runs that no birth has taken yet.
+fn open_bytes() -> usize {
+    (0..STATES)
+        .map(|id| unsafe { (*state(id)).limit - (*state(id)).offset })
+        .sum()
+}
+
+/// `(bytes, large)`: every byte born on this thread's heap, and the share of
+/// large objects. Monotonic: opening a run adds what [`open_bytes`] takes
+/// off, and closing one gives both back.
+pub fn born_bytes() -> (usize, usize) {
+    let h = heap();
+    (h.born - open_bytes(), h.born_large)
+}
+
+/// Bytes of the large objects the last full collection kept.
+pub fn large_bytes_after_full() -> usize {
+    heap().large_after_full
+}
+
 /// Bytes of old cells (cell sizes; whole pages for large runs).
 pub fn old_bytes() -> usize {
     heap().old_bytes
@@ -1125,6 +1168,8 @@ pub fn thread_exit() {
     h.old_bytes = 0;
     h.old_after_full = 0;
     h.committed = 0;
+    h.born -= open_bytes();
+    h.large_after_full = 0;
     for id in 0..STATES {
         unsafe { *state(id) = EMPTY };
     }

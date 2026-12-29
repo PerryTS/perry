@@ -33,6 +33,8 @@ use super::{GC_HEADER_SIZE, GcHeader};
 pub(in crate::gc) struct PagedFullStats {
     pub(in crate::gc) freed_bytes: u64,
     pub(in crate::gc) live_bytes: u64,
+    /// The large objects among `live_bytes`; a full collection's reading.
+    pub(in crate::gc) large_live_bytes: u64,
     pub(in crate::gc) dead_objects: u64,
 }
 
@@ -43,6 +45,7 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
         return PagedFullStats {
             freed_bytes: 0,
             live_bytes: 0,
+            large_live_bytes: 0,
             dead_objects: 0,
         };
     }
@@ -70,6 +73,7 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,
+        large_live_bytes: crate::pheap::large_bytes_after_full() as u64,
         dead_objects,
     }
 }
@@ -424,6 +428,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     PagedFullStats {
         freed_bytes: before.saturating_sub(live) as u64,
         live_bytes: live as u64,
+        large_live_bytes: 0,
         dead_objects,
     }
 }
