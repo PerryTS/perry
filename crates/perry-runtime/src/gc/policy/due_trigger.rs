@@ -66,10 +66,6 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             "GC_BUDGETED_STEP_ACTIVE",
             GC_BUDGETED_STEP_ACTIVE.slot_index(),
         ),
-        (
-            "OLD_GEN_IN_USE_BYTES",
-            crate::arena::old_gen_in_use_bytes_slot_index(),
-        ),
         ("OLD_FREE_BYTES", super::old_free_bytes_slot_index()),
         (
             "OLD_FREE_FORGOTTEN_BYTES",

@@ -95,8 +95,6 @@ mod tests_promoted_runs;
 pub(crate) use allocators::{
     inactive_survivor_index, with_survivor_arena, with_survivor_arena_mut,
 };
-#[cfg(test)]
-pub(crate) use block::old_gen_in_use_bytes_slot_index;
 pub(crate) use block::{
     ACTIVE_SURVIVOR, ARENA, ARENA_TOTAL_BYTES, Arena, ArenaBlock, ArenaBlockRelease, BLOCK_SIZE,
     FRESH_GENERAL_BLOCK_MIN_USED_BYTES, INLINE_STATE, LONGLIVED_ARENA, OBJECT_START_SHIFT,
