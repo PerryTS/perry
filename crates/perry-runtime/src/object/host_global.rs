@@ -90,7 +90,7 @@ pub(crate) fn invoke_function(target: f64, receiver: f64, arguments: &[f64]) -> 
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let receiver = unsafe { super::host_objects::root_native_callback_value(&scope, receiver) };
-    let roots: Vec<_> = arguments
+    let roots: crate::gc::RootedSlice<'_> = arguments
         .iter()
         .map(|&arg| unsafe { super::host_objects::root_native_callback_value(&scope, arg) })
         .collect();

@@ -663,9 +663,9 @@ pub extern "C" fn js_cluster_disconnect(callback: f64) -> f64 {
             .worker_bits_by_id
             .iter()
             .map(|&(_, bits)| scope.root_nanbox_u64(bits))
-            .collect::<Vec<_>>()
+            .collect::<crate::gc::RootedSlice>()
     });
-    for worker in workers {
+    for worker in workers.iter() {
         // Worker.prototype owns disconnect. Its receiver identifies the IPC channel.
         unsafe {
             crate::runtime_state_key!(b"disconnect").call_value(

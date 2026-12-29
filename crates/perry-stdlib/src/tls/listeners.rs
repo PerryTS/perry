@@ -2,7 +2,7 @@
 
 use super::*;
 use perry_runtime::closure::{JsThis, call_value};
-use perry_runtime::gc::RuntimeHandleScope;
+use perry_runtime::gc::{RootedSlice, RuntimeHandleScope};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -297,7 +297,9 @@ fn remove_fired(handle: i64, name: &EventName, fired: &Arc<AtomicBool>) {
 
 pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
-    // Snapshot before invoking JS: a listener changes the next emit only.
+    // Snapshot before invoking JS: a listener changes the next emit only, and
+    // one it removes is still rooted here.
+    let mut held = RootedSlice::new();
     let callbacks: Vec<_> = {
         let all = listeners().lock().unwrap();
         let Some(event) = all
@@ -306,7 +308,11 @@ pub(super) unsafe fn emit(handle: i64, name: &EventName, args: &[f64]) -> bool {
         else {
             return false;
         };
-        let root = |l: &Listener| scope.root_nanbox_f64(js_nanbox_pointer(l.callback));
+        let mut root = |l: &Listener| {
+            scope
+                .root_nanbox_f64(js_nanbox_pointer(l.callback))
+                .held(&mut held)
+        };
         let once = |l: &Listener| l.once.then(|| l.fired.clone());
         event.listeners.iter().map(|l| (root(l), once(l))).collect()
     };

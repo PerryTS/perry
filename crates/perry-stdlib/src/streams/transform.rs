@@ -178,8 +178,8 @@ pub unsafe extern "C" fn js_transform_stream_new_from_transformer_object(
     let field = |name: &[u8]| {
         scope.root_nanbox_f64(stream_object_field(transformer.get_nanbox_f64(), name))
     };
-    field(b"readableType");
-    field(b"writableType");
+    let _ = field(b"readableType");
+    let _ = field(b"writableType");
     let start = field(b"start");
     new_transform_stream(
         &scope,

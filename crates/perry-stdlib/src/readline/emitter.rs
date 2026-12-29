@@ -160,12 +160,16 @@ fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
     let args: perry_runtime::gc::RootedSlice<'_> =
         args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    // A listener may remove those after it: each is rooted until the end.
+    let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let listeners: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == event);
         listeners
             .map(|l| {
                 (
-                    scope.root_raw_const_ptr(l.callback as *const ClosureHeader),
+                    scope
+                        .root_raw_const_ptr(l.callback as *const ClosureHeader)
+                        .held(&mut callbacks),
                     l.once,
                 )
             })
@@ -237,9 +241,14 @@ pub extern "C" fn js_readline_listeners(handle: i64, event: *const StringHeader)
 pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHeader) -> f64 {
     let name = string_header_to_string(event);
     let scope = RuntimeHandleScope::new();
+    let mut callbacks = perry_runtime::gc::RootedSlice::new();
     let listeners: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == name.as_str());
-        let root = |l: &events::Listener| scope.root_raw_const_ptr(l.callback as *const u8);
+        let mut root = |l: &events::Listener| {
+            scope
+                .root_raw_const_ptr(l.callback as *const u8)
+                .held(&mut callbacks)
+        };
         listeners.map(|l| (root(l), l.once)).collect()
     })
     .unwrap_or_default();
