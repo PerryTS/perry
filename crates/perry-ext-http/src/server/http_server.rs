@@ -909,6 +909,7 @@ pub(super) unsafe fn listen_http_server(
             resolved,
             ipv6_only,
             rr_inject: cfg!(unix) && rr && resolved.is_some(),
+            #[cfg(unix)]
             address_type,
         };
 
@@ -975,8 +976,8 @@ struct ListenPlan {
     /// A SCHED_RR worker whose primary answered: the primary owns the socket
     /// and passes accepted descriptors instead of this worker binding.
     rr_inject: bool,
-    /// 4 or 6; keys the primary's descriptor channel (unix only).
-    #[cfg_attr(not(unix), allow(dead_code))]
+    /// 4 or 6; keys the primary's descriptor channel.
+    #[cfg(unix)]
     address_type: i32,
 }
 
@@ -1864,5 +1865,5 @@ fn _force_link_helpers(v: f64) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "server/upgrade_tests.rs"]
+#[path = "http_server/upgrade_tests.rs"]
 mod upgrade_tests;

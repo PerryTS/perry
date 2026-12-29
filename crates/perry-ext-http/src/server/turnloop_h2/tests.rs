@@ -126,10 +126,12 @@ fn bodyless_responses_are_recognized() {
 /// unclamped request would be telling JS something the peer was never told.
 #[test]
 fn advertised_settings_report_the_clamped_values() {
-    let mut requested = Http2SettingsState::default();
-    requested.max_concurrent_streams = u32::MAX;
-    requested.max_frame_size = 1024;
-    requested.max_header_list_size = 16;
+    let requested = Http2SettingsState {
+        max_concurrent_streams: u32::MAX,
+        max_frame_size: 1024,
+        max_header_list_size: 16,
+        ..Default::default()
+    };
     let out = advertised_settings(&requested, Role::Server);
     assert_eq!(out.max_concurrent_streams, 128);
     assert_eq!(out.max_frame_size, 16_384);
@@ -144,13 +146,17 @@ fn advertised_settings_report_the_clamped_values() {
 #[test]
 fn clamped_stream_limits_are_constructible() {
     for requested in [0u32, 1, 100, u32::MAX] {
-        let mut settings = Http2SettingsState::default();
-        settings.max_concurrent_streams = requested;
+        let settings = Http2SettingsState {
+            max_concurrent_streams: requested,
+            ..Default::default()
+        };
         let advertised = advertised_settings(&settings, Role::Server);
-        let mut limits = Limits::default();
-        limits.streams = advertised.max_concurrent_streams as usize;
-        limits.frame_size = advertised.max_frame_size as usize;
-        limits.header_list = advertised.max_header_list_size as usize;
+        let limits = Limits {
+            streams: advertised.max_concurrent_streams as usize,
+            frame_size: advertised.max_frame_size as usize,
+            header_list: advertised.max_header_list_size as usize,
+            ..Default::default()
+        };
         Connection::new(Role::Server, limits)
             .unwrap_or_else(|e| panic!("streams={requested} rejected: {}", e.code));
     }

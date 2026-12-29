@@ -138,7 +138,7 @@
       "why": "Set of (issuing AgentId u64, ClientRequest registry Handle i64) routing identities. mark_request inserts only Outbound.request_handle returned by perry-ffi register_handle; neither component is a GC heap address or NaN-boxed value. Request/response callbacks and actual Socket values remain in app records visited and rewritten by root_scanner::scan_http_roots. Per-agent retirement removes these scalar identities."
     },
     {
-      "file": "crates/perry-ext-http/src/server/server.rs",
+      "file": "crates/perry-ext-http/src/server/http_server.rs",
       "name": "TURNLOOP_UPGRADES",
       "verdict": "not_a_gc_pointer",
       "why": "turnloop P5. `HttpPendingUpgrade` carries only handle ids (i64) and an owned `Vec<u8>` of the bytes that followed the request head — no NaN-boxed value and no heap pointer. Carrying ids rather than closure addresses is deliberate: #8082 showed that a snapshot parked in a queue goes stale across a moving collection, so the dispatcher re-reads the listeners from the server handle, whose side tables scan_http_server_roots does rewrite."

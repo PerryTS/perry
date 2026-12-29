@@ -33,9 +33,7 @@ pub(crate) fn emit_for_each(
     let outer_indent = "    ".repeat(depth);
     let (param_name, body_str) = match (param_id, body_expr) {
         (Some(pid), Some(body)) => {
-            let shadowed = walk.arkts_locals.insert(pid, "__item".to_string());
-            let inner = emit_widget(&body, depth + 1, walk, None);
-            walk.leave_item_scope(pid, shadowed);
+            let inner = walk.emit_item(pid, &body, depth + 1);
             ("__item".to_string(), inner)
         }
         _ => (

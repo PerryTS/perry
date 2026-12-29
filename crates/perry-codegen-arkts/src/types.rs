@@ -110,12 +110,15 @@ pub(crate) struct HarvestWalk<'a> {
 }
 
 impl HarvestWalk<'_> {
-    /// Ends the scope of a `ForEach` item: `shadowed` is what `arkts_locals` held before it.
-    pub(crate) fn leave_item_scope(&mut self, item: LocalId, shadowed: Option<String>) {
+    /// Emits `body` with the closure parameter `item` in scope under the name `__item`.
+    pub(crate) fn emit_item(&mut self, item: LocalId, body: &Expr, depth: usize) -> String {
+        let shadowed = self.arkts_locals.insert(item, "__item".to_string());
+        let widget = crate::emit_widget(body, depth, self, None);
         match shadowed {
             Some(name) => self.arkts_locals.insert(item, name),
             None => self.arkts_locals.remove(&item),
         };
+        widget
     }
 }
 

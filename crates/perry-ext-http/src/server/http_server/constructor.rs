@@ -326,7 +326,7 @@ pub(super) fn with_options<R>(
     let delay = optional_number(delay.get(), "options.keepAliveInitialDelay").unwrap_or(0.0);
     let high_water = optional_number(high_water.get(), "options.highWaterMark");
     let high_water = high_water
-        .filter(|n| !(*n < 0.0))
+        .filter(|n| *n >= 0.0 || n.is_nan())
         .unwrap_or_else(|| unsafe { js_node_stream_get_default_hwm(undefined) });
     let delay = ((delay.max(0.0) / 1000.0).trunc() % 4294967296.0) as u32 as i32 as f64;
     receiver.set("_connections", 0.0);
