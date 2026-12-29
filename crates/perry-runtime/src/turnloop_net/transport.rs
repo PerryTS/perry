@@ -542,9 +542,7 @@ pub unsafe fn tcp_listen(
     idle_or(c, "listen")?;
     with_driver(|driver| {
         let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, &opts)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);

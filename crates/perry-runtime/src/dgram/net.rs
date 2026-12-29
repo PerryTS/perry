@@ -451,8 +451,9 @@ fn open_udp_socket(
     if reuse_addr {
         configure_reuse_addr(&socket)?;
     }
-    if address.is_ipv6() && ipv6_only {
-        socket.set_only_v6(true)?;
+    // Windows makes the socket IPv6-only, the other systems do not.
+    if address.is_ipv6() {
+        socket.set_only_v6(ipv6_only)?;
     }
     socket.bind(&SockAddr::from(address))?;
     Ok(socket.into())

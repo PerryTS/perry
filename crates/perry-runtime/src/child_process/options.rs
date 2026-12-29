@@ -501,8 +501,8 @@ pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn cp_stdio_from_fd(_fd: i32) -> Stdio {
-    Stdio::null()
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
+    crate::fs::try_clone_registered_fd(fd).map_or_else(Stdio::null, Stdio::from)
 }
 
 /// Default shell for `{ shell: true }` (`shell: "<path>"` overrides it).

@@ -383,10 +383,11 @@ fn resolve_file(path: &std::path::Path) -> Option<std::path::PathBuf> {
                 component => normalized.push(component.as_os_str()),
             }
         }
-        let key = normalized.to_string_lossy();
+        // A virtual path has `/` on every system.
+        let key = normalized.to_string_lossy().replace('\\', "/");
         return (crate::embedded::is_virtual_path(&key)
             && crate::embedded::lookup_text_module(&key).is_some())
-        .then_some(normalized);
+        .then(|| std::path::PathBuf::from(key));
     }
     if let Some(found) = resolve_file_candidate(path) {
         return Some(found);

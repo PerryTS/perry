@@ -277,8 +277,9 @@ catch (error) { console.log((error as any).code); }
     );
     let relocated_dir = tempfile::tempdir().expect("relocation tempdir");
     let relocated = relocated_dir.path();
-    let moved = relocated.join("app");
-    std::fs::rename(&output, &moved).expect("relocate executable");
+    let app = format!("app{}", std::env::consts::EXE_SUFFIX);
+    let moved = relocated.join(&app);
+    std::fs::rename(root.join(&app), &moved).expect("relocate executable");
     drop(dir);
     let run = Command::new(&moved)
         .current_dir(&relocated)

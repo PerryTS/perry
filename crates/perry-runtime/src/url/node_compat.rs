@@ -368,6 +368,9 @@ pub(crate) fn file_url_to_path_bytes(url_f64: f64, windows: bool) -> Vec<u8> {
     };
     let pathname = pathname.split(['?', '#']).next().unwrap_or_default();
 
+    if cfg!(windows) && host.is_empty() && crate::embedded::is_virtual_path(pathname) {
+        return decode_file_url_pathname_bytes_posix(pathname);
+    }
     if windows {
         // Win32: a non-empty/non-localhost host is a UNC share `\\host\path`.
         let mut decoded = decode_file_url_pathname_bytes_win32(pathname);

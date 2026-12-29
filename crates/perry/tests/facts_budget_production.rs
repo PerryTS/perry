@@ -298,7 +298,15 @@ fn a_debug_build_past_the_budget_is_the_facts_off_build() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        (std::fs::read(dir.path().join(exe)).unwrap(), err)
+        (
+            std::fs::read(
+                dir.path()
+                    .join(exe)
+                    .with_extension(std::env::consts::EXE_EXTENSION),
+            )
+            .unwrap(),
+            err,
+        )
     };
     let (own, own_err) = build("own", &[], &[]);
     let (unlimited, _) = build("unlimited", &[], &["--facts-budget", "unlimited"]);
@@ -328,7 +336,12 @@ fn past_the_memory_limit_the_build_finishes_without_facts() {
         let err = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(out.status.success(), "{exe}: {err}");
         assert_eq!(run(dir.path(), exe), "333300\n");
-        let bytes = std::fs::read(dir.path().join(exe)).unwrap();
+        let bytes = std::fs::read(
+            dir.path()
+                .join(exe)
+                .with_extension(std::env::consts::EXE_EXTENSION),
+        )
+        .unwrap();
         (bytes, err)
     };
     let (full, err) = build("full", &[], &[]);

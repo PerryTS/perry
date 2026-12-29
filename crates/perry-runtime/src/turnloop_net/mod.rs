@@ -516,6 +516,60 @@ pub(crate) fn listen_opts(backlog: u32, reuse_port: bool, nodelay: bool) -> List
     }
 }
 
+/// The listening socket of `addr`.
+pub(crate) fn open_listener(
+    driver: &mut turnloop::Loop,
+    addr: SocketAddr,
+    opts: &ListenOpts,
+) -> NetResult<Handle> {
+    // turnloop binds an IPv6 listener as the system makes it, which on Windows
+    // refuses IPv4 peers. A server on `::` serves both families under Node.
+    #[cfg(windows)]
+    if addr.is_ipv6() && !opts.reuse_port.is_enabled() {
+        return dual_stack_socket(addr, opts)
+            .map_err(Error::from)
+            .and_then(turnloop::Detached::from_socket)
+            .and_then(|listener| driver.attach(listener, transport::LINK_NULL))
+            .map_err(|e| map_error(e, "listen"));
+    }
+    driver
+        .tcp_listen(addr, opts)
+        .map_err(|e| map_error(e, "listen"))
+}
+
+#[cfg(windows)]
+fn dual_stack_socket(addr: SocketAddr, opts: &ListenOpts) -> std::io::Result<AdoptedSocket> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{SO_EXCLUSIVEADDRUSE, SOL_SOCKET, setsockopt};
+
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV6,
+        socket2::Type::STREAM,
+        Some(socket2::Protocol::TCP),
+    )?;
+    // Fails only on a host without IPv4, where there is nothing to share.
+    let _ = socket.set_only_v6(false);
+    let exclusive = 1i32;
+    // SAFETY: a live socket and an initialized integer option.
+    let set = unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            SOL_SOCKET,
+            SO_EXCLUSIVEADDRUSE,
+            (&raw const exclusive).cast(),
+            size_of::<i32>() as i32,
+        )
+    };
+    if set != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // An accepted socket inherits the option from its listener.
+    socket.set_tcp_nodelay(opts.accept_defaults.nodelay)?;
+    socket.bind(&addr.into())?;
+    socket.listen(opts.backlog.min(i32::MAX as u32) as i32)?;
+    Ok(socket.into())
+}
+
 /// Returns the *actual* local address, which is what `server.address()` must
 /// report after a `listen(0)` ephemeral bind.
 pub fn tcp_listen(
@@ -528,9 +582,7 @@ pub fn tcp_listen(
 ) -> NetResult<SocketAddr> {
     with_driver(|driver| {
         let opts = listen_opts(backlog, reuse_port, nodelay);
-        let handle = driver
-            .tcp_listen(addr, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+        let handle = open_listener(driver, addr, &opts)?;
         let local = driver.local_addr(handle).unwrap_or(addr);
         let mut entry = Entry::new(handle, subsystem, true);
         entry.local = Some(local);

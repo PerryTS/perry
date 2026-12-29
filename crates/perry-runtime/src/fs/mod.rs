@@ -2009,10 +2009,8 @@ pub(crate) unsafe fn js_fs_symlink_result(
         Some(s) => s,
         None => return Ok(()),
     };
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let res = crate::agent_state::fs::symlink(&target, &path);
-    #[cfg(windows)]
-    let res = crate::agent_state::fs::symlink_file(&target, &path);
     #[cfg(target_os = "wasi")]
     let res = std::os::wasi::fs::symlink_path(&target, &path);
     match res {

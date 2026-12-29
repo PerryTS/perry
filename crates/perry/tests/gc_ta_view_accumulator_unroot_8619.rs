@@ -121,7 +121,7 @@ const GC_ENV_OVERRIDES: &[&str] = &[
 fn compile(dir: &std::path::Path, nbc: Option<&str>) -> PathBuf {
     let entry = dir.join("main.ts");
     let label = nbc.unwrap_or("default");
-    let output = dir.join(format!("bin_nbc_{label}"));
+    let output = dir.join(format!("bin_nbc_{label}{}", std::env::consts::EXE_SUFFIX));
     std::fs::write(&entry, SOURCE).expect("write entry");
     let mut cmd = Command::new(perry_bin());
     cmd.current_dir(dir)
