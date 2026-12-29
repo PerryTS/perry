@@ -1,26 +1,6 @@
 {
   "scope": "Production runtime, stdlib, ffi and perry-ext-* source exports across all features/targets. Existing feature-gated alternate providers and fallback stubs; #10678. New symbols/providers and stale records fail; baseline cannot rise against PR base.",
   "duplicates": {
-    "js_argon2_hash": [
-      "crates/perry-ext-argon2/src/lib.rs",
-      "crates/perry-stdlib/src/argon2.rs"
-    ],
-    "js_argon2_hash_sync": [
-      "crates/perry-ext-argon2/src/lib.rs",
-      "crates/perry-stdlib/src/argon2.rs"
-    ],
-    "js_argon2_needs_rehash": [
-      "crates/perry-ext-argon2/src/lib.rs",
-      "crates/perry-stdlib/src/argon2.rs"
-    ],
-    "js_argon2_verify": [
-      "crates/perry-ext-argon2/src/lib.rs",
-      "crates/perry-stdlib/src/argon2.rs"
-    ],
-    "js_argon2_verify_sync": [
-      "crates/perry-ext-argon2/src/lib.rs",
-      "crates/perry-stdlib/src/argon2.rs"
-    ],
     "js_blob_new": [
       "crates/perry-runtime/src/stdlib_stubs.rs",
       "crates/perry-stdlib/src/fetch_blob.rs"

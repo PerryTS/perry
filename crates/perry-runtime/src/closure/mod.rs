@@ -128,7 +128,7 @@ pub use v8_stubs::{
     js_new_from_handle, js_new_instance, js_runtime_init, js_set_property,
 };
 
-pub use v8_stubs::{js_argon2_hash_options, js_sharp_negate, js_sharp_quality, js_sharp_to_format};
+pub use v8_stubs::{js_sharp_negate, js_sharp_quality, js_sharp_to_format};
 
 #[cfg(test)]
 pub(crate) use alloc::{

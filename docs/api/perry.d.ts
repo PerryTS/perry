@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2183 entries across 104 modules
+// Coverage: 2187 entries across 104 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -134,9 +134,17 @@ declare module "@perryts/pdf" {
 
 declare module "argon2" {
   /** stdlib */
-  export function hash(password: string): any;
+  export const argon2d: any;
   /** stdlib */
-  export function verify(hash: string, password: string): any;
+  export const argon2i: any;
+  /** stdlib */
+  export const argon2id: any;
+  /** stdlib */
+  export function hash(password: any, options?: any): any;
+  /** stdlib */
+  export function needsRehash(digest: string, options?: any): boolean;
+  /** stdlib */
+  export function verify(digest: string, password: any, options?: any): any;
 }
 
 declare module "assert" {
