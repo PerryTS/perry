@@ -25,14 +25,16 @@ const byName = (o: any, name: string, ...args: any[]): any => o[name](...args);
 // A Map: a typed receiver, `any`, spread, for-of, a computed name.
 const typedMap = getSystemErrorMap();
 const map: any = typedMap;
+// libuv gives an error its own number on Windows, which has no errno.
+const ENOENT = process.platform === "win32" ? -4058 : -2;
 let total = 0;
 for (const [name] of typedMap.values()) total += name.length;
 for (const [name] of map.values()) total -= name.length;
-for (const [code, [name]] of map) if (code === -2) console.log("map for-of:", name);
-console.log("map typed:", [...typedMap.values()].length === typedMap.size, typedMap.has(-2));
-console.log("map any:", [...map.values()].length === map.size, total, map.get(-2)[0], map.has(1));
-console.log("map iterators:", [...map.keys()].includes(-2), [...map.entries()].length === map.size);
-console.log("map by name:", byName(map, "has", -2), [...byName(map, "values")].length === map.size);
+for (const [code, [name]] of map) if (code === ENOENT) console.log("map for-of:", name);
+console.log("map typed:", [...typedMap.values()].length === typedMap.size, typedMap.has(ENOENT));
+console.log("map any:", [...map.values()].length === map.size, total, map.get(ENOENT)[0], map.has(1));
+console.log("map iterators:", [...map.keys()].includes(ENOENT), [...map.entries()].length === map.size);
+console.log("map by name:", byName(map, "has", ENOENT), [...byName(map, "values")].length === map.size);
 let seen = 0;
 map.forEach(() => seen++);
 console.log("map forEach:", seen === map.size);

@@ -280,7 +280,7 @@ impl Model {
     /// Rules that carry a value without asking its kind run
     /// as for any token. Every other rule has no model for a native-born
     /// operand: the node holds the unknown value from then on, named by
-    /// the rule (a seed `PERRY_FACTS_STOP_AT_UNKNOWN` reports).
+    /// the rule (a seed `--facts-stop-at` reports).
     pub(crate) fn native_value_apply(&mut self, n: NodeId, c: &Cons, t: Tok) {
         match *c {
             Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {

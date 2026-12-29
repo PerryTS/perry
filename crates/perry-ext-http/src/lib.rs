@@ -300,7 +300,7 @@ static HTTP_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<(u64, PendingHttpEvent
 static HTTP_GC_REGISTERED: Once = Once::new();
 
 extern "C" fn client_pump() -> i32 {
-    unsafe { js_http_process_pending() }
+    js_http_process_pending()
 }
 
 extern "C" fn client_has_active() -> i32 {
@@ -421,6 +421,10 @@ pub struct ClientRequestHandle {
     socket_snapshot: Option<perry_ffi::turnloop_net::HandleSnapshot>,
     abort_signal_bits: u64,
     abort_listener_bits: u64,
+    /// The request was made with a `signal` that was not aborted yet. Node's
+    /// abort support listens for `'error'` on such a request, so its error is
+    /// never unhandled.
+    has_signal: bool,
     /// A copy of the request's resolution options (`lookup`, `family`,
     /// `hints`, `autoSelectFamily*`), which a fresh dial passes to
     /// `Socket#connect`.
@@ -670,6 +674,7 @@ impl ClientRequestHandle {
             socket_snapshot: None,
             abort_signal_bits: 0,
             abort_listener_bits: 0,
+            has_signal: false,
             connect_options_bits: 0,
             queued_options_bits: 0,
             queued_options_merged: false,
@@ -1031,21 +1036,41 @@ unsafe fn request_common(arg: f64, callback: i64, module: &'static str, get: boo
     unsafe { open_request(arg, arg, callback.get(), module, get) }
 }
 
+/// `http.request(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `opts_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "http", false) }
 }
 
+/// `https.request(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `opts_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "https", false) }
 }
 
+/// `http.get(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `arg_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get(arg_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(arg_f64, callback_i64, "http", true) }
 }
 
+/// `https.get(target, callback)` with a URL or an options object.
+///
+/// # Safety
+/// `arg_f64` is the NaN-boxed bits of a live value of the calling agent, and
+/// `callback_i64` is 0 or the address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(arg_f64, callback_i64, "https", true) }
@@ -1071,21 +1096,37 @@ unsafe fn request_overload(args_array: i64, module: &'static str, get: bool) -> 
     }
 }
 
+/// `http.request(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "http", false) }
 }
 
+/// `https.request(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "https", false) }
 }
 
+/// `http.get(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_get_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "http", true) }
 }
 
+/// `https.get(...args)`, with every argument in one array.
+///
+/// # Safety
+/// `args_array` is the address of a live array of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
     unsafe { request_overload(args_array, "https", true) }
@@ -1098,6 +1139,9 @@ pub unsafe extern "C" fn js_https_get_overload(args_array: i64) -> Handle {
 // ------------------------------------------------------------------
 
 /// `req.write(chunk)`.
+///
+/// # Safety
+/// `body_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: f64) -> Handle {
     client_stream::write(handle, body_f64, f64::from_bits(TAG_UNDEFINED), 0);
@@ -1105,6 +1149,9 @@ pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: 
 }
 
 /// `req.end(body?)`.
+///
+/// # Safety
+/// `body_f64` is the NaN-boxed bits of a live value of the calling agent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_client_request_end(handle: Handle, body_f64: f64) -> Handle {
     client_stream::end(handle, body_f64, f64::from_bits(TAG_UNDEFINED), 0);
@@ -1290,6 +1337,10 @@ fn listener_address(callback: i64) -> i64 {
 /// `req.on(event, cb)` / `res.on(event, cb)` — register an event
 /// listener. Works on both ClientRequest and IncomingMessage handles
 /// (we try ClientRequest first, then IncomingMessage).
+///
+/// # Safety
+/// `event_ptr` is null or a live runtime string, and `callback` is 0 or the
+/// address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_on(
     handle: Handle,
@@ -1301,6 +1352,10 @@ pub unsafe extern "C" fn js_http_on(
 
 /// `req.once(event, cb)` / client `res.once(event, cb)` — register a wrapper
 /// that removes itself before invoking the original callback.
+///
+/// # Safety
+/// `event_ptr` is null or a live runtime string, and `callback` is 0 or the
+/// address of a live closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_once(
     handle: Handle,
@@ -1383,6 +1438,10 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
 }
 
 /// `req.setHeader(name, value)`; the value is the program's, as raw bits.
+///
+/// # Safety
+/// `name_ptr` is null or a live runtime string, and `value_bits` are the
+/// NaN-boxed bits of a live value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_header(
     handle: Handle,
@@ -1401,7 +1460,7 @@ pub unsafe extern "C" fn js_http_set_header(
 
 /// `req.setTimeout(ms)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
+pub extern "C" fn js_http_set_timeout(handle: Handle, ms: f64) -> Handle {
     unsafe { client_request_set_timeout_impl(handle, ms) }
 }
 
@@ -1439,9 +1498,7 @@ pub(crate) unsafe fn client_request_set_timeout_impl(handle: Handle, ms: f64) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_has_pending() -> i32 {
     if client_has_pending() {
-        unsafe {
-            js_http_process_pending();
-        }
+        js_http_process_pending();
     }
     i32::from(client_has_pending())
 }
@@ -1459,12 +1516,6 @@ mod test_async_shims;
 #[cfg(test)]
 mod test_runtime;
 
-// Suppress unused-import warnings for FFI-only types.
-#[allow(dead_code)]
-fn _force_link() -> Option<*mut ArrayHeader> {
-    None
-}
-
 // Retain server exports through release LTO/staticlib emission.
 mod force_link;
 
@@ -1474,8 +1525,7 @@ mod static_record_layout_tests {
     fn static_layout_binding_records_keep_all_declared_properties() {
         crate::test_runtime::initialize();
         let roots = perry_ffi::TransientRootScope::enter();
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record() as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0.alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -1488,8 +1538,7 @@ mod static_record_layout_tests {
                 perry_ffi::JsValue::UNDEFINED.bits()
             );
         }
-        let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0::alloc_record() as i64);
+        let record = roots.root_addr(perry_ffi::runtime_layouts::RECORD_F7_0.alloc_record() as i64);
         for slot in 0..5 {
             assert_eq!(
                 unsafe {
@@ -1503,7 +1552,7 @@ mod static_record_layout_tests {
             );
         }
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F13_0.alloc_record() as i64);
         for slot in 0..1 {
             assert_eq!(
                 unsafe {
@@ -1517,7 +1566,7 @@ mod static_record_layout_tests {
             );
         }
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F17_0.alloc_record() as i64);
         for slot in 0..7 {
             assert_eq!(
                 unsafe {

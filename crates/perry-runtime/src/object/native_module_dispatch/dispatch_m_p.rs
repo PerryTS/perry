@@ -855,7 +855,11 @@ pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_
         }
         ("process", "kill") => crate::os_hook_slots::js_process_kill(arg(0), arg(1)),
         ("process", "exit") => {
-            crate::process::js_process_exit(arg(0));
+            // A given code is assigned to `process.exitCode`, also `undefined`.
+            if args_len > 0 {
+                crate::process::js_process_exit_code_set(arg(0));
+            }
+            crate::process::js_process_exit(f64::from_bits(crate::value::TAG_UNDEFINED));
             f64::from_bits(crate::value::TAG_UNDEFINED)
         }
         ("process", "abort") => {

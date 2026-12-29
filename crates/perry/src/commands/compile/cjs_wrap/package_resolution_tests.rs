@@ -101,7 +101,7 @@ fn lazy_require_of_compiled_package_uses_resolved_path_after_sources_are_removed
         .join("index.js")
         .canonicalize()
         .expect("canonical target");
-    let target = serde_json::to_string(&target.to_string_lossy()).unwrap();
+    let target = serde_json::to_string(&perry_hir::source_remap::baked_path_of(&target)).unwrap();
     assert!(
         wrapped.contains(&format!("__perry_cjs_cache[{target}]"))
             && wrapped.contains("if (__perry_cjs_rec_0 !== undefined) {"),
@@ -139,7 +139,7 @@ fn require_resolve_static_files_return_canonical_filenames() {
         let case = format!(
             "if (specifier === {}) return {};",
             serde_json::to_string(specifier).unwrap(),
-            serde_json::to_string(&expected.to_string_lossy()).unwrap()
+            serde_json::to_string(&perry_hir::source_remap::baked_path_of(&expected)).unwrap()
         );
         assert!(
             wrapped.contains(&case),

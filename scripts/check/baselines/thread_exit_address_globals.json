@@ -1664,6 +1664,14 @@
    "why": "Caches the SymbolHeader* for Symbol.for('NextInternalRequestMeta'); registered symbols are Box::into_raw leaked allocations (symbol/constructors.rs:~104), never in a thread arena."
   },
   {
+   "file": "crates/perry-runtime/src/symbol/properties.rs",
+   "names": [
+    "FOUND"
+   ],
+   "verdict": "process_global_allocation",
+   "why": "Caches the SymbolHeader* that SYMBOL_REGISTRY holds for Symbol.for('nodejs.util.inspect.custom'); registered symbols are Box::into_raw leaked allocations (symbol/constructors.rs), never in a thread arena."
+  },
+  {
    "file": "crates/perry-runtime/src/tui/tree.rs",
    "names": [
     "REGISTRY"

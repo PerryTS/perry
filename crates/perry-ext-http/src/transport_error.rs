@@ -21,7 +21,7 @@ pub(crate) type Classified = (String, String, String, i64);
 fn fallback_errno(code: &str) -> i64 {
     #[cfg(windows)]
     {
-        return match code {
+        match code {
             "ECONNREFUSED" => -4078,
             "ETIMEDOUT" => -4039,
             "ECONNABORTED" => -4079,
@@ -30,7 +30,7 @@ fn fallback_errno(code: &str) -> i64 {
             "EHOSTUNREACH" => -4073,
             "ENETUNREACH" => -4062,
             _ => 0,
-        };
+        }
     }
     #[cfg(not(windows))]
     {
@@ -94,12 +94,15 @@ fn fallback_errno(code: &str) -> i64 {
 /// Negating the raw OS errno is correct on Linux/macOS, where libuv's errno IS
 /// the negated host errno. On Windows it is never correct — libuv uses its own
 /// `-4xxx` space — so there the code name is authoritative and the raw Winsock
-/// number is discarded.
+/// number is discarded. The number of a resolver failure is libuv's own on
+/// every system.
 fn libuv_errno(code: &str, raw: Option<i32>) -> i64 {
     #[cfg(windows)]
     {
-        let _ = raw;
-        return fallback_errno(code);
+        match fallback_errno(code) {
+            0 => raw.map_or(0, |n| -i64::from(n)),
+            errno => errno,
+        }
     }
     #[cfg(not(windows))]
     {

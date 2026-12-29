@@ -34,7 +34,7 @@ async function main(): Promise<void> {
     import(new URL("./fixtures/import_url_base/with%20space.mjs", base).href));
   console.log(spaced.name);
 
-  for (const wrong of ["file:///nowhere/at/all.ts", new URL("./fixtures/", base).href]) {
+  for (const wrong of [new URL("/nowhere/at/all.ts", base).href, new URL("./fixtures/", base).href]) {
     await report("wrong base", () =>
       import(new URL("./fixtures/import_url_base/unreached.ts", wrong).href));
   }

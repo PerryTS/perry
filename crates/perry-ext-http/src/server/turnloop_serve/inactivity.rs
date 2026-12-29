@@ -3,7 +3,7 @@
 //! node. The connection's timer serves it together with the limits of HTTP.
 
 use super::*;
-use crate::server::server::object;
+use crate::server::http_server::object;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The response that answers now, once a program uses these timeouts.

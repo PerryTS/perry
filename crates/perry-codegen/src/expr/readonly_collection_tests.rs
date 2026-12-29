@@ -209,6 +209,7 @@ fn imported_archetype() -> ImportedClass {
         has_own_constructor: true,
         constructor_has_rest: false,
         constructor_has_synthetic_arguments: false,
+        constructor_reads_new_target: true,
         has_instance_fields: true,
         method_names: Vec::new(),
         proven_this_method_names: Vec::new(),

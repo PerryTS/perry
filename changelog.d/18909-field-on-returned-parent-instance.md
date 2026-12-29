@@ -1,0 +1,1 @@
+A subclass without a constructor of its own keeps every field when the constructor of its parent returns another object. Before, such a field could be lost or written over another one: `new D(new A())` with `class A { x = 1; constructor(o?: any) { if (o) return o; } }` and `class D extends A { y = 2; }` gave `{"x":1}`.

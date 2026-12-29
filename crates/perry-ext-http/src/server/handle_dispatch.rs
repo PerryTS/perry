@@ -27,10 +27,10 @@ use perry_ffi::{
     js_object_alloc_with_shape,
 };
 
+use crate::server::http_server::HttpServer;
 use crate::server::http2_server::{Http2SecureServer, async_iterator, emitter, server_stream};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
-use crate::server::server::HttpServer;
 use crate::server::types::{POINTER_TAG, PTR_MASK, TAG_NULL, TAG_UNDEFINED, read_string_header};
 
 #[repr(C)]
@@ -238,7 +238,7 @@ unsafe fn event_arg(args: &[f64]) -> String {
 /// as `emit` does before it calls them); the `createServer` handler is the
 /// first `'request'` listener.
 fn server_listeners(handle: i64, is_h2: bool, event: &str, take_once: bool) -> Vec<i64> {
-    let mut listeners = crate::server::server::with_base_server_mut(handle, |server| {
+    let mut listeners = crate::server::http_server::with_base_server_mut(handle, |server| {
         let mut listeners = server.listeners.get(event).cloned().unwrap_or_default();
         let once = if take_once {
             server.once_listeners.remove(event)
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let scope = perry_ffi::TransientRootScope::enter();
                 let self_ref = scope.root_nanbox(self_ref);
                 let callback = args.first().copied().unwrap_or(undef);
-                crate::server::server::connections(handle, callback);
+                crate::server::http_server::connections(handle, callback);
                 self_ref.get()
             }
             "_getServerData" => js_tls_server_get_data(self_ref),
@@ -366,7 +366,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 } else {
                     let parsed =
                         crate::server::types::parse_listen_values(args.iter().take(8).copied());
-                    crate::server::server::listen_http_server(handle, parsed);
+                    crate::server::http_server::listen_http_server(handle, parsed);
                 }
                 // Node returns the server for chaining (`createServer(...).listen(p).address()`).
                 self_ref
@@ -1295,7 +1295,7 @@ fn handle_constructor(handle: i64, fallback_name: &str) -> f64 {
 /// the corpus outgoing-message tests expect (#4909).
 fn constructor_object(name: &str) -> f64 {
     let record_roots = perry_ffi::TransientRootScope::enter();
-    let obj = perry_ffi::runtime_layouts::RECORD_F13_0::rooted_record(&record_roots);
+    let obj = perry_ffi::runtime_layouts::RECORD_F13_0.rooted_record(&record_roots);
     if (obj.get() as *mut perry_ffi::ObjectHeader).is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -1490,7 +1490,7 @@ mod response_socket_tests {
                 1234,
             ));
             assert!(incoming_socket_assign(request, socket));
-            let response = crate::server::server::object_handle(
+            let response = crate::server::http_server::object_handle(
                 crate::server::response::alloc_http1_server_response_for_turnloop(
                     socket,
                     0,
@@ -1549,7 +1549,7 @@ mod response_socket_tests {
         let http2_response =
             crate::server::response::alloc_server_response_for_turnloop(0, 0, http2_request);
 
-        let http1_response = crate::server::server::object_handle(http1_response.get());
+        let http1_response = crate::server::http_server::object_handle(http1_response.get());
         assert_eq!(http_server_handle_kind(http1_response), 0);
         assert_eq!(http_server_handle_kind(http1_request), 2);
         assert_eq!(http_server_handle_kind(http2_response), 3);

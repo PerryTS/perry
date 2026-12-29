@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_callback_cp_rmdir";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_callback_cp_rmdir-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(ROOT + "/src/sub", { recursive: true });
 fs.writeFileSync(ROOT + "/src/sub/a.txt", "A");
 

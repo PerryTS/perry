@@ -50,10 +50,10 @@ fn note_body(id: &RootedSocket, server: ServerOwner, work: bool, stop: bool) {
     if work {
         let address = server.address();
         with_base_server_mut(address, |s| s.body_ready = true);
-        if crate::server::server::object::state(address).is_some() {
-            crate::server::server::exchanges::schedule(crate::server::server::object::value(
-                address,
-            ));
+        if crate::server::http_server::object::state(address).is_some() {
+            crate::server::http_server::exchanges::schedule(
+                crate::server::http_server::object::value(address),
+            );
         }
     }
 }
@@ -146,7 +146,7 @@ fn flush_body(id: &RootedSocket) -> bool {
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(net::state(id.value()));
     let req = scope.root_nanbox(net::own_get(state.get(), INCOMING_KEY));
-    let handle = crate::server::server::object_handle(req.get());
+    let handle = crate::server::http_server::object_handle(req.get());
     let Some((pending, stop, server)) = with_conn(id, |c| {
         c.feed.as_ref().map(|f| {
             (

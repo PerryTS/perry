@@ -1174,6 +1174,15 @@ impl<'a> Gen<'a> {
         for (mi, (path, module)) in modules.iter().enumerate() {
             let mi = mi as u32;
             let ns_tok = self.m.tok(TokKind::ModNs(mi));
+            // Rule R-NS-TAG (ECMA-262 28.3.1): a module namespace is born
+            // with the own data key `%Symbol.toStringTag%` holding the
+            // String "Module", not writable, not enumerable, not
+            // configurable: present for life.
+            if !self.m.ns_tag_sabotage {
+                let tag = self.m.atom(crate::model::WK_TO_STRING_TAG);
+                let f = self.m.field_r(ns_tok, tag);
+                self.m.add_prim(f, prim::STR);
+            }
             self.mods.push(ModInfo {
                 path: path.to_string(),
                 locals: FxHashMap::default(),

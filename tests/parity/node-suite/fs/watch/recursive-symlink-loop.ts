@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const ROOT = "/tmp/perry_node_suite_fs_watch_recursive_symlink_loop";
-try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch (_e) {}
+const ROOT = fs.mkdtempSync(join(tmpdir(), "perry_node_suite_fs_watch_recursive_symlink_loop-"));
+process.on("exit", () => fs.rmSync(ROOT, { recursive: true, force: true }));
 fs.mkdirSync(ROOT + "/sub", { recursive: true });
 fs.symlinkSync(ROOT, ROOT + "/sub/loop");
 

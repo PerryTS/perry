@@ -1104,7 +1104,7 @@ pub(super) fn validate_windows_subsystem(
 /// perry.toml `[build] march` → `[build] native_tuning` (`false` is shorthand
 /// for `generic`, `true` for `native`). The toml sources are what survive the
 /// `perry publish` worker round-trip, like `[windows] subsystem` above.
-/// Mirrors the `--debug-symbols` → `PERRY_DEBUG_SYMBOLS` promotion: must run
+/// Must run
 /// single-threaded, before module codegen spawns rayon workers, so every
 /// layer observes one value.
 pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {

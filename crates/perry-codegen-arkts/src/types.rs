@@ -1,5 +1,6 @@
 // Shared data types for the perry-codegen-arkts crate.
-use perry_hir::ir::Expr;
+use perry_hir::ir::{Class, Expr};
+use std::collections::HashMap;
 
 // LocalId is `u32` upstream; re-import directly so we don't carry a
 // HIR owns the function identifier used by view builders.
@@ -49,25 +50,9 @@ pub(crate) struct LazyDataSource {
 /// arrays baked into the Canvas's `onReady` draw closure. `chartReload`
 /// is a no-op at codegen time — the draw closure is already wired to
 /// the Canvas's draw cycle.
-#[allow(dead_code)] // kind / width / height / points / title are
-// baked into the draw closure at emit time, but
-// we also stash them on the instance so a future
-// diagnostic pass (e.g. "how many points does each
-// chart have?") can read them off the harvest.
 pub(crate) struct ChartInstance {
     /// Per-page sequential id used to name `__chart_<n>_ctx`.
     pub(crate) field_id: String,
-    /// 0 = line, 1 = bar, 2 = pie. Falls back to bar for unknown values.
-    pub(crate) kind: i64,
-    /// Layout hints — flow through to `.width(N).height(N)`. 0 means
-    /// "use intrinsic / leave unset".
-    pub(crate) width: f64,
-    pub(crate) height: f64,
-    /// Folded `(label, value)` pairs. `chartClearData` resets the list;
-    /// `chartAddDataPoint` appends; later wins.
-    pub(crate) points: Vec<(String, f64)>,
-    /// Folded title string (last `chartSetTitle` wins). Empty = no title.
-    pub(crate) title: String,
 }
 
 /// Issue #670 — TreeView widget HarmonyOS backend. Each `TreeView(root,
@@ -78,18 +63,12 @@ pub(crate) struct ChartInstance {
 /// + `@State __tree_<n>_selectedId: string` on the @Component. A
 ///   `__tree_<n>_flatten()` method walks the graph using the expanded set
 ///   and produces the visible rows ArkUI's `ForEach` iterates over.
-#[allow(dead_code)] // on_select_idx is used in the inline ForEach
-// body (literal interpolation) rather than read
-// back at emit time, but we record it on the
-// instance for diagnostic clarity.
 pub(crate) struct TreeViewInstance {
     /// Per-page sequential id used to name fields + helper method.
     pub(crate) field_id: String,
     /// Resolved tree built at codegen time. `Some` when the root walk
     /// succeeded; `None` is impossible here (we only push on success).
     pub(crate) root: TreeViewNode,
-    /// Callback slot id for the user-supplied onSelect closure, if any.
-    pub(crate) on_select_idx: Option<usize>,
 }
 
 /// Static tree node captured at codegen time. Mirrors `TreeNode(id, label)`
@@ -112,6 +91,35 @@ pub(crate) struct TreeViewNode {
 pub(crate) struct HarvestExtras {
     pub(crate) chart_instances: Vec<ChartInstance>,
     pub(crate) tree_view_instances: Vec<TreeViewInstance>,
+}
+
+/// What every `emit_*` of one harvest shares: the facts collected before the widget tree is
+/// walked, and what the walk itself collects for the page.
+pub(crate) struct HarvestWalk<'a> {
+    pub(crate) bindings: &'a HashMap<LocalId, Expr>,
+    pub(crate) classes: &'a [Class],
+    pub(crate) state_registry: &'a HashMap<LocalId, StateBinding>,
+    pub(crate) mutations: &'a HashMap<LocalId, Vec<MutationEntry>>,
+    /// Closure parameters in scope, by the name the emitted ArkTS gives them.
+    pub(crate) arkts_locals: HashMap<LocalId, String>,
+    /// Closures that need runtime registration; the index is the slot id.
+    pub(crate) callbacks: Vec<Expr>,
+    pub(crate) text_slots: Vec<TextSlot>,
+    pub(crate) lazy_sources: Vec<LazyDataSource>,
+    pub(crate) extras: HarvestExtras,
+}
+
+impl HarvestWalk<'_> {
+    /// Emits `body` with the closure parameter `item` in scope under the name `__item`.
+    pub(crate) fn emit_item(&mut self, item: LocalId, body: &Expr, depth: usize) -> String {
+        let shadowed = self.arkts_locals.insert(item, "__item".to_string());
+        let widget = crate::emit_widget(body, depth, self, None);
+        match shadowed {
+            Some(name) => self.arkts_locals.insert(item, name),
+            None => self.arkts_locals.remove(&item),
+        };
+        widget
+    }
 }
 
 /// Phase 2 v6 — `state<T>(initial)` registry. Each `let x = state(initial)`
@@ -197,17 +205,6 @@ pub(crate) struct VisibilityBinding {
 pub(crate) struct ViewBuilder {
     /// Function id (matches `Function::id` in the HIR).
     pub(crate) func_id: perry_hir::types::FuncId,
-    /// Function name (used for the synth view id when sanitized).
-    // #854: stashed on the harvest instance for a future diagnostic pass; the
-    // view id is currently derived inline at emit time, not read back here.
-    #[allow(dead_code)]
-    pub(crate) func_name: String,
-    /// Module-level container LocalId that this function adds children to
-    /// via the terminal `widgetAddChild(LocalGet(target_id), X)` call.
-    // #854: kept for layout/diagnostics; the addChild target is resolved
-    // inline during fold, not read off this field yet.
-    #[allow(dead_code)]
-    pub(crate) target_id: LocalId,
     /// Synth identifier for the target — `cv_<n>`. Stable across re-runs.
     pub(crate) target_synth: String,
     /// Synth view id for THIS function — sanitized function name. Used as

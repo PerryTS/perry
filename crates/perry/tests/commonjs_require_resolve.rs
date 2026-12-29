@@ -25,7 +25,12 @@ fn write(root: &Path, name: &str, source: &str) {
 #[test]
 fn wrapped_require_resolve_matches_node_file_identities() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    // `canonicalize` answers `\\?\C:\...` on Windows, which Node would print.
+    let root = if cfg!(windows) {
+        dir.path().to_path_buf()
+    } else {
+        dir.path().canonicalize().unwrap()
+    };
     for (name, source) in [
         ("app/package.json", r#"{"type":"commonjs"}"#),
         ("app/m.js", "module.exports = 42;"),

@@ -8,6 +8,9 @@
 #   scripts/dev_build.sh clone <built worktree>   # first, in a new worktree: start from its target
 #   scripts/dev_build.sh clean                    # build, then delete what that build does not use
 #
+# Every build first deletes what the last three builds did not use
+# (scripts/build/dev_prune.py).
+#
 # Everything goes to target/perry-dev. The archives bundle perry-ext-http, -net,
 # -ws, -zlib and -bcrypt, so those need no `-p` and no `--features`.
 #
@@ -15,7 +18,9 @@
 # for a worktree that builds a tree once. The worktree remembers it; only `clean`
 # changes it in a built one, and `--incremental` is the way back.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+source scripts/build/python3_on_windows.sh
 
 out=target/perry-dev
 opted_out="$out/.no-incremental"
@@ -45,19 +50,26 @@ fi
 if [[ -z "${LLVM_SYS_231_PREFIX:-}" && -d /opt/homebrew/opt/llvm@23 ]]; then
   export LLVM_SYS_231_PREFIX=/opt/homebrew/opt/llvm@23
 fi
-export RUSTC_WRAPPER="$PWD/scripts/build/rustc_cutoff.py"
+lib=lib ext=.a
+if [[ "${OS:-}" == Windows_NT ]]; then
+  # Windows starts no wrapper by its `#!` line.
+  unset RUSTC_WRAPPER
+  lib='' ext=.lib
+else
+  export RUSTC_WRAPPER="$ROOT/scripts/build/rustc_cutoff.py"
+fi
 archives=(-p perry-runtime-static -p perry-stdlib-static)
 
 # The analyzer takes about 25 s, and its result depends only on these files.
 sidecars() {
   local manifest stamp="$out/.dev-sidecars" sums inputs
   manifest="$(ls -t "$out"/build/perry-runtime/*/out/realm-v1.json | head -1)"
-  sums="$(shasum -a 256 "$out"/libperry_{runtime,stdlib}.a)"
+  sums="$(shasum -a 256 "$out/${lib}perry_"{runtime,stdlib}"$ext")"
   # The analyzer reads the instrumented archives too, and refuses those of older sources.
-  [[ "$(cat "$stamp" 2>/dev/null)" == "$sums"* ]] || rm -f "$out"/libperry_*_instr.a*
+  [[ "$(cat "$stamp" 2>/dev/null)" == "$sums"* ]] || rm -f "$out/$lib"perry_*_instr"$ext"*
   inputs="$sums
 $(shasum -a 256 "$manifest" "$out/perry-gc-effects" scripts/gc_call_effects/*)"
-  if [[ ! -f "$out/libperry_runtime.a.gc-effects" || "$inputs" != "$(cat "$stamp" 2>/dev/null)" ]]; then
+  if [[ ! -f "$out/${lib}perry_runtime$ext.gc-effects" || "$inputs" != "$(cat "$stamp" 2>/dev/null)" ]]; then
     rm -f "$stamp"
     GC_EFFECTS_PARALLEL=1 GC_EFFECTS_BIN="$PWD/$out/perry-gc-effects" \
       scripts/gc_call_effects/sidecars.sh "$out"
@@ -69,8 +81,8 @@ build() {
   # An optional archive that was built here once stays fresh. In this command:
   # alone, its features would build another runtime.
   local name optional=()
-  for name in wasm_host ext_{argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
-    [[ ! -f "$out/libperry_$name.a" ]] || optional+=(-p "perry-${name//_/-}")
+  for name in wasm_host ui_windows ext_{argon2,better_sqlite3,bun,parcel_watcher,sharp}; do
+    [[ ! -f "$out/${lib}perry_$name$ext" ]] || optional+=(-p "perry-${name//_/-}")
   done
   cargo build --profile perry-dev -p perry "${archives[@]}" ${optional[@]+"${optional[@]}"}
   # Alone: in the command above it would turn on regex features in the runtime.
@@ -78,35 +90,16 @@ build() {
   sidecars
 }
 
-# Renamed first: a cargo command that starts meanwhile sees whole units only.
-clean() {
-  local start="$out/.dev-clean" trash=target/.dev-trash used newest unit old
-  touch "$start"
-  # Cargo then touches the fingerprint of every unit of the build.
-  CARGO_UNSTABLE_MTIME_ON_USE=true build
-  if ! command -v lsof >/dev/null || [[ -n "$(lsof -t +D target 2>/dev/null; lsof -t +D target-instr 2>/dev/null)" ]]; then
-    echo "dev_build.sh: a process has files open in target or target-instr (lsof +D target); nothing deleted" >&2
-    exit 1
-  fi
-  used="$(find "$out"/build/*/*/fingerprint -type f -newer "$start")"
-  [[ -n "$used" ]] || { echo "dev_build.sh: cargo marked no unit as used; nothing deleted" >&2; exit 1; }
-  newest="$(ls -t "$out"/build/perry-runtime/*/out/realm-v1.json | head -1)"
-  old=("$start")
-  for unit in "$out"/build/*/*; do
-    [[ ! -d "$unit" || "$used" == *"$unit/"* || "$newest" == "$unit/"* ]] || old+=("$unit")
-  done
-  [[ ! -e "$opted_out" || ! -d "$out/incremental" ]] || old+=("$out/incremental")
-  [[ ! -d target-instr ]] || old+=(target-instr)
-  rm -rf "$trash"
-  mkdir "$trash"
-  mv "${old[@]}" "$trash/"
-  rm -rf "$trash"
-  echo "dev_build.sh: deleted $((${#old[@]} - 1)) directories"
-}
-
 case "${1:-build}" in
-  build) build ;;
-  clean) clean ;;
+  build)
+    python3 scripts/build/dev_prune.py
+    build
+    ;;
+  clean)
+    python3 scripts/build/dev_prune.py
+    build
+    python3 scripts/build/dev_prune.py clean
+    ;;
   test)
     crate="${2:?usage: dev_build.sh test <crate> [filter]}"
     shift 2
@@ -132,7 +125,7 @@ case "${1:-build}" in
       scripts/build/instr_runtime.sh '' perry-dev
     ;;
   *)
-    sed -n '2,17s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,/^set /s/^# \{0,1\}//p' "$0" >&2
     exit 2
     ;;
 esac

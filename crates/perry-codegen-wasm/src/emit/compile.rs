@@ -6,6 +6,18 @@
 use super::*;
 use perry_hir::expected_argument_count;
 
+/// A closure that becomes a function of its own.
+struct ClosureFunc {
+    func_id: FuncId,
+    params: Vec<Param>,
+    body: Vec<Stmt>,
+    captures: Vec<LocalId>,
+    mutable_captures: Vec<LocalId>,
+    this: ClosureThis,
+    /// The module whose function map the closure is compiled against.
+    mod_idx: usize,
+}
+
 impl WasmModuleEmitter {
     pub(super) fn compile(
         &mut self,
@@ -34,14 +46,6 @@ impl WasmModuleEmitter {
         let t_f64_i32 = self.get_type_idx(vec![ValType::I64], vec![ValType::I32]);
         let t_void_f64 = self.get_type_idx(vec![], vec![ValType::I64]);
 
-        // Add runtime imports (order matters — defines function indices)
-        let mut import_idx: u32 = 0;
-        let mut next_import = || {
-            let i = import_idx;
-            import_idx += 1;
-            i
-        };
-
         // Additional type signatures needed for Phase 1+
         let t_f64_f64_void = self.get_type_idx(vec![ValType::I64, ValType::I64], vec![]);
         let t_f64_f64_f64_void =
@@ -55,257 +59,10 @@ impl WasmModuleEmitter {
             vec![ValType::I64],
         );
 
-        let rt = RuntimeImports {
-            string_new: next_import(),
-            console_log: next_import(),
-            console_warn: next_import(),
-            console_error: next_import(),
-            string_concat: next_import(),
-            js_add: next_import(),
-            string_eq: next_import(),
-            string_len: next_import(),
-            jsvalue_to_string: next_import(),
-            jsvalue_to_template_string: next_import(),
-            is_truthy: next_import(),
-            js_strict_eq: next_import(),
-            math_floor: next_import(),
-            math_ceil: next_import(),
-            math_round: next_import(),
-            math_abs: next_import(),
-            math_sqrt: next_import(),
-            math_pow: next_import(),
-            math_random: next_import(),
-            math_log: next_import(),
-            date_now: next_import(),
-            js_typeof: next_import(),
-            math_min: next_import(),
-            math_max: next_import(),
-            parse_int: next_import(),
-            parse_float: next_import(),
-            // Phase 0
-            js_mod: next_import(),
-            is_null_or_undefined: next_import(),
-            // Phase 1: Objects
-            object_new: next_import(),
-            object_set: next_import(),
-            object_get: next_import(),
-            object_get_dynamic: next_import(),
-            object_set_dynamic: next_import(),
-            object_delete: next_import(),
-            object_delete_dynamic: next_import(),
-            object_keys: next_import(),
-            object_values: next_import(),
-            object_entries: next_import(),
-            object_has_property: next_import(),
-            object_assign: next_import(),
-            // Phase 1: Arrays
-            array_new: next_import(),
-            array_push: next_import(),
-            array_pop: next_import(),
-            array_get: next_import(),
-            array_set: next_import(),
-            array_length: next_import(),
-            array_slice: next_import(),
-            array_splice: next_import(),
-            array_shift: next_import(),
-            array_unshift: next_import(),
-            array_join: next_import(),
-            array_index_of: next_import(),
-            array_includes: next_import(),
-            array_concat: next_import(),
-            array_reverse: next_import(),
-            array_flat: next_import(),
-            array_is_array: next_import(),
-            array_from: next_import(),
-            array_push_spread: next_import(),
-            // Phase 1: Strings
-            string_char_at: next_import(),
-            string_substring: next_import(),
-            string_index_of: next_import(),
-            string_slice: next_import(),
-            string_to_lower_case: next_import(),
-            string_to_upper_case: next_import(),
-            string_trim: next_import(),
-            string_includes: next_import(),
-            string_starts_with: next_import(),
-            string_ends_with: next_import(),
-            string_replace: next_import(),
-            string_split: next_import(),
-            string_from_char_code: next_import(),
-            string_pad_start: next_import(),
-            string_pad_end: next_import(),
-            string_repeat: next_import(),
-            string_match: next_import(),
-            math_log2: next_import(),
-            math_log10: next_import(),
-            // Phase 2: Closures
-            closure_new: next_import(),
-            closure_set_capture: next_import(),
-            closure_call_0: next_import(),
-            closure_call_1: next_import(),
-            closure_call_2: next_import(),
-            closure_call_3: next_import(),
-            closure_call_spread: next_import(),
-            // Phase 2: Array higher-order
-            array_map: next_import(),
-            array_filter: next_import(),
-            array_for_each: next_import(),
-            array_reduce: next_import(),
-            array_find: next_import(),
-            array_find_index: next_import(),
-            array_sort: next_import(),
-            array_some: next_import(),
-            array_every: next_import(),
-            // Phase 3: Classes
-            class_new: next_import(),
-            class_set_method: next_import(),
-            class_call_method: next_import(),
-            class_get_field: next_import(),
-            class_set_field: next_import(),
-            class_set_static: next_import(),
-            class_get_static: next_import(),
-            class_instanceof: next_import(),
-            // Phase 4: JSON
-            json_parse: next_import(),
-            json_stringify: next_import(),
-            // Phase 4: Map
-            map_new: next_import(),
-            map_set: next_import(),
-            map_get: next_import(),
-            map_has: next_import(),
-            map_delete: next_import(),
-            map_size: next_import(),
-            map_clear: next_import(),
-            map_entries: next_import(),
-            map_keys: next_import(),
-            map_values: next_import(),
-            // Phase 4: Set
-            set_new: next_import(),
-            set_new_from_array: next_import(),
-            set_add: next_import(),
-            set_has: next_import(),
-            set_delete: next_import(),
-            set_size: next_import(),
-            set_clear: next_import(),
-            set_values: next_import(),
-            // Phase 4: Date
-            date_new: next_import(),
-            date_get_time: next_import(),
-            date_to_iso_string: next_import(),
-            date_get_full_year: next_import(),
-            date_get_month: next_import(),
-            date_get_date: next_import(),
-            date_get_day: next_import(),
-            date_get_hours: next_import(),
-            date_get_minutes: next_import(),
-            date_get_seconds: next_import(),
-            date_get_milliseconds: next_import(),
-            // Phase 4: Error
-            error_new: next_import(),
-            error_message: next_import(),
-            // Phase 4: RegExp
-            regexp_new: next_import(),
-            regexp_test: next_import(),
-            // Phase 4: Globals
-            number_coerce: next_import(),
-            is_nan: next_import(),
-            is_finite: next_import(),
-            // Phase 5: Misc
-            console_log_multi: next_import(),
-            // Phase 1 addition: Class inheritance
-            class_set_parent: next_import(),
-            // Phase 3: Try/Catch
-            try_start: next_import(),
-            try_end: next_import(),
-            throw_value: next_import(),
-            has_exception: next_import(),
-            get_exception: next_import(),
-            // Phase 4: URL
-            url_parse: next_import(),
-            url_get_href: next_import(),
-            url_get_pathname: next_import(),
-            url_get_hostname: next_import(),
-            url_get_port: next_import(),
-            url_get_search: next_import(),
-            url_get_hash: next_import(),
-            url_get_origin: next_import(),
-            url_get_protocol: next_import(),
-            url_get_search_params: next_import(),
-            searchparams_get: next_import(),
-            searchparams_has: next_import(),
-            searchparams_set: next_import(),
-            searchparams_append: next_import(),
-            searchparams_delete: next_import(),
-            searchparams_to_string: next_import(),
-            // Phase 4: Crypto
-            crypto_random_uuid: next_import(),
-            crypto_random_bytes: next_import(),
-            // Phase 4: Path
-            path_join: next_import(),
-            path_dirname: next_import(),
-            path_basename: next_import(),
-            path_extname: next_import(),
-            path_resolve: next_import(),
-            // Phase 4: Process/OS
-            os_platform: next_import(),
-            process_argv: next_import(),
-            process_cwd: next_import(),
-            // Phase 6: Buffer
-            buffer_alloc: next_import(),
-            buffer_from_string: next_import(),
-            buffer_to_string: next_import(),
-            buffer_get: next_import(),
-            buffer_set: next_import(),
-            buffer_length: next_import(),
-            buffer_slice: next_import(),
-            buffer_concat: next_import(),
-            uint8array_new: next_import(),
-            uint8array_from: next_import(),
-            uint8array_length: next_import(),
-            uint8array_get: next_import(),
-            uint8array_set: next_import(),
-            // Timers
-            set_timeout: next_import(),
-            set_interval: next_import(),
-            clear_timeout: next_import(),
-            clear_interval: next_import(),
-            // Response properties
-            response_status: next_import(),
-            response_ok: next_import(),
-            response_headers_get: next_import(),
-            response_url: next_import(),
-            // Buffer extras
-            buffer_copy: next_import(),
-            buffer_write: next_import(),
-            buffer_equals: next_import(),
-            buffer_is_buffer: next_import(),
-            buffer_byte_length: next_import(),
-            // Crypto extras
-            crypto_sha256: next_import(),
-            crypto_md5: next_import(),
-            // Path extras
-            path_is_absolute: next_import(),
-            // Phase 5: Async/Promise/Fetch
-            fetch_url: next_import(),
-            fetch_with_options: next_import(),
-            response_json: next_import(),
-            response_text: next_import(),
-            promise_new: next_import(),
-            promise_resolve: next_import(),
-            promise_then: next_import(),
-            await_promise: next_import(),
-            // Memory-based bridge (Firefox NaN canonicalization workaround)
-            mem_call: next_import(),
-            mem_call_i32: next_import(),
-        };
-        self.num_imports = import_idx;
-        self.rt = Some(rt);
-
         // Additional types for new phases
         let t_void_i32 = self.get_type_idx(vec![], vec![ValType::I32]);
 
-        // Build import tables dynamically from struct fields
-        // Each entry: (name, type_idx)
+        // The runtime imports as (name, type_idx): the position is the function index.
         let import_entries: Vec<(&str, u32)> = vec![
             ("string_new", t_i32_i32_void),
             ("console_log", t_f64_void),
@@ -561,18 +318,25 @@ impl WasmModuleEmitter {
                 )
             }), // (func_name_id, arg_count, base_addr) -> i32
         ];
+        self.num_imports = import_entries.len() as u32;
+        let index_of = |name: &str| {
+            import_entries
+                .iter()
+                .position(|(import, _)| *import == name)
+                .expect("a runtime import of the list") as u32
+        };
+        let rt = RuntimeImports {
+            string_new: index_of("string_new"),
+            try_end: index_of("try_end"),
+            has_exception: index_of("has_exception"),
+            mem_call: index_of("mem_call"),
+            mem_call_i32: index_of("mem_call_i32"),
+        };
+        self.rt = Some(rt);
 
         // Collect all closures from all modules (they need function indices too).
         // Track the module index so closures can be associated with their parent module's func_map.
-        let mut closure_funcs: Vec<(
-            FuncId,
-            Vec<Param>,
-            Vec<Stmt>,
-            Vec<LocalId>,
-            Vec<LocalId>,
-            ClosureThis,
-            usize,
-        )> = Vec::new();
+        let mut closure_funcs: Vec<ClosureFunc> = Vec::new();
         // The class whose constructor, instance method, accessor or field initializer
         // holds an arrow: `super` inside it resolves from that class. Any other closure
         // (an object literal's method) has its own home object.
@@ -681,7 +445,15 @@ impl WasmModuleEmitter {
                         expected_argument_count(&params),
                         !is_arrow && kind == FnProtoKind::Function,
                     ));
-                    closure_funcs.push((fid, params, body, caps, mut_caps, this, mod_idx));
+                    closure_funcs.push(ClosureFunc {
+                        func_id: fid,
+                        params,
+                        body,
+                        captures: caps,
+                        mutable_captures: mut_caps,
+                        this,
+                        mod_idx,
+                    });
                 }
             }
         }
@@ -973,7 +745,16 @@ impl WasmModuleEmitter {
         }
 
         // Register closure functions into their per-module func_maps
-        for (func_id, params, body, captures, mutable_captures, this, mod_idx) in &closure_funcs {
+        for ClosureFunc {
+            func_id,
+            params,
+            captures,
+            mutable_captures,
+            this,
+            mod_idx,
+            ..
+        } in &closure_funcs
+        {
             if !self.module_func_maps[*mod_idx].contains_key(func_id) {
                 // Closure params: captures, then the captured `this`, then declared params
                 let leading = captures.len()
@@ -981,11 +762,7 @@ impl WasmModuleEmitter {
                     + usize::from(*this == ClosureThis::Captured);
                 let total_params = leading + params.len();
                 let wasm_params = vec![ValType::I64; total_params];
-                let results = if body.iter().any(has_return) {
-                    vec![ValType::I64]
-                } else {
-                    vec![ValType::I64] // closures always return i64
-                };
+                let results = vec![ValType::I64]; // closures always return i64
                 let type_idx = self.get_type_idx(wasm_params, results);
                 let _ = type_idx;
                 self.module_func_maps[*mod_idx].insert(*func_id, user_func_idx);
@@ -1054,7 +831,13 @@ impl WasmModuleEmitter {
         }
         // Module-level lets are wasm globals, already shared by every closure.
         let mut boxed: Vec<(usize, LocalId)> = Vec::new();
-        for (_, _, body, _, mutable_captures, _, mod_idx) in &closure_funcs {
+        for ClosureFunc {
+            body,
+            mutable_captures,
+            mod_idx,
+            ..
+        } in &closure_funcs
+        {
             let ids = mutable_captures
                 .iter()
                 .chain(generator_record_captures(body));
@@ -1372,12 +1155,21 @@ impl WasmModuleEmitter {
             }
         }
         // Closure functions
-        for (func_id, _params, _body, captures, mutable_captures, this, mod_idx) in &closure_funcs {
+        for ClosureFunc {
+            func_id,
+            params,
+            captures,
+            mutable_captures,
+            this,
+            mod_idx,
+            ..
+        } in &closure_funcs
+        {
             if self.module_func_maps[*mod_idx].contains_key(func_id) {
                 let total_params = captures.len()
                     + mutable_captures.len()
                     + usize::from(*this == ClosureThis::Captured)
-                    + _params.len();
+                    + params.len();
                 let wasm_params = vec![ValType::I64; total_params];
                 let results = vec![ValType::I64]; // closures always return f64
                 let type_idx = self.get_type_idx(wasm_params, results);
@@ -1427,7 +1219,10 @@ impl WasmModuleEmitter {
                     indices.push(*idx);
                 }
             }
-            for (func_id, _, _, _, _, _, mod_idx) in &closure_funcs {
+            for ClosureFunc {
+                func_id, mod_idx, ..
+            } in &closure_funcs
+            {
                 if let Some(&idx) = self.module_func_maps[*mod_idx].get(func_id)
                     && !indices.contains(&idx)
                 {
@@ -1648,7 +1443,16 @@ impl WasmModuleEmitter {
         }
 
         // Closure functions — swap in the parent module's func_map for each closure
-        for (func_id, params, body, captures, mutable_captures, this, mod_idx) in &closure_funcs {
+        for ClosureFunc {
+            func_id,
+            params,
+            body,
+            captures,
+            mutable_captures,
+            this,
+            mod_idx,
+        } in &closure_funcs
+        {
             if self.module_func_maps[*mod_idx].contains_key(func_id) {
                 self.func_map = self.module_func_maps[*mod_idx].clone();
                 self.current_mod_idx = *mod_idx;

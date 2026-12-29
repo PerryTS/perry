@@ -2,9 +2,19 @@
 //! bakes these texts and the runtime builds them for a relocated program.
 
 use alloc::{
+    borrow::Cow,
     format,
     string::{String, ToString},
 };
+
+/// `path` without the verbatim prefix (`\\?\`) of a canonical Windows path.
+/// Module keys match only while the compiler and the runtime both use this.
+pub fn without_verbatim_prefix(path: &str) -> Cow<'_, str> {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => Cow::Owned(format!(r"\\{share}")),
+        None => Cow::Borrowed(path.strip_prefix(r"\\?\").unwrap_or(path)),
+    }
+}
 
 /// `path` with `/` between components and without the verbatim prefix (`\\?\`)
 /// of a canonical Windows path, which Node never shows.

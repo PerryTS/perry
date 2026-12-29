@@ -75,6 +75,9 @@ fn a_function_that_never_runs_is_compiled_small() {
         (full_out.as_str(), small_out.as_str()),
         ("done\n", "done\n")
     );
+    // What keeps LLVM's optimizer off the body (`inprocess/never_runs.rs`).
+    let held = |ir: &str| ir.contains("\"perry-never-runs\"");
+    assert!(held(&small) && !held(&full));
     let (full, small) = (body_lines(&full, "__never"), body_lines(&small, "__never"));
     assert!(small > 0, "the body is kept");
     assert!(small * 2 < full, "{small} lines, {full} in the usual form");

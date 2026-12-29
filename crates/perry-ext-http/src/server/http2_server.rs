@@ -25,9 +25,9 @@ use perry_ffi::{
 };
 
 use crate::server::ensure_gc_scanner_registered;
+use crate::server::http_server::HttpServer;
 use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::server::HttpServer;
 use crate::server::types::{
     PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED, js_value_is_closure, jsvalue_to_owned_string,
 };
@@ -56,7 +56,7 @@ pub(crate) mod server_stream;
 mod session;
 pub(crate) mod stream_state;
 mod turnloop_glue;
-mod turnloop_listen;
+pub(crate) mod turnloop_listen;
 
 pub(crate) use client_stream::bind_turnloop_stream_id;
 pub(crate) use controls::{
@@ -480,7 +480,7 @@ pub(crate) fn raw_event_name(value: f64) -> Option<String> {
 /// Assign one of the limits an `allowHTTP1` server puts on its HTTP/1
 /// connections. False for another object, another name or no number.
 pub(crate) fn set_http1_limit(server: i64, name: &str, value: f64) -> bool {
-    use crate::server::server as setters;
+    use crate::server::http_server as setters;
     let field: fn(&mut HttpServer) -> &mut f64 = match name {
         "maxRequestsPerSocket" => |s| &mut s.max_requests_per_socket,
         "keepAliveTimeout" => |s| &mut s.keep_alive_timeout,
@@ -658,7 +658,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
         {
             let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
             let callback = callback.as_pointer::<u8>() as i64;
-            crate::server::server::register_listen_callback(&mut s.base, callback);
+            crate::server::http_server::register_listen_callback(&mut s.base, callback);
         }
         if listening() {
             return server_handle;
@@ -673,9 +673,9 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &target);
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
                 if outcome.is_bound() {
-                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
+                    crate::server::http_server::queue_deferred_listening_emit(&mut s.base);
                 } else {
-                    crate::server::server::keep_listen_callbacks(&mut s.base);
+                    crate::server::http_server::keep_listen_callbacks(&mut s.base);
                 }
             }
             match outcome {
@@ -688,7 +688,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 }
                 // Only reachable if the loop vanished since `enabled()` said yes.
                 turnloop_listen::H2Listen::NoLoop => {
-                    crate::server::server::queue_listen_error_parts(
+                    crate::server::http_server::queue_listen_error_parts(
                         server_handle,
                         target.address(),
                         target.error_port(),
@@ -706,7 +706,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             turnloop_listen::listen_posted(server_handle, &job_target, closes)
         }));
         if let Some(code) = posted.error_code() {
-            crate::server::server::queue_listen_error_parts(
+            crate::server::http_server::queue_listen_error_parts(
                 server_handle,
                 target.address(),
                 target.error_port(),
@@ -715,7 +715,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 "listen",
             );
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                crate::server::server::keep_listen_callbacks(&mut s.base);
+                crate::server::http_server::keep_listen_callbacks(&mut s.base);
             }
         }
 

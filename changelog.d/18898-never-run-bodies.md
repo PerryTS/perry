@@ -1,0 +1,1 @@
+Functions that the whole-program analysis finds no path to are cleaned up and no longer optimized in full, so a program that uses a small part of a library compiles faster: 7.5 % fewer CPU cycles for a small program with zod. `PERRY_FACTS_COLD=0` turns it off.

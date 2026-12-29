@@ -469,7 +469,7 @@ pub(crate) fn push_body(
     }
     let length = unsafe { perry_ffi::runtime_get(owner.get(), b"readableLength") };
     let limit = unsafe { perry_ffi::runtime_get(owner.get(), b"readableHighWaterMark") };
-    !(length >= limit)
+    length < limit || length.is_nan() || limit.is_nan()
 }
 /// The exchange is over (node's `resOnFinish` / `abortIncoming`): the signal
 /// aborts. The unread body was dumped by the response's finish

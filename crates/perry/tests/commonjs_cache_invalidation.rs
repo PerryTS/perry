@@ -41,8 +41,9 @@ module.exports = { run: globalThis.__eagerRuns, replace() { module.exports = { r
 "#,
     )
     .unwrap();
-    std::fs::write(root.join("entry.cjs"), r#"const eager = require('./eager.cjs');
-const eagerKey = __dirname + '/eager.cjs';
+    std::fs::write(root.join("entry.cjs"), r#"const path = require('node:path');
+const eager = require('./eager.cjs');
+const eagerKey = path.join(__dirname, 'eager.cjs');
 console.log('eager-cache', eager.run, require('./eager.cjs') === eager);
 eager.replace();
 console.log('eager-exports', require('./eager.cjs').run);
@@ -55,7 +56,7 @@ delete require.cache[eagerKey];
 console.log('eager-again', require('./eager.cjs').run);
 function load() { return require('./lazy.cjs'); }
 const lazy = load();
-const lazyKey = __dirname + '/lazy.cjs';
+const lazyKey = path.join(__dirname, 'lazy.cjs');
 console.log('lazy-cache', lazy.run, load() === lazy);
 delete require.cache[lazyKey];
 const lazy2 = load();
@@ -65,13 +66,13 @@ require.cache[lazyKey] = { exports: { run: 88 }, loaded: true };
 console.log('lazy-replaced', load().run);
 function dynamic(name) { return require('./' + name + '.cjs'); }
 const dyn = dynamic('dynamic');
-const dynKey = __dirname + '/dynamic.cjs';
+const dynKey = path.join(__dirname, 'dynamic.cjs');
 console.log('dynamic-cache', dyn.run, dynamic('dynamic') === dyn);
 delete require.cache[dynKey];
 console.log('dynamic-reload', dynamic('dynamic').run);
 function empty() { return require('./empty.cjs'); }
 console.log('empty', typeof empty(), globalThis.__emptyRuns);
-delete require.cache[__dirname + '/empty.cjs'];
+delete require.cache[path.join(__dirname, 'empty.cjs')];
 console.log('empty-reload', typeof empty(), globalThis.__emptyRuns);
 const { createRequire } = require('node:module');
 const other = createRequire(__filename);

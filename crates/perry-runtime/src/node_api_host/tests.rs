@@ -2,13 +2,13 @@ use super::*;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn test_env() -> NapiEnv {
+pub(super) fn test_env() -> NapiEnv {
     crate::gc::ensure_gc_initialized();
     reset_env_for_test();
     current_env()
 }
 
-fn int32(env: NapiEnv, value: i32) -> NapiValue {
+pub(super) fn int32(env: NapiEnv, value: i32) -> NapiValue {
     let mut result = std::ptr::null_mut();
     assert_eq!(
         unsafe { napi_create_int32(env, value, &mut result) },
@@ -17,7 +17,7 @@ fn int32(env: NapiEnv, value: i32) -> NapiValue {
     result
 }
 
-fn read_int32(env: NapiEnv, value: NapiValue) -> i32 {
+pub(super) fn read_int32(env: NapiEnv, value: NapiValue) -> i32 {
     let mut result = 0;
     assert_eq!(
         unsafe { napi_get_value_int32(env, value, &mut result) },
@@ -655,7 +655,7 @@ fn bigint_date_symbol_and_error_helpers_use_node_api_semantics() {
     assert!(is_error);
 }
 
-unsafe extern "C" fn add_callback(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
+pub(super) unsafe extern "C" fn add_callback(env: NapiEnv, info: NapiCallbackInfo) -> NapiValue {
     assert_eq!(
         napi_get_cb_info(
             env,

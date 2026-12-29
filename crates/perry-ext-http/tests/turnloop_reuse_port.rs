@@ -16,7 +16,7 @@
 //! One `#[test]` in its own binary is one thread in its own process, so it is
 //! the first asker by construction and the route is always available to it.
 //! The pure listen-decision half — is this a shared bind, and which port —
-//! stays a unit test (`server::server::turnloop_listen::tests`), because that
+//! stays a unit test (`server::http_server::turnloop_listen::tests`), because that
 //! half needs no loop at all.
 //!
 //! # What makes this non-vacuous
@@ -26,6 +26,9 @@
 //! loudly instead of passing having tested nothing. The exclusive-bind control
 //! is the second half: two successful binds prove `SO_REUSEPORT` only if the
 //! duplicate bind is otherwise refused.
+
+// Windows has no `SO_REUSEPORT`.
+#![cfg(not(windows))]
 
 use perry_ffi::turnloop_net as tl;
 

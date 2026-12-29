@@ -491,60 +491,6 @@ pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *
     on_layout
 }
 
-/// The own enumerable string-keyed data properties of a plain object, as
-/// `(key, value)` words in `out`, in enumeration order; `-1` for any object
-/// this cannot prove plain (attributes, accessors, overflow storage, an
-/// array-index key) or with more than `cap` keys. Runs no code, allocates
-/// nothing.
-///
-/// # Safety
-/// `value` is a live value and `out` has room for `2 * cap` words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32 {
-    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) else {
-        return -1;
-    };
-    if crate::object::object_has_descriptors(obj as usize) {
-        return -1;
-    }
-    if !crate::object::shapes::shape_object_kind_for_word(LayoutWord((*obj).parent_class_id))
-        .is_some_and(|kind| kind.is_ordinary_layout())
-    {
-        return -1;
-    }
-    let Some(shape) = crate::object::shapes::object_shape_descriptor(obj) else {
-        return -1;
-    };
-    let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-    let count = shape.logical_key_count;
-    if count == 0 {
-        return 0;
-    }
-    if keys.is_null()
-        || !crate::value::addr_class::is_above_handle_band(keys as usize)
-        || count > cap
-        || count > crate::object::object_inline_capacity(obj)
-        || !crate::object::key_attrs::keys_plain_slots(keys, count)
-        || !crate::object::key_attrs::keys_attrs(keys).is_null()
-    {
-        return -1;
-    }
-    let (names, len) = crate::object::keys_array_dense_slots_resolved(keys);
-    if (count as usize) > len {
-        return -1;
-    }
-    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
-    for i in 0..count as usize {
-        let (key, value) = ((*names.add(i)).to_bits(), *fields.add(i));
-        if value == crate::value::TAG_HOLE || !JSValue::from_bits(key).is_any_string() {
-            return -1;
-        }
-        *out.add(2 * i) = key;
-        *out.add(2 * i + 1) = value;
-    }
-    count as i32
-}
-
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {
     (
         crate::closure::js_closure_get_capture_ptr(closure, 0) as *const u8,

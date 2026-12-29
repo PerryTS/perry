@@ -26,8 +26,7 @@ pub(super) fn run(
     // #1680 (Phase 2 of #1677): run host-declared build-time codegen steps
     // (e.g. `ajv/standalone`, `prisma generate`) before module collection so
     // the eval-free generated output is on disk for the normal compile path.
-    let skip_codegen = args.no_codegen || codegen_steps::skip_from_env();
-    codegen_steps::run_codegen_steps(ctx, skip_codegen, format)?;
+    codegen_steps::run_codegen_steps(ctx, args.no_codegen, format)?;
 
     // Reproduce bundler-injected file-map modules (for example OpenCode's
     // `opencode-web-ui.gen.ts`) after upstream preparation has populated the

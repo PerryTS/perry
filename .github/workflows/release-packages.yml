@@ -2864,9 +2864,13 @@ jobs:
           PACKAGE_REF: ${{ needs.preflight.outputs.checkout-ref }}
           PACKAGE_SHA: ${{ needs.preflight.outputs.checkout-sha }}
           VERIFY_NPM: ${{ needs.preflight.outputs.assets-run != '' }}
+          MODE: ${{ needs.preflight.outputs.mode }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
+          # A nightly's packages carry the workspace version, which its perry
+          # asks for; only the release tag has the -<date>-r<run>-g<sha> part.
+          if [ "$MODE" = nightly ]; then RELEASE_VERSION=${RELEASE_VERSION%%-*}; fi
           # Tooling comes from the dispatch; the catalog belongs to the build.
           if [ "$(git rev-parse HEAD)" != "$PACKAGE_SHA" ]; then
             git fetch --no-tags --depth 1 origin "$PACKAGE_REF"

@@ -1,0 +1,1 @@
+Checked mode (`PERRY_VERIFY_FACTS=1`): a loop bounded by a typed array's `length` no longer stops a correct program when the array owns a property of another name or its ArrayBuffer was materialized. An own `length` or a replaced prototype still stops it.

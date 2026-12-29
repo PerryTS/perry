@@ -129,7 +129,7 @@ def check(
         problems.append(
             f"only {len(profile.symbols)} distinct perry-runtime symbols "
             f"(need >= {min_symbols}). Either the binary is stripped — build "
-            f"with PERRY_DEBUG_SYMBOLS=1 — or this is a narrow loop, not the "
+            f"with --debug-symbols — or this is a narrow loop, not the "
             f"broad workload this budget is about."
         )
 

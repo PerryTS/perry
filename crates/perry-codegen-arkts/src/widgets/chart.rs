@@ -38,11 +38,6 @@ pub(crate) fn emit_chart(
     let field_id = format!("{}", extras.chart_instances.len());
     extras.chart_instances.push(ChartInstance {
         field_id: field_id.clone(),
-        kind,
-        width,
-        height,
-        points: points.clone(),
-        title: title.clone(),
     });
 
     // Inline data + title literals so the draw closure doesn't need to

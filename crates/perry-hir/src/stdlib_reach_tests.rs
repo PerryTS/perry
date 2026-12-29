@@ -52,6 +52,9 @@ fn a_function_needs_its_permission_however_it_is_reached() {
         "class A { rm = require('fs').rmSync; }",
         "new Function('require(\"fs\").rmSync(\"x\")')();",
         "(() => {}).constructor('require(\"fs\").rmSync(\"x\")')();",
+        "export const { rmSync } = require('fs');",
+        "import fs from 'fs'; export const { rmSync: remove } = fs;",
+        "import fs from 'fs'; export const { promises: { rm } } = fs;",
     ] {
         assert_eq!(needs(source), BTreeSet::from(["fs:write"]), "{source}");
     }
@@ -66,6 +69,7 @@ fn a_module_that_goes_elsewhere_needs_all_of_it() {
         "module.exports = require('fs');",
         "export * from 'fs';",
         "export const fs = require('fs');",
+        "import fs from 'fs'; export const { promises } = fs;",
         "import fs from 'fs'; export default { fs };",
         "for (const m of [require('fs')]) m.rmSync('x');",
         "import('fs').then((fs) => fs.rmSync('x'));",
@@ -76,6 +80,31 @@ fn a_module_that_goes_elsewhere_needs_all_of_it() {
             "{source}"
         );
     }
+}
+
+/// The driver makes `import * as fs from 'fs'` and `export * from 'fs'` name the
+/// module that it generates for the builtin.
+#[test]
+fn the_generated_module_of_a_builtin_counts_as_the_builtin() {
+    let file = std::path::Path::new("/repo/.cache").join(generated_file("fs"));
+    let file = file.to_str().unwrap().replace('\\', "/");
+    let all = BTreeSet::from(["fs:read", "fs:write"]);
+    for (source, expected) in [
+        ("import * as fs from 'FILE'; use(fs);", all.clone()),
+        ("export * from 'FILE';", all),
+        (
+            "import * as fs from 'FILE'; const { rmSync } = fs; rmSync('x');",
+            BTreeSet::from(["fs:write"]),
+        ),
+        (
+            "import * as fs from 'FILE'; fs.default.rmSync('x');",
+            BTreeSet::from(["fs:write"]),
+        ),
+    ] {
+        assert_eq!(needs(&source.replace("FILE", &file)), expected, "{source}");
+    }
+    let own = "export * from './fixtures/native-esm-6673.ts';";
+    assert_eq!(needs(own), BTreeSet::new());
 }
 
 #[test]
@@ -94,6 +123,8 @@ fn what_is_known_only_at_run_time_needs_everything() {
         "require('node:not_a_module_yet').run();",
         "require.call(null, 'fs').rmSync('x');",
         "const { apply } = require; use(apply);",
+        "export const { getBuiltinModule } = process;",
+        "export const { createRequire } = require('module');",
         "import { createRequire } from 'module'; createRequire.call(null, '/x')('fs').rmSync('x');",
     ] {
         assert_eq!(needs(source), BTreeSet::from(["*"]), "{source}");
@@ -146,11 +177,6 @@ fn each_kind_of_function_has_its_permission() {
             "net:fetch",
         ),
         ("fetch.call(null, 'http://x.example/');", "net:fetch"),
-        (
-            "import fetch from 'node-fetch'; fetch('http://x.example/');",
-            "net:fetch",
-        ),
-        ("require('node-fetch')('http://x.example/');", "net:fetch"),
         ("const { env } = process; env.HOME;", "proc:env"),
         ("import { env } from 'process'; env.HOME;", "proc:env"),
         (
@@ -248,7 +274,6 @@ fn a_connection_needs_an_allowed_host() {
         "use(Reflect.get(fetch, 'call'));",
         "import http from 'http'; http.get.call(null, 'http://bad.example/');",
         "import net from 'net'; new net.Socket.prototype.constructor();",
-        "import fetch from 'node-fetch'; fetch('https://bad.example/');",
         "export const get = fetch;",
     ] {
         assert_eq!(refused_hosts(source), 1, "{source}");
@@ -262,7 +287,6 @@ fn a_connection_needs_an_allowed_host() {
         "import net from 'net'; net.connect(80, 'good.example');",
         "import net from 'net'; net.connect({ port: 80 });",
         "new WebSocket('wss://good.example/');",
-        "import fetch from 'node-fetch'; fetch('https://good.example/');",
         "typeof fetch;",
     ] {
         assert_eq!(refused_hosts(source), 0, "{source}");

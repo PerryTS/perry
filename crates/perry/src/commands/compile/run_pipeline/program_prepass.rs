@@ -188,7 +188,7 @@ pub(super) fn run(
         .collect();
     super::host_surface_guard::require_host_surface(
         args.native_browser_code_type.is_some(),
-        perry_wpfacts::enabled_from_env(),
+        perry_wpfacts::enabled(),
         &host_surfaces,
     )?;
     let host = super::host_surface_guard::load(&host_surfaces, args.target.as_deref())?;

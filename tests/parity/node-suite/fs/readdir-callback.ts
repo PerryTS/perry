@@ -3,10 +3,11 @@
 // read garbage and the program stopped before the callback fired. readdir now
 // disambiguates options-vs-callback like the stat/lstat callbacks do.
 import * as fs from "fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const dir = "/tmp/perry_issue_1779_dir";
-fs.rmSync(dir, { recursive: true, force: true });
-fs.mkdirSync(dir, { recursive: true });
+const dir = fs.mkdtempSync(join(tmpdir(), "perry_issue_1779_dir-"));
+process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 fs.writeFileSync(dir + "/a.txt", "");
 fs.writeFileSync(dir + "/b.txt", "");
 

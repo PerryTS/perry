@@ -62,9 +62,6 @@ COPY --from=builder /perry/target/release/perry /usr/local/bin/perry
 COPY --from=builder /perry/target/release/libperry_runtime.a /usr/local/lib/libperry_runtime.a
 COPY --from=builder /perry/target/release/libperry_runtime.a.gc-effects /usr/local/lib/libperry_runtime.a.gc-effects
 
-# Set library path for linking
-ENV PERRY_RUNTIME_LIB=/usr/local/lib/libperry_runtime.a
-
 ENTRYPOINT ["perry"]
 
 # =============================================================================

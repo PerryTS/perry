@@ -115,7 +115,7 @@ def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
     copy = work / f"{name}.ts"
     shutil.copyfile(source, copy)
     env = {k: v for k, v in os.environ.items()
-           if k not in ("PERRY_KEEP_SYMBOLS", "PERRY_DEBUG_SYMBOLS")}
+           if k != "PERRY_KEEP_SYMBOLS"}
     env["PATH"] = TOOL_PATH
     # A constant program links no runtime unless this flag asks for one.
     runtime = ["--no-auto-optimize"] if name == "hello" else []

@@ -40,6 +40,9 @@ pub(crate) unsafe fn attach_request_signal(request_handle: Handle, options: f64)
             push_event(PendingHttpEvent::SignalAbort { request_handle });
             return;
         }
+        with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
+            request.has_signal = true;
+        });
 
         let listener =
             perry_ffi::alloc_closure(perry_ffi::js_function_info!(request_signal_listener, 0), 1);

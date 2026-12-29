@@ -13,16 +13,8 @@ use crate::*;
 /// Column.
 pub(crate) fn emit_scrollview(
     args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
     depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
+    walk: &mut HarvestWalk<'_>,
     local_hint: Option<LocalId>,
 ) -> String {
     let inner_indent = "    ".repeat(depth + 2);
@@ -32,37 +24,9 @@ pub(crate) fn emit_scrollview(
     let mut children: Vec<String> = match args.first() {
         Some(Expr::Array(items, _)) => items
             .iter()
-            .map(|c| {
-                emit_widget(
-                    c,
-                    bindings,
-                    depth + 2,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|c| emit_widget(c, depth + 2, walk, None))
             .collect(),
-        Some(am @ Expr::ArrayMap { .. }) => vec![emit_widget(
-            am,
-            bindings,
-            depth + 2,
-            callbacks,
-            text_slots,
-            arkts_locals,
-            classes,
-            state_registry,
-            lazy_sources,
-            extras,
-            mutations,
-            None,
-        )],
+        Some(am @ Expr::ArrayMap { .. }) => vec![emit_widget(am, depth + 2, walk, None)],
         _ => vec![],
     };
 
@@ -71,7 +35,7 @@ pub(crate) fn emit_scrollview(
     // (matches the native `scrollviewSetChild` behavior). AddChild on a
     // ScrollView is rare but supported — appends inside the inner Column.
     if let Some(id) = local_hint
-        && let Some(muts) = mutations.get(&id)
+        && let Some(muts) = walk.mutations.get(&id)
     {
         // Find the LAST unconditional SetScrollChild — that wins.
         let last_set = muts.iter().rposition(|e| {
@@ -80,20 +44,7 @@ pub(crate) fn emit_scrollview(
         if let Some(idx) = last_set
             && let Mutation::SetScrollChild(content) = &muts[idx].mutation
         {
-            children = vec![emit_widget(
-                content,
-                bindings,
-                depth + 2,
-                callbacks,
-                text_slots,
-                arkts_locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-                None,
-            )];
+            children = vec![emit_widget(content, depth + 2, walk, None)];
         }
         // Append AddChild + conditional groups (built from BOTH AddChild
         // and SetScrollChild — the latter is essentially "replace + add").
@@ -112,19 +63,7 @@ pub(crate) fn emit_scrollview(
                 _ => None,
             })
             .collect();
-        let extra = emit_mutation_children(
-            &synthesized,
-            bindings,
-            depth + 2,
-            callbacks,
-            text_slots,
-            arkts_locals,
-            classes,
-            state_registry,
-            lazy_sources,
-            extras,
-            mutations,
-        );
+        let extra = emit_mutation_children(&synthesized, depth + 2, walk);
         children.extend(extra);
     }
 
@@ -162,19 +101,7 @@ pub(crate) fn emit_scrollview(
 /// row, which isn't expressible in the harvest pass without a runtime
 /// callback bridge. Users write the expanded children list explicitly and
 /// pay the eager-render cost.
-pub(crate) fn emit_lazy_vstack(
-    args: &[Expr],
-    bindings: &HashMap<LocalId, Expr>,
-    depth: usize,
-    callbacks: &mut Vec<Expr>,
-    text_slots: &mut Vec<TextSlot>,
-    arkts_locals: &HashMap<LocalId, String>,
-    classes: &[Class],
-    state_registry: &HashMap<LocalId, StateBinding>,
-    lazy_sources: &mut Vec<LazyDataSource>,
-    extras: &mut HarvestExtras,
-    mutations: &HashMap<LocalId, Vec<MutationEntry>>,
-) -> String {
+pub(crate) fn emit_lazy_vstack(args: &[Expr], depth: usize, walk: &mut HarvestWalk<'_>) -> String {
     let inner_indent = "    ".repeat(depth + 1);
     let outer_indent = "    ".repeat(depth);
 
@@ -184,8 +111,8 @@ pub(crate) fn emit_lazy_vstack(
     // page struct. wrap_index_page emits the IDataSource helper class +
     // the per-source field decls.
     if let Some(Expr::ArrayMap { array, callback }) = args.first() {
-        let items_source = arkts_array_source(array, bindings);
-        let field_id = format!("lazy_source_{}", lazy_sources.len());
+        let items_source = arkts_array_source(array, walk.bindings);
+        let field_id = format!("lazy_source_{}", walk.lazy_sources.len());
         // Lower the closure body in a fresh arkts_locals scope so
         // LocalGet(param_id) resolves to `__item`.
         let (param_name, body_str) = match callback.as_ref() {
@@ -196,22 +123,7 @@ pub(crate) fn emit_lazy_vstack(
                     _ => None,
                 });
                 if let Some(body) = body_expr {
-                    let mut locals = arkts_locals.clone();
-                    locals.insert(params[0].id, "__item".to_string());
-                    let inner = emit_widget(
-                        &body,
-                        bindings,
-                        depth + 3,
-                        callbacks,
-                        text_slots,
-                        &locals,
-                        classes,
-                        state_registry,
-                        lazy_sources,
-                        extras,
-                        mutations,
-                        None,
-                    );
+                    let inner = walk.emit_item(params[0].id, &body, depth + 3);
                     ("__item".to_string(), inner)
                 } else {
                     (
@@ -228,7 +140,7 @@ pub(crate) fn emit_lazy_vstack(
         // Push the source AFTER recursive emit_widget to maintain a
         // deterministic ordering (outermost-last so nested LazyVStacks
         // get inner ids before outer).
-        lazy_sources.push(LazyDataSource {
+        walk.lazy_sources.push(LazyDataSource {
             field_id: field_id.clone(),
             items_source,
         });
@@ -262,22 +174,7 @@ pub(crate) fn emit_lazy_vstack(
     let children: Vec<String> = match args.first() {
         Some(Expr::Array(items, _)) => items
             .iter()
-            .map(|c| {
-                emit_widget(
-                    c,
-                    bindings,
-                    depth + 1,
-                    callbacks,
-                    text_slots,
-                    arkts_locals,
-                    classes,
-                    state_registry,
-                    lazy_sources,
-                    extras,
-                    mutations,
-                    None,
-                )
-            })
+            .map(|c| emit_widget(c, depth + 1, walk, None))
             .collect(),
         _ => vec![],
     };

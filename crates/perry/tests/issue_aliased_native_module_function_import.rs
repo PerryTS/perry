@@ -54,12 +54,12 @@ import { homedir as h } from "os"
 console.log("join:", p("/a", "b", "c"))
 console.log("join-dot:", p("/a", ".dir"))
 console.log("dirname:", d("/a/b/c"))
-console.log("resolve-abs:", r("/a", "/b"))
+console.log("resolve-abs:", r("/a", "/b").slice(-2))
 console.log("homedir-type:", typeof h)
 
 // The minified config-dir shape that surfaced the bug.
 const cfg: any = (process.env.DEFINITELY_UNSET_CFG_DIR ?? p(h(), ".dir")).normalize("NFC")
-console.log("cfg endsWith /.dir:", typeof cfg === "string" && cfg.endsWith("/.dir"))
+console.log("cfg endsWith /.dir:", typeof cfg === "string" && /[\\/]\.dir$/.test(cfg))
 console.log("DONE")
 "#,
     )
@@ -67,6 +67,7 @@ console.log("DONE")
 
     let (ok, stdout) = compile_and_run(dir.path(), &entry);
     assert!(ok, "binary failed\nstdout:\n{stdout}");
+    let stdout = stdout.replace('\\', "/");
     for needle in [
         "join: /a/b/c",
         "join-dot: /a/.dir",

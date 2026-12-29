@@ -12,7 +12,6 @@
 // mechanism was used is not printed here on purpose: it is not part of the JS
 // surface, Node's `pg` may legitimately choose the other one, and printing it
 // would make this file assert an implementation detail instead of parity.
-// `PERRY_DB_TURNLOOP_DIAG=1` prints it on stderr for the run that needs to say.
 //
 // The same divergences `pg_parity.ts` documents are avoided here for the same
 // reasons — this file is about the transport, not about type mapping.

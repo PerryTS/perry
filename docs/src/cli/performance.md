@@ -58,8 +58,8 @@ perry compile app.ts -o app --fast-math
 
 | Setting | What it allows |
 |---|---|
-| `--fast-math`, `PERRY_FAST_MATH=1`, `"fastMath": true` | Another order of the operations, and what `--fp-contract fast` allows |
-| `--fp-contract on` or `fast`, `PERRY_FP_CONTRACT`, `"fpContract": "on"` | Only to join `a * b + c` into one step, which rounds once instead of twice |
+| `--fast-math`, `"fastMath": true` | Another order of the operations, and what `--fp-contract fast` allows |
+| `--fp-contract on` or `fast`, `"fpContract": "on"` | Only to join `a * b + c` into one step, which rounds once instead of twice |
 | `--fast-math --fp-contract off` | Only another order |
 
 `NaN`, `Infinity` and `-0` stay correct in every mode.

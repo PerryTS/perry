@@ -1085,7 +1085,10 @@ unsafe fn remove_socket(agent: &Rooted, socket: &Rooted, options: &Rooted, key: 
             // socket.
             next = pool::keys(agent, List::Requests)
                 .first()
-                .filter(|key| !(pool::len(agent, List::Sockets, key) > 0.0))
+                .filter(|key| {
+                    let sockets = pool::len(agent, List::Sockets, key);
+                    sockets <= 0.0 || sockets.is_nan()
+                })
                 .and_then(|key| pool::first(agent, List::Requests, key))
                 .map(|req| {
                     let options = get_handle::<ClientRequestHandle>(request_of(req))

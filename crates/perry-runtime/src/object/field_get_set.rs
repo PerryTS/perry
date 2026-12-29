@@ -268,6 +268,9 @@ pub(crate) use class_object_template::{
     class_object_set_instance_layout, class_object_template_cell, evaluation_instance_layout,
     record_instance_link, set_static_method_home, static_method_value, template_instance,
 };
+pub(crate) use class_object_template::{
+    CTOR_CAPS_KEY, js_class_evaluation_object_with_parent, js_class_object_set_ctor_caps,
+};
 pub(crate) mod entries_shape;
 pub(crate) mod enumeration;
 mod exotic_named_read;

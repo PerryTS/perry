@@ -36,7 +36,7 @@ pub(crate) use range_inputs::{grow_crange, grow_range, grow_rule_range};
 
 use crate::builtins;
 
-mod call_and_construct;
+pub(crate) mod call_and_construct;
 mod native_value;
 pub(crate) mod own_descs;
 mod reflect_construct;
@@ -422,6 +422,14 @@ impl Model {
                 changed = true;
                 self.pts_entries += 1;
                 top_new |= t == TOP;
+            }
+        }
+        // A value given to a node from outside any set is held from here on,
+        // also one the set leaves out beside ⊤. The tokens of a delta were
+        // marked when they entered the first set.
+        if !distinct && !self.held_arrival_sabotage {
+            for &t in fresh.iter().chain(&later) {
+                self.toks.set_held(t);
             }
         }
         if !later.is_empty() {

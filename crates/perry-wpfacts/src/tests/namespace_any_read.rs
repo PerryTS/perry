@@ -31,9 +31,14 @@ fn per_read(form: &str, copy: bool) -> u64 {
 /// A computed read of a namespace with many declared members (`node:fs`,
 /// `process`, `Math`) costs what a copy of its value costs, plus the load:
 /// with a named read per member per site, each read of `fs` costs one per
-/// declared member on top.
+/// declared member on top. In the production order only: in another one the
+/// work of 40 reads may be less than the work of 20, and the cost of one read
+/// is no difference of two.
 #[test]
 fn namespace_any_key_read_is_one_node() {
+    if super::key_replay::one_at_a_time() {
+        return;
+    }
     let mut over = Vec::new();
     for form in ["require(\"fs\")", "process", "Math"] {
         let (read, copy) = (per_read(form, false), per_read(form, true));

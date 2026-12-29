@@ -120,6 +120,10 @@ unsafe fn derive_key(
             return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
+    let usages = match key_usages_argument(&usages_bits, "deriveKey", "5th") {
+        Ok(usages) => usages,
+        Err(rejection) => return rejection,
+    };
     let algo_name = extract_algo_name(algo_bits.get_nanbox_u64()).unwrap_or_default();
     let is_argon2 = argon2_key_algo(&algo_name).is_some();
     let usage_message = if is_argon2 {
@@ -127,9 +131,6 @@ unsafe fn derive_key(
     } else {
         "The requested operation is not valid for the provided key"
     };
-    if let Err((name, message)) = require_usage(base_mat, USAGE_DERIVE_KEY, usage_message) {
-        return reject_with_dom_exception(name, message);
-    }
     let extractable = bool_from_jsvalue(extractable_bits.to_bits());
     let derived_name = match extract_algo_name(derived_algo_bits.get_nanbox_u64()) {
         Some(s) => s,
@@ -146,37 +147,40 @@ unsafe fn derive_key(
             Some(h) => h,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
-        let length =
-            object_field_number(derived_algo_bits.get_nanbox_u64(), b"length").unwrap_or(256);
+        let length = hmac_key_length(&derived_algo_bits, hash);
         (KeyAlgo::Hmac, hash, length)
     } else if derived_upper == "AES-GCM" {
-        let length =
-            object_field_number(derived_algo_bits.get_nanbox_u64(), b"length").unwrap_or(256);
+        let length = aes_key_length(&derived_algo_bits, "AesDerivedKeyParams");
         (KeyAlgo::AesGcm, HashAlgo::Sha256, length)
     } else if derived_upper == "AES-KW" {
-        let length =
-            object_field_number(derived_algo_bits.get_nanbox_u64(), b"length").unwrap_or(256);
+        let length = aes_key_length(&derived_algo_bits, "AesDerivedKeyParams");
         (KeyAlgo::AesKw, HashAlgo::Sha256, length)
     } else if derived_upper == "AES-CBC" {
-        let length =
-            object_field_number(derived_algo_bits.get_nanbox_u64(), b"length").unwrap_or(256);
+        let length = aes_key_length(&derived_algo_bits, "AesDerivedKeyParams");
         (KeyAlgo::AesCbc, HashAlgo::Sha256, length)
     } else if derived_upper == "AES-CTR" {
-        let length =
-            object_field_number(derived_algo_bits.get_nanbox_u64(), b"length").unwrap_or(256);
+        let length = aes_key_length(&derived_algo_bits, "AesDerivedKeyParams");
         (KeyAlgo::AesCtr, HashAlgo::Sha256, length)
     } else {
         return reject_with_dom_exception("OperationError", "The operation failed");
     };
-    if bit_len % 8 != 0 || bit_len == 0 || bit_len > 256 {
+    if let Err((name, message)) = require_usage(base_mat, USAGE_DERIVE_KEY, usage_message) {
+        return reject_with_dom_exception(name, message);
+    }
+    let valid_length = if key_algo == KeyAlgo::Hmac {
+        bit_len % 8 == 0 && bit_len != 0
+    } else {
+        matches!(bit_len, 128 | 192 | 256)
+    };
+    if !valid_length {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
     let usages = match validate_key_usages(
         key_algo,
         KeyKind::Secret,
-        usages_bits.get_nanbox_u64(),
+        usages,
         false,
-        "Usages cannot be empty when creating a key.",
+        "Usages cannot be empty when importing a secret key.",
         "Unsupported key usage for the requested algorithm",
     ) {
         Ok(u) => u,

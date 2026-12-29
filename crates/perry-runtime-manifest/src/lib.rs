@@ -347,6 +347,8 @@ mod tests {
 
 pub mod cteval;
 pub mod families;
+pub mod realm;
+pub mod realm_codegen;
 mod realm_exports;
 #[cfg(test)]
 mod realm_identity_audit;

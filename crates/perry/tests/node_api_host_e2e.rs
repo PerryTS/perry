@@ -57,6 +57,12 @@ const ADDON_SCOPE_RETURN_MAIN: &str =
 const ADDON_SCOPE_RETURN_EXPECTED: &str =
     include_str!("fixtures/node_api_host/addon_scope_return_expected.txt");
 #[cfg(unix)]
+const ADDON_NULLS_C: &str = include_str!("fixtures/node_api_host/addon_nulls.c");
+#[cfg(unix)]
+const ADDON_NULLS_MAIN: &str = include_str!("fixtures/node_api_host/addon_nulls_main.mjs");
+#[cfg(unix)]
+const ADDON_NULLS_EXPECTED: &str = include_str!("fixtures/node_api_host/addon_nulls_expected.txt");
+#[cfg(unix)]
 const ADDON_NAMED_PROPS_C: &str = include_str!("fixtures/node_api_host/addon_named_props.c");
 #[cfg(unix)]
 const ADDON_NAMED_PROPS_MAIN: &str =
@@ -942,6 +948,95 @@ fn objects_built_in_a_closed_callback_scope_are_returned() {
         assert_eq!(
             String::from_utf8_lossy(&node.stdout),
             ADDON_SCOPE_RETURN_EXPECTED,
+            "the checked-in transcript must still be Node's"
+        );
+    } else {
+        eprintln!("SKIP: node is unavailable for the differential");
+    }
+}
+
+/// A package whose entry is the `.node` file itself answers a literal request
+/// with its exports, and the host takes the null arguments Node takes.
+#[cfg(unix)]
+#[test]
+fn a_package_that_is_an_addon_and_the_nulls_it_passes_match_node() {
+    if !require_tool("clang") {
+        return;
+    }
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let binding = root.join("node_modules/fixture-binding");
+    let wrapper = root.join("node_modules/fixture-wrapper");
+    std::fs::create_dir_all(&binding).expect("create binding package");
+    std::fs::create_dir_all(&wrapper).expect("create wrapper package");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "perry-node-api-nulls-e2e",
+  "private": true,
+  "perry": {
+    "compilePackages": ["fixture-wrapper"],
+    "allow": { "compilePackages": ["fixture-wrapper"] },
+    "nativeAddons": ["fixture-binding"]
+  }
+}"#,
+    )
+    .expect("write project manifest");
+    std::fs::write(
+        binding.join("package.json"),
+        r#"{"name":"fixture-binding","version":"1.0.0","main":"addon.node"}"#,
+    )
+    .expect("write binding manifest");
+    std::fs::write(
+        wrapper.join("package.json"),
+        r#"{"name":"fixture-wrapper","version":"1.0.0","main":"index.js","dependencies":{"fixture-binding":"1.0.0"}}"#,
+    )
+    .expect("write wrapper manifest");
+    std::fs::write(
+        wrapper.join("index.js"),
+        "let binding;\ntry { binding = require(\"fixture-binding\"); } catch (error) { binding = error; }\nmodule.exports = binding;\n",
+    )
+    .expect("write wrapper");
+    let source = root.join("addon_nulls.c");
+    std::fs::write(&source, ADDON_NULLS_C).expect("write nulls fixture");
+    let mut clang = Command::new("clang");
+    clang.current_dir(root).arg("-shared");
+    #[cfg(not(target_os = "macos"))]
+    clang.arg("-fPIC");
+    #[cfg(target_os = "macos")]
+    clang.args(["-undefined", "dynamic_lookup"]);
+    clang.arg("-o").arg(binding.join("addon.node")).arg(&source);
+    run(clang, "nulls fixture build");
+    let entry = root.join("main.mjs");
+    std::fs::write(&entry, ADDON_NULLS_MAIN).expect("write nulls entry");
+
+    let executable = root.join("app");
+    let compile = compile_app(root, &entry, &executable);
+    assert!(
+        compile.status.success(),
+        "nulls compile failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let perry = Command::new(&executable)
+        .current_dir(root)
+        .output()
+        .expect("run nulls executable");
+    assert_eq!(
+        String::from_utf8_lossy(&perry.stdout),
+        ADDON_NULLS_EXPECTED,
+        "Perry must print Node's transcript\nstderr:\n{}",
+        String::from_utf8_lossy(&perry.stderr)
+    );
+    assert!(perry.status.success(), "status: {:?}", perry.status);
+    if command_available("node") {
+        let mut command = Command::new("node");
+        command.current_dir(root).arg(&entry);
+        let node = run(command, "nulls Node differential");
+        assert_eq!(
+            String::from_utf8_lossy(&node.stdout),
+            ADDON_NULLS_EXPECTED,
             "the checked-in transcript must still be Node's"
         );
     } else {

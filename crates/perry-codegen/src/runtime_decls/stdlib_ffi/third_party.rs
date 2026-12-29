@@ -8,9 +8,9 @@ use crate::types::{DOUBLE, I32, I64, PTR, VOID};
 
 pub(crate) fn declare_third_party(module: &mut LlModule) {
     // ========== bcrypt / argon2 ==========
-    module.declare_function("js_argon2_hash", I64, &[I64]);
-    module.declare_function("js_argon2_hash_options", I64, &[I64, I64]);
-    module.declare_function("js_argon2_verify", I64, &[I64, I64]);
+    module.declare_function("js_argon2_hash", I64, &[I64, I64]);
+    module.declare_function("js_argon2_needs_rehash", DOUBLE, &[I64, I64]);
+    module.declare_function("js_argon2_verify", I64, &[I64, I64, I64]);
     module.declare_function("js_bcrypt_compare", I64, &[I64, I64]);
     module.declare_function("js_bcrypt_compare_sync", DOUBLE, &[I64, I64]);
     module.declare_function("js_bcrypt_gen_salt", I64, &[DOUBLE]);
@@ -69,13 +69,6 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_perry_native_f32", DOUBLE, &[DOUBLE]);
     module.declare_function("js_perry_native_f64", DOUBLE, &[DOUBLE]);
 
-    // ========== node-fetch ==========
-    // #598: body arg is a NaN-boxed f64 (DOUBLE) so the runtime can
-    // distinguish strings from objects via the tag and JSON.stringify
-    // non-string bodies. Pre-fix this was I64 (raw unboxed pointer)
-    // Issue #604 followup — JSON-auto-parsing variant of `.data`. Returns
-    // a NaN-boxed JSValue (parsed object/array/number/bool/null when the
-    // response body is JSON, raw string otherwise) so `r.data.ok` works
     // ========== sharp / image ==========
     module.declare_function("js_sharp_auto_orient", I64, &[I64]);
     module.declare_function("js_sharp_avif", I64, &[I64, DOUBLE]);

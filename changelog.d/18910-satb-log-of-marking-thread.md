@@ -1,0 +1,1 @@
+A program with workers no longer crashes at random during a garbage collection. A thread kept a stale reference in its log of overwritten references when it stored into an old object while another thread was collecting.

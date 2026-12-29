@@ -1,0 +1,1 @@
+`AdBanner` of `perry/ui` is gone: it was an empty space on every platform. A program that imports it gets a build error that says so. The section `[ads]` of `perry.toml` does nothing any more, and Perry says so in one warning.

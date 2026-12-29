@@ -237,7 +237,10 @@ fn is_nullish(value: f64) -> bool {
 fn pipe_name(value: f64) -> Option<String> {
     // SAFETY: a live value rooted by the caller.
     unsafe {
-        crate::jsvalue_to_owned_string(value).filter(|_| !(js_number_from_value(value) >= 0.0))
+        crate::jsvalue_to_owned_string(value).filter(|_| {
+            let number = js_number_from_value(value);
+            number < 0.0 || number.is_nan()
+        })
     }
 }
 

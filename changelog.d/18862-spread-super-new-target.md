@@ -1,0 +1,1 @@
+**fix(codegen):** `super(...args)` into a builtin parent makes an instance of the class under construction also when the `new` stands in a constructor that reads `new.target`. A `Set`, `Map` or `WeakMap` subclass threw there, and an `Array` or typed-array subclass got the prototype of the enclosing class.

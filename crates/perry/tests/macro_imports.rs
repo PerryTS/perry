@@ -23,8 +23,6 @@ fn invoke(root: &Path, output: &Path, caching: bool) -> Output {
         .arg(root.join("main.ts"))
         .arg("-o")
         .arg(output)
-        .env_remove("PERRY_SOURCE_ROOT")
-        .env_remove("PERRY_SOURCE_ROOT_TARGET")
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
         .output()
@@ -333,8 +331,6 @@ fn repeated_identifier_defines_preserve_independent_macro_results() {
         .arg(source.path().join("main.ts"))
         .arg("-o")
         .arg(&output)
-        .env_remove("PERRY_SOURCE_ROOT")
-        .env_remove("PERRY_SOURCE_ROOT_TARGET")
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
         .output()
@@ -371,8 +367,6 @@ fn build_time_console_output_preserves_structured_compiler_stdout() {
         .arg(source.path().join("main.ts"))
         .arg("-o")
         .arg(&output)
-        .env_remove("PERRY_SOURCE_ROOT")
-        .env_remove("PERRY_SOURCE_ROOT_TARGET")
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
         .output()
@@ -438,8 +432,6 @@ fn graph_refinement_executes_build_time_code_once_per_compilation() {
             .arg(source.path().join("main.ts"))
             .arg("-o")
             .arg(&output)
-            .env_remove("PERRY_SOURCE_ROOT")
-            .env_remove("PERRY_SOURCE_ROOT_TARGET")
             .env_remove("PERRY_FACTS_ONLY")
             .env_remove("PERRY_FACTS_DUMP")
             .output()
@@ -483,11 +475,67 @@ fn collect_only_parent_still_links_and_runs_the_macro_runner() {
         .arg("-o")
         .arg(binaries.path().join("program"))
         .env("PERRY_COLLECT_ONLY", "1")
-        .env_remove("PERRY_SOURCE_ROOT")
-        .env_remove("PERRY_SOURCE_ROOT_TARGET")
         .env_remove("PERRY_FACTS_ONLY")
         .env_remove("PERRY_FACTS_DUMP")
         .output()
         .unwrap();
     assert!(compiled.status.success(), "{}", diagnostics(&compiled));
+}
+
+/// Perry compiles a program of its own for `precompile` and for macros: with the
+/// options of the build, and without the `perry.codegen` steps, which the build
+/// did or skipped.
+#[test]
+fn build_time_programs_get_the_options_of_the_build() {
+    let source = tempdir().unwrap();
+    let binaries = tempdir().unwrap();
+    let output = binaries.path().join("program");
+    fs::write(
+        source.path().join("package.json"),
+        r#"{"name":"app","version":"1.0.0","perry":{"codegen":["echo ran >> steps.txt"]}}"#,
+    )
+    .unwrap();
+    // The sum changes with the order of the additions.
+    fs::write(
+        source.path().join("macro.ts"),
+        r#"export function sum(xs: number[]): string { let s = 0; for (const x of xs) s += x * 0.1; return String(s); }"#,
+    )
+    .unwrap();
+    fs::write(
+        source.path().join("main.ts"),
+        r#"
+        import { sum } from './macro.ts';
+        import { sum as built } from './macro.ts' with { type: 'macro' };
+        const list = [0.1, 0.2, 0.3, 1e16, 1, -1e16, 3, 0.7];
+        function gen(): string { return "() => '" + sum(list) + "'"; }
+        const precompiled = precompile(gen());
+        const expanded = built([0.1, 0.2, 0.3, 1e16, 1, -1e16, 3, 0.7]);
+        const now = sum(list);
+        console.log(precompiled() === now, expanded === now, precompiled(), expanded, now);
+    "#,
+    )
+    .unwrap();
+    for (options, steps) in [
+        (&["--no-codegen"][..], 0),
+        (&["--fast-math"], 1),
+        (&["--fp-contract", "fast"], 2),
+    ] {
+        let compiled = Command::new(env!("CARGO_BIN_EXE_perry"))
+            .current_dir(source.path())
+            .args(["compile", "--no-cache", "main.ts", "-o"])
+            .arg(&output)
+            .args(options)
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{}", diagnostics(&compiled));
+        let ran = fs::read_to_string(source.path().join("steps.txt")).unwrap_or_default();
+        assert_eq!(ran.lines().count(), steps, "{options:?}");
+        let run = Command::new(&output).output().unwrap();
+        let printed = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            printed.starts_with("true true "),
+            "{options:?}: {}",
+            diagnostics(&run)
+        );
+    }
 }

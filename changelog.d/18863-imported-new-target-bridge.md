@@ -1,0 +1,1 @@
+**perf(codegen):** `new` of a class of another module no longer publishes `new.target` around the constructor call when no constructor that runs can read it. That was a third of the instructions of such a construction (#17663).

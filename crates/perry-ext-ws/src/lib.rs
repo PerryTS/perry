@@ -1054,7 +1054,10 @@ fn binary_option(options: f64) -> Option<bool> {
 /// argument codegen proved a string.
 ///
 /// # Safety
-/// `message_ptr` must be null or a Perry-runtime `StringHeader`.
+/// Send one text message to a client of a server.
+///
+/// # Safety
+/// `message_ptr` is null or a live runtime string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send(handle: i64, message_ptr: *const StringHeader) {
     unsafe {
@@ -1141,7 +1144,10 @@ fn close_args(code: f64, reason: f64) -> (Option<u16>, String) {
 /// Issue #577 Phase 4 — `wsId.send(msg)` on an upgrade-path Client.
 ///
 /// # Safety
-/// `message_ptr` must be null or a Perry-runtime `StringHeader`.
+/// Send one text message to a client of a server.
+///
+/// # Safety
+/// `message_ptr` is null or a live runtime string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_client_i64(handle: i64, message_ptr: *const StringHeader) {
     unsafe {
@@ -1222,7 +1228,10 @@ pub unsafe extern "C" fn js_ws_on_client_i64(
     }
 }
 
-/// `message_ptr` must be null or a Perry-runtime `StringHeader`.
+/// Send one text message to a client of a server.
+///
+/// # Safety
+/// `message_ptr` is null or a live runtime string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ws_send_to_client(handle_f64: f64, message_ptr: *const StringHeader) {
     unsafe {
@@ -1305,7 +1314,7 @@ fn payload_text(payload: &WsPayload) -> String {
 /// `timeout_ms` milliseconds for a buffered message; returns the
 /// message string or null on timeout.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ws_wait_for_message(handle: i64, timeout_ms: f64) -> *mut StringHeader {
+pub extern "C" fn js_ws_wait_for_message(handle: i64, timeout_ms: f64) -> *mut StringHeader {
     let id = handle as usize;
     let timeout = std::time::Duration::from_millis(timeout_ms.max(0.0) as u64);
     let start = std::time::Instant::now();
@@ -1959,7 +1968,7 @@ mod static_record_layout_tests {
         perry_ffi::initialize_runtime_fixture();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
-            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F37_0::alloc_record() as i64);
+            roots.root_addr(perry_ffi::runtime_layouts::RECORD_F37_0.alloc_record() as i64);
         for slot in 0..3 {
             assert_eq!(
                 unsafe {

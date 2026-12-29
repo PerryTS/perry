@@ -64,6 +64,27 @@ fn a_store_logs_the_dropped_word_only_while_a_full_cycle_marks() {
     }
 }
 
+/// The marking byte is process-wide: a store on a thread that marks nothing
+/// must log nothing, or its next mark starts from a word that a minor has made
+/// stale since.
+#[test]
+fn a_store_logs_nothing_while_only_another_thread_marks() {
+    let _guard = GcTestIsolationGuard::new();
+    incremental_mark_barrier_disable();
+    let valid_ptrs = ValidPointerSet::new();
+    let _marking = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
+    std::thread::spawn(|| unsafe {
+        let (parent, fields) = alloc_old_test_object(1);
+        let (child, _) = alloc_old_test_object(0);
+        fields.write(ptr_bits(child as usize));
+        assert!(satb_marking(), "premise: the other thread marks");
+        runtime_store_jsvalue_slot(parent as usize, fields as usize, 0, NUMBER);
+        assert!(satb_logged_for_tests().is_empty());
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn a_minor_trace_does_not_open_the_log() {
     let _guard = GcTestIsolationGuard::new();
