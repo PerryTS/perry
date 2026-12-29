@@ -49,7 +49,15 @@ pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
 }
 
 pub fn remove_file<P: AsRef<Path>>(path: P) -> io::Result<()> {
-    std::fs::remove_file(os_path(path.as_ref()))
+    let path = os_path(path.as_ref());
+    // `unlink` takes any link; Windows removes a link to a directory as a directory.
+    #[cfg(windows)]
+    if std::fs::symlink_metadata(&path)
+        .is_ok_and(|found| std::os::windows::fs::FileTypeExt::is_symlink_dir(&found.file_type()))
+    {
+        return std::fs::remove_dir(path);
+    }
+    std::fs::remove_file(path)
 }
 
 pub fn remove_dir<P: AsRef<Path>>(path: P) -> io::Result<()> {
