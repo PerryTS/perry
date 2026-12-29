@@ -485,9 +485,10 @@ fn test_fallback_registry_path_handles_all_weak_kinds_moved_dead_and_stale_holde
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     prepare_moved_full_path_weak_holders();
 
-    let _barrier_guard = GeneratedWriteBarrierTestGuard::inactive();
-    // Page heap: with the barriers off the remembered list is not kept, so
-    // the minor request is answered by a full collection.
+    // What the entry of a module compiled without write barriers does. The
+    // remembered list is not kept, so the minor request is answered by a full
+    // collection.
+    crate::gc::barrier::js_gc_write_barriers_omitted();
     let _ = minor_request_answered_by_full_trace();
     assert_full_path_weak_results();
 }

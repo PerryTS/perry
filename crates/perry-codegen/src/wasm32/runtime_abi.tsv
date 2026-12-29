@@ -1782,6 +1782,7 @@ js_gc_temp_root_push	i32u	i64
 js_gc_temp_root_set	void	i32u,i64
 js_gc_temp_root_truncate	void	i32u
 js_gc_write_barriers_emitted	void	i32u
+js_gc_write_barriers_omitted	void	
 js_ge	i64	i64,i64
 js_generator_attach_closure_prototype	f64	f64,ptr
 js_generator_attach_prototype	f64	f64,i32s
