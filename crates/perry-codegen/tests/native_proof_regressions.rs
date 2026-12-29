@@ -7840,9 +7840,47 @@ fn assert_code_after_abrupt_operand_is_dead(after_throw: &str) {
                 .filter(|l| l.starts_with("ctor.return.after"))
         })
         .unwrap_or_else(|| panic!("no dead continuation block after the throw:\n{after_throw}"));
-    assert!(
-        !after_throw.contains(&format!("label %{dead_label}")),
-        "the dead continuation block must have no predecessors:\n{after_throw}"
+    // The stack guard of a call inside the dead code puts blocks of its own
+    // before the continuation, so the question is whether any branch to it
+    // starts in a block that something reaches.
+    let mut blocks: Vec<(&str, Vec<&str>)> = Vec::new();
+    for line in after_throw.lines().skip(1) {
+        match line.strip_suffix(':').filter(|l| !l.starts_with(' ')) {
+            Some(label) => blocks.push((label, Vec::new())),
+            None => {
+                if let Some((_, targets)) = blocks.last_mut() {
+                    targets.extend(line.split("label %").skip(1).map(|rest| {
+                        rest.split(|c: char| !(c.is_alphanumeric() || "._".contains(c)))
+                            .next()
+                            .unwrap_or("")
+                    }));
+                }
+            }
+        }
+    }
+    let mut dead = vec![dead_label];
+    let mut at = 0;
+    while at < dead.len() {
+        for (label, targets) in &blocks {
+            if targets.contains(&dead[at]) && !dead.contains(label) {
+                dead.push(label);
+            }
+        }
+        at += 1;
+        assert!(
+            dead.len() < blocks.len(),
+            "the continuation block must be dead:\n{after_throw}"
+        );
+    }
+    // `dead` is every block that leads to the continuation.
+    let entries: Vec<&&str> = dead
+        .iter()
+        .filter(|label| !blocks.iter().any(|(_, targets)| targets.contains(label)))
+        .collect();
+    assert_eq!(
+        entries.len(),
+        1,
+        "the dead code after the throw has one entry, which nothing branches to:\n{after_throw}"
     );
 }
 
