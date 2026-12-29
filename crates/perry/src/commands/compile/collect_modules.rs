@@ -653,7 +653,7 @@ fn collect_module_one(
                 }
                 Err(e) => {
                     return Err(annotate_parse_error(
-                        anyhow!("Failed to parse {}: {}", canonical.display(), e),
+                        e,
                         &canonical,
                         &source,
                         was_cjs_wrapped,

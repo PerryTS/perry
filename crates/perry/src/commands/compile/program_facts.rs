@@ -471,7 +471,7 @@ fn env_count(name: &str) -> Option<u64> {
             eprintln!(
                 "error: {name}={v} is not a count (a non-negative integer: 1000000000, 1_000_000_000 or 1e9)"
             );
-            std::process::exit(2);
+            crate::compile_line::exit(2);
         }
     }
 }
@@ -641,7 +641,7 @@ pub(crate) fn run(
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
-            std::process::exit(0);
+            crate::compile_line::exit(0);
         }
         return Ok(None);
     }
@@ -756,7 +756,7 @@ pub(crate) fn run(
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
         eprintln!("perry: wpfacts: ledger written; compile stopped (PERRY_FACTS_LEDGER)");
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     if std::env::var_os("PERRY_LIFE_CENSUS").is_some_and(|v| !v.is_empty()) {
@@ -925,7 +925,7 @@ pub(crate) fn run(
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
-        std::process::exit(0);
+        crate::compile_line::exit(0);
     }
     // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
     // codegen what the pass off hands it: every reader fails closed.

@@ -1603,7 +1603,7 @@ fn locate_optional_archive(name: &str, target: Option<&str>, program: &str) -> O
             ..
         }) => {
             eprintln!("error: {program} links `{name}`; {message}");
-            std::process::exit(1);
+            crate::compile_line::exit(1);
         }
         Err(Missed { refused: None, .. }) => None,
     }

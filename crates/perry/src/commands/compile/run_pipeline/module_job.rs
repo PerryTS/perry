@@ -313,7 +313,7 @@ pub(super) fn compile_module_job(
         format!(
             "Error compiling module '{}' ({}) with --backend llvm: {:#}",
             module_name,
-            path.display(),
+            crate::cli::paths::plain_paths(&path.to_string_lossy()),
             e
         )
     })?;

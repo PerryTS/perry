@@ -1981,7 +1981,10 @@ pub(crate) fn build_and_run_link(
     if let Some(path) = embedded_info_plist_path {
         let _ = fs::remove_file(path);
     }
-    let (status, linker_errors) = status_result?;
+    let (status, linker_errors) = anyhow::Context::with_context(status_result, || {
+        let linker = Path::new(cmd.get_program());
+        format!("Cannot start the linker {}", linker.display())
+    })?;
 
     if !status.success() {
         // A name a native file declares as a C function and nothing defines.

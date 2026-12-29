@@ -100,7 +100,7 @@ rand = { version = "0.10", optional = true }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # The compiler itself allocates heavily (glibc malloc/free was ~35% of a Storage
 # compile's CPU self time). perry-runtime sets mimalloc for compiled programs;
