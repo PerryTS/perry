@@ -2247,12 +2247,11 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
     // array guard and lands here as a pointer-tagged proxy id, which
     // `is_valid_obj_ptr` below rejects (every read answered `undefined`).
     // Its element read is the proxy's `[[Get]]`.
-    if receiver_value.is_pointer() {
-        if let Some(proxy) =
+    if receiver_value.is_pointer()
+        && let Some(proxy) =
             crate::array::array_ptr_as_proxy(receiver.to_bits() as *const ArrayHeader)
-        {
-            return crate::proxy_hooks::proxy_get(proxy, index);
-        }
+    {
+        return crate::proxy_hooks::proxy_get(proxy, index);
     }
     if receiver_value.is_handle() {
         return f64::from_bits(TAG_UNDEFINED);
@@ -2276,10 +2275,10 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
     // (wolf-ecs `packed[sparse[x]]` on an `Archetype` paid `from_utf8` +
     // string allocation per read). A receiver without a dense proof keeps the
     // established path.
-    if let Some(index) = finite_nonnegative_u32_index(index) {
-        if let Some(value) = crate::array::array_subclass_fast_index_get(receiver, index) {
-            return value;
-        }
+    if let Some(index) = finite_nonnegative_u32_index(index)
+        && let Some(value) = crate::array::array_subclass_fast_index_get(receiver, index)
+    {
+        return value;
     }
 
     if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some() {
@@ -2294,11 +2293,10 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
     // for `dv[0]`. Asked ABOVE the byte arm, which answers unconditionally.
     if crate::buffer::is_registered_buffer(raw_addr)
         && crate::buffer::is_non_indexed_buffer_view(raw_addr)
+        && let Some(key) = crate::buffer::canonical_index_key(index)
     {
-        if let Some(key) = crate::buffer::canonical_index_key(index) {
-            return crate::buffer::buffer_read_own_prop(raw_addr, &key)
-                .unwrap_or_else(|| crate::buffer::buffer_inherited_get(raw_addr, &key));
-        }
+        return crate::buffer::buffer_read_own_prop(raw_addr, &key)
+            .unwrap_or_else(|| crate::buffer::buffer_inherited_get(raw_addr, &key));
     }
     if crate::buffer::is_registered_buffer(raw_addr) {
         let Some(index) = finite_nonnegative_i32_index(index) else {
@@ -2641,12 +2639,11 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
     // `DataView` creates an ordinary own property, it does not write a byte.
     if crate::buffer::is_registered_buffer(raw_addr)
         && crate::buffer::is_non_indexed_buffer_view(raw_addr)
+        && let Some(key) = crate::buffer::canonical_index_key(index)
     {
-        if let Some(key) = crate::buffer::canonical_index_key(index) {
-            let store = crate::object::property_ops::set::set_buffer_index_property;
-            store(raw_addr, &key, value, strict != 0);
-            return receiver;
-        }
+        let store = crate::object::property_ops::set::set_buffer_index_property;
+        store(raw_addr, &key, value, strict != 0);
+        return receiver;
     }
     if crate::buffer::is_registered_buffer(raw_addr) {
         if let Some(index) = finite_nonnegative_i32_index(index) {

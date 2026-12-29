@@ -137,15 +137,15 @@ impl Visit for Runnable {
     // stores, and each would cost the classes of the module their static form.
     // Any other object can have a setter that runs the function.
     fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
-        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assign.left {
-            if is_commonjs_exports(member) {
-                member.prop.visit_with(self);
-                match assign.right.as_ident() {
-                    Some(function) => self.exported.push(function.sym.to_string()),
-                    None => assign.right.visit_with(self),
-                }
-                return;
+        if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(member)) = &assign.left
+            && is_commonjs_exports(member)
+        {
+            member.prop.visit_with(self);
+            match assign.right.as_ident() {
+                Some(function) => self.exported.push(function.sym.to_string()),
+                None => assign.right.visit_with(self),
             }
+            return;
         }
         assign.visit_children_with(self);
     }
@@ -185,10 +185,10 @@ pub(super) fn early_reached_classes(stmts: &[ast::Stmt]) -> HashSet<u32> {
     for stmt in stmts {
         match stmt {
             ast::Stmt::Decl(ast::Decl::Fn(_)) => continue,
-            ast::Stmt::Decl(ast::Decl::Class(decl)) => {
-                if reads_class(&runnable.refs, decl.ident.sym.as_ref()) {
-                    reached.insert(decl.ident.span.lo.0);
-                }
+            ast::Stmt::Decl(ast::Decl::Class(decl))
+                if reads_class(&runnable.refs, decl.ident.sym.as_ref()) =>
+            {
+                reached.insert(decl.ident.span.lo.0);
             }
             _ => {}
         }

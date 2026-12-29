@@ -204,19 +204,19 @@ pub fn host_time_zone_name() -> &'static str {
             use std::sync::OnceLock;
             static TZ: OnceLock<String> = OnceLock::new();
             crate::once_init::get_or_init(&TZ, || {
-                if let Some(raw) = crate::agent_state::env::std_var_os("TZ") {
-                    if let Some(s) = raw.to_str() {
-                        // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
-                        // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
-                        let s = s.trim().strip_prefix(':').unwrap_or_else(|| s.trim());
-                        if s.is_empty() {
-                            return "UTC".to_string();
-                        }
-                        if let Some(name) = iana_id_from_zoneinfo_path(s) {
-                            return name;
-                        }
-                        return s.to_string();
+                if let Some(raw) = crate::agent_state::env::std_var_os("TZ")
+                    && let Some(s) = raw.to_str()
+                {
+                    // A `TZ` of `:Europe/Berlin` / `:/path/zoneinfo/Europe/Berlin`
+                    // (leading colon) or a bare IANA id. Empty `TZ` means UTC.
+                    let s = s.trim().strip_prefix(':').unwrap_or_else(|| s.trim());
+                    if s.is_empty() {
+                        return "UTC".to_string();
                     }
+                    if let Some(name) = iana_id_from_zoneinfo_path(s) {
+                        return name;
+                    }
+                    return s.to_string();
                 }
                 // WASI has no `/etc/localtime`: the host that serves the
                 // offsets names the zone.
@@ -228,10 +228,10 @@ pub fn host_time_zone_name() -> &'static str {
                 }
                 #[cfg(unix)]
                 {
-                    if let Ok(target) = std::fs::read_link("/etc/localtime") {
-                        if let Some(name) = iana_id_from_zoneinfo_path(&target.to_string_lossy()) {
-                            return name;
-                        }
+                    if let Ok(target) = std::fs::read_link("/etc/localtime")
+                        && let Some(name) = iana_id_from_zoneinfo_path(&target.to_string_lossy())
+                    {
+                        return name;
                     }
                 }
                 "UTC".to_string()

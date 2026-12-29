@@ -301,11 +301,11 @@ pub(super) unsafe fn dispatch_common(
                         // `js_jsvalue_to_string_radix` already accepts a boxed
                         // Number receiver, so hand it the box, not the payload.
                         let radix_arg = refreshed_args().first().copied();
-                        if let Some(r) = radix_arg {
-                            if !JSValue::from_bits(r.to_bits()).is_undefined() {
-                                let str_ptr = crate::value::js_jsvalue_to_string_radix(object, r);
-                                return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
-                            }
+                        if let Some(r) = radix_arg
+                            && !JSValue::from_bits(r.to_bits()).is_undefined()
+                        {
+                            let str_ptr = crate::value::js_jsvalue_to_string_radix(object, r);
+                            return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));
                         }
                         let str_ptr = crate::string::js_number_to_string(n);
                         return Some(f64::from_bits(JSValue::string_ptr(str_ptr).bits()));

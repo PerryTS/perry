@@ -268,12 +268,12 @@ fn constant_string(expr: &ast::Expr, constants: &BTreeMap<ast::Id, String>) -> O
     if let ast::Expr::Ident(i) = expr {
         return constants.get(&i.to_id()).cloned();
     }
-    if let ast::Expr::Bin(bin) = expr {
-        if bin.op == ast::BinaryOp::Add {
-            return Some(
-                constant_string(&bin.left, constants)? + &constant_string(&bin.right, constants)?,
-            );
-        }
+    if let ast::Expr::Bin(bin) = expr
+        && bin.op == ast::BinaryOp::Add
+    {
+        return Some(
+            constant_string(&bin.left, constants)? + &constant_string(&bin.right, constants)?,
+        );
     }
     crate::eval_classifier::const_string_of(expr)
 }
@@ -282,10 +282,10 @@ impl Visit for Constants {
     fn visit_var_decl(&mut self, decl: &ast::VarDecl) {
         if decl.kind == ast::VarDeclKind::Const {
             for binding in &decl.decls {
-                if let (ast::Pat::Ident(i), Some(init)) = (&binding.name, &binding.init) {
-                    if let Some(value) = constant_string(init, &self.0) {
-                        self.0.insert(i.id.to_id(), value);
-                    }
+                if let (ast::Pat::Ident(i), Some(init)) = (&binding.name, &binding.init)
+                    && let Some(value) = constant_string(init, &self.0)
+                {
+                    self.0.insert(i.id.to_id(), value);
                 }
             }
         }
@@ -810,18 +810,18 @@ impl Visit for Scan<'_> {
         if self.loader_or_maker(expr) {
             self.out.top.insert(RealmTop::DynamicModule);
         }
-        if let ast::Expr::Ident(i) = expr {
-            if self.free(i) {
-                if is_global(&i.sym) {
-                    self.out.top.insert(RealmTop::GlobalObjectValue);
-                } else {
-                    self.add(&i.sym);
-                }
-                // `Bun` read as a value (not a member receiver): its `serve`
-                // can be called through the alias.
-                if &*i.sym == "Bun" {
-                    self.bun_serve();
-                }
+        if let ast::Expr::Ident(i) = expr
+            && self.free(i)
+        {
+            if is_global(&i.sym) {
+                self.out.top.insert(RealmTop::GlobalObjectValue);
+            } else {
+                self.add(&i.sym);
+            }
+            // `Bun` read as a value (not a member receiver): its `serve`
+            // can be called through the alias.
+            if &*i.sym == "Bun" {
+                self.bun_serve();
             }
         }
         expr.visit_children_with(self);
@@ -844,11 +844,11 @@ impl Visit for Scan<'_> {
             self.loader_parts(&expression.arg);
             return;
         }
-        if expression.op == ast::UnaryOp::Delete {
-            if let Some(member) = crate::patched_builtins::member_of(&expression.arg) {
-                self.member(member, false);
-                return;
-            }
+        if expression.op == ast::UnaryOp::Delete
+            && let Some(member) = crate::patched_builtins::member_of(&expression.arg)
+        {
+            self.member(member, false);
+            return;
         }
         expression.visit_children_with(self);
     }
@@ -925,14 +925,13 @@ impl Visit for Scan<'_> {
 
     fn visit_export_decl(&mut self, export: &ast::ExportDecl) {
         // `export const req = createRequire(...)`: called in another module.
-        if let ast::Decl::Var(declaration) = &export.decl {
-            if declaration.decls.iter().any(|d| {
+        if let ast::Decl::Var(declaration) = &export.decl
+            && declaration.decls.iter().any(|d| {
                 matches!(&d.name, ast::Pat::Ident(i)
                     if self.loaders.names.contains(&i.id.to_id()) || self.loaders.makers.contains(&i.id.to_id()))
             }) {
                 self.out.top.insert(RealmTop::DynamicModule);
             }
-        }
         export.visit_children_with(self);
     }
 
@@ -1025,10 +1024,10 @@ impl Visit for Scan<'_> {
                 return;
             }
         }
-        if matches!(decl.name, ast::Pat::Array(_)) {
-            if let Some(init) = &decl.init {
-                self.iterables(init);
-            }
+        if matches!(decl.name, ast::Pat::Array(_))
+            && let Some(init) = &decl.init
+        {
+            self.iterables(init);
         }
         decl.visit_children_with(self);
     }
@@ -1063,10 +1062,11 @@ impl Visit for Scan<'_> {
         // WorkerNew node as node:worker_threads.Worker (lower/expr_new.rs), so
         // it constructs that cell, and R reaches its prototype chain
         // (EventEmitter) and births through it. No global `Worker` cell exists.
-        if let ast::Expr::Ident(callee) = crate::patched_builtins::peel(&expression.callee) {
-            if self.free(callee) && &*callee.sym == "Worker" {
-                self.add("node:worker_threads.Worker");
-            }
+        if let ast::Expr::Ident(callee) = crate::patched_builtins::peel(&expression.callee)
+            && self.free(callee)
+            && &*callee.sym == "Worker"
+        {
+            self.add("node:worker_threads.Worker");
         }
         expression.visit_children_with(self);
     }

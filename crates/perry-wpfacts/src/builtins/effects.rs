@@ -307,7 +307,7 @@ fn result_need(effects: &[RealmEffect], ctor: bool) -> u32 {
             RealmOperand::Promise { value, reject } => value
                 .iter()
                 .chain(reject.iter())
-                .map(|v| operand(v))
+                .map(operand)
                 .fold(0, |a, b| a | b),
             RealmOperand::Species {
                 of, args, elems, ..
@@ -2311,10 +2311,8 @@ fn effect_read(m: &mut Model, src: NodeId, key: Key) -> NodeId {
     // Negative control `PERRY_FACTS_SABOTAGE=effectread`: one node per
     // (src, region) whatever the key.
     let k = (src, (!m.effectread_sabotage).then_some(key), region);
-    if !tagged {
-        if let Some(&dst) = m.effect_reads.get(&k) {
-            return dst;
-        }
+    if !tagged && let Some(&dst) = m.effect_reads.get(&k) {
+        return dst;
     }
     let dst = m.node_l("native-get");
     m.cons(src, Cons::Load { key, dst, region });
@@ -2413,7 +2411,7 @@ pub(crate) fn run_construct(m: &mut Model, entry: &'static RealmEntry, call: Cal
 /// `EventEmitter.init`: `this._events = { __proto__: null }`) is `t`'s.
 pub(crate) fn run_receiver(m: &mut Model, entry: &'static RealmEntry, t: Tok, call: CallId) {
     let mut unborn = Vec::new();
-    this_field_stores(&entry.effects, &mut unborn);
+    this_field_stores(entry.effects, &mut unborn);
     run_in(m, entry, Some(t), None, None, call, None, &|_| true, unborn)
 }
 
@@ -2522,7 +2520,7 @@ fn run_in(
         returned: Vec::new(),
         locals: Vec::new(),
         yield_to: None,
-        need: result_need(&entry.effects, new_target.is_some()),
+        need: result_need(entry.effects, new_target.is_some()),
         new_target,
         unborn,
         writing: false,

@@ -527,11 +527,11 @@ fn fill_calls(
         return out;
     }
     for s in g.read_sites.iter().filter(|s| s.is_call && !s.value_call) {
-        if let Some(recvs) = out.get_mut(&(s.module, s.byte_offset)) {
-            if g.m.atoms[s.key as usize] == "fill" {
-                recvs.push(s.recv);
-                recvs.extend(copies.of(s.recv).iter().copied());
-            }
+        if let Some(recvs) = out.get_mut(&(s.module, s.byte_offset))
+            && g.m.atoms[s.key as usize] == "fill"
+        {
+            recvs.push(s.recv);
+            recvs.extend(copies.of(s.recv).iter().copied());
         }
     }
     out
@@ -665,19 +665,19 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
     for f in &m.rest_fills {
         let mut recvs = vec![f.recv];
         recvs.extend(copies.of(f.recv).iter().copied());
-        if site_floor(m, &recvs).is_some() {
-            if let Some(mb) = bindings.get_mut(f.module as usize) {
-                mb.rest_births.push(f.offset);
-                // The capacity this birth reserves: its own template's.
-                let cap = m
-                    .site_tmpls
-                    .get(&(f.site, "Array", true, None))
-                    .and_then(|&t| m.tmpl_of(t))
-                    .filter(|tm| m.rest_tmpls.contains(tm))
-                    .and_then(|tm| reserve(m, tm).ok().flatten());
-                if let Some(cap) = cap {
-                    mb.rest_reserves.push((f.offset, cap));
-                }
+        if site_floor(m, &recvs).is_some()
+            && let Some(mb) = bindings.get_mut(f.module as usize)
+        {
+            mb.rest_births.push(f.offset);
+            // The capacity this birth reserves: its own template's.
+            let cap = m
+                .site_tmpls
+                .get(&(f.site, "Array", true, None))
+                .and_then(|&t| m.tmpl_of(t))
+                .filter(|tm| m.rest_tmpls.contains(tm))
+                .and_then(|tm| reserve(m, tm).ok().flatten());
+            if let Some(cap) = cap {
+                mb.rest_reserves.push((f.offset, cap));
             }
         }
     }

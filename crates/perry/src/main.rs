@@ -579,18 +579,17 @@ fn main_inner() -> Result<()> {
     };
 
     // Send telemetry for non-compile commands (compile is handled above for target/status)
-    if telemetry_active {
-        if let Some(name) = command_name {
-            if name != "compile" {
-                telemetry::send_event(
-                    name,
-                    &[
-                        ("platform", std::env::consts::OS),
-                        ("version", env!("CARGO_PKG_VERSION")),
-                    ],
-                );
-            }
-        }
+    if telemetry_active
+        && let Some(name) = command_name
+        && name != "compile"
+    {
+        telemetry::send_event(
+            name,
+            &[
+                ("platform", std::env::consts::OS),
+                ("version", env!("CARGO_PKG_VERSION")),
+            ],
+        );
     }
 
     // Print update notice if available (to stderr, non-blocking)

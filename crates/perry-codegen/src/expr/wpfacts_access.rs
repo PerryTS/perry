@@ -434,13 +434,13 @@ pub(crate) fn class_method_switch(
 }
 
 pub(crate) fn receiver_checked(ctx: &FnCtx<'_>, object: &Expr) {
-    if crate::verify_facts::enabled() {
-        if let Some((r, _)) = receiver(ctx, object) {
-            crate::verify_facts::covered(
-                crate::verify_facts::Fact::Receiver,
-                || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked}),
-            );
-        }
+    if crate::verify_facts::enabled()
+        && let Some((r, _)) = receiver(ctx, object)
+    {
+        crate::verify_facts::covered(
+            crate::verify_facts::Fact::Receiver,
+            || serde_json::json!({"classes":r.class_ids,"nullable":r.nullable,"guarded":r.checked}),
+        );
     }
 }
 
@@ -659,10 +659,10 @@ pub(crate) fn facts_store(
 /// code. A scalar-replaced local is no object at all: its store writes a
 /// slot of the frame. Asks only; consumes no fact.
 pub(crate) fn quiet_store(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
-    if let Expr::LocalGet(id) = object {
-        if ctx.scalar_replaced.contains_key(id) {
-            return true;
-        }
+    if let Expr::LocalGet(id) = object
+        && ctx.scalar_replaced.contains_key(id)
+    {
+        return true;
     }
     if ctx.wpfacts.is_empty() || ctx.wpfacts_off {
         return false;
@@ -1262,7 +1262,7 @@ pub(crate) fn emit_witness(
             );
             (
                 select_by_class(ctx, &biased, p, |s| s.to_string()),
-                select_by_class(ctx, &biased, p, &off_of),
+                select_by_class(ctx, &biased, p, off_of),
             )
         };
         let flags = flags
@@ -1316,7 +1316,7 @@ pub(crate) fn emit_witness(
             &(super::receiver_range::RECEIVER_BIAS as i64).to_string(),
         );
         let slot = select_by_class(ctx, &biased, p, |s| s.to_string());
-        (slot, select_by_class(ctx, &biased, p, &off_of))
+        (slot, select_by_class(ctx, &biased, p, off_of))
     };
     let blk = ctx.block();
     let key_box = blk.load(DOUBLE, &key_handle_global);
@@ -1400,10 +1400,10 @@ pub(crate) fn selector_order(
         return Some(of(true).chain(of(false)).collect());
     }
     let mut held = of(true).map(|i| slots[i]);
-    if let Some(first) = held.next() {
-        if held.any(|s| s != first) {
-            return None;
-        }
+    if let Some(first) = held.next()
+        && held.any(|s| s != first)
+    {
+        return None;
     }
     Some(of(false).chain(of(true)).collect())
 }
@@ -1977,7 +1977,7 @@ pub(crate) fn proven_accessor_fn(
     names.extend(
         ctx.class_ids
             .iter()
-            .filter(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
+            .filter(|&(name, &id)| id == cid && ctx.classes.contains_key(name))
             .map(|(name, _)| name.clone()),
     );
     let mut found: Option<String> = None;
@@ -2070,7 +2070,7 @@ pub(crate) fn proven_method_fn(
     names.extend(
         ctx.class_ids
             .iter()
-            .filter(|&(ref name, &id)| id == cid && ctx.classes.contains_key(*name))
+            .filter(|&(name, &id)| id == cid && ctx.classes.contains_key(name))
             .map(|(name, _)| name.clone()),
     );
     let mut found: Option<(String, String)> = None;

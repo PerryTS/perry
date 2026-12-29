@@ -591,14 +591,14 @@ thread_local! {
     static MODULE_FINAL_IDS: RefCell<Arc<FinalIds>> = RefCell::new(Default::default());
     /// Final records named by this module's finalizers or class-registration
     /// mints, including class prototypes that cannot use startup literal seeds.
-    static MODULE_FINAL_USES: RefCell<BTreeMap<u32, BirthShape>> = RefCell::new(BTreeMap::new());
+    static MODULE_FINAL_USES: RefCell<BTreeMap<u32, BirthShape>> = const { RefCell::new(BTreeMap::new()) };
     static MODULE_STATIC_IDS: RefCell<HashMap<String, (u32, BirthShape)>> =
         RefCell::new(HashMap::new());
     /// The seedable static ids this module's GUARDS embedded, with their
     /// content: the module's part of the program's seed set. Cleared by
     /// [`set_module_static_ids`], drained by [`take_module_static_seeds`]
     /// right after `compile_module` on the same thread.
-    static MODULE_SEEDS: RefCell<BTreeMap<u32, BirthShape>> = RefCell::new(BTreeMap::new());
+    static MODULE_SEEDS: RefCell<BTreeMap<u32, BirthShape>> = const { RefCell::new(BTreeMap::new()) };
     /// This module's slice of the program-wide map (foreign shape globals).
     static MODULE_PROGRAM_IDS: RefCell<ProgramClassShapeIds> = RefCell::new(ProgramClassShapeIds::default());
 }

@@ -698,14 +698,14 @@ impl Walker {
             let mut entries = eh_frame.entries(&bases);
             let mut index = Vec::new();
             while let Ok(Some(entry)) = entries.next() {
-                if let gimli::CieOrFde::Fde(partial) = entry {
-                    if let Ok(fde) = partial.parse(EhFrame::cie_from_offset) {
-                        index.push((
-                            fde.initial_address(),
-                            fde.initial_address() + fde.len(),
-                            fde.offset().into(),
-                        ));
-                    }
+                if let gimli::CieOrFde::Fde(partial) = entry
+                    && let Ok(fde) = partial.parse(EhFrame::cie_from_offset)
+                {
+                    index.push((
+                        fde.initial_address(),
+                        fde.initial_address() + fde.len(),
+                        fde.offset().into(),
+                    ));
                 }
             }
             crate::cold_sort::sort_by_u64_key(&mut index, |e| e.0);

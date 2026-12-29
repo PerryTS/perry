@@ -1147,7 +1147,7 @@ fn entries_and_values_skip_non_enumerable_descriptor_slots() {
         let keys = js_object_keys(obj);
         assert_eq!(crate::array::js_array_length(keys), 1);
         assert_eq!(
-            js_string_to_rust(crate::array::js_array_get(keys, 0).into()),
+            js_string_to_rust(crate::array::js_array_get(keys, 0)),
             "shown"
         );
 
@@ -1164,7 +1164,7 @@ fn entries_and_values_skip_non_enumerable_descriptor_slots() {
             crate::array::js_array_get(entries, 0).bits(),
         )) as *const crate::array::ArrayHeader;
         assert_eq!(
-            js_string_to_rust(crate::array::js_array_get(pair, 0).into()),
+            js_string_to_rust(crate::array::js_array_get(pair, 0)),
             "shown"
         );
         assert_eq!(crate::array::js_array_get(pair, 1).bits(), 2.0f64.to_bits());

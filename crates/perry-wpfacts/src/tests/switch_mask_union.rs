@@ -42,7 +42,7 @@ fn recv(pf: &ProgramFacts, key: &str) -> Vec<Vec<String>> {
 }
 
 fn has_b(v: &[Vec<String>]) -> bool {
-    v.iter().any(|r| r.contains(&"B".to_string()))
+    v.iter().any(|r| r.iter().any(|i: &String| i == "B"))
 }
 
 const SW: &str = "switch (t) { case 'a': STMT; break; case 'b': break; }";
@@ -104,7 +104,7 @@ fn clause_only_store_stays_out_of_other_runs() {
     let v = recv(&pf, "p");
     assert!(
         v.iter()
-            .all(|r| !r.contains(&"B".to_string()) || r.len() == 1),
+            .all(|r| !r.iter().any(|i: &String| i == "B") || r.len() == 1),
         "{v:?}"
     );
 }

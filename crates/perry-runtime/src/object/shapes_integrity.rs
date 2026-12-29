@@ -67,17 +67,16 @@ pub(crate) unsafe fn transition_object_integrity(
     if shared {
         let source = ShapeSlab::agent_record_for_word_present(predecessor).unwrap();
         let target = (*source).integrity_target(edge);
-        if let Some(to) = shape_descriptor_for_word(target) {
-            if edge_matches(&from, &to, flags)
-                && install_cached_object_shape_transition(obj, predecessor, target, to.keys_view())
-            {
-                (*gc)._reserved |= flags;
-                if flags & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED) != 0 {
-                    (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
-                }
-                crate::object::prop_plan::prop_plan_epoch_bump_for_owner(obj as usize);
-                return true;
+        if let Some(to) = shape_descriptor_for_word(target)
+            && edge_matches(&from, &to, flags)
+            && install_cached_object_shape_transition(obj, predecessor, target, to.keys_view())
+        {
+            (*gc)._reserved |= flags;
+            if flags & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED) != 0 {
+                (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
             }
+            crate::object::prop_plan::prop_plan_epoch_bump_for_owner(obj as usize);
+            return true;
         }
     }
     let restrict = flags & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED) != 0;
@@ -128,10 +127,8 @@ pub(crate) unsafe fn transition_object_integrity(
         (*gc)._reserved |= crate::gc::OBJ_FLAG_HAS_DESCRIPTORS;
     }
     crate::object::prop_plan::prop_plan_epoch_bump_for_owner(obj as usize);
-    if shared {
-        if let Some(source) = ShapeSlab::agent_record_for_word_present(predecessor) {
-            (*source).note_integrity_target(edge, target);
-        }
+    if shared && let Some(source) = ShapeSlab::agent_record_for_word_present(predecessor) {
+        (*source).note_integrity_target(edge, target);
     }
     debug_assert_object_shape_parity(obj);
     true

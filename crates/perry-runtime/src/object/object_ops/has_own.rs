@@ -214,18 +214,17 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         if obj_js.is_undefined() || obj_js.is_null() {
             super::super::has_own_helpers::throw_to_object_nullish_type_error();
         }
-        if let Some(view) = crate::array::subclass_elements::own_elements_value(obj_value) {
-            if let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
+        if let Some(view) = crate::array::subclass_elements::own_elements_value(obj_value)
+            && let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
                 .filter(|k| view.admits(*k) && !view.keyed(*k))
-            {
-                return f64::from_bits(
-                    if crate::array::subclass_elements::has_own_key(view, elements_key) {
-                        TAG_TRUE
-                    } else {
-                        TAG_FALSE
-                    },
-                );
-            }
+        {
+            return f64::from_bits(
+                if crate::array::subclass_elements::has_own_key(view, elements_key) {
+                    TAG_TRUE
+                } else {
+                    TAG_FALSE
+                },
+            );
         }
 
         // A POINTER_TAG registry handle (zlib stream, fetch Request/Response/
@@ -238,13 +237,14 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         // An object with an overflow holds every own key in it: one
         // atom-keyed probe answers (§3.4), unless indexed elements or an
         // exotic receiver make a miss inconclusive.
-        if obj_js.is_pointer() && crate::JSValue::from_bits(key_value.to_bits()).is_any_string() {
-            if let Some(present) = crate::object::overflow::own_has_key(
+        if obj_js.is_pointer()
+            && crate::JSValue::from_bits(key_value.to_bits()).is_any_string()
+            && let Some(present) = crate::object::overflow::own_has_key(
                 obj_js.as_pointer::<super::super::ObjectHeader>(),
                 key_value.to_bits(),
-            ) {
-                return f64::from_bits(if present { TAG_TRUE } else { TAG_FALSE });
-            }
+            )
+        {
+            return f64::from_bits(if present { TAG_TRUE } else { TAG_FALSE });
         }
         if obj_js.is_handle() {
             let addr = obj_js.as_handle();
@@ -467,12 +467,11 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         // `Object.hasOwn` must report false. A private field (#11791) is an
         // entry of the key list, not a property: the lookup below reads its
         // entry where it finds the key.
-        if (*obj).class_id != 0 {
-            if let Some(key) = super::super::has_own_helpers::str_from_string_header(key_str) {
-                if super::super::field_get_set::is_internal_runtime_key(key) {
-                    return f64::from_bits(TAG_FALSE);
-                }
-            }
+        if (*obj).class_id != 0
+            && let Some(key) = super::super::has_own_helpers::str_from_string_header(key_str)
+            && super::super::field_get_set::is_internal_runtime_key(key)
+        {
+            return f64::from_bits(TAG_FALSE);
         }
 
         if super::own_property_present(obj, key_str) {
@@ -488,16 +487,13 @@ fn object_has_own_generic(obj_value: f64, key_value: f64) -> f64 {
         // check above.
         if let Some(cid) =
             super::super::class_registry::class_id_for_decl_prototype_object(obj as usize)
+            && let Some(key) = super::super::has_own_helpers::str_from_string_header(key_str)
+            && !super::super::class_registry::class_proto_key_deleted(cid, key)
+            && (key == "constructor"
+                || (!key.starts_with('#')
+                    && super::super::native_module::class_has_own_method(cid, key)))
         {
-            if let Some(key) = super::super::has_own_helpers::str_from_string_header(key_str) {
-                if !super::super::class_registry::class_proto_key_deleted(cid, key)
-                    && (key == "constructor"
-                        || (!key.starts_with('#')
-                            && super::super::native_module::class_has_own_method(cid, key)))
-                {
-                    return f64::from_bits(TAG_TRUE);
-                }
-            }
+            return f64::from_bits(TAG_TRUE);
         }
 
         f64::from_bits(TAG_FALSE)
@@ -527,43 +523,42 @@ unsafe fn has_own_of_non_ordinary_kind(
         Some(t) => t != crate::gc::GC_TYPE_CLOSURE && exotic.is_none(),
     };
 
-    if buffer_like {
-        if let Some(present) = registered_buffer_index_own_property_present(obj_value, key_str) {
-            return Some(present);
-        }
+    if buffer_like
+        && let Some(present) = registered_buffer_index_own_property_present(obj_value, key_str)
+    {
+        return Some(present);
     }
 
     // A class constructor value is an immediate or a function.
-    if matches!(tracked_type, None | Some(crate::gc::GC_TYPE_CLOSURE)) {
-        if let Some(class_id) = super::super::class_ref_id(obj_value) {
-            let present = super::super::has_own_helpers::str_from_string_header(key_str)
-                .map(|key| {
-                    if super::super::field_get_set::is_internal_runtime_key(key) {
-                        false
-                    } else if super::super::class_registry::class_static_key_deleted(class_id, key)
-                    {
-                        false
-                    } else if matches!(key, "length" | "prototype") {
-                        true
-                    } else if key == "name"
-                        && !crate::object::class_value::class_static_owns_method(class_id, key)
-                    {
-                        super::super::class_registry::class_name_for_id(class_id).is_some()
-                    } else {
-                        let has_public_data =
-                            crate::object::class_value::class_static_get(class_id, key).is_some();
-                        has_public_data
-                            || (!key.starts_with('#')
-                                && (crate::object::class_value::class_static_owns_method(
-                                    class_id, key,
-                                ) || crate::object::class_value::class_static_has_own_accessor(
-                                    class_id, key,
-                                )))
-                    }
-                })
-                .unwrap_or(false);
-            return Some(present);
-        }
+    if matches!(tracked_type, None | Some(crate::gc::GC_TYPE_CLOSURE))
+        && let Some(class_id) = super::super::class_ref_id(obj_value)
+    {
+        let present = super::super::has_own_helpers::str_from_string_header(key_str)
+            .map(|key| {
+                if super::super::field_get_set::is_internal_runtime_key(key) {
+                    false
+                } else if super::super::class_registry::class_static_key_deleted(class_id, key) {
+                    false
+                } else if matches!(key, "length" | "prototype") {
+                    true
+                } else if key == "name"
+                    && !crate::object::class_value::class_static_owns_method(class_id, key)
+                {
+                    super::super::class_registry::class_name_for_id(class_id).is_some()
+                } else {
+                    let has_public_data =
+                        crate::object::class_value::class_static_get(class_id, key).is_some();
+                    has_public_data
+                        || (!key.starts_with('#')
+                            && (crate::object::class_value::class_static_owns_method(
+                                class_id, key,
+                            ) || crate::object::class_value::class_static_has_own_accessor(
+                                class_id, key,
+                            )))
+                }
+            })
+            .unwrap_or(false);
+        return Some(present);
     }
 
     // A class object owns `prototype` without storing it. A tracked class
@@ -684,22 +679,20 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         // element there is an enumerable own property.
         if let Some(view) = crate::array::subclass_elements::own_elements_value(obj_value)
             .filter(|view| view.plain || view.store.is_null())
-        {
-            if let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
+            && let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
                 .filter(|k| view.admits(*k) && !view.keyed(*k))
-            {
-                return f64::from_bits(
-                    if matches!(
-                        elements_key,
-                        crate::array::subclass_elements::ElementsKey::Index(_)
-                    ) && crate::array::subclass_elements::has_own_key(view, elements_key)
-                    {
-                        TAG_TRUE
-                    } else {
-                        TAG_FALSE
-                    },
-                );
-            }
+        {
+            return f64::from_bits(
+                if matches!(
+                    elements_key,
+                    crate::array::subclass_elements::ElementsKey::Index(_)
+                ) && crate::array::subclass_elements::has_own_key(view, elements_key)
+                {
+                    TAG_TRUE
+                } else {
+                    TAG_FALSE
+                },
+            );
         }
 
         // Proxy receiver: resolve the descriptor via `[[GetOwnProperty]]` and
@@ -779,27 +772,26 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         // null out on the INT32 payload and report every key non-enumerable, so
         // `verifyProperty(C, "f", …)`'s isEnumerable check failed (test262
         // class/elements static-field-declaration & friends).
-        if let Some(class_id) = super::super::class_ref_id(obj_value) {
-            if let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key_str) {
-                // The built-in `length`/`name`/`prototype` slots read as static
-                // values too, but are not among the enumerable field names.
-                let is_static_field =
-                    !super::super::field_get_set::is_internal_runtime_key(key_name)
-                        && super::super::class_registry::class_own_enumerable_field_names(class_id)
-                            .iter()
-                            .any(|field| field == key_name);
-                // #10480: a declared static accessor is non-enumerable by
-                // ClassBody default, but a generic descriptor can flip it
-                // (Object.defineProperty(C, "x", { enumerable: true })).
-                let is_enumerable_static_accessor =
-                    crate::object::class_value::class_static_own_accessor(class_id, key_name)
-                        .is_some_and(|(_, enumerable, _)| enumerable);
-                return f64::from_bits(if is_static_field || is_enumerable_static_accessor {
-                    TAG_TRUE
-                } else {
-                    TAG_FALSE
-                });
-            }
+        if let Some(class_id) = super::super::class_ref_id(obj_value)
+            && let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key_str)
+        {
+            // The built-in `length`/`name`/`prototype` slots read as static
+            // values too, but are not among the enumerable field names.
+            let is_static_field = !super::super::field_get_set::is_internal_runtime_key(key_name)
+                && super::super::class_registry::class_own_enumerable_field_names(class_id)
+                    .iter()
+                    .any(|field| field == key_name);
+            // #10480: a declared static accessor is non-enumerable by
+            // ClassBody default, but a generic descriptor can flip it
+            // (Object.defineProperty(C, "x", { enumerable: true })).
+            let is_enumerable_static_accessor =
+                crate::object::class_value::class_static_own_accessor(class_id, key_name)
+                    .is_some_and(|(_, enumerable, _)| enumerable);
+            return f64::from_bits(if is_static_field || is_enumerable_static_accessor {
+                TAG_TRUE
+            } else {
+                TAG_FALSE
+            });
         }
 
         // String primitives: index keys in range are enumerable own props;
@@ -904,20 +896,20 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         if !is_valid_obj_ptr(obj as *const u8) {
             return f64::from_bits(TAG_FALSE);
         }
-        if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
-            if let Some(module_name) = read_native_module_name(obj) {
-                return f64::from_bits(
-                    if super::super::native_module::native_namespace_own_enumerable(
-                        obj,
-                        &module_name,
-                        key_name,
-                    ) {
-                        TAG_TRUE
-                    } else {
-                        TAG_FALSE
-                    },
-                );
-            }
+        if (*obj).class_id == NATIVE_MODULE_CLASS_ID
+            && let Some(module_name) = read_native_module_name(obj)
+        {
+            return f64::from_bits(
+                if super::super::native_module::native_namespace_own_enumerable(
+                    obj,
+                    &module_name,
+                    key_name,
+                ) {
+                    TAG_TRUE
+                } else {
+                    TAG_FALSE
+                },
+            );
         }
         // Perry's hidden `__perry_*` runtime-internal own keys (e.g. the
         // `class … extends Map/Set` backing field) physically live in a class

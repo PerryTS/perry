@@ -315,10 +315,10 @@ pub(crate) unsafe fn own_elements(addr: usize) -> Option<ElementsView> {
         return None;
     }
     let obj = raw as *mut ObjectHeader;
-    if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0 {
-        if let Some(view) = arguments_view(obj, header.size) {
-            return Some(view);
-        }
+    if header._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
+        && let Some(view) = arguments_view(obj, header.size)
+    {
+        return Some(view);
     }
     let plain = super::plain_elements::store_of(obj);
     if !plain.is_null() {
@@ -428,7 +428,7 @@ pub(crate) fn key_of_value(key: f64) -> Option<ElementsKey> {
     let js = crate::JSValue::from_bits(key.to_bits());
     if js.is_number() {
         let n = js.as_number();
-        if n.is_finite() && n >= 0.0 && n < 4_294_967_295.0 && n.fract() == 0.0 {
+        if n.is_finite() && (0.0..4_294_967_295.0).contains(&n) && n.fract() == 0.0 {
             return Some(ElementsKey::Index(n as u32));
         }
         return None;

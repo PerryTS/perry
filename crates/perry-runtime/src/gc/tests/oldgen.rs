@@ -409,7 +409,7 @@ fn test_old_page_defrag_policy_selection_prefers_fragmented_unpinned_pages() {
     let base = (user + 4095) & !4095;
 
     let low_dead = meta(base, 100, 80, 20, 0);
-    let high_dead = meta(base + 1 * 4096, 100, 10, 90, 0);
+    let high_dead = meta(base + 4096, 100, 10, 90, 0);
     let high_dead_more_live = meta(base + 2 * 4096, 100, 20, 80, 0);
     let pinned = meta(base + 3 * 4096, 100, 10, 90, 8);
     let empty = meta(base + 4 * 4096, 0, 0, 0, 0);

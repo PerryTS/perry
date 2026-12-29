@@ -26,7 +26,7 @@ fn with_state<R>(id: usize, f: impl FnOnce(&mut StreamState) -> R) -> Option<R> 
 
 fn call(callback: f64, error: Option<f64>) {
     let this = crate::closure::plain_call_receiver();
-    let args = error.as_ref().map_or(&[][..], std::slice::from_ref);
+    let args = error.as_slice();
     // SAFETY: a callback of the shared Writable; `args` outlives the call.
     unsafe { crate::closure::js_native_call_value(callback, this, args.as_ptr(), args.len()) };
 }

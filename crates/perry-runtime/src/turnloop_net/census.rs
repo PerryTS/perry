@@ -50,18 +50,18 @@ fn on() -> bool {
 }
 
 pub(super) fn note_submit(op_class: u64) {
-    if on() {
-        if let Some(slot) = SUBMITS.get(op_class as usize) {
-            slot.fetch_add(1, Ordering::Relaxed);
-        }
+    if on()
+        && let Some(slot) = SUBMITS.get(op_class as usize)
+    {
+        slot.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 pub(super) fn note_completion(op_class: u64) {
-    if on() {
-        if let Some(slot) = COMPLETIONS.get(op_class as usize) {
-            slot.fetch_add(1, Ordering::Relaxed);
-        }
+    if on()
+        && let Some(slot) = COMPLETIONS.get(op_class as usize)
+    {
+        slot.fetch_add(1, Ordering::Relaxed);
     }
 }
 

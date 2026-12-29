@@ -481,10 +481,10 @@ pub fn module_digests(pf: &ProgramFacts) -> Vec<u64> {
         .map(|(i, t)| (t.display.as_str(), i))
         .collect();
     for (i, t) in pf.templates.iter().enumerate() {
-        if let Some(m) = t.module {
-            if (m as usize) < n {
-                seen[m as usize].insert(i);
-            }
+        if let Some(m) = t.module
+            && (m as usize) < n
+        {
+            seen[m as usize].insert(i);
         }
     }
     for s in &pf.sites {
@@ -581,7 +581,7 @@ pub fn contract_section(pf: &ProgramFacts, module: u32) -> Vec<u8> {
             let k = f.key.as_bytes();
             r.extend_from_slice(&(k.len().min(u16::MAX as usize) as u16).to_le_bytes());
             r.extend_from_slice(&k[..k.len().min(u16::MAX as usize)]);
-            let birth = t.birth_keys.iter().any(|b| *b == f.key);
+            let birth = t.birth_keys.contains(&f.key);
             let fl = (f.readonly as u8) | ((f.definite as u8) << 1) | ((birth as u8) << 2);
             r.push(fl);
             r.extend_from_slice(&f.kind.mask().to_le_bytes());

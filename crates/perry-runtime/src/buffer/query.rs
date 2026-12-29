@@ -99,22 +99,6 @@ pub extern "C" fn js_buffer_is_node_buffer(ptr: i64) -> i32 {
     buffer_addr_from_raw(ptr).is_some_and(is_node_buffer) as i32
 }
 
-#[cfg(test)]
-mod buffer_brand_tests {
-    use super::*;
-
-    #[test]
-    fn node_buffer_brand_excludes_constructor_uint8arrays() {
-        let buffer = buffer_alloc(4);
-        let uint8array = js_uint8array_alloc(4);
-
-        assert_eq!(js_buffer_is_buffer(buffer as i64), 1);
-        assert_eq!(js_buffer_is_node_buffer(buffer as i64), 1);
-        assert_eq!(js_buffer_is_buffer(uint8array as i64), 1);
-        assert_eq!(js_buffer_is_node_buffer(uint8array as i64), 0);
-    }
-}
-
 /// Check if a value is a Node Buffer encoding name.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_encoding(value: f64) -> i32 {
@@ -172,7 +156,7 @@ pub extern "C" fn js_native_buffer_data_ptr(value: f64) -> *const u8 {
     }
     super::bytes::span(crate::value::js_nanbox_pointer(addr as i64), false)
         .map(|s| s.ptr.cast_const())
-        .unwrap_or(std::ptr::null())
+        .unwrap_or_default()
 }
 
 #[unsafe(no_mangle)]
@@ -308,5 +292,21 @@ pub extern "C" fn js_buffer_byte_length_value(value: f64, encoding: f64) -> i32 
             return (code_units() * 2) as i32;
         }
         len as i32
+    }
+}
+
+#[cfg(test)]
+mod buffer_brand_tests {
+    use super::*;
+
+    #[test]
+    fn node_buffer_brand_excludes_constructor_uint8arrays() {
+        let buffer = buffer_alloc(4);
+        let uint8array = js_uint8array_alloc(4);
+
+        assert_eq!(js_buffer_is_buffer(buffer as i64), 1);
+        assert_eq!(js_buffer_is_node_buffer(buffer as i64), 1);
+        assert_eq!(js_buffer_is_buffer(uint8array as i64), 1);
+        assert_eq!(js_buffer_is_node_buffer(uint8array as i64), 0);
     }
 }

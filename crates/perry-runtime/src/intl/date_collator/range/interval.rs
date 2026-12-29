@@ -254,8 +254,9 @@ fn date_portion(
         matches!(*ty, "month" | "day")
             && digit_values(value).is_some_and(|d| d.len() == 2 && d[0] == 0)
     });
-    if width('G').is_none() && !padded {
-        if let Some(parts) = icu_component_parts(
+    if width('G').is_none()
+        && !padded
+        && let Some(parts) = icu_component_parts(
             ctx.locale,
             (year, month, day),
             (0, 0, 0),
@@ -263,9 +264,9 @@ fn date_portion(
             [None; 3],
             None,
             None,
-        ) {
-            return Some(parts);
-        }
+        )
+    {
+        return Some(parts);
     }
     let date_style = get_string_field(obj, KEY_DATE_STYLE)?;
     icu_style_parts(

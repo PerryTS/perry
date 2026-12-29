@@ -154,33 +154,33 @@ pub(crate) fn fix_imported_enums_in_expr(
         Expr::PropertyGet {
             object, property, ..
         } => {
-            if let Expr::ExternFuncRef { name, .. } = object.as_ref() {
-                if let Some(members) = enums.get(name.as_str()) {
-                    // Look up the member value
-                    if let Some((_, value)) = members.iter().find(|(n, _)| n == property.as_str()) {
-                        // For string enums, inline the string value directly
-                        // so it's recognized by is_string_expr throughout codegen
-                        match value {
-                            EnumValue::Computed => {}
-                            EnumValue::String(s) => {
-                                *expr = Expr::String(s.clone());
-                            }
-                            _ => {
-                                *expr = Expr::EnumMember {
-                                    enum_name: name.clone(),
-                                    member_name: property.clone(),
-                                };
-                            }
+            if let Expr::ExternFuncRef { name, .. } = object.as_ref()
+                && let Some(members) = enums.get(name.as_str())
+            {
+                // Look up the member value
+                if let Some((_, value)) = members.iter().find(|(n, _)| n == property.as_str()) {
+                    // For string enums, inline the string value directly
+                    // so it's recognized by is_string_expr throughout codegen
+                    match value {
+                        EnumValue::Computed => {}
+                        EnumValue::String(s) => {
+                            *expr = Expr::String(s.clone());
                         }
-                    } else {
-                        // Unknown member, still replace to avoid ExternFuncRef property access
-                        *expr = Expr::EnumMember {
-                            enum_name: name.clone(),
-                            member_name: property.clone(),
-                        };
+                        _ => {
+                            *expr = Expr::EnumMember {
+                                enum_name: name.clone(),
+                                member_name: property.clone(),
+                            };
+                        }
                     }
-                    return;
+                } else {
+                    // Unknown member, still replace to avoid ExternFuncRef property access
+                    *expr = Expr::EnumMember {
+                        enum_name: name.clone(),
+                        member_name: property.clone(),
+                    };
                 }
+                return;
             }
             fix_imported_enums_in_expr(object, enums);
         }

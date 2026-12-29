@@ -25,10 +25,10 @@ fn owned(src: &str) -> bool {
     let (hir, facts) = run(src);
     let mut id = None;
     perry_hir::tdz_check::for_each_stmt_deep(&hir.init, &mut |s| {
-        if let perry_hir::Stmt::Let { id: i, name, .. } = s {
-            if name == "plane" {
-                id = Some(*i);
-            }
+        if let perry_hir::Stmt::Let { id: i, name, .. } = s
+            && name == "plane"
+        {
+            id = Some(*i);
         }
     });
     let id = id.unwrap();

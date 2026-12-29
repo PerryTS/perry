@@ -44,11 +44,11 @@ fn top_store_values(m: &Model, origin: &str) -> Vec<String> {
     let mut out = Vec::new();
     for n in &m.nodes {
         for c in n.cons.iter() {
-            if let Cons::StoreTopProto { origin: o, src } = c {
-                if m.tok_name(*o).ends_with(origin) {
-                    for t in m.nodes[*src as usize].pts.to_sorted() {
-                        out.push(m.tok_name(t));
-                    }
+            if let Cons::StoreTopProto { origin: o, src } = c
+                && m.tok_name(*o).ends_with(origin)
+            {
+                for t in m.nodes[*src as usize].pts.to_sorted() {
+                    out.push(m.tok_name(t));
                 }
             }
         }

@@ -282,102 +282,102 @@ pub(in crate::lower_call) fn lower_manifest_pod_param(
         )
     })?;
 
-    if let Expr::LocalGet(local_id) = arg {
-        if let Some(local) = ctx.pod_records.get(local_id).cloned() {
-            if local.layout.layout_id != layout.layout_id
-                || local.layout.size != layout.size
-                || local.layout.alignment != layout.alignment
-            {
-                return Err(anyhow!(
-                    "native ABI pod parameter {} expected layout {} (size {}, align {}) but local {} has layout {} (size {}, align {})",
-                    descriptor,
-                    layout.layout_id,
-                    layout.size,
-                    layout.alignment,
-                    local_id,
-                    local.layout.layout_id,
-                    local.layout.size,
-                    local.layout.alignment
-                ));
-            }
-
-            crate::expr::sync_assigned_pod_global(ctx, *local_id, &local.materialized_slot);
-            let current = ctx.block().load(DOUBLE, &local.materialized_slot);
-            let current_bits = ctx.block().bitcast_double_to_i64(&current);
-            let is_unmaterialized =
-                ctx.block()
-                    .icmp_eq(I64, &current_bits, crate::nanbox::TAG_UNDEFINED_I64);
-            let native_idx = ctx.new_block("native.pod.param.raw");
-            let fallback_idx = ctx.new_block("native.pod.param.materialized");
-            let merge_idx = ctx.new_block("native.pod.param.merge");
-            let native_label = ctx.block_label(native_idx);
-            let fallback_label = ctx.block_label(fallback_idx);
-            let merge_label = ctx.block_label(merge_idx);
-            ctx.block()
-                .cond_br(&is_unmaterialized, &native_label, &fallback_label);
-
-            ctx.current_block = native_idx;
-            record_native_abi_pod_param(
-                ctx,
+    if let Expr::LocalGet(local_id) = arg
+        && let Some(local) = ctx.pod_records.get(local_id).cloned()
+    {
+        if local.layout.layout_id != layout.layout_id
+            || local.layout.size != layout.size
+            || local.layout.alignment != layout.alignment
+        {
+            return Err(anyhow!(
+                "native ABI pod parameter {} expected layout {} (size {}, align {}) but local {} has layout {} (size {}, align {})",
                 descriptor,
-                Some(*local_id),
-                js_argument_index,
-                abi_slot_index,
-                &local.data_slot,
-                &layout,
-                None,
-                None,
-                None,
-                vec![
-                    format!("layout_id={}", layout.layout_id),
-                    "source=region_local_pod".to_string(),
-                ],
-            );
-            let native_end = ctx.current_block_label();
-            ctx.block().br(&merge_label);
-
-            ctx.current_block = fallback_idx;
-            let fallback_slot = build_pod_temp_from_object_value(
-                ctx,
-                Some(*local_id),
-                &current,
-                &layout,
-                vec!["source=materialized_pod_object".to_string()],
-            );
-            record_native_abi_pod_param(
-                ctx,
-                descriptor,
-                Some(*local_id),
-                js_argument_index,
-                abi_slot_index,
-                &fallback_slot,
-                &layout,
-                Some((
-                    "js_native_abi_check_pod_object",
-                    "object_with_manifest_fields",
-                )),
-                None,
-                None,
-                vec![
-                    format!("layout_id={}", layout.layout_id),
-                    "source=guarded_materialized_object_copy".to_string(),
-                ],
-            );
-            let fallback_end = ctx.current_block_label();
-            ctx.block().br(&merge_label);
-
-            ctx.current_block = merge_idx;
-            let ptr = ctx.block().phi(
-                PTR,
-                &[
-                    (&local.data_slot, &native_end),
-                    (&fallback_slot, &fallback_end),
-                ],
-            );
-            lowered.push(ptr);
-            arg_types.push(PTR);
-            return Ok(());
+                layout.layout_id,
+                layout.size,
+                layout.alignment,
+                local_id,
+                local.layout.layout_id,
+                local.layout.size,
+                local.layout.alignment
+            ));
         }
+
+        crate::expr::sync_assigned_pod_global(ctx, *local_id, &local.materialized_slot);
+        let current = ctx.block().load(DOUBLE, &local.materialized_slot);
+        let current_bits = ctx.block().bitcast_double_to_i64(&current);
+        let is_unmaterialized =
+            ctx.block()
+                .icmp_eq(I64, &current_bits, crate::nanbox::TAG_UNDEFINED_I64);
+        let native_idx = ctx.new_block("native.pod.param.raw");
+        let fallback_idx = ctx.new_block("native.pod.param.materialized");
+        let merge_idx = ctx.new_block("native.pod.param.merge");
+        let native_label = ctx.block_label(native_idx);
+        let fallback_label = ctx.block_label(fallback_idx);
+        let merge_label = ctx.block_label(merge_idx);
+        ctx.block()
+            .cond_br(&is_unmaterialized, &native_label, &fallback_label);
+
+        ctx.current_block = native_idx;
+        record_native_abi_pod_param(
+            ctx,
+            descriptor,
+            Some(*local_id),
+            js_argument_index,
+            abi_slot_index,
+            &local.data_slot,
+            &layout,
+            None,
+            None,
+            None,
+            vec![
+                format!("layout_id={}", layout.layout_id),
+                "source=region_local_pod".to_string(),
+            ],
+        );
+        let native_end = ctx.current_block_label();
+        ctx.block().br(&merge_label);
+
+        ctx.current_block = fallback_idx;
+        let fallback_slot = build_pod_temp_from_object_value(
+            ctx,
+            Some(*local_id),
+            &current,
+            &layout,
+            vec!["source=materialized_pod_object".to_string()],
+        );
+        record_native_abi_pod_param(
+            ctx,
+            descriptor,
+            Some(*local_id),
+            js_argument_index,
+            abi_slot_index,
+            &fallback_slot,
+            &layout,
+            Some((
+                "js_native_abi_check_pod_object",
+                "object_with_manifest_fields",
+            )),
+            None,
+            None,
+            vec![
+                format!("layout_id={}", layout.layout_id),
+                "source=guarded_materialized_object_copy".to_string(),
+            ],
+        );
+        let fallback_end = ctx.current_block_label();
+        ctx.block().br(&merge_label);
+
+        ctx.current_block = merge_idx;
+        let ptr = ctx.block().phi(
+            PTR,
+            &[
+                (&local.data_slot, &native_end),
+                (&fallback_slot, &fallback_end),
+            ],
+        );
+        lowered.push(ptr);
+        arg_types.push(PTR);
+        return Ok(());
     }
 
     let object_value = lower_expr(ctx, arg)?;

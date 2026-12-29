@@ -588,8 +588,8 @@ fn source_map_origin_object(
         );
     }
     let null = f64::from_bits(crate::value::TAG_NULL);
-    module_set_field_rooted(&obj, "lineNumber", line.map_or(null, |n| n));
-    module_set_field_rooted(&obj, "columnNumber", col.map_or(null, |n| n));
+    module_set_field_rooted(&obj, "lineNumber", line.unwrap_or(null));
+    module_set_field_rooted(&obj, "columnNumber", col.unwrap_or(null));
     obj.with_mut_ptr(|obj: *mut crate::object::ObjectHeader| module_object_value(obj))
 }
 

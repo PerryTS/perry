@@ -694,23 +694,22 @@ impl<'a> DirectParser<'a> {
         if self.peek() == Some(b'"') && !expected.is_null() {
             let start = self.pos + 1;
             let expected_len = (*expected).byte_len as usize;
-            if let Some(end) = start.checked_add(expected_len) {
-                if end < self.input.len() && self.input[end] == b'"' {
-                    let input_bytes = &self.input[start..end];
-                    let expected_bytes = std::slice::from_raw_parts(
-                        crate::string::string_data(expected),
-                        expected_len,
-                    );
-                    let matches = input_bytes
-                        .iter()
-                        .zip(expected_bytes)
-                        .all(|(&actual, &want)| {
-                            actual == want && actual >= 0x20 && actual != b'"' && actual != b'\\'
-                        });
-                    if matches {
-                        self.pos = end + 1;
-                        return Some((ParsedStr::Borrowed(input_bytes), true));
-                    }
+            if let Some(end) = start.checked_add(expected_len)
+                && end < self.input.len()
+                && self.input[end] == b'"'
+            {
+                let input_bytes = &self.input[start..end];
+                let expected_bytes =
+                    std::slice::from_raw_parts(crate::string::string_data(expected), expected_len);
+                let matches = input_bytes
+                    .iter()
+                    .zip(expected_bytes)
+                    .all(|(&actual, &want)| {
+                        actual == want && actual >= 0x20 && actual != b'"' && actual != b'\\'
+                    });
+                if matches {
+                    self.pos = end + 1;
+                    return Some((ParsedStr::Borrowed(input_bytes), true));
                 }
             }
         }

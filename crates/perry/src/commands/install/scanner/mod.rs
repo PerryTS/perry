@@ -117,20 +117,20 @@ fn record_and_recurse(
         }
     }
     let manifest_path = pkg_dir.join("package.json");
-    if let Ok(content) = fs::read_to_string(&manifest_path) {
-        if let Ok(manifest) = serde_json::from_str::<Value>(&content) {
-            let version = manifest
-                .get("version")
-                .and_then(|v| v.as_str())
-                .unwrap_or("?")
-                .to_string();
-            out.push(ScannedPackage {
-                name: dir_name.to_string(),
-                version,
-                dir: pkg_dir.to_path_buf(),
-                manifest,
-            });
-        }
+    if let Ok(content) = fs::read_to_string(&manifest_path)
+        && let Ok(manifest) = serde_json::from_str::<Value>(&content)
+    {
+        let version = manifest
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("?")
+            .to_string();
+        out.push(ScannedPackage {
+            name: dir_name.to_string(),
+            version,
+            dir: pkg_dir.to_path_buf(),
+            manifest,
+        });
     }
     let nested = pkg_dir.join("node_modules");
     if nested.is_dir() {

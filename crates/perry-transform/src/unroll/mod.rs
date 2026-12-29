@@ -205,10 +205,10 @@ pub fn unroll_static_loops(module: &mut Module) {
     // the original source. Apply the mappings in production order: nested
     // loops may clone an id that was itself minted by an earlier unroll.
     for (old_id, new_id) in source_span_remaps {
-        if old_id != new_id {
-            if let Some(span) = module.local_source_spans.get(&old_id).copied() {
-                module.local_source_spans.insert(new_id, span);
-            }
+        if old_id != new_id
+            && let Some(span) = module.local_source_spans.get(&old_id).copied()
+        {
+            module.local_source_spans.insert(new_id, span);
         }
     }
 }
@@ -776,11 +776,11 @@ fn substitute_localget_with_int_in_stmt(stmt: &mut Stmt, iv_id: LocalId, value: 
 }
 
 fn substitute_localget_with_int(expr: &mut Expr, iv_id: LocalId, value: i64) {
-    if let Expr::LocalGet(id) = expr {
-        if *id == iv_id {
-            *expr = Expr::Integer(value);
-            return;
-        }
+    if let Expr::LocalGet(id) = expr
+        && *id == iv_id
+    {
+        *expr = Expr::Integer(value);
+        return;
     }
     walk_expr_children_mut(expr, &mut |child| {
         substitute_localget_with_int(child, iv_id, value);
@@ -1658,13 +1658,13 @@ mod tests {
         assert!(changed, "expected unroll to fire");
 
         for s in &stmts {
-            if let Stmt::Let { name, id, .. } = s {
-                if name == "value" {
-                    assert_eq!(
-                        *id, value,
-                        "all copies of a hoisted var must address its function slot"
-                    );
-                }
+            if let Stmt::Let { name, id, .. } = s
+                && name == "value"
+            {
+                assert_eq!(
+                    *id, value,
+                    "all copies of a hoisted var must address its function slot"
+                );
             }
         }
     }

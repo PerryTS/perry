@@ -229,6 +229,42 @@ pub fn retire_agent(id: AgentId) {
     // worker keeps its (now dead) id and therefore owns nothing at all.
 }
 
+/// Native thread identity for diagnostics. This identifies the physical thread,
+/// separately from current_agent(), which identifies its JS heap owner.
+pub fn current_thread_native_id() -> u64 {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        unsafe { libc::syscall(libc::SYS_gettid) as u64 }
+    }
+    #[cfg(target_vendor = "apple")]
+    {
+        let mut tid = 0;
+        unsafe {
+            libc::pthread_threadid_np(0, &mut tid);
+        }
+        tid
+    }
+    #[cfg(all(
+        unix,
+        not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+    ))]
+    {
+        unsafe { libc::pthread_self() as u64 }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThreadId() -> u32;
+        }
+        unsafe { GetCurrentThreadId() as u64 }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        current_agent()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,41 +324,5 @@ mod tests {
         assert_ne!(a, PRIMARY_AGENT);
         assert_ne!(b, PRIMARY_AGENT);
         assert_ne!(a, b, "sibling workers must not share an agent");
-    }
-}
-
-/// Native thread identity for diagnostics. This identifies the physical thread,
-/// separately from current_agent(), which identifies its JS heap owner.
-pub fn current_thread_native_id() -> u64 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        unsafe { libc::syscall(libc::SYS_gettid) as u64 }
-    }
-    #[cfg(target_vendor = "apple")]
-    {
-        let mut tid = 0;
-        unsafe {
-            libc::pthread_threadid_np(0, &mut tid);
-        }
-        tid
-    }
-    #[cfg(all(
-        unix,
-        not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
-    ))]
-    {
-        unsafe { libc::pthread_self() as u64 }
-    }
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetCurrentThreadId() -> u32;
-        }
-        unsafe { GetCurrentThreadId() as u64 }
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        current_agent()
     }
 }

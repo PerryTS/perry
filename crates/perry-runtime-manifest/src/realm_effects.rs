@@ -722,11 +722,11 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
         }
         "stores" => {
             let inner = inner()?;
-            if let [word] = inner {
-                if word.text == "fresh" {
-                    // The body stores only into objects it creates itself.
-                    return Ok(Value::String("stores_fresh".into()));
-                }
+            if let [word] = inner
+                && word.text == "fresh"
+            {
+                // The body stores only into objects it creates itself.
+                return Ok(Value::String("stores_fresh".into()));
             }
             let arrow = inner
                 .windows(2)
@@ -771,10 +771,10 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
 /// `slot` one step further in: `field(slot, key)` or `elems(slot)`.
 fn step(slot: &Value, step: Value) -> Value {
     let mut slot = slot.clone();
-    if let Value::Object(map) = &mut slot {
-        if let Some(Value::Array(steps)) = map.get_mut("steps") {
-            steps.push(step);
-        }
+    if let Value::Object(map) = &mut slot
+        && let Some(Value::Array(steps)) = map.get_mut("steps")
+    {
+        steps.push(step);
     }
     slot
 }

@@ -512,7 +512,7 @@ pub(super) unsafe fn sink_close(t: TsRef) -> *mut Promise {
         perry_runtime::fn_info!(transform_flushed, 1; with_declared(1)),
         perry_runtime::fn_info!(transform_flush_failed, 1; with_declared(1)),
     );
-    finish_of(t).unwrap_or(std::ptr::null_mut())
+    finish_of(t).unwrap_or_default()
 }
 
 /// Settle the finish promise of the transform.

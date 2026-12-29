@@ -620,10 +620,10 @@ pub(super) unsafe fn inherited_walk_at<const ABSENT: bool>(
             Err(false) => return hole(),
             Err(true) => {}
         }
-        if w & crate::object::overflow::SHADOW_BIT != 0 {
-            if let Some(v) = overflow_get(next, key_bits, hash) {
-                return v;
-            }
+        if w & crate::object::overflow::SHADOW_BIT != 0
+            && let Some(v) = overflow_get(next, key_bits, hash)
+        {
+            return v;
         }
         // A sealed builtin prototype not yet on a static layout may install
         // methods outside its list, so its miss proves nothing.

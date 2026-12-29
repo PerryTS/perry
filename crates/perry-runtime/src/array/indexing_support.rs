@@ -366,15 +366,15 @@ pub(crate) unsafe fn keys_array_len_capped_to_capacity(arr: *const ArrayHeader) 
     // forwarding walk — once per property read on the field-get funnel.
     // `length <= capacity` is exactly the well-formed case; the sparse and
     // corrupted shapes this cap exists for fall through unchanged.
-    if let Some(header) = crate::value::addr_class::try_read_gc_header(arr as usize) {
-        if matches!(
+    if let Some(header) = crate::value::addr_class::try_read_gc_header(arr as usize)
+        && matches!(
             header.obj_type,
             crate::gc_array_type_pat!() | crate::gc::GC_TYPE_OVERFLOW
-        ) && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-            && (*arr).length <= (*arr).capacity
-        {
-            return (*arr).length as usize;
-        }
+        )
+        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && (*arr).length <= (*arr).capacity
+    {
+        return (*arr).length as usize;
     }
     // A forwarding stub overwrites the old payload's `(length, capacity)`
     // words with the target address. Resolve once, then read BOTH facts from
@@ -416,19 +416,17 @@ pub(crate) unsafe fn keys_array_slot(
     keys: *const ArrayHeader,
     index: u32,
 ) -> crate::value::JSValue {
-    if let Some(header) = crate::value::addr_class::try_read_gc_header(keys as usize) {
-        if crate::gc_type_is_array!(header.obj_type)
-            && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
-            && !super::array_has_element_descriptors_resolved(keys)
-            && index < (*keys).length
-            && index < (*keys).capacity
-        {
-            let elements =
-                crate::array::array_elements_ptr(keys as *const ArrayHeader) as *const f64;
-            let raw = std::ptr::read(elements.add(index as usize));
-            if raw.to_bits() != crate::value::TAG_HOLE {
-                return crate::value::JSValue::from_bits(raw.to_bits());
-            }
+    if let Some(header) = crate::value::addr_class::try_read_gc_header(keys as usize)
+        && crate::gc_type_is_array!(header.obj_type)
+        && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        && !super::array_has_element_descriptors_resolved(keys)
+        && index < (*keys).length
+        && index < (*keys).capacity
+    {
+        let elements = crate::array::array_elements_ptr(keys as *const ArrayHeader) as *const f64;
+        let raw = std::ptr::read(elements.add(index as usize));
+        if raw.to_bits() != crate::value::TAG_HOLE {
+            return crate::value::JSValue::from_bits(raw.to_bits());
         }
     }
     #[cfg(test)]

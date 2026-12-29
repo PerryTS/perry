@@ -721,26 +721,24 @@ fn fixed_resume_aliases_and_controls_remain_ordinary_packet_operations() {
             i1_controls,
             ..
         } = e
-        {
-            if let perry_hir::Expr::Closure {
+            && let perry_hir::Expr::Closure {
                 params, captures, ..
             } = obj.as_ref()
-            {
-                let value = if params.len() == 1 {
-                    params.first()
-                } else {
-                    params.get(1)
-                };
-                expected = Some((
-                    value.unwrap().id,
-                    captures[2],
-                    i32_controls
-                        .iter()
-                        .chain(i1_controls)
-                        .copied()
-                        .collect::<Vec<_>>(),
-                ));
-            }
+        {
+            let value = if params.len() == 1 {
+                params.first()
+            } else {
+                params.get(1)
+            };
+            expected = Some((
+                value.unwrap().id,
+                captures[2],
+                i32_controls
+                    .iter()
+                    .chain(i1_controls)
+                    .copied()
+                    .collect::<Vec<_>>(),
+            ));
         }
     });
     let (value, sent, controls) = expected.expect("control must use fixed resume lowering");

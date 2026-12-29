@@ -298,10 +298,10 @@ fn stdio_spec(
                 let opened = if fd_index == 0 {
                     std::fs::File::open(&path)
                 } else {
-                    if let Some(parent) = std::path::Path::new(&path).parent() {
-                        if !parent.as_os_str().is_empty() {
-                            let _ = std::fs::create_dir_all(parent);
-                        }
+                    if let Some(parent) = std::path::Path::new(&path).parent()
+                        && !parent.as_os_str().is_empty()
+                    {
+                        let _ = std::fs::create_dir_all(parent);
                     }
                     std::fs::OpenOptions::new()
                         .create(true)
@@ -573,10 +573,10 @@ fn terminal_current(terminal: f64) -> Option<f64> {
 fn terminal_set_refed(terminal: f64, refed: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let terminal = scope.root_nanbox_f64(terminal);
-    if let Some(current) = terminal_current(terminal.get_nanbox_f64()) {
-        if let Some(handle) = crate::pty::pty_handle_of(current) {
-            crate::pty::reactor::pty_live_set_refed(handle, refed);
-        }
+    if let Some(current) = terminal_current(terminal.get_nanbox_f64())
+        && let Some(handle) = crate::pty::pty_handle_of(current)
+    {
+        crate::pty::reactor::pty_live_set_refed(handle, refed);
     }
     cp_set_field(
         terminal.get_nanbox_f64(),
@@ -646,10 +646,10 @@ extern "C" fn bun_terminal_set_raw_mode(
         if enabled { TAG_TRUE_F64 } else { TAG_FALSE_F64 },
     );
     #[cfg(unix)]
-    if let Some(current) = terminal_current(terminal.get_nanbox_f64()) {
-        if let Some(handle) = crate::pty::pty_handle_of(current) {
-            crate::pty::reactor::pty_live_set_raw_mode(handle, enabled);
-        }
+    if let Some(current) = terminal_current(terminal.get_nanbox_f64())
+        && let Some(handle) = crate::pty::pty_handle_of(current)
+    {
+        crate::pty::reactor::pty_live_set_raw_mode(handle, enabled);
     }
     cp_undefined()
 }
@@ -1049,15 +1049,15 @@ fn finish_pty_subprocess(command: &str, args: &[String], options: f64, terminal:
         &[subprocess.get_nanbox_f64(), terminal.get_nanbox_f64()],
     ));
     crate::pty::pty_register(ipty.get_nanbox_f64(), "exit", exit_bridge.get_nanbox_f64());
-    if bool_field(terminal.get_nanbox_f64(), b"rawMode") {
-        if let Some(handle) = crate::pty::pty_handle_of(ipty.get_nanbox_f64()) {
-            crate::pty::reactor::pty_live_set_raw_mode(handle, true);
-        }
+    if bool_field(terminal.get_nanbox_f64(), b"rawMode")
+        && let Some(handle) = crate::pty::pty_handle_of(ipty.get_nanbox_f64())
+    {
+        crate::pty::reactor::pty_live_set_raw_mode(handle, true);
     }
-    if !bool_field(terminal.get_nanbox_f64(), TERMINAL_REFED) {
-        if let Some(handle) = crate::pty::pty_handle_of(ipty.get_nanbox_f64()) {
-            crate::pty::reactor::pty_live_set_refed(handle, false);
-        }
+    if !bool_field(terminal.get_nanbox_f64(), TERMINAL_REFED)
+        && let Some(handle) = crate::pty::pty_handle_of(ipty.get_nanbox_f64())
+    {
+        crate::pty::reactor::pty_live_set_refed(handle, false);
     }
     subprocess.get_nanbox_f64()
 }

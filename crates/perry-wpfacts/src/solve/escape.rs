@@ -20,10 +20,10 @@ impl Model {
         if self.stop_top.is_some() {
             self.seed_sink(n, reason, true);
         }
-        if let Some(d) = &mut self.diagnostic {
-            if let Some(c) = d.cause_node.filter(|&c| c != n) {
-                d.store_top.entry(n).or_insert(c);
-            }
+        if let Some(d) = &mut self.diagnostic
+            && let Some(c) = d.cause_node.filter(|&c| c != n)
+        {
+            d.store_top.entry(n).or_insert(c);
         }
         // The native's region gets what that code may throw once a value
         // reaches `n` (HandRaise), not when the sink is attached: an empty
@@ -277,10 +277,10 @@ impl Model {
             return;
         }
         // DECISIONS 225: unknown code may call an escaped function.
-        if self.act.is_some() {
-            if let TokKind::Func(f, _) = self.toks[t as usize] {
-                self.activate(f, "escape");
-            }
+        if self.act.is_some()
+            && let TokKind::Func(f, _) = self.toks[t as usize]
+        {
+            self.activate(f, "escape");
         }
         if self.stop_top.is_some() {
             let src = self.cur_src;
@@ -426,22 +426,20 @@ impl Model {
         if self.chain_escape && builtins::builtin_function(self, t) {
             return;
         }
-        if !self.chain_escape {
-            if let Some(s) = self
+        if !self.chain_escape
+            && let Some(s) = self
                 .shared_of(t)
                 .filter(|_| !builtins::global_object(self, t))
-            {
-                if self.handed_shared.insert(s) {
-                    if self.explain {
-                        eprintln!(
-                            "perry: wpfacts explain: handed {} by {}",
-                            self.tok_name(t),
-                            self.reasons[reason as usize]
-                        );
-                    }
-                    builtins::note_handed_to_unknown(self);
-                }
+            && self.handed_shared.insert(s)
+        {
+            if self.explain {
+                eprintln!(
+                    "perry: wpfacts explain: handed {} by {}",
+                    self.tok_name(t),
+                    self.reasons[reason as usize]
+                );
             }
+            builtins::note_handed_to_unknown(self);
         }
         // Runtime-owned objects do not "escape": unknown code already holds
         // them. Object.prototype's unmodeled mutations are E5/E6 (modeled
@@ -494,17 +492,17 @@ impl Model {
     pub(super) fn mark_escaped(&mut self, t: Tok, reason: u32) {
         // A few hard/contract paths mark directly rather than entering escape.
         // Retain those actual events too; this data never feeds the solver.
-        if let Some(d) = &mut self.diagnostic {
-            if let Some(c) = &mut d.census {
-                c.escapes.insert((
-                    t,
-                    d.cause_node.unwrap_or(NO_NODE),
-                    d.cur_call.unwrap_or(u32::MAX),
-                    d.escaping.last().copied().unwrap_or(u32::MAX),
-                    reason,
-                    c.active_gate,
-                ));
-            }
+        if let Some(d) = &mut self.diagnostic
+            && let Some(c) = &mut d.census
+        {
+            c.escapes.insert((
+                t,
+                d.cause_node.unwrap_or(NO_NODE),
+                d.cur_call.unwrap_or(u32::MAX),
+                d.escaping.last().copied().unwrap_or(u32::MAX),
+                reason,
+                c.active_gate,
+            ));
         }
         if let Some(l) = self.ledger.as_mut() {
             l.mark_escaped(t, reason);
@@ -905,17 +903,17 @@ impl Model {
         // RejectPromise), handed to the reactions unknown code registers;
         // the model keeps every rejection reason in `thrown` (a reject
         // function's parameter, an async body's throw): those leave.
-        if let TokKind::Obj(tm, _) = self.toks[t as usize] {
-            if matches!(
+        if let TokKind::Obj(tm, _) = self.toks[t as usize]
+            && matches!(
                 self.tmpls[tm as usize].kind,
                 TmplKind::BObj {
                     what: "Promise",
                     ..
                 }
-            ) {
-                let caught = self.caught;
-                self.sink_node(caught, reason);
-            }
+            )
+        {
+            let caught = self.caught;
+            self.sink_node(caught, reason);
         }
         // A module namespace object is not writable: [[Set]] and
         // [[DefineOwnProperty]] fail, [[Delete]] of an export fails (ES
@@ -1278,12 +1276,10 @@ impl Model {
         if matches!(
             kind,
             Hard::E5DefineProperty | Hard::E7Delete | Hard::E15With
-        ) {
-            if let Some(tm) = self.tmpl_of(t) {
-                if self.keys_unsure.insert(tm) {
-                    self.flush_present_reads(tm);
-                }
-            }
+        ) && let Some(tm) = self.tmpl_of(t)
+            && self.keys_unsure.insert(tm)
+        {
+            self.flush_present_reads(tm);
         }
         if kind == Hard::E6SetPrototypeOf {
             self.super_relink.insert(t);

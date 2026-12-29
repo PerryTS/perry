@@ -18,7 +18,7 @@ pub(super) fn draw(
     density: f32,
 ) {
     let Ok(canvas) = new_canvas(env, bitmap, density) else {
-        let _ = env.exception_clear();
+        env.exception_clear();
         return;
     };
     let frame = Frame {
@@ -34,7 +34,7 @@ pub(super) fn draw(
         }
         let _ = jni_bridge::push_local_frame(env, 16);
         if frame.command(env, command, &state).is_err() {
-            let _ = env.exception_clear();
+            env.exception_clear();
         }
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());

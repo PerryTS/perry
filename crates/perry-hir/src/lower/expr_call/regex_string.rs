@@ -16,73 +16,70 @@ pub(super) fn try_regex_string_methods(
     mut args: Vec<Expr>,
 ) -> Result<Result<Expr, Vec<Expr>>> {
     // Check for string .match(regex) method call
-    if let ast::Callee::Expr(callee_expr) = &call.callee {
-        if let ast::Expr::Member(member) = callee_expr.as_ref() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                if (method_ident.sym.as_ref() == "match" || method_ident.sym.as_ref() == "matchAll")
-                    && args.len() == 1
-                {
-                    let is_match_all = method_ident.sym.as_ref() == "matchAll";
-                    // Only fold to `String.prototype.match`/`matchAll` when the
-                    // RECEIVER is statically a string. `.match` is also a common
-                    // user-class method name (Next.js route matchers'
-                    // `RouteMatcher.match(pathname)`), so an unknown / `Any` /
-                    // class-instance receiver must NOT be assumed a string —
-                    // otherwise `m.match(p)` on a class instance compiled to
-                    // `js_string_match(m_as_string, p)`, reinterpreting the
-                    // instance pointer as a string and returning null (Next.js
-                    // wall 52: `DefaultRouteMatcherManager.validate` →
-                    // `matcher.match(pathname)` never matched the App-Router root
-                    // "/" → HTTP 500). A receiver that really is a string still
-                    // gets `match` two ways: this fold (statically-typed string),
-                    // and the `jsval.is_string()` arm of `js_native_call_method`
-                    // for `Any`-typed strings. Mirrors the wall-50 `normalize`
-                    // fix.
-                    let recv_is_string = match member.obj.as_ref() {
-                        ast::Expr::Lit(ast::Lit::Str(_)) => true,
-                        ast::Expr::Tpl(_) => true,
-                        ast::Expr::Ident(ident) => {
-                            matches!(
-                                ctx.lookup_local_type(ident.sym.as_ref()),
-                                Some(Type::String)
-                            )
-                        }
-                        _ => false,
-                    };
-                    if !recv_is_string {
-                        return Ok(Err(args));
+    if let ast::Callee::Expr(callee_expr) = &call.callee
+        && let ast::Expr::Member(member) = callee_expr.as_ref()
+        && let ast::MemberProp::Ident(method_ident) = &member.prop
+        && (method_ident.sym.as_ref() == "match" || method_ident.sym.as_ref() == "matchAll")
+        && args.len() == 1
+    {
+        let is_match_all = method_ident.sym.as_ref() == "matchAll";
+        // Only fold to `String.prototype.match`/`matchAll` when the
+        // RECEIVER is statically a string. `.match` is also a common
+        // user-class method name (Next.js route matchers'
+        // `RouteMatcher.match(pathname)`), so an unknown / `Any` /
+        // class-instance receiver must NOT be assumed a string —
+        // otherwise `m.match(p)` on a class instance compiled to
+        // `js_string_match(m_as_string, p)`, reinterpreting the
+        // instance pointer as a string and returning null (Next.js
+        // wall 52: `DefaultRouteMatcherManager.validate` →
+        // `matcher.match(pathname)` never matched the App-Router root
+        // "/" → HTTP 500). A receiver that really is a string still
+        // gets `match` two ways: this fold (statically-typed string),
+        // and the `jsval.is_string()` arm of `js_native_call_method`
+        // for `Any`-typed strings. Mirrors the wall-50 `normalize`
+        // fix.
+        let recv_is_string = match member.obj.as_ref() {
+            ast::Expr::Lit(ast::Lit::Str(_)) => true,
+            ast::Expr::Tpl(_) => true,
+            ast::Expr::Ident(ident) => {
+                matches!(
+                    ctx.lookup_local_type(ident.sym.as_ref()),
+                    Some(Type::String)
+                )
+            }
+            _ => false,
+        };
+        if !recv_is_string {
+            return Ok(Err(args));
+        }
+        // Check if the argument is a regex literal or a local holding a regex
+        let arg_is_regex = match call.args.first().map(|a| a.expr.as_ref()) {
+            Some(ast::Expr::Lit(ast::Lit::Regex(_))) => true,
+            Some(ast::Expr::Ident(ident)) => {
+                matches!(
+                    ctx.lookup_local_type(ident.sym.as_ref()),
+                    Some(Type::Named(n)) if n == "RegExp"
+                )
+            }
+            _ => false,
+        };
+        if arg_is_regex {
+            let string_expr = lower_expr(ctx, &member.obj)?;
+            let regex_expr = args.remove(0);
+            if matches!(&regex_expr, Expr::RegExp { .. })
+                || matches!(&regex_expr, Expr::LocalGet(_))
+            {
+                return Ok(Ok(if is_match_all {
+                    Expr::StringMatchAll {
+                        string: Box::new(string_expr),
+                        regex: Box::new(regex_expr),
                     }
-                    // Check if the argument is a regex literal or a local holding a regex
-                    let arg_is_regex = match call.args.first().map(|a| a.expr.as_ref()) {
-                        Some(ast::Expr::Lit(ast::Lit::Regex(_))) => true,
-                        Some(ast::Expr::Ident(ident)) => {
-                            matches!(
-                                ctx.lookup_local_type(ident.sym.as_ref()),
-                                Some(Type::Named(n)) if n == "RegExp"
-                            )
-                        }
-                        _ => false,
-                    };
-                    if arg_is_regex {
-                        let string_expr = lower_expr(ctx, &member.obj)?;
-                        let regex_expr = args.remove(0);
-                        if matches!(&regex_expr, Expr::RegExp { .. })
-                            || matches!(&regex_expr, Expr::LocalGet(_))
-                        {
-                            return Ok(Ok(if is_match_all {
-                                Expr::StringMatchAll {
-                                    string: Box::new(string_expr),
-                                    regex: Box::new(regex_expr),
-                                }
-                            } else {
-                                Expr::StringMatch {
-                                    string: Box::new(string_expr),
-                                    regex: Box::new(regex_expr),
-                                }
-                            }));
-                        }
+                } else {
+                    Expr::StringMatch {
+                        string: Box::new(string_expr),
+                        regex: Box::new(regex_expr),
                     }
-                }
+                }));
             }
         }
     }

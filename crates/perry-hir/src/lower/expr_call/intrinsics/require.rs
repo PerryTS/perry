@@ -245,24 +245,24 @@ pub(crate) fn try_import_meta_require(
         );
     }
     let arg = strip_require_wrappers(&call.args[0].expr);
-    if let ast::Expr::Lit(ast::Lit::Str(specifier)) = arg {
-        if let Some(module) = crate::destructuring::resolvable_native_module_for_spec(
+    if let ast::Expr::Lit(ast::Lit::Str(specifier)) = arg
+        && let Some(module) = crate::destructuring::resolvable_native_module_for_spec(
             specifier.value.as_str().unwrap_or(""),
-        ) {
-            if crate::is_bs3_owner(&module) {
-                return Ok(Some(Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: call.span.lo.0,
-                    object: Box::new(Expr::NativeModuleRef(module)),
-                    property: "default".into(),
-                }));
-            }
-            return Ok(Some(Expr::NativeModuleRef(if module == "process" {
-                "process.namespace".into()
-            } else {
-                module
-            })));
+        )
+    {
+        if crate::is_bs3_owner(&module) {
+            return Ok(Some(Expr::PropertyGet {
+                byte_end: 0,
+                byte_offset: call.span.lo.0,
+                object: Box::new(Expr::NativeModuleRef(module)),
+                property: "default".into(),
+            }));
         }
+        return Ok(Some(Expr::NativeModuleRef(if module == "process" {
+            "process.namespace".into()
+        } else {
+            module
+        })));
     }
     Ok(Some(Expr::DynamicImport {
         paths: Vec::new(),

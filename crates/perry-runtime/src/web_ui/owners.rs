@@ -111,7 +111,8 @@ pub(super) fn begin_pass(container: i64) -> u64 {
     if let Some(previous) = previous {
         dispose(previous);
     }
-    let owner = with_owners(|o| {
+
+    with_owners(|o| {
         if previous.is_none() && parent != 0 {
             o.live.entry(parent).or_default().hosts.push(container);
         }
@@ -120,6 +121,5 @@ pub(super) fn begin_pass(container: i64) -> u64 {
         o.live.insert(owner, Owner::default());
         o.passes.insert(container, owner);
         owner
-    });
-    owner
+    })
 }

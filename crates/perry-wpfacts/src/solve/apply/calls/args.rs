@@ -42,10 +42,10 @@ impl Model {
             Cons::Spread { into, site } => {
                 // A primitive source copies no key surely (`null`,
                 // `undefined`: none at all).
-                if prim != 0 {
-                    if let Some(&tm) = self.lit_spread_site.get(&site) {
-                        self.spread_source(tm, site, Vec::new());
-                    }
+                if prim != 0
+                    && let Some(&tm) = self.lit_spread_site.get(&site)
+                {
+                    self.spread_source(tm, site, Vec::new());
                 }
                 // A String source is ToObject'd (20.1.2.1 step 3.a.i, 13.2.5.5
                 // CopyDataProperties): its own enumerable keys are its indices,
@@ -164,7 +164,7 @@ impl Model {
             self.charge_step((copies.len() + own.len()) as u64);
             let pk = Key::Named(self.atom("__proto__"));
             for (d, site) in copies {
-                self.store_into(d, pk.clone(), pn, site);
+                self.store_into(d, pk, pn, site);
             }
             for c in own {
                 match c {

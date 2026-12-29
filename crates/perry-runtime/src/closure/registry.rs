@@ -120,7 +120,7 @@ pub fn info_has(info: &JsFunctionInfo, flags: u32) -> bool {
 /// The trusted direct-call clone of `info`'s arrow body, if it has one.
 #[inline(always)]
 pub(crate) fn info_trusted_direct(info: &JsFunctionInfo) -> Option<TrustedDirectTarget> {
-    (!info.trusted_code.is_null()).then(|| TrustedDirectTarget {
+    (!info.trusted_code.is_null()).then_some(TrustedDirectTarget {
         func_ptr: info.trusted_code,
         capture_count: info.trusted_captures,
         boxed_capture_mask: info.trusted_boxed_mask,
@@ -130,7 +130,7 @@ pub(crate) fn info_trusted_direct(info: &JsFunctionInfo) -> Option<TrustedDirect
 /// The versioned-loop callback clone of `info`'s body, if it has one.
 #[inline(always)]
 pub(crate) fn info_versioned_loop_direct(info: &JsFunctionInfo) -> Option<TrustedDirectTarget> {
-    (!info.versioned_code.is_null()).then(|| TrustedDirectTarget {
+    (!info.versioned_code.is_null()).then_some(TrustedDirectTarget {
         func_ptr: info.versioned_code,
         capture_count: info.versioned_captures,
         boxed_capture_mask: info.versioned_boxed_mask,
@@ -181,12 +181,12 @@ pub fn closure_length(closure: *const ClosureHeader) -> Option<u32> {
     // A compiled body on its family word owns no override and is no builtin:
     // its `length` is its info's.
     // SAFETY: a non-null closure is a live closure cell (the callers' contract).
-    if let Some(c) = unsafe { closure.as_ref() } {
-        if unsafe { super::shape::closure_on_compiled_family(c) } {
-            // SAFETY: a compiled family closure has a non-null static info.
-            let info = unsafe { &*c.info };
-            return Some(info_length(info).or_else(|| info_arity(info)).unwrap_or(0));
-        }
+    if let Some(c) = unsafe { closure.as_ref() }
+        && unsafe { super::shape::closure_on_compiled_family(c) }
+    {
+        // SAFETY: a compiled family closure has a non-null static info.
+        let info = unsafe { &*c.info };
+        return Some(info_length(info).or_else(|| info_arity(info)).unwrap_or(0));
     }
     if let Some(length) = crate::object::builtin_closure_length(closure as usize) {
         return Some(length);
@@ -198,10 +198,9 @@ pub fn closure_length(closure: *const ClosureHeader) -> Option<u32> {
             crate::object::BuiltinConstructorIdentity::from_header(header.capture_count)
         })
         .filter(|identity| identity.declaration().lazy)
+        && let Some(length) = crate::object::builtin_constructor_spec_length(identity.name())
     {
-        if let Some(length) = crate::object::builtin_constructor_spec_length(identity.name()) {
-            return Some(length);
-        }
+        return Some(length);
     }
     let info = closure_info(closure)?;
     info_length(info).or_else(|| info_arity(info))

@@ -42,13 +42,11 @@ fn snapshots(hir: &Module) -> Option<(PropertyExports, HashSet<u32>)> {
             }),
             ..
         } = stmt
+            && exported.contains(name.as_str())
+            && matches!(object.as_ref(), Expr::LocalGet(id) if *id == object_id)
         {
-            if exported.contains(name.as_str())
-                && matches!(object.as_ref(), Expr::LocalGet(id) if *id == object_id)
-            {
-                properties.insert(name.clone(), (object_id, property.clone()));
-                bindings.insert(*id);
-            }
+            properties.insert(name.clone(), (object_id, property.clone()));
+            bindings.insert(*id);
         }
     }
     Some((properties, bindings))
@@ -75,10 +73,10 @@ pub(super) fn prepare(hir: &Module) -> (Cow<'_, Module>, PropertyExports) {
     let mut owned = hir.clone();
     let clear_snapshots = |stmts: &mut [Stmt]| {
         for stmt in stmts {
-            if let Stmt::Let { id, init, .. } = stmt {
-                if bindings.contains(id) {
-                    *init = None;
-                }
+            if let Stmt::Let { id, init, .. } = stmt
+                && bindings.contains(id)
+            {
+                *init = None;
             }
         }
     };

@@ -70,10 +70,10 @@ pub(crate) struct ModuleTdzFacts<'a> {
 pub(crate) fn apply(module: &mut Module, facts: &ModuleTdzFacts<'_>) {
     let mut decl: HashMap<LocalId, (usize, String)> = HashMap::new();
     for (index, stmt) in module.init.iter().enumerate() {
-        if let Stmt::Let { id, name, .. } = stmt {
-            if facts.lexical_ids.contains(id) {
-                decl.entry(*id).or_insert_with(|| (index, name.clone()));
-            }
+        if let Stmt::Let { id, name, .. } = stmt
+            && facts.lexical_ids.contains(id)
+        {
+            decl.entry(*id).or_insert_with(|| (index, name.clone()));
         }
     }
     let reach = function_positions(module, facts);
@@ -185,10 +185,12 @@ fn apply_lexical(
     // give it the `undefined` initializer it means.
     let checked = tdz_check::checked_ids(module);
     for stmt in &mut module.init {
-        if let Stmt::Let { id, init, .. } = stmt {
-            if init.is_none() && checked.contains(id) && decl.contains_key(id) {
-                *init = Some(Expr::Undefined);
-            }
+        if let Stmt::Let { id, init, .. } = stmt
+            && init.is_none()
+            && checked.contains(id)
+            && decl.contains_key(id)
+        {
+            *init = Some(Expr::Undefined);
         }
     }
 }
@@ -220,10 +222,10 @@ fn drop_needless_checks<'a>(
 pub fn drop_needless_class_checks(module: &mut Module) {
     let mut decl: HashMap<LocalId, (usize, String)> = HashMap::new();
     for (index, stmt) in module.init.iter().enumerate() {
-        if let Stmt::Let { id, name, .. } = stmt {
-            if super::class_tdz::class_of_binding(name).is_some() {
-                decl.insert(*id, (index, name.clone()));
-            }
+        if let Stmt::Let { id, name, .. } = stmt
+            && super::class_tdz::class_of_binding(name).is_some()
+        {
+            decl.insert(*id, (index, name.clone()));
         }
     }
     if decl.is_empty() {
@@ -263,21 +265,20 @@ fn early_read_vars(
             mutable: true,
             ..
         } = stmt
+            && !facts.lexical_ids.contains(id)
         {
-            if !facts.lexical_ids.contains(id) {
-                decl.entry(*id).or_insert_with(|| {
-                    let placeholder = Stmt::Let {
-                        lexical: false,
-                        byte_offset: 0, /*HPOS*/
-                        id: *id,
-                        name: name.clone(),
-                        ty: ty.clone(),
-                        mutable: true,
-                        init: Some(Expr::Undefined),
-                    };
-                    (index, placeholder)
-                });
-            }
+            decl.entry(*id).or_insert_with(|| {
+                let placeholder = Stmt::Let {
+                    lexical: false,
+                    byte_offset: 0, /*HPOS*/
+                    id: *id,
+                    name: name.clone(),
+                    ty: ty.clone(),
+                    mutable: true,
+                    init: Some(Expr::Undefined),
+                };
+                (index, placeholder)
+            });
         }
     }
     // A function binding initialized at link time is no `var`: it holds its
@@ -483,7 +484,7 @@ pub(super) fn function_positions(
     let mut reach: HashMap<FuncId, usize> = HashMap::new();
     let mut work: Vec<FuncId> = Vec::new();
     fn lower(id: FuncId, pos: usize, reach: &mut HashMap<FuncId, usize>, work: &mut Vec<FuncId>) {
-        if reach.get(&id).map_or(true, |old| pos < *old) {
+        if reach.get(&id).is_none_or(|old| pos < *old) {
             reach.insert(id, pos);
             work.push(id);
         }
@@ -1001,10 +1002,10 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
         if rw.needless(id) {
             let taken = std::mem::replace(expr, Expr::Undefined);
             // A read check evaluates to `undefined`, `check_then` to its value.
-            if let Expr::Call { mut args, .. } | Expr::RegionCall { mut args, .. } = taken {
-                if args.len() > 2 {
-                    *expr = args.swap_remove(2);
-                }
+            if let Expr::Call { mut args, .. } | Expr::RegionCall { mut args, .. } = taken
+                && args.len() > 2
+            {
+                *expr = args.swap_remove(2);
             }
         }
         return;
@@ -1026,10 +1027,11 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
         stripped = parts.len() < whole;
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, rw, at));
-    if let Expr::Sequence(parts) = expr {
-        if stripped && parts.len() == 1 {
-            *expr = parts.pop().expect("one part");
-        }
+    if let Expr::Sequence(parts) = expr
+        && stripped
+        && parts.len() == 1
+    {
+        *expr = parts.pop().expect("one part");
     }
 }
 
@@ -1087,10 +1089,10 @@ pub fn apply_outside_cycles(module: &mut Module) {
     }
     let mut decl: HashMap<LocalId, (usize, String)> = HashMap::new();
     for (index, stmt) in module.init.iter().enumerate() {
-        if let Stmt::Let { id, name, .. } = stmt {
-            if super::class_tdz::class_of_binding(name).is_none() {
-                decl.entry(*id).or_insert_with(|| (index, name.clone()));
-            }
+        if let Stmt::Let { id, name, .. } = stmt
+            && super::class_tdz::class_of_binding(name).is_none()
+        {
+            decl.entry(*id).or_insert_with(|| (index, name.clone()));
         }
     }
     if decl.is_empty() {

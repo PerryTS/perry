@@ -148,7 +148,7 @@ pub(super) fn new_data<'s>(
     if !flags.with_const_ptr::<StringHeader, _>(|p| super::is_valid_ptr(p)) {
         flags.set_raw_const_ptr(super::js_string_from_str(""));
     }
-    let (canonical, flags) = canonical(&scope, flags)?;
+    let (canonical, flags) = canonical(scope, flags)?;
     match super::perex_cache::data_or_compile(scope, &source, canonical, || {
         compile_uncached(scope, source, canonical)
     })? {

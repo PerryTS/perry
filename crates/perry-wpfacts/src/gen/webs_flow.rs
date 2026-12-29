@@ -164,12 +164,12 @@ impl Builder {
         }
         // Sabotage `catch` / `finally` (tests): only a region's first
         // block reaches its handler (a throw at the region's start).
-        if let Some(ri) = self.regions.iter().rposition(|r| r.catch.is_some()) {
-            if !(sabotage("catch") && self.regions[ri].fed_catch) {
-                let h = self.regions[ri].catch.unwrap();
-                self.add_pred(h, b);
-                self.regions[ri].fed_catch = true;
-            }
+        if let Some(ri) = self.regions.iter().rposition(|r| r.catch.is_some())
+            && !(sabotage("catch") && self.regions[ri].fed_catch)
+        {
+            let h = self.regions[ri].catch.unwrap();
+            self.add_pred(h, b);
+            self.regions[ri].fed_catch = true;
         }
         for ri in 0..self.regions.len() {
             let Some(f) = self.regions[ri].finally else {
@@ -384,10 +384,11 @@ impl Builder {
 
     /// R-VAR-INIT: the def just made at `site` is entry-undefined.
     pub(super) fn note_entry_undef(&mut self, l: Local, site: Site) {
-        if let Some(&(s, dl, v)) = self.ssa.defs.last() {
-            if s == site && dl == l {
-                self.entry_undef.push((site, l, v));
-            }
+        if let Some(&(s, dl, v)) = self.ssa.defs.last()
+            && s == site
+            && dl == l
+        {
+            self.entry_undef.push((site, l, v));
         }
     }
 

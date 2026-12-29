@@ -1549,7 +1549,7 @@ fn wrap_does_not_dangle_member_access_after_blanking() {
     // be preceded by either `_req` (the inner require dispatch) or
     // a non-whitespace, non-newline byte (a valid receiver).
     for (i, _) in wrapped.match_indices(".EventEmitter") {
-        let prev_char = wrapped[..i].chars().rev().next().unwrap_or(' ');
+        let prev_char = wrapped[..i].chars().next_back().unwrap_or(' ');
         assert!(
             prev_char.is_alphanumeric() || prev_char == '_' || prev_char == '$' || prev_char == ')',
             ".EventEmitter at byte {} has invalid receiver {:?} — would parse-fail:\n{}",
@@ -1603,12 +1603,12 @@ fn extract_exports_skips_default_reserved_word() {
                    module.exports.version = '1.0';\n";
     let names = extract_exports_from_source(src);
     assert!(
-        !names.contains(&"default".to_string()),
+        !names.iter().any(|i| i == "default"),
         "must skip `default`, got: {:?}",
         names
     );
-    assert!(names.contains(&"transport".to_string()));
-    assert!(names.contains(&"version".to_string()));
+    assert!(names.iter().any(|i| i == "transport"));
+    assert!(names.iter().any(|i| i == "version"));
 }
 
 #[test]
@@ -1630,13 +1630,13 @@ fn extract_exports_skips_inner_module_exports_param() {
                    module.exports.alsoReal = 2;\n";
     let names = extract_exports_from_source(src);
     assert!(
-        !names.contains(&"TimeoutError".to_string()),
+        !names.iter().any(|i| i == "TimeoutError"),
         "`e.exports.X` is an inner module's exports, not ours: {:?}",
         names
     );
-    assert!(!names.contains(&"str".to_string()), "got: {:?}", names);
-    assert!(names.contains(&"real".to_string()));
-    assert!(names.contains(&"alsoReal".to_string()));
+    assert!(!names.iter().any(|i| i == "str"), "got: {:?}", names);
+    assert!(names.iter().any(|i| i == "real"));
+    assert!(names.iter().any(|i| i == "alsoReal"));
 }
 
 #[test]
@@ -1809,14 +1809,14 @@ fn destructured_iife_local_keeps_class_in_iife() {
     let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/cmp.js"));
     // The class must NOT be hoisted above the IIFE — it closes over the
     // destructured `tbl`.
-    if let Some(iife_open) = wrapped.find("const _cjs = (function()") {
-        if let Some(class_pos) = wrapped.find("class C ") {
-            assert!(
-                class_pos > iife_open,
-                "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
-                wrapped
-            );
-        }
+    if let Some(iife_open) = wrapped.find("const _cjs = (function()")
+        && let Some(class_pos) = wrapped.find("class C ")
+    {
+        assert!(
+            class_pos > iife_open,
+            "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
+            wrapped
+        );
     }
 }
 
@@ -1848,7 +1848,7 @@ fn hoist_keeps_inheritance_chain_with_iife_local_parent_together() {
                     module.exports = { Plain };\n";
     let (_b2, hoisted2, _r2) = extract_top_level_class_decls(src2);
     assert!(
-        hoisted2.contains(&"Plain".to_string()),
+        hoisted2.iter().any(|i: &String| i == "Plain"),
         "a class with no IIFE-local ref and no kept parent should still hoist; hoisted: {:?}",
         hoisted2
     );

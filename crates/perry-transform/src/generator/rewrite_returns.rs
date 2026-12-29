@@ -143,10 +143,10 @@ pub fn body_contains_return(stmts: &[Stmt]) -> bool {
                 if body_contains_return(then_branch) {
                     return true;
                 }
-                if let Some(eb) = else_branch {
-                    if body_contains_return(eb) {
-                        return true;
-                    }
+                if let Some(eb) = else_branch
+                    && body_contains_return(eb)
+                {
+                    return true;
                 }
             }
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. }
@@ -163,15 +163,15 @@ pub fn body_contains_return(stmts: &[Stmt]) -> bool {
                 if body_contains_return(body) {
                     return true;
                 }
-                if let Some(c) = catch {
-                    if body_contains_return(&c.body) {
-                        return true;
-                    }
+                if let Some(c) = catch
+                    && body_contains_return(&c.body)
+                {
+                    return true;
                 }
-                if let Some(f) = finally {
-                    if body_contains_return(f) {
-                        return true;
-                    }
+                if let Some(f) = finally
+                    && body_contains_return(f)
+                {
+                    return true;
                 }
             }
             Stmt::Switch { cases, .. } => {

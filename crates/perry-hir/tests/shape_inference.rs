@@ -39,10 +39,10 @@ fn lower_src(src: &str) -> Module {
 fn find_local_type<'m>(module: &'m Module, name: &str) -> &'m Type {
     fn walk<'m>(stmts: &'m [Stmt], target: &str) -> Option<&'m Type> {
         for s in stmts {
-            if let Stmt::Let { name: n, ty, .. } = s {
-                if n == target {
-                    return Some(ty);
-                }
+            if let Stmt::Let { name: n, ty, .. } = s
+                && n == target
+            {
+                return Some(ty);
             }
             // Descend through control-flow wrappers in case the binding is nested.
             match s {
@@ -54,10 +54,10 @@ fn find_local_type<'m>(module: &'m Module, name: &str) -> &'m Type {
                     if let Some(t) = walk(then_branch, target) {
                         return Some(t);
                     }
-                    if let Some(eb) = else_branch {
-                        if let Some(t) = walk(eb, target) {
-                            return Some(t);
-                        }
+                    if let Some(eb) = else_branch
+                        && let Some(t) = walk(eb, target)
+                    {
+                        return Some(t);
                     }
                 }
                 Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {

@@ -298,10 +298,11 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             continue;
         }
         for t in node.pts.to_sorted() {
-            if let TokKind::Obj(tm, NO_CTX) = m.toks[t as usize] {
-                if m.tmpl_fn.contains_key(&tm) && lookup_own.get(&(n as NodeId)) != Some(&t) {
-                    holders.entry(t).or_default().push(n as NodeId);
-                }
+            if let TokKind::Obj(tm, NO_CTX) = m.toks[t as usize]
+                && m.tmpl_fn.contains_key(&tm)
+                && lookup_own.get(&(n as NodeId)) != Some(&t)
+            {
+                holders.entry(t).or_default().push(n as NodeId);
             }
         }
     }
@@ -723,10 +724,12 @@ fn results_in_own_closure(
             .flatten()
             .map(|&(h, i)| &m.nodes[h as usize].cons[i as usize]);
         for c in own.chain(named) {
-            if let Cons::Guard { from, dst, .. } = c {
-                if *from == x && m.node_fn[*dst as usize] == f && seen.insert(*dst) {
-                    work.push(*dst);
-                }
+            if let Cons::Guard { from, dst, .. } = c
+                && *from == x
+                && m.node_fn[*dst as usize] == f
+                && seen.insert(*dst)
+            {
+                work.push(*dst);
             }
         }
     }
@@ -1250,10 +1253,10 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
             continue;
         }
         for t in m.nodes[n].pts.to_sorted() {
-            if let TokKind::Func(g, _) = m.toks[t as usize] {
-                if lex.parent[g as usize] == o {
-                    cvs.entry(g).or_default().push(n as NodeId);
-                }
+            if let TokKind::Func(g, _) = m.toks[t as usize]
+                && lex.parent[g as usize] == o
+            {
+                cvs.entry(g).or_default().push(n as NodeId);
             }
         }
     }
@@ -1861,7 +1864,7 @@ fn args_index_reads(
     nodes: &[crate::model::Node],
     labels: &crate::model::Labels,
 ) -> Vec<(u32, NodeId, usize)> {
-    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
+    let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then_some((x & !SLOT) as usize);
     let Some(sl) = s.orig.iter().position(|&o| o == a) else {
         return Vec::new();
     };
@@ -1930,10 +1933,10 @@ fn args_index_reads(
                 {
                     if let crate::model::Key::Named(at) = key {
                         let t = &atoms[*at as usize];
-                        if let Ok(j) = t.parse::<u32>() {
-                            if j.to_string() == *t {
-                                reads.push((j, *dst, ci));
-                            }
+                        if let Ok(j) = t.parse::<u32>()
+                            && j.to_string() == *t
+                        {
+                            reads.push((j, *dst, ci));
                         }
                     }
                 }
@@ -2245,7 +2248,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
                 .push((slot[&x], toks, node.prim, node.own_refuted(), STRS_NONE));
         }
         for &y in node.succ.iter() {
-            if !lit_own.contains(&y) && role(&lex, &dof, &oset, f, y) != Role::Inner {
+            if !lit_own.contains(&y) && role(lex, dof, &oset, f, y) != Role::Inner {
                 s.edges.push((enc(x), enc(y)));
                 if sw {
                     s.edge_reach.push(er(x, y));
@@ -2254,7 +2257,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         }
         if let Some(ps) = ix.preds.get(&x) {
             for &p in ps.iter().filter(|p| !lit_own.contains(p)) {
-                match role(&lex, &dof, &oset, f, p) {
+                match role(lex, dof, &oset, f, p) {
                     Role::Own | Role::Inner | Role::Other(_) => {}
                     Role::Outer => s.edges.push((enc(p), enc(x))),
                     Role::Abs => s.edges.push((Operand::Absolute(p), enc(x))),

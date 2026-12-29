@@ -36,6 +36,6 @@ const fn build_perry_ui_table() -> [MethodRow; PERRY_UI_TABLE_LEN] {
     out
 }
 
-const PERRY_UI_TABLE_ARR: [MethodRow; PERRY_UI_TABLE_LEN] = build_perry_ui_table();
+static PERRY_UI_TABLE_ARR: [MethodRow; PERRY_UI_TABLE_LEN] = build_perry_ui_table();
 
 pub const PERRY_UI_TABLE: &[MethodRow] = &PERRY_UI_TABLE_ARR;

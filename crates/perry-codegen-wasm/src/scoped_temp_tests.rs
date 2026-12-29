@@ -865,18 +865,18 @@ fn host_interop_native_for_each_statement_has_balanced_stack() {
     let mut module = perry_hir::lower::lower_module(&ast, "scoped", "scoped.ts").unwrap();
     let mut replaced = false;
     for stmt in &mut module.init {
-        if let Stmt::Expr(expr) = stmt {
-            if let Expr::ArrayForEach { array, callback } = expr {
-                *expr = Expr::NativeMethodCall {
-                    byte_offset: 0,
-                    module: "array".into(),
-                    class_name: None,
-                    object: Some(array.clone()),
-                    method: "forEach".into(),
-                    args: vec![*callback.clone()],
-                };
-                replaced = true;
-            }
+        if let Stmt::Expr(expr) = stmt
+            && let Expr::ArrayForEach { array, callback } = expr
+        {
+            *expr = Expr::NativeMethodCall {
+                byte_offset: 0,
+                module: "array".into(),
+                class_name: None,
+                object: Some(array.clone()),
+                method: "forEach".into(),
+                args: vec![*callback.clone()],
+            };
+            replaced = true;
         }
     }
     assert!(replaced, "fixture must exercise NativeMethodCall forEach");

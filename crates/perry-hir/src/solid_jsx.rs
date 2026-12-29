@@ -341,7 +341,7 @@ impl SolidJsx {
         if let Some(condition) = condition {
             let test = self.expression(*condition.clone());
             let memo = self.helper("memo", vec![arrow(boolean(test))]);
-            *condition = Box::new(call(memo, vec![]));
+            **condition = call(memo, vec![]);
         }
         self.expression(expression)
     }
@@ -367,7 +367,7 @@ impl SolidJsx {
             let memo = self.helper("memo", vec![arrow(boolean(value))]);
             let name = self.temporary();
             setup.push(binding(name.clone(), memo));
-            *condition = Box::new(call(ast::Expr::Ident(name), vec![]));
+            **condition = call(ast::Expr::Ident(name), vec![]);
         }
         let accessor = arrow(self.expression(expr));
         if setup.is_empty() {
@@ -438,13 +438,12 @@ impl SolidJsx {
             vec![ast::Expr::Ident(node.clone())],
         );
         let fallback = if let Some(target) = target {
-            let assign = ast::Expr::Assign(ast::AssignExpr {
+            ast::Expr::Assign(ast::AssignExpr {
                 span: DUMMY_SP,
                 op: ast::AssignOp::Assign,
                 left: target,
                 right: Box::new(ast::Expr::Ident(node.clone())),
-            });
-            assign
+            })
         } else {
             ast::Expr::Ident(ident("undefined"))
         };

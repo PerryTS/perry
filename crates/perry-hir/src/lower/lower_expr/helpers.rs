@@ -362,55 +362,53 @@ pub(crate) fn native_module_binding_value(
         Some(v) => v,
         None => return Expr::Undefined,
     };
-    if method_name.is_none() {
-        if let Some((source, imported)) = ctx.native_import_value_origins.get(name) {
-            return Expr::Call {
-                callee: Box::new(Expr::ExternFuncRef {
-                    name: "js_native_module_named_esm_export_value".to_string(),
-                    param_types: vec![Type::String, Type::String],
-                    return_type: Type::Any,
-                }),
-                args: vec![Expr::String(source.clone()), Expr::String(imported.clone())],
-                type_args: vec![],
-                byte_offset: 0,
-                byte_end: 0,
-                callee_text: None,
-            };
+    if method_name.is_none()
+        && let Some((source, imported)) = ctx.native_import_value_origins.get(name)
+    {
+        return Expr::Call {
+            callee: Box::new(Expr::ExternFuncRef {
+                name: "js_native_module_named_esm_export_value".to_string(),
+                param_types: vec![Type::String, Type::String],
+                return_type: Type::Any,
+            }),
+            args: vec![Expr::String(source.clone()), Expr::String(imported.clone())],
+            type_args: vec![],
+            byte_offset: 0,
+            byte_end: 0,
+            callee_text: None,
+        };
+    }
+    if (module_name == "os" || module_name == "node:os")
+        && let Some(method) = method_name
+    {
+        match method {
+            "EOL" => return Expr::OsEOL,
+            "devNull" => return Expr::OsDevNull,
+            _ => {}
         }
     }
-    if module_name == "os" || module_name == "node:os" {
-        if let Some(method) = method_name {
-            match method {
-                "EOL" => return Expr::OsEOL,
-                "devNull" => return Expr::OsDevNull,
-                _ => {}
-            }
-        }
-    }
-    if module_name == "buffer" || module_name == "node:buffer" {
-        if let Some(method) = method_name {
-            if matches!(method, "constants" | "kMaxLength" | "kStringMaxLength") {
-                return Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: 0,
-                    object: Box::new(Expr::NativeModuleRef("buffer".to_string())),
-                    property: method.to_string(),
-                };
-            }
-        }
+    if (module_name == "buffer" || module_name == "node:buffer")
+        && let Some(method) = method_name
+        && matches!(method, "constants" | "kMaxLength" | "kStringMaxLength")
+    {
+        return Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::NativeModuleRef("buffer".to_string())),
+            property: method.to_string(),
+        };
     }
     // Special handling for worker_threads named imports
-    if module_name == "worker_threads" {
-        if let Some(method) = method_name {
-            if method == "workerData" {
-                return Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: 0,
-                    object: Box::new(Expr::NativeModuleRef("worker_threads".to_string())),
-                    property: "workerData".to_string(),
-                };
-            }
-        }
+    if module_name == "worker_threads"
+        && let Some(method) = method_name
+        && method == "workerData"
+    {
+        return Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::NativeModuleRef("worker_threads".to_string())),
+            property: "workerData".to_string(),
+        };
     }
     if let Some(method) = method_name {
         if method == "default" {
@@ -426,10 +424,10 @@ pub(crate) fn native_module_binding_value(
         // the live process value, not a generic native-module
         // PropertyGet (which resolved to `undefined`). Methods
         // fall through to the callable native-module ref below.
-        if module_name == "process" {
-            if let Some(e) = expr_member::lower_process_named_property(method, byte_offset) {
-                return e;
-            }
+        if module_name == "process"
+            && let Some(e) = expr_member::lower_process_named_property(method, byte_offset)
+        {
+            return e;
         }
         // A named ESM import is a live binding to Node's builtin ESM export
         // cell, whose value changes only when syncBuiltinESMExports() updates

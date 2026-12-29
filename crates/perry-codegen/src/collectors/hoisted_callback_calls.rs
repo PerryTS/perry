@@ -294,12 +294,12 @@ pub(crate) fn collect_loop_called_callee_bindings(
         if matches!(expr, Expr::Closure { .. }) {
             return;
         }
-        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr {
-            if let Expr::LocalGet(id) = callee.as_ref() {
-                if loop_depth > 0 && args.len() <= 16 {
-                    out.insert((*id, args.len()));
-                }
-            }
+        if let Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } = expr
+            && let Expr::LocalGet(id) = callee.as_ref()
+            && loop_depth > 0
+            && args.len() <= 16
+        {
+            out.insert((*id, args.len()));
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| {
             scan_expr(child, loop_depth, out);

@@ -322,7 +322,8 @@ impl AeadMac {
         let pending = std::mem::take(&mut self.pending);
         self.hash.update_padded(&pending);
         let mut lengths = [0u8; 16];
-        let tag = match self.hash {
+
+        match self.hash {
             AeadHash::Gcm(mut h, mask) => {
                 lengths[..8].copy_from_slice(&self.aad_len.wrapping_mul(8).to_be_bytes());
                 lengths[8..].copy_from_slice(&self.ct_len.wrapping_mul(8).to_be_bytes());
@@ -337,8 +338,7 @@ impl AeadMac {
                 h.update_padded(&lengths);
                 h.finalize().into()
             }
-        };
-        tag
+        }
     }
 }
 

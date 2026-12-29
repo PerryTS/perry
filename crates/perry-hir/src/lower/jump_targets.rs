@@ -147,8 +147,8 @@ pub(crate) fn label_lowered_loop(stmts: &mut [Stmt], label: String) {
     let Some(last) = stmts.last_mut() else {
         return;
     };
-    if let Stmt::Try { body, .. } = last {
-        if matches!(
+    if let Stmt::Try { body, .. } = last
+        && matches!(
             body.last(),
             Some(
                 Stmt::For { .. }
@@ -157,10 +157,10 @@ pub(crate) fn label_lowered_loop(stmts: &mut [Stmt], label: String) {
                     | Stmt::Labeled { .. }
                     | Stmt::Try { .. }
             )
-        ) {
-            label_lowered_loop(body, label);
-            return;
-        }
+        )
+    {
+        label_lowered_loop(body, label);
+        return;
     }
     let body = std::mem::replace(last, Stmt::Break);
     *last = Stmt::Labeled {

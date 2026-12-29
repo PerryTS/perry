@@ -28,16 +28,16 @@ pub fn detect_booted_simulators() -> Result<Vec<DeviceInfo>> {
             if let Some(arr) = device_list.as_array() {
                 for dev in arr {
                     let state = dev.get("state").and_then(|s| s.as_str()).unwrap_or("");
-                    if state == "Booted" {
-                        if let (Some(udid), Some(name)) = (
+                    if state == "Booted"
+                        && let (Some(udid), Some(name)) = (
                             dev.get("udid").and_then(|s| s.as_str()),
                             dev.get("name").and_then(|s| s.as_str()),
-                        ) {
-                            devices.push(DeviceInfo {
-                                udid: udid.to_string(),
-                                name: name.to_string(),
-                            });
-                        }
+                        )
+                    {
+                        devices.push(DeviceInfo {
+                            udid: udid.to_string(),
+                            name: name.to_string(),
+                        });
                     }
                 }
             }
@@ -70,16 +70,16 @@ pub fn detect_booted_visionos_simulators() -> Result<Vec<DeviceInfo>> {
             if let Some(arr) = device_list.as_array() {
                 for dev in arr {
                     let state = dev.get("state").and_then(|s| s.as_str()).unwrap_or("");
-                    if state == "Booted" {
-                        if let (Some(udid), Some(name)) = (
+                    if state == "Booted"
+                        && let (Some(udid), Some(name)) = (
                             dev.get("udid").and_then(|s| s.as_str()),
                             dev.get("name").and_then(|s| s.as_str()),
-                        ) {
-                            devices.push(DeviceInfo {
-                                udid: udid.to_string(),
-                                name: name.to_string(),
-                            });
-                        }
+                        )
+                    {
+                        devices.push(DeviceInfo {
+                            udid: udid.to_string(),
+                            name: name.to_string(),
+                        });
                     }
                 }
             }
@@ -113,16 +113,16 @@ pub fn detect_booted_watch_simulators() -> Result<Vec<DeviceInfo>> {
             if let Some(arr) = device_list.as_array() {
                 for dev in arr {
                     let state = dev.get("state").and_then(|s| s.as_str()).unwrap_or("");
-                    if state == "Booted" {
-                        if let (Some(udid), Some(name)) = (
+                    if state == "Booted"
+                        && let (Some(udid), Some(name)) = (
                             dev.get("udid").and_then(|s| s.as_str()),
                             dev.get("name").and_then(|s| s.as_str()),
-                        ) {
-                            devices.push(DeviceInfo {
-                                udid: udid.to_string(),
-                                name: name.to_string(),
-                            });
-                        }
+                        )
+                    {
+                        devices.push(DeviceInfo {
+                            udid: udid.to_string(),
+                            name: name.to_string(),
+                        });
                     }
                 }
             }
@@ -156,16 +156,16 @@ pub fn detect_booted_tv_simulators() -> Result<Vec<DeviceInfo>> {
             if let Some(arr) = device_list.as_array() {
                 for dev in arr {
                     let state = dev.get("state").and_then(|s| s.as_str()).unwrap_or("");
-                    if state == "Booted" {
-                        if let (Some(udid), Some(name)) = (
+                    if state == "Booted"
+                        && let (Some(udid), Some(name)) = (
                             dev.get("udid").and_then(|s| s.as_str()),
                             dev.get("name").and_then(|s| s.as_str()),
-                        ) {
-                            devices.push(DeviceInfo {
-                                udid: udid.to_string(),
-                                name: name.to_string(),
-                            });
-                        }
+                        )
+                    {
+                        devices.push(DeviceInfo {
+                            udid: udid.to_string(),
+                            name: name.to_string(),
+                        });
                     }
                 }
             }
@@ -201,18 +201,16 @@ pub fn detect_ios_devices() -> Result<Vec<DeviceInfo>> {
                 .and_then(|c| c.get("transportType"))
                 .and_then(|t| t.as_str())
                 .is_some();
-            if connected {
-                if let Some(udid) = dev.get("identifier").and_then(|s| s.as_str()) {
-                    let name = dev
-                        .get("deviceProperties")
-                        .and_then(|p| p.get("name"))
-                        .and_then(|n| n.as_str())
-                        .unwrap_or("iOS Device");
-                    devices.push(DeviceInfo {
-                        udid: udid.to_string(),
-                        name: name.to_string(),
-                    });
-                }
+            if connected && let Some(udid) = dev.get("identifier").and_then(|s| s.as_str()) {
+                let name = dev
+                    .get("deviceProperties")
+                    .and_then(|p| p.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("iOS Device");
+                devices.push(DeviceInfo {
+                    udid: udid.to_string(),
+                    name: name.to_string(),
+                });
             }
         }
     }

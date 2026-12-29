@@ -29,10 +29,10 @@ fn let_id(m: &Module, name: &str) -> u32 {
     let mut ids = Vec::new();
     perry_hir::tdz_check::for_each_module_stmt_list(m, &mut |list| {
         for s in list {
-            if let Stmt::Let { id, name: n, .. } = s {
-                if n == name {
-                    ids.push(*id);
-                }
+            if let Stmt::Let { id, name: n, .. } = s
+                && n == name
+            {
+                ids.push(*id);
             }
         }
     });
@@ -154,7 +154,8 @@ fn an_assignment_writes_the_fields() {
 /// every lowering the rewritten forms take).
 #[test]
 fn the_rewritten_module_compiles() {
-    for src in [READS] {
+    {
+        let src = READS;
         let m = lower(src);
         let compile = |elision: ElisionFacts| {
             let opts = CompileOptions {
@@ -201,10 +202,9 @@ fn calls_of(m: &Module, fid: u32) -> Vec<u32> {
             byte_offset,
             ..
         } = e
+            && matches!(callee.as_ref(), Expr::FuncRef(id) if *id == fid)
         {
-            if matches!(callee.as_ref(), Expr::FuncRef(id) if *id == fid) {
-                out.push(*byte_offset);
-            }
+            out.push(*byte_offset);
         }
     });
     out
@@ -471,17 +471,14 @@ fn a_function_with_a_member_form_typed_call_keeps_boxed_slots() {
             byte_offset,
             ..
         } = e
-        {
-            if let Expr::PropertyGet {
+            && let Expr::PropertyGet {
                 property,
                 byte_offset: at,
                 ..
             } = callee.as_ref()
-            {
-                if property == "m" {
-                    offsets.push(if *at != 0 { *at } else { *byte_offset });
-                }
-            }
+            && property == "m"
+        {
+            offsets.push(if *at != 0 { *at } else { *byte_offset });
         }
     });
     assert_eq!(offsets.len(), 1, "the member call");
@@ -500,10 +497,10 @@ fn let_ids(m: &Module, prefix: &str) -> Vec<u32> {
     let mut ids = Vec::new();
     perry_hir::tdz_check::for_each_module_stmt_list(m, &mut |list| {
         for s in list {
-            if let Stmt::Let { id, name, .. } = s {
-                if name.starts_with(prefix) {
-                    ids.push(*id);
-                }
+            if let Stmt::Let { id, name, .. } = s
+                && name.starts_with(prefix)
+            {
+                ids.push(*id);
             }
         }
     });
@@ -597,11 +594,11 @@ fn the_lanes_of_number_fields_carry_the_fields_facts() {
     let mut declared = 0;
     perry_hir::tdz_check::for_each_module_stmt_list(&out, &mut |list| {
         for s in list {
-            if let Stmt::Let { id, ty, .. } = s {
-                if abi.number_lanes.contains(id) {
-                    assert!(matches!(ty, perry_hir::types::Type::Number), "{ty:?}");
-                    declared += 1;
-                }
+            if let Stmt::Let { id, ty, .. } = s
+                && abi.number_lanes.contains(id)
+            {
+                assert!(matches!(ty, perry_hir::types::Type::Number), "{ty:?}");
+                declared += 1;
             }
         }
     });

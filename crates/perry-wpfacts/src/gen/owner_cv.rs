@@ -248,18 +248,17 @@ fn body_facts(m: &Module, body: &[Stmt], clean: &FxHashMap<u32, String>, out: &m
         let Expr::ClassExprFresh { template, .. } = ev else {
             continue;
         };
-        if let Some(o) = owner {
-            if clean.get(&o).map(String::as_str) == Some(template.as_str())
-                && !stored.contains_key(&o)
-            {
-                stored.insert(o, (template.as_str(), i));
-                for a in after {
-                    each_expr(a, &mut |g| {
-                        if matches!(g, Expr::LocalGet(id) if *id == o) {
-                            out.post_store.insert(addr(g), template.clone());
-                        }
-                    });
-                }
+        if let Some(o) = owner
+            && clean.get(&o).map(String::as_str) == Some(template.as_str())
+            && !stored.contains_key(&o)
+        {
+            stored.insert(o, (template.as_str(), i));
+            for a in after {
+                each_expr(a, &mut |g| {
+                    if matches!(g, Expr::LocalGet(id) if *id == o) {
+                        out.post_store.insert(addr(g), template.clone());
+                    }
+                });
             }
         }
         if let Some((t, n)) = first_evaluation_snapshots(m, ev) {
@@ -272,29 +271,31 @@ fn body_facts(m: &Module, body: &[Stmt], clean: &FxHashMap<u32, String>, out: &m
     for (i, s) in body.iter().enumerate() {
         stmt_exprs(s, &mut |e| match e {
             Expr::LocalGet(id) => {
-                if let Some(&(t, at)) = stored.get(id) {
-                    if i > at {
-                        out.post_store.insert(addr(e), t.to_string());
-                    }
+                if let Some(&(t, at)) = stored.get(id)
+                    && i > at
+                {
+                    out.post_store.insert(addr(e), t.to_string());
                 }
             }
             Expr::RegisterClassCaptures {
                 class_name,
                 captures,
             } => {
-                if let Some(&(at, n)) = evaluated.get(class_name.as_str()) {
-                    if i < at && captures.len() == n {
-                        out.dead.insert(addr(e));
-                    }
+                if let Some(&(at, n)) = evaluated.get(class_name.as_str())
+                    && i < at
+                    && captures.len() == n
+                {
+                    out.dead.insert(addr(e));
                 }
             }
             Expr::RefreshClassExprCaptures {
                 template, captures, ..
             } => {
-                if let Some(&(at, n)) = evaluated.get(template.as_str()) {
-                    if i < at && captures.len() == n {
-                        out.dead.insert(addr(e));
-                    }
+                if let Some(&(at, n)) = evaluated.get(template.as_str())
+                    && i < at
+                    && captures.len() == n
+                {
+                    out.dead.insert(addr(e));
                 }
             }
             _ => {}

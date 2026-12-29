@@ -54,14 +54,14 @@ fn function_body<'a>(ir: &'a str, prefix: &str) -> Option<(&'a str, &'a str)> {
     let needle = format!("@{prefix}");
     let mut offset = 0;
     for line in ir.split_inclusive('\n') {
-        if line.starts_with("define ") {
-            if let Some(at) = line.find(&needle) {
-                let open = line[at..].find('(')? + at;
-                let symbol = &line[at + 1..open];
-                let rest = &ir[offset..];
-                let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
-                return Some((symbol, &rest[..end]));
-            }
+        if line.starts_with("define ")
+            && let Some(at) = line.find(&needle)
+        {
+            let open = line[at..].find('(')? + at;
+            let symbol = &line[at + 1..open];
+            let rest = &ir[offset..];
+            let end = rest.find("\n}\n").map(|i| i + 3).unwrap_or(rest.len());
+            return Some((symbol, &rest[..end]));
         }
         offset += line.len();
     }

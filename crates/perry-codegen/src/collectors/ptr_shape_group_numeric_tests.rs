@@ -253,7 +253,7 @@ fn counter_plus_one(idx: u32) -> Expr {
     }
 }
 
-fn classes_of<'a>(cs: &'a [Class]) -> HashMap<String, &'a Class> {
+fn classes_of(cs: &[Class]) -> HashMap<String, &Class> {
     cs.iter().map(|c| (c.name.clone(), c)).collect()
 }
 

@@ -48,10 +48,9 @@ fn fresh_captures(body: &[crate::ir::Stmt], template: &str) -> Option<usize> {
             captured_args,
             ..
         } = expr
+            && name == template
         {
-            if name == template {
-                *found = Some(captured_args.len());
-            }
+            *found = Some(captured_args.len());
         }
         crate::walker::walk_expr_children(expr, &mut |child| visit(child, template, found));
     }

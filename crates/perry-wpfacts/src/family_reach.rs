@@ -868,10 +868,10 @@ fn observe_tokens(m: &Model, v: &mut Verdicts) {
         match kind {
             TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis) => {}
             TokKind::Builtin(_) => {
-                if let Some(shape) = m.native_shape(t as Tok) {
-                    if let Some(&set) = ix.holders.get(shape.name) {
-                        v.mark(set, || format!("L2:{} is held as a value", shape.name));
-                    }
+                if let Some(shape) = m.native_shape(t as Tok)
+                    && let Some(&set) = ix.holders.get(shape.name)
+                {
+                    v.mark(set, || format!("L2:{} is held as a value", shape.name));
                 }
             }
             TokKind::BuiltinFn(Native::Member { identity, .. }) => {
@@ -954,7 +954,7 @@ fn closed_world(g: &crate::r#gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
     let keys = if v.full() {
         Vec::new()
     } else {
-        text::scan(g, &mut |set, why| v.mark(set, || why()))
+        text::scan(g, &mut |set, why| v.mark(set, why))
     };
     // L4: what a live family requires.
     loop {
@@ -1040,10 +1040,10 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
     }
     // Test-only negative control (`PERRY_FACTS_SABOTAGE=famreach:<family>`):
     // the fact says `never` for a family whatever the rules found.
-    if let Some(family) = sabotage.and_then(|s| s.strip_prefix("famreach:")) {
-        if let Some(i) = families::family_index(family) {
-            v.why[i] = None;
-        }
+    if let Some(family) = sabotage.and_then(|s| s.strip_prefix("famreach:"))
+        && let Some(i) = families::family_index(family)
+    {
+        v.why[i] = None;
     }
     FamilyReach {
         families: v.verdicts(),

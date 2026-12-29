@@ -679,8 +679,8 @@ mod tests {
         assert!(JsValue::UNDEFINED.is_undefined());
         assert!(JsValue::NULL.is_null());
         assert!(JsValue::TRUE.is_bool());
-        assert_eq!(JsValue::TRUE.to_bool(), true);
-        assert_eq!(JsValue::FALSE.to_bool(), false);
+        assert!(JsValue::TRUE.to_bool());
+        assert!(!JsValue::FALSE.to_bool());
     }
 
     /// A long string the runtime still appends to shares the tag of an inline

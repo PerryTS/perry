@@ -464,7 +464,7 @@ fn freed_range_cleanup_only_removes_primary_entries_and_republishes_counters() {
         "the primary callback and argument in the freed arena must be removed"
     );
     assert!(
-        matches!(STORE.try_lock(), Ok(_)),
+        STORE.try_lock().is_ok(),
         "the store lock must be available while removed entries are still alive"
     );
 

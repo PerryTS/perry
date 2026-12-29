@@ -249,10 +249,10 @@ pub(super) unsafe fn parse_listen_values(values: impl IntoIterator<Item = f64>) 
                 out.opts = f64::from_bits(bits);
                 continue;
             }
-            if v.is_string() || v.is_short_string() {
-                if let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits)) {
-                    out.host = Some(s);
-                }
+            if (v.is_string() || v.is_short_string())
+                && let Some(s) = jsvalue_to_owned_string(f64::from_bits(bits))
+            {
+                out.host = Some(s);
             }
             // A numeric backlog (or anything else) at i > 0 is ignored.
         }

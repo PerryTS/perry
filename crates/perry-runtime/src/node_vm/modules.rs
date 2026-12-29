@@ -121,10 +121,10 @@ fn module_has_async_graph_inner(
     let len = crate::array::js_array_length(linked);
     for idx in 0..len {
         let value = crate::array::js_array_get_f64(linked, idx);
-        if let Some(dep) = object_ptr_from_value(value) {
-            if module_has_async_graph_inner(dep, visited) {
-                return true;
-            }
+        if let Some(dep) = object_ptr_from_value(value)
+            && module_has_async_graph_inner(dep, visited)
+        {
+            return true;
         }
     }
     false
@@ -248,10 +248,10 @@ pub extern "C" fn js_vm_source_text_module_new(code: f64, options: f64) -> f64 {
     let (context, identifier) = module_options(options.get_nanbox_f64());
     let context = scope.root_nanbox_f64(context);
     let hash = source_hash(CACHE_KIND_MODULE, &source, &[]);
-    if let Some(bytes) = validate_cached_data_option(options.get_nanbox_f64()) {
-        if !cache_bytes_accepted(&bytes, CACHE_KIND_MODULE, hash) {
-            return throw_vm_module_cached_data_rejected();
-        }
+    if let Some(bytes) = validate_cached_data_option(options.get_nanbox_f64())
+        && !cache_bytes_accepted(&bytes, CACHE_KIND_MODULE, hash)
+    {
+        return throw_vm_module_cached_data_rejected();
     }
     let parsed = parse_source(&source);
     let module = new_module_base(KIND_SOURCE, STATUS_UNLINKED, identifier);

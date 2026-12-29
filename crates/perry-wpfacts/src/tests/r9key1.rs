@@ -149,7 +149,7 @@ fn r9key1_k1_unknown_string_operand_stays_any() {
     ] {
         let r = is_const("ab", e);
         assert!(
-            r.contains(&"A".to_string()) && r.contains(&"B".to_string()),
+            r.iter().any(|i| i == "A") && r.iter().any(|i| i == "B"),
             "K1 {e}: {r:?}"
         );
     }

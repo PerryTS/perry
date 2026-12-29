@@ -74,14 +74,13 @@ fn names_call(e: &Expr, s: &SiteFacts) -> bool {
     if matches!(e, Expr::Closure { .. }) {
         return false;
     }
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-        if matches!(callee.as_ref(), Expr::PropertyGet { object, property, byte_offset, .. }
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+        && matches!(callee.as_ref(), Expr::PropertyGet { object, property, byte_offset, .. }
             if matches!(object.as_ref(), Expr::This)
                 && *byte_offset == s.byte_offset && *property == s.key
                 && perry_hir::method_call::named_site(property, *byte_offset))
-        {
-            return true;
-        }
+    {
+        return true;
     }
     let mut found = false;
     walker::walk_expr_children(e, &mut |c| found |= names_call(c, s));
@@ -149,13 +148,13 @@ fn imported_instance(s: &SiteFacts, hir: &perry_hir::Module, c: &Class) -> bool 
             byte_offset,
             ..
         } = callee.as_ref()
+            && *byte_offset == s.byte_offset
+            && property == &s.key
         {
-            if *byte_offset == s.byte_offset && property == &s.key {
-                seen = true;
-                agree &= plain
-                    && matches!(object.as_ref(), Expr::LocalGet(receiver) if hir.init.iter().any(|st|
+            seen = true;
+            agree &= plain
+                && matches!(object.as_ref(), Expr::LocalGet(receiver) if hir.init.iter().any(|st|
                     matches!(st, perry_hir::Stmt::Let {id, mutable:false, init:Some(Expr::New {class_name, ..}), ..} if id == receiver && class_name == &c.name)));
-            }
         }
     });
     seen && agree

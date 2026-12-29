@@ -217,11 +217,11 @@ pub(crate) extern "C" fn timers_promises_set_timeout(
         Ok(has_ref) => has_ref,
         Err(err) => return rejected_promise_value(err),
     };
-    if let Some(signal) = signal {
-        if super::stream_promises::signal_aborted(signal) {
-            let reason = super::stream_promises::signal_reason(signal);
-            return rejected_promise_value(reason);
-        }
+    if let Some(signal) = signal
+        && super::stream_promises::signal_aborted(signal)
+    {
+        let reason = super::stream_promises::signal_reason(signal);
+        return rejected_promise_value(reason);
     }
     promise_timer(Some(delay_ms), value, has_ref, signal)
 }
@@ -244,11 +244,11 @@ pub(crate) extern "C" fn timers_promises_set_immediate(
         Ok(has_ref) => has_ref,
         Err(err) => return rejected_promise_value(err),
     };
-    if let Some(signal) = signal {
-        if super::stream_promises::signal_aborted(signal) {
-            let reason = super::stream_promises::signal_reason(signal);
-            return rejected_promise_value(reason);
-        }
+    if let Some(signal) = signal
+        && super::stream_promises::signal_aborted(signal)
+    {
+        let reason = super::stream_promises::signal_reason(signal);
+        return rejected_promise_value(reason);
     }
     promise_timer(None, value, has_ref, signal)
 }

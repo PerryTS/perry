@@ -1055,24 +1055,27 @@ pub extern "C" fn js_console_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let stdout_prop = scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stdout"));
-    let stdout;
-    let stderr_candidate;
-    let options_value;
-    if !null_or_undefined(stdout_prop.get_nanbox_f64()) {
-        stdout = stdout_prop;
-        stderr_candidate =
-            scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr"));
-        options_value = options;
-    } else if has_write_method(options.get_nanbox_f64()) {
-        stdout = options;
-        stderr_candidate = scope.root_nanbox_f64(undefined_value());
-        options_value = scope.root_nanbox_f64(undefined_value());
-    } else {
-        stdout = stdout_prop;
-        stderr_candidate =
-            scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr"));
-        options_value = options;
-    }
+
+    let (stdout, stderr_candidate, options_value) =
+        if !null_or_undefined(stdout_prop.get_nanbox_f64()) {
+            (
+                stdout_prop,
+                scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr")),
+                options,
+            )
+        } else if has_write_method(options.get_nanbox_f64()) {
+            (
+                options,
+                scope.root_nanbox_f64(undefined_value()),
+                scope.root_nanbox_f64(undefined_value()),
+            )
+        } else {
+            (
+                stdout_prop,
+                scope.root_nanbox_f64(object_property(options.get_nanbox_f64(), b"stderr")),
+                options,
+            )
+        };
     let ignore_errors =
         unsafe { decode_dir_bool_option(options.get_nanbox_f64(), "ignoreErrors") }.unwrap_or(true);
     js_console_new_resolved(

@@ -56,10 +56,10 @@ pub(crate) fn lower_member_tail(
                 });
             }
         }
-        if let Some(value) = ws_ready_state_value(prop_ident.sym.as_ref()) {
-            if is_ws_ready_state_receiver(ctx, member.obj.as_ref(), &object_expr) {
-                return Ok(Expr::Number(value));
-            }
+        if let Some(value) = ws_ready_state_value(prop_ident.sym.as_ref())
+            && is_ws_ready_state_receiver(ctx, member.obj.as_ref(), &object_expr)
+        {
+            return Ok(Expr::Number(value));
         }
         // #4533/#4561: `Error.isPrototypeOf(x)`, `Number.bind(...)`, etc. read an
         // inherited Function/Object prototype method off a builtin constructor.
@@ -70,25 +70,24 @@ pub(crate) fn lower_member_tail(
         if matches!(
             prop_ident.sym.as_ref(),
             "bind" | "call" | "apply" | "isPrototypeOf"
-        ) {
-            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                let obj_name = obj_ident.sym.as_ref();
-                // Only while the name still IS the builtin: a module-level
-                // `function process(parentNode) {}` (turndown) shadows the
-                // global, and `process.call(this, root)` must call it. The
-                // receiver was already lowered to that binding above; this
-                // rewrite replaced it with `globalThis.process`, whose `call` is
-                // undefined, so the call silently returned `undefined`.
-                if crate::analysis::is_builtin_global_value_name(obj_name)
-                    && !ctx.shadows_unqualified_global(obj_name)
-                {
-                    object_expr = Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(Expr::GlobalGet(0)),
-                        property: obj_name.to_string(),
-                    };
-                }
+        ) && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+        {
+            let obj_name = obj_ident.sym.as_ref();
+            // Only while the name still IS the builtin: a module-level
+            // `function process(parentNode) {}` (turndown) shadows the
+            // global, and `process.call(this, root)` must call it. The
+            // receiver was already lowered to that binding above; this
+            // rewrite replaced it with `globalThis.process`, whose `call` is
+            // undefined, so the call silently returned `undefined`.
+            if crate::analysis::is_builtin_global_value_name(obj_name)
+                && !ctx.shadows_unqualified_global(obj_name)
+            {
+                object_expr = Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: crate::lower::member_token(member),
+                    object: Box::new(Expr::GlobalGet(0)),
+                    property: obj_name.to_string(),
+                };
             }
         }
     }
@@ -134,9 +133,8 @@ pub(crate) fn lower_member_tail(
         property,
         ..
     } = &object_expr
-    {
-        if matches!(inner.as_ref(), Expr::GlobalGet(0))
-            && (crate::analysis::is_builtin_global_value_name(property)
+        && matches!(inner.as_ref(), Expr::GlobalGet(0))
+        && (crate::analysis::is_builtin_global_value_name(property)
                 // #4139: `Math`/`JSON`/`Reflect` bare values now lower to
                 // `PropertyGet { GlobalGet(0), <name> }` (see lower_expr.rs) so
                 // reflection sees the real namespace object. But in member-OBJECT
@@ -145,380 +143,367 @@ pub(crate) fn lower_member_tail(
                 // `GlobalGet(0)` receiver — undo the reroute here exactly as for
                 // the built-in constructors, keeping those paths byte-identical.
                 || matches!(property.as_str(), "Math" | "JSON" | "Reflect"))
+        && let ast::Expr::Ident(obj_ident) = member.obj.as_ref()
+    {
+        // `global` is globalThis under another name (a self-reference
+        // installed by `populate_global_this_builtins`), so it must be
+        // exempt from this undo exactly as `globalThis` is. Collapsing
+        // `global.<x>` to the intrinsic `GlobalGet(0).<x>` static
+        // surface answers `undefined` for every property USER CODE
+        // installed — `global.foo = 1; global.foo` read back undefined
+        // while `globalThis.foo` saw it, because only the read collapsed.
+        // @opentui/core does `global.window = {}` and then
+        // `global.window.requestAnimationFrame = …`, which threw
+        // "Cannot set properties of null or undefined".
+        if obj_ident.sym.as_ref() == property.as_str()
+            && !matches!(property.as_str(), "globalThis" | "global" | "performance")
         {
-            if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                // `global` is globalThis under another name (a self-reference
-                // installed by `populate_global_this_builtins`), so it must be
-                // exempt from this undo exactly as `globalThis` is. Collapsing
-                // `global.<x>` to the intrinsic `GlobalGet(0).<x>` static
-                // surface answers `undefined` for every property USER CODE
-                // installed — `global.foo = 1; global.foo` read back undefined
-                // while `globalThis.foo` saw it, because only the read collapsed.
-                // @opentui/core does `global.window = {}` and then
-                // `global.window.requestAnimationFrame = …`, which threw
-                // "Cannot set properties of null or undefined".
-                if obj_ident.sym.as_ref() == property.as_str()
-                    && !matches!(property.as_str(), "globalThis" | "global" | "performance")
-                {
-                    // #2060 / #2142 / #2145: `<Ctor>.prototype` and
-                    // `<Ctor>.__proto__` must keep reading the constructor
-                    // closure's real proto / static-prototype. Each built-in
-                    // constructor closure carries a populated proto (allocated
-                    // in `populate_global_this_builtins`, populated by
-                    // `populate_builtin_prototype_methods`) — that is where
-                    // typed-array accessor descriptors AND the reified
-                    // built-in prototype method values live. For
-                    // `__proto__`, typed-array constructors are linked to the
-                    // shared `%TypedArray%` intrinsic via
-                    // `closure_set_static_prototype` (#2145); collapsing here
-                    // would drop the receiver, and codegen lowers
-                    // `globalThis.__proto__` through the no-name path → literal
-                    // `0.0` (a number), which is the symptom reported in #2145.
-                    // Accept BOTH `Ctor.prototype` and `Ctor[\"prototype\"]`
-                    // (string-literal computed key) — the reified constructor
-                    // receiver must survive for either form, else the read
-                    // collapses to `globalThis.prototype` (undefined). Test262
-                    // property-accessors `Ctor[\"prototype\"]`.
-                    let outer_is_prototype_or_proto = matches!(
-                        static_member_prop_name(&member.prop).as_deref(),
-                        Some("prototype") | Some("__proto__")
-                    );
-                    let receiver_is_namespace_value = matches!(
-                        property.as_str(),
-                        "Atomics"
-                            | "crypto"
-                            | "WebAssembly"
-                            | "Temporal"
-                            | "localStorage"
-                            | "sessionStorage"
-                    );
-                    let outer_is_websocket_static = property == "WebSocket"
-                        && match &member.prop {
-                            ast::MemberProp::Ident(p) => matches!(
-                                p.sym.as_ref(),
-                                "CONNECTING" | "OPEN" | "CLOSING" | "CLOSED"
-                            ),
-                            ast::MemberProp::Computed(_) => true,
-                            _ => false,
-                        };
-                    let outer_is_reified_object_static_value = property == "Object"
-                        && matches!(
-                            &member.prop,
-                            ast::MemberProp::Ident(p) if matches!(
-                                p.sym.as_ref(),
-                                // Keep in sync with the Object statics installed
-                                // on the reified constructor in
-                                // global_this/install_static.rs — every name
-                                // here resolves to a real native function object
-                                // (correct `typeof`/`.name`/`.length`) when read
-                                // as a value (`const f = Object.isExtensible`).
-                                // Omitting one collapses the read to the
-                                // intrinsic `GlobalGet(0).<name>` path, which has
-                                // no value form and yields `undefined` (#5588).
-                                "assign"
-                                    | "create"
-                                    | "defineProperties"
-                                    | "defineProperty"
-                                    | "entries"
-                                    | "freeze"
-                                    | "fromEntries"
-                                    | "getOwnPropertyDescriptor"
-                                    | "getOwnPropertyDescriptors"
-                                    | "getOwnPropertyNames"
-                                    | "getOwnPropertySymbols"
-                                    | "getPrototypeOf"
-                                    | "groupBy"
-                                    | "hasOwn"
-                                    | "is"
-                                    | "isExtensible"
-                                    | "isFrozen"
-                                    | "isSealed"
-                                    | "keys"
-                                    | "preventExtensions"
-                                    | "seal"
-                                    | "setPrototypeOf"
-                                    | "values"
-                            )
-                        );
-                    // #4437: value reads such as `JSON.stringify` /
-                    // `Reflect.apply` / `BigInt.asIntN` / `Symbol.for` /
-                    // `Promise.resolve` need the reified namespace/constructor
-                    // receiver. Direct calls still take the intrinsic path this
-                    // reroute-undo protects.
-                    let outer_static_member = match &member.prop {
-                        ast::MemberProp::Ident(p) => Some(p.sym.as_ref()),
-                        ast::MemberProp::Computed(c) => match c.expr.as_ref() {
-                            ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str(),
-                            _ => None,
-                        },
-                        ast::MemberProp::PrivateName(_) => None,
-                    };
-                    // Every constructor function inherits `.constructor` from
-                    // Function.prototype. Collapsing `Error.constructor` (and
-                    // the equivalent read on another built-in constructor) to
-                    // `globalThis.constructor` loses the receiver and returns
-                    // undefined instead of the Function constructor.
-                    let outer_is_constructor_property = outer_static_member == Some("constructor");
-                    // #4596 follow-up: `Array.isArray` / `Array.from` /
-                    // `Array.of` read as VALUES need the reified Array
-                    // constructor receiver so they resolve to the real native
-                    // function objects (correct `.name` / `.length`). They are
-                    // installed with metadata via `install_constructor_static`
-                    // (global_this.rs), but the reroute-undo otherwise collapses
-                    // them to `GlobalGet(0).<name>`, whose intrinsic path drops
-                    // the metadata (`typeof` is "function" but `.name` was
-                    // undefined). Direct calls keep the intrinsic fast path
-                    // via the `!member_is_call_callee` gate.
-                    // #4627: all six Number statics (isFinite / isInteger /
-                    // isNaN / isSafeInteger / parseFloat / parseInt) are reified
-                    // with metadata via install_constructor_static, so routing
-                    // value reads to the reified Number receiver is safe and
-                    // fixes the missing `.name`/`.length` on isInteger /
-                    // isSafeInteger. (String's fromCharCode/etc. are NOT reified
-                    // yet — left to #4627.)
-                    let outer_is_reified_builtin_static_value = !member_is_call_callee
-                        && matches!(
-                            property.as_str(),
-                            "JSON"
-                                | "Reflect"
-                                | "BigInt"
-                                | "Symbol"
-                                | "Array"
-                                | "Number"
-                                | "Promise"
+            // #2060 / #2142 / #2145: `<Ctor>.prototype` and
+            // `<Ctor>.__proto__` must keep reading the constructor
+            // closure's real proto / static-prototype. Each built-in
+            // constructor closure carries a populated proto (allocated
+            // in `populate_global_this_builtins`, populated by
+            // `populate_builtin_prototype_methods`) — that is where
+            // typed-array accessor descriptors AND the reified
+            // built-in prototype method values live. For
+            // `__proto__`, typed-array constructors are linked to the
+            // shared `%TypedArray%` intrinsic via
+            // `closure_set_static_prototype` (#2145); collapsing here
+            // would drop the receiver, and codegen lowers
+            // `globalThis.__proto__` through the no-name path → literal
+            // `0.0` (a number), which is the symptom reported in #2145.
+            // Accept BOTH `Ctor.prototype` and `Ctor[\"prototype\"]`
+            // (string-literal computed key) — the reified constructor
+            // receiver must survive for either form, else the read
+            // collapses to `globalThis.prototype` (undefined). Test262
+            // property-accessors `Ctor[\"prototype\"]`.
+            let outer_is_prototype_or_proto = matches!(
+                static_member_prop_name(&member.prop).as_deref(),
+                Some("prototype") | Some("__proto__")
+            );
+            let receiver_is_namespace_value = matches!(
+                property.as_str(),
+                "Atomics"
+                    | "crypto"
+                    | "WebAssembly"
+                    | "Temporal"
+                    | "localStorage"
+                    | "sessionStorage"
+            );
+            let outer_is_websocket_static = property == "WebSocket"
+                && match &member.prop {
+                    ast::MemberProp::Ident(p) => {
+                        matches!(p.sym.as_ref(), "CONNECTING" | "OPEN" | "CLOSING" | "CLOSED")
+                    }
+                    ast::MemberProp::Computed(_) => true,
+                    _ => false,
+                };
+            let outer_is_reified_object_static_value = property == "Object"
+                && matches!(
+                    &member.prop,
+                    ast::MemberProp::Ident(p) if matches!(
+                        p.sym.as_ref(),
+                        // Keep in sync with the Object statics installed
+                        // on the reified constructor in
+                        // global_this/install_static.rs — every name
+                        // here resolves to a real native function object
+                        // (correct `typeof`/`.name`/`.length`) when read
+                        // as a value (`const f = Object.isExtensible`).
+                        // Omitting one collapses the read to the
+                        // intrinsic `GlobalGet(0).<name>` path, which has
+                        // no value form and yields `undefined` (#5588).
+                        "assign"
+                            | "create"
+                            | "defineProperties"
+                            | "defineProperty"
+                            | "entries"
+                            | "freeze"
+                            | "fromEntries"
+                            | "getOwnPropertyDescriptor"
+                            | "getOwnPropertyDescriptors"
+                            | "getOwnPropertyNames"
+                            | "getOwnPropertySymbols"
+                            | "getPrototypeOf"
+                            | "groupBy"
+                            | "hasOwn"
+                            | "is"
+                            | "isExtensible"
+                            | "isFrozen"
+                            | "isSealed"
+                            | "keys"
+                            | "preventExtensions"
+                            | "seal"
+                            | "setPrototypeOf"
+                            | "values"
+                    )
+                );
+            // #4437: value reads such as `JSON.stringify` /
+            // `Reflect.apply` / `BigInt.asIntN` / `Symbol.for` /
+            // `Promise.resolve` need the reified namespace/constructor
+            // receiver. Direct calls still take the intrinsic path this
+            // reroute-undo protects.
+            let outer_static_member = match &member.prop {
+                ast::MemberProp::Ident(p) => Some(p.sym.as_ref()),
+                ast::MemberProp::Computed(c) => match c.expr.as_ref() {
+                    ast::Expr::Lit(ast::Lit::Str(s)) => s.value.as_str(),
+                    _ => None,
+                },
+                ast::MemberProp::PrivateName(_) => None,
+            };
+            // Every constructor function inherits `.constructor` from
+            // Function.prototype. Collapsing `Error.constructor` (and
+            // the equivalent read on another built-in constructor) to
+            // `globalThis.constructor` loses the receiver and returns
+            // undefined instead of the Function constructor.
+            let outer_is_constructor_property = outer_static_member == Some("constructor");
+            // #4596 follow-up: `Array.isArray` / `Array.from` /
+            // `Array.of` read as VALUES need the reified Array
+            // constructor receiver so they resolve to the real native
+            // function objects (correct `.name` / `.length`). They are
+            // installed with metadata via `install_constructor_static`
+            // (global_this.rs), but the reroute-undo otherwise collapses
+            // them to `GlobalGet(0).<name>`, whose intrinsic path drops
+            // the metadata (`typeof` is "function" but `.name` was
+            // undefined). Direct calls keep the intrinsic fast path
+            // via the `!member_is_call_callee` gate.
+            // #4627: all six Number statics (isFinite / isInteger /
+            // isNaN / isSafeInteger / parseFloat / parseInt) are reified
+            // with metadata via install_constructor_static, so routing
+            // value reads to the reified Number receiver is safe and
+            // fixes the missing `.name`/`.length` on isInteger /
+            // isSafeInteger. (String's fromCharCode/etc. are NOT reified
+            // yet — left to #4627.)
+            let outer_is_reified_builtin_static_value = !member_is_call_callee
+                && matches!(
+                    property.as_str(),
+                    "JSON" | "Reflect" | "BigInt" | "Symbol" | "Array" | "Number" | "Promise"
+                )
+                && outer_static_member
+                    .map(|member| {
+                        crate::analysis::is_builtin_static_function_member(property, member)
+                    })
+                    .unwrap_or(false);
+            // Non-callee `console.log` reads need the namespace
+            // receiver; the property-only GlobalGet path collides
+            // with detached `Math.log`.
+            let receiver_is_detached_console_read = property == "console" && !member_is_call_callee;
+            // #11257: Buffer statics are reified on its constructor.
+            // Value reads must retain that receiver: names such as
+            // `from` are shared with Array and typed-array constructors.
+            // Direct calls keep their existing intrinsic dispatch.
+            let receiver_is_detached_buffer_read = property == "Buffer" && !member_is_call_callee;
+            // #4596: `Date.now` / `Date.parse` / `Date.UTC` read as a
+            // VALUE needs the reified Date constructor receiver so it
+            // resolves to the real native function object (typeof
+            // "function", correct `.name`/`.length`, callable). Undoing
+            // the reroute collapses it to `GlobalGet(0).now`, for which
+            // codegen has no intrinsic handler (unlike `Object.keys` /
+            // `Math.max`) — so the read mis-folds to a number. Direct
+            // CALLS (`Date.now()`) are intercepted earlier as
+            // `Expr::DateNow` / `DateParse` / `DateUtc`, so gate on a
+            // non-callee read.
+            let outer_is_reified_date_static_value = !member_is_call_callee
+                && property == "Date"
+                && outer_static_member
+                    .map(|member| matches!(member, "now" | "parse" | "UTC"))
+                    .unwrap_or(false);
+            // #4627: `String.fromCharCode` / `fromCodePoint` / `raw` are
+            // reified statics — value reads need the reified String
+            // receiver for correct `.name`/`.length`. Spread calls also
+            // reach this path after declining the scalar intrinsics;
+            // keep their receiver so CallSpread can invoke that same
+            // variadic function. Non-spread calls are handled earlier.
+            // Only the explicitly reified statics are rerouted.
+            let outer_is_reified_string_static_value = property == "String"
+                && outer_static_member
+                    .map(|member| matches!(member, "fromCharCode" | "fromCodePoint" | "raw"))
+                    .unwrap_or(false);
+            // #4521: `Promise.resolve` / `reject` / `all` / `race` /
+            // `allSettled` / `any` / `withResolvers` / `try` read as
+            // VALUES need the reified Promise constructor receiver so
+            // they resolve to the real native function objects (correct
+            // `.name` / `.length`, callable via reference / `.call`).
+            // They are installed with metadata via
+            // `install_constructor_static` (global_this.rs); the
+            // reroute-undo otherwise collapses them to
+            // `GlobalGet(0).<name>` (undefined). Direct calls
+            // (`Promise.all([...])`) take the codegen fast path via the
+            // `!member_is_call_callee` gate.
+            let outer_is_reified_promise_static_value = !member_is_call_callee
+                && property == "Promise"
+                && outer_static_member
+                    .map(|member| {
+                        matches!(
+                            member,
+                            "resolve"
+                                | "reject"
+                                | "all"
+                                | "race"
+                                | "allSettled"
+                                | "any"
+                                | "withResolvers"
+                                | "try"
                         )
-                        && outer_static_member
-                            .map(|member| {
-                                crate::analysis::is_builtin_static_function_member(property, member)
-                            })
-                            .unwrap_or(false);
-                    // Non-callee `console.log` reads need the namespace
-                    // receiver; the property-only GlobalGet path collides
-                    // with detached `Math.log`.
-                    let receiver_is_detached_console_read =
-                        property == "console" && !member_is_call_callee;
-                    // #11257: Buffer statics are reified on its constructor.
-                    // Value reads must retain that receiver: names such as
-                    // `from` are shared with Array and typed-array constructors.
-                    // Direct calls keep their existing intrinsic dispatch.
-                    let receiver_is_detached_buffer_read =
-                        property == "Buffer" && !member_is_call_callee;
-                    // #4596: `Date.now` / `Date.parse` / `Date.UTC` read as a
-                    // VALUE needs the reified Date constructor receiver so it
-                    // resolves to the real native function object (typeof
-                    // "function", correct `.name`/`.length`, callable). Undoing
-                    // the reroute collapses it to `GlobalGet(0).now`, for which
-                    // codegen has no intrinsic handler (unlike `Object.keys` /
-                    // `Math.max`) — so the read mis-folds to a number. Direct
-                    // CALLS (`Date.now()`) are intercepted earlier as
-                    // `Expr::DateNow` / `DateParse` / `DateUtc`, so gate on a
-                    // non-callee read.
-                    let outer_is_reified_date_static_value = !member_is_call_callee
-                        && property == "Date"
-                        && outer_static_member
-                            .map(|member| matches!(member, "now" | "parse" | "UTC"))
-                            .unwrap_or(false);
-                    // #4627: `String.fromCharCode` / `fromCodePoint` / `raw` are
-                    // reified statics — value reads need the reified String
-                    // receiver for correct `.name`/`.length`. Spread calls also
-                    // reach this path after declining the scalar intrinsics;
-                    // keep their receiver so CallSpread can invoke that same
-                    // variadic function. Non-spread calls are handled earlier.
-                    // Only the explicitly reified statics are rerouted.
-                    let outer_is_reified_string_static_value = property == "String"
-                        && outer_static_member
-                            .map(|member| {
-                                matches!(member, "fromCharCode" | "fromCodePoint" | "raw")
-                            })
-                            .unwrap_or(false);
-                    // #4521: `Promise.resolve` / `reject` / `all` / `race` /
-                    // `allSettled` / `any` / `withResolvers` / `try` read as
-                    // VALUES need the reified Promise constructor receiver so
-                    // they resolve to the real native function objects (correct
-                    // `.name` / `.length`, callable via reference / `.call`).
-                    // They are installed with metadata via
-                    // `install_constructor_static` (global_this.rs); the
-                    // reroute-undo otherwise collapses them to
-                    // `GlobalGet(0).<name>` (undefined). Direct calls
-                    // (`Promise.all([...])`) take the codegen fast path via the
-                    // `!member_is_call_callee` gate.
-                    let outer_is_reified_promise_static_value = !member_is_call_callee
-                        && property == "Promise"
-                        && outer_static_member
-                            .map(|member| {
-                                matches!(
-                                    member,
-                                    "resolve"
-                                        | "reject"
-                                        | "all"
-                                        | "race"
-                                        | "allSettled"
-                                        | "any"
-                                        | "withResolvers"
-                                        | "try"
-                                )
-                            })
-                            .unwrap_or(false);
-                    // #4533/#4561: inherited Object/Function prototype methods
-                    // (`Error.isPrototypeOf`, `Number.valueOf`, `Object.bind`)
-                    // must keep the real constructor receiver, not collapse to
-                    // bare `GlobalGet(0)` — otherwise the predicate/dispatch runs
-                    // against globalThis. The reroute above already resolved the
-                    // receiver to `globalThis.<ctor>`; don't undo it here.
-                    // #5135: `toString` is a universal inherited method too —
-                    // `Function.toString` / `Array.toString` resolve to a real
-                    // function in Node. Without keeping the reified constructor
-                    // receiver the read collapses to `globalThis.toString`,
-                    // which codegen folds to a number, so
-                    // `Function.toString.call(Ctor)` (immer's `isPlainObject`)
-                    // threw "call on a non-function".
-                    let outer_is_inherited_object_proto_method = matches!(
-                        outer_static_member,
-                        Some(
-                            "hasOwnProperty"
-                                | "isPrototypeOf"
-                                | "propertyIsEnumerable"
-                                | "toLocaleString"
-                                | "toString"
-                                | "valueOf"
-                        )
-                    );
-                    let outer_is_inherited_function_proto_method =
-                        matches!(outer_static_member, Some("bind" | "call" | "apply"));
-                    // #5897: `RegExp` has NO intrinsic static-member fast path in
-                    // Perry — nothing downstream keys on the collapsed
-                    // `GlobalGet(0).<prop>` shape for it (no reified statics are
-                    // installed for `RegExp`, and its `.prototype` / `.length` /
-                    // `.name` reads are folded by the dedicated arms above and
-                    // below, off the AST receiver rather than `object_expr`).
-                    // Collapsing can therefore only LOSE the receiver: an
-                    // unrecognized static read resolved against `globalThis`
-                    // instead of the constructor, so after
-                    // `Function.prototype.indicator = 1` the spec-mandated
-                    // `RegExp.indicator` (inherited from `Function.prototype`,
-                    // which is `RegExp`'s [[Prototype]]) came back `undefined`
-                    // rather than `1` (test262 built-ins/RegExp/S15.10.5_A2_T2).
-                    // Keeping the receiver lets the runtime walk the constructor's
-                    // prototype chain, which already resolves inherited props.
-                    //
-                    // The same receiver-drop affects the OTHER built-in
-                    // constructors (`Array.indicator`, `Object.indicator`, …), but
-                    // there the collapsed shape IS load-bearing — the intrinsic
-                    // call/constant-fold paths for `Array.isArray`, `Object.keys`,
-                    // `Math.PI`, … depend on it — so lifting it for those needs a
-                    // complete per-builtin intrinsic-member table and is tracked
-                    // separately.
-                    //
-                    // #5908: the `Function` constructor is the same safe case as
-                    // `RegExp`. It has no intrinsic static-member fast path keyed
-                    // on the collapsed shape (`Function.length` folds off either
-                    // the bare `GlobalGet(0)` or the `PropertyGet { GlobalGet(0),
-                    // "Function" }` value-form in the `.length` arm below, and
-                    // `Function.name` / `Function.prototype` / `Function.{call,
-                    // apply,bind}` are handled by their own dedicated arms), so
-                    // collapsing only LOSES the receiver — after
-                    // `Function.prototype.indicator = 1`, reading `Function.indicator`
-                    // (inherited via the ctor's [[Prototype]] = `%Function.prototype%`)
-                    // came back `undefined` instead of `1` (test262
-                    // built-ins/Function/S15.3.3_A2_T2). Keeping the receiver lets the
-                    // runtime walk the prototype chain, which already resolves the
-                    // inherited property (`closure_get_dynamic_prop`'s
-                    // `function_prototype_fallback_target`).
-                    let receiver_is_regexp_ctor = property == "RegExp";
-                    let receiver_is_function_ctor = property == "Function";
-                    // #5898: unknown Array statics are ordinary property reads
-                    // on the constructor object. Preserve that receiver so the
-                    // runtime can walk Array -> Function.prototype (for example
-                    // after `Function.prototype.myproperty = 1`). Known Array
-                    // statics keep the collapsed expression shape used by their
-                    // intrinsic call paths.
-                    let receiver_is_array_ctor_unknown_static = property == "Array"
-                        && !outer_static_member
-                            .map(|member| {
-                                crate::analysis::is_builtin_static_function_member(property, member)
-                            })
-                            .unwrap_or(false);
-                    // #10483: a computed non-literal key (`Math[k]`, `JSON[op]`)
-                    // cannot resolve to an intrinsic static at lowering time —
-                    // `outer_static_member` is `None` for it, which only zeros out
-                    // the `outer_is_reified_*`/`outer_is_inherited_*` flags above
-                    // rather than blocking the undo below. Left unguarded, the undo
-                    // hands codegen a bare `GlobalGet(0)` receiver and `Math[k]`
-                    // reads a property of the number 0 instead of the
-                    // namespace/constructor object. Keep the reified receiver for
-                    // any dynamic key so the runtime property lookup runs against
-                    // the real object. (`Array` already keeps its receiver for a
-                    // dynamic key via `receiver_is_array_ctor_unknown_static`
-                    // above — same `outer_static_member == None` trapdoor, fixed
-                    // there first for a different reason (#5898); this flag is
-                    // redundant-but-harmless for `Array` and load-bearing for
-                    // every other builtin.)
-                    //
-                    // `console` is deliberately NOT excluded, despite `console[m]`
-                    // having its own legacy workaround a few dozen lines down (the
-                    // `js_console_method_by_value` IndexGet arm, added for the
-                    // Next.js `prefixedLog` wall back when this same undo collapsed
-                    // the receiver to the bare `GlobalGet(0)` sentinel for a
-                    // call-position dynamic key). Verified rather than assumed:
-                    // with this flag applied uniformly (no console carve-out),
-                    // `console[method](msg)` lowers to a plain
-                    // `IndexGet { PropertyGet{GlobalGet(0),"console"}, key }`
-                    // dynamic call (confirmed via `--trace hir --focus`) instead of
-                    // routing through `js_console_method_by_value` — and it runs
-                    // correctly, because the real `console` receiver this flag now
-                    // preserves is exactly what that generic dynamic-dispatch path
-                    // needs. The old workaround only existed to compensate for the
-                    // receiver being lost; once the receiver survives, the
-                    // workaround's branch simply goes unreached for this shape.
-                    // Confirmed byte-identical against Node for both the call form
-                    // (`console[m](...)`) and the value-read form (`console[m]`,
-                    // separately guarded by `receiver_is_detached_console_read`
-                    // above) in `language/object/computed-key-namespace-member.ts`.
-                    let outer_is_dynamic_computed_key = matches!(
-                        &member.prop,
-                        ast::MemberProp::Computed(c)
-                            if !matches!(c.expr.as_ref(), ast::Expr::Lit(ast::Lit::Str(_)))
-                    );
-                    // The collapse exists only to feed intrinsic static
-                    // lowering. A built-in constructor with no intrinsic
-                    // static surface is only ever the real function object
-                    // it is, with its own properties: `X.prop` reads that
-                    // object's own or inherited property, never
-                    // `globalThis.prop`. Namespace objects (`console`,
-                    // `process`, `Buffer`) are not constructors and keep
-                    // their intrinsic lowering. `.name` / `.length` keep
-                    // their dedicated folds below, which key on the collapse.
-                    // SubtleCrypto is a real constructor even without a length fold.
-                    let receiver_is_plain_builtin_object =
-                        (crate::analysis::builtin_constructor_length(property).is_some()
-                            || property == "SubtleCrypto")
-                            && (!crate::analysis::has_intrinsic_static_surface(property)
+                    })
+                    .unwrap_or(false);
+            // #4533/#4561: inherited Object/Function prototype methods
+            // (`Error.isPrototypeOf`, `Number.valueOf`, `Object.bind`)
+            // must keep the real constructor receiver, not collapse to
+            // bare `GlobalGet(0)` — otherwise the predicate/dispatch runs
+            // against globalThis. The reroute above already resolved the
+            // receiver to `globalThis.<ctor>`; don't undo it here.
+            // #5135: `toString` is a universal inherited method too —
+            // `Function.toString` / `Array.toString` resolve to a real
+            // function in Node. Without keeping the reified constructor
+            // receiver the read collapses to `globalThis.toString`,
+            // which codegen folds to a number, so
+            // `Function.toString.call(Ctor)` (immer's `isPlainObject`)
+            // threw "call on a non-function".
+            let outer_is_inherited_object_proto_method = matches!(
+                outer_static_member,
+                Some(
+                    "hasOwnProperty"
+                        | "isPrototypeOf"
+                        | "propertyIsEnumerable"
+                        | "toLocaleString"
+                        | "toString"
+                        | "valueOf"
+                )
+            );
+            let outer_is_inherited_function_proto_method =
+                matches!(outer_static_member, Some("bind" | "call" | "apply"));
+            // #5897: `RegExp` has NO intrinsic static-member fast path in
+            // Perry — nothing downstream keys on the collapsed
+            // `GlobalGet(0).<prop>` shape for it (no reified statics are
+            // installed for `RegExp`, and its `.prototype` / `.length` /
+            // `.name` reads are folded by the dedicated arms above and
+            // below, off the AST receiver rather than `object_expr`).
+            // Collapsing can therefore only LOSE the receiver: an
+            // unrecognized static read resolved against `globalThis`
+            // instead of the constructor, so after
+            // `Function.prototype.indicator = 1` the spec-mandated
+            // `RegExp.indicator` (inherited from `Function.prototype`,
+            // which is `RegExp`'s [[Prototype]]) came back `undefined`
+            // rather than `1` (test262 built-ins/RegExp/S15.10.5_A2_T2).
+            // Keeping the receiver lets the runtime walk the constructor's
+            // prototype chain, which already resolves inherited props.
+            //
+            // The same receiver-drop affects the OTHER built-in
+            // constructors (`Array.indicator`, `Object.indicator`, …), but
+            // there the collapsed shape IS load-bearing — the intrinsic
+            // call/constant-fold paths for `Array.isArray`, `Object.keys`,
+            // `Math.PI`, … depend on it — so lifting it for those needs a
+            // complete per-builtin intrinsic-member table and is tracked
+            // separately.
+            //
+            // #5908: the `Function` constructor is the same safe case as
+            // `RegExp`. It has no intrinsic static-member fast path keyed
+            // on the collapsed shape (`Function.length` folds off either
+            // the bare `GlobalGet(0)` or the `PropertyGet { GlobalGet(0),
+            // "Function" }` value-form in the `.length` arm below, and
+            // `Function.name` / `Function.prototype` / `Function.{call,
+            // apply,bind}` are handled by their own dedicated arms), so
+            // collapsing only LOSES the receiver — after
+            // `Function.prototype.indicator = 1`, reading `Function.indicator`
+            // (inherited via the ctor's [[Prototype]] = `%Function.prototype%`)
+            // came back `undefined` instead of `1` (test262
+            // built-ins/Function/S15.3.3_A2_T2). Keeping the receiver lets the
+            // runtime walk the prototype chain, which already resolves the
+            // inherited property (`closure_get_dynamic_prop`'s
+            // `function_prototype_fallback_target`).
+            let receiver_is_regexp_ctor = property == "RegExp";
+            let receiver_is_function_ctor = property == "Function";
+            // #5898: unknown Array statics are ordinary property reads
+            // on the constructor object. Preserve that receiver so the
+            // runtime can walk Array -> Function.prototype (for example
+            // after `Function.prototype.myproperty = 1`). Known Array
+            // statics keep the collapsed expression shape used by their
+            // intrinsic call paths.
+            let receiver_is_array_ctor_unknown_static = property == "Array"
+                && !outer_static_member
+                    .map(|member| {
+                        crate::analysis::is_builtin_static_function_member(property, member)
+                    })
+                    .unwrap_or(false);
+            // #10483: a computed non-literal key (`Math[k]`, `JSON[op]`)
+            // cannot resolve to an intrinsic static at lowering time —
+            // `outer_static_member` is `None` for it, which only zeros out
+            // the `outer_is_reified_*`/`outer_is_inherited_*` flags above
+            // rather than blocking the undo below. Left unguarded, the undo
+            // hands codegen a bare `GlobalGet(0)` receiver and `Math[k]`
+            // reads a property of the number 0 instead of the
+            // namespace/constructor object. Keep the reified receiver for
+            // any dynamic key so the runtime property lookup runs against
+            // the real object. (`Array` already keeps its receiver for a
+            // dynamic key via `receiver_is_array_ctor_unknown_static`
+            // above — same `outer_static_member == None` trapdoor, fixed
+            // there first for a different reason (#5898); this flag is
+            // redundant-but-harmless for `Array` and load-bearing for
+            // every other builtin.)
+            //
+            // `console` is deliberately NOT excluded, despite `console[m]`
+            // having its own legacy workaround a few dozen lines down (the
+            // `js_console_method_by_value` IndexGet arm, added for the
+            // Next.js `prefixedLog` wall back when this same undo collapsed
+            // the receiver to the bare `GlobalGet(0)` sentinel for a
+            // call-position dynamic key). Verified rather than assumed:
+            // with this flag applied uniformly (no console carve-out),
+            // `console[method](msg)` lowers to a plain
+            // `IndexGet { PropertyGet{GlobalGet(0),"console"}, key }`
+            // dynamic call (confirmed via `--trace hir --focus`) instead of
+            // routing through `js_console_method_by_value` — and it runs
+            // correctly, because the real `console` receiver this flag now
+            // preserves is exactly what that generic dynamic-dispatch path
+            // needs. The old workaround only existed to compensate for the
+            // receiver being lost; once the receiver survives, the
+            // workaround's branch simply goes unreached for this shape.
+            // Confirmed byte-identical against Node for both the call form
+            // (`console[m](...)`) and the value-read form (`console[m]`,
+            // separately guarded by `receiver_is_detached_console_read`
+            // above) in `language/object/computed-key-namespace-member.ts`.
+            let outer_is_dynamic_computed_key = matches!(
+                &member.prop,
+                ast::MemberProp::Computed(c)
+                    if !matches!(c.expr.as_ref(), ast::Expr::Lit(ast::Lit::Str(_)))
+            );
+            // The collapse exists only to feed intrinsic static
+            // lowering. A built-in constructor with no intrinsic
+            // static surface is only ever the real function object
+            // it is, with its own properties: `X.prop` reads that
+            // object's own or inherited property, never
+            // `globalThis.prop`. Namespace objects (`console`,
+            // `process`, `Buffer`) are not constructors and keep
+            // their intrinsic lowering. `.name` / `.length` keep
+            // their dedicated folds below, which key on the collapse.
+            // SubtleCrypto is a real constructor even without a length fold.
+            let receiver_is_plain_builtin_object =
+                (crate::analysis::builtin_constructor_length(property).is_some()
+                    || property == "SubtleCrypto")
+                    && (!crate::analysis::has_intrinsic_static_surface(property)
                                 // `from` / `of` intrinsics match the AST receiver.
                                 || crate::ir::typed_array_kind_for_name(property).is_some())
-                            && !matches!(outer_static_member, Some("name" | "length"));
-                    if member_is_call_callee
-                        && !receiver_is_plain_builtin_object
-                        && !outer_is_prototype_or_proto
-                        && !outer_is_constructor_property
-                        && !receiver_is_namespace_value
-                        && !receiver_is_regexp_ctor
-                        && !receiver_is_function_ctor
-                        && !receiver_is_array_ctor_unknown_static
-                        && !outer_is_websocket_static
-                        && !outer_is_reified_object_static_value
-                        && !outer_is_reified_builtin_static_value
-                        && !outer_is_reified_date_static_value
-                        && !outer_is_reified_string_static_value
-                        && !outer_is_reified_promise_static_value
-                        && !outer_is_inherited_object_proto_method
-                        && !outer_is_inherited_function_proto_method
-                        && !receiver_is_detached_console_read
-                        && !receiver_is_detached_buffer_read
-                        && !outer_is_dynamic_computed_key
-                    {
-                        object_expr = Expr::GlobalGet(0);
-                    }
-                }
+                    && !matches!(outer_static_member, Some("name" | "length"));
+            if member_is_call_callee
+                && !receiver_is_plain_builtin_object
+                && !outer_is_prototype_or_proto
+                && !outer_is_constructor_property
+                && !receiver_is_namespace_value
+                && !receiver_is_regexp_ctor
+                && !receiver_is_function_ctor
+                && !receiver_is_array_ctor_unknown_static
+                && !outer_is_websocket_static
+                && !outer_is_reified_object_static_value
+                && !outer_is_reified_builtin_static_value
+                && !outer_is_reified_date_static_value
+                && !outer_is_reified_string_static_value
+                && !outer_is_reified_promise_static_value
+                && !outer_is_inherited_object_proto_method
+                && !outer_is_inherited_function_proto_method
+                && !receiver_is_detached_console_read
+                && !receiver_is_detached_buffer_read
+                && !outer_is_dynamic_computed_key
+            {
+                object_expr = Expr::GlobalGet(0);
             }
         }
     }
@@ -564,104 +549,93 @@ pub(crate) fn lower_member_tail(
     // methods, whose value representation is not a named closure. Builtin
     // constructors are mutable closure values, so their `.name` / `.length`
     // use the ordinary property path established above.
-    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-        if prop_ident.sym.as_ref() == "length" {
-            // Peel transparent TS/paren wrappers so global-function metadata
-            // casts (for example `(parseInt as any).length`) keep their fold.
-            let mut recv = member.obj.as_ref();
-            loop {
-                recv = match recv {
-                    ast::Expr::TsAs(x) => x.expr.as_ref(),
-                    ast::Expr::TsNonNull(x) => x.expr.as_ref(),
-                    ast::Expr::TsSatisfies(x) => x.expr.as_ref(),
-                    ast::Expr::TsTypeAssertion(x) => x.expr.as_ref(),
-                    ast::Expr::TsConstAssertion(x) => x.expr.as_ref(),
-                    ast::Expr::Paren(x) => x.expr.as_ref(),
-                    _ => break,
-                };
-            }
-            if let ast::Expr::Ident(obj_ident) = recv {
-                let name = obj_ident.sym.as_ref();
-                let is_global_function_value = match &object_expr {
-                    Expr::GlobalGet(0) => true,
-                    Expr::PropertyGet {
-                        object, property, ..
-                    } => matches!(object.as_ref(), Expr::GlobalGet(0)) && property == name,
-                    _ => false,
-                };
-                if let Some(len) = crate::analysis::builtin_global_function_length(name) {
-                    if !ctx.shadows_unqualified_global(name) && is_global_function_value {
-                        return Ok(Expr::Number(len as f64));
-                    }
-                }
-            }
-            if let Expr::PropertyGet {
-                object: inner,
-                property,
-                ..
-            } = &object_expr
+    if let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && prop_ident.sym.as_ref() == "length"
+    {
+        // Peel transparent TS/paren wrappers so global-function metadata
+        // casts (for example `(parseInt as any).length`) keep their fold.
+        let mut recv = member.obj.as_ref();
+        loop {
+            recv = match recv {
+                ast::Expr::TsAs(x) => x.expr.as_ref(),
+                ast::Expr::TsNonNull(x) => x.expr.as_ref(),
+                ast::Expr::TsSatisfies(x) => x.expr.as_ref(),
+                ast::Expr::TsTypeAssertion(x) => x.expr.as_ref(),
+                ast::Expr::TsConstAssertion(x) => x.expr.as_ref(),
+                ast::Expr::Paren(x) => x.expr.as_ref(),
+                _ => break,
+            };
+        }
+        if let ast::Expr::Ident(obj_ident) = recv {
+            let name = obj_ident.sym.as_ref();
+            let is_global_function_value = match &object_expr {
+                Expr::GlobalGet(0) => true,
+                Expr::PropertyGet {
+                    object, property, ..
+                } => matches!(object.as_ref(), Expr::GlobalGet(0)) && property == name,
+                _ => false,
+            };
+            if let Some(len) = crate::analysis::builtin_global_function_length(name)
+                && !ctx.shadows_unqualified_global(name)
+                && is_global_function_value
             {
-                if matches!(inner.as_ref(), Expr::GlobalGet(0)) {
-                    if let ast::Expr::Member(inner_member) = member.obj.as_ref() {
-                        if let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(method_ident)) =
-                            (inner_member.obj.as_ref(), &inner_member.prop)
-                        {
-                            let ns = ns_ident.sym.as_ref();
-                            let method = method_ident.sym.as_ref();
-                            if method == property.as_str() {
-                                if let Some(len) =
-                                    crate::analysis::builtin_static_function_length(ns, method)
-                                {
-                                    return Ok(Expr::Number(len as f64));
-                                }
-                            }
-                        }
-                    }
-                }
+                return Ok(Expr::Number(len as f64));
+            }
+        }
+        if let Expr::PropertyGet {
+            object: inner,
+            property,
+            ..
+        } = &object_expr
+            && matches!(inner.as_ref(), Expr::GlobalGet(0))
+            && let ast::Expr::Member(inner_member) = member.obj.as_ref()
+            && let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(method_ident)) =
+                (inner_member.obj.as_ref(), &inner_member.prop)
+        {
+            let ns = ns_ident.sym.as_ref();
+            let method = method_ident.sym.as_ref();
+            if method == property.as_str()
+                && let Some(len) = crate::analysis::builtin_static_function_length(ns, method)
+            {
+                return Ok(Expr::Number(len as f64));
             }
         }
     }
 
-    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-        if prop_ident.sym.as_ref() == "name" {
-            match &object_expr {
-                Expr::GlobalGet(0) => {
-                    if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
-                        let name = obj_ident.sym.as_ref();
-                        if crate::analysis::builtin_global_function_length(name).is_some()
-                            && !ctx.shadows_unqualified_global(name)
-                        {
-                            return Ok(Expr::String(name.to_string()));
-                        }
+    if let ast::MemberProp::Ident(prop_ident) = &member.prop
+        && prop_ident.sym.as_ref() == "name"
+    {
+        match &object_expr {
+            Expr::GlobalGet(0) => {
+                if let ast::Expr::Ident(obj_ident) = member.obj.as_ref() {
+                    let name = obj_ident.sym.as_ref();
+                    if crate::analysis::builtin_global_function_length(name).is_some()
+                        && !ctx.shadows_unqualified_global(name)
+                    {
+                        return Ok(Expr::String(name.to_string()));
                     }
                 }
-                Expr::PropertyGet {
-                    object: inner,
-                    property,
-                    ..
-                } => {
-                    if matches!(inner.as_ref(), Expr::GlobalGet(0)) {
-                        if let ast::Expr::Member(inner_member) = member.obj.as_ref() {
-                            if let (
-                                ast::Expr::Ident(ns_ident),
-                                ast::MemberProp::Ident(method_ident),
-                            ) = (inner_member.obj.as_ref(), &inner_member.prop)
-                            {
-                                let ns = ns_ident.sym.as_ref();
-                                let method = method_ident.sym.as_ref();
-                                if method == property.as_str()
-                                    && crate::analysis::is_builtin_static_function_member(
-                                        ns, method,
-                                    )
-                                {
-                                    return Ok(Expr::String(method.to_string()));
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
+            Expr::PropertyGet {
+                object: inner,
+                property,
+                ..
+            } => {
+                if matches!(inner.as_ref(), Expr::GlobalGet(0))
+                    && let ast::Expr::Member(inner_member) = member.obj.as_ref()
+                    && let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(method_ident)) =
+                        (inner_member.obj.as_ref(), &inner_member.prop)
+                {
+                    let ns = ns_ident.sym.as_ref();
+                    let method = method_ident.sym.as_ref();
+                    if method == property.as_str()
+                        && crate::analysis::is_builtin_static_function_member(ns, method)
+                    {
+                        return Ok(Expr::String(method.to_string()));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -823,29 +797,31 @@ pub(crate) fn lower_member_tail(
             // Consume the one-shot flag (so a dynamic key in the index position
             // is still refused) and skip the refusal for exactly this access.
             let suppressed_by_parent = std::mem::take(&mut ctx.suppress_stdlib_dispatch_guard_once);
-            if !suppressed_by_parent && crate::ir::refuse_dynamic_stdlib_dispatch_enabled() {
-                if let Some(ns) = stdlib_namespace_receiver(ctx, member.obj.as_ref()) {
-                    if !matches!(*computed.expr, ast::Expr::Lit(ast::Lit::Str(_))) {
-                        let pkg = crate::ir::package_name_for_source_path(&ctx.source_file_path);
-                        let pkg_allowed = pkg
-                            .as_deref()
-                            .map(crate::ir::dynamic_stdlib_allowed_for_package)
-                            .unwrap_or(false);
-                        // #996: `// @perry-allow-dynamic` is host-code only.
-                        // A malicious npm package can write the annotation next
-                        // to its own call to defeat the refusal — closing the
-                        // hole means dependencies must be opted in by the host
-                        // via `perry.allowDynamicStdlibDispatch` (the
-                        // `pkg_allowed` branch above), never by themselves.
-                        let site_allowed = pkg.is_none()
-                            && crate::ir::current_module_has_allow_dynamic_at(member.span.lo.0);
-                        if !pkg_allowed && !site_allowed {
-                            let pkg_label = pkg
-                                .map(|p| format!(" (in package `{}`)", p))
-                                .unwrap_or_default();
-                            crate::lower_bail!(
-                                member.span,
-                                "dynamic dispatch on stdlib namespace `{}` is refused at \
+            if !suppressed_by_parent
+                && crate::ir::refuse_dynamic_stdlib_dispatch_enabled()
+                && let Some(ns) = stdlib_namespace_receiver(ctx, member.obj.as_ref())
+                && !matches!(*computed.expr, ast::Expr::Lit(ast::Lit::Str(_)))
+            {
+                let pkg = crate::ir::package_name_for_source_path(&ctx.source_file_path);
+                let pkg_allowed = pkg
+                    .as_deref()
+                    .map(crate::ir::dynamic_stdlib_allowed_for_package)
+                    .unwrap_or(false);
+                // #996: `// @perry-allow-dynamic` is host-code only.
+                // A malicious npm package can write the annotation next
+                // to its own call to defeat the refusal — closing the
+                // hole means dependencies must be opted in by the host
+                // via `perry.allowDynamicStdlibDispatch` (the
+                // `pkg_allowed` branch above), never by themselves.
+                let site_allowed = pkg.is_none()
+                    && crate::ir::current_module_has_allow_dynamic_at(member.span.lo.0);
+                if !pkg_allowed && !site_allowed {
+                    let pkg_label = pkg
+                        .map(|p| format!(" (in package `{}`)", p))
+                        .unwrap_or_default();
+                    crate::lower_bail!(
+                        member.span,
+                        "dynamic dispatch on stdlib namespace `{}` is refused at \
                                  compile time{} — this catches the obfuscation pattern \
                                  `{}[runtimeVar]()` used by malicious npm packages. (#503)\n\
                                  \n\
@@ -858,13 +834,11 @@ pub(crate) fn lower_member_tail(
                                    or set `perry.allowDynamicStdlibDispatch: true` to disable \
                                    the check globally.\n\
                                  - Or set `PERRY_ALLOW_DYNAMIC_STDLIB=1` for a one-off build.",
-                                ns,
-                                pkg_label,
-                                ns,
-                                ns,
-                            );
-                        }
-                    }
+                        ns,
+                        pkg_label,
+                        ns,
+                        ns,
+                    );
                 }
             }
 
@@ -875,42 +849,42 @@ pub(crate) fn lower_member_tail(
             // synonym for Uint8Array so `src[i]` uses the byte-read
             // path instead of the generic f64-element IndexGet, which
             // would return NaN-boxed pointer bits as a denormal f64.
-            if let Expr::LocalGet(id) = &*object {
-                if let Some((_, _, ty)) = ctx.locals.iter().find(|(_, lid, _)| lid == id) {
-                    // …but ONLY for a numeric key. A Buffer is an ordinary
-                    // object in Node (a Uint8Array), so a STRING key reads a
-                    // property, not a byte: `buf["writeInt8"]` is the method,
-                    // `buf[k] = v` (k non-numeric) an expando. Folding those to
-                    // the byte path returned `undefined` (an out-of-range byte
-                    // read), which broke the ubiquitous feature-probe idiom
-                    // `typeof obj[k] === "function"` — mysql2's `MockBuffer`
-                    // uses it to neutralize the write methods of a zero-length
-                    // Buffer while sizing a packet, so every outgoing MySQL
-                    // packet was measured against a live (empty) buffer and the
-                    // handshake died with RangeError [ERR_OUT_OF_RANGE].
-                    let key_is_string = matches!(index.as_ref(), Expr::String(_))
-                        || matches!(
-                            index.as_ref(),
-                            Expr::LocalGet(kid) if ctx
-                                .locals
-                                .iter()
-                                .find(|(_, lid, _)| lid == kid)
-                                .is_some_and(|(_, _, kty)| matches!(kty, Type::String))
-                        );
-                    // A callee stays the property reference it is: its base
-                    // is the call's `this` (`u8[k](…)` with a method name in
-                    // `k` is a method call), so the byte read never stands
-                    // in for it.
-                    if !key_is_string
-                        && !member_is_call_callee
-                        && matches!(ty, Type::Named(n) if n == "Uint8Array" || n == "Buffer")
-                    {
-                        return Ok(Expr::Uint8ArrayGet {
-                            array: object,
-                            index,
-                            element_offset: member.span.lo.0,
-                        });
-                    }
+            if let Expr::LocalGet(id) = &*object
+                && let Some((_, _, ty)) = ctx.locals.iter().find(|(_, lid, _)| lid == id)
+            {
+                // …but ONLY for a numeric key. A Buffer is an ordinary
+                // object in Node (a Uint8Array), so a STRING key reads a
+                // property, not a byte: `buf["writeInt8"]` is the method,
+                // `buf[k] = v` (k non-numeric) an expando. Folding those to
+                // the byte path returned `undefined` (an out-of-range byte
+                // read), which broke the ubiquitous feature-probe idiom
+                // `typeof obj[k] === "function"` — mysql2's `MockBuffer`
+                // uses it to neutralize the write methods of a zero-length
+                // Buffer while sizing a packet, so every outgoing MySQL
+                // packet was measured against a live (empty) buffer and the
+                // handshake died with RangeError [ERR_OUT_OF_RANGE].
+                let key_is_string = matches!(index.as_ref(), Expr::String(_))
+                    || matches!(
+                        index.as_ref(),
+                        Expr::LocalGet(kid) if ctx
+                            .locals
+                            .iter()
+                            .find(|(_, lid, _)| lid == kid)
+                            .is_some_and(|(_, _, kty)| matches!(kty, Type::String))
+                    );
+                // A callee stays the property reference it is: its base
+                // is the call's `this` (`u8[k](…)` with a method name in
+                // `k` is a method call), so the byte read never stands
+                // in for it.
+                if !key_is_string
+                    && !member_is_call_callee
+                    && matches!(ty, Type::Named(n) if n == "Uint8Array" || n == "Buffer")
+                {
+                    return Ok(Expr::Uint8ArrayGet {
+                        array: object,
+                        index,
+                        element_offset: member.span.lo.0,
+                    });
                 }
             }
             // Issue #529: `obj["method"]` on a class instance with a static

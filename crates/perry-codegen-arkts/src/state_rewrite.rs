@@ -69,30 +69,24 @@ pub(crate) fn rewrite_state_in_expr(e: &mut Expr, reg: &HashMap<LocalId, StateBi
         byte_offset,
         ..
     } = e
+        && args.len() == 1
+        && let Expr::PropertyGet {
+            object, property, ..
+        } = callee.as_ref()
+        && property == "set"
+        && let Expr::LocalGet(state_id) = object.as_ref()
+        && let Some(binding) = reg.get(state_id)
     {
-        if args.len() == 1 {
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                if property == "set" {
-                    if let Expr::LocalGet(state_id) = object.as_ref() {
-                        if let Some(binding) = reg.get(state_id) {
-                            let value_expr = args[0].clone();
-                            *e = Expr::NativeMethodCall {
-                                byte_offset: *byte_offset,
-                                module: "perry/ui".to_string(),
-                                class_name: None,
-                                object: None,
-                                method: "setText".to_string(),
-                                args: vec![Expr::String(binding.synth_id.clone()), value_expr],
-                            };
-                            return;
-                        }
-                    }
-                }
-            }
-        }
+        let value_expr = args[0].clone();
+        *e = Expr::NativeMethodCall {
+            byte_offset: *byte_offset,
+            module: "perry/ui".to_string(),
+            class_name: None,
+            object: None,
+            method: "setText".to_string(),
+            args: vec![Expr::String(binding.synth_id.clone()), value_expr],
+        };
+        return;
     }
     // Recurse into ALL expression children so nested state.set(v) calls
     // inside method args / object literals / closure bodies / etc. are

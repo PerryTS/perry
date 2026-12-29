@@ -377,26 +377,25 @@ unsafe fn invoke_receiver_to_string(receiver: f64) -> f64 {
         } else {
             b""
         };
-        if !builtin_name.is_empty() {
-            if let Some(patched) =
+        if !builtin_name.is_empty()
+            && let Some(patched) =
                 super::builtin_proto_user_value(builtin_name, "toString", receiver.get_nanbox_f64())
-            {
-                // The accessor result is live across sloppy-this coercion and
-                // closure cloning, both allocation points.
-                let patched_h = scope.root_nanbox_u64(patched.bits());
-                if let Some(result) = call_primitive_closure_value(
-                    receiver.get_nanbox_f64(),
-                    JSValue::from_bits(patched_h.get_nanbox_u64()),
-                    std::ptr::null(),
-                    0,
-                ) {
-                    return result;
-                }
-                // `Invoke` must call the value returned by `GetV`. A present
-                // non-callable property throws rather than silently selecting
-                // the native fallback (#5901).
-                throw_object_to_string_not_function();
+        {
+            // The accessor result is live across sloppy-this coercion and
+            // closure cloning, both allocation points.
+            let patched_h = scope.root_nanbox_u64(patched.bits());
+            if let Some(result) = call_primitive_closure_value(
+                receiver.get_nanbox_f64(),
+                JSValue::from_bits(patched_h.get_nanbox_u64()),
+                std::ptr::null(),
+                0,
+            ) {
+                return result;
             }
+            // `Invoke` must call the value returned by `GetV`. A present
+            // non-callable property throws rather than silently selecting
+            // the native fallback (#5901).
+            throw_object_to_string_not_function();
         }
         return js_native_call_method(
             receiver.get_nanbox_f64(),

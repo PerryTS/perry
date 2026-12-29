@@ -193,10 +193,10 @@ impl Fixer {
             }
             Expr::Object(obj) => {
                 for prop in &obj.props {
-                    if let PropOrSpread::Prop(prop) = prop {
-                        if let Prop::KeyValue(kv) = prop.as_ref() {
-                            self.collect_usages_in_expr(&kv.value);
-                        }
+                    if let PropOrSpread::Prop(prop) = prop
+                        && let Prop::KeyValue(kv) = prop.as_ref()
+                    {
+                        self.collect_usages_in_expr(&kv.value);
                     }
                 }
             }
@@ -296,10 +296,10 @@ impl Fixer {
     fn find_issues_in_function(&mut self, func: &Function) {
         // Check parameters
         for param in perry_parser::function_parameter_patterns(func) {
-            if let Pat::Ident(ident) = param.as_ref() {
-                if let Some(type_ann) = &ident.type_ann {
-                    self.find_any_in_type_ann(type_ann, Some(ident.sym.to_string()));
-                }
+            if let Pat::Ident(ident) = param.as_ref()
+                && let Some(type_ann) = &ident.type_ann
+            {
+                self.find_any_in_type_ann(type_ann, Some(ident.sym.to_string()));
             }
         }
         // Check return type
@@ -332,23 +332,23 @@ impl Fixer {
                     for param in &ctor.params {
                         match param {
                             ParamOrTsParamProp::Param(p) => {
-                                if let Pat::Ident(ident) = &p.pat {
-                                    if let Some(type_ann) = &ident.type_ann {
-                                        self.find_any_in_type_ann(
-                                            type_ann,
-                                            Some(ident.sym.to_string()),
-                                        );
-                                    }
+                                if let Pat::Ident(ident) = &p.pat
+                                    && let Some(type_ann) = &ident.type_ann
+                                {
+                                    self.find_any_in_type_ann(
+                                        type_ann,
+                                        Some(ident.sym.to_string()),
+                                    );
                                 }
                             }
                             ParamOrTsParamProp::TsParamProp(prop) => {
-                                if let TsParamPropParam::Ident(ident) = &prop.param {
-                                    if let Some(type_ann) = &ident.type_ann {
-                                        self.find_any_in_type_ann(
-                                            type_ann,
-                                            Some(ident.sym.to_string()),
-                                        );
-                                    }
+                                if let TsParamPropParam::Ident(ident) = &prop.param
+                                    && let Some(type_ann) = &ident.type_ann
+                                {
+                                    self.find_any_in_type_ann(
+                                        type_ann,
+                                        Some(ident.sym.to_string()),
+                                    );
                                 }
                             }
                         }
@@ -376,10 +376,10 @@ impl Fixer {
                     self.find_any_in_type_ann(type_ann, None);
                 }
                 for param in &method.params {
-                    if let TsFnParam::Ident(ident) = param {
-                        if let Some(type_ann) = &ident.type_ann {
-                            self.find_any_in_type_ann(type_ann, None);
-                        }
+                    if let TsFnParam::Ident(ident) = param
+                        && let Some(type_ann) = &ident.type_ann
+                    {
+                        self.find_any_in_type_ann(type_ann, None);
                     }
                 }
             }
@@ -438,20 +438,20 @@ impl Fixer {
             TsType::TsFnOrConstructorType(fn_type) => match fn_type {
                 TsFnOrConstructorType::TsFnType(fn_t) => {
                     for param in &fn_t.params {
-                        if let TsFnParam::Ident(ident) = param {
-                            if let Some(type_ann) = &ident.type_ann {
-                                self.find_any_in_type_ann(type_ann, None);
-                            }
+                        if let TsFnParam::Ident(ident) = param
+                            && let Some(type_ann) = &ident.type_ann
+                        {
+                            self.find_any_in_type_ann(type_ann, None);
                         }
                     }
                     self.find_any_in_type_ann(&fn_t.type_ann, None);
                 }
                 TsFnOrConstructorType::TsConstructorType(ctor) => {
                     for param in &ctor.params {
-                        if let TsFnParam::Ident(ident) = param {
-                            if let Some(type_ann) = &ident.type_ann {
-                                self.find_any_in_type_ann(type_ann, None);
-                            }
+                        if let TsFnParam::Ident(ident) = param
+                            && let Some(type_ann) = &ident.type_ann
+                        {
+                            self.find_any_in_type_ann(type_ann, None);
                         }
                     }
                     self.find_any_in_type_ann(&ctor.type_ann, None);
@@ -507,10 +507,10 @@ impl Fixer {
             Expr::Arrow(arrow) => {
                 // Check parameters
                 for param in &arrow.params {
-                    if let Pat::Ident(ident) = param {
-                        if let Some(type_ann) = &ident.type_ann {
-                            self.find_any_in_type_ann(type_ann, Some(ident.sym.to_string()));
-                        }
+                    if let Pat::Ident(ident) = param
+                        && let Some(type_ann) = &ident.type_ann
+                    {
+                        self.find_any_in_type_ann(type_ann, Some(ident.sym.to_string()));
                     }
                 }
                 // Check return type
@@ -536,10 +536,10 @@ impl Fixer {
             }
             Expr::Object(obj) => {
                 for prop in &obj.props {
-                    if let PropOrSpread::Prop(prop) = prop {
-                        if let Prop::KeyValue(kv) = prop.as_ref() {
-                            self.find_issues_in_expr(&kv.value);
-                        }
+                    if let PropOrSpread::Prop(prop) = prop
+                        && let Prop::KeyValue(kv) = prop.as_ref()
+                    {
+                        self.find_issues_in_expr(&kv.value);
                     }
                 }
             }

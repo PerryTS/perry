@@ -302,22 +302,22 @@ pub(super) fn resolve_credential(
     interactive: bool,
 ) -> Option<String> {
     // 1. CLI flag
-    if let Some(v) = cli_value {
-        if !v.is_empty() {
-            return Some(v.to_string());
-        }
+    if let Some(v) = cli_value
+        && !v.is_empty()
+    {
+        return Some(v.to_string());
     }
     // 2. Environment variable
-    if let Ok(v) = std::env::var(env_var) {
-        if !v.is_empty() {
-            return Some(v);
-        }
+    if let Ok(v) = std::env::var(env_var)
+        && !v.is_empty()
+    {
+        return Some(v);
     }
     // 3. Saved config
-    if let Some(v) = saved_value {
-        if !v.is_empty() {
-            return Some(v.to_string());
-        }
+    if let Some(v) = saved_value
+        && !v.is_empty()
+    {
+        return Some(v.to_string());
     }
     // 4. Interactive prompt
     if interactive {
@@ -360,17 +360,16 @@ pub(super) fn auto_export_p12_from_keychain(
         if !line.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
-        if let Some(quote_start) = line.find('"') {
-            if let Some(quote_end) = line.rfind('"') {
-                if quote_end > quote_start {
-                    let name = &line[quote_start + 1..quote_end];
-                    let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
-                    let hash_end = line.find(" \"").unwrap_or(line.len());
-                    if hash_end > after_paren {
-                        let hash = line[after_paren..hash_end].trim().to_string();
-                        identities.push((hash, name.to_string()));
-                    }
-                }
+        if let Some(quote_start) = line.find('"')
+            && let Some(quote_end) = line.rfind('"')
+            && quote_end > quote_start
+        {
+            let name = &line[quote_start + 1..quote_end];
+            let after_paren = line.find(") ").map(|i| i + 2).unwrap_or(0);
+            let hash_end = line.find(" \"").unwrap_or(line.len());
+            if hash_end > after_paren {
+                let hash = line[after_paren..hash_end].trim().to_string();
+                identities.push((hash, name.to_string()));
             }
         }
     }
@@ -490,15 +489,15 @@ pub(super) fn resolve_path_credential(
     if let Some(v) = cli_value {
         return Some(v.to_string_lossy().to_string());
     }
-    if let Ok(v) = std::env::var(env_var) {
-        if !v.is_empty() {
-            return Some(v);
-        }
+    if let Ok(v) = std::env::var(env_var)
+        && !v.is_empty()
+    {
+        return Some(v);
     }
-    if let Some(v) = saved_value {
-        if !v.is_empty() {
-            return Some(v.to_string());
-        }
+    if let Some(v) = saved_value
+        && !v.is_empty()
+    {
+        return Some(v.to_string());
     }
     if interactive {
         return prompt_input(prompt_label, saved_value);
@@ -538,13 +537,13 @@ pub(super) fn validate_credentials_for_distribute(
                 );
             }
             // Validate track if explicitly specified
-            if let Some(track) = distribute.strip_prefix("playstore:") {
-                if !matches!(track, "internal" | "alpha" | "beta" | "production") {
-                    bail!(
-                        "Invalid Play Store track \"{track}\". Valid values: internal, alpha, beta, production.\n\
+            if let Some(track) = distribute.strip_prefix("playstore:")
+                && !matches!(track, "internal" | "alpha" | "beta" | "production")
+            {
+                bail!(
+                    "Invalid Play Store track \"{track}\". Valid values: internal, alpha, beta, production.\n\
                          Example: distribute = \"playstore:beta\""
-                    );
-                }
+                );
             }
         }
     }

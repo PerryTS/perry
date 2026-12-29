@@ -115,14 +115,14 @@ fn warn_stale_handle_once(handle: i64) {
     use std::collections::HashSet;
     static WARNED: OnceLock<Mutex<HashSet<i64>>> = OnceLock::new();
     let warned = WARNED.get_or_init(|| Mutex::new(HashSet::new()));
-    if let Ok(mut set) = warned.lock() {
-        if set.insert(handle) {
-            eprintln!(
-                "[perry-ext-pdf] warning: operation on stale PDF handle {} \
+    if let Ok(mut set) = warned.lock()
+        && set.insert(handle)
+    {
+        eprintln!(
+            "[perry-ext-pdf] warning: operation on stale PDF handle {} \
                  (already saved or never created)",
-                handle
-            );
-        }
+            handle
+        );
     }
 }
 
@@ -455,20 +455,20 @@ mod serde_json_lite {
     impl Value {
         pub fn get_str(&self, key: &str) -> Option<&str> {
             for (k, v) in &self.fields {
-                if k == key {
-                    if let Field::Str(s) = v {
-                        return Some(s);
-                    }
+                if k == key
+                    && let Field::Str(s) = v
+                {
+                    return Some(s);
                 }
             }
             None
         }
         pub fn get_f32(&self, key: &str) -> Option<f32> {
             for (k, v) in &self.fields {
-                if k == key {
-                    if let Field::Num(n) = v {
-                        return Some(*n as f32);
-                    }
+                if k == key
+                    && let Field::Num(n) = v
+                {
+                    return Some(*n as f32);
                 }
             }
             None

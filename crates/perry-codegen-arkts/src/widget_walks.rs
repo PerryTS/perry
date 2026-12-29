@@ -425,12 +425,11 @@ pub(crate) fn walk_for_funcref_calls_top_level_in_stmts(
     out: &mut std::collections::HashSet<perry_hir::types::FuncId>,
 ) {
     for stmt in stmts {
-        if let Stmt::Expr(e) = stmt {
-            if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
-                if let Expr::FuncRef(id) = callee.as_ref() {
-                    out.insert(*id);
-                }
-            }
+        if let Stmt::Expr(e) = stmt
+            && let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e
+            && let Expr::FuncRef(id) = callee.as_ref()
+        {
+            out.insert(*id);
         }
     }
 }

@@ -311,7 +311,7 @@ pub(super) fn method(facts: Facts, abi: &Abi) -> Result<Value, String> {
     }
     let length = facts.spec_length.unwrap_or(default_length);
     let function_info = info.facts(format!("source:No symbol matches {address:#x}."), true);
-    let info_symbol = hash::info_symbol(&body, &function_info);
+    let info_symbol = hash::info_symbol(body, &function_info);
     let property = |key: &str, value| {
         object([
             ("key", string(key)),

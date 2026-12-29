@@ -309,7 +309,7 @@ pub(crate) fn finish(ctx: &mut CompilationContext) {
     }
     state.pruned = omitted
         .iter()
-        .filter(|p| !ctx.native_modules.contains_key(*p))
+        .filter(|p| !ctx.native_modules.contains_key(p))
         .count();
     ctx.reexport_pruner = state;
 }

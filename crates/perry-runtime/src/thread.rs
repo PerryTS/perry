@@ -578,8 +578,8 @@ unsafe fn unsupported_transfer_error(type_name: &str) -> crate::error::CoreError
     let msg =
         format!("Cannot transfer a {type_name} across a perry/thread boundary (unsupported type)");
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = crate::error::CoreError::type_error(s);
-    err
+
+    crate::error::CoreError::type_error(s)
 }
 
 /// Throw a catchable `TypeError` naming an unsupported cross-thread transfer.
@@ -839,10 +839,10 @@ unsafe fn parallel_map_impl(array_val: f64, closure_val: f64, literal_prepare: i
         chunks.push(remaining);
         remaining = rest;
     }
-    if !remaining.is_empty() {
-        if let Some(last) = chunks.last_mut() {
-            last.extend(remaining);
-        }
+    if !remaining.is_empty()
+        && let Some(last) = chunks.last_mut()
+    {
+        last.extend(remaining);
     }
 
     // Wrap captures in Arc for sharing across threads
@@ -1149,10 +1149,10 @@ unsafe fn parallel_filter_impl(array_val: f64, closure_val: f64, literal_prepare
         chunks.push(remaining);
         remaining = rest;
     }
-    if !remaining.is_empty() {
-        if let Some(last) = chunks.last_mut() {
-            last.extend(remaining);
-        }
+    if !remaining.is_empty()
+        && let Some(last) = chunks.last_mut()
+    {
+        last.extend(remaining);
     }
 
     let captures_arc = serialized_captures.map(std::sync::Arc::new);

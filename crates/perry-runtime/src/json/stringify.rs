@@ -44,10 +44,10 @@ pub unsafe fn ptr_is_tracked_heap_object(ptr: *const u8) -> bool {
 /// Dynamic SSO writes keep short property names inline; module-slot shapes may
 /// still carry the legacy validated raw `StringHeader` pointer form.
 #[inline]
-pub(super) unsafe fn object_key_str<'a>(
+pub(super) unsafe fn object_key_str(
     key_bits: u64,
-    sso: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
-) -> Option<&'a str> {
+    sso: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
+) -> Option<&str> {
     let key = JSValue::from_bits(key_bits);
     if let Some(bytes) = crate::string::js_string_key_bytes(key, sso) {
         return std::str::from_utf8(bytes).ok();
@@ -1024,10 +1024,9 @@ pub(crate) unsafe fn json_key_non_enumerable(
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     if let Some(kb) =
         crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_f64.to_bits()), &mut sso)
+        && let Some(attrs) = crate::object::get_property_attrs_bytes(obj as usize, kb)
     {
-        if let Some(attrs) = crate::object::get_property_attrs_bytes(obj as usize, kb) {
-            return !attrs.enumerable();
-        }
+        return !attrs.enumerable();
     }
     false
 }

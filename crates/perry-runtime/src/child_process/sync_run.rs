@@ -187,10 +187,10 @@ fn cp_read_timing_and_buffer_options(opts_val: f64, options: &mut CpRunOptions) 
             cp_get_field(opts.get_nanbox_f64(), b"detached").to_bits() == crate::value::TAG_TRUE;
     }
 
-    if let Some(timeout) = cp_read_option_number(opts.get_nanbox_f64(), b"timeout") {
-        if timeout > 0.0 {
-            options.timeout = Some(Duration::from_millis(timeout as u64));
-        }
+    if let Some(timeout) = cp_read_option_number(opts.get_nanbox_f64(), b"timeout")
+        && timeout > 0.0
+    {
+        options.timeout = Some(Duration::from_millis(timeout as u64));
     }
 
     let max_buffer =
@@ -307,10 +307,10 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
             let stdout_reader =
                 cp_read_piped_output(child.stdout.take(), options, pid, limit_tx.clone());
             let stderr_reader = cp_read_piped_output(child.stderr.take(), options, pid, limit_tx);
-            if stdin_piped {
-                if let (Some(input), Some(mut stdin)) = (&options.input, child.stdin.take()) {
-                    let _ = stdin.write_all(input);
-                }
+            if stdin_piped
+                && let (Some(input), Some(mut stdin)) = (&options.input, child.stdin.take())
+            {
+                let _ = stdin.write_all(input);
             }
             drop(child.stdin.take());
 

@@ -308,8 +308,7 @@ mod tests {
 
     fn unsupported(url: &str, method: &str) -> Rejection {
         let error = turnloop_http::client::Request::new(url, method)
-            .err()
-            .expect("the policy layer must refuse this request");
+            .expect_err("the policy layer must refuse this request");
         Rejection::for_declined(Declined::Unsupported(error), url, method)
     }
 

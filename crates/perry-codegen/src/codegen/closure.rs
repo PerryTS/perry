@@ -1089,13 +1089,13 @@ pub(super) fn compile_closure(
         &facts_int32_lets,
     );
     crate::collectors::bigint64_locals::refine(&mut native_facts, body, &[], &cross_module.wpfacts);
-    if !versioned_loop_callback {
-        if let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id) {
-            native_facts
-                .shape_stability
-                .shape_proven_ptr_locals
-                .extend(callback_shapes.clone());
-        }
+    if !versioned_loop_callback
+        && let Some(callback_shapes) = cross_module.array_callback_shapes.get(&func_id)
+    {
+        native_facts
+            .shape_stability
+            .shape_proven_ptr_locals
+            .extend(callback_shapes.clone());
     }
     // Closed World 5d: the most fixed type of every body local, by
     // construction under this body's entry proofs (none for a generic
@@ -2041,23 +2041,21 @@ pub(super) fn compile_closure(
             sig_body.is_some(),
         );
     }
-    if !trusted_box_captures {
-        if let Some(kind) = typed_public_trampoline {
-            let capture_reps = cross_module
-                .typed_closure_capture_reps
-                .get(&func_id)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            emit_public_typed_closure_trampoline(
-                llmod,
-                func_id,
-                closure_expr,
-                module_prefix,
-                &llvm_name,
-                kind,
-                capture_reps,
-            )?;
-        }
+    if !trusted_box_captures && let Some(kind) = typed_public_trampoline {
+        let capture_reps = cross_module
+            .typed_closure_capture_reps
+            .get(&func_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        emit_public_typed_closure_trampoline(
+            llmod,
+            func_id,
+            closure_expr,
+            module_prefix,
+            &llvm_name,
+            kind,
+            capture_reps,
+        )?;
     }
     Ok(())
 }

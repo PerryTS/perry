@@ -55,7 +55,8 @@ pub(super) fn call_callback_with_rest(callback_value: f64, this_arg: f64, rest: 
     }
     let args_array = ptr_from_nanboxed(rest) as *const ArrayHeader;
     let args_array_handle = scope.root_raw_const_ptr(args_array);
-    let result = if args_array.is_null() {
+
+    if args_array.is_null() {
         unsafe {
             crate::closure::js_closure_call_array(
                 callback as i64,
@@ -80,8 +81,7 @@ pub(super) fn call_callback_with_rest(callback_value: f64, this_arg: f64, rest: 
                 len,
             )
         }
-    };
-    result
+    }
 }
 
 pub(super) extern "C" fn async_local_storage_snapshot_trampoline(

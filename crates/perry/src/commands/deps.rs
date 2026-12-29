@@ -405,28 +405,27 @@ fn is_supported_node_builtin(name: &str) -> bool {
 ///      covers hand-rolled layouts without walking a huge tree.
 fn package_declares_types(package_path: &Path) -> bool {
     let manifest = package_path.join("package.json");
-    if let Ok(content) = fs::read_to_string(&manifest) {
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
-            for key in ["types", "typings"] {
-                if let Some(rel) = json.get(key).and_then(|v| v.as_str()) {
-                    let rel = rel.trim_start_matches("./");
-                    let direct = package_path.join(rel);
-                    if direct.exists() {
-                        return true;
-                    }
-                    // npm allows the extensionless form (`"types": "./index"`).
-                    if direct.extension().is_none()
-                        && package_path.join(format!("{rel}.d.ts")).exists()
-                    {
-                        return true;
-                    }
+    if let Ok(content) = fs::read_to_string(&manifest)
+        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&content)
+    {
+        for key in ["types", "typings"] {
+            if let Some(rel) = json.get(key).and_then(|v| v.as_str()) {
+                let rel = rel.trim_start_matches("./");
+                let direct = package_path.join(rel);
+                if direct.exists() {
+                    return true;
                 }
-            }
-            if let Some(exports) = json.get("exports") {
-                if exports_mentions_types(exports) {
+                // npm allows the extensionless form (`"types": "./index"`).
+                if direct.extension().is_none() && package_path.join(format!("{rel}.d.ts")).exists()
+                {
                     return true;
                 }
             }
+        }
+        if let Some(exports) = json.get("exports")
+            && exports_mentions_types(exports)
+        {
+            return true;
         }
     }
 
@@ -560,12 +559,11 @@ pub fn check_package_compatibility(
 fn extract_version(content: &str) -> Option<String> {
     // Simple extraction without full JSON parsing
     for line in content.lines() {
-        if line.contains("\"version\"") {
-            if let Some(start) = line.find(": \"") {
-                if let Some(end) = line[start + 3..].find('"') {
-                    return Some(line[start + 3..start + 3 + end].to_string());
-                }
-            }
+        if line.contains("\"version\"")
+            && let Some(start) = line.find(": \"")
+            && let Some(end) = line[start + 3..].find('"')
+        {
+            return Some(line[start + 3..start + 3 + end].to_string());
         }
     }
     None

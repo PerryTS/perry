@@ -147,13 +147,13 @@ unsafe fn dispatch_buffer_iterator_method_inner(
         "next" => {
             // #9019: an own `next` assigned onto the iterator instance wins
             // over the builtin advance, exactly as on the Map/Set path.
-            if honor_override {
-                if let Some(result) = crate::object::call_overridden_iterator_next(
+            if honor_override
+                && let Some(result) = crate::object::call_overridden_iterator_next(
                     iter_obj(),
                     crate::array::ARRAY_ITERATOR_CLASS_ID,
-                ) {
-                    return result;
-                }
+                )
+            {
+                return result;
             }
             // Field 0: backing buffer pointer (NaN-boxed).
             let backing_field = js_object_get_field(iter_obj(), 0);

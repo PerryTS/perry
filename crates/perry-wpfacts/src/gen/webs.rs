@@ -833,10 +833,10 @@ pub(crate) fn var_init_dead(elig: &ModuleElig, params: &[Param], body: &[Stmt]) 
     let mut live: FxHashSet<ValId> = FxHashSet::default();
     let mut work: Vec<ValId> = b.ssa.uses.iter().map(|&(_, _, v)| v).collect();
     while let Some(v) = work.pop() {
-        if live.insert(v) {
-            if let Some(ops) = b.ssa.phi_ops.get(&v) {
-                work.extend(ops.iter().copied());
-            }
+        if live.insert(v)
+            && let Some(ops) = b.ssa.phi_ops.get(&v)
+        {
+            work.extend(ops.iter().copied());
         }
     }
     for &(site, l, v) in &b.entry_undef {

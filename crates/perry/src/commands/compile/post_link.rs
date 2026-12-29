@@ -230,11 +230,11 @@ pub(super) fn emit_attestation_sidecar(
 }
 
 pub(super) fn print_binary_size(format: OutputFormat, exe_path: &Path) {
-    if let OutputFormat::Text = format {
-        if let Ok(meta) = fs::metadata(exe_path) {
-            let size_mb = meta.len() as f64 / 1_048_576.0;
-            println!("Binary size: {:.1}MB", size_mb);
-        }
+    if let OutputFormat::Text = format
+        && let Ok(meta) = fs::metadata(exe_path)
+    {
+        let size_mb = meta.len() as f64 / 1_048_576.0;
+        println!("Binary size: {:.1}MB", size_mb);
     }
 }
 

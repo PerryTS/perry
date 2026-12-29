@@ -10,10 +10,10 @@ fn fetch_args(src: &str) -> (perry_hir::Module, Vec<Expr>) {
     let module = lower_module(&parsed.module, "test", "fetch.ts").unwrap();
     let mut found = None;
     fn walk(expr: &Expr, found: &mut Option<Vec<Expr>>) {
-        if let Expr::Call { callee, args, .. } = expr {
-            if callee.is_global_fetch_callee() {
-                *found = Some(args.clone());
-            }
+        if let Expr::Call { callee, args, .. } = expr
+            && callee.is_global_fetch_callee()
+        {
+            *found = Some(args.clone());
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| walk(child, found));
     }

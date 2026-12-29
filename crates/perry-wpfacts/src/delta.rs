@@ -32,11 +32,11 @@ impl Values {
             Self::Shared(v) => {
                 let v = Arc::make_mut(v);
                 v.len += 1;
-                if let Some(last) = v.chunks.last_mut() {
-                    if let Some(last) = Arc::get_mut(last) {
-                        last.push(t);
-                        return;
-                    }
+                if let Some(last) = v.chunks.last_mut()
+                    && let Some(last) = Arc::get_mut(last)
+                {
+                    last.push(t);
+                    return;
                 }
                 v.chunks.push(Arc::new(vec![t]));
             }
@@ -148,11 +148,12 @@ impl Delta {
     #[cfg(test)]
     pub(crate) fn push_to(&mut self, t: u32, boundary: u32) {
         self.len += 1;
-        if let Some(last) = self.events.last_mut() {
-            if last.mergeable && last.boundary == boundary {
-                last.values.push(t);
-                return;
-            }
+        if let Some(last) = self.events.last_mut()
+            && last.mergeable
+            && last.boundary == boundary
+        {
+            last.values.push(t);
+            return;
         }
         self.events.push(Event {
             values: Values::Owned(vec![t]),
@@ -171,10 +172,11 @@ impl Delta {
             return 0;
         }
         self.len += batch.len();
-        if let Some(last) = self.events.last_mut() {
-            if last.mergeable && last.boundary == boundary {
-                return last.values.append(batch);
-            }
+        if let Some(last) = self.events.last_mut()
+            && last.mergeable
+            && last.boundary == boundary
+        {
+            return last.values.append(batch);
         }
         self.events.push(Event {
             values: Values::Shared(batch.0.clone()),

@@ -190,10 +190,10 @@ fn open(m: &mut Model, id: u32, why: &'static str) {
 pub(crate) fn seen(m: &Model, mut probe: Option<&mut Vec<String>>) -> Vec<TmplId> {
     let mut escaped = vec![false; m.dv_watch.len()];
     for t in 0..m.toks.len() as u32 {
-        if let Some(id) = watch_of(m, t) {
-            if m.is_escaped(t) {
-                escaped[id as usize] = true;
-            }
+        if let Some(id) = watch_of(m, t)
+            && m.is_escaped(t)
+        {
+            escaped[id as usize] = true;
         }
     }
     let mut out = Vec::new();

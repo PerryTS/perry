@@ -251,14 +251,12 @@ fn perex_failed_emission_does_not_replace_a_live_receiver_program() {
             &mut nodes,
             &mut ranges,
             &mut budget,
+        ) && matches!(
+            GcProgram::emit(&scope, plan, 1 << 20),
+            Err(BuildError::Compile(CompileError::WorkLimit))
         ) {
-            if matches!(
-                GcProgram::emit(&scope, plan, 1 << 20),
-                Err(BuildError::Compile(CompileError::WorkLimit))
-            ) {
-                witnessed_limit = true;
-                break;
-            }
+            witnessed_limit = true;
+            break;
         };
     }
     assert!(

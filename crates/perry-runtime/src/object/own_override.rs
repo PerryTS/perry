@@ -695,10 +695,10 @@ pub unsafe extern "C" fn js_array_push_f64_spec_or_own(
     // #11915: a modified `%Array.prototype%` (or `%Object.prototype%`) may
     // hold a replacement `push`; the real `Get` decides, through the shared
     // generic path. One load while pristine.
-    if !crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array) {
-        if let Some(bits) = push_patched_proto(arr, value, own_out) {
-            return bits;
-        }
+    if !crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array)
+        && let Some(bits) = push_patched_proto(arr, value, own_out)
+    {
+        return bits;
     }
     // The common case, in the one header probe `js_array_push_f64_spec` makes
     // anyway: a plain live array has no named layout, so it owns no named
@@ -743,10 +743,10 @@ pub unsafe extern "C" fn js_array_push_f64_spec_or_method(
     if !own_out.is_null() {
         *own_out = 0;
     }
-    if !crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array) {
-        if let Some(bits) = push_patched_proto(arr, value, own_out) {
-            return bits;
-        }
+    if !crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array)
+        && let Some(bits) = push_patched_proto(arr, value, own_out)
+    {
+        return bits;
     }
     if let Some(head) = crate::array::push_spec_if_plain(arr, value) {
         return head as u64;
@@ -908,6 +908,24 @@ pub(crate) unsafe fn array_owning_push_for_test(
     array_owning_push(arr)
 }
 
+// Called from generated code only, so release/LTO builds may otherwise strip
+// the `#[unsafe(no_mangle)]` export.
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_ARRAY_PUSH_F64_SPEC_OR_OWN: unsafe extern "C" fn(
+    *mut crate::array::ArrayHeader,
+    f64,
+    *mut u32,
+) -> u64 = js_array_push_f64_spec_or_own;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_ARRAY_PUSH_F64_SPEC_OR_METHOD: unsafe extern "C" fn(
+    *mut crate::array::ArrayHeader,
+    f64,
+    *mut u32,
+) -> u64 = js_array_push_f64_spec_or_method;
+
 #[cfg(test)]
 mod interned_key_abi_tests {
     use super::*;
@@ -939,21 +957,3 @@ mod interned_key_abi_tests {
         }
     }
 }
-
-// Called from generated code only, so release/LTO builds may otherwise strip
-// the `#[unsafe(no_mangle)]` export.
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_ARRAY_PUSH_F64_SPEC_OR_OWN: unsafe extern "C" fn(
-    *mut crate::array::ArrayHeader,
-    f64,
-    *mut u32,
-) -> u64 = js_array_push_f64_spec_or_own;
-
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_ARRAY_PUSH_F64_SPEC_OR_METHOD: unsafe extern "C" fn(
-    *mut crate::array::ArrayHeader,
-    f64,
-    *mut u32,
-) -> u64 = js_array_push_f64_spec_or_method;

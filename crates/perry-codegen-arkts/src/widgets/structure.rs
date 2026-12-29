@@ -63,29 +63,29 @@ pub(crate) fn emit_section(
     };
 
     // Issue #408 — fold AddChild + ClearChildren mutations.
-    if let Some(id) = local_hint {
-        if let Some(muts) = mutations.get(&id) {
-            let has_unconditional_clear = muts
-                .iter()
-                .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
-            if has_unconditional_clear {
-                children.clear();
-            }
-            let extra = emit_mutation_children(
-                muts,
-                bindings,
-                depth + 1,
-                callbacks,
-                text_slots,
-                arkts_locals,
-                classes,
-                state_registry,
-                lazy_sources,
-                extras,
-                mutations,
-            );
-            children.extend(extra);
+    if let Some(id) = local_hint
+        && let Some(muts) = mutations.get(&id)
+    {
+        let has_unconditional_clear = muts
+            .iter()
+            .any(|e| matches!(e.mutation, Mutation::ClearChildren) && e.condition.is_none());
+        if has_unconditional_clear {
+            children.clear();
         }
+        let extra = emit_mutation_children(
+            muts,
+            bindings,
+            depth + 1,
+            callbacks,
+            text_slots,
+            arkts_locals,
+            classes,
+            state_registry,
+            lazy_sources,
+            extras,
+            mutations,
+        );
+        children.extend(extra);
     }
 
     // Always emit the title Text at the top, regardless of children count.

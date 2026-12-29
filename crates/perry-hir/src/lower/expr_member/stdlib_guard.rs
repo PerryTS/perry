@@ -166,26 +166,25 @@ pub(crate) fn stdlib_namespace_receiver(
     // `import myFs from 'fs'` → ["myFs"] = "fs". Resolve to the
     // canonical specifier.
     for (local, module) in ctx.builtin_module_aliases.iter() {
-        if local == name {
-            if let Some(canon) = STDLIB_NAMESPACE_NAMES
+        if local == name
+            && let Some(canon) = STDLIB_NAMESPACE_NAMES
                 .iter()
                 .find(|n| **n == module.as_str())
-            {
-                return Some(*canon);
-            }
+        {
+            return Some(*canon);
         }
     }
 
     // Namespace import: `import * as fs from 'fs'` — tracked as a
     // native_modules entry with method_name = None.
     for (local, module, method) in ctx.native_modules.iter() {
-        if local == name && method.is_none() {
-            if let Some(canon) = STDLIB_NAMESPACE_NAMES
+        if local == name
+            && method.is_none()
+            && let Some(canon) = STDLIB_NAMESPACE_NAMES
                 .iter()
                 .find(|n| **n == module.as_str())
-            {
-                return Some(*canon);
-            }
+        {
+            return Some(*canon);
         }
     }
 

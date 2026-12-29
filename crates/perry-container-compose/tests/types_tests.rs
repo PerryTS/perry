@@ -1,6 +1,5 @@
 use perry_container_compose::types::*;
 use proptest::prelude::*;
-use serde_json;
 
 // Feature: perry-container | Layer: unit | Req: 10.11 | Property: -
 #[test]

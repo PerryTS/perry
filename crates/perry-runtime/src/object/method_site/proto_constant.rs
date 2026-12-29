@@ -84,7 +84,7 @@ pub unsafe extern "C-unwind" fn js_proto_constant_contract_check(
     }
     let proto = crate::object::js_object_get_prototype_of(recv).to_bits();
     let start = (proto & !crate::value::POINTER_MASK == crate::value::POINTER_TAG)
-        .then(|| (proto & crate::value::POINTER_MASK) as *const ObjectHeader)
+        .then_some((proto & crate::value::POINTER_MASK) as *const ObjectHeader)
         .filter(|p| !p.is_null());
     let Some(start) = start else {
         abort(recv, name, class_id, info, "receiver has no prototype");

@@ -18,12 +18,11 @@ fn copied(stmt: &Stmt) -> Vec<LocalId> {
         match e {
             Expr::Sequence(items) => items.iter().for_each(|e| copies(e, out)),
             Expr::LocalSet(id, value) => {
-                if let Expr::Array(items, _) = value.as_ref() {
-                    if matches!(items.as_slice(), [Expr::IndexGet { object, .. }]
+                if let Expr::Array(items, _) = value.as_ref()
+                    && matches!(items.as_slice(), [Expr::IndexGet { object, .. }]
                         if matches!(object.as_ref(), Expr::LocalGet(from) if from == id))
-                    {
-                        out.push(*id);
-                    }
+                {
+                    out.push(*id);
                 }
             }
             _ => {}

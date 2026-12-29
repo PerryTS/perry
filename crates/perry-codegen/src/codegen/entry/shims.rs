@@ -116,12 +116,10 @@ pub(super) fn collect_entry_env_literals(hir: &HirModule) -> Vec<(String, String
         if let Expr::PutValueSet {
             target, key, value, ..
         } = expr
+            && matches!(target.as_ref(), Expr::ProcessEnv)
+            && let (Expr::String(k), Expr::String(v)) = (key.as_ref(), value.as_ref())
         {
-            if matches!(target.as_ref(), Expr::ProcessEnv) {
-                if let (Expr::String(k), Expr::String(v)) = (key.as_ref(), value.as_ref()) {
-                    out.push((k.clone(), v.clone()));
-                }
-            }
+            out.push((k.clone(), v.clone()));
         }
         if let Expr::PropertySet {
             object,
@@ -129,12 +127,10 @@ pub(super) fn collect_entry_env_literals(hir: &HirModule) -> Vec<(String, String
             value,
             ..
         } = expr
+            && matches!(object.as_ref(), Expr::ProcessEnv)
+            && let Expr::String(v) = value.as_ref()
         {
-            if matches!(object.as_ref(), Expr::ProcessEnv) {
-                if let Expr::String(v) = value.as_ref() {
-                    out.push((property.clone(), v.clone()));
-                }
-            }
+            out.push((property.clone(), v.clone()));
         }
     }
 
@@ -142,10 +138,10 @@ pub(super) fn collect_entry_env_literals(hir: &HirModule) -> Vec<(String, String
         if depth >= 4 {
             return;
         }
-        if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr {
-            if let Expr::Closure { body, .. } = callee.as_ref() {
-                scan(body, out, depth + 1);
-            }
+        if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr
+            && let Expr::Closure { body, .. } = callee.as_ref()
+        {
+            scan(body, out, depth + 1);
         }
     }
 

@@ -350,27 +350,26 @@ fn lower_stmts_list(
         // Pre-unroll (no constant-foldable k), the manual reduction is
         // still a 10 ms win (817c4b56) so we keep it as the default
         // fallback for non-unrolled functions.
-        if !born && !ctx.was_unrolled {
-            if let Some(reduction) =
+        if !born
+            && !ctx.was_unrolled
+            && let Some(reduction) =
                 crate::expr::try_match_channel_reduction(&stmts[..limit], i, ctx.integer_locals)
-            {
-                if ctx.buffer_data_slots.contains_key(&reduction.array_id) {
-                    crate::expr::lower_channel_reduction(
-                        ctx,
-                        &reduction,
-                        &stmts[i..i + reduction.acc_ids.len()],
-                    )?;
-                    let last_lowered_idx = i + reduction.acc_ids.len() - 1;
-                    i += reduction.acc_ids.len();
-                    if emit_shadow_clears && !ctx.block().is_terminated() {
-                        emit_shadow_clears_after_stmt(ctx, last_lowered_idx);
-                    }
-                    if ctx.block().is_terminated() {
-                        break;
-                    }
-                    continue;
-                }
+            && ctx.buffer_data_slots.contains_key(&reduction.array_id)
+        {
+            crate::expr::lower_channel_reduction(
+                ctx,
+                &reduction,
+                &stmts[i..i + reduction.acc_ids.len()],
+            )?;
+            let last_lowered_idx = i + reduction.acc_ids.len() - 1;
+            i += reduction.acc_ids.len();
+            if emit_shadow_clears && !ctx.block().is_terminated() {
+                emit_shadow_clears_after_stmt(ctx, last_lowered_idx);
             }
+            if ctx.block().is_terminated() {
+                break;
+            }
+            continue;
         }
         // #6750 follow-up: masked-window versioning for straight-line runs
         // of scalar statements (bcryptjs ships `_encipher` fully unrolled —
@@ -402,26 +401,24 @@ fn lower_stmts_list(
         // unrolled loop) proves its indices against the length once, at its
         // top, like a loop region does per loop.
 
-        if !born {
-            if let Some(len) = array_pattern::try_lower(ctx, &stmts[i..limit])? {
-                if emit_shadow_clears && !ctx.block().is_terminated() {
-                    for lowered in i..i + len {
-                        emit_shadow_clears_after_stmt(ctx, lowered);
-                    }
+        if !born && let Some(len) = array_pattern::try_lower(ctx, &stmts[i..limit])? {
+            if emit_shadow_clears && !ctx.block().is_terminated() {
+                for lowered in i..i + len {
+                    emit_shadow_clears_after_stmt(ctx, lowered);
                 }
-                i += len;
-                continue;
             }
+            i += len;
+            continue;
         }
         // A run of closure declarations bound in scope slots is born from one
         // table; each declaration is then lowered as usual, minus its birth.
         if !born {
             born_until = i + crate::closure_births::try_lower_let_run(ctx, &stmts[i..limit])?;
         }
-        if i < born_until {
-            if let Stmt::Let { id, .. } = &stmts[i] {
-                ctx.born_let = Some(*id);
-            }
+        if i < born_until
+            && let Stmt::Let { id, .. } = &stmts[i]
+        {
+            ctx.born_let = Some(*id);
         }
         crate::expr::class_guard_memo::before_stmt(ctx, stmts, i);
         crate::expr::map_entry_fusion::before_stmt(ctx, stmts, i);
@@ -431,10 +428,11 @@ fn lower_stmts_list(
         let lowered = lower_stmt(ctx, &stmts[i]);
         ctx.u8_lane_let = None;
         lane_lets.extend(lane_let);
-        if let Stmt::Let { id, .. } = &stmts[i] {
-            if ctx.exact_lane_locals.contains_key(id) && !exact_lets.contains(id) {
-                exact_lets.push(*id);
-            }
+        if let Stmt::Let { id, .. } = &stmts[i]
+            && ctx.exact_lane_locals.contains_key(id)
+            && !exact_lets.contains(id)
+        {
+            exact_lets.push(*id);
         }
         crate::layout_desc::create_families::after_stmt(ctx);
         crate::expr::class_guard_memo::after_stmt(ctx);
@@ -458,10 +456,10 @@ fn lower_stmts_list(
                 ctx.block().store(crate::types::I1, "true", &flag);
             }
         }
-        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
-            if indexed_owner_loop::is_var_head(&stmts[i], next) {
-                ctx.var_heads.insert(*id);
-            }
+        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..]
+            && indexed_owner_loop::is_var_head(&stmts[i], next)
+        {
+            ctx.var_heads.insert(*id);
         }
         region_loop::after_stmt(ctx, &stmts[i]);
         // Representation-selection Phase 2: a TOP-LEVEL `Stmt::Let` of a
@@ -470,12 +468,11 @@ fn lower_stmts_list(
         // sites (at any nesting below later top-level statements, but never
         // inside closures, which get their own empty set) may then match the
         // binding against a `TaPtr` slot. Nested Lets never insert.
-        if emit_shadow_clears {
-            if let Stmt::Let { id, .. } = &stmts[i] {
-                if ctx.spec_ta_bindings.contains_key(id) {
-                    ctx.spec_ta_ready.insert(*id);
-                }
-            }
+        if emit_shadow_clears
+            && let Stmt::Let { id, .. } = &stmts[i]
+            && ctx.spec_ta_bindings.contains_key(id)
+        {
+            ctx.spec_ta_ready.insert(*id);
         }
         // If an earlier statement already terminated the current block
         // (e.g. return in a straight-line sequence), any following statement
@@ -608,38 +605,35 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             // The protocol step already published the record's output. Only
             // the indexed representation needs a transfer here; avoid loading
             // and republishing the same GC edge on every override step.
-            if let perry_hir::Expr::LocalSet(id, value) = e {
-                if let perry_hir::Expr::NativeMethodCall {
+            if let perry_hir::Expr::LocalSet(id, value) = e
+                && let perry_hir::Expr::NativeMethodCall {
                     module,
                     method,
                     args,
                     ..
                 } = value.as_ref()
-                {
-                    if module == "__perry_runtime"
-                        && method == "arrayRecordForValue"
-                        && args.len() == 3
-                        && matches!(args[1], perry_hir::Expr::LocalGet(output) if output == *id)
-                    {
-                        if crate::array_record_stack::has_fused_value(ctx, *id) {
-                            return Ok(());
-                        }
-                        return lower_if(
-                            ctx,
-                            &perry_hir::Expr::Compare {
-                                byte_offset: 0, /*HPOS*/
-                                op: perry_hir::CompareOp::Eq,
-                                left: Box::new(args[0].clone()),
-                                right: Box::new(perry_hir::Expr::Bool(false)),
-                            },
-                            &[Stmt::Expr(perry_hir::Expr::LocalSet(
-                                *id,
-                                Box::new(args[2].clone()),
-                            ))],
-                            None,
-                        );
-                    }
+                && module == "__perry_runtime"
+                && method == "arrayRecordForValue"
+                && args.len() == 3
+                && matches!(args[1], perry_hir::Expr::LocalGet(output) if output == *id)
+            {
+                if crate::array_record_stack::has_fused_value(ctx, *id) {
+                    return Ok(());
                 }
+                return lower_if(
+                    ctx,
+                    &perry_hir::Expr::Compare {
+                        byte_offset: 0, /*HPOS*/
+                        op: perry_hir::CompareOp::Eq,
+                        left: Box::new(args[0].clone()),
+                        right: Box::new(perry_hir::Expr::Bool(false)),
+                    },
+                    &[Stmt::Expr(perry_hir::Expr::LocalSet(
+                        *id,
+                        Box::new(args[2].clone()),
+                    ))],
+                    None,
+                );
             }
             // #10185: the element-shape fast clone's carried-index statements
             // (the recurrence and its trailing write-back) are lowered

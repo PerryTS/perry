@@ -1272,21 +1272,21 @@ pub(crate) fn class_method_bind_length_bytes(class_id: u32, name: &[u8]) -> Opti
     // Static methods: prefer the default-aware spec length recorded by codegen
     // (params before the first default/rest), walking the parent chain; fall
     // back to the raw `CLASS_STATIC_METHODS` param_count otherwise.
-    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read() {
-        if let Some(map) = guard.as_ref() {
-            let mut cid = class_id;
-            let mut depth = 0usize;
-            while cid != 0 && depth < 32 {
-                if let Some(&len) = map.get(&(cid, name.to_vec())) {
-                    return Some(len);
+    if let Ok(guard) = CLASS_STATIC_METHOD_BIND_LENGTHS.read()
+        && let Some(map) = guard.as_ref()
+    {
+        let mut cid = class_id;
+        let mut depth = 0usize;
+        while cid != 0 && depth < 32 {
+            if let Some(&len) = map.get(&(cid, name.to_vec())) {
+                return Some(len);
+            }
+            match get_parent_class_id(cid) {
+                Some(p) if p != 0 && p != cid => {
+                    cid = p;
+                    depth += 1;
                 }
-                match get_parent_class_id(cid) {
-                    Some(p) if p != 0 && p != cid => {
-                        cid = p;
-                        depth += 1;
-                    }
-                    _ => break,
-                }
+                _ => break,
             }
         }
     }

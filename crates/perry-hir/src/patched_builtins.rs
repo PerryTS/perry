@@ -541,10 +541,10 @@ impl<'a> Aliases<'a> {
 
     /// STATICWRITE1: the free holder an expression names, through an alias.
     fn holder(&self, e: &ast::Expr) -> Option<String> {
-        if let ast::Expr::Ident(id) = peel(e) {
-            if let Some(holder) = self.names.get(&self.statics, id) {
-                return Some(holder.clone());
-            }
+        if let ast::Expr::Ident(id) = peel(e)
+            && let Some(holder) = self.names.get(&self.statics, id)
+        {
+            return Some(holder.clone());
         }
         match member_of(e) {
             Some(m) if matches!(peel(&m.obj), ast::Expr::Ident(id) if self.names.get(&self.globals, id).is_some()) => {
@@ -602,27 +602,27 @@ impl Visit for Aliases<'_> {
     only_code!();
     aliases_are_vars!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
-            if let Some(binding) = self.names.binding(&name.id) {
-                if let Some(owner) = prototype_receiver(init) {
-                    self.prototypes.insert(binding, owner);
-                } else if let Some(ns) = namespace_receiver(init) {
-                    self.namespaces.insert(binding, ns);
-                } else if is_global_object(init) {
-                    self.globals.insert(binding, ());
-                } else if let Some(x) = free_holder(init, self.names) {
-                    self.statics.insert(binding, x);
-                }
+        if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init)
+            && let Some(binding) = self.names.binding(&name.id)
+        {
+            if let Some(owner) = prototype_receiver(init) {
+                self.prototypes.insert(binding, owner);
+            } else if let Some(ns) = namespace_receiver(init) {
+                self.namespaces.insert(binding, ns);
+            } else if is_global_object(init) {
+                self.globals.insert(binding, ());
+            } else if let Some(x) = free_holder(init, self.names) {
+                self.statics.insert(binding, x);
             }
         }
         // `const { Buffer: B, crypto } = globalThis`: each name is the holder
         // of that global binding.
-        if let (ast::Pat::Object(o), Some(init)) = (&d.name, &d.init) {
-            if is_global_object(init) {
-                for (key, local) in o.props.iter().filter_map(destructured_name) {
-                    if let Some(binding) = self.names.binding(local) {
-                        self.statics.insert(binding, key);
-                    }
+        if let (ast::Pat::Object(o), Some(init)) = (&d.name, &d.init)
+            && is_global_object(init)
+        {
+            for (key, local) in o.props.iter().filter_map(destructured_name) {
+                if let Some(binding) = self.names.binding(local) {
+                    self.statics.insert(binding, key);
                 }
             }
         }
@@ -999,10 +999,10 @@ impl Visit for Scanner<'_> {
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
         // `delete console.log` / `delete path.join` removes the member.
-        if u.op == ast::UnaryOp::Delete {
-            if let Some(m) = member_of(&u.arg) {
-                self.record_member_target(m);
-            }
+        if u.op == ast::UnaryOp::Delete
+            && let Some(m) = member_of(&u.arg)
+        {
+            self.record_member_target(m);
         }
         u.visit_children_with(self);
     }
@@ -1430,10 +1430,10 @@ impl Visit for EscapeScan<'_> {
     only_code!();
     aliases_are_vars!();
     fn visit_expr(&mut self, e: &ast::Expr) {
-        if let ast::Expr::Ident(id) = e {
-            if is_builtin_namespace(id.sym.as_ref()) {
-                self.out.insert(id.sym.to_string());
-            }
+        if let ast::Expr::Ident(id) = e
+            && is_builtin_namespace(id.sym.as_ref())
+        {
+            self.out.insert(id.sym.to_string());
         }
         // A namespace has its own escape entry (above).
         if matches!(e, ast::Expr::Ident(_) | ast::Expr::Member(_)) && !Self::ns_ident(e) {
@@ -1465,10 +1465,9 @@ impl Visit for EscapeScan<'_> {
                 is_type_only: false,
                 ..
             }) = s
+                && self.aliases.is_alias(id)
             {
-                if self.aliases.is_alias(id) {
-                    self.hand_on(&ast::Expr::Ident(id.clone()));
-                }
+                self.hand_on(&ast::Expr::Ident(id.clone()));
             }
         }
     }

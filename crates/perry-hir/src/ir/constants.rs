@@ -492,44 +492,6 @@ pub fn package_name_for_source_path(source_path: &str) -> Option<String> {
     }
 }
 
-#[cfg(test)]
-mod package_name_tests {
-    use super::package_name_for_source_path as name;
-
-    #[test]
-    fn package_name_from_either_separator() {
-        let some = |s: &str| Some(s.to_string());
-        assert_eq!(
-            name("/repo/node_modules/lodash/lib/index.js"),
-            some("lodash")
-        );
-        assert_eq!(
-            name("/repo/node_modules/@scope/pkg/src/index.js"),
-            some("@scope/pkg")
-        );
-        assert_eq!(
-            name("/repo/node_modules/outer/node_modules/inner/x.js"),
-            some("inner")
-        );
-        assert_eq!(
-            name(r"C:\repo\node_modules\connected-domain\index.js"),
-            some("connected-domain")
-        );
-        assert_eq!(
-            name(r"C:\repo\node_modules\@scope\pkg\index.js"),
-            some("@scope/pkg")
-        );
-        assert_eq!(name("/repo/src/main.ts"), None);
-        assert_eq!(name("/repo/node_modules/@/foo/index.js"), None);
-        assert_eq!(name("/repo/node_modules/"), None);
-        assert_eq!(
-            name("/repo/node_modules/real/my_node_modules/fake/x.js"),
-            some("real")
-        );
-        assert_eq!(name("/repo/my_node_modules/fake/x.js"), None);
-    }
-}
-
 /// Parse the package name out of an import specifier. Mirrors the
 /// `parse_package_specifier` helper in `crates/perry/src/commands/compile/resolve.rs`
 /// but lives here so `is_native_module` doesn't gain a perry-crate dep.
@@ -566,10 +528,10 @@ pub fn is_bare_prefix_only_builtin(specifier: &str) -> bool {
 /// Classify an original import/require spelling rather than an internal key.
 /// Explicit prefix-only builtins cannot be overridden by a same-named package.
 pub fn is_native_module_specifier(specifier: &str) -> bool {
-    if let Some(name) = specifier.strip_prefix("node:") {
-        if is_bare_prefix_only_builtin(name) {
-            return NATIVE_MODULES.contains(&name);
-        }
+    if let Some(name) = specifier.strip_prefix("node:")
+        && is_bare_prefix_only_builtin(name)
+    {
+        return NATIVE_MODULES.contains(&name);
     }
     !is_bare_prefix_only_builtin(specifier) && is_native_module(specifier)
 }
@@ -741,13 +703,13 @@ pub fn determine_module_kind(source: &str, resolved_path: Option<&std::path::Pat
     }
 
     // Check the resolved path extension
-    if let Some(path) = resolved_path {
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            match ext {
-                "ts" | "tsx" => return ModuleKind::NativeCompiled,
-                "js" | "mjs" | "cjs" => return ModuleKind::Interpreted,
-                _ => {}
-            }
+    if let Some(path) = resolved_path
+        && let Some(ext) = path.extension().and_then(|e| e.to_str())
+    {
+        match ext {
+            "ts" | "tsx" => return ModuleKind::NativeCompiled,
+            "js" | "mjs" | "cjs" => return ModuleKind::Interpreted,
+            _ => {}
         }
     }
 
@@ -773,4 +735,42 @@ pub fn current_module_function_location(
     end: u32,
 ) -> Option<super::FunctionSourceLocation> {
     CURRENT_MODULE_SOURCE.with(|slot| slot.borrow().as_ref()?.location(start, end))
+}
+
+#[cfg(test)]
+mod package_name_tests {
+    use super::package_name_for_source_path as name;
+
+    #[test]
+    fn package_name_from_either_separator() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            name("/repo/node_modules/lodash/lib/index.js"),
+            some("lodash")
+        );
+        assert_eq!(
+            name("/repo/node_modules/@scope/pkg/src/index.js"),
+            some("@scope/pkg")
+        );
+        assert_eq!(
+            name("/repo/node_modules/outer/node_modules/inner/x.js"),
+            some("inner")
+        );
+        assert_eq!(
+            name(r"C:\repo\node_modules\connected-domain\index.js"),
+            some("connected-domain")
+        );
+        assert_eq!(
+            name(r"C:\repo\node_modules\@scope\pkg\index.js"),
+            some("@scope/pkg")
+        );
+        assert_eq!(name("/repo/src/main.ts"), None);
+        assert_eq!(name("/repo/node_modules/@/foo/index.js"), None);
+        assert_eq!(name("/repo/node_modules/"), None);
+        assert_eq!(
+            name("/repo/node_modules/real/my_node_modules/fake/x.js"),
+            some("real")
+        );
+        assert_eq!(name("/repo/my_node_modules/fake/x.js"), None);
+    }
 }

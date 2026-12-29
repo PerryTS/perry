@@ -74,7 +74,7 @@ fn r9sites5_rp2_keep_reassigned_param() {
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP2 tj recv={r:?}");
     assert!(
-        r.contains(&"A".to_string()),
+        r.iter().any(|i| i == "A"),
         "RP2 lost the reassigned return: {r:?}"
     );
 }
@@ -89,7 +89,7 @@ fn r9sites5_rp3_keep_arguments_object() {
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP3 tj recv={r:?}");
     assert!(
-        r.contains(&"A".to_string()),
+        r.iter().any(|i| i == "A"),
         "RP3 lost the shared return: {r:?}"
     );
 }
@@ -109,7 +109,7 @@ console.log( g( undefined ).tj, g( b ) === b );
     ));
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP4 tj recv={r:?}");
-    assert!(r.contains(&"C".to_string()), "RP4 lost the default: {r:?}");
+    assert!(r.iter().any(|i| i == "C"), "RP4 lost the default: {r:?}");
 }
 
 // RP5 RED + KEEP: fewer arguments than the position: the result is
@@ -143,7 +143,7 @@ console.log( g( c ).tj );
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP6 tj recv={r:?}");
     assert!(
-        r.contains(&"B".to_string()) && r.contains(&"C".to_string()),
+        r.iter().any(|i| i == "B") && r.iter().any(|i| i == "C"),
         "RP6: {r:?}"
     );
 }
@@ -163,14 +163,14 @@ console.log( x.tj, y.tj, z.tj );
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP7 tj recv={r:?}");
     assert!(
-        !r.contains(&"B".to_string()),
+        !r.iter().any(|i| i == "B"),
         "RP7 async result is the parameter: {r:?}"
     );
     // The generator object reads as its return value in the model whether or
     // not the function is RP-shaped (`h2` returns a local): RP adds nothing.
     assert_eq!(
-        r.contains(&"C".to_string()),
-        r.contains(&"A".to_string()),
+        r.iter().any(|i| i == "C"),
+        r.iter().any(|i| i == "A"),
         "RP7 generator: {r:?}"
     );
 }
@@ -189,7 +189,7 @@ console.log( f( b ).tj );
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP8 tj recv={r:?}");
     assert!(
-        r.contains(&"B".to_string()) && r.contains(&"C".to_string()),
+        r.iter().any(|i| i == "B") && r.iter().any(|i| i == "C"),
         "RP8: {r:?}"
     );
 }
@@ -207,7 +207,7 @@ console.log( o.tj );
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP9 tj recv={r:?}");
     assert!(
-        r.contains(&"B".to_string()),
+        r.iter().any(|i| i == "B"),
         "RP9 lost the returned object: {r:?}"
     );
 }
@@ -223,7 +223,7 @@ console.log( g( b ).tj );
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP10 tj recv={r:?}");
     assert!(
-        r.contains(&"B".to_string()) && r.contains(&"C".to_string()),
+        r.iter().any(|i| i == "B") && r.iter().any(|i| i == "C"),
         "RP10: {r:?}"
     );
 }

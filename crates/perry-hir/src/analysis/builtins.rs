@@ -225,21 +225,6 @@ pub(crate) fn builtin_constructor_length(name: &str) -> Option<u32> {
     Some(len)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::builtin_constructor_length;
-
-    #[test]
-    fn form_data_constructor_has_zero_declared_parameters() {
-        assert_eq!(builtin_constructor_length("FormData"), Some(0));
-    }
-
-    #[test]
-    fn event_target_constructor_has_zero_declared_parameters() {
-        assert_eq!(builtin_constructor_length("EventTarget"), Some(0));
-    }
-}
-
 /// Spec-defined `.length` for callable global function values that lower as
 /// `globalThis.<name>` reads when used as bare values.
 pub(crate) fn builtin_global_function_length(name: &str) -> Option<u32> {
@@ -535,4 +520,19 @@ pub(crate) fn builtin_static_function_length(namespace: &str, member: &str) -> O
         _ => return None,
     };
     Some(len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::builtin_constructor_length;
+
+    #[test]
+    fn form_data_constructor_has_zero_declared_parameters() {
+        assert_eq!(builtin_constructor_length("FormData"), Some(0));
+    }
+
+    #[test]
+    fn event_target_constructor_has_zero_declared_parameters() {
+        assert_eq!(builtin_constructor_length("EventTarget"), Some(0));
+    }
 }
