@@ -667,10 +667,11 @@ impl<'a> Gen<'a> {
                     }
                     // The birth input is `size`, the first operand
                     // (`fill` and `encoding` only fill the bytes).
-                    if owner && i == 0 {
-                        if let TokKind::Obj(tm, _) = self.m.toks[t as usize] {
-                            self.m.ta_birth_input.insert(tm, v);
-                        }
+                    if owner
+                        && i == 0
+                        && let TokKind::Obj(tm, _) = self.m.toks[t as usize]
+                    {
+                        self.m.ta_birth_input.insert(tm, v);
                     }
                     let r = self.m.reason("typed-array source");
                     let ext = self.sync_region();
@@ -777,21 +778,20 @@ impl<'a> Gen<'a> {
                 // The fixed resume boundary writes the public next value
                 // into the step record's third capture before entering its
                 // body. Lowering therefore omits the corresponding body store.
-                if *fixed_state {
-                    if let Expr::Closure {
+                if *fixed_state
+                    && let Expr::Closure {
                         params, captures, ..
                     } = &**obj
-                    {
-                        let value = if params.len() == 1 {
-                            params.first()
-                        } else {
-                            params.get(1)
-                        };
-                        if let (Some(value), Some(&sent)) = (value, captures.get(2)) {
-                            let value = self.local(mi, value.id);
-                            let sent = self.local(mi, sent);
-                            self.m.edge(value, sent);
-                        }
+                {
+                    let value = if params.len() == 1 {
+                        params.first()
+                    } else {
+                        params.get(1)
+                    };
+                    if let (Some(value), Some(&sent)) = (value, captures.get(2)) {
+                        let value = self.local(mi, value.id);
+                        let sent = self.local(mi, sent);
+                        self.m.edge(value, sent);
                     }
                 }
                 // The generator object is its step closure. Its [[Prototype]]

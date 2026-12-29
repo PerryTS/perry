@@ -520,12 +520,11 @@ impl Visit for CensusScanner<'_> {
     /// Class members: the names a class creates (never writes).
     fn visit_class(&mut self, c: &ast::Class) {
         for member in &c.body {
-            if let ast::ClassMember::Method(m) = member {
-                if !m.is_static {
-                    if let Some(k) = prop_name_static(&m.key) {
-                        self.out.methods.insert(k);
-                    }
-                }
+            if let ast::ClassMember::Method(m) = member
+                && !m.is_static
+                && let Some(k) = prop_name_static(&m.key)
+            {
+                self.out.methods.insert(k);
             }
             let key = match member {
                 ast::ClassMember::Method(m) => prop_name_static(&m.key),

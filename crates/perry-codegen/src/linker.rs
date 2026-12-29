@@ -231,10 +231,10 @@ fn write_ll_atomically(ll_path: &Path, ll_text: &str, pid: u32, counter: u64) ->
         // Refresh contents in case a stale hash collision left wrong bytes
         // (vanishingly rare). Same-content rewrite is a no-op for readers that
         // already hold a descriptor open.
-        if let Ok(existing) = fs::read(ll_path) {
-            if existing == ll_text.as_bytes() {
-                return Ok(());
-            }
+        if let Ok(existing) = fs::read(ll_path)
+            && existing == ll_text.as_bytes()
+        {
+            return Ok(());
         }
     }
     let tmp = ll_staging_path(ll_path, pid, counter);
@@ -249,10 +249,10 @@ fn write_ll_atomically(ll_path: &Path, ll_text: &str, pid: u32, counter: u64) ->
             // Another worker won the rename, or dest exists. Prefer dest if it
             // already has the right bytes; otherwise fall back to a direct write.
             let _ = fs::remove_file(&tmp);
-            if let Ok(existing) = fs::read(ll_path) {
-                if existing == ll_text.as_bytes() {
-                    return Ok(());
-                }
+            if let Ok(existing) = fs::read(ll_path)
+                && existing == ll_text.as_bytes()
+            {
+                return Ok(());
             }
             fs::write(ll_path, ll_text.as_bytes())
                 .with_context(|| format!("Failed to write temp .ll file at {}", ll_path.display()))
@@ -1183,7 +1183,7 @@ fn compile_ll_inprocess_in(
         // piece is finished on its own and the pieces are merged.
         Ok(pieces) if pieces.len() > 1 => {
             let obj = finish_native_pieces(pieces, &plan.effective_target, &plan.clang_args)
-                .map_err(|error| retain_failure(error))?;
+                .map_err(retain_failure)?;
             if policy.keep {
                 let _ = fs::create_dir_all(&paths.scratch_dir);
                 if let Err(e) = fs::write(&plan.obj_path, &obj) {
@@ -1216,7 +1216,7 @@ fn compile_ll_inprocess_in(
             }
             fs::write(asm_path, &bytes)
                 .with_context(|| format!("Failed to write {}", asm_path.display()))
-                .map_err(|error| retain_failure(error))?;
+                .map_err(retain_failure)?;
             crate::gc_map::compact_and_assemble(
                 None,
                 &plan.effective_target,
@@ -1224,10 +1224,10 @@ fn compile_ll_inprocess_in(
                 &plan.obj_path,
                 &plan.clang_args,
             )
-            .map_err(|error| retain_failure(error))?;
+            .map_err(retain_failure)?;
             let obj = fs::read(&plan.obj_path)
                 .with_context(|| format!("Failed to read assembled {}", plan.obj_path.display()))
-                .map_err(|error| retain_failure(error))?;
+                .map_err(retain_failure)?;
             if policy.keep {
                 // This arm retains the object too — `compact_and_assemble`
                 // wrote it to `plan.obj_path` and the scratch dir survives
@@ -2066,19 +2066,19 @@ pub fn find_clang() -> Option<PathBuf> {
         candidates.push(candidate);
     }
     for major in (MINIMUM_CLANG_MAJOR..=40).rev() {
-        if let Some(candidate) = which_path(&format!("clang-{major}")) {
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
+        if let Some(candidate) = which_path(&format!("clang-{major}"))
+            && !candidates.contains(&candidate)
+        {
+            candidates.push(candidate);
         }
     }
     // Keep old versioned-only installations discoverable so doctor/compiler
     // can report "too old" instead of the misleading "clang not found".
     for major in (3..MINIMUM_CLANG_MAJOR).rev() {
-        if let Some(candidate) = which_path(&format!("clang-{major}")) {
-            if !candidates.contains(&candidate) {
-                candidates.push(candidate);
-            }
+        if let Some(candidate) = which_path(&format!("clang-{major}"))
+            && !candidates.contains(&candidate)
+        {
+            candidates.push(candidate);
         }
     }
 
@@ -2182,10 +2182,7 @@ fn find_msvc_bundled_clang() -> Option<PathBuf> {
 }
 
 fn which_path(name: &str) -> Option<PathBuf> {
-    let path_var = match env::var_os("PATH") {
-        Some(p) => p,
-        None => return None,
-    };
+    let path_var = env::var_os("PATH")?;
     for dir in env::split_paths(&path_var) {
         let candidate = dir.join(name);
         if candidate.exists() && is_executable(&candidate) {

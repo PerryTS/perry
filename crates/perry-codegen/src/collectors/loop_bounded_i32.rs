@@ -387,10 +387,10 @@ fn collect_const_ints(stmts: &[Stmt], st: &mut State) {
         if mutable {
             return;
         }
-        if let Some(v) = init.and_then(integer_literal) {
-            if fits_i32(v) {
-                candidates.insert(id, v);
-            }
+        if let Some(v) = init.and_then(integer_literal)
+            && fits_i32(v)
+        {
+            candidates.insert(id, v);
         }
     });
     if candidates.is_empty() {

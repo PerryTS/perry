@@ -201,7 +201,7 @@ fn key2_f3_three_object_part_is_split() {
     );
     dump("F3", &pf);
     let y = recv(&pf, "y");
-    assert!(y.contains(&"W".to_string()), "F3 y: {y:?}");
+    assert!(y.iter().any(|i| i == "W"), "F3 y: {y:?}");
     assert!(!y.iter().any(|r| r == "V" || r == "U"), "F3 y: {y:?}");
 }
 
@@ -214,7 +214,7 @@ fn key2_k1_unknown_subject_stays_unknown() {
     ] {
         let r = is_const("ab", e);
         assert!(
-            r.contains(&"A".to_string()) && r.contains(&"B".to_string()),
+            r.iter().any(|i| i == "A") && r.iter().any(|i| i == "B"),
             "K1 {e}: {r:?}"
         );
     }

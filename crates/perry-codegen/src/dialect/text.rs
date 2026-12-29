@@ -303,10 +303,10 @@ pub(super) fn add_enum_attr(ctx: &Context, func: FunctionValue<'_>, name: &str) 
 }
 
 pub(super) fn set_alignment_if_any(inst: Option<InstructionValue<'_>>, rest: &str) {
-    if let (Some(inst), Some(idx)) = (inst, rest.rfind(", align ")) {
-        if let Ok(align) = rest[idx + ", align ".len()..].trim().parse::<u32>() {
-            let _ = inst.set_alignment(align);
-        }
+    if let (Some(inst), Some(idx)) = (inst, rest.rfind(", align "))
+        && let Ok(align) = rest[idx + ", align ".len()..].trim().parse::<u32>()
+    {
+        let _ = inst.set_alignment(align);
     }
 }
 

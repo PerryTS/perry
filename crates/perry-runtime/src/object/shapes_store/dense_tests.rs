@@ -42,7 +42,7 @@ fn page_boundary_keeps_partial_page_and_a_slab_without_generations_never_reuses_
         .publish_dynamic(ShapeId(SHAPE_ID_BASE + 6), record())
         .unwrap();
     let start = first.word.row().0;
-    assert!(start >= NATIVE_LAYOUT_ROWS && start % super::DYNAMIC_CHUNK_ROWS == 0);
+    assert!(start >= NATIVE_LAYOUT_ROWS && start.is_multiple_of(super::DYNAMIC_CHUNK_ROWS));
     assert_eq!(second.word.row().0, start + 1);
     slab.remove(first.identity).unwrap();
     assert!(slab.region.committed_bytes() != 0);

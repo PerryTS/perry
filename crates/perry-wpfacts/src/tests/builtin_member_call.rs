@@ -26,8 +26,7 @@ fn m_site(body: &str) -> Verdict {
     let s = pf
         .sites
         .iter()
-        .filter(|s| s.key == "m" && s.is_call)
-        .last()
+        .rfind(|s| s.key == "m" && s.is_call)
         .unwrap_or_else(|| panic!("no .m() call\n{}", pf.dump_text()));
     s.verdict.clone()
 }

@@ -15,10 +15,10 @@ fn run(src: &str) -> (perry_hir::Module, ProgramFacts) {
 fn binding(hir: &perry_hir::Module, name: &str) -> u32 {
     let mut found = None;
     perry_hir::tdz_check::for_each_stmt_deep(&hir.init, &mut |s| {
-        if let perry_hir::Stmt::Let { id, name: n, .. } = s {
-            if n == name {
-                found = Some(*id);
-            }
+        if let perry_hir::Stmt::Let { id, name: n, .. } = s
+            && n == name
+        {
+            found = Some(*id);
         }
     });
     found.unwrap()

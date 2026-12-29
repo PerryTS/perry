@@ -909,10 +909,10 @@ pub(super) fn call_method(
 }
 
 fn emit_via_method(target: f64, args: &[f64]) {
-    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none() {
-        if let Some((event, rest)) = args.split_first() {
-            let _ = emit_stream_event(target, *event, rest);
-        }
+    if call_method(target, crate::runtime_state_key!(b"emit"), args).is_none()
+        && let Some((event, rest)) = args.split_first()
+    {
+        let _ = emit_stream_event(target, *event, rest);
     }
 }
 

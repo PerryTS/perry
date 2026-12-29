@@ -334,11 +334,11 @@ pub(crate) fn is_bound(env: f64, name: &str) -> bool {
             roots_truncate(cur_idx);
             return true;
         }
-        if let Some(bindings) = env_object_bindings(root_get(cur_idx)) {
-            if object_env_has_binding(root_get(cur_idx), bindings, name) {
-                roots_truncate(cur_idx);
-                return true;
-            }
+        if let Some(bindings) = env_object_bindings(root_get(cur_idx))
+            && object_env_has_binding(root_get(cur_idx), bindings, name)
+        {
+            roots_truncate(cur_idx);
+            return true;
         }
         match env_parent(root_get(cur_idx)) {
             Some(p) => root_set(cur_idx, p),

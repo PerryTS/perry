@@ -85,13 +85,12 @@ pub(super) fn packed_f64_range_loop_invariant_global_reads(
         written_local: Option<u32>,
         globals: &mut std::collections::BTreeSet<u32>,
     ) {
-        if let Expr::LocalGet(id) = expr {
-            if Some(*id) != written_local
-                && !ctx.locals.contains_key(id)
-                && ctx.module_globals.contains_key(id)
-            {
-                globals.insert(*id);
-            }
+        if let Expr::LocalGet(id) = expr
+            && Some(*id) != written_local
+            && !ctx.locals.contains_key(id)
+            && ctx.module_globals.contains_key(id)
+        {
+            globals.insert(*id);
         }
         perry_hir::walker::walk_expr_children(expr, &mut |child| {
             walk(ctx, child, written_local, globals);
@@ -362,8 +361,8 @@ fn packed_f64_range_loop_dense_stmts_collect(
                 ) {
                     return false;
                 }
-                if let Some(else_branch) = else_branch {
-                    if !packed_f64_range_loop_dense_stmts_collect(
+                if let Some(else_branch) = else_branch
+                    && !packed_f64_range_loop_dense_stmts_collect(
                         ctx,
                         else_branch,
                         counter_id,
@@ -371,9 +370,9 @@ fn packed_f64_range_loop_dense_stmts_collect(
                         accesses,
                         written,
                         pending_accumulators,
-                    ) {
-                        return false;
-                    }
+                    )
+                {
+                    return false;
                 }
             }
             // `break` / `continue` stay rejected here: dense mode's guarantee

@@ -624,10 +624,10 @@ pub extern "C" fn js_arraylike_splice(recv: f64, args_ptr: *const f64, count: i3
     // `al_set_length` tail reads the masked handle id as a raw ObjectHeader
     // address, and its proxy deletes don't throw on a refusing trap
     // (DeletePropertyOrThrow).
-    if crate::proxy_hooks::proxy_is_proxy(o) != 0 {
-        if let Some(r) = super::push_pop::proxy_array_mutator(o, "splice", args_ptr, count) {
-            return r;
-        }
+    if crate::proxy_hooks::proxy_is_proxy(o) != 0
+        && let Some(r) = super::push_pop::proxy_array_mutator(o, "splice", args_ptr, count)
+    {
+        return r;
     }
     let arr = as_real_array(o);
     if !arr.is_null() {

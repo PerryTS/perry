@@ -65,10 +65,10 @@ fn proofs(body: &str) -> Vec<i64> {
             continue;
         };
         let (_, mask) = a.1.rsplit_once(", ").unwrap();
-        if c.1 == format!("{}, {mask}", a.0) {
-            if let Ok(m) = mask.parse() {
-                out.push(m);
-            }
+        if c.1 == format!("{}, {mask}", a.0)
+            && let Ok(m) = mask.parse()
+        {
+            out.push(m);
         }
     }
     out

@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn materialized_value_reads_the_live_array_after_growth() {
         let _guard = crate::gc::GcSuppressScope::new();
-        let input = format!("[{}]", vec![r#"{"id":1}"#; 12].join(","));
+        let input = format!("[{}]", [r#"{"id":1}"#; 12].join(","));
         unsafe {
             let hdr = fixture(input.as_bytes());
             let served = lazy_get(hdr, 5);

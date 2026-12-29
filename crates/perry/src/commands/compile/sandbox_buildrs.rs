@@ -108,12 +108,12 @@ fn sandbox_enabled() -> bool {
 /// we need an absolute path. Falls back to `"cargo"` if `which`
 /// fails (lets the OS produce a clearer error than us swallowing it).
 fn which_cargo() -> std::path::PathBuf {
-    if let Ok(output) = Command::new("which").arg("cargo").output() {
-        if output.status.success() {
-            let trimmed = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !trimmed.is_empty() {
-                return std::path::PathBuf::from(trimmed);
-            }
+    if let Ok(output) = Command::new("which").arg("cargo").output()
+        && output.status.success()
+    {
+        let trimmed = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(trimmed);
         }
     }
     std::path::PathBuf::from("cargo")

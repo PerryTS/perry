@@ -254,12 +254,12 @@ impl ModuleState {
                 let reason = profile_rejection(compiler, profile)
                     .or_else(|| (modules.len() != 1).then_some("duplicate_module"))
                     .or_else(|| identity_rejection(&module.identity, &state.identity));
-                if module.sites.is_empty() {
-                    if let Some(reason) = reason {
-                        state
-                            .decisions
-                            .push(module_rejection(&state.identity.module, reason));
-                    }
+                if module.sites.is_empty()
+                    && let Some(reason) = reason
+                {
+                    state
+                        .decisions
+                        .push(module_rejection(&state.identity.module, reason));
                 }
                 let mut seen = BTreeSet::new();
                 let duplicates: BTreeSet<_> = module

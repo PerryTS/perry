@@ -139,10 +139,9 @@ pub(super) fn read_app_metadata(
         && perry_toml
             .and_then(|doc| toml_string(doc, "project", "version"))
             .is_none_or(|version| version.trim().is_empty())
+        && let Some(version) = package_version_from_input(input)
     {
-        if let Some(version) = package_version_from_input(input) {
-            metadata.version = version;
-        }
+        metadata.version = version;
     }
 
     metadata.bundle_id = cli_bundle_id
@@ -222,6 +221,38 @@ pub(super) fn rust_target_triple(target: Option<&str>) -> Option<&'static str> {
         // Standalone WASI (#11375): the runtime archive is built for this triple.
         Some(t) => Flavour::from_target(t).map(Flavour::triple),
         _ => None,
+    }
+}
+
+/// Source identity belongs to every module; process and provider setup belongs
+/// only to the program entry.
+pub(super) fn for_module(
+    app: &perry_codegen::AppMetadata,
+    path: &std::path::Path,
+    is_entry: bool,
+    output_type: &str,
+    native_provider_installs: &[String],
+    imported_const_owners: Vec<(String, String)>,
+    may_take_uncaught: bool,
+) -> perry_codegen::AppMetadata {
+    perry_codegen::AppMetadata {
+        module_source_path: Some(path.to_string_lossy().into_owned()),
+        entry_source_path: (is_entry && output_type == "executable")
+            .then(|| path.to_string_lossy().into_owned()),
+        entry_declared_esm: is_entry
+            .then(|| {
+                super::cjs_wrap::declared_module_format_is_esm(path)
+                    .or_else(|| super::cjs_wrap::module_syntax_is_esm(path))
+            })
+            .flatten(),
+        native_provider_installs: if is_entry {
+            native_provider_installs.to_vec()
+        } else {
+            Vec::new()
+        },
+        imported_const_owners,
+        may_take_uncaught: is_entry && may_take_uncaught,
+        ..app.clone()
     }
 }
 
@@ -458,37 +489,5 @@ app_group = "group.com.example.fallback"
         // Non-Linux target + musl, and unknown libc, are hard errors.
         assert!(apply_libc_to_target(Some("windows".into()), Some("musl")).is_err());
         assert!(apply_libc_to_target(Some("linux".into()), Some("uclibc")).is_err());
-    }
-}
-
-/// Source identity belongs to every module; process and provider setup belongs
-/// only to the program entry.
-pub(super) fn for_module(
-    app: &perry_codegen::AppMetadata,
-    path: &std::path::Path,
-    is_entry: bool,
-    output_type: &str,
-    native_provider_installs: &[String],
-    imported_const_owners: Vec<(String, String)>,
-    may_take_uncaught: bool,
-) -> perry_codegen::AppMetadata {
-    perry_codegen::AppMetadata {
-        module_source_path: Some(path.to_string_lossy().into_owned()),
-        entry_source_path: (is_entry && output_type == "executable")
-            .then(|| path.to_string_lossy().into_owned()),
-        entry_declared_esm: is_entry
-            .then(|| {
-                super::cjs_wrap::declared_module_format_is_esm(path)
-                    .or_else(|| super::cjs_wrap::module_syntax_is_esm(path))
-            })
-            .flatten(),
-        native_provider_installs: if is_entry {
-            native_provider_installs.to_vec()
-        } else {
-            Vec::new()
-        },
-        imported_const_owners,
-        may_take_uncaught: is_entry && may_take_uncaught,
-        ..app.clone()
     }
 }

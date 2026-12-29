@@ -10,8 +10,8 @@ unsafe extern "C" {
 }
 
 thread_local! {
-    static PENDING_CONFIG: RefCell<Option<AppConfig>> = RefCell::new(None);
-    static PENDING_BODY: RefCell<Option<i64>> = RefCell::new(None);
+    static PENDING_CONFIG: RefCell<Option<AppConfig>> = const { RefCell::new(None) };
+    static PENDING_BODY: RefCell<Option<i64>> = const { RefCell::new(None) };
     static RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -131,28 +131,28 @@ fn attach_root_to_activity() {
             root_handle,
         );
     }
-    if root_handle > 0 {
-        if let Some(root_ref) = widgets::get_widget(root_handle) {
-            jni_bridge::with_env(|env| {
-                let root_obj = root_ref.as_obj();
-                let bridge_class =
-                    jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
-                let bridge_cls: &jni::objects::JClass = &bridge_class;
-                let _ = env.call_static_method(
-                    bridge_cls,
-                    jni::jni_str!("setContentView"),
-                    jni::jni_sig!("(Landroid/view/View;)V"),
-                    &[JValue::Object(root_obj)],
+    if root_handle > 0
+        && let Some(root_ref) = widgets::get_widget(root_handle)
+    {
+        jni_bridge::with_env(|env| {
+            let root_obj = root_ref.as_obj();
+            let bridge_class =
+                jni_bridge::with_cache(|c| env.new_local_ref(&c.perry_bridge_class).unwrap());
+            let bridge_cls: &jni::objects::JClass = &bridge_class;
+            let _ = env.call_static_method(
+                bridge_cls,
+                jni::jni_str!("setContentView"),
+                jni::jni_sig!("(Landroid/view/View;)V"),
+                &[JValue::Object(root_obj)],
+            );
+            unsafe {
+                __android_log_print(
+                    3,
+                    b"PerryApp\0".as_ptr(),
+                    b"attach_root_to_activity: setContentView called\0".as_ptr(),
                 );
-                unsafe {
-                    __android_log_print(
-                        3,
-                        b"PerryApp\0".as_ptr(),
-                        b"attach_root_to_activity: setContentView called\0".as_ptr(),
-                    );
-                }
-            })
-        }
+            }
+        })
     }
 }
 
@@ -297,8 +297,8 @@ unsafe extern "C" {
 }
 
 thread_local! {
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
-    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = RefCell::new(None);
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<f64>> = const { RefCell::new(None) };
 }
 
 /// Set a repeating timer via PerryBridge.setTimer.

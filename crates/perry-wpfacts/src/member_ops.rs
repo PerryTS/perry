@@ -256,10 +256,10 @@ pub(crate) fn class(e: &Expr) -> Op {
         Expr::CryptoMd5 { .. } => Op::Internal("crypto", "md5"),
         Expr::CryptoRandomBytes { .. } => Op::Static("crypto", "randomBytes"),
         Expr::CryptoRandomFillSync { .. } => Op::Static("crypto", "randomFillSync"),
-        Expr::CryptoRandomUUID { .. } => Op::Static("crypto", "randomUUID"),
-        Expr::CryptoRandomUUIDv7 { .. } => Op::Internal("crypto", "randomUUIDv7"),
+        Expr::CryptoRandomUUID => Op::Static("crypto", "randomUUID"),
+        Expr::CryptoRandomUUIDv7 => Op::Internal("crypto", "randomUUIDv7"),
         Expr::CryptoSha256 { .. } => Op::Internal("crypto", "sha256"),
-        Expr::DateNow { .. } => Op::Static("Date", "now"),
+        Expr::DateNow => Op::Static("Date", "now"),
         Expr::DateParse { .. } => Op::Static("Date", "parse"),
         Expr::DateUtc { .. } => Op::Static("Date", "UTC"),
         Expr::DecodeURI { .. } => Op::Static("globalThis", "decodeURI"),
@@ -319,7 +319,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         Expr::MathMin { .. } => Op::Static("Math", "min"),
         Expr::MathMinSpread { .. } => Op::Static("Math", "min"),
         Expr::MathPow { .. } => Op::Static("Math", "pow"),
-        Expr::MathRandom { .. } => Op::Static("Math", "random"),
+        Expr::MathRandom => Op::Static("Math", "random"),
         Expr::MathRound { .. } => Op::Static("Math", "round"),
         Expr::MathSign { .. } => Op::Static("Math", "sign"),
         Expr::MathSin { .. } => Op::Static("Math", "sin"),
@@ -358,32 +358,32 @@ pub(crate) fn class(e: &Expr) -> Op {
         Expr::ObjectSeal { .. } => Op::Static("Object", "seal"),
         Expr::ObjectSetPrototypeOf { .. } => Op::Static("Object", "setPrototypeOf"),
         Expr::ObjectValues { .. } => Op::Static("Object", "values"),
-        Expr::OsArch { .. } => Op::Static("os", "arch"),
-        Expr::OsAvailableParallelism { .. } => Op::Static("os", "availableParallelism"),
-        Expr::OsCpus { .. } => Op::Static("os", "cpus"),
-        Expr::OsDevNull { .. } => Op::Static("os", "devNull"),
-        Expr::OsEndianness { .. } => Op::Static("os", "endianness"),
-        Expr::OsEOL { .. } => Op::Static("os", "EOL"),
-        Expr::OsFreemem { .. } => Op::Static("os", "freemem"),
-        Expr::OsHomedir { .. } => Op::Static("os", "homedir"),
-        Expr::OsHostname { .. } => Op::Static("os", "hostname"),
-        Expr::OsLoadavg { .. } => Op::Static("os", "loadavg"),
-        Expr::OsMachine { .. } => Op::Static("os", "machine"),
-        Expr::OsNetworkInterfaces { .. } => Op::Static("os", "networkInterfaces"),
-        Expr::OsPlatform { .. } => Op::Static("os", "platform"),
-        Expr::OsRelease { .. } => Op::Static("os", "release"),
-        Expr::OsTmpdir { .. } => Op::Static("os", "tmpdir"),
-        Expr::OsTotalmem { .. } => Op::Static("os", "totalmem"),
-        Expr::OsType { .. } => Op::Static("os", "type"),
-        Expr::OsUptime { .. } => Op::Static("os", "uptime"),
-        Expr::OsUserInfo { .. } => Op::Static("os", "userInfo"),
-        Expr::OsUserInfoBuffer { .. } => Op::Static("os", "userInfo"),
-        Expr::OsVersion { .. } => Op::Static("os", "version"),
+        Expr::OsArch => Op::Static("os", "arch"),
+        Expr::OsAvailableParallelism => Op::Static("os", "availableParallelism"),
+        Expr::OsCpus => Op::Static("os", "cpus"),
+        Expr::OsDevNull => Op::Static("os", "devNull"),
+        Expr::OsEndianness => Op::Static("os", "endianness"),
+        Expr::OsEOL => Op::Static("os", "EOL"),
+        Expr::OsFreemem => Op::Static("os", "freemem"),
+        Expr::OsHomedir => Op::Static("os", "homedir"),
+        Expr::OsHostname => Op::Static("os", "hostname"),
+        Expr::OsLoadavg => Op::Static("os", "loadavg"),
+        Expr::OsMachine => Op::Static("os", "machine"),
+        Expr::OsNetworkInterfaces => Op::Static("os", "networkInterfaces"),
+        Expr::OsPlatform => Op::Static("os", "platform"),
+        Expr::OsRelease => Op::Static("os", "release"),
+        Expr::OsTmpdir => Op::Static("os", "tmpdir"),
+        Expr::OsTotalmem => Op::Static("os", "totalmem"),
+        Expr::OsType => Op::Static("os", "type"),
+        Expr::OsUptime => Op::Static("os", "uptime"),
+        Expr::OsUserInfo => Op::Static("os", "userInfo"),
+        Expr::OsUserInfoBuffer => Op::Static("os", "userInfo"),
+        Expr::OsVersion => Op::Static("os", "version"),
         Expr::ParseFloat { .. } => Op::Static("globalThis", "parseFloat"),
         Expr::ParseInt { .. } => Op::Static("globalThis", "parseInt"),
         Expr::PathBasename { .. } => Op::Static("path", "basename"),
         Expr::PathBasenameExt { .. } => Op::Static("path", "basename"),
-        Expr::PathDelimiter { .. } => Op::Static("path", "delimiter"),
+        Expr::PathDelimiter => Op::Static("path", "delimiter"),
         Expr::PathDirname { .. } => Op::Static("path", "dirname"),
         Expr::PathExtname { .. } => Op::Static("path", "extname"),
         Expr::PathFormat { .. } => Op::Static("path", "format"),
@@ -395,58 +395,58 @@ pub(crate) fn class(e: &Expr) -> Op {
         Expr::PathRelative { .. } => Op::Static("path", "relative"),
         Expr::PathResolve { .. } => Op::Static("path", "resolve"),
         Expr::PathResolveJoin { .. } => Op::Static("path", "resolve"),
-        Expr::PathSep { .. } => Op::Static("path", "sep"),
+        Expr::PathSep => Op::Static("path", "sep"),
         Expr::PathToNamespacedPath { .. } => Op::Static("path", "toNamespacedPath"),
         Expr::PathWin32 { .. } => Op::Static("path", "win32"),
         Expr::PathWin32Join { .. } => Op::Static("path.win32", "join"),
-        Expr::PerformanceNow { .. } => Op::Static("performance", "now"),
-        Expr::ProcessAbort { .. } => Op::Static("process", "abort"),
-        Expr::ProcessActiveResourcesInfo { .. } => Op::Static("process", "getActiveResourcesInfo"),
-        Expr::ProcessArgv { .. } => Op::Static("process", "argv"),
-        Expr::ProcessAvailableMemory { .. } => Op::Static("process", "availableMemory"),
+        Expr::PerformanceNow => Op::Static("performance", "now"),
+        Expr::ProcessAbort => Op::Static("process", "abort"),
+        Expr::ProcessActiveResourcesInfo => Op::Static("process", "getActiveResourcesInfo"),
+        Expr::ProcessArgv => Op::Static("process", "argv"),
+        Expr::ProcessAvailableMemory => Op::Static("process", "availableMemory"),
         Expr::ProcessChdir { .. } => Op::Static("process", "chdir"),
-        Expr::ProcessConstrainedMemory { .. } => Op::Static("process", "constrainedMemory"),
+        Expr::ProcessConstrainedMemory => Op::Static("process", "constrainedMemory"),
         Expr::ProcessCpuUsage { .. } => Op::Static("process", "cpuUsage"),
-        Expr::ProcessCwd { .. } => Op::Static("process", "cwd"),
+        Expr::ProcessCwd => Op::Static("process", "cwd"),
         Expr::ProcessEmitWarning { .. } => Op::Static("process", "emitWarning"),
-        Expr::ProcessEnv { .. } => Op::Static("process", "env"),
+        Expr::ProcessEnv => Op::Static("process", "env"),
         Expr::ProcessExit { .. } => Op::Static("process", "exit"),
         Expr::ProcessHrtime { .. } => Op::Static("process", "hrtime"),
-        Expr::ProcessHrtimeBigint { .. } => Op::Static("process.hrtime", "bigint"),
+        Expr::ProcessHrtimeBigint => Op::Static("process.hrtime", "bigint"),
         Expr::ProcessKill { .. } => Op::Static("process", "kill"),
-        Expr::ProcessMemoryUsage { .. } => Op::Static("process", "memoryUsage"),
+        Expr::ProcessMemoryUsage => Op::Static("process", "memoryUsage"),
         Expr::ProcessNextTick { .. } => Op::Static("process", "nextTick"),
         Expr::ProcessOn { .. } => Op::Static("process", "on"),
         Expr::ProcessOnce { .. } => Op::Static("process", "once"),
-        Expr::ProcessPid { .. } => Op::Static("process", "pid"),
+        Expr::ProcessPid => Op::Static("process", "pid"),
         Expr::ProcessPosixCredential(k) => Op::Static("process", match k {
             perry_hir::PosixCredentialKind::Uid => "getuid",
             perry_hir::PosixCredentialKind::Euid => "geteuid",
             perry_hir::PosixCredentialKind::Gid => "getgid",
             perry_hir::PosixCredentialKind::Egid => "getegid",
         }),
-        Expr::ProcessPpid { .. } => Op::Static("process", "ppid"),
-        Expr::ProcessResourceUsage { .. } => Op::Static("process", "resourceUsage"),
+        Expr::ProcessPpid => Op::Static("process", "ppid"),
+        Expr::ProcessResourceUsage => Op::Static("process", "resourceUsage"),
         Expr::ProcessSetTitle { .. } => Op::Static("process", "title"),
-        Expr::ProcessStderr { .. } => Op::Static("process", "stderr"),
-        Expr::ProcessStderrIsTTY { .. } => Op::Static("process.stderr", "isTTY"),
-        Expr::ProcessStdin { .. } => Op::Static("process", "stdin"),
-        Expr::ProcessStdinIsTTY { .. } => Op::Static("process.stdin", "isTTY"),
+        Expr::ProcessStderr => Op::Static("process", "stderr"),
+        Expr::ProcessStderrIsTTY => Op::Static("process.stderr", "isTTY"),
+        Expr::ProcessStdin => Op::Static("process", "stdin"),
+        Expr::ProcessStdinIsTTY => Op::Static("process.stdin", "isTTY"),
         Expr::ProcessStdinLifecycle { .. } => Op::Internal("process.stdin", "stdinLifecycle"),
         Expr::ProcessStdinOn { .. } => Op::Static("process.stdin", "on"),
         Expr::ProcessStdinRemoveListener { .. } => Op::Static("process.stdin", "removeListener"),
         Expr::ProcessStdinSetRawMode { .. } => Op::Static("process.stdin", "setRawMode"),
-        Expr::ProcessStdout { .. } => Op::Static("process", "stdout"),
-        Expr::ProcessStdoutColumns { .. } => Op::Static("process.stdout", "columns"),
-        Expr::ProcessStdoutIsTTY { .. } => Op::Static("process.stdout", "isTTY"),
+        Expr::ProcessStdout => Op::Static("process", "stdout"),
+        Expr::ProcessStdoutColumns => Op::Static("process.stdout", "columns"),
+        Expr::ProcessStdoutIsTTY => Op::Static("process.stdout", "isTTY"),
         Expr::ProcessStdoutOn { .. } => Op::Static("process.stdout", "on"),
-        Expr::ProcessStdoutRows { .. } => Op::Static("process.stdout", "rows"),
+        Expr::ProcessStdoutRows => Op::Static("process.stdout", "rows"),
         Expr::ProcessThreadCpuUsage { .. } => Op::Static("process", "threadCpuUsage"),
-        Expr::ProcessTitle { .. } => Op::Static("process", "title"),
+        Expr::ProcessTitle => Op::Static("process", "title"),
         Expr::ProcessUmask { .. } => Op::Static("process", "umask"),
-        Expr::ProcessUptime { .. } => Op::Static("process", "uptime"),
-        Expr::ProcessVersion { .. } => Op::Static("process", "version"),
-        Expr::ProcessVersions { .. } => Op::Static("process", "versions"),
+        Expr::ProcessUptime => Op::Static("process", "uptime"),
+        Expr::ProcessVersion => Op::Static("process", "version"),
+        Expr::ProcessVersions => Op::Static("process", "versions"),
         Expr::QueueMicrotask { .. } => Op::Static("globalThis", "queueMicrotask"),
         Expr::ReflectApply { .. } => Op::Static("Reflect", "apply"),
         Expr::ReflectConstruct { .. } => Op::Static("Reflect", "construct"),
@@ -523,8 +523,8 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::MapKeys { .. }
         | Expr::MapSize { .. }
         | Expr::MapValues { .. }
-        | Expr::RegExpExecGroups { .. }
-        | Expr::RegExpExecIndex { .. }
+        | Expr::RegExpExecGroups
+        | Expr::RegExpExecIndex
         | Expr::SetClear { .. }
         | Expr::SetSize { .. }
         | Expr::SetValues { .. }
@@ -579,7 +579,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::WebAssemblyCallExport { .. } => Op::Unstated,
         Expr::AggregateErrorNew { .. }
         | Expr::Array { .. }
-        | Expr::ArrayIterationPatched { .. }
+        | Expr::ArrayIterationPatched
         | Expr::ArrayLikeMethod { .. }
         | Expr::ArraySpread { .. }
         | Expr::AsyncFirstCall { .. }
@@ -614,7 +614,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::Closure { .. }
         | Expr::Compare { .. }
         | Expr::Conditional { .. }
-        | Expr::CurrentStepClosure { .. }
+        | Expr::CurrentStepClosure
         | Expr::DateNew { .. }
         | Expr::Delete { .. }
         | Expr::DynamicImport { .. }
@@ -636,7 +636,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::GetIterator { .. }
         | Expr::GlobalGet { .. }
         | Expr::GlobalSet { .. }
-        | Expr::GlobalThisExpr { .. }
+        | Expr::GlobalThisExpr
         | Expr::I18nString { .. }
         | Expr::ImportMetaUrl { .. }
         | Expr::In { .. }
@@ -646,8 +646,8 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::InstanceOf { .. }
         | Expr::Integer { .. }
         | Expr::IteratorToArray { .. }
-        | Expr::IterResultGetDone { .. }
-        | Expr::IterResultGetValue { .. }
+        | Expr::IterResultGetDone
+        | Expr::IterResultGetValue
         | Expr::IterResultSet { .. }
         | Expr::JsCallFunction { .. }
         | Expr::JsCallMethod { .. }
@@ -660,15 +660,15 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::JsNewFromHandle { .. }
         | Expr::JsSetProperty { .. }
         | Expr::LinkGeneratorPrototype { .. }
-        | Expr::LiteralChunkObject { .. }
+        | Expr::LiteralChunkObject
         | Expr::LiteralChunks { .. }
         | Expr::LiteralSlotInit { .. }
         | Expr::LocalGet { .. }
         | Expr::LocalSet { .. }
         | Expr::Logical { .. }
-        | Expr::MapNew { .. }
+        | Expr::MapNew
         | Expr::MapNewFromArray { .. }
-        | Expr::ModuleTopThis { .. }
+        | Expr::ModuleTopThis
         | Expr::NamespacePatched { .. }
         | Expr::NativeArenaAlloc { .. }
         | Expr::NativeArenaDispose { .. }
@@ -680,8 +680,8 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::New { .. }
         | Expr::NewDynamic { .. }
         | Expr::NewDynamicSpread { .. }
-        | Expr::NewTarget { .. }
-        | Expr::Null { .. }
+        | Expr::NewTarget
+        | Expr::Null
         | Expr::Number { .. }
         | Expr::NumberCoerce { .. }
         | Expr::Object { .. }
@@ -697,7 +697,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::PrivateBrandCheck { .. }
         | Expr::PrivateGuard { .. }
         | Expr::PrivateLexicalBrand { .. }
-        | Expr::PrivateLexicalBrandPop { .. }
+        | Expr::PrivateLexicalBrandPop
         | Expr::PrivateLexicalBrandPush { .. }
         | Expr::PropertyGet { .. }
         | Expr::PropertySet { .. }
@@ -727,7 +727,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::ScopedTemp { .. }
         | Expr::Sequence { .. }
         | Expr::SetFunctionPrototype { .. }
-        | Expr::SetNew { .. }
+        | Expr::SetNew
         | Expr::SetNewFromArray { .. }
         | Expr::StaticFieldGet { .. }
         | Expr::StaticFieldSet { .. }
@@ -747,8 +747,8 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::TemplateRaw { .. }
         | Expr::TemplateStringCoerce { .. }
         | Expr::TextDecoderNew { .. }
-        | Expr::TextEncoderNew { .. }
-        | Expr::This { .. }
+        | Expr::TextEncoderNew
+        | Expr::This
         | Expr::ThisProvenClass { .. }
         | Expr::TypedArrayNew { .. }
         | Expr::TypeErrorNew { .. }
@@ -758,7 +758,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::Uint8ArrayNew { .. }
         | Expr::Uint8ArraySet { .. }
         | Expr::Unary { .. }
-        | Expr::Undefined { .. }
+        | Expr::Undefined
         | Expr::Update { .. }
         | Expr::UrlNew { .. }
         | Expr::UrlPatternNew { .. }

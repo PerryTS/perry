@@ -94,10 +94,10 @@ pub(crate) fn enter_function(
 }
 
 pub(crate) fn exit_function(ctx: &mut LoweringContext) {
-    if let Some((id, _)) = ctx.dynamic_eval_scopes.pop() {
-        if id != LocalId::MAX {
-            ctx.pop_with_env();
-        }
+    if let Some((id, _)) = ctx.dynamic_eval_scopes.pop()
+        && id != LocalId::MAX
+    {
+        ctx.pop_with_env();
     }
 }
 

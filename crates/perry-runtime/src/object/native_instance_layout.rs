@@ -203,11 +203,11 @@ unsafe fn derived_layout_entry(proto: u64) -> Option<LayoutEntry> {
             return None;
         }
         let meta = crate::meta_read!(crate::meta_obj_from_type!(obj as *mut _, header.obj_type));
-        if !meta.is_null() {
-            if let Some(entry) = instance_layout_of_prototype((*meta).proto_serial) {
-                return sealed_prototype_chain(f64::from_bits(bits), (*meta).proto_serial)
-                    .then_some(entry);
-            }
+        if !meta.is_null()
+            && let Some(entry) = instance_layout_of_prototype((*meta).proto_serial)
+        {
+            return sealed_prototype_chain(f64::from_bits(bits), (*meta).proto_serial)
+                .then_some(entry);
         }
         if crate::object::overflow::has_overflow(obj) {
             return None;

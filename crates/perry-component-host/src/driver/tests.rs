@@ -221,7 +221,7 @@ fn result(driver: &mut Driver, call: &mut DriverCall) -> Reply {
     panic!("ready driver result was not published");
 }
 fn ready<F: Future>(future: F) -> F::Output {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     for _ in 0..128 {
         if let Some(result) = block_on(poll_once(future.as_mut())) {
             return result;

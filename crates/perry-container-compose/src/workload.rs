@@ -368,7 +368,7 @@ impl WorkloadGraphEngine {
                 Err(e) => {
                     if options.on_failure == FailureStrategy::RollbackAll {
                         // Rollback logic here
-                        for (_, cid) in running.iter() {
+                        for cid in running.values() {
                             let _ = self.backend.stop(cid, Some(5)).await;
                             let _ = self.backend.remove(cid, true).await;
                         }

@@ -52,10 +52,6 @@ pub(crate) mod regex_tail;
 pub(crate) mod string_methods;
 pub(crate) mod typed_array_methods;
 mod undeclared;
-#[cfg(test)]
-pub(crate) mod effects_for_tests {
-    pub(crate) use super::effects::{interpretable, run_native};
-}
 
 pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
@@ -284,4 +280,8 @@ pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
         members::ns_member(ns, name),
         Some(Some(members::Mem::Prim(_)))
     )
+}
+#[cfg(test)]
+pub(crate) mod effects_for_tests {
+    pub(crate) use super::effects::{interpretable, run_native};
 }

@@ -797,10 +797,10 @@ fn constructs_only_through_own_evaluation(body: &[crate::ir::Stmt], class_name: 
     for stmt in body {
         crate::walker::stmt_any_expr(stmt, &mut |e| {
             visit(e, &mut |x| {
-                if let Expr::NewDynamic { callee, .. } = x {
-                    if !reads_own(callee) {
-                        ok = false;
-                    }
+                if let Expr::NewDynamic { callee, .. } = x
+                    && !reads_own(callee)
+                {
+                    ok = false;
                 }
             });
             false

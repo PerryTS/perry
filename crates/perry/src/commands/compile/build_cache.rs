@@ -22,467 +22,6 @@ use super::{
 
 const BUILD_CACHE_MANIFEST_VERSION: u32 = 4;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn emit_intents_is_never_served_from_the_build_cache() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct TestCli {
-            #[command(flatten)]
-            args: super::CompileArgs,
-        }
-        let root = std::path::Path::new(".");
-        let args = TestCli::parse_from(["perry", "app.ts", "--emit-intents", "i.json"]).args;
-        assert_eq!(
-            super::eligibility(&args, root),
-            Err("emit-intents".to_string())
-        );
-    }
-
-    use perry_parser::reads::{self, AskPath};
-    use sha2::{Digest, Sha256};
-
-    use super::{
-        Answer, Ask, BUILD_CACHE_MANIFEST_VERSION, BuildCacheManifest, BuildCacheProbe, BuildLog,
-        COMPILE_ENV_VARS, CompilationContext, FileRead, LinkInputs, RestOfBuild, absolute_identity,
-        answers_beside, current_env, current_perry_fingerprint, file_fingerprint,
-        file_fingerprint_from_str,
-    };
-
-    #[test]
-    fn current_env_fingerprints_runtime_features_in_isolated_processes() {
-        const CHILD_MARKER: &str = "PERRY_BUILD_CACHE_FEATURE_TEST_CHILD";
-        const EXPECTED: &str = "PERRY_BUILD_CACHE_FEATURE_TEST_EXPECTED";
-
-        if std::env::var_os(CHILD_MARKER).is_some() {
-            let expected = std::env::var(EXPECTED).expect("child expected-feature marker");
-            let actual = current_env()
-                .into_iter()
-                .filter_map(|entry| {
-                    let name = entry.name.strip_prefix("runtime-feature:")?;
-                    Some(format!("{name}={}", entry.value?))
-                })
-                .collect::<Vec<_>>()
-                .join(",");
-            assert_eq!(actual, expected);
-            return;
-        }
-
-        // Isolate environment-mutating cases in child test processes so this
-        // remains safe alongside the other parallel build-cache tests.
-        let cases = [
-            (
-                &[][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_GC_INSTRUMENTS", "1")][..],
-                "gc-instruments=true,hot-diag=true,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_GC_SCHEDULE_SEED", "1")][..],
-                "gc-instruments=true,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_GC_SCHEDULE_SEED", "7")][..],
-                "gc-instruments=true,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_ENUM_DIAG", "1")][..],
-                "gc-instruments=false,hot-diag=true,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_GC_TRACE", "1")][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=true,gc-diagnostics=true,gc-collector-diagnostics=true",
-            ),
-            (
-                &[("PERRY_GC_LOG", "1")][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=false",
-            ),
-            (
-                &[("PERRY_GC_DIAG", "1")][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=true",
-            ),
-            (
-                &[("PERRY_GC_VERIFY_EVACUATION", "1")][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=true",
-            ),
-            (
-                &[("PERRY_GC_DIAG", "0")][..],
-                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
-            ),
-        ];
-
-        for (env, expected) in cases {
-            let mut child =
-                std::process::Command::new(std::env::current_exe().expect("test executable path"));
-            child
-                .arg("current_env_fingerprints_runtime_features_in_isolated_processes")
-                .arg("--nocapture")
-                .env_clear()
-                .env(CHILD_MARKER, "1")
-                .env(EXPECTED, expected);
-            // The system finds the libraries of the test program through it.
-            #[cfg(windows)]
-            child.env("PATH", std::env::var_os("PATH").unwrap_or_default());
-            for (name, value) in env {
-                child.env(name, value);
-            }
-            let output = child.output().expect("run isolated feature test");
-            assert!(
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "isolated feature test did not pass exactly one test. stdout: {}\nstderr: {}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr),
-            );
-        }
-    }
-
-    /// The build cache must compare against the compiler RUNNING NOW, not the
-    /// one that wrote the manifest.
-    ///
-    /// The bug this pins: the check used to re-fingerprint the path recorded in
-    /// the manifest and compare it to the recorded value. That asks "is the
-    /// binary I recorded still unchanged?", which is trivially true when a
-    /// DIFFERENT perry runs the second build — the recorded binary is sitting
-    /// right where it was. The cache then reported `manifest-match`, skipped
-    /// the build, and handed back the first compiler's executable while
-    /// printing nothing and exiting 0.
-    ///
-    /// `perry_version` does not cover this: during pass development the
-    /// version rarely moves between rebuilds, which is why `perry_build_id`
-    /// exists at all (#544).
-    #[test]
-    fn a_manifest_from_another_compiler_does_not_match_this_one() {
-        // Stand in for "the compiler that wrote the manifest": any other file
-        // that exists and is not this executable. Its own fingerprint is
-        // self-consistent, which is exactly what made the old check pass.
-        let other = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let recorded = file_fingerprint(&other).expect("fingerprint the stand-in");
-        assert_eq!(
-            file_fingerprint_from_str(&recorded.path).ok(),
-            Some(recorded.clone()),
-            "precondition: the recorded binary is unchanged on disk, so the OLD \
-             check would have passed here — without this the test proves nothing"
-        );
-
-        let running = current_perry_fingerprint().expect("fingerprint the test binary");
-        assert_ne!(
-            running, recorded,
-            "a manifest written by a different compiler must not match"
-        );
-    }
-
-    #[test]
-    fn a_kept_build_stands_until_something_it_rests_on_changes() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let project = dir.path().join("app/src");
-        std::fs::create_dir_all(&project).expect("directories");
-        let at = |name: &str| project.join(name);
-        let write = |name: &str, text: &str| std::fs::write(at(name), text).expect("write");
-        let files = ["package.json", "libx.a", "ld", "read.json", "out"];
-        for file in files.into_iter().chain(["in.ts"]) {
-            write(file, "{}");
-        }
-        let started_at = |started| BuildCacheProbe {
-            args_key: "args".to_string(),
-            manifest_path: at("manifest.json"),
-            cache_dir: at("cache"),
-            output_path: at("out"),
-            target_name: "native".to_string(),
-            input_path: at("in.ts"),
-            project_root: project.clone(),
-            cache_root: project.clone(),
-            eligible: Ok(()),
-            started,
-            asked: BuildLog::open(),
-        };
-        // Whatever the test writes was there before.
-        let probe = started_at(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
-        let print = |name: &str| file_fingerprint(&at(name)).expect("fingerprint");
-        let rest = || RestOfBuild {
-            manifest: BuildCacheManifest {
-                version: BUILD_CACHE_MANIFEST_VERSION,
-                perry_version: env!("CARGO_PKG_VERSION").to_string(),
-                perry_build_id: current_perry_fingerprint().expect("this binary"),
-                args_key: "args".to_string(),
-                env: current_env(),
-                input_path: absolute_identity(&at("in.ts")),
-                output_path: absolute_identity(&at("out")),
-                target: "native".to_string(),
-                compiled_features: Vec::new(),
-                sources: vec![print("in.ts"), print("read.json")],
-                config_inputs: vec![print("package.json")],
-                answers: vec![FileRead {
-                    ask: Ask::IsFile,
-                    path: at("absent.ts"),
-                    answer: Answer::Is(false),
-                }],
-                runtime_inputs: vec![print("libx.a")],
-                object_fingerprints: Vec::new(),
-                native_modules: 1,
-                js_modules: 0,
-                output: print("out"),
-                sidecar_outputs: Vec::new(),
-            },
-            walked: [absolute_identity(&at("in.ts"))].into(),
-            linked_with: None,
-        };
-        let inputs = LinkInputs::of_file(at("ld"));
-        let rest = || rest().linked_with(Some(&inputs), &probe).expect("known");
-        let kept = rest();
-        assert!(probe.stands(&kept));
-        let later = started_at(std::time::SystemTime::UNIX_EPOCH);
-        assert!(rest().linked_with(Some(&inputs), &later).is_err());
-        std::fs::create_dir_all(at("cache/synthetic-modules")).expect("directories");
-        write("cache/synthetic-modules/a.mjs", "");
-        assert!(later.changed_meanwhile(&[print("in.ts")]));
-        assert!(!later.changed_meanwhile(&[print("cache/synthetic-modules/a.mjs")]));
-        assert!(rest().linked_with(None, &probe).is_err());
-        assert_eq!(kept.first_difference(&rest()), None);
-        for file in files {
-            write(file, "{ }");
-            assert!(!probe.stands(&kept), "{file} changed");
-            assert!(kept.first_difference(&rest()).is_some(), "{file} changed");
-            write(file, "{}");
-            assert!(probe.stands(&kept), "{file} is as it was");
-        }
-        write("in.ts", "{ }");
-        assert!(probe.stands(&kept), "the walks tell of modules");
-        std::fs::write(&probe.manifest_path, "none").expect("write");
-        assert!(!probe.probe().hit);
-        // A question only this build's walks asked goes along.
-        assert!(!at("nearer.ts").ask_is_file());
-        probe.write_with_sources_of_now(&kept);
-        only_answers_below(&project, &probe.manifest_path);
-        assert!(probe.probe().hit, "the disk knows the module as it is now");
-        for absent in ["absent.ts", "nearer.ts"] {
-            write(absent, "");
-            assert_eq!(probe.probe().reason, "file-answer");
-            assert_eq!(probe.stands(&kept), absent == "nearer.ts");
-            std::fs::remove_file(at(absent)).expect("remove");
-        }
-        write("in.ts", "{}");
-        assert!(!probe.probe().hit);
-        write("in.ts", "{ }");
-        assert_eq!(kept.first_difference(&rest()), None);
-        std::fs::remove_file(at("out")).expect("remove");
-        assert!(!probe.stands(&kept), "the executable is gone");
-        write("out", "{}");
-        for config in [at("tsconfig.json"), dir.path().join("perry.toml")] {
-            std::fs::write(&config, "").expect("write");
-            assert!(!probe.stands(&kept), "{config:?} came");
-            std::fs::remove_file(&config).expect("remove");
-        }
-        let mut other = rest();
-        other.manifest.env[0].value = Some("another value".to_string());
-        assert!(!probe.stands(&other), "an environment variable changed");
-        assert!(kept.first_difference(&other).is_some());
-        let refused = BuildCacheProbe {
-            eligible: Err("no-cache".to_string()),
-            ..probe
-        };
-        assert!(!refused.stands(&kept));
-    }
-
-    /// The expression test above pins the two comparisons in isolation, but it
-    /// never calls `probe()` — reverting the production call site to the buggy
-    /// form leaves it green. This one drives the real decision path, so it is
-    /// the one that actually guards the fix.
-    ///
-    /// Verified by sabotage: restoring
-    /// `file_fingerprint_from_str(&manifest.perry_build_id.path)` at the call
-    /// site turns this red while the expression test stays green.
-    #[test]
-    fn a_foreign_build_id_misses_at_the_probe() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("in.ts");
-        let output = dir.path().join("out.bin");
-        let manifest_path = dir.path().join("manifest.json");
-        std::fs::write(&input, b"export {}\n").expect("write input");
-        std::fs::write(&output, b"binary").expect("write output");
-
-        // A build id belonging to some other compiler: any real file that is
-        // not this executable. It is unchanged on disk, which is precisely the
-        // condition under which the old self-comparison passed.
-        let foreign = file_fingerprint(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
-        )
-        .expect("fingerprint the foreign build id");
-        assert_ne!(
-            foreign,
-            current_perry_fingerprint().expect("fingerprint the running binary"),
-            "precondition: the manifest must claim a DIFFERENT compiler"
-        );
-
-        let manifest = BuildCacheManifest {
-            version: BUILD_CACHE_MANIFEST_VERSION,
-            perry_version: env!("CARGO_PKG_VERSION").to_string(),
-            perry_build_id: foreign,
-            args_key: "args".to_string(),
-            env: current_env(),
-            input_path: absolute_identity(&input),
-            output_path: absolute_identity(&output),
-            target: "native".to_string(),
-            compiled_features: Vec::new(),
-            sources: Vec::new(),
-            config_inputs: Vec::new(),
-            answers: Vec::new(),
-            runtime_inputs: Vec::new(),
-            object_fingerprints: Vec::new(),
-            native_modules: 0,
-            js_modules: 0,
-            output: file_fingerprint(&output).expect("fingerprint output"),
-            sidecar_outputs: Vec::new(),
-        };
-        std::fs::write(
-            &manifest_path,
-            serde_json::to_string(&manifest).expect("serialize manifest"),
-        )
-        .expect("write manifest");
-
-        let probe = BuildCacheProbe {
-            args_key: "args".to_string(),
-            manifest_path,
-            cache_dir: dir.path().to_path_buf(),
-            output_path: output,
-            target_name: "native".to_string(),
-            input_path: input,
-            project_root: dir.path().to_path_buf(),
-            cache_root: dir.path().to_path_buf(),
-            eligible: Ok(()),
-            started: std::time::SystemTime::now(),
-            asked: BuildLog::open(),
-        };
-
-        let stats = probe.probe();
-        assert!(!stats.hit, "a manifest from another compiler must not hit");
-        assert_eq!(
-            stats.reason, "perry-build-id",
-            "must miss on the build id specifically, not incidentally on a later check"
-        );
-    }
-
-    /// The other tests of this process ask too, and take away what they made:
-    /// leave their questions out of the manifest at `path`.
-    fn only_answers_below(root: &std::path::Path, path: &std::path::Path) {
-        let text = std::fs::read_to_string(path).unwrap();
-        let mut manifest: BuildCacheManifest = serde_json::from_str(&text).unwrap();
-        manifest.answers.retain(|read| read.path.starts_with(root));
-        std::fs::write(path, serde_json::to_string(&manifest).unwrap()).unwrap();
-    }
-
-    /// A build that looked for `import "./a"` and took `a.js`.
-    struct Stored {
-        dir: tempfile::TempDir,
-        probe: BuildCacheProbe,
-    }
-
-    impl Stored {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let root = dir.path().canonicalize().expect("canonical tempdir");
-            let [input, output] = ["main.ts", "out.bin"].map(|name| root.join(name));
-            std::fs::write(&input, "import './a';").unwrap();
-            std::fs::write(root.join("a.js"), "old").unwrap();
-            std::fs::write(&output, "binary").unwrap();
-            let probe = BuildCacheProbe {
-                args_key: "args".to_string(),
-                manifest_path: root.join("cache/manifest.json"),
-                output_path: output.clone(),
-                target_name: "native".to_string(),
-                input_path: input.clone(),
-                project_root: root.clone(),
-                cache_root: root.clone(),
-                cache_dir: root.join("cache"),
-                eligible: Ok(()),
-                // Whatever the test writes was there before.
-                started: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
-                asked: BuildLog::open(),
-            };
-            assert!(!root.join("cache").ask_is_dir());
-            let mut ctx = CompilationContext::new(root.clone());
-            for name in ["a.ts", "a.js"] {
-                if root.join(name).ask_is_file() {
-                    reads::read(root.join(name)).unwrap();
-                    ctx.resolve_inputs.insert(root.join(name));
-                }
-            }
-            assert!(!root.join("nearer/node_modules/x").ask_is_dir());
-            ctx.resolve_inputs.insert(input);
-            let mut stats = super::miss("manifest-missing");
-            let rest = probe.write_manifest_after_success(
-                &mut stats,
-                &ctx,
-                &output,
-                None,
-                &[],
-                &[],
-                &[],
-                0,
-            );
-            assert!(rest.is_ok());
-            assert_eq!(stats.reason, "stored");
-            only_answers_below(&root, &probe.manifest_path);
-            let stored = Self { dir, probe };
-            assert_eq!(stored.reason(), "manifest-match");
-            stored
-        }
-
-        fn reason(&self) -> String {
-            self.probe.probe().reason
-        }
-
-        fn path(&self, name: &str) -> std::path::PathBuf {
-            self.dir.path().join(name)
-        }
-    }
-
-    #[test]
-    fn a_new_file_in_the_place_of_an_imported_one_misses() {
-        let stored = Stored::new();
-        std::fs::write(stored.path("beside.ts"), "").unwrap();
-        assert_eq!(stored.reason(), "manifest-match", "nobody asked about it");
-        std::fs::write(stored.path("a.ts"), "new").unwrap();
-        assert_eq!(stored.reason(), "file-answer");
-        std::fs::remove_file(stored.path("a.ts")).unwrap();
-        assert_eq!(stored.reason(), "manifest-match");
-        std::fs::create_dir_all(stored.path("nearer/node_modules/x")).unwrap();
-        assert_eq!(stored.reason(), "file-answer");
-    }
-
-    #[test]
-    fn a_text_is_kept_as_an_answer_only_where_no_fingerprint_has_it() {
-        let stored = Stored::new();
-        let manifest = std::fs::read_to_string(&stored.probe.manifest_path).unwrap();
-        let manifest: BuildCacheManifest = serde_json::from_str(&manifest).unwrap();
-        let root = stored.dir.path().canonicalize().unwrap();
-        let mut answers = manifest.answers.iter();
-        assert!(answers.any(|read| !read.path.exists()));
-        assert!(answers.all(|read| read.ask != Ask::Bytes));
-
-        let read = |text: &str| FileRead {
-            ask: Ask::Bytes,
-            path: root.join("a.js"),
-            answer: Answer::Content(Sha256::digest(text).into()),
-        };
-        let kept = answers_beside(vec![read("old"), read("other")], manifest.sources.iter());
-        assert_eq!(kept, [read("other")]);
-    }
-
-    #[test]
-    fn binding_policy_switches_are_build_cache_inputs() {
-        for name in [
-            "PERRY_ALLOW_PERRY_FEATURES",
-            "PERRY_REQUIRE_FAITHFUL_BINDINGS",
-        ] {
-            assert!(COMPILE_ENV_VARS.contains(&name), "missing {name}");
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(super) struct BuildCacheProbe {
     args_key: String,
@@ -1598,4 +1137,465 @@ fn short_hash(bytes: &[u8]) -> String {
     hasher.update(bytes);
     let hex = perry_codec::hex::encode(hasher.finalize());
     hex[..16].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn emit_intents_is_never_served_from_the_build_cache() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            args: super::CompileArgs,
+        }
+        let root = std::path::Path::new(".");
+        let args = TestCli::parse_from(["perry", "app.ts", "--emit-intents", "i.json"]).args;
+        assert_eq!(
+            super::eligibility(&args, root),
+            Err("emit-intents".to_string())
+        );
+    }
+
+    use perry_parser::reads::{self, AskPath};
+    use sha2::{Digest, Sha256};
+
+    use super::{
+        Answer, Ask, BUILD_CACHE_MANIFEST_VERSION, BuildCacheManifest, BuildCacheProbe, BuildLog,
+        COMPILE_ENV_VARS, CompilationContext, FileRead, LinkInputs, RestOfBuild, absolute_identity,
+        answers_beside, current_env, current_perry_fingerprint, file_fingerprint,
+        file_fingerprint_from_str,
+    };
+
+    #[test]
+    fn current_env_fingerprints_runtime_features_in_isolated_processes() {
+        const CHILD_MARKER: &str = "PERRY_BUILD_CACHE_FEATURE_TEST_CHILD";
+        const EXPECTED: &str = "PERRY_BUILD_CACHE_FEATURE_TEST_EXPECTED";
+
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            let expected = std::env::var(EXPECTED).expect("child expected-feature marker");
+            let actual = current_env()
+                .into_iter()
+                .filter_map(|entry| {
+                    let name = entry.name.strip_prefix("runtime-feature:")?;
+                    Some(format!("{name}={}", entry.value?))
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(actual, expected);
+            return;
+        }
+
+        // Isolate environment-mutating cases in child test processes so this
+        // remains safe alongside the other parallel build-cache tests.
+        let cases = [
+            (
+                &[][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_GC_INSTRUMENTS", "1")][..],
+                "gc-instruments=true,hot-diag=true,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_GC_SCHEDULE_SEED", "1")][..],
+                "gc-instruments=true,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_GC_SCHEDULE_SEED", "7")][..],
+                "gc-instruments=true,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_ENUM_DIAG", "1")][..],
+                "gc-instruments=false,hot-diag=true,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_GC_TRACE", "1")][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=true,gc-diagnostics=true,gc-collector-diagnostics=true",
+            ),
+            (
+                &[("PERRY_GC_LOG", "1")][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=false",
+            ),
+            (
+                &[("PERRY_GC_DIAG", "1")][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=true",
+            ),
+            (
+                &[("PERRY_GC_VERIFY_EVACUATION", "1")][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=true,gc-collector-diagnostics=true",
+            ),
+            (
+                &[("PERRY_GC_DIAG", "0")][..],
+                "gc-instruments=false,hot-diag=false,gc-trace=false,gc-diagnostics=false,gc-collector-diagnostics=false",
+            ),
+        ];
+
+        for (env, expected) in cases {
+            let mut child =
+                std::process::Command::new(std::env::current_exe().expect("test executable path"));
+            child
+                .arg("current_env_fingerprints_runtime_features_in_isolated_processes")
+                .arg("--nocapture")
+                .env_clear()
+                .env(CHILD_MARKER, "1")
+                .env(EXPECTED, expected);
+            // The system finds the libraries of the test program through it.
+            #[cfg(windows)]
+            child.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+            for (name, value) in env {
+                child.env(name, value);
+            }
+            let output = child.output().expect("run isolated feature test");
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "isolated feature test did not pass exactly one test. stdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+        }
+    }
+
+    /// The build cache must compare against the compiler RUNNING NOW, not the
+    /// one that wrote the manifest.
+    ///
+    /// The bug this pins: the check used to re-fingerprint the path recorded in
+    /// the manifest and compare it to the recorded value. That asks "is the
+    /// binary I recorded still unchanged?", which is trivially true when a
+    /// DIFFERENT perry runs the second build — the recorded binary is sitting
+    /// right where it was. The cache then reported `manifest-match`, skipped
+    /// the build, and handed back the first compiler's executable while
+    /// printing nothing and exiting 0.
+    ///
+    /// `perry_version` does not cover this: during pass development the
+    /// version rarely moves between rebuilds, which is why `perry_build_id`
+    /// exists at all (#544).
+    #[test]
+    fn a_manifest_from_another_compiler_does_not_match_this_one() {
+        // Stand in for "the compiler that wrote the manifest": any other file
+        // that exists and is not this executable. Its own fingerprint is
+        // self-consistent, which is exactly what made the old check pass.
+        let other = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let recorded = file_fingerprint(&other).expect("fingerprint the stand-in");
+        assert_eq!(
+            file_fingerprint_from_str(&recorded.path).ok(),
+            Some(recorded.clone()),
+            "precondition: the recorded binary is unchanged on disk, so the OLD \
+             check would have passed here — without this the test proves nothing"
+        );
+
+        let running = current_perry_fingerprint().expect("fingerprint the test binary");
+        assert_ne!(
+            running, recorded,
+            "a manifest written by a different compiler must not match"
+        );
+    }
+
+    #[test]
+    fn a_kept_build_stands_until_something_it_rests_on_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("app/src");
+        std::fs::create_dir_all(&project).expect("directories");
+        let at = |name: &str| project.join(name);
+        let write = |name: &str, text: &str| std::fs::write(at(name), text).expect("write");
+        let files = ["package.json", "libx.a", "ld", "read.json", "out"];
+        for file in files.into_iter().chain(["in.ts"]) {
+            write(file, "{}");
+        }
+        let started_at = |started| BuildCacheProbe {
+            args_key: "args".to_string(),
+            manifest_path: at("manifest.json"),
+            cache_dir: at("cache"),
+            output_path: at("out"),
+            target_name: "native".to_string(),
+            input_path: at("in.ts"),
+            project_root: project.clone(),
+            cache_root: project.clone(),
+            eligible: Ok(()),
+            started,
+            asked: BuildLog::open(),
+        };
+        // Whatever the test writes was there before.
+        let probe = started_at(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+        let print = |name: &str| file_fingerprint(&at(name)).expect("fingerprint");
+        let rest = || RestOfBuild {
+            manifest: BuildCacheManifest {
+                version: BUILD_CACHE_MANIFEST_VERSION,
+                perry_version: env!("CARGO_PKG_VERSION").to_string(),
+                perry_build_id: current_perry_fingerprint().expect("this binary"),
+                args_key: "args".to_string(),
+                env: current_env(),
+                input_path: absolute_identity(&at("in.ts")),
+                output_path: absolute_identity(&at("out")),
+                target: "native".to_string(),
+                compiled_features: Vec::new(),
+                sources: vec![print("in.ts"), print("read.json")],
+                config_inputs: vec![print("package.json")],
+                answers: vec![FileRead {
+                    ask: Ask::IsFile,
+                    path: at("absent.ts"),
+                    answer: Answer::Is(false),
+                }],
+                runtime_inputs: vec![print("libx.a")],
+                object_fingerprints: Vec::new(),
+                native_modules: 1,
+                js_modules: 0,
+                output: print("out"),
+                sidecar_outputs: Vec::new(),
+            },
+            walked: [absolute_identity(&at("in.ts"))].into(),
+            linked_with: None,
+        };
+        let inputs = LinkInputs::of_file(at("ld"));
+        let rest = || rest().linked_with(Some(&inputs), &probe).expect("known");
+        let kept = rest();
+        assert!(probe.stands(&kept));
+        let later = started_at(std::time::SystemTime::UNIX_EPOCH);
+        assert!(rest().linked_with(Some(&inputs), &later).is_err());
+        std::fs::create_dir_all(at("cache/synthetic-modules")).expect("directories");
+        write("cache/synthetic-modules/a.mjs", "");
+        assert!(later.changed_meanwhile(&[print("in.ts")]));
+        assert!(!later.changed_meanwhile(&[print("cache/synthetic-modules/a.mjs")]));
+        assert!(rest().linked_with(None, &probe).is_err());
+        assert_eq!(kept.first_difference(&rest()), None);
+        for file in files {
+            write(file, "{ }");
+            assert!(!probe.stands(&kept), "{file} changed");
+            assert!(kept.first_difference(&rest()).is_some(), "{file} changed");
+            write(file, "{}");
+            assert!(probe.stands(&kept), "{file} is as it was");
+        }
+        write("in.ts", "{ }");
+        assert!(probe.stands(&kept), "the walks tell of modules");
+        std::fs::write(&probe.manifest_path, "none").expect("write");
+        assert!(!probe.probe().hit);
+        // A question only this build's walks asked goes along.
+        assert!(!at("nearer.ts").ask_is_file());
+        probe.write_with_sources_of_now(&kept);
+        only_answers_below(&project, &probe.manifest_path);
+        assert!(probe.probe().hit, "the disk knows the module as it is now");
+        for absent in ["absent.ts", "nearer.ts"] {
+            write(absent, "");
+            assert_eq!(probe.probe().reason, "file-answer");
+            assert_eq!(probe.stands(&kept), absent == "nearer.ts");
+            std::fs::remove_file(at(absent)).expect("remove");
+        }
+        write("in.ts", "{}");
+        assert!(!probe.probe().hit);
+        write("in.ts", "{ }");
+        assert_eq!(kept.first_difference(&rest()), None);
+        std::fs::remove_file(at("out")).expect("remove");
+        assert!(!probe.stands(&kept), "the executable is gone");
+        write("out", "{}");
+        for config in [at("tsconfig.json"), dir.path().join("perry.toml")] {
+            std::fs::write(&config, "").expect("write");
+            assert!(!probe.stands(&kept), "{config:?} came");
+            std::fs::remove_file(&config).expect("remove");
+        }
+        let mut other = rest();
+        other.manifest.env[0].value = Some("another value".to_string());
+        assert!(!probe.stands(&other), "an environment variable changed");
+        assert!(kept.first_difference(&other).is_some());
+        let refused = BuildCacheProbe {
+            eligible: Err("no-cache".to_string()),
+            ..probe
+        };
+        assert!(!refused.stands(&kept));
+    }
+
+    /// The expression test above pins the two comparisons in isolation, but it
+    /// never calls `probe()` — reverting the production call site to the buggy
+    /// form leaves it green. This one drives the real decision path, so it is
+    /// the one that actually guards the fix.
+    ///
+    /// Verified by sabotage: restoring
+    /// `file_fingerprint_from_str(&manifest.perry_build_id.path)` at the call
+    /// site turns this red while the expression test stays green.
+    #[test]
+    fn a_foreign_build_id_misses_at_the_probe() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let input = dir.path().join("in.ts");
+        let output = dir.path().join("out.bin");
+        let manifest_path = dir.path().join("manifest.json");
+        std::fs::write(&input, b"export {}\n").expect("write input");
+        std::fs::write(&output, b"binary").expect("write output");
+
+        // A build id belonging to some other compiler: any real file that is
+        // not this executable. It is unchanged on disk, which is precisely the
+        // condition under which the old self-comparison passed.
+        let foreign = file_fingerprint(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+        )
+        .expect("fingerprint the foreign build id");
+        assert_ne!(
+            foreign,
+            current_perry_fingerprint().expect("fingerprint the running binary"),
+            "precondition: the manifest must claim a DIFFERENT compiler"
+        );
+
+        let manifest = BuildCacheManifest {
+            version: BUILD_CACHE_MANIFEST_VERSION,
+            perry_version: env!("CARGO_PKG_VERSION").to_string(),
+            perry_build_id: foreign,
+            args_key: "args".to_string(),
+            env: current_env(),
+            input_path: absolute_identity(&input),
+            output_path: absolute_identity(&output),
+            target: "native".to_string(),
+            compiled_features: Vec::new(),
+            sources: Vec::new(),
+            config_inputs: Vec::new(),
+            answers: Vec::new(),
+            runtime_inputs: Vec::new(),
+            object_fingerprints: Vec::new(),
+            native_modules: 0,
+            js_modules: 0,
+            output: file_fingerprint(&output).expect("fingerprint output"),
+            sidecar_outputs: Vec::new(),
+        };
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string(&manifest).expect("serialize manifest"),
+        )
+        .expect("write manifest");
+
+        let probe = BuildCacheProbe {
+            args_key: "args".to_string(),
+            manifest_path,
+            cache_dir: dir.path().to_path_buf(),
+            output_path: output,
+            target_name: "native".to_string(),
+            input_path: input,
+            project_root: dir.path().to_path_buf(),
+            cache_root: dir.path().to_path_buf(),
+            eligible: Ok(()),
+            started: std::time::SystemTime::now(),
+            asked: BuildLog::open(),
+        };
+
+        let stats = probe.probe();
+        assert!(!stats.hit, "a manifest from another compiler must not hit");
+        assert_eq!(
+            stats.reason, "perry-build-id",
+            "must miss on the build id specifically, not incidentally on a later check"
+        );
+    }
+
+    /// The other tests of this process ask too, and take away what they made:
+    /// leave their questions out of the manifest at `path`.
+    fn only_answers_below(root: &std::path::Path, path: &std::path::Path) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut manifest: BuildCacheManifest = serde_json::from_str(&text).unwrap();
+        manifest.answers.retain(|read| read.path.starts_with(root));
+        std::fs::write(path, serde_json::to_string(&manifest).unwrap()).unwrap();
+    }
+
+    /// A build that looked for `import "./a"` and took `a.js`.
+    struct Stored {
+        dir: tempfile::TempDir,
+        probe: BuildCacheProbe,
+    }
+
+    impl Stored {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let root = dir.path().canonicalize().expect("canonical tempdir");
+            let [input, output] = ["main.ts", "out.bin"].map(|name| root.join(name));
+            std::fs::write(&input, "import './a';").unwrap();
+            std::fs::write(root.join("a.js"), "old").unwrap();
+            std::fs::write(&output, "binary").unwrap();
+            let probe = BuildCacheProbe {
+                args_key: "args".to_string(),
+                manifest_path: root.join("cache/manifest.json"),
+                output_path: output.clone(),
+                target_name: "native".to_string(),
+                input_path: input.clone(),
+                project_root: root.clone(),
+                cache_root: root.clone(),
+                cache_dir: root.join("cache"),
+                eligible: Ok(()),
+                // Whatever the test writes was there before.
+                started: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+                asked: BuildLog::open(),
+            };
+            assert!(!root.join("cache").ask_is_dir());
+            let mut ctx = CompilationContext::new(root.clone());
+            for name in ["a.ts", "a.js"] {
+                if root.join(name).ask_is_file() {
+                    reads::read(root.join(name)).unwrap();
+                    ctx.resolve_inputs.insert(root.join(name));
+                }
+            }
+            assert!(!root.join("nearer/node_modules/x").ask_is_dir());
+            ctx.resolve_inputs.insert(input);
+            let mut stats = super::miss("manifest-missing");
+            let rest = probe.write_manifest_after_success(
+                &mut stats,
+                &ctx,
+                &output,
+                None,
+                &[],
+                &[],
+                &[],
+                0,
+            );
+            assert!(rest.is_ok());
+            assert_eq!(stats.reason, "stored");
+            only_answers_below(&root, &probe.manifest_path);
+            let stored = Self { dir, probe };
+            assert_eq!(stored.reason(), "manifest-match");
+            stored
+        }
+
+        fn reason(&self) -> String {
+            self.probe.probe().reason
+        }
+
+        fn path(&self, name: &str) -> std::path::PathBuf {
+            self.dir.path().join(name)
+        }
+    }
+
+    #[test]
+    fn a_new_file_in_the_place_of_an_imported_one_misses() {
+        let stored = Stored::new();
+        std::fs::write(stored.path("beside.ts"), "").unwrap();
+        assert_eq!(stored.reason(), "manifest-match", "nobody asked about it");
+        std::fs::write(stored.path("a.ts"), "new").unwrap();
+        assert_eq!(stored.reason(), "file-answer");
+        std::fs::remove_file(stored.path("a.ts")).unwrap();
+        assert_eq!(stored.reason(), "manifest-match");
+        std::fs::create_dir_all(stored.path("nearer/node_modules/x")).unwrap();
+        assert_eq!(stored.reason(), "file-answer");
+    }
+
+    #[test]
+    fn a_text_is_kept_as_an_answer_only_where_no_fingerprint_has_it() {
+        let stored = Stored::new();
+        let manifest = std::fs::read_to_string(&stored.probe.manifest_path).unwrap();
+        let manifest: BuildCacheManifest = serde_json::from_str(&manifest).unwrap();
+        let root = stored.dir.path().canonicalize().unwrap();
+        let mut answers = manifest.answers.iter();
+        assert!(answers.any(|read| !read.path.exists()));
+        assert!(answers.all(|read| read.ask != Ask::Bytes));
+
+        let read = |text: &str| FileRead {
+            ask: Ask::Bytes,
+            path: root.join("a.js"),
+            answer: Answer::Content(Sha256::digest(text).into()),
+        };
+        let kept = answers_beside(vec![read("old"), read("other")], manifest.sources.iter());
+        assert_eq!(kept, [read("other")]);
+    }
+
+    #[test]
+    fn binding_policy_switches_are_build_cache_inputs() {
+        for name in [
+            "PERRY_ALLOW_PERRY_FEATURES",
+            "PERRY_REQUIRE_FAITHFUL_BINDINGS",
+        ] {
+            assert!(COMPILE_ENV_VARS.contains(&name), "missing {name}");
+        }
+    }
 }

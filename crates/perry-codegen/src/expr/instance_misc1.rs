@@ -561,35 +561,34 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 });
             }
             let v = lower_expr(ctx, e)?;
-            if let Some((submod_key, exported_name)) = ctx.import_function_node_submodule.get(ty) {
-                if submod_key == "diagnostics_channel"
-                    && matches!(exported_name.as_str(), "Channel" | "BoundedChannel")
-                {
-                    let install_sym = crate::nm_install::nm_submod_install_symbol(submod_key);
-                    let submod_label = emit_string_literal_global(ctx, submod_key);
-                    let name_label = emit_string_literal_global(ctx, exported_name);
-                    let submod_len = submod_key.len();
-                    let name_len = exported_name.len();
-                    let blk = ctx.block();
-                    if let Some(s) = install_sym {
-                        blk.call_void(s, &[]);
-                    }
-                    let ty_v = blk.call(
-                        DOUBLE,
-                        "js_node_submodule_export_as_function",
-                        &[
-                            (PTR, &submod_label),
-                            (I32, &submod_len.to_string()),
-                            (PTR, &name_label),
-                            (I32, &name_len.to_string()),
-                        ],
-                    );
-                    return Ok(blk.call(
-                        DOUBLE,
-                        "js_instanceof_dynamic",
-                        &[(DOUBLE, &v), (DOUBLE, &ty_v)],
-                    ));
+            if let Some((submod_key, exported_name)) = ctx.import_function_node_submodule.get(ty)
+                && submod_key == "diagnostics_channel"
+                && matches!(exported_name.as_str(), "Channel" | "BoundedChannel")
+            {
+                let install_sym = crate::nm_install::nm_submod_install_symbol(submod_key);
+                let submod_label = emit_string_literal_global(ctx, submod_key);
+                let name_label = emit_string_literal_global(ctx, exported_name);
+                let submod_len = submod_key.len();
+                let name_len = exported_name.len();
+                let blk = ctx.block();
+                if let Some(s) = install_sym {
+                    blk.call_void(s, &[]);
                 }
+                let ty_v = blk.call(
+                    DOUBLE,
+                    "js_node_submodule_export_as_function",
+                    &[
+                        (PTR, &submod_label),
+                        (I32, &submod_len.to_string()),
+                        (PTR, &name_label),
+                        (I32, &name_len.to_string()),
+                    ],
+                );
+                return Ok(blk.call(
+                    DOUBLE,
+                    "js_instanceof_dynamic",
+                    &[(DOUBLE, &v), (DOUBLE, &ty_v)],
+                ));
             }
             // A known non-constructor built-in namespace RHS (`Math`, `JSON`,
             // `Reflect`, `Atomics`) has no [[Call]]/[[Construct]], so
@@ -854,10 +853,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     // doesn't have. Strip the namespace prefix and
                     // re-lookup by the bare class name when the prefix
                     // matches a known namespace import.
-                    if let Some((ns, cls)) = ty.split_once('.') {
-                        if ctx.namespace_imports.contains(ns) {
-                            return ctx.class_ids.get(cls).copied().unwrap_or(0);
-                        }
+                    if let Some((ns, cls)) = ty.split_once('.')
+                        && ctx.namespace_imports.contains(ns)
+                    {
+                        return ctx.class_ids.get(cls).copied().unwrap_or(0);
                     }
                     0
                 }),

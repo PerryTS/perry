@@ -456,11 +456,11 @@ unsafe fn retire_block(
         let prot_none = libc::PROT_NONE;
         #[cfg(not(unix))]
         let prot_none = 0i32;
-        if let Some((base, len)) = page_interior(data as usize, size) {
-            if mprotect_range(base, len, prot_none) {
-                protected = Some((base, len));
-                BYTES_PROTECTED.fetch_add(len as u64, AtomicOrdering::Relaxed);
-            }
+        if let Some((base, len)) = page_interior(data as usize, size)
+            && mprotect_range(base, len, prot_none)
+        {
+            protected = Some((base, len));
+            BYTES_PROTECTED.fetch_add(len as u64, AtomicOrdering::Relaxed);
         }
     }
     // Poisoned-but-unprotected bytes: the whole retired range when in

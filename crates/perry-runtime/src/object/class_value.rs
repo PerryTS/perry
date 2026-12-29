@@ -616,10 +616,10 @@ pub(crate) fn note_intrinsic_registration_bytes(class_id: u32, key: &[u8]) {
     if super::class_registry::class_registered_static_accessor_ptrs_bytes(class_id, key).is_some() {
         install_declared_static_accessor_bytes(class_id, key);
     }
-    if let Ok(key) = std::str::from_utf8(key) {
-        if INTRINSIC_OWN_DATA_KEYS.contains(&key) {
-            note_intrinsic_key_registration(class_id, key);
-        }
+    if let Ok(key) = std::str::from_utf8(key)
+        && INTRINSIC_OWN_DATA_KEYS.contains(&key)
+    {
+        note_intrinsic_key_registration(class_id, key);
     }
     install_declared_static_method_bytes(class_id, key);
 }
@@ -873,10 +873,12 @@ pub unsafe extern "C" fn js_class_static_call_guard(
     match super::class_registry::lookup_static_method_owner(cid, name) {
         Some((found, (func_ptr, ..))) if func_ptr == body as usize => {
             let one_link = found == cid || static_parent_class_id(cid) == Some(found);
-            if let Some(m) = memo {
-                if owner != 0 && found == owner && one_link {
-                    arm_static_call_memo(m, cid, owner);
-                }
+            if let Some(m) = memo
+                && owner != 0
+                && found == owner
+                && one_link
+            {
+                arm_static_call_memo(m, cid, owner);
             }
             1
         }

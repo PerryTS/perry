@@ -75,7 +75,7 @@ fn constant_arg(expr: &Expr, module_constants: &HashMap<u32, f64>) -> Option<i64
     }
     let min = i64::MIN as f64;
     let max = i64::MAX as f64;
-    (value >= min && value <= max).then(|| value as i64)
+    (value >= min && value <= max).then_some(value as i64)
 }
 
 fn visit_expr(expr: &Expr, module_constants: &HashMap<u32, f64>, scan: &mut Scan) {

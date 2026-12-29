@@ -149,8 +149,8 @@ fn an_alias_traces_and_rewrites_an_ordinary_target_in_both_stream_orders() {
             let inner = RuntimeHandleScope::new();
             let target = inner.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
             register_this_to_handle_alias(boxed(&receiver), boxed(&target), true);
-            let weak = crate::weakref::js_weakref_new(boxed(&target));
-            weak
+
+            crate::weakref::js_weakref_new(boxed(&target))
         };
         let weak = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(weak as i64));
         if !stream_first {

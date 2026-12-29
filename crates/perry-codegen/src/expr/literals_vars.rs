@@ -769,10 +769,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // A packed clone's element binding has no local slot until the
             // slow clone declares one; inside the clone it lives only in its
             // F64 alloca (`stmt::let_stmt`).
-            if !ctx.locals.contains_key(id) {
-                if let Some(f64_slot) = ctx.numeric_accumulator_f64_slots.get(id).cloned() {
-                    return Ok(ctx.block().load(DOUBLE, &f64_slot));
-                }
+            if !ctx.locals.contains_key(id)
+                && let Some(f64_slot) = ctx.numeric_accumulator_f64_slots.get(id).cloned()
+            {
+                return Ok(ctx.block().load(DOUBLE, &f64_slot));
             }
             // Repsel Phase 1: a canonical-i32 local's ONLY storage is the i32
             // slot — materialize the boxed view (`sitofp`/`uitofp`) here, at
@@ -909,48 +909,46 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             if (matches!(ctx.local_type_hint(id), Some(HirType::String))
                 || ctx.string_accumulator_locals.is_accumulator(id))
                 && can_lower_string_self_append(ctx, *id)
-            {
-                if let Expr::Binary {
+                && let Expr::Binary {
                     op: BinaryOp::Add,
                     left,
                     right,
                     ..
                 } = value.as_ref()
+            {
+                if let Expr::LocalGet(left_id) = left.as_ref()
+                    && left_id == id
                 {
-                    if let Expr::LocalGet(left_id) = left.as_ref() {
-                        if left_id == id {
-                            let v = lower_string_self_append(ctx, *id, right)?;
-                            emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
-                            super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
-                            mark_used_append_value(ctx, &v, value_discarded);
-                            return Ok(v);
-                        }
-                    }
+                    let v = lower_string_self_append(ctx, *id, right)?;
+                    emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
+                    super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
+                    mark_used_append_value(ctx, &v, value_discarded);
+                    return Ok(v);
+                }
 
-                    // `flatten_string_add_chain` applies the same soundness
-                    // rules as the ordinary n-way fold. In particular, it
-                    // stops before an Add whose operands do not guarantee
-                    // string semantics, so splitting after the leading local
-                    // cannot change a numeric `+` into concatenation.
-                    let in_loop = ctx
-                        .loop_targets
-                        .iter()
-                        .any(|(continue_label, _, _)| !continue_label.is_empty());
-                    let accumulator_parts = if in_loop {
-                        flatten_string_add_chain(ctx, left, right).filter(|parts| {
-                            parts.len() >= 3
-                                && matches!(parts[0], Expr::LocalGet(left_id) if left_id == id)
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(parts) = accumulator_parts {
-                        let v = lower_string_self_append_chain(ctx, *id, &parts[1..])?;
-                        emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
-                        super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
-                        mark_used_append_value(ctx, &v, value_discarded);
-                        return Ok(v);
-                    }
+                // `flatten_string_add_chain` applies the same soundness
+                // rules as the ordinary n-way fold. In particular, it
+                // stops before an Add whose operands do not guarantee
+                // string semantics, so splitting after the leading local
+                // cannot change a numeric `+` into concatenation.
+                let in_loop = ctx
+                    .loop_targets
+                    .iter()
+                    .any(|(continue_label, _, _)| !continue_label.is_empty());
+                let accumulator_parts = if in_loop {
+                    flatten_string_add_chain(ctx, left, right).filter(|parts| {
+                        parts.len() >= 3
+                            && matches!(parts[0], Expr::LocalGet(left_id) if left_id == id)
+                    })
+                } else {
+                    None
+                };
+                if let Some(parts) = accumulator_parts {
+                    let v = lower_string_self_append_chain(ctx, *id, &parts[1..])?;
+                    emit_shadow_slot_update_for_expr(ctx, *id, &v, value);
+                    super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
+                    mark_used_append_value(ctx, &v, value_discarded);
+                    return Ok(v);
                 }
             }
 
@@ -1042,10 +1040,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                         // GC_STORE_AUDIT(ROOT): module global slot is registered as a mutable GC root.
                         emit_root_nanbox_store_for_expr(ctx, &v_dbl, &g_ref, value);
                     }
-                    if !is_canonical {
-                        if let Some(slot_idx) = ctx.shadow_slot_map.get(id).copied() {
-                            emit_shadow_slot_clear(ctx, slot_idx);
-                        }
+                    if !is_canonical && let Some(slot_idx) = ctx.shadow_slot_map.get(id).copied() {
+                        emit_shadow_slot_clear(ctx, slot_idx);
                     }
                     super::record_native_arena_owner_assignment(ctx, *id, value.as_ref());
                     super::record_int_facts_for_local_set(ctx, *id, value);
@@ -1379,29 +1375,27 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             // (see `deferred_integer_update_accumulators`). The returned
             // value materializes via `sitofp` for the rare expression
             // position; in statement position it is DCE'd.
-            if ctx.deferred_integer_update_accumulators.contains(id) {
-                if let Some(i32_slot) = ctx.i32_counter_slots.get(id).cloned() {
-                    let (old_i32, new_i32) = {
-                        let blk = ctx.block();
-                        let old_i32 = blk.load(I32, &i32_slot);
-                        let delta = match op {
-                            UpdateOp::Increment => "1",
-                            UpdateOp::Decrement => "-1",
-                        };
-                        let new_i32 = blk.add(I32, &old_i32, delta);
-                        blk.store(I32, &new_i32, &i32_slot);
-                        (old_i32, new_i32)
+            if ctx.deferred_integer_update_accumulators.contains(id)
+                && let Some(i32_slot) = ctx.i32_counter_slots.get(id).cloned()
+            {
+                let (old_i32, new_i32) = {
+                    let blk = ctx.block();
+                    let old_i32 = blk.load(I32, &i32_slot);
+                    let delta = match op {
+                        UpdateOp::Increment => "1",
+                        UpdateOp::Decrement => "-1",
                     };
-                    if crate::codegen::facts_int32_locals::checked(ctx, *id) {
-                        let old = ctx.block().sitofp(I32, &old_i32, DOUBLE);
-                        crate::codegen::facts_int32_locals::witness_update(
-                            ctx, *id, &old, increment,
-                        );
-                    }
-                    super::record_int_facts_for_update(ctx, *id, *op);
-                    let ret_i32 = if *prefix { &new_i32 } else { &old_i32 };
-                    return Ok(ctx.block().sitofp(I32, ret_i32, DOUBLE));
+                    let new_i32 = blk.add(I32, &old_i32, delta);
+                    blk.store(I32, &new_i32, &i32_slot);
+                    (old_i32, new_i32)
+                };
+                if crate::codegen::facts_int32_locals::checked(ctx, *id) {
+                    let old = ctx.block().sitofp(I32, &old_i32, DOUBLE);
+                    crate::codegen::facts_int32_locals::witness_update(ctx, *id, &old, increment);
                 }
+                super::record_int_facts_for_update(ctx, *id, *op);
+                let ret_i32 = if *prefix { &new_i32 } else { &old_i32 };
+                return Ok(ctx.block().sitofp(I32, ret_i32, DOUBLE));
             }
             let (storage, storage_is_root) = if let Some(slot) = ctx.locals.get(id).cloned() {
                 (slot, false)

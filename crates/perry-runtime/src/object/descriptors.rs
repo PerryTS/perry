@@ -51,12 +51,10 @@ unsafe fn class_ref_wtf8_own_property(
     }
     if super::class_registry::lookup_static_method_owner_bytes(class_id, name)
         .is_some_and(|(owner, _)| owner == class_id)
-    {
-        if let Some(value) =
+        && let Some(value) =
             crate::object::class_value::inherited_static_method_value_bytes(class_id, name)
-        {
-            return OwnProperty::data(value, true, false, true);
-        }
+    {
+        return OwnProperty::data(value, true, false, true);
     }
     None
 }
@@ -263,16 +261,12 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                 obj_value, key_value,
             ));
         }
-        if let Some(view) = crate::array::subclass_elements::own_elements_value(obj_value) {
-            if let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
+        if let Some(view) = crate::array::subclass_elements::own_elements_value(obj_value)
+            && let Some(elements_key) = crate::array::subclass_elements::key_of_value(key_value)
                 .filter(|k| view.admits(*k) && !view.keyed(*k))
-            {
-                return crate::array::subclass_elements::own_property_descriptor(
-                    view,
-                    elements_key,
-                )
+        {
+            return crate::array::subclass_elements::own_property_descriptor(view, elements_key)
                 .and_then(OwnProperty::public);
-            }
         }
 
         // #6363: a native HANDLE receiver (zlib stream, fetch Headers/Request/
@@ -464,20 +458,20 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                 // in-bounds byte keys still have ordinary element descriptors;
                 // an out-of-bounds canonical index cannot fall through to an
                 // expando/accessor of the same spelling.
-                if crate::buffer::is_byte_indexed_buffer(addr) {
-                    if let Some(index) = property_name_array_index(&name) {
-                        let buf = addr as *const crate::buffer::BufferHeader;
-                        let len = crate::buffer::js_buffer_length(buf).max(0) as u32;
-                        if index < len && index <= i32::MAX as u32 {
-                            return OwnProperty::data(
-                                f64::from(crate::buffer::js_buffer_get(buf, index as i32)),
-                                true,
-                                true,
-                                true,
-                            );
-                        }
-                        return None;
+                if crate::buffer::is_byte_indexed_buffer(addr)
+                    && let Some(index) = property_name_array_index(&name)
+                {
+                    let buf = addr as *const crate::buffer::BufferHeader;
+                    let len = crate::buffer::js_buffer_length(buf).max(0) as u32;
+                    if index < len && index <= i32::MAX as u32 {
+                        return OwnProperty::data(
+                            f64::from(crate::buffer::js_buffer_get(buf, index as i32)),
+                            true,
+                            true,
+                            true,
+                        );
                     }
+                    return None;
                 }
                 if let Some(accessor) = get_accessor_descriptor(addr, &name) {
                     let attrs = get_property_attrs(addr, &name)
@@ -648,19 +642,18 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                     // reported the declared one, which is the state that makes
                     // a mismatch look like the define never happened.
                     && !super::class_registry::class_has_own_dynamic_prop(class_id, "name")
+                    && let Some(class_name) = super::class_registry::class_name_for_id(class_id)
                 {
-                    if let Some(class_name) = super::class_registry::class_name_for_id(class_id) {
-                        let s = crate::string::js_string_from_bytes(
-                            class_name.as_ptr(),
-                            class_name.len() as u32,
-                        );
-                        return OwnProperty::data(
-                            crate::js_nanbox_string(s as i64),
-                            false,
-                            false,
-                            true,
-                        );
-                    }
+                    let s = crate::string::js_string_from_bytes(
+                        class_name.as_ptr(),
+                        class_name.len() as u32,
+                    );
+                    return OwnProperty::data(
+                        crate::js_nanbox_string(s as i64),
+                        false,
+                        false,
+                        true,
+                    );
                 }
                 // A static accessor is an own property of `C` itself and
                 // reflects as an accessor descriptor, its raw func_ptrs
@@ -1057,22 +1050,21 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
         }
 
         if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
-            if let Some(name) = key_rust.as_deref() {
-                if let Some(property @ OwnProperty::Accessor(..)) =
+            if let Some(name) = key_rust.as_deref()
+                && let Some(property @ OwnProperty::Accessor(..)) =
                     ordinary_own_property(obj, name.as_bytes())
-                {
-                    return Some(property);
-                }
+            {
+                return Some(property);
             }
             // Namespace-object descriptors route through the armed ops table
             // (see `nm_namespace_hooks`) so binaries without module imports
             // don't statically link the namespace/exports web. Unarmed +
             // matching class_id is unreachable: only the bootstrap that arms
             // the table ever assigns NATIVE_MODULE_CLASS_ID.
-            if let Some(ops) = super::nm_namespace_ops() {
-                if let Some(desc) = (ops.get_own_descriptor)(obj, key_str, key_rust.as_deref()) {
-                    return OwnProperty::public(desc);
-                }
+            if let Some(ops) = super::nm_namespace_ops()
+                && let Some(desc) = (ops.get_own_descriptor)(obj, key_str, key_rust.as_deref())
+            {
+                return OwnProperty::public(desc);
             }
         }
 
@@ -1710,14 +1702,12 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                 // and let the hole reach the output as JSON `null`.
                 continue;
             }
-            if hide_private || hide_wasi_state {
-                if let Some(b) = crate::string::js_string_key_bytes(key_val, &mut sso_buf) {
-                    if (hide_private && super::field_get_set::own_slot_hidden(obj, pos(i), key_val))
-                        || (hide_wasi_state && b.starts_with(b"__wasi"))
-                    {
-                        continue;
-                    }
-                }
+            if (hide_private || hide_wasi_state)
+                && let Some(b) = crate::string::js_string_key_bytes(key_val, &mut sso_buf)
+                && ((hide_private && super::field_get_set::own_slot_hidden(obj, pos(i), key_val))
+                    || (hide_wasi_state && b.starts_with(b"__wasi")))
+            {
+                continue;
             }
             crate::array::js_array_push_f64(result, f64::from_bits(key_val.bits()));
         }

@@ -467,15 +467,15 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
             m.rest_front_widen(t);
         }
     }
-    if let Some(name) = name {
-        if matches!(members::member(Family::Array, name), Some(Mem::Fn)) {
-            let owner = if matches!(members::member(Family::Object, name), Some(Mem::Fn)) {
-                "Object"
-            } else {
-                "Array"
-            };
-            m.diagnostic_builtin(call, |_| format!("{owner}.prototype.{name}"));
-        }
+    if let Some(name) = name
+        && matches!(members::member(Family::Array, name), Some(Mem::Fn))
+    {
+        let owner = if matches!(members::member(Family::Object, name), Some(Mem::Fn)) {
+            "Object"
+        } else {
+            "Array"
+        };
+        m.diagnostic_builtin(call, |_| format!("{owner}.prototype.{name}"));
     }
 
     // A method that may move the receiver's length (`solve::arr_len`);

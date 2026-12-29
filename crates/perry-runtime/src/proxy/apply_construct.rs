@@ -309,6 +309,10 @@ pub extern "C" fn js_proxy_construct(proxy_boxed: f64, args_array: f64, new_targ
     result
 }
 
+pub(crate) use crate::object::property_ops::callable::{
+    is_callable_function, is_constructor_function,
+};
+
 #[cfg(test)]
 mod callability_tests {
     use super::*;
@@ -386,7 +390,3 @@ mod callability_tests {
         assert_eq!(APPLY_CALLS.load(Ordering::Relaxed), 0);
     }
 }
-
-pub(crate) use crate::object::property_ops::callable::{
-    is_callable_function, is_constructor_function,
-};

@@ -230,7 +230,7 @@ fn thread_exit_releases_the_threads_vm_script_entry() {
     })
     .join()
     .unwrap();
-    let seen = std::mem::replace(&mut *VM_SCRIPT_EXIT_PROBE.lock().unwrap(), (0, None)).1;
+    let seen = std::mem::take(&mut *VM_SCRIPT_EXIT_PROBE.lock().unwrap()).1;
     assert!(
         alive,
         "new vm.Script() must be recorded while its thread lives"

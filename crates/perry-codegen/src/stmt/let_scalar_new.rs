@@ -267,10 +267,10 @@ pub(super) fn try_lower_scalar_replaced_new(
                         crate::lower_call::store_inline_constructor_param(ctx, param, &value);
                         ctx.local_types.insert(param.id, param.ty.clone());
                         ctx.proven_local_types.remove(&param.id);
-                        if let Some(Some(proof)) = arg_proofs.get(index) {
-                            if ctx.admits_contents_proof(param.id, proof) {
-                                ctx.proven_local_types.insert(param.id, proof.clone());
-                            }
+                        if let Some(Some(proof)) = arg_proofs.get(index)
+                            && ctx.admits_contents_proof(param.id, proof)
+                        {
+                            ctx.proven_local_types.insert(param.id, proof.clone());
                         }
                     }
                     // The parameter slots hold the arguments from here on.
@@ -303,10 +303,10 @@ pub(super) fn try_lower_scalar_replaced_new(
                             crate::lower_call::store_inline_constructor_param(ctx, param, &value);
                             ctx.local_types.insert(param.id, param.ty.clone());
                             ctx.proven_local_types.remove(&param.id);
-                            if let Some(Some(proof)) = arg_proofs.get(i) {
-                                if ctx.admits_contents_proof(param.id, proof) {
-                                    ctx.proven_local_types.insert(param.id, proof.clone());
-                                }
+                            if let Some(Some(proof)) = arg_proofs.get(i)
+                                && ctx.admits_contents_proof(param.id, proof)
+                            {
+                                ctx.proven_local_types.insert(param.id, proof.clone());
                             }
                         }
                         group.release(ctx);

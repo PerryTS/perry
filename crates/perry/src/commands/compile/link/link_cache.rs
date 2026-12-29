@@ -1063,7 +1063,7 @@ mod tests {
         fs::write(&output, b"binary-v1").unwrap();
         let cmd = fake_link_command(project, &input, &output);
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
         assert_skips(project, &cmd, &output, &[input]);
     }
 
@@ -1077,7 +1077,7 @@ mod tests {
         fs::write(&output, b"binary-v1").unwrap();
         let cmd = fake_link_command(project, &input, &output);
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::write(&input, b"object-v2").unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1172,7 +1172,7 @@ mod tests {
         fs::write(&output, b"binary-v1").unwrap();
         let cmd = fake_link_command(project, &input, &output);
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::remove_file(&output).unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1192,8 +1192,14 @@ mod tests {
         fs::write(&input, b"object-v1").unwrap();
         let cmd = fake_link_command(&alias_project, &input, &output);
 
-        let first =
-            prepare_link_cache_status(&alias_project, None, &cmd, &[input.clone()], &[], &output);
+        let first = prepare_link_cache_status(
+            &alias_project,
+            None,
+            &cmd,
+            std::slice::from_ref(&input),
+            &[],
+            &output,
+        );
         assert!(first.stats().linked);
         fs::write(&output, b"binary-v1").unwrap();
         write_link_cache_manifest(&first, &output);
@@ -1215,8 +1221,8 @@ mod tests {
         let mut cmd = fake_link_command(project, &input, &output);
         cmd.arg("-Lvendor/lib").arg("-lfoo");
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
-        assert_skips(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
+        assert_skips(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::write(lib_dir.join("libfoo.a"), b"foo-v2").unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1244,8 +1250,8 @@ mod tests {
             .arg("foo.lib")
             .arg(format!("/OUT:{}", output.display()));
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
-        assert_skips(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
+        assert_skips(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::write(lib_dir.join("foo.lib"), b"foo-v2").unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1265,8 +1271,8 @@ mod tests {
         let mut cmd = fake_link_command(project, &input, &output);
         cmd.arg("-FVendor").arg("-framework").arg("Foo");
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
-        assert_skips(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
+        assert_skips(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::write(&fw_binary, b"foo-v2").unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1282,8 +1288,8 @@ mod tests {
         fs::write(&output, b"binary-v1").unwrap();
         let cmd = fake_link_command(project, &input, &output);
 
-        write_manifest_for(project, &cmd, &output, &[input.clone()]);
-        assert_skips(project, &cmd, &output, &[input.clone()]);
+        write_manifest_for(project, &cmd, &output, std::slice::from_ref(&input));
+        assert_skips(project, &cmd, &output, std::slice::from_ref(&input));
 
         fs::write(project.join("bin/cc"), b"fake-linker-v2").unwrap();
         assert_links(project, &cmd, &output, &[input]);
@@ -1336,8 +1342,8 @@ mod tests {
         let mut second = fake_link_command(project, &input, &output);
         second.arg("-Wl,-sectcreate,__TEXT,__info_plist,tmp-b/info.plist");
 
-        write_manifest_for(project, &first, &output, &[input.clone()]);
-        assert_skips(project, &second, &output, &[input.clone()]);
+        write_manifest_for(project, &first, &output, std::slice::from_ref(&input));
+        assert_skips(project, &second, &output, std::slice::from_ref(&input));
 
         fs::write(&second_plist, b"<plist><changed/></plist>").unwrap();
         assert_links(project, &second, &output, &[input]);

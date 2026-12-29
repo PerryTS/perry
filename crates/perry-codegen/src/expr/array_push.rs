@@ -1993,12 +1993,12 @@ mod parent_gate_tests {
         let mut body = Vec::new();
         let mut inside = false;
         for line in ir.lines() {
-            if let Some(label) = line.strip_suffix(':') {
-                if !label.starts_with(char::is_whitespace) {
-                    inside = label.starts_with("apush.barrier.")
-                        && !label.starts_with("apush.barrier.done");
-                    continue;
-                }
+            if let Some(label) = line.strip_suffix(':')
+                && !label.starts_with(char::is_whitespace)
+            {
+                inside =
+                    label.starts_with("apush.barrier.") && !label.starts_with("apush.barrier.done");
+                continue;
             }
             if inside {
                 body.push(line);

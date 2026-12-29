@@ -146,10 +146,10 @@ fn scan_module(hir: &Module, mut scan: Scan) -> HashSet<u32> {
         })
         .collect();
     for s in &hir.init {
-        if let Stmt::Let { id, name, .. } = s {
-            if exported.contains(name.as_str()) {
-                scan.written.insert(*id);
-            }
+        if let Stmt::Let { id, name, .. } = s
+            && exported.contains(name.as_str())
+        {
+            scan.written.insert(*id);
         }
     }
     scan.resolve()
@@ -431,32 +431,28 @@ impl Scan {
                 object, property, ..
             } => {
                 self.receiver(object);
-                if how != Use::Consume {
-                    if let Some(root) = chain_root(object) {
-                        let field =
-                            matches!(object.as_ref(), Expr::LocalGet(_)).then(|| property.clone());
-                        if how == Use::Return
-                            && self.frames.last().is_some_and(|f| f.contains(&root))
-                        {
-                            self.returned_children.push((root, field));
-                        } else {
-                            self.child_escapes.push((root, field));
-                        }
+                if how != Use::Consume
+                    && let Some(root) = chain_root(object)
+                {
+                    let field =
+                        matches!(object.as_ref(), Expr::LocalGet(_)).then(|| property.clone());
+                    if how == Use::Return && self.frames.last().is_some_and(|f| f.contains(&root)) {
+                        self.returned_children.push((root, field));
+                    } else {
+                        self.child_escapes.push((root, field));
                     }
                 }
             }
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
                 self.receiver(object);
                 self.expr(index, Use::Consume);
-                if how != Use::Consume {
-                    if let Some(root) = chain_root(object) {
-                        if how == Use::Return
-                            && self.frames.last().is_some_and(|f| f.contains(&root))
-                        {
-                            self.returned_children.push((root, None));
-                        } else {
-                            self.child_escapes.push((root, None));
-                        }
+                if how != Use::Consume
+                    && let Some(root) = chain_root(object)
+                {
+                    if how == Use::Return && self.frames.last().is_some_and(|f| f.contains(&root)) {
+                        self.returned_children.push((root, None));
+                    } else {
+                        self.child_escapes.push((root, None));
                     }
                 }
             }

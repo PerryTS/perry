@@ -1261,7 +1261,8 @@ mod native_step_tests {
         // ConstFn on the realm singleton and later restore only its JS value.
         let _stable = crate::gc::GcSuppressScope::new();
         build_iterator_prototypes();
-        let iter = match class_id {
+
+        match class_id {
             crate::array::ARRAY_ITERATOR_CLASS_ID => {
                 let a = crate::array::js_array_alloc(256);
                 for i in 0..256 {
@@ -1295,8 +1296,7 @@ mod native_step_tests {
                 let s = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
                 crate::string::string_values_iter(s)
             }
-        };
-        iter
+        }
     }
 
     fn kinds() -> [u32; 5] {

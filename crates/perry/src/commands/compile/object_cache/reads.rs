@@ -203,10 +203,10 @@ impl ObjectCache {
                 }
             }
         }
-        if let Some(query) = changed {
-            if std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1") {
-                eprintln!("  • cache entry not reusable: key={key:016x} other answer to {query}");
-            }
+        if let Some(query) = changed
+            && std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1")
+        {
+            eprintln!("  • cache entry not reusable: key={key:016x} other answer to {query}");
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
         Ok(None)

@@ -165,10 +165,10 @@ pub(crate) fn obj_value_has_own_key(value: f64, key: f64) -> bool {
             // key tables out of binaries with no module imports. Unarmed +
             // matching class_id is unreachable (only the arming bootstrap
             // assigns the class id).
-            if let Some(ops) = super::nm_namespace_ops() {
-                if (ops.reflect_has_enumerable)(obj, key) {
-                    return true;
-                }
+            if let Some(ops) = super::nm_namespace_ops()
+                && (ops.reflect_has_enumerable)(obj, key)
+            {
+                return true;
             }
         }
         // #6943: the ordinary arm dereferences `obj` for its `keys_array`
@@ -338,10 +338,9 @@ pub(crate) unsafe fn nm_reflect_has_enumerable(obj: *mut super::ObjectHeader, ke
     if let (Some(module_name), Some(key_name)) = (
         super::native_module::read_native_module_name(obj),
         key_to_rust_string(key),
-    ) {
-        if super::native_module::native_namespace_has_own(&module_name, &key_name) {
-            return true;
-        }
+    ) && super::native_module::native_namespace_has_own(&module_name, &key_name)
+    {
+        return true;
     }
     false
 }

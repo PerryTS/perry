@@ -97,9 +97,7 @@ pub(in crate::derive) fn beside_prims(
         (BIGINT, F::BigInt, "primitive:bigint"),
     ] {
         if prim & bit != 0 {
-            if let Err(w) = family_absent_why(m, fam, key, a) {
-                return Err(w);
-            }
+            family_absent_why(m, fam, key, a)?;
             r.push(if call {
                 format!("{name} (TypeError)")
             } else {

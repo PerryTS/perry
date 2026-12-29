@@ -120,10 +120,11 @@ fn find_gets<'a>(
     out: &mut Vec<(&'a Expr, &'a Expr)>,
 ) {
     let mut visit = |e: &'a Expr| {
-        if let Expr::MapGet { map, key: k } = e {
-            if stable_receiver(ctx, map) == Some(m) && key.map_or(true, |key| same_key(key, k)) {
-                out.push((e, k));
-            }
+        if let Expr::MapGet { map, key: k } = e
+            && stable_receiver(ctx, map) == Some(m)
+            && key.is_none_or(|key| same_key(key, k))
+        {
+            out.push((e, k));
         }
     };
     walk(root, &mut visit);
@@ -166,10 +167,10 @@ pub(crate) fn before_stmt(ctx: &mut FnCtx<'_>, stmts: &[Stmt], i: usize) {
     // The first receiver/key read of the initializer that has a later set.
     let mut candidates: Vec<(u32, &Expr, &Expr)> = Vec::new();
     walk(init, &mut |e| {
-        if let Expr::MapGet { map, key } = e {
-            if let Some(m) = stable_receiver(ctx, map) {
-                candidates.push((m, e, key));
-            }
+        if let Expr::MapGet { map, key } = e
+            && let Some(m) = stable_receiver(ctx, map)
+        {
+            candidates.push((m, e, key));
         }
     });
     for (m, get_node, get_key) in candidates {
@@ -179,11 +180,12 @@ pub(crate) fn before_stmt(ctx: &mut FnCtx<'_>, stmts: &[Stmt], i: usize) {
             perry_hir::tdz_check::for_each_stmts_expr_shallow(
                 std::slice::from_ref(stmt),
                 &mut |e| {
-                    if let Expr::MapSet { map, key, .. } = e {
-                        if stable_receiver(ctx, map) == Some(m) && same_key(get_key, key) {
-                            sets.push((node(e), j));
-                            last = Some(j);
-                        }
+                    if let Expr::MapSet { map, key, .. } = e
+                        && stable_receiver(ctx, map) == Some(m)
+                        && same_key(get_key, key)
+                    {
+                        sets.push((node(e), j));
+                        last = Some(j);
                     }
                 },
             );

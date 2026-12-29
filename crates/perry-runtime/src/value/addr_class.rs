@@ -113,7 +113,7 @@ pub fn is_above_handle_band(addr: usize) -> bool {
 #[inline(always)]
 pub fn is_proxy_cell(addr: usize) -> bool {
     is_above_handle_band(addr)
-        && addr % std::mem::align_of::<GcHeader>() == 0
+        && addr.is_multiple_of(std::mem::align_of::<GcHeader>())
         && addr as u64 <= crate::value::POINTER_MASK
         // SAFETY: the honest-pointer invariant above.
         && crate::proxy_hooks::is_proxy_header(unsafe { &*((addr - GC_HEADER_SIZE) as *const GcHeader) })

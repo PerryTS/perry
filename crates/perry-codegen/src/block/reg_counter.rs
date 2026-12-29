@@ -403,12 +403,12 @@ impl RegCounter {
         // A non-register operand means the bind was built some other way, and
         // the conservative answer is to record nothing — a slot this set does
         // not name is simply never reloaded.
-        if let Some(ptr) = second_arg {
-            if ptr.starts_with('%') {
-                self.shadow_slot_allocas
-                    .borrow_mut()
-                    .insert(ptr.to_string());
-            }
+        if let Some(ptr) = second_arg
+            && ptr.starts_with('%')
+        {
+            self.shadow_slot_allocas
+                .borrow_mut()
+                .insert(ptr.to_string());
         }
     }
 

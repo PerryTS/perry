@@ -313,7 +313,8 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
         }
     }
 
-    for name in ["detached"] {
+    {
+        let name = "detached";
         let item = field(name.as_bytes());
         if !cp_is_undefined(item) && !JSValue::from_bits(item.to_bits()).is_bool() {
             cp_throw_option_type(name, item);

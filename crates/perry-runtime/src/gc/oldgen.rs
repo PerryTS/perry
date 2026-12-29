@@ -350,10 +350,10 @@ pub(super) fn evacuation_policy_snapshot_after_mark(
                 snapshot.tenured_still_in_nursery_bytes += total;
             }
             if flags & GC_FLAG_MARKED == 0 {
-                if flags & GC_FLAG_PINNED != 0 {
-                    if let Some(block) = blocks.get_mut(block_idx) {
-                        block.retained_live = true;
-                    }
+                if flags & GC_FLAG_PINNED != 0
+                    && let Some(block) = blocks.get_mut(block_idx)
+                {
+                    block.retained_live = true;
                 }
                 return;
             }

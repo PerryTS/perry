@@ -59,54 +59,56 @@ pub(super) fn try_imported_array_methods(
 ) -> Result<Result<Expr, Vec<Expr>>> {
     // Check for array methods on imported variables (e.g., import { CHAIN_NAMES } from './module')
     // These don't have local IDs but are ExternFuncRef values
-    if let ast::Callee::Expr(expr) = &call.callee {
-        if let ast::Expr::Member(member) = expr.as_ref() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.as_ref();
-                // Spread method calls on an IMPORTED array (`CHAIN_NAMES.map(...[fn])`,
-                // `CHAIN_NAMES.slice(...[1,3])`) cannot use the folds below: the spread argument list
-                // arrives as one array in the builtin's first slot, so `slice(...[1,3])` returns the
-                // whole array, `includes(...[20])` returns `false` and `map(...[fn])` throws. The generic
-                // `Expr::CallSpread` tail dispatches them: it admits the `ExternFuncRef` receivers
-                // listed in `ctx.imported_vars` (#7191).
-                if let ast::Expr::Ident(arr_ident) = member.obj.as_ref() {
-                    let arr_name = arr_ident.sym.to_string();
-                    // A module namespace import (`import * as NS from "..."`) is
-                    // NOT an array — its `.map`/`.filter`/`.find`/... are member
-                    // functions, e.g. effect's `export const map = core.map`.
-                    // Folding `NS.map(x, f)` to `Expr::ArrayMap { array: NS,
-                    // callback: x }` dispatched `js_array_map(NS, x)` and
-                    // returned `[]` without ever calling the member (#321 —
-                    // `Effect.map(...)` never ran). Skip the fold for
-                    // namespaces; the generic call path invokes the member
-                    // correctly. Named-value imports (`import { CHAIN_NAMES }`)
-                    // are not namespaces, so real imported arrays still fold.
-                    if ctx.namespace_import_locals.contains(&arr_name) {
-                        return Ok(Err(args));
-                    }
-                    // Check if this is an imported variable (not a local)
-                    if ctx.lookup_local(&arr_name).is_none() {
-                        if let Some(orig_name) = ctx.lookup_imported_func(&arr_name) {
-                            // This is an imported variable - create ExternFuncRef for it
-                            let (param_types, return_type) = ctx
-                                .lookup_extern_func_types(orig_name)
-                                .map(|(p, r)| (p.clone(), r.clone()))
-                                .unwrap_or_else(|| (Vec::new(), Type::Any));
-                            let extern_ref = Expr::ExternFuncRef {
-                                name: orig_name.to_string(),
-                                param_types,
-                                return_type,
-                            };
-                            // #7154: no static array evidence → the binding may
-                            // be any exported value that merely has a member of
-                            // this name. Decline to the generic call path, which
-                            // invokes the member itself with its own arguments
-                            // instead of reinterpreting them against an Array
-                            // builtin's signature.
-                            if !imported_binding_is_array(&extern_ref) {
-                                return Ok(Err(args));
-                            }
-                            match method_name {
+    if let ast::Callee::Expr(expr) = &call.callee
+        && let ast::Expr::Member(member) = expr.as_ref()
+        && let ast::MemberProp::Ident(method_ident) = &member.prop
+    {
+        let method_name = method_ident.sym.as_ref();
+        // Spread method calls on an IMPORTED array (`CHAIN_NAMES.map(...[fn])`,
+        // `CHAIN_NAMES.slice(...[1,3])`) cannot use the folds below: the spread argument list
+        // arrives as one array in the builtin's first slot, so `slice(...[1,3])` returns the
+        // whole array, `includes(...[20])` returns `false` and `map(...[fn])` throws. The generic
+        // `Expr::CallSpread` tail dispatches them: it admits the `ExternFuncRef` receivers
+        // listed in `ctx.imported_vars` (#7191).
+        if let ast::Expr::Ident(arr_ident) = member.obj.as_ref() {
+            let arr_name = arr_ident.sym.to_string();
+            // A module namespace import (`import * as NS from "..."`) is
+            // NOT an array — its `.map`/`.filter`/`.find`/... are member
+            // functions, e.g. effect's `export const map = core.map`.
+            // Folding `NS.map(x, f)` to `Expr::ArrayMap { array: NS,
+            // callback: x }` dispatched `js_array_map(NS, x)` and
+            // returned `[]` without ever calling the member (#321 —
+            // `Effect.map(...)` never ran). Skip the fold for
+            // namespaces; the generic call path invokes the member
+            // correctly. Named-value imports (`import { CHAIN_NAMES }`)
+            // are not namespaces, so real imported arrays still fold.
+            if ctx.namespace_import_locals.contains(&arr_name) {
+                return Ok(Err(args));
+            }
+            // Check if this is an imported variable (not a local)
+            if ctx.lookup_local(&arr_name).is_none()
+                && let Some(orig_name) = ctx.lookup_imported_func(&arr_name)
+            {
+                // This is an imported variable - create ExternFuncRef for it
+                let (param_types, return_type) = ctx
+                    .lookup_extern_func_types(orig_name)
+                    .map(|(p, r)| (p.clone(), r.clone()))
+                    .unwrap_or_else(|| (Vec::new(), Type::Any));
+                let extern_ref = Expr::ExternFuncRef {
+                    name: orig_name.to_string(),
+                    param_types,
+                    return_type,
+                };
+                // #7154: no static array evidence → the binding may
+                // be any exported value that merely has a member of
+                // this name. Decline to the generic call path, which
+                // invokes the member itself with its own arguments
+                // instead of reinterpreting them against an Array
+                // builtin's signature.
+                if !imported_binding_is_array(&extern_ref) {
+                    return Ok(Err(args));
+                }
+                match method_name {
                                 "join" => {
                                     // Issue #420 (drizzle): `sql.join(arr)` — `sql`
                                     // is imported from drizzle-orm as a tag function
@@ -294,9 +296,6 @@ pub(super) fn try_imported_array_methods(
                                 }
                                 _ => {} // Fall through for other methods
                             }
-                        }
-                    }
-                }
             }
         }
     }

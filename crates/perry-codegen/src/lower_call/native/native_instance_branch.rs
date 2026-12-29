@@ -53,7 +53,7 @@
                 // ones after them and converted from the re-read.
                 ui_args_group = Some(crate::lower_call::ui_tables::lower_ui_args_by_kind(
                     ctx,
-                    &sig.args,
+                    sig.args,
                     &args[..sig.args.len().min(args.len())],
                     &mut llvm_args,
                     &mut runtime_param_types,
@@ -93,7 +93,9 @@
                 }
                 UiReturnKind::I64AsBool => {
                     let raw = blk.call(I64, sig.runtime, &ref_args);
-                    Ok(crate::lower_call::ui_tables::box_i64_boolean_result(blk, &raw))
+                    Ok(crate::lower_call::ui_tables::box_i64_boolean_result(
+                        blk, &raw,
+                    ))
                 }
                 UiReturnKind::I64AsF64 => {
                     let raw = blk.call(I64, sig.runtime, &ref_args);
@@ -137,7 +139,7 @@
             // #11789 sweep: as for the perry/ui instance methods above.
             let plugin_args_group = crate::lower_call::ui_tables::lower_ui_args_by_kind(
                 ctx,
-                &sig.args,
+                sig.args,
                 &args[..sig.args.len().min(args.len())],
                 &mut llvm_args,
                 &mut runtime_param_types,
@@ -172,7 +174,9 @@
                 UiReturnKind::F64 => Ok(blk.call(DOUBLE, sig.runtime, &ref_args)),
                 UiReturnKind::I64AsBool => {
                     let raw = blk.call(I64, sig.runtime, &ref_args);
-                    Ok(crate::lower_call::ui_tables::box_i64_boolean_result(blk, &raw))
+                    Ok(crate::lower_call::ui_tables::box_i64_boolean_result(
+                        blk, &raw,
+                    ))
                 }
                 UiReturnKind::I64AsF64 => {
                     let raw = blk.call(I64, sig.runtime, &ref_args);
@@ -263,7 +267,10 @@
             ) if ctx.proven_this.is_some()
                 && matches!(obj_expr.as_ref(), Expr::This)
                 && ctx.spec_i32_params.contains(id)
-                && ctx.i32_counter_slots.contains_key(id) => Some(*id),
+                && ctx.i32_counter_slots.contains_key(id) =>
+            {
+                Some(*id)
+            }
             _ => None,
         };
         let u31_value = if let Some(id) = u31_param {
@@ -323,7 +330,8 @@
                     &[(I64, &orig_handle), (DOUBLE, &value_double)],
                 )
             };
-            let generic_length = crate::expr::array_length::emit_array_length_i32(ctx, &generic_handle);
+            let generic_length =
+                crate::expr::array_length::emit_array_length_i32(ctx, &generic_handle);
             ctx.block().store(I32, &generic_length, &length_slot);
             let generic_end = ctx.block().label.clone();
             ctx.block().br(&merge_label);
@@ -350,8 +358,11 @@
                 // stale.
                 let v = push_group.reread(ctx, root)?;
                 let blk = ctx.block();
-                arr_handle =
-                    blk.call(I64, "js_array_push_f64", &[(I64, &arr_handle), (DOUBLE, &v)]);
+                arr_handle = blk.call(
+                    I64,
+                    "js_array_push_f64",
+                    &[(I64, &arr_handle), (DOUBLE, &v)],
+                );
             }
             None
         };
@@ -400,7 +411,9 @@
                 }
                 Expr::PropertyGet {
                     object: obj_expr,
-                    property, .. } => {
+                    property,
+                    ..
+                } => {
                     field_head::write_field_head(ctx, obj_expr, property, &new_box)?;
                 }
                 _ => unreachable!(),

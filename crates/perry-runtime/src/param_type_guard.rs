@@ -287,10 +287,10 @@ impl GuardState<'_> {
         if !value.is_pointer() {
             return None;
         }
-        if let Some((bits, cached)) = self.validated_object {
-            if bits == value.bits() {
-                return Some((cached.object, cached.address, cached.live_slots));
-            }
+        if let Some((bits, cached)) = self.validated_object
+            && bits == value.bits()
+        {
+            return Some((cached.object, cached.address, cached.live_slots));
         }
         let address = (value.bits() & POINTER_MASK) as usize;
         let header = crate::value::addr_class::try_read_gc_header(address)?;

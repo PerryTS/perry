@@ -324,10 +324,10 @@ fn persistent_tcp_allows_concurrent_read_and_write_and_closes_on_last_drop() {
                     let n = poll_fn(|cx| {
                         let result =
                             Pin::new(&mut *local.borrow_mut()).poll_read(cx, &mut data[offset..]);
-                        if result.is_pending() {
-                            if let Some(reading) = reading.take() {
-                                reading.send(()).unwrap();
-                            }
+                        if result.is_pending()
+                            && let Some(reading) = reading.take()
+                        {
+                            reading.send(()).unwrap();
                         }
                         result
                     })

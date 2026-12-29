@@ -1652,7 +1652,7 @@ pub(crate) fn test_declare_pointer_named(class_id: u32, names: &[&'static [u8]],
         .enumerate()
         .map(|(i, name)| ClassMemberDecl {
             name: name.as_ptr(),
-            code: 1 as *const u8,
+            code: std::ptr::dangling::<u8>(),
             entry: std::ptr::null(),
             name_len: name.len() as u32,
             definition_order: 100 + i as u32,

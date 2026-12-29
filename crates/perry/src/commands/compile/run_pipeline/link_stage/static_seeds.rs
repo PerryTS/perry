@@ -70,13 +70,13 @@ pub(super) fn write_object(
             |row_colours| {
                 perry_codegen::stubs::generate_static_shape_seed_object_with_plan(
                     &program_static_seeds,
-                    &program_layout_ordinals,
+                    program_layout_ordinals,
                     target.as_deref(),
                     perry_codegen::CompileOptions::image_is_permanent(
                         &args.output_type,
                         args.unloadable_image,
                     ),
-                    &program_layouts,
+                    program_layouts,
                     desc_rows,
                     image,
                     row_colours.as_ref(),
@@ -215,15 +215,15 @@ fn atom_image(
     });
     // R-ROW-COLOUR-FINAL: the seed unit's rows carry the colouring decided
     // before it; the objects since must not change it.
-    if let (Some(kept), Some((linked, _))) = (&row_colours, &colours) {
-        if kept != linked {
-            let linked: &std::collections::BTreeSet<Vec<u8>> = linked;
-            return Err(anyhow!(
-                "internal error: the link's colouring differs from the seed rows' ({} coloured keys kept before the seed unit, {} after)",
-                kept.len(),
-                linked.len()
-            ));
-        }
+    if let (Some(kept), Some((linked, _))) = (&row_colours, &colours)
+        && kept != linked
+    {
+        let linked: &std::collections::BTreeSet<Vec<u8>> = linked;
+        return Err(anyhow!(
+            "internal error: the link's colouring differs from the seed rows' ({} coloured keys kept before the seed unit, {} after)",
+            kept.len(),
+            linked.len()
+        ));
     }
     let runtime_atoms = entry_layout.map(|(entry_bytes, entry_align)| {
         perry_codegen::stubs::RuntimeAtoms {
@@ -669,10 +669,10 @@ impl AtomCensus {
                     .strip_prefix("perry_atom_")
                     .or_else(|| bare.strip_prefix("perry_colour_atom_"))
                     .and_then(hex_spelling);
-                if let (Some(spelling), Some(section)) = (spelling, section.as_ref()) {
-                    if let Some(colour) = record_colour(section, offset, file.is_little_endian()) {
-                        self.colour_of.insert(spelling, colour);
-                    }
+                if let (Some(spelling), Some(section)) = (spelling, section.as_ref())
+                    && let Some(colour) = record_colour(section, offset, file.is_little_endian())
+                {
+                    self.colour_of.insert(spelling, colour);
                 }
             }
             match bare.strip_prefix("perry_atom_").and_then(hex_spelling) {

@@ -187,7 +187,7 @@ pub(super) fn add(
                 };
                 let class_prefix = canonical_class_source_prefix(
                     class,
-                    &class_canonical_path,
+                    class_canonical_path,
                     &ctx.project_root,
                     &ctx.module_prefix_overrides,
                     &effective_prefix,
@@ -203,8 +203,8 @@ pub(super) fn add(
                         class,
                         class_prefix,
                         local_alias,
-                        proven_this_methods_for_import(class, &class_proven_this_methods),
-                        proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                        proven_this_methods_for_import(class, class_proven_this_methods),
+                        proven_this_methods_for_import(class, class_proven_this_tower_methods),
                     ));
                 }
             }
@@ -530,8 +530,8 @@ pub(super) fn add(
                     class,
                     class_prefix,
                     None,
-                    proven_this_methods_for_import(class, &class_proven_this_methods),
-                    proven_this_methods_for_import(class, &class_proven_this_tower_methods),
+                    proven_this_methods_for_import(class, class_proven_this_methods),
+                    proven_this_methods_for_import(class, class_proven_this_tower_methods),
                 ));
             }
         }

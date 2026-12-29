@@ -72,49 +72,18 @@ pub(crate) fn emit_scrollview(
     // SetScrollChild semantics: latest wins, replaces ALL prior children
     // (matches the native `scrollviewSetChild` behavior). AddChild on a
     // ScrollView is rare but supported — appends inside the inner Column.
-    if let Some(id) = local_hint {
-        if let Some(muts) = mutations.get(&id) {
-            // Find the LAST unconditional SetScrollChild — that wins.
-            let last_set = muts.iter().rposition(|e| {
-                matches!(e.mutation, Mutation::SetScrollChild(_)) && e.condition.is_none()
-            });
-            if let Some(idx) = last_set {
-                if let Mutation::SetScrollChild(content) = &muts[idx].mutation {
-                    children = vec![emit_widget(
-                        content,
-                        bindings,
-                        depth + 2,
-                        callbacks,
-                        text_slots,
-                        arkts_locals,
-                        classes,
-                        state_registry,
-                        lazy_sources,
-                        extras,
-                        mutations,
-                        None,
-                    )];
-                }
-            }
-            // Append AddChild + conditional groups (built from BOTH AddChild
-            // and SetScrollChild — the latter is essentially "replace + add").
-            // For conditional SetScrollChild, treat each set as a single-child
-            // override INSIDE its branch: we synthesize an AddChild-style
-            // entry so emit_mutation_children can render it as an `if` block.
-            let synthesized: Vec<MutationEntry> = muts
-                .iter()
-                .filter_map(|e| match (&e.mutation, &e.condition) {
-                    (Mutation::AddChild(_), _) => Some(e.clone()),
-                    (Mutation::ClearChildren, _) => Some(e.clone()),
-                    (Mutation::SetScrollChild(c), Some(_)) => Some(MutationEntry {
-                        mutation: Mutation::AddChild(c.clone()),
-                        condition: e.condition.clone(),
-                    }),
-                    _ => None,
-                })
-                .collect();
-            let extra = emit_mutation_children(
-                &synthesized,
+    if let Some(id) = local_hint
+        && let Some(muts) = mutations.get(&id)
+    {
+        // Find the LAST unconditional SetScrollChild — that wins.
+        let last_set = muts.iter().rposition(|e| {
+            matches!(e.mutation, Mutation::SetScrollChild(_)) && e.condition.is_none()
+        });
+        if let Some(idx) = last_set
+            && let Mutation::SetScrollChild(content) = &muts[idx].mutation
+        {
+            children = vec![emit_widget(
+                content,
                 bindings,
                 depth + 2,
                 callbacks,
@@ -125,9 +94,40 @@ pub(crate) fn emit_scrollview(
                 lazy_sources,
                 extras,
                 mutations,
-            );
-            children.extend(extra);
+                None,
+            )];
         }
+        // Append AddChild + conditional groups (built from BOTH AddChild
+        // and SetScrollChild — the latter is essentially "replace + add").
+        // For conditional SetScrollChild, treat each set as a single-child
+        // override INSIDE its branch: we synthesize an AddChild-style
+        // entry so emit_mutation_children can render it as an `if` block.
+        let synthesized: Vec<MutationEntry> = muts
+            .iter()
+            .filter_map(|e| match (&e.mutation, &e.condition) {
+                (Mutation::AddChild(_), _) => Some(e.clone()),
+                (Mutation::ClearChildren, _) => Some(e.clone()),
+                (Mutation::SetScrollChild(c), Some(_)) => Some(MutationEntry {
+                    mutation: Mutation::AddChild(c.clone()),
+                    condition: e.condition.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let extra = emit_mutation_children(
+            &synthesized,
+            bindings,
+            depth + 2,
+            callbacks,
+            text_slots,
+            arkts_locals,
+            classes,
+            state_registry,
+            lazy_sources,
+            extras,
+            mutations,
+        );
+        children.extend(extra);
     }
 
     let body = if children.is_empty() {

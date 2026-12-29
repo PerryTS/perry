@@ -160,12 +160,12 @@ impl Visit for BindingScan {
 fn immutable_initializers(scan: &BindingScan) -> HashMap<ast::Id, &ast::Expr> {
     scan.const_initializers
         .iter()
-        .filter_map(|(name, initializers)| {
-            (scan.counts.get(name) == Some(&1)
+        .filter(|&(name, initializers)| {
+            scan.counts.get(name) == Some(&1)
                 && initializers.len() == 1
-                && !scan.modified.contains(name))
-            .then(|| (name.clone(), initializers[0].as_ref()))
+                && !scan.modified.contains(name)
         })
+        .map(|(name, initializers)| (name.clone(), initializers[0].as_ref()))
         .collect()
 }
 
@@ -342,7 +342,7 @@ pub(super) fn rewrite_import_meta_require_addons(
         let target = resolve_static_require(
             module_path.parent().unwrap_or_else(|| Path::new(".")),
             &specifier,
-            ctx.config.bunfs_root.as_deref(),
+            ctx.config.bunfs_root,
         );
         let Some(target) = target else {
             if looks_like_node_addon(&specifier) {

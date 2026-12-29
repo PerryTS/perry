@@ -40,10 +40,10 @@ pub(crate) fn ret_param(params: &[Param], body: &[Stmt], suspends: bool) -> Opti
     }
     let mut ok = true;
     for_each_stmt_shallow(body, &mut |s| {
-        if let Stmt::Return(r, _) = s {
-            if !matches!(r, Some(Expr::LocalGet(x)) if *x == id) {
-                ok = false;
-            }
+        if let Stmt::Return(r, _) = s
+            && !matches!(r, Some(Expr::LocalGet(x)) if *x == id)
+        {
+            ok = false;
         }
     });
     for_each_stmt_deep(body, &mut |s| {

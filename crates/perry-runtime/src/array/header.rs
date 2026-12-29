@@ -453,7 +453,7 @@ pub(crate) fn clean_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader {
         let addr = bits as usize;
         if bits >> 48 == 0
             && crate::value::addr_class::is_above_handle_band(addr)
-            && addr % std::mem::align_of::<crate::gc::GcHeader>() == 0
+            && addr.is_multiple_of(std::mem::align_of::<crate::gc::GcHeader>())
             && !matches!(
                 crate::arena::classify_heap_generation(addr),
                 crate::arena::HeapGeneration::Unknown
@@ -893,12 +893,11 @@ pub(crate) unsafe fn canonicalize_array_numeric_store_bits(
     // #6011: the raw-f64-or-holes invariant needs numeric stores canonicalized
     // exactly like the dense layout — an INT32-boxed store left verbatim would
     // read as NaN payload through the guard's raw-f64 loads.
-    if array_numeric_layout(arr) == Some(NumericArrayLayout::RawF64)
-        || array_has_raw_f64_holes_flag(arr)
+    if (array_numeric_layout(arr) == Some(NumericArrayLayout::RawF64)
+        || array_has_raw_f64_holes_flag(arr))
+        && let Some(number) = value_bits_to_number(value_bits)
     {
-        if let Some(number) = value_bits_to_number(value_bits) {
-            return number.to_bits();
-        }
+        return number.to_bits();
     }
     value_bits
 }
@@ -908,10 +907,10 @@ pub(crate) unsafe fn canonicalize_array_numeric_store_bits(
 #[inline(always)]
 pub(crate) fn canonicalize_array_numeric_store_value_from_flags(flags: u16, value: f64) -> f64 {
     let raw_layout = crate::gc::GC_ARRAY_RAW_F64_LAYOUT | crate::gc::GC_ARRAY_RAW_F64_HOLES;
-    if flags & raw_layout != 0 {
-        if let Some(number) = value_bits_to_number(value.to_bits()) {
-            return number;
-        }
+    if flags & raw_layout != 0
+        && let Some(number) = value_bits_to_number(value.to_bits())
+    {
+        return number;
     }
     value
 }

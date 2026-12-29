@@ -222,10 +222,10 @@ pub(crate) fn get_member(base: f64, name: &str) -> f64 {
             return proto;
         }
     }
-    if super::fast_scope_enabled() {
-        if let Some(v) = fast_object_get(base, name) {
-            return v;
-        }
+    if super::fast_scope_enabled()
+        && let Some(v) = fast_object_get(base, name)
+    {
+        return v;
     }
     unsafe { crate::value::js_get_property(base, name.as_ptr() as i64, name.len() as i64) }
 }

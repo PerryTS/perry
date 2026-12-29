@@ -844,16 +844,16 @@ fn blocks_named(ir: &str, prefix: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut current: Option<Vec<&str>> = None;
     for line in ir.lines() {
-        if let Some(label) = line.strip_suffix(':') {
-            if !label.starts_with(char::is_whitespace) {
-                if let Some(done) = current.take() {
-                    blocks.push(done.join("\n"));
-                }
-                if label.starts_with(prefix) {
-                    current = Some(Vec::new());
-                }
-                continue;
+        if let Some(label) = line.strip_suffix(':')
+            && !label.starts_with(char::is_whitespace)
+        {
+            if let Some(done) = current.take() {
+                blocks.push(done.join("\n"));
             }
+            if label.starts_with(prefix) {
+                current = Some(Vec::new());
+            }
+            continue;
         }
         if let Some(body) = current.as_mut() {
             body.push(line);
@@ -968,12 +968,11 @@ fn the_symbol_and_conversion_calls_are_never_on_the_straight_line() {
     let ir = literal_chain(Expr::LocalGet(1), vec![param(1, "n", Type::Any)]);
     let mut in_call_block = false;
     for line in ir.lines() {
-        if let Some(label) = line.strip_suffix(':') {
-            if !label.starts_with(char::is_whitespace) {
-                in_call_block =
-                    label.starts_with("cat.prim.call") || label.starts_with("cat.sym.call");
-                continue;
-            }
+        if let Some(label) = line.strip_suffix(':')
+            && !label.starts_with(char::is_whitespace)
+        {
+            in_call_block = label.starts_with("cat.prim.call") || label.starts_with("cat.sym.call");
+            continue;
         }
         if line.contains("@js_add_throw_if_symbol(")
             || line.contains("@js_to_primitive_default_for_add(")

@@ -344,9 +344,9 @@ pub(super) fn wide_prologue_ir() -> String {
         true,
         &Default::default(),
     ));
-    let ir = String::from_utf8(compile_module(&module, opts).expect("wide module compiles"))
-        .expect("LLVM IR should be UTF-8");
-    ir
+
+    String::from_utf8(compile_module(&module, opts).expect("wide module compiles"))
+        .expect("LLVM IR should be UTF-8")
 }
 
 /// A class-field store is the static-key store site (#12483): the constructor's

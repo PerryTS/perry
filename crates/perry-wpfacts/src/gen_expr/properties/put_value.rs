@@ -24,11 +24,10 @@ impl<'a> Gen<'a> {
                     Expr::String(_),
                     Expr::PutValueSet { element_offset, .. },
                 ) = (value.as_ref(), key.as_ref(), e)
+                    && *element_offset != 0
+                    && v.is_empty()
                 {
-                    if *element_offset != 0 && v.is_empty() {
-                        self.direct_arr =
-                            Some(crate::records::ArrBirth::Store(mi, *element_offset));
-                    }
+                    self.direct_arr = Some(crate::records::ArrBirth::Store(mi, *element_offset));
                 }
                 let v = self.expr_zs(fx, value);
                 self.direct_arr = None;
@@ -43,31 +42,29 @@ impl<'a> Gen<'a> {
                         ..
                     },
                 ) = (key.as_ref(), e)
+                    && *element_offset != 0
+                    && !s.starts_with('#')
                 {
-                    if *element_offset != 0 && !s.starts_with('#') {
-                        let a = self.m.atom(s);
-                        let uint_value = match value.as_ref() {
-                            Expr::Integer(n) => (0..=u32::MAX as i64).contains(n),
-                            Expr::Number(n) => {
-                                n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n)
-                            }
-                            _ => false,
-                        };
-                        self.store_sites.push(ReadSite {
-                            global_get: false,
-                            module: mi,
-                            byte_offset: *element_offset,
-                            key: a,
-                            recv: rv,
-                            is_call: false,
-                            value_call: false,
-                            func: fx.f,
-                            access: crate::derive::Access::Set {
-                                strict: *strict,
-                                uint_value,
-                            },
-                        });
-                    }
+                    let a = self.m.atom(s);
+                    let uint_value = match value.as_ref() {
+                        Expr::Integer(n) => (0..=u32::MAX as i64).contains(n),
+                        Expr::Number(n) => n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n),
+                        _ => false,
+                    };
+                    self.store_sites.push(ReadSite {
+                        global_get: false,
+                        module: mi,
+                        byte_offset: *element_offset,
+                        key: a,
+                        recv: rv,
+                        is_call: false,
+                        value_call: false,
+                        func: fx.f,
+                        access: crate::derive::Access::Set {
+                            strict: *strict,
+                            uint_value,
+                        },
+                    });
                 }
                 let owner = self.phase_owner(fx, e, target);
                 // R-RUN-OWN: the store may reach either object.

@@ -242,10 +242,10 @@ fn packed_arraylike_loop_guard(
             return None;
         }
     }
-    if require_numeric != 0 {
-        if !unsafe { ensure_subclass_numeric_prefix(object, layout, bound, require_numeric >= 2) } {
-            return None;
-        }
+    if require_numeric != 0
+        && !unsafe { ensure_subclass_numeric_prefix(object, layout, bound, require_numeric >= 2) }
+    {
+        return None;
     }
     let gc_word = unsafe { ptr::read_unaligned((raw as *const u8).sub(8).cast::<u64>()) };
     let receiver_word = unsafe { ptr::read_unaligned(raw.cast::<u64>()) };

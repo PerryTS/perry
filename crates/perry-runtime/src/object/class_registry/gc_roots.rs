@@ -43,23 +43,23 @@ pub fn scan_class_side_table_roots(mark: &mut dyn FnMut(f64)) {
 
 pub fn scan_class_side_table_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     CLASS_PROTOTYPE_OBJECTS.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for proto_addr in map.values_mut() {
-                    let old_addr = *proto_addr;
-                    visitor.visit_usize_slot(proto_addr);
-                    super::class_prototype_object_addr_index_rekey(old_addr, *proto_addr);
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for proto_addr in map.values_mut() {
+                let old_addr = *proto_addr;
+                visitor.visit_usize_slot(proto_addr);
+                super::class_prototype_object_addr_index_rekey(old_addr, *proto_addr);
             }
         }
     });
 
     CLASS_PARENT_CLOSURES.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for closure_addr in map.values_mut() {
-                    visitor.visit_usize_slot(closure_addr);
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for closure_addr in map.values_mut() {
+                visitor.visit_usize_slot(closure_addr);
             }
         }
     });
@@ -71,11 +71,11 @@ pub fn scan_class_side_table_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     // visit + forward — otherwise `js_get_dynamic_parent_value` later hands
     // `super()` a stale pointer.
     CLASS_DYNAMIC_PARENT_VALUE.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for value_bits in map.values_mut() {
-                    visitor.visit_nanbox_u64_slot(value_bits);
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for value_bits in map.values_mut() {
+                visitor.visit_nanbox_u64_slot(value_bits);
             }
         }
     });
@@ -85,11 +85,11 @@ pub fn scan_class_side_table_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     // as the dynamic-parent stash above: the entries are heap objects a
     // moving GC must visit + forward.
     CLASS_OBJECT_VALUES.with(|table| {
-        if let Ok(mut guard) = table.write() {
-            if let Some(map) = guard.as_mut() {
-                for value_bits in map.values_mut() {
-                    visitor.visit_nanbox_u64_slot(value_bits);
-                }
+        if let Ok(mut guard) = table.write()
+            && let Some(map) = guard.as_mut()
+        {
+            for value_bits in map.values_mut() {
+                visitor.visit_nanbox_u64_slot(value_bits);
             }
         }
     });
@@ -106,21 +106,21 @@ fn class_side_table_root_snapshot() -> Vec<ClassSideTableRootSlot> {
     let mut slots = Vec::new();
 
     CLASS_PROTOTYPE_OBJECTS.with(|table| {
-        if let Ok(guard) = table.read() {
-            if let Some(map) = guard.as_ref() {
-                for &class_id in map.keys() {
-                    slots.push(ClassSideTableRootSlot::PrototypeObject { class_id });
-                }
+        if let Ok(guard) = table.read()
+            && let Some(map) = guard.as_ref()
+        {
+            for &class_id in map.keys() {
+                slots.push(ClassSideTableRootSlot::PrototypeObject { class_id });
             }
         }
     });
 
     CLASS_PARENT_CLOSURES.with(|table| {
-        if let Ok(guard) = table.read() {
-            if let Some(map) = guard.as_ref() {
-                for &class_id in map.keys() {
-                    slots.push(ClassSideTableRootSlot::ParentClosure { class_id });
-                }
+        if let Ok(guard) = table.read()
+            && let Some(map) = guard.as_ref()
+        {
+            for &class_id in map.keys() {
+                slots.push(ClassSideTableRootSlot::ParentClosure { class_id });
             }
         }
     });
@@ -131,11 +131,11 @@ fn class_side_table_root_snapshot() -> Vec<ClassSideTableRootSlot> {
     // (`class X extends someRuntimeValue()`) reachable only through it was
     // swept/left stale — `super()` then dereferenced freed/moved memory.
     CLASS_DYNAMIC_PARENT_VALUE.with(|table| {
-        if let Ok(guard) = table.read() {
-            if let Some(map) = guard.as_ref() {
-                for &class_id in map.keys() {
-                    slots.push(ClassSideTableRootSlot::DynamicParentValue { class_id });
-                }
+        if let Ok(guard) = table.read()
+            && let Some(map) = guard.as_ref()
+        {
+            for &class_id in map.keys() {
+                slots.push(ClassSideTableRootSlot::DynamicParentValue { class_id });
             }
         }
     });
@@ -143,11 +143,11 @@ fn class_side_table_root_snapshot() -> Vec<ClassSideTableRootSlot> {
     // Step twin of the CLASS_OBJECT_VALUES block in
     // `scan_class_side_table_roots_mut` (#6530).
     CLASS_OBJECT_VALUES.with(|table| {
-        if let Ok(guard) = table.read() {
-            if let Some(map) = guard.as_ref() {
-                for &class_id in map.keys() {
-                    slots.push(ClassSideTableRootSlot::ClassObjectValue { class_id });
-                }
+        if let Ok(guard) = table.read()
+            && let Some(map) = guard.as_ref()
+        {
+            for &class_id in map.keys() {
+                slots.push(ClassSideTableRootSlot::ClassObjectValue { class_id });
             }
         }
     });
@@ -162,40 +162,39 @@ fn scan_class_side_table_root_slot(
     match slot {
         ClassSideTableRootSlot::PrototypeObject { class_id } => {
             CLASS_PROTOTYPE_OBJECTS.with(|table| {
-                if let Ok(mut guard) = table.write() {
-                    if let Some(proto_addr) = guard.as_mut().and_then(|map| map.get_mut(class_id)) {
-                        let old_addr = *proto_addr;
-                        visitor.visit_usize_slot(proto_addr);
-                        super::class_prototype_object_addr_index_rekey(old_addr, *proto_addr);
-                    }
+                if let Ok(mut guard) = table.write()
+                    && let Some(proto_addr) = guard.as_mut().and_then(|map| map.get_mut(class_id))
+                {
+                    let old_addr = *proto_addr;
+                    visitor.visit_usize_slot(proto_addr);
+                    super::class_prototype_object_addr_index_rekey(old_addr, *proto_addr);
                 }
             });
         }
         ClassSideTableRootSlot::ParentClosure { class_id } => {
             CLASS_PARENT_CLOSURES.with(|table| {
-                if let Ok(mut guard) = table.write() {
-                    if let Some(closure_addr) = guard.as_mut().and_then(|map| map.get_mut(class_id))
-                    {
-                        visitor.visit_usize_slot(closure_addr);
-                    }
+                if let Ok(mut guard) = table.write()
+                    && let Some(closure_addr) = guard.as_mut().and_then(|map| map.get_mut(class_id))
+                {
+                    visitor.visit_usize_slot(closure_addr);
                 }
             });
         }
         ClassSideTableRootSlot::DynamicParentValue { class_id } => {
             CLASS_DYNAMIC_PARENT_VALUE.with(|table| {
-                if let Ok(mut guard) = table.write() {
-                    if let Some(value_bits) = guard.as_mut().and_then(|map| map.get_mut(class_id)) {
-                        visitor.visit_nanbox_u64_slot(value_bits);
-                    }
+                if let Ok(mut guard) = table.write()
+                    && let Some(value_bits) = guard.as_mut().and_then(|map| map.get_mut(class_id))
+                {
+                    visitor.visit_nanbox_u64_slot(value_bits);
                 }
             });
         }
         ClassSideTableRootSlot::ClassObjectValue { class_id } => {
             CLASS_OBJECT_VALUES.with(|table| {
-                if let Ok(mut guard) = table.write() {
-                    if let Some(value_bits) = guard.as_mut().and_then(|map| map.get_mut(class_id)) {
-                        visitor.visit_nanbox_u64_slot(value_bits);
-                    }
+                if let Ok(mut guard) = table.write()
+                    && let Some(value_bits) = guard.as_mut().and_then(|map| map.get_mut(class_id))
+                {
+                    visitor.visit_nanbox_u64_slot(value_bits);
                 }
             });
         }

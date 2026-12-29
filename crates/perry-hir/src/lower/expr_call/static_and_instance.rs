@@ -77,158 +77,149 @@ pub(super) fn try_static_method_and_instance(
     // any).from(xs)` has a nested namespace receiver. Route it through the
     // same native factory as the named-import form before the generic
     // module.Class.staticMethod arm sees it as `stream/web.ReadableStream`.
-    if !static_call_has_spread {
-        if let ast::Expr::Member(member) = expr {
-            if matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym.as_ref() == "from")
-                && crate::lower_types::is_web_readable_stream_constructor_ref(
-                    ctx,
-                    member.obj.as_ref(),
-                )
-            {
+    if !static_call_has_spread
+        && let ast::Expr::Member(member) = expr
+        && matches!(&member.prop, ast::MemberProp::Ident(prop) if prop.sym.as_ref() == "from")
+        && crate::lower_types::is_web_readable_stream_constructor_ref(ctx, member.obj.as_ref())
+    {
+        return Ok(Ok(Expr::NativeMethodCall {
+            byte_offset: crate::lower::call_token(call),
+            module: "readable_stream".to_string(),
+            class_name: Some("ReadableStream".to_string()),
+            object: None,
+            method: "from".to_string(),
+            args,
+        }));
+    }
+
+    // Check for static method calls (e.g., Counter.increment())
+    if let ast::Expr::Member(member) = expr
+        && let ast::Expr::Ident(obj_ident) = unwrap_ts_wrappers(member.obj.as_ref())
+    {
+        let obj_name = obj_ident.sym.to_string();
+        // A bound LOCAL variable / parameter shadows any class, imported
+        // class, or native-module binding of the SAME name (JS lexical
+        // scoping). Minified bundles frequently reuse single-letter names:
+        // Next.js's `app-route-turbo` defines `class n { static has(e,t){…} }`
+        // at module scope AND a `let n = new Set` inside its implicit-tags
+        // builder. Without this guard, `n.has(key)` (Set.has) was lowered to
+        // `StaticMethodCall { class_name: "n", method: "has" }`, calling the
+        // class's static `has(e,t)` with `(key, undefined)` →
+        // `Reflect.has("…", undefined)` → "Reflect.has called on non-object"
+        // (Next.js dynamic/API routes 500'd). The local must win.
+        //
+        // Scope this guard to the STATIC-class / native-module-static arms
+        // below — NOT to the native-INSTANCE arm (line ~191), which is
+        // itself keyed on a local/param binding via `lookup_native_instance`
+        // (e.g. a request handler's `res.end(...)` parameter) and must
+        // still dispatch.
+        // #11157: a per-evaluation class's self-binding is a value too —
+        // `C.m()` inside C's own body must call THIS evaluation's `m`
+        // with `this` = the evaluated class object.
+        let local_shadows_class = ctx.lookup_local(&obj_name).is_some()
+            || ctx.resolve_class_self_binding(&obj_name).is_some();
+        if local_shadows_class {
+            // fall through past the static arms to native-instance / generic
+            // dispatch below.
+        } else if let Some((module_name, Some(class_name))) = ctx.lookup_native_module(&obj_name)
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.to_string();
+            let normalized_module = module_name.strip_prefix("node:").unwrap_or(module_name);
+            let is_supported_native_class_static =
+                perry_api_manifest::iter_entries().any(|entry| {
+                    entry.module == normalized_module
+                        && entry.name == method_name
+                        && matches!(
+                            entry.kind,
+                            perry_api_manifest::ApiKind::Method {
+                                has_receiver: false,
+                                class_filter: Some(filter),
+                            } if filter == class_name
+                        )
+                });
+            if is_supported_native_class_static {
                 return Ok(Ok(Expr::NativeMethodCall {
                     byte_offset: crate::lower::call_token(call),
-                    module: "readable_stream".to_string(),
-                    class_name: Some("ReadableStream".to_string()),
+                    module: module_name.to_string(),
+                    class_name: Some(class_name.to_string()),
                     object: None,
-                    method: "from".to_string(),
+                    method: method_name,
                     args,
                 }));
             }
         }
-    }
-
-    // Check for static method calls (e.g., Counter.increment())
-    if let ast::Expr::Member(member) = expr {
-        if let ast::Expr::Ident(obj_ident) = unwrap_ts_wrappers(member.obj.as_ref()) {
-            let obj_name = obj_ident.sym.to_string();
-            // A bound LOCAL variable / parameter shadows any class, imported
-            // class, or native-module binding of the SAME name (JS lexical
-            // scoping). Minified bundles frequently reuse single-letter names:
-            // Next.js's `app-route-turbo` defines `class n { static has(e,t){…} }`
-            // at module scope AND a `let n = new Set` inside its implicit-tags
-            // builder. Without this guard, `n.has(key)` (Set.has) was lowered to
-            // `StaticMethodCall { class_name: "n", method: "has" }`, calling the
-            // class's static `has(e,t)` with `(key, undefined)` →
-            // `Reflect.has("…", undefined)` → "Reflect.has called on non-object"
-            // (Next.js dynamic/API routes 500'd). The local must win.
-            //
-            // Scope this guard to the STATIC-class / native-module-static arms
-            // below — NOT to the native-INSTANCE arm (line ~191), which is
-            // itself keyed on a local/param binding via `lookup_native_instance`
-            // (e.g. a request handler's `res.end(...)` parameter) and must
-            // still dispatch.
-            // #11157: a per-evaluation class's self-binding is a value too —
-            // `C.m()` inside C's own body must call THIS evaluation's `m`
-            // with `this` = the evaluated class object.
-            let local_shadows_class = ctx.lookup_local(&obj_name).is_some()
-                || ctx.resolve_class_self_binding(&obj_name).is_some();
-            if local_shadows_class {
-                // fall through past the static arms to native-instance / generic
-                // dispatch below.
-            } else if let Some((module_name, Some(class_name))) =
-                ctx.lookup_native_module(&obj_name)
-            {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
+        // Treat uppercase imported identifiers as candidate classes —
+        // we don't have cross-module class metadata at HIR-lower
+        // time, so without this `import { MongoClient } from
+        // 'pkg'; MongoClient.connect(...)` falls through to the
+        // dynamic-dispatch path and reads garbage from the static
+        // ClosureHeader.  See compile.rs::imported_classes for the
+        // backing dispatch table that resolves these calls at
+        // codegen time.
+        // A wildcard namespace import (`import * as Effect from "mod"`) is
+        // a module namespace, not a class — even when uppercase. Its
+        // members must be resolved and CALLED (`Effect.succeed(42)`), not
+        // lowered to a StaticMethodCall (which, post-V8-removal, returns
+        // the member function uncalled — the Effect #321 blocker).
+        // Excluding namespaces here lets `Effect.succeed(42)` fall through
+        // to the namespace-member-call path. Named/default imports of real
+        // classes (`import { MongoClient }`) are not namespace locals and
+        // keep this static-method path.
+        let is_imported_upper = ctx.lookup_imported_func(&obj_name).is_some()
+            && !ctx.namespace_import_locals.contains(&obj_name)
+            && obj_name
+                .chars()
+                .next()
+                .map(|c| c.is_uppercase())
+                .unwrap_or(false);
+        // #5938 follow-up: a body-local `class X` colliding with an
+        // outer/prior `class X` is registered under a scope-local rename
+        // (`class_renames`), and a later `X.method()` in the same body
+        // must dispatch to the RENAMED class — the raw name binds the
+        // FIRST same-named registrant (factory B's `e.who()` read factory
+        // A's decl-site snapshot). Imports keep the raw name: a renamed
+        // class is by construction body-local, never imported.
+        let resolved_class = ctx.resolve_class_name(&obj_name);
+        if !local_shadows_class
+            && (ctx.lookup_class(&resolved_class).is_some() || is_imported_upper)
+        {
+            match &member.prop {
+                ast::MemberProp::Ident(method_ident) => {
                     let method_name = method_ident.sym.to_string();
-                    let normalized_module =
-                        module_name.strip_prefix("node:").unwrap_or(module_name);
-                    let is_supported_native_class_static =
-                        perry_api_manifest::iter_entries().any(|entry| {
-                            entry.module == normalized_module
-                                && entry.name == method_name
-                                && matches!(
-                                    entry.kind,
-                                    perry_api_manifest::ApiKind::Method {
-                                        has_receiver: false,
-                                        class_filter: Some(filter),
-                                    } if filter == class_name
-                                )
-                        });
-                    if is_supported_native_class_static {
+                    let is_readable_stream_from = method_name == "from"
+                        && (matches!(
+                            ctx.lookup_native_module(&obj_name),
+                            Some(("stream/web", Some("ReadableStream")))
+                                | Some(("node:stream/web", Some("ReadableStream")))
+                        ) || (obj_name == "ReadableStream" && is_imported_upper));
+                    if is_readable_stream_from {
                         return Ok(Ok(Expr::NativeMethodCall {
                             byte_offset: crate::lower::call_token(call),
-                            module: module_name.to_string(),
-                            class_name: Some(class_name.to_string()),
+                            module: "readable_stream".to_string(),
+                            class_name: Some("ReadableStream".to_string()),
                             object: None,
-                            method: method_name,
+                            method: "from".to_string(),
+                            args,
+                        }));
+                    }
+                    if (ctx.has_static_method(&resolved_class, &method_name) || is_imported_upper)
+                        && !static_call_has_spread
+                    {
+                        return Ok(Ok(Expr::StaticMethodCall {
+                            callee_text: None,
+                            byte_offset: crate::lower::call_token(call),
+                            class_name: resolved_class,
+                            method_name,
                             args,
                         }));
                     }
                 }
-            }
-            // Treat uppercase imported identifiers as candidate classes —
-            // we don't have cross-module class metadata at HIR-lower
-            // time, so without this `import { MongoClient } from
-            // 'pkg'; MongoClient.connect(...)` falls through to the
-            // dynamic-dispatch path and reads garbage from the static
-            // ClosureHeader.  See compile.rs::imported_classes for the
-            // backing dispatch table that resolves these calls at
-            // codegen time.
-            // A wildcard namespace import (`import * as Effect from "mod"`) is
-            // a module namespace, not a class — even when uppercase. Its
-            // members must be resolved and CALLED (`Effect.succeed(42)`), not
-            // lowered to a StaticMethodCall (which, post-V8-removal, returns
-            // the member function uncalled — the Effect #321 blocker).
-            // Excluding namespaces here lets `Effect.succeed(42)` fall through
-            // to the namespace-member-call path. Named/default imports of real
-            // classes (`import { MongoClient }`) are not namespace locals and
-            // keep this static-method path.
-            let is_imported_upper = ctx.lookup_imported_func(&obj_name).is_some()
-                && !ctx.namespace_import_locals.contains(&obj_name)
-                && obj_name
-                    .chars()
-                    .next()
-                    .map(|c| c.is_uppercase())
-                    .unwrap_or(false);
-            // #5938 follow-up: a body-local `class X` colliding with an
-            // outer/prior `class X` is registered under a scope-local rename
-            // (`class_renames`), and a later `X.method()` in the same body
-            // must dispatch to the RENAMED class — the raw name binds the
-            // FIRST same-named registrant (factory B's `e.who()` read factory
-            // A's decl-site snapshot). Imports keep the raw name: a renamed
-            // class is by construction body-local, never imported.
-            let resolved_class = ctx.resolve_class_name(&obj_name);
-            if !local_shadows_class
-                && (ctx.lookup_class(&resolved_class).is_some() || is_imported_upper)
-            {
-                match &member.prop {
-                    ast::MemberProp::Ident(method_ident) => {
-                        let method_name = method_ident.sym.to_string();
-                        let is_readable_stream_from = method_name == "from"
-                            && (matches!(
-                                ctx.lookup_native_module(&obj_name),
-                                Some(("stream/web", Some("ReadableStream")))
-                                    | Some(("node:stream/web", Some("ReadableStream")))
-                            ) || (obj_name == "ReadableStream" && is_imported_upper));
-                        if is_readable_stream_from {
-                            return Ok(Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
-                                module: "readable_stream".to_string(),
-                                class_name: Some("ReadableStream".to_string()),
-                                object: None,
-                                method: "from".to_string(),
-                                args,
-                            }));
-                        }
-                        if (ctx.has_static_method(&resolved_class, &method_name)
-                            || is_imported_upper)
-                            && !static_call_has_spread
-                        {
-                            return Ok(Ok(Expr::StaticMethodCall {
-                                callee_text: None,
-                                byte_offset: crate::lower::call_token(call),
-                                class_name: resolved_class,
-                                method_name,
-                                args,
-                            }));
-                        }
-                    }
-                    // Private calls must retain the runtime receiver for the
-                    // lexical brand check (notably when it is a Proxy), so
-                    // they deliberately use the generic member-call path.
-                    ast::MemberProp::PrivateName(_) => {}
-                    _ => {}
-                }
+                // Private calls must retain the runtime receiver for the
+                // lexical brand check (notably when it is a Proxy), so
+                // they deliberately use the generic member-call path.
+                ast::MemberProp::PrivateName(_) => {}
+                _ => {}
             }
         }
     }
@@ -242,95 +233,72 @@ pub(super) fn try_static_method_and_instance(
                 .lookup_native_instance(&obj_name)
                 .map(|(m, c)| (m.to_string(), c.to_string()));
 
-            if let Some((module_name, class_name)) = native_instance {
-                if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                    let method_name = method_ident.sym.to_string();
-                    // Issue #562: stream subclass instances carry the
-                    // bare-stream module/class tag for inherited-method
-                    // dispatch (`w.pipeTo(...)`, `w.getWriter()`).
-                    // Routing user-declared methods through the
-                    // NativeMethodCall arm misses every dispatcher and
-                    // falls through to the receiver-less zero-sentinel,
-                    // so the method call returns undefined. Only route
-                    // known stream-API methods through NativeMethodCall;
-                    // anything else falls through to the user-class
-                    // method dispatch path further down. Mirrors the
-                    // PropertyGet gate in expr_member.rs.
-                    let is_stream_module = matches!(
-                        module_name.as_str(),
-                        "readable_stream"
-                            | "writable_stream"
-                            | "transform_stream"
-                            | "readable_stream_reader"
-                            | "writable_stream_writer"
-                    );
-                    let is_util_mime_instance = matches!(module_name.as_str(), "util" | "sys")
-                        && matches!(class_name.as_str(), "MIMEType" | "MIMEParams");
-                    let is_node_stream_iterator_helper =
-                        is_node_stream_iterator_helper_instance_method(
-                            &module_name,
-                            &class_name,
-                            &method_name,
-                        );
-                    if is_util_mime_instance
-                        || is_worker_messaging_heap_object(&module_name, &class_name)
-                        || is_node_stream_iterator_helper
-                    {
-                        // MIMEType/MIMEParams methods are ordinary object
-                        // prototype methods registered in the runtime class
-                        // vtable; node:stream iterator helpers are also only
-                        // installed on the runtime object method table. Let the
-                        // generic property-call path bind `this` dynamically.
-                    } else if is_stream_module && !is_stream_api_method(&module_name, &method_name)
-                    {
-                        // Fall through — let the regular method-call
-                        // dispatch further down handle the user-class
-                        // method.
-                    } else if static_call_has_spread {
-                        // A spread argument (`recv.method(...arr)`) cannot be
-                        // represented in `NativeMethodCall`'s positional `args`:
-                        // the pre-lowered `args` already collapsed the spread
-                        // SOURCE into a single element, and the codegen
-                        // `NA_VARARGS` packer then pushes that array as ONE
-                        // argument instead of flattening it. The static-method
-                        // arms above already guard on `static_call_has_spread`
-                        // for the same reason; the instance arm was missing it.
-                        // Concretely, `AsyncLocalStorage.run(store, cb, ...args)`
-                        // handed the callback a single array instead of its
-                        // forwarded arguments. Fall through to the generic
-                        // `CallSpread` path (function tail `Ok(Err(args))`),
-                        // which materialises + flattens the spread via
-                        // `js_array_concat` before dispatching the native method
-                        // by name.
-                    } else {
-                        // Get the object expression (the instance variable)
-                        let object_expr = lower_expr(ctx, &member.obj)?;
-                        return Ok(Ok(Expr::NativeMethodCall {
-                            byte_offset: crate::lower::call_token(call),
-                            module: module_name,
-                            class_name: Some(class_name), // Use the registered class name
-                            object: Some(Box::new(object_expr)),
-                            method: method_name,
-                            args,
-                        }));
-                    }
-                }
-            }
-        }
-
-        // A chained native factory has no local to carry its return class.
-        // Look up that class from the inner call when the receiver uses native dispatch.
-        if let ast::Expr::Call(inner_call) = member.obj.as_ref() {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                if let Some((module_name, class_name)) =
-                    crate::lower::native_factory::factory_call_class(ctx, inner_call)
+            if let Some((module_name, class_name)) = native_instance
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let method_name = method_ident.sym.to_string();
+                // Issue #562: stream subclass instances carry the
+                // bare-stream module/class tag for inherited-method
+                // dispatch (`w.pipeTo(...)`, `w.getWriter()`).
+                // Routing user-declared methods through the
+                // NativeMethodCall arm misses every dispatcher and
+                // falls through to the receiver-less zero-sentinel,
+                // so the method call returns undefined. Only route
+                // known stream-API methods through NativeMethodCall;
+                // anything else falls through to the user-class
+                // method dispatch path further down. Mirrors the
+                // PropertyGet gate in expr_member.rs.
+                let is_stream_module = matches!(
+                    module_name.as_str(),
+                    "readable_stream"
+                        | "writable_stream"
+                        | "transform_stream"
+                        | "readable_stream_reader"
+                        | "writable_stream_writer"
+                );
+                let is_util_mime_instance = matches!(module_name.as_str(), "util" | "sys")
+                    && matches!(class_name.as_str(), "MIMEType" | "MIMEParams");
+                let is_node_stream_iterator_helper = is_node_stream_iterator_helper_instance_method(
+                    &module_name,
+                    &class_name,
+                    &method_name,
+                );
+                if is_util_mime_instance
+                    || is_worker_messaging_heap_object(&module_name, &class_name)
+                    || is_node_stream_iterator_helper
                 {
-                    let method_name = method_ident.sym.to_string();
+                    // MIMEType/MIMEParams methods are ordinary object
+                    // prototype methods registered in the runtime class
+                    // vtable; node:stream iterator helpers are also only
+                    // installed on the runtime object method table. Let the
+                    // generic property-call path bind `this` dynamically.
+                } else if is_stream_module && !is_stream_api_method(&module_name, &method_name) {
+                    // Fall through — let the regular method-call
+                    // dispatch further down handle the user-class
+                    // method.
+                } else if static_call_has_spread {
+                    // A spread argument (`recv.method(...arr)`) cannot be
+                    // represented in `NativeMethodCall`'s positional `args`:
+                    // the pre-lowered `args` already collapsed the spread
+                    // SOURCE into a single element, and the codegen
+                    // `NA_VARARGS` packer then pushes that array as ONE
+                    // argument instead of flattening it. The static-method
+                    // arms above already guard on `static_call_has_spread`
+                    // for the same reason; the instance arm was missing it.
+                    // Concretely, `AsyncLocalStorage.run(store, cb, ...args)`
+                    // handed the callback a single array instead of its
+                    // forwarded arguments. Fall through to the generic
+                    // `CallSpread` path (function tail `Ok(Err(args))`),
+                    // which materialises + flattens the spread via
+                    // `js_array_concat` before dispatching the native method
+                    // by name.
+                } else {
+                    // Get the object expression (the instance variable)
                     let object_expr = lower_expr(ctx, &member.obj)?;
                     return Ok(Ok(Expr::NativeMethodCall {
                         byte_offset: crate::lower::call_token(call),
-                        module: module_name.to_string(),
-                        class_name: Some(class_name.to_string()),
+                        module: module_name,
+                        class_name: Some(class_name), // Use the registered class name
                         object: Some(Box::new(object_expr)),
                         method: method_name,
                         args,
@@ -339,57 +307,74 @@ pub(super) fn try_static_method_and_instance(
             }
         }
 
+        // A chained native factory has no local to carry its return class.
+        // Look up that class from the inner call when the receiver uses native dispatch.
+        if let ast::Expr::Call(inner_call) = member.obj.as_ref()
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+            && let Some((module_name, class_name)) =
+                crate::lower::native_factory::factory_call_class(ctx, inner_call)
+        {
+            let method_name = method_ident.sym.to_string();
+            let object_expr = lower_expr(ctx, &member.obj)?;
+            return Ok(Ok(Expr::NativeMethodCall {
+                byte_offset: crate::lower::call_token(call),
+                module: module_name.to_string(),
+                class_name: Some(class_name.to_string()),
+                object: Some(Box::new(object_expr)),
+                method: method_name,
+                args,
+            }));
+        }
+
         // issue #195: WidgetCtor(...).modifierName(...) is silently dropped.
         // Reject at compile time so users discover the options-object form.
-        if let ast::Expr::Call(inner_call) = member.obj.as_ref() {
-            if let ast::Callee::Expr(inner_callee) = &inner_call.callee {
-                if let ast::Expr::Ident(widget_ident) = inner_callee.as_ref() {
-                    let widget_name = widget_ident.sym.as_ref();
-                    if matches!(
+        if let ast::Expr::Call(inner_call) = member.obj.as_ref()
+            && let ast::Callee::Expr(inner_callee) = &inner_call.callee
+            && let ast::Expr::Ident(widget_ident) = inner_callee.as_ref()
+        {
+            let widget_name = widget_ident.sym.as_ref();
+            if matches!(
+                widget_name,
+                "Text"
+                    | "VStack"
+                    | "HStack"
+                    | "ZStack"
+                    | "Image"
+                    | "Spacer"
+                    | "Divider"
+                    | "ForEach"
+                    | "Label"
+                    | "Gauge"
+            ) && matches!(ctx.lookup_native_module(widget_name), Some(("perry/ui", _)))
+                && let ast::MemberProp::Ident(method_ident) = &member.prop
+            {
+                let modifier_name = method_ident.sym.as_ref();
+                if is_widget_modifier_name(modifier_name) {
+                    return Err(anyhow!(
+                        "modifier '{}' must be passed as an option-object on the widget constructor; use: {}(\"...\", {{ {}: ... }})",
+                        modifier_name,
                         widget_name,
-                        "Text"
-                            | "VStack"
-                            | "HStack"
-                            | "ZStack"
-                            | "Image"
-                            | "Spacer"
-                            | "Divider"
-                            | "ForEach"
-                            | "Label"
-                            | "Gauge"
-                    ) && matches!(ctx.lookup_native_module(widget_name), Some(("perry/ui", _)))
-                    {
-                        if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                            let modifier_name = method_ident.sym.as_ref();
-                            if is_widget_modifier_name(modifier_name) {
-                                return Err(anyhow!(
-                                    "modifier '{}' must be passed as an option-object on the widget constructor; use: {}(\"...\", {{ {}: ... }})",
-                                    modifier_name,
-                                    widget_name,
-                                    modifier_name
-                                ));
-                            }
-                        }
-                    }
+                        modifier_name
+                    ));
                 }
             }
         }
 
         // Check for method calls on new LRUCache/Command() expressions
         // e.g., new LRUCache({max:3}).set("a", 1)
-        if let Some(module_name) = detect_native_instance_expr(ctx, &member.obj) {
-            if let ast::MemberProp::Ident(method_ident) = &member.prop {
-                let method_name = method_ident.sym.to_string();
-                let object_expr = lower_expr(ctx, &member.obj)?;
-                return Ok(Ok(Expr::NativeMethodCall {
-                    byte_offset: crate::lower::call_token(call),
-                    module: module_name.to_string(),
-                    class_name: None, // Will be set by js_transform if needed
-                    object: Some(Box::new(object_expr)),
-                    method: method_name,
-                    args,
-                }));
-            }
+        if let Some(module_name) = detect_native_instance_expr(ctx, &member.obj)
+            && let ast::MemberProp::Ident(method_ident) = &member.prop
+        {
+            let method_name = method_ident.sym.to_string();
+            let object_expr = lower_expr(ctx, &member.obj)?;
+            return Ok(Ok(Expr::NativeMethodCall {
+                byte_offset: crate::lower::call_token(call),
+                module: module_name.to_string(),
+                class_name: None, // Will be set by js_transform if needed
+                object: Some(Box::new(object_expr)),
+                method: method_name,
+                args,
+            }));
         }
 
         // Check for chained method calls on registered native instances

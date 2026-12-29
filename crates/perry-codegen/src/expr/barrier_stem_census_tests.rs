@@ -220,15 +220,15 @@ fn branch_into_exact(ir: &str, label: &str) -> Option<(String, String)> {
             continue;
         }
         let t = line.trim();
-        if t.starts_with("br i1 ") {
-            if let Some(pos) = t.find(&needle) {
-                let after = t.as_bytes().get(pos + needle.len());
-                if matches!(after, None | Some(b',') | Some(b' ')) {
-                    // TRUE target only: the text before the needle must not
-                    // already contain another label operand.
-                    if !t[..pos].contains("label %") {
-                        return Some((t.to_string(), current_body.join("\n")));
-                    }
+        if t.starts_with("br i1 ")
+            && let Some(pos) = t.find(&needle)
+        {
+            let after = t.as_bytes().get(pos + needle.len());
+            if matches!(after, None | Some(b',') | Some(b' ')) {
+                // TRUE target only: the text before the needle must not
+                // already contain another label operand.
+                if !t[..pos].contains("label %") {
+                    return Some((t.to_string(), current_body.join("\n")));
                 }
             }
         }
@@ -285,10 +285,8 @@ fn predecessors(ir: &str, label: &str) -> Vec<String> {
                 None | Some(b',') | Some(b' ') | Some(b']')
             )
         });
-        if names {
-            if let Some(c) = current {
-                preds.push(c.to_string());
-            }
+        if names && let Some(c) = current {
+            preds.push(c.to_string());
         }
     }
     preds
@@ -421,12 +419,12 @@ fn verify_gate_instance(
     check(&pred_body, &cond).map_err(|e| format!("{stem} gate into {label}: {e}"))?;
     let body =
         block_body_exact(ir, label).ok_or_else(|| format!("{stem}: block %{label} has no body"))?;
-    if let Some(call) = require_call {
-        if !body.contains(call) {
-            return Err(format!(
-                "{stem}: block %{label} no longer makes `{call}…)` — the barrier              work was deleted or moved out of its gated block:\n{body}"
-            ));
-        }
+    if let Some(call) = require_call
+        && !body.contains(call)
+    {
+        return Err(format!(
+            "{stem}: block %{label} no longer makes `{call}…)` — the barrier              work was deleted or moved out of its gated block:\n{body}"
+        ));
     }
     Ok(pred_body)
 }

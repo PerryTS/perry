@@ -63,14 +63,13 @@ fn fixed_generator_slots(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
             fixed_state: true,
             ..
         } = expr
+            && let Expr::Closure { captures, body, .. } = obj.as_ref()
         {
-            if let Expr::Closure { captures, body, .. } = obj.as_ref() {
-                out.extend(captures.iter().copied());
-                collect_prealloc_box_ids_in_stmts(body, shared);
-                // Parameters can be shared without a PreallocateBoxes stmt;
-                // their cells are allocated by the parameter-entry path.
-                collect_closure_refs_and_writes_in_stmts(body, shared, &mut HashSet::new());
-            }
+            out.extend(captures.iter().copied());
+            collect_prealloc_box_ids_in_stmts(body, shared);
+            // Parameters can be shared without a PreallocateBoxes stmt;
+            // their cells are allocated by the parameter-entry path.
+            collect_closure_refs_and_writes_in_stmts(body, shared, &mut HashSet::new());
         }
         if let Expr::NativeMethodCall {
             module,
@@ -78,12 +77,11 @@ fn fixed_generator_slots(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
             args,
             ..
         } = expr
+            && module == "__perry_runtime"
+            && method == "privateAsyncResumeFrame"
+            && let Some(Expr::Closure { captures, .. }) = args.first()
         {
-            if module == "__perry_runtime" && method == "privateAsyncResumeFrame" {
-                if let Some(Expr::Closure { captures, .. }) = args.first() {
-                    out.extend(captures.iter().copied());
-                }
-            }
+            out.extend(captures.iter().copied());
         }
         // The caller handles each lexical scope independently.
         perry_hir::walker::walk_expr_children(expr, &mut |child| visit(child, out, shared));
@@ -1205,32 +1203,30 @@ fn collect_outer_writes_in_stmt(stmt: &perry_hir::Stmt, out: &mut HashSet<u32>) 
 fn collect_outer_writes_in_expr(expr: &perry_hir::Expr, out: &mut HashSet<u32>) {
     use perry_hir::Expr;
     // Same mutating-method detection as the closure walker.
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                // Array-specific mutating methods only. "add"/"set"/
-                // "delete"/"clear" collide with user-defined custom
-                // methods (e.g. `a.add(x)` on a plain object literal
-                // isn't necessarily a Set), so we keep them out of
-                // this list to avoid false-positive box promotion.
-                if matches!(
-                    property.as_str(),
-                    "push"
-                        | "pop"
-                        | "shift"
-                        | "unshift"
-                        | "splice"
-                        | "sort"
-                        | "reverse"
-                        | "fill"
-                        | "copyWithin"
-                ) {
-                    out.insert(*id);
-                }
-            }
+        && let Expr::LocalGet(id) = object.as_ref()
+    {
+        // Array-specific mutating methods only. "add"/"set"/
+        // "delete"/"clear" collide with user-defined custom
+        // methods (e.g. `a.add(x)` on a plain object literal
+        // isn't necessarily a Set), so we keep them out of
+        // this list to avoid false-positive box promotion.
+        if matches!(
+            property.as_str(),
+            "push"
+                | "pop"
+                | "shift"
+                | "unshift"
+                | "splice"
+                | "sort"
+                | "reverse"
+                | "fill"
+                | "copyWithin"
+        ) {
+            out.insert(*id);
         }
     }
     if let Expr::ArrayPush { array_id, .. } = expr {
@@ -1422,32 +1418,30 @@ fn collect_write_ids_in_stmt(stmt: &perry_hir::Stmt, out: &mut HashSet<u32>) {
 fn collect_write_ids_in_expr(expr: &perry_hir::Expr, out: &mut HashSet<u32>) {
     use perry_hir::Expr;
     // Mutating method calls count as writes on the receiver.
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr {
-        if let Expr::PropertyGet {
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr
+        && let Expr::PropertyGet {
             object, property, ..
         } = callee.as_ref()
-        {
-            if let Expr::LocalGet(id) = object.as_ref() {
-                // Array-specific mutating methods only. "add"/"set"/
-                // "delete"/"clear" collide with user-defined custom
-                // methods (e.g. `a.add(x)` on a plain object literal
-                // isn't necessarily a Set), so we keep them out of
-                // this list to avoid false-positive box promotion.
-                if matches!(
-                    property.as_str(),
-                    "push"
-                        | "pop"
-                        | "shift"
-                        | "unshift"
-                        | "splice"
-                        | "sort"
-                        | "reverse"
-                        | "fill"
-                        | "copyWithin"
-                ) {
-                    out.insert(*id);
-                }
-            }
+        && let Expr::LocalGet(id) = object.as_ref()
+    {
+        // Array-specific mutating methods only. "add"/"set"/
+        // "delete"/"clear" collide with user-defined custom
+        // methods (e.g. `a.add(x)` on a plain object literal
+        // isn't necessarily a Set), so we keep them out of
+        // this list to avoid false-positive box promotion.
+        if matches!(
+            property.as_str(),
+            "push"
+                | "pop"
+                | "shift"
+                | "unshift"
+                | "splice"
+                | "sort"
+                | "reverse"
+                | "fill"
+                | "copyWithin"
+        ) {
+            out.insert(*id);
         }
     }
     if let Expr::ArrayPush { array_id, .. } = expr {

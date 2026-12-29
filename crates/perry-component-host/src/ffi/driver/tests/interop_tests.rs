@@ -58,7 +58,8 @@ fn borrowed_text() -> String {
     let start = original.find("  (core func $return").unwrap();
     let heap =
         include_str!("../../../async_values/heap.wat").replacen("(module", "(core module $heap", 1);
-    let text=format!("{prefix}{}",&original[start..]).replace(";; HEAP",&heap)
+
+    format!("{prefix}{}",&original[start..]).replace(";; HEAP",&heap)
         .replace("(core module $code","(core module $code (import \"host\" \"drop-item\" (func $drop-item (param i32)))")
         .replace("(import \"host\" \"wait\" (func $wait (param i64)","(import \"host\" \"wait\" (func $wait (param i32 i64)")
         .replace("(export \"get\" (func $get))","(export \"drop-item\" (func $drop-item)) (export \"get\" (func $get))")
@@ -66,8 +67,7 @@ fn borrowed_text() -> String {
         .replace("(func (export \"run\") async (param \"value\" u64)","(func (export \"run\") async (param \"owner\" (own $item)) (param \"value\" u64)")
         .replace("(call $alloc (i32.const 16))","(call $alloc (i32.const 24))")
         .replace("(local.set $status (call $wait (local.get $value)))","(i32.store offset=16 (local.get $frame) (local.get $owner)) (local.set $status (call $wait (i32.load offset=16 (local.get $frame)) (local.get $value)))")
-        .replace("(call $return (i64.load (local.get $frame)))","(call $drop-item (i32.load offset=16 (local.get $frame))) (call $return (i64.load (local.get $frame)))");
-    text
+        .replace("(call $return (i64.load (local.get $frame)))","(call $drop-item (i32.load offset=16 (local.get $frame))) (call $return (i64.load (local.get $frame)))")
 }
 #[test]
 fn ffi_driver_async_import_borrows_can_be_forwarded_until_their_individual_import_settles() {

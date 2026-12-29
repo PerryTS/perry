@@ -389,8 +389,8 @@ fn param_name(value: f64) -> String {
 fn mime_type_parts(this: *mut ObjectHeader) -> (String, String, *mut ObjectHeader) {
     let type_name = value_to_string(js_object_get_field_f64(this, MIME_TYPE_TYPE));
     let subtype = value_to_string(js_object_get_field_f64(this, MIME_TYPE_SUBTYPE));
-    let params = object_ptr_from_value(js_object_get_field_f64(this, MIME_TYPE_PARAMS))
-        .unwrap_or(std::ptr::null_mut());
+    let params =
+        object_ptr_from_value(js_object_get_field_f64(this, MIME_TYPE_PARAMS)).unwrap_or_default();
     (type_name, subtype, params)
 }
 
@@ -760,10 +760,10 @@ pub extern "C" fn js_util_exception_with_host_port(
         Some(port) => format!("{syscall} {code_name} {address}:{port}"),
         None => format!("{syscall} {code_name} {address}"),
     };
-    if let Some(additional) = optional_string(additional) {
-        if !additional.is_empty() {
-            message.push_str(&format!(" - Local ({additional})"));
-        }
+    if let Some(additional) = optional_string(additional)
+        && !additional.is_empty()
+    {
+        message.push_str(&format!(" - Local ({additional})"));
     }
     let error = build_system_error(code, &syscall, message);
     let err_ptr = crate::value::js_nanbox_get_pointer(error) as *mut crate::error::ErrorHeader;

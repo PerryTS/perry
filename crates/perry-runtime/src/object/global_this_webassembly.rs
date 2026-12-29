@@ -656,21 +656,21 @@ fn memory_buffer_ptr(value: f64) -> Option<*mut crate::buffer::BufferHeader> {
 /// copy (the spec detaches the old buffer; perry's baseline leaves the old
 /// buffer intact — stale aliases keep reading the pre-grow bytes).
 fn wasm_memory_grow_on(this: f64, delta: f64) -> Result<u32, MemoryCtorError> {
-    if let (Some(engine), Some(object)) = (engine(), value_object_ptr(this)) {
-        if registered_extern_handle(object as usize, b"memory").is_some() {
-            if !delta.is_finite() || delta < 0.0 {
-                return Err(MemoryCtorError::Type(
-                    "WebAssembly.Memory.grow(): argument must be a non-negative number",
-                ));
-            }
-            let old = (engine.memory_grow)(this, delta.trunc() as u32);
-            if old >= 0.0 {
-                return Ok(old as u32);
-            }
-            return Err(MemoryCtorError::Range(
-                "WebAssembly.Memory.grow(): could not grow memory",
+    if let (Some(engine), Some(object)) = (engine(), value_object_ptr(this))
+        && registered_extern_handle(object as usize, b"memory").is_some()
+    {
+        if !delta.is_finite() || delta < 0.0 {
+            return Err(MemoryCtorError::Type(
+                "WebAssembly.Memory.grow(): argument must be a non-negative number",
             ));
         }
+        let old = (engine.memory_grow)(this, delta.trunc() as u32);
+        if old >= 0.0 {
+            return Ok(old as u32);
+        }
+        return Err(MemoryCtorError::Range(
+            "WebAssembly.Memory.grow(): could not grow memory",
+        ));
     }
     let Some(this_obj) = value_object_ptr(this) else {
         return Err(MemoryCtorError::Type(

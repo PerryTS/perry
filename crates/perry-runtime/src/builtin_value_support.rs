@@ -7,8 +7,8 @@ pub(crate) fn key_ptr(key: &[u8]) -> *mut StringHeader {
 
 pub(crate) fn syntax_error(message: &str) -> crate::error::CoreError {
     let message = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    let error = crate::error::CoreError::syntax_error(message);
-    error
+
+    crate::error::CoreError::syntax_error(message)
 }
 
 /// Data decoding errors retain the missing-hook marker separately from native errors.

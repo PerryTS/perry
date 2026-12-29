@@ -11,10 +11,10 @@ pub(crate) fn lower_expr_assignment(
     value: Box<Expr>,
     byte_offset: u32,
 ) -> Result<Expr> {
-    if let ast::Expr::Ident(ident) = expr {
-        if let Some(&id) = ctx.native_completion_locals.get(ident.sym.as_ref()) {
-            return Ok(Expr::LocalSet(id, value));
-        }
+    if let ast::Expr::Ident(ident) = expr
+        && let Some(&id) = ctx.native_completion_locals.get(ident.sym.as_ref())
+    {
+        return Ok(Expr::LocalSet(id, value));
     }
     match expr {
         // #6300: identifier stores — including the ones reached by unwrapping a
@@ -37,17 +37,16 @@ pub(crate) fn lower_expr_assignment(
                 let obj_name = ctx.resolve_class_name(obj_ident.sym.as_ref());
                 if ctx.lookup_class(&obj_name).is_some()
                     && ctx.static_field_access_targets_template(obj_ident.sym.as_ref(), &obj_name)
+                    && let ast::MemberProp::Ident(prop_ident) = &member.prop
                 {
-                    if let ast::MemberProp::Ident(prop_ident) = &member.prop {
-                        let field_name = prop_ident.sym.to_string();
-                        if ctx.has_static_field(&obj_name, &field_name) {
-                            return Ok(Expr::StaticFieldSet {
-                                byte_offset,
-                                class_name: obj_name,
-                                field_name,
-                                value,
-                            });
-                        }
+                    let field_name = prop_ident.sym.to_string();
+                    if ctx.has_static_field(&obj_name, &field_name) {
+                        return Ok(Expr::StaticFieldSet {
+                            byte_offset,
+                            class_name: obj_name,
+                            field_name,
+                            value,
+                        });
                     }
                 }
             }

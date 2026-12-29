@@ -147,7 +147,7 @@ pub(crate) fn is_abort_signal_value(value: f64) -> bool {
 /// signal handle behind a `fetch(url, { signal })` option.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_resolve_ptr(value: f64) -> *mut ObjectHeader {
-    abort_signal_ptr_from_value(value).unwrap_or(std::ptr::null_mut())
+    abort_signal_ptr_from_value(value).unwrap_or_default()
 }
 
 /// Notify any in-flight `fetch` request bound to this signal that it has

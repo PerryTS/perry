@@ -245,10 +245,10 @@ pub(crate) fn read_sources(root: &Path, out: &mut Vec<String>) {
     for p in paths {
         if p.is_dir() {
             read_sources(&p, out);
-        } else if p.extension().is_some_and(|e| e == "rs") {
-            if let Ok(t) = std::fs::read_to_string(&p) {
-                out.push(t);
-            }
+        } else if p.extension().is_some_and(|e| e == "rs")
+            && let Ok(t) = std::fs::read_to_string(&p)
+        {
+            out.push(t);
         }
     }
 }

@@ -90,7 +90,7 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
     };
     llmod.add_coalesced_global(&name, format!(
         "@{name} = weak_odr constant {ty} {{ i8 {GC_TYPE_STRING}, i8 {gc_flags}, i16 {STRING_IMAGE_MARKER}, i32 {}, i32 {units}, i32 {}, i32 {}, i32 0, i32 {flags}, [{n} x i8] {}, i64 {} }}, section \"{section}\", align 8",
-        (28 + n + 7) / 8 * 8 + 8, entry.byte_len, entry.byte_len, entry.escaped_ir, crate::nanbox::i64_literal(entry.dispatch_hash)
+        (28 + n).div_ceil(8) * 8 + 8, entry.byte_len, entry.byte_len, entry.escaped_ir, crate::nanbox::i64_literal(entry.dispatch_hash)
     ));
     // A name with a lone surrogate too: its flags call it an atom, so the
     // runtime stores it as a key without asking the table for it.

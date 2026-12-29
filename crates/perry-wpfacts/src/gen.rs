@@ -1428,10 +1428,10 @@ impl<'a> Gen<'a> {
     /// what HIR registered.
     fn method_keys(&mut self, name: &str) -> Vec<Atom> {
         let mut v = vec![self.m.atom(name)];
-        if let Some(wk) = name.strip_prefix("@@") {
-            if !name.starts_with(crate::builtins::WK_PREFIX) {
-                v.push(self.m.atom(&format!("{}{wk}", crate::builtins::WK_PREFIX)));
-            }
+        if let Some(wk) = name.strip_prefix("@@")
+            && !name.starts_with(crate::builtins::WK_PREFIX)
+        {
+            v.push(self.m.atom(&format!("{}{wk}", crate::builtins::WK_PREFIX)));
         }
         v
     }
@@ -1612,10 +1612,10 @@ impl<'a> Gen<'a> {
         // mapped one with no formal parameter to alias (10.4.4.7 maps the
         // indices below the formals' count only), holds argument `i` at
         // index `i` alone.
-        if let (Some(tm), Some((_, strict))) = (args_tm, arguments) {
-            if strict || ps.is_empty() {
-                self.m.args_exact_tmpls.insert(tm);
-            }
+        if let (Some(tm), Some((_, strict))) = (args_tm, arguments)
+            && (strict || ps.is_empty())
+        {
+            self.m.args_exact_tmpls.insert(tm);
         }
         if let Some((fa, all, ids)) = mapped {
             // Both directions: a write to `arguments[i]` reaches the
@@ -2098,23 +2098,21 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.mods[mi as usize].locals.get(&id) {
             #[cfg(test)]
             self.m.packet_cell(n, id);
-            if self.m.node_fn[n as usize] != self.m.cur_fn {
-                if self.m.cur_fn != NO_FN {
-                    let f = self.m.cur_fn;
-                    self.m.captures.insert((n, f));
-                    // DEADFN15 C3 (a): a captured variable is shared.
-                    self.m.rest_front_watch(n, NO_FN);
-                }
+            if self.m.node_fn[n as usize] != self.m.cur_fn && self.m.cur_fn != NO_FN {
+                let f = self.m.cur_fn;
+                self.m.captures.insert((n, f));
+                // DEADFN15 C3 (a): a captured variable is shared.
+                self.m.rest_front_watch(n, NO_FN);
             }
             return n;
         }
         let n = self.m.node_named("local", || format!("local({mi},{id})"));
         // A declared local (a parameter too) stands at its declaration.
-        if self.m.stop_top.is_some() {
-            if let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id) {
-                let s = self.m.stop_top.as_mut().unwrap();
-                s.origins.set_node_pos(n, (mi, sp.start));
-            }
+        if self.m.stop_top.is_some()
+            && let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id)
+        {
+            let s = self.m.stop_top.as_mut().unwrap();
+            s.origins.set_node_pos(n, (mi, sp.start));
         }
         self.m.own(n);
         self.mods[mi as usize].locals.insert(id, n);

@@ -253,13 +253,13 @@ pub(super) fn prepare_all(
                     check_prepared(env, path, &opts, constructor_contracts, program_layouts)?;
                 }
                 opts.program_facts =
-                    super::super::program_facts::view_for(&program_facts, path, &accessor_symbol);
+                    super::super::program_facts::view_for(program_facts, path, &accessor_symbol);
                 opts.program_facts.dynamic_code_reach =
                     ctx.patched_builtins.dynamic_code_reach.clone();
                 std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
                     ctx.patched_builtins.namespace_pairs_by_verdict().into();
                 if opts.is_entry_module {
-                    opts.program_facts.realm_reach = Some(std::sync::Arc::clone(&realm_reach));
+                    opts.program_facts.realm_reach = Some(std::sync::Arc::clone(realm_reach));
                 }
                 // An array that entry code makes is made at run time
                 // (codegen `expr::fixed_owner`), unless a module that may be

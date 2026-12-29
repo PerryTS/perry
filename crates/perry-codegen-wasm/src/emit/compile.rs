@@ -1123,10 +1123,10 @@ impl WasmModuleEmitter {
             for (src_idx, (_, module)) in modules.iter().enumerate() {
                 let mut map: std::collections::HashMap<String, u32> = Default::default();
                 for stmt in &module.init {
-                    if let perry_hir::Stmt::Let { id, name, .. } = stmt {
-                        if let Some(&gidx) = self.module_let_globals.get(&(src_idx, *id)) {
-                            map.insert(name.clone(), gidx);
-                        }
+                    if let perry_hir::Stmt::Let { id, name, .. } = stmt
+                        && let Some(&gidx) = self.module_let_globals.get(&(src_idx, *id))
+                    {
+                        map.insert(name.clone(), gidx);
                     }
                 }
                 src_let_names.push(map);
@@ -1428,10 +1428,10 @@ impl WasmModuleEmitter {
                 }
             }
             for (func_id, _, _, _, _, _, mod_idx) in &closure_funcs {
-                if let Some(&idx) = self.module_func_maps[*mod_idx].get(func_id) {
-                    if !indices.contains(&idx) {
-                        indices.push(idx);
-                    }
+                if let Some(&idx) = self.module_func_maps[*mod_idx].get(func_id)
+                    && !indices.contains(&idx)
+                {
+                    indices.push(idx);
                 }
             }
             indices.push(start_idx);

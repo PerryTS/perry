@@ -69,12 +69,11 @@ fn receiver(e: &Expr) -> &Expr {
         args,
         ..
     } = e
+        && module == "__perry_runtime"
+        && method == "requireObjectCoercible"
+        && let Some(first) = args.first()
     {
-        if module == "__perry_runtime" && method == "requireObjectCoercible" {
-            if let Some(first) = args.first() {
-                return first;
-            }
-        }
+        return first;
     }
     e
 }
@@ -141,12 +140,11 @@ pub(super) fn module_exports(
                 exported.insert(*id);
             }
             let Some(e) = init else { continue };
-            if wrappers.contains_key(id) {
-                if let Some((at, g, lit)) = exports_wrapper(e, refs, &shapes) {
-                    if wrappers[id] == at {
-                        helpers.insert(*id, (at, g, lit));
-                    }
-                }
+            if wrappers.contains_key(id)
+                && let Some((at, g, lit)) = exports_wrapper(e, refs, &shapes)
+                && wrappers[id] == at
+            {
+                helpers.insert(*id, (at, g, lit));
             }
             if !matches!(e, Expr::Undefined) {
                 define(*id, e, false);
@@ -181,11 +179,11 @@ pub(super) fn module_exports(
         if g.is_some_and(|i| args.get(i).is_some_and(|v| !matches!(v, Expr::Undefined))) {
             continue;
         }
-        if let Some(c @ Expr::Closure { func_id, .. }) = args.get(at) {
-            if once.get(func_id) == Some(&Once::AtMost) {
-                reqs.insert(id, (*w, c));
-                out.literals.insert(lit);
-            }
+        if let Some(c @ Expr::Closure { func_id, .. }) = args.get(at)
+            && once.get(func_id) == Some(&Once::AtMost)
+        {
+            reqs.insert(id, (*w, c));
+            out.literals.insert(lit);
         }
     }
     if reqs.is_empty() {
@@ -202,21 +200,19 @@ pub(super) fn module_exports(
     }
     for &(b, helper, stmts) in &bodies {
         walk_body(stmts, false, &mut |e, in_try| {
-            if let Expr::Call { callee, args, .. } = e {
-                if let (Expr::LocalGet(r), true) = (callee.as_ref(), args.is_empty()) {
-                    if reqs
-                        .get(r)
-                        .is_some_and(|(w, _)| helper.is_none_or(|h| h == *w))
-                    {
-                        *good.entry(*r).or_default() += 1;
-                        sites.push(Site {
-                            req: *r,
-                            body: b,
-                            in_try,
-                            at: e as *const Expr as usize,
-                        });
-                    }
-                }
+            if let Expr::Call { callee, args, .. } = e
+                && let (Expr::LocalGet(r), true) = (callee.as_ref(), args.is_empty())
+                && reqs
+                    .get(r)
+                    .is_some_and(|(w, _)| helper.is_none_or(|h| h == *w))
+            {
+                *good.entry(*r).or_default() += 1;
+                sites.push(Site {
+                    req: *r,
+                    body: b,
+                    in_try,
+                    at: e as *const Expr as usize,
+                });
             }
         });
     }
@@ -271,7 +267,7 @@ pub(super) fn module_exports(
         let i = match key_index.get(&x) {
             Some(&i) => i,
             None => {
-                let keys = stored_keys(c, &refs);
+                let keys = stored_keys(c, refs);
                 out.keys.push(keys);
                 let i = out.keys.len() - 1;
                 key_index.insert(x, i);
@@ -510,10 +506,10 @@ fn collect_stores(e: &Expr, p: u32, out: &mut FxHashSet<String>) {
         } if matches!(target.as_ref(), Expr::LocalGet(o) if *o == p)
             && matches!(receiver.as_ref(), Expr::LocalGet(o) if *o == p) =>
         {
-            if let Expr::String(k) = key.as_ref() {
-                if k != "__proto__" {
-                    out.insert(k.clone());
-                }
+            if let Expr::String(k) = key.as_ref()
+                && k != "__proto__"
+            {
+                out.insert(k.clone());
             }
             collect_stores(value, p, out);
         }

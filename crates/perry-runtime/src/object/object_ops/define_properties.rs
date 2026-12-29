@@ -136,8 +136,8 @@ pub extern "C" fn js_object_define_properties(target: f64, properties: f64) -> f
                     ))
                 };
                 let descriptor = decode_property_descriptor(&key_scope, &bag);
-                let words = descriptor.collected_words(key.get_nanbox_u64());
-                words
+
+                descriptor.collected_words(key.get_nanbox_u64())
             };
             // No allocation between reading the words and rooting them.
             for word in words {

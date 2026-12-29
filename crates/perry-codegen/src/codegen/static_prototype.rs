@@ -185,7 +185,7 @@ pub(crate) fn collect(
                         }
                         let body = format!(
                             "{}__eclo",
-                            crate::symbol_names::method(&prefix, &c.name, &m.name)
+                            crate::symbol_names::method(prefix, &c.name, &m.name)
                         );
                         constfn.push(ConstFnBirth {
                             slot: slot as u32,
@@ -205,7 +205,7 @@ pub(crate) fn collect(
                         }
                         let body = format!(
                             "{}__eclo",
-                            crate::symbol_names::method(&prefix, &c.name, &m.function.name)
+                            crate::symbol_names::method(prefix, &c.name, &m.function.name)
                         );
                         constfn.push(ConstFnBirth {
                             slot: slot as u32,

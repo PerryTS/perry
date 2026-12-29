@@ -563,10 +563,10 @@ fn flag_producer_calls_in_expr(
         Expr::Call { callee, .. }
         | Expr::RegionCall { callee, .. }
         | Expr::CallSpread { callee, .. } => {
-            if let Expr::FuncRef(id) = callee.as_ref() {
-                if candidates.contains_key(id) {
-                    out.insert(*id);
-                }
+            if let Expr::FuncRef(id) = callee.as_ref()
+                && candidates.contains_key(id)
+            {
+                out.insert(*id);
             }
         }
         _ => {}

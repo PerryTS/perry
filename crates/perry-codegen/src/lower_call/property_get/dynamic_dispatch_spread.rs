@@ -237,7 +237,7 @@ fn produce<'f, 'a>(
     for (i, e) in exprs[..late_at].iter().enumerate() {
         let collects = rooting::any_operand_may_collect(ctx, exprs[i + 1..late_at].iter().copied())
             || late_may_collect(ctx, late);
-        idxs.push(roots.lower(ctx, *e, collects)?);
+        idxs.push(roots.lower(ctx, e, collects)?);
     }
     let read_vals = |ctx: &mut FnCtx<'f>, roots: &rooting::RootedGroup<'a>| {
         idxs.iter()
@@ -267,7 +267,7 @@ fn produce<'f, 'a>(
         let late_vals = rooting::with_rooted_group(ctx, late.len(), |ctx, group| {
             for (i, e) in late.iter().enumerate() {
                 let collects = late_may_collect(ctx, &late[i + 1..]);
-                group.lower(ctx, *e, collects)?;
+                group.lower(ctx, e, collects)?;
             }
             group.reread_all(ctx)
         })?;
@@ -876,12 +876,7 @@ impl Tower<'_, '_> {
         let mut phi = self.emit_direct_switch(ctx, recv_box, &parts, &generic_l, &merge_l)?;
         ctx.current_block = generic_idx;
         let by_id = |ctx: &mut FnCtx<'_>| {
-            crate::expr::call_spread::emit_method_apply_by_id(
-                ctx,
-                recv_box,
-                &self.method_id,
-                vector,
-            )
+            crate::expr::call_spread::emit_method_apply_by_id(ctx, recv_box, self.method_id, vector)
         };
         let v = match pre_value {
             None => by_id(ctx),

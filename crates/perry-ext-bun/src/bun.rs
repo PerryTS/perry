@@ -1160,19 +1160,19 @@ fn parse_build_options(options: f64) -> Result<BunBuildOptions, BunDiagnostic> {
             "Bun.build requires at least one entrypoint",
         ));
     }
-    if let Some(target) = string_value(object_field_by_name(value, "target")) {
-        if target != "bun" {
-            return Err(BunDiagnostic::message(format!(
-                "Bun.build target '{target}' is not supported; expected 'bun'"
-            )));
-        }
+    if let Some(target) = string_value(object_field_by_name(value, "target"))
+        && target != "bun"
+    {
+        return Err(BunDiagnostic::message(format!(
+            "Bun.build target '{target}' is not supported; expected 'bun'"
+        )));
     }
-    if let Some(format) = string_value(object_field_by_name(value, "format")) {
-        if format != "esm" {
-            return Err(BunDiagnostic::message(format!(
-                "Bun.build format '{format}' is not supported; expected 'esm'"
-            )));
-        }
+    if let Some(format) = string_value(object_field_by_name(value, "format"))
+        && format != "esm"
+    {
+        return Err(BunDiagnostic::message(format!(
+            "Bun.build format '{format}' is not supported; expected 'esm'"
+        )));
     }
     let external_value = object_field_by_name(value, "external");
     let external = if external_value.is_undefined() || external_value.is_null() {
@@ -1412,6 +1412,9 @@ pub extern "C" fn js_bun_build(options: f64) -> *mut Promise {
     raw
 }
 
+static BUN_BUILD_OUTPUT_TEXT_INFO: perry_ffi::JsFunctionInfo =
+    perry_ffi::JsFunctionInfo::of(bun_build_output_text as perry_ffi::JsBody0).with_declared(0);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1560,6 +1563,3 @@ mod tests {
         assert!(BunLoader::parse("css").is_err());
     }
 }
-
-static BUN_BUILD_OUTPUT_TEXT_INFO: perry_ffi::JsFunctionInfo =
-    perry_ffi::JsFunctionInfo::of(bun_build_output_text as perry_ffi::JsBody0).with_declared(0);

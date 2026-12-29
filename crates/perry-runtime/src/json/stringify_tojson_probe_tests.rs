@@ -12,7 +12,7 @@ fn markers() -> Vec<&'static [u8]> {
 }
 
 unsafe fn check(bytes: &[u8]) {
-    let expected = markers().iter().any(|name| *name == bytes);
+    let expected = markers().contains(&bytes);
     let header = crate::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
     let value = JSValue::string_ptr(header);
     assert_eq!(key_may_carry_to_json(value), expected, "{bytes:?}");
@@ -177,7 +177,7 @@ fn json_tojson_marker_comparisons_stop_before_guard_page() {
                 let bytes = std::slice::from_raw_parts(start, len);
                 assert_eq!(
                     marker_bytes_may_carry_to_json(bytes),
-                    markers().iter().any(|name| *name == bytes)
+                    markers().contains(&bytes)
                 );
             }
         }

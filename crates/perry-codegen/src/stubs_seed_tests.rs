@@ -439,8 +439,8 @@ fn seeds_with_the_same_keys_share_one_linkable_list_cell() {
         .filter(|line| line.starts_with("@perry_seed_list_") && !line.contains("_node = "))
     {
         let init = line
-            .splitn(2, "{ i8 ")
-            .nth(1)
+            .split_once("{ i8 ")
+            .map(|x| x.1)
             .unwrap_or_else(|| panic!("{line}"));
         let fields: Vec<&str> = init.split(", ").take(6).collect();
         assert_eq!(fields[4], fields[5], "length == capacity: {line}");

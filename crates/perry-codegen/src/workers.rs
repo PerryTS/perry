@@ -409,10 +409,10 @@ impl CodegenBudget {
     pub fn acquire(&self, memory: u64) -> BudgetGrant<'_> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if state.priority_waiting == 0 {
-                if let Some(grant) = self.try_take(&mut state, memory) {
-                    return grant;
-                }
+            if state.priority_waiting == 0
+                && let Some(grant) = self.try_take(&mut state, memory)
+            {
+                return grant;
             }
             state = self
                 .freed

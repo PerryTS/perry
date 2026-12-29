@@ -306,10 +306,8 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound) -> Result<(), Stri
     let dialed = net::record_get(net::state(socket.value()), PARSER_EDGE).to_bits()
         != JsValue::UNDEFINED.bits();
     if program || !dialed {
-        if program {
-            if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
-                req.connection = crate::agent::Connection::Started;
-            }
+        if program && let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
+            req.connection = crate::agent::Connection::Started;
         }
         if destroyed(&socket) {
             match close_error(&socket) {
@@ -394,10 +392,10 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound) -> Result<(), Stri
     if !program {
         remember_capability(request, &socket);
     }
-    if let Some(ms) = timeout {
-        if with_conn(&socket, |conn| conn.request() == Some(request)).unwrap_or(false) {
-            net::deadline_arm(socket.value(), ms);
-        }
+    if let Some(ms) = timeout
+        && with_conn(&socket, |conn| conn.request() == Some(request)).unwrap_or(false)
+    {
+        net::deadline_arm(socket.value(), ms);
     }
     Ok(())
 }

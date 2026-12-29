@@ -54,11 +54,11 @@ static CALLBACKS: Mutex<Option<HashMap<i64, f64>>> = Mutex::new(None);
 static NEXT_KEY: AtomicI64 = AtomicI64::new(1);
 
 pub(crate) fn scan_android_callback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    if let Ok(mut callbacks) = CALLBACKS.lock() {
-        if let Some(callbacks) = callbacks.as_mut() {
-            for callback in callbacks.values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
+    if let Ok(mut callbacks) = CALLBACKS.lock()
+        && let Some(callbacks) = callbacks.as_mut()
+    {
+        for callback in callbacks.values_mut() {
+            visitor.visit_nanbox_f64_slot(callback);
         }
     }
 }

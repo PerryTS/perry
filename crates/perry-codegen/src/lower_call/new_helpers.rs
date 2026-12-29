@@ -961,10 +961,10 @@ pub(super) fn collect_decl_local_ids(
                 collect_decl_local_ids(body, out)
             }
             Stmt::For { init, body, .. } => {
-                if let Some(init_stmt) = init {
-                    if let Stmt::Let { id, .. } = init_stmt.as_ref() {
-                        out.insert(*id);
-                    }
+                if let Some(init_stmt) = init
+                    && let Stmt::Let { id, .. } = init_stmt.as_ref()
+                {
+                    out.insert(*id);
                 }
                 collect_decl_local_ids(body, out);
             }
@@ -1001,10 +1001,10 @@ pub(crate) fn effective_constructor_param_count(ctx: &FnCtx<'_>, class: &Class) 
     }
     let mut parent = class.extends_name.as_deref();
     while let Some(pname) = parent {
-        if let Some(ctor) = ctx.imported_class_ctors.get(pname) {
-            if ctor.stops_constructor_walk() {
-                return ctor.param_count;
-            }
+        if let Some(ctor) = ctx.imported_class_ctors.get(pname)
+            && ctor.stops_constructor_walk()
+        {
+            return ctor.param_count;
         }
         match ctx.classes.get(pname).copied() {
             Some(pc) => {

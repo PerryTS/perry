@@ -553,10 +553,7 @@ pub(crate) unsafe fn delete_on(addr: usize, obj: *mut ObjectHeader, symbol: usiz
             return true;
         }
     }
-    if !super::overflow::delete_key_bits(obj, crate::value::POINTER_TAG | symbol as u64) {
-        return false;
-    }
-    true
+    super::overflow::delete_key_bits(obj, crate::value::POINTER_TAG | symbol as u64)
 }
 
 /// The entry of `obj`'s own present symbol key `symbol`, read from `obj`'s

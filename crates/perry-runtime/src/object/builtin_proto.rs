@@ -853,13 +853,14 @@ unsafe fn note_sealed_write(
 ) {
     let family = sealed_family((*meta).flags);
     let definition = super::own_override::in_builtin_definition();
-    if locked_family(family) && !definition {
-        if let Some(violation) = locked_violation(obj, meta, mutation) {
-            if locked_runtime_reads(family).is_none() {
-                throw_locked(family, &violation);
-            }
-            throw_locked_as(&runtime_prototype_name(obj), family, &violation);
+    if locked_family(family)
+        && !definition
+        && let Some(violation) = locked_violation(obj, meta, mutation)
+    {
+        if locked_runtime_reads(family).is_none() {
+            throw_locked(family, &violation);
         }
+        throw_locked_as(&runtime_prototype_name(obj), family, &violation);
     }
     // R-INTERP-NS: the interpreted write of exactly this holder
     // (`dyn_eval_hooks::interp_writes`) also meets the interpreter's lock;
@@ -904,10 +905,8 @@ unsafe fn note_sealed_write(
     } else if family == ITERATOR_FAMILY || family == ARRAY_ITERATOR_FAMILY {
         // Locked above (adds included); nothing else models them, so a
         // definition add after the seal has no answer to withdraw: it aborts.
-        if definition {
-            if let Some(message) = iterator_definition_add(family, obj, mutation) {
-                abort_runtime_bug(&message);
-            }
+        if definition && let Some(message) = iterator_definition_add(family, obj, mutation) {
+            abort_runtime_bug(&message);
         }
     } else {
         let field = match mutation {
@@ -1334,11 +1333,11 @@ unsafe fn note_namespace_image(
     };
     let keys = own_keys(obj);
     let image = image_key_count(meta, keys);
-    if let Mutation::Delete(key) = mutation {
-        if image_position_of_key(keys, image, key).is_some() {
-            // GC_STORE_AUDIT(POINTER_FREE): a scalar count, never a reference.
-            (*meta).flags = ((*meta).flags & !(MASK << SHIFT)) | (u64::from(image) << SHIFT);
-        }
+    if let Mutation::Delete(key) = mutation
+        && image_position_of_key(keys, image, key).is_some()
+    {
+        // GC_STORE_AUDIT(POINTER_FREE): a scalar count, never a reference.
+        (*meta).flags = ((*meta).flags & !(MASK << SHIFT)) | (u64::from(image) << SHIFT);
     }
 }
 
@@ -1835,7 +1834,7 @@ fn property_key_is_index(key: f64) -> bool {
     let value = crate::JSValue::from_bits(key.to_bits());
     if value.is_number() {
         let n = value.as_number();
-        return n >= 0.0 && n <= 4_294_967_294.0 && n.fract() == 0.0;
+        return (0.0..=4_294_967_294.0).contains(&n) && n.fract() == 0.0;
     }
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     // SAFETY: `value` is a live property key (string, symbol or number).
@@ -2331,20 +2330,21 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     let name = std::slice::from_raw_parts(name_ref.ptr, name_ref.len);
     // `ta.set(source, offset)` whose `Get` structure answers: the builtin's
     // body, as the typed-array tower runs it (a missing offset is 0).
-    if mode == GENERIC_RECEIVER && name == b"set" {
-        if let Some(ta) = super::typed_array_chain::builtin_set_receiver(recv) {
-            let source = if argc > 0 && !args.is_null() {
-                *args
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            };
-            let offset = if argc > 1 && !args.is_null() {
-                *args.add(1)
-            } else {
-                0.0
-            };
-            return crate::typedarray_hook_slots::js_typed_array_set_from(ta, source, offset);
-        }
+    if mode == GENERIC_RECEIVER
+        && name == b"set"
+        && let Some(ta) = super::typed_array_chain::builtin_set_receiver(recv)
+    {
+        let source = if argc > 0 && !args.is_null() {
+            *args
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        };
+        let offset = if argc > 1 && !args.is_null() {
+            *args.add(1)
+        } else {
+            0.0
+        };
+        return crate::typedarray_hook_slots::js_typed_array_set_from(ta, source, offset);
     }
     // The name may live in `scratch`; own it across the calls below.
     let name: Vec<u8> = name.to_vec();
@@ -2355,16 +2355,16 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     };
     let Some(family) = family else {
         // R-DECL-CALL: a typed array whose chain structure answers the `Get`.
-        if let Ok(name) = std::str::from_utf8(&name) {
-            if let Some(value) = super::typed_array_chain::try_declared_chain_call(
+        if let Ok(name) = std::str::from_utf8(&name)
+            && let Some(value) = super::typed_array_chain::try_declared_chain_call(
                 recv,
                 &super::native_call_method::class_holder::MethodKey::bytes(name.as_bytes()),
                 name,
                 args,
                 argc,
-            ) {
-                return value;
-            }
+            )
+        {
+            return value;
         }
         // An `Object.prototype` name on a receiver that has no pristine proof
         // of its own (a typed array): the method found is the one called, with
@@ -2554,13 +2554,13 @@ pub extern "C-unwind" fn js_collection_size_get(recv: f64) -> f64 {
 /// `gc-instruments`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_builtin_proto_contract_check(family: u64) {
-    if let Some(f) = BuiltinProto::from_index(family as usize) {
-        if !pristine(f) {
-            eprintln!(
-                "[contract] Pristine({f:?}) violated: a direct builtin call ran on a modified prototype"
-            );
-            std::process::abort();
-        }
+    if let Some(f) = BuiltinProto::from_index(family as usize)
+        && !pristine(f)
+    {
+        eprintln!(
+            "[contract] Pristine({f:?}) violated: a direct builtin call ran on a modified prototype"
+        );
+        std::process::abort();
     }
 }
 

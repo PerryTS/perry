@@ -218,10 +218,8 @@ pub(crate) unsafe fn class_instance_set_may_intercept(
             p
         } else if top16 == 0 && bits >= (crate::gc::GC_HEADER_SIZE as u64) + 0x1000 {
             bits as usize
-        } else if bits == crate::value::TAG_NULL || bits == crate::value::TAG_UNDEFINED {
-            return false;
         } else {
-            return true;
+            return !(bits == crate::value::TAG_NULL || bits == crate::value::TAG_UNDEFINED);
         };
         // A prototype that answers itself is a cycle, and a cycle has only
         // the conservative answer the depth bound above gives it. Give it on
@@ -256,10 +254,10 @@ pub(crate) unsafe fn class_instance_set_may_intercept(
             if get_accessor_descriptor(p, &name).is_some() {
                 return true;
             }
-            if let Some(attrs) = get_property_attrs(p, &name) {
-                if !attrs.writable() {
-                    return true;
-                }
+            if let Some(attrs) = get_property_attrs(p, &name)
+                && !attrs.writable()
+            {
+                return true;
             }
         }
         proto = js_object_get_prototype_of(proto);
@@ -288,10 +286,10 @@ pub(crate) fn note_descriptor_target_edits(obj: usize, edits: &[AttrsEdit<'_>]) 
     }
     let target = HolderEdit::target_of(&function, obj);
     // A function's store is never a typed array (by type).
-    if let KeyTarget::Object(o) = target {
-        if crate::typedarray_hook_slots::lookup_typed_array_kind(o as usize).is_some() {
-            return;
-        }
+    if let KeyTarget::Object(o) = target
+        && crate::typedarray_hook_slots::lookup_typed_array_kind(o as usize).is_some()
+    {
+        return;
     }
     // SAFETY: the target is the install's holder; the leaf proves it is a
     // GC object before it touches its header or keys.
@@ -757,10 +755,8 @@ pub(crate) unsafe fn plain_custom_prototype_may_intercept(obj_addr: usize, key: 
             p
         } else if top16 == 0 && bits >= (crate::gc::GC_HEADER_SIZE as u64) + 0x1000 {
             bits as usize
-        } else if bits == crate::value::TAG_NULL || bits == crate::value::TAG_UNDEFINED {
-            return false;
         } else {
-            return true;
+            return !(bits == crate::value::TAG_NULL || bits == crate::value::TAG_UNDEFINED);
         };
         if crate::array::object_prototype_addr_matches(p) {
             return object_proto_may_intercept_key(key);
@@ -802,10 +798,10 @@ pub(crate) unsafe fn plain_custom_prototype_may_intercept(obj_addr: usize, key: 
             if get_accessor_descriptor(p, name).is_some() {
                 return true;
             }
-            if let Some(attrs) = get_property_attrs(p, name) {
-                if !attrs.writable() {
-                    return true;
-                }
+            if let Some(attrs) = get_property_attrs(p, name)
+                && !attrs.writable()
+            {
+                return true;
             }
         }
         proto = js_object_get_prototype_of(proto);
@@ -857,22 +853,17 @@ pub(crate) fn owner_may_have_descriptor_entries(owner: usize, accessor: bool) ->
 pub(crate) unsafe fn plain_data_write_may_intercept(addr: usize, class_id: u32, key: f64) -> bool {
     // A live ordinary layout already proves receiver admission. Consume
     // that proof before the general typed/exotic admission and key walk.
-    if let Some(record) = super::shapes::object_shape_record(addr as *const ObjectHeader) {
-        if record.kind_is(super::shapes::ShapeObjectKind::Ordinary) {
-            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-            if let Some(name) = crate::string::js_string_key_bytes(
-                crate::JSValue::from_bits(key.to_bits()),
-                &mut scratch,
-            ) {
-                if let Some(blocked) = layout_store_may_intercept(
-                    record,
-                    addr as *const ObjectHeader,
-                    key.to_bits(),
-                    name,
-                ) {
-                    return blocked;
-                }
-            }
+    if let Some(record) = super::shapes::object_shape_record(addr as *const ObjectHeader)
+        && record.kind_is(super::shapes::ShapeObjectKind::Ordinary)
+    {
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        if let Some(name) = crate::string::js_string_key_bytes(
+            crate::JSValue::from_bits(key.to_bits()),
+            &mut scratch,
+        ) && let Some(blocked) =
+            layout_store_may_intercept(record, addr as *const ObjectHeader, key.to_bits(), name)
+        {
+            return blocked;
         }
     }
     // The own holder shape first proves whether this key is ordinary data.
@@ -930,10 +921,11 @@ pub(crate) fn set_property_attrs_bytes(obj: usize, key: &[u8], attrs: PropertyAt
     // the key up to before they are recorded there.
     let birth_attrs = attrs.bits == PropertyAttrs::new(true, false, false).bits;
     let slot_keeps_attrs = birth_attrs && unsafe { prototype_slot_attrs(obj, key) };
-    if let Some(edit) = &byte_edit {
-        if key == b"prototype" && !birth_attrs {
-            edit.prototype_leaves_slot();
-        }
+    if let Some(edit) = &byte_edit
+        && key == b"prototype"
+        && !birth_attrs
+    {
+        edit.prototype_leaves_slot();
     }
     let target = HolderEdit::target_of(&byte_edit, obj);
     target.note_named_mutation(key);
@@ -1234,7 +1226,6 @@ pub(crate) fn set_accessor_descriptor_bytes(obj: usize, key: &[u8], acc: Accesso
         // Charter step 3: the pair lives in the key's slot.
         unsafe { target.store_accessor_pair(key, Some(pair_from(&acc))) };
         target.accessor_replaced(key, previous, pair_from(&acc));
-        return;
     }
 }
 
@@ -1436,7 +1427,6 @@ pub(crate) fn set_builtin_accessor_pair_bytes(
         // Charter step 3: the pair lives in the key's slot.
         unsafe { target.store_accessor_pair(key, Some(pair)) };
         target.accessor_replaced(key, previous, pair);
-        return;
     }
 }
 
@@ -1465,9 +1455,7 @@ pub(crate) fn set_builtin_property_attrs_bytes(obj: usize, key: &[u8], attrs: Pr
     note_descriptor_target_edits(obj, &[AttrsEdit::Data(key, attrs.bits)]);
     if unsafe {
         crate::closure::is_closure_ptr(obj) || super::key_attrs::attrs_live_in_keys_for_install(obj)
-    } {
-        return;
-    }
+    } {}
 }
 
 /// Does the function `obj` own data key `key` with exactly the non-default
@@ -1563,10 +1551,10 @@ pub(crate) unsafe fn holder_key_names(bag: *const ObjectHeader, enumerable: bool
         {
             continue;
         }
-        if let Some(bytes) = crate::string::js_string_key_bytes(keys.get(i), &mut sso) {
-            if let Ok(name) = std::str::from_utf8(bytes) {
-                result.push(name.to_owned());
-            }
+        if let Some(bytes) = crate::string::js_string_key_bytes(keys.get(i), &mut sso)
+            && let Ok(name) = std::str::from_utf8(bytes)
+        {
+            result.push(name.to_owned());
         }
     }
     result
