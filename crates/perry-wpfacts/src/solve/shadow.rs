@@ -158,11 +158,7 @@ impl Model {
                 return true;
             }
         }
-        if t == TOP
-            || self.reshaped_any
-            || self.reshaped_keys.contains(&a)
-            || self.objproto_accessor
-        {
+        if t == TOP || self.reshaped_any || self.reshaped_keys.contains(&a) {
             return false;
         }
         let top = self.top_reshaped_any || self.top_reshaped_keys.contains(&a);
@@ -335,7 +331,7 @@ impl Model {
     /// object whose [[Set]] is not the ordinary one or that holds
     /// non-writable keys from birth (a Proxy, a function, a native object).
     /// `%Object.prototype%` and the realm's prototypes are `shadows`'s
-    /// (`reshaped_keys`, `objproto_accessor`). Nothing here is filed by
+    /// (`reshaped_keys`). Nothing here is filed by
     /// event: `settle_own_stopped` re-checks every lookup an own key
     /// answered once the worklist is empty.
     fn chain_takes_set(&self, t: Tok, a: Atom) -> bool {
@@ -525,15 +521,6 @@ impl Model {
             }
         }
         self.flush_shadowed_toks(toks);
-    }
-
-    /// An accessor on `Object.prototype` (E23): no own key shadows it, on
-    /// any receiver.
-    pub(crate) fn note_objproto_accessor(&mut self) {
-        if !std::mem::replace(&mut self.objproto_accessor, true) {
-            self.flush_shadowed(None);
-            self.recheck_exports();
-        }
     }
 
     /// Debug builds, at the end of a solve: every lookup still skipped

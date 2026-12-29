@@ -296,7 +296,6 @@ impl Model {
             && !self.needs_accessor_walk(Key::Named(a))
             && !self.reshaped_any
             && !self.reshaped_keys.contains(&a)
-            && !self.objproto_accessor
             && !(self.objproto_frozen.is_some() && !crate::builtins::object_proto_lacks(key))
     }
 

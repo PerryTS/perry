@@ -28,7 +28,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 /// 3. No receiver holds the key as an own property, and each object still
 ///    has the prototype it was born with ([`native_own_free`]).
 /// 4. No builtin prototype is written under the key or under any key: no
-///    accessor on `Object.prototype` (E23), no redefinition of a builtin
+///    accessor of the key on `Object.prototype` (E23), no redefinition of a builtin
 ///    prototype's key (defineProperty on one or through ⊤) and no hard
 ///    operation on them, no program write onto them, no store into ⊤
 ///    (which may be any of them).

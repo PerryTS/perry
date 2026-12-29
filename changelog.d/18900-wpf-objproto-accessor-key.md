@@ -1,0 +1,1 @@
+Program facts: an accessor a program defines on `Object.prototype` now affects only the reads and writes of its own key that reach `Object.prototype`. Before, one such definition turned the facts of the whole program off.

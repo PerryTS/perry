@@ -32,12 +32,11 @@ pub(in crate::derive) fn builtin_protos_unwritten_for(
     };
     // A redefinition is a store too: a defineProperty, an Annex B
     // `__defineGetter__`/`__defineSetter__` or an accessor on a builtin
-    // prototype (`reshape`, `objproto_accessor`, a hard `Object.prototype`),
+    // prototype (`reshape`, a hard `Object.prototype`),
     // on it or through ⊤, of a key whose read is final throws (or returns
     // false) and installs nothing. Only an admitted one may change the read.
     if !locked
-        && (m.objproto_accessor
-            || m.reshaped_any
+        && (m.reshaped_any
             || m.reshaped_keys.contains(&a)
             || objproto.is_some_and(|op| m.hard.contains_key(&op)))
     {

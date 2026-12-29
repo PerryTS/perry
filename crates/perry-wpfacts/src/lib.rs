@@ -872,6 +872,9 @@ fn generate<'a>(
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
+    g.m.accsplit_sabotage = cfg.sabotage.as_deref() == Some("accsplit");
+    g.m.hostlen_sabotage = cfg.sabotage.as_deref() == Some("hostlen");
+    g.m.accnumeric_sabotage = cfg.sabotage.as_deref() == Some("accnumeric");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
     g.m.gencallee_sabotage = cfg.sabotage.as_deref() == Some("gencallee");
     g.m.gencall_sabotage = cfg.sabotage.as_deref() == Some("gencall");
@@ -959,10 +962,12 @@ fn generate<'a>(
     g.m.ta_proto_sabotage = cfg.sabotage.as_deref() == Some("taproto");
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
+    g.m.ta_source_off = cfg.sabotage.as_deref() == Some("tasource");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
     g.m.ta_birth_len_sabotage = cfg.sabotage.as_deref() == Some("tabirthlen");
+    g.m.owner_props_sabotage = cfg.sabotage.as_deref() == Some("ownermeta");
     g.m.abuf_len_off = std::env::var("PERRY_FACTS_ABUF_LEN").is_ok_and(|v| v == "0");
     g.m.abuf_view_sabotage = cfg.sabotage.as_deref() == Some("abufview");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));

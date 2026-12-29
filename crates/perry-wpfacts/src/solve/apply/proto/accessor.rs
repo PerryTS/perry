@@ -117,19 +117,28 @@ impl Model {
             }
             Cons::AccessorInstall {
                 key,
-                f,
+                f: installed,
                 setter,
                 from,
             } => {
                 let star = self.atom(crate::STAR_KEY);
                 let num_class = self.atoms[key as usize] == NUM_KEY;
-                for &t in toks {
+                // Beside an unseen module ⊤ may be a built-in prototype
+                // (P-N1 holds for the whole program alone): the lookups that
+                // reach one run the accessor with their receiver (10.1.8.1
+                // step 8, 10.1.9.2 step 7), so it is installed on
+                // `ObjectProto` too, which stands for every one of them.
+                let foreign = toks.contains(&TOP) && self.foreign_code();
+                let op = foreign.then(|| self.tok(TokKind::ObjectProto));
+                let holders = (toks.iter().map(|&t| (t, false))).chain(op.map(|t| (t, true)));
+                for (t, of_top) in holders {
                     // Rule R-MAP-KEYS: an accessor of the numeric class
                     // (`NUM_KEY`) is one under a numeric name of unknown
                     // value; on a holder other than a program object or
                     // prototype (`num_class_holder`) it is one under a
                     // computed key, as before the rule.
-                    let key = match num_class && !self.num_class_holder(t) {
+                    let mut f = installed;
+                    let mut key = match num_class && !self.num_class_holder(t) {
                         true => star,
                         false => key,
                     };
@@ -189,7 +198,14 @@ impl Model {
                         if let (Some(dg), Some(saved)) = (self.diagnostic.as_mut(), saved) {
                             dg.cause_node = saved;
                         }
-                        continue;
+                        // On an intrinsic prototype a lookup that reaches it
+                        // runs the function with its receiver (10.1.8.1
+                        // step 8, 10.1.9.2 step 7), as a known one's: the
+                        // install goes on below. Any other holder is the
+                        // program's and left with the sink above.
+                        if !self.is_chain_proto(t) {
+                            continue;
+                        }
                     }
                     if t == TOP {
                         self.top_accessor(key);
@@ -260,7 +276,30 @@ impl Model {
                             ks.push(star);
                             self.note_proto_key_defined(t, star);
                         }
-                        continue;
+                        // The lookups that reach an intrinsic prototype run
+                        // it with their receiver, whose fields it may write:
+                        // under every key, or, where the runtime takes no
+                        // new key and no other member is replaceable (DEC
+                        // 250), under `constructor` alone.
+                        if !self.is_chain_proto(t) {
+                            continue;
+                        }
+                        // For ⊤ it stays every key: the holder may be a
+                        // prototype that takes new ones.
+                        if !of_top && builtins::add_locked_proto(self, t) {
+                            key = self.atom("constructor");
+                        }
+                        // A native member, class or bound function under a
+                        // key nobody knows is the unknown function there
+                        // (`f` escaped above, the any-key field holds its
+                        // unknown result): it takes the receiver as one
+                        // does. Its own model would add nothing to that
+                        // but a run per function and receiver, and a
+                        // descriptor copied under an unknown key brings
+                        // every member of the prototype.
+                        if !matches!(self.toks[f as usize], TokKind::Func(..)) {
+                            f = TOP;
+                        }
                     }
                     if !self.accessors.contains_key(&(t, key)) {
                         builtins::note_global_holder(self, t);
@@ -283,17 +322,19 @@ impl Model {
                     }
                     let objproto = matches!(self.toks[t as usize], TokKind::ObjectProto);
                     if objproto {
-                        // Every lookup reaches Object.prototype: rather than
-                        // replay them all, the derivation turns every fact
-                        // off (an accessor on Object.prototype is E23).
-                        if self.explain && !self.objproto_accessor {
+                        // E23: the lookups of this key that reached
+                        // Object.prototype run it (`accessor_installed`
+                        // replays them), and no other lookup does (10.1.8.1
+                        // OrdinaryGet, 10.1.9.2 OrdinarySet): `reshape`
+                        // revoked what the key shadowed, the derivation
+                        // judges it by key (`template_facts`).
+                        if self.explain {
                             eprintln!(
                                 "perry: wpfacts explain: E23 accessor {} on Object.prototype key {}",
                                 self.tok_name(f),
                                 self.atoms[key as usize]
                             );
                         }
-                        self.note_objproto_accessor();
                         // `ObjectProto` stands for every built-in prototype:
                         // the lookups of a primitive (`prim_load`) and of an
                         // unknown value (⊤) end there too, and no walk runs
@@ -308,7 +349,7 @@ impl Model {
                         let r = self.reason("accessor on an object the runtime reads");
                         self.escape(f, r);
                     }
-                    self.accessor_installed(t, key, f, setter, !objproto);
+                    self.accessor_installed(t, key, f, setter, true);
                 }
             }
             _ => unreachable!(),

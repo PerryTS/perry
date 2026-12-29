@@ -443,9 +443,10 @@ fn an_installed_native_namespace_member_call_runs_the_getter_result() {
 fn object_prototype_setter_install_runs_on_store() {
     check(
         r#"
+        declare function unknown(): any;
         class V { n = 1; witness(): number { return this.n; } }
         (Object.prototype as any).__defineSetter__("constructor", function (this: any, v: any) {
-            this.a = "s";
+            this.a = unknown();
         });
         const o: any = { a: new V() };
         o.constructor = 5;
@@ -460,10 +461,11 @@ fn object_prototype_setter_install_runs_on_store() {
 fn object_prototype_getter_install_runs_on_read() {
     check(
         r#"
+        declare function unknown(): any;
         class V { n = 1; witness(): number { return this.n; } }
         const o: any = { a: new V() };
         (Object.prototype as any).__defineGetter__("constructor", function (this: any) {
-            this.a = "s";
+            this.a = unknown();
             return 1;
         });
         o.constructor;

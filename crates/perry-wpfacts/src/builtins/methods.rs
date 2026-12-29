@@ -1479,13 +1479,14 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
     // accessor): the accessor is an own property of the receiver itself.
     // Object.prototype is a modeled holder: the define records the accessor
     // there as defineProperty does (an accessor on it is E23), under a
-    // computed key too (the AccessorInstall any-key branch). Any other
+    // computed key too (the AccessorInstall any-key branch). So is every
+    // other intrinsic prototype. Any other
     // object that is not a builtin prototype gets an own accessor on that
     // one object: a receiver whose keys have no modeled holder group (a
     // builtin function or namespace under a key it declares or a computed
     // one, `Object.prototype`'s method stand-in) as the any-key accessor
     // (every read of it may run the getter); no prototype is redefined.
-    let objproto = matches!(m.toks[origin as usize], TokKind::ObjectProto);
+    let objproto = m.is_chain_proto(origin);
     // A Proxy takes the define to its trap and its target
     // (`proxy_apply`: `DefineKey`, `AccessorInstall`, E5), as it takes
     // `Object.defineProperty(p, ..)`.
@@ -1674,6 +1675,20 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
             m.sink_node(f, r);
         }
     }
+}
+
+/// Is intrinsic prototype `t` one the runtime refuses every new key on
+/// (`perry_abi::lock`: `Object.prototype`, `Function.prototype`)? Its image
+/// members are locked too, so an accessor stands there under `constructor`
+/// or not at all.
+pub(crate) fn add_locked_proto(m: &Model, t: Tok) -> bool {
+    use perry_abi::lock::{LockHolder, LockKey, LockMutation, refuses};
+    let p = match m.toks[t as usize] {
+        TokKind::ObjectProto => perry_abi::BuiltinProto::Object,
+        TokKind::NativeProto(_, Some(BuiltinNs::Function)) => perry_abi::BuiltinProto::Function,
+        _ => return false,
+    };
+    refuses(LockHolder::Proto(p), LockKey::Absent, LockMutation::Add)
 }
 
 /// Receiver shapes for which descriptor accessors have modeled holder groups.

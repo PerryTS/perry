@@ -388,6 +388,21 @@ pub extern "C" fn js_typed_array_subarray(
         // A subarray is a VIEW sharing the backing buffer (default and custom).
         let choice = species::species_constructor(ta as usize, kind);
         let elem = elem_size_for_kind(kind) as u32;
+        // The default result over memory of a fixed size links the owner of
+        // that memory; the ArrayBuffer object is made when a program reads
+        // `buffer`, and is the same one for every view of the owner. Both
+        // bounds were clamped to a length that only a detach changes, and the
+        // conversions above may have run one.
+        let owner = crate::buffer::store::owner(ta as usize);
+        if matches!(choice, species::SpeciesChoice::Default)
+            && !crate::buffer::is_detached_buffer(owner)
+            && !crate::buffer::is_resizable_buffer(owner)
+            && !crate::typedarray_view::is_view_length_tracking(ta as usize)
+        {
+            let brand = crate::typedarray_hook_slots::type_for_kind(kind);
+            let offset = b as u32 * elem;
+            return crate::buffer::store::new_view(brand, ta as usize, offset, count, false).cast();
+        }
         let buffer = crate::typedarray_view::js_typed_array_backing_buffer(ta);
         let byte_offset =
             crate::buffer::view::lookup(ta as usize).map_or(0, |v| v.offset) + (b as u32) * elem;

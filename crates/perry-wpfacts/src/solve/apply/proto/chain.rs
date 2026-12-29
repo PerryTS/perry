@@ -202,9 +202,7 @@ impl Model {
                         self.chain_step(0, origin, TOP, key, act);
                         continue;
                     }
-                    if !matches!(self.toks[h as usize], TokKind::ObjectProto) {
-                        self.visit_insert(h, (origin, key, act));
-                    }
+                    self.visit_insert(h, (origin, key, act));
                     // Rule SYM-ID: a Symbol of known identity is a named
                     // key; on a holder whose Symbol-keyed accessors were
                     // defined under a key of unknown identity (the

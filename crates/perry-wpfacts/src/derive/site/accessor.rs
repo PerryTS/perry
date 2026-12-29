@@ -94,6 +94,12 @@ pub(in crate::derive) fn accessor_one(
                 return Err("a prototype on the chain may gain the key".into());
             }
             match m.accessors.get(&(p, a)) {
+                // E23: `Object.prototype` holds the realm's own member, or
+                // nothing, until the program defines the accessor there: a
+                // read before that does not run it.
+                Some(_) if Some(p) == objproto => {
+                    return Err("an accessor defined on Object.prototype".into());
+                }
                 Some(acc) => {
                     if holds(p) {
                         return Err("data and accessor definitions of the key".into());

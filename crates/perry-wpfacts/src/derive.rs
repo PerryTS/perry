@@ -63,13 +63,10 @@ pub(crate) fn derive(
     laps: &mut crate::laps::Laps,
 ) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     let m = &mut g.m;
-    // A program-wide kill only for what the compiled program itself does:
-    // an accessor it installs on `Object.prototype` (E23, any key). Dynamic
-    // code is not a kill (decision 150): its data flow is ⊤, and what it can
-    // it writes no prototype member (owner rule 2026-11-29).
-    let global = m
-        .objproto_accessor
-        .then(|| "E23 accessor installed on Object.prototype".to_string());
+    // No program-wide kill: an accessor on `Object.prototype` reaches only
+    // the lookups of its key (E23, `template_facts`), and dynamic code
+    // (decision 150) has ⊤ data flow and writes no prototype member (owner
+    // rule 2026-11-29).
     let objproto = m.tok(TokKind::ObjectProto);
     let objproto_hard = m
         .hard
@@ -93,7 +90,7 @@ pub(crate) fn derive(
         if m.derive_over() {
             return (Vec::new(), Vec::new());
         }
-        let tf = template_facts(&writes, tm, &global, &objproto_hard, star);
+        let tf = template_facts(&writes, tm, &objproto_hard, star);
         out.push(tf);
     }
     laps.lap("templates");

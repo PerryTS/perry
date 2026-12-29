@@ -22,7 +22,14 @@ fn load(m: &mut Model, recv: NodeId, key: Key) -> NodeId {
 /// to Number/BigInt. Primitive length arguments have no observable hooks.
 /// No source object or element identity is retained. ArrayBuffer sharing
 /// is recorded separately by the caller; offsets and lengths use ToIndex.
+///
+/// Rule R-TA-SOURCE-ONCE: the reads depend on the call and the source alone,
+/// not on the element kind, so every typed-array constructor one call may
+/// run (an unknown species: all of them) shares them.
 pub(crate) fn source(m: &mut Model, call: CallId, src: NodeId) -> NodeId {
+    if let Some(&vals) = m.ta_sources.get(&(call, src)) {
+        return vals;
+    }
     read_prim(m, src, "length", "typed-array source length ToLength");
     let ek = m.elem_key();
     let indexed = load(m, src, ek);
@@ -30,6 +37,9 @@ pub(crate) fn source(m: &mut Model, call: CallId, src: NodeId) -> NodeId {
     let vals = m.node_l("typed-source-element");
     m.edge(indexed, vals);
     m.edge(iterated, vals);
+    if !m.ta_source_off {
+        m.ta_sources.insert((call, src), vals);
+    }
     vals
 }
 

@@ -128,7 +128,6 @@ pub(in crate::derive) fn private_own_slot(
     if m.is_escaped(t)
         || m.hard.contains_key(&t)
         || layout_exit(m, tf.id, t).is_some()
-        || m.objproto_accessor
         || tf.sabotaged
         || !tf.own_slot_chain
     {

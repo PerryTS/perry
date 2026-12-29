@@ -72,7 +72,7 @@
 use crate::bindings::ModuleBindings;
 use crate::derive::{SiteFacts, Verdict};
 use crate::r#gen::Gen;
-use crate::model::{Model, NodeId, TOP, TokKind, prim};
+use crate::model::{Model, NUM_KEY, NodeId, TOP, TokKind, prim};
 use crate::owner_writes::OwnerWrites;
 use std::collections::BTreeMap;
 
@@ -143,6 +143,20 @@ fn number(m: &Model, n: NodeId) -> bool {
     node.pts.is_empty() && node.prim == prim::NUM
 }
 
+/// Does an accessor on `Object.prototype` stand under a key an index may
+/// spell: a numeric name, the numeric class or a computed key?
+fn objproto_index_accessor(m: &Model) -> bool {
+    m.tok_index
+        .get(&TokKind::ObjectProto)
+        .and_then(|op| m.accessor_keys.get(op))
+        .is_some_and(|ks| {
+            ks.iter().any(|&k| {
+                let k = m.atoms[k as usize].as_str();
+                k == crate::STAR_KEY || k == NUM_KEY || crate::solve::numeric_key(k)
+            })
+        })
+}
+
 /// Fill the quiet-site lists of every module (module docs).
 pub(crate) fn collect(
     g: &Gen<'_>,
@@ -163,7 +177,7 @@ pub(crate) fn collect(
     // No index accessor on the chain of any Array.
     let chain = if !m.native_writes.is_empty() {
         Some("chain:native-write")
-    } else if m.objproto_accessor {
+    } else if objproto_index_accessor(m) {
         Some("chain:object-prototype-accessor")
     } else {
         None

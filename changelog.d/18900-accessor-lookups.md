@@ -1,0 +1,2 @@
+- Fixed: a wrong value in some programs with an accessor on a built-in prototype.
+- Printing an array is known to run no accessor of its prototype chain except `[util.inspect.custom]` and `Symbol.toStringTag`.

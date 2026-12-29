@@ -356,6 +356,8 @@ def main():
         ("owner-brand-negative", "ownerkind", "indexed owner brand"),
         ("owner-separation-negative", "ownersep", "indexed separation"),
         ("owner-metadata-negative", "ownermeta", "indexed metadata"),
+        ("owner-own-length-negative", "ownermeta", "indexed metadata"),
+        ("owner-prototype-negative", "ownermeta", "indexed metadata"),
         ("signature-negative", "signature", "signature"),
         ("map-values-negative", "mapvals", "signature"),
         ("signature-escape-negative", "signature-escape", "signature"),

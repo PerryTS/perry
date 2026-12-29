@@ -1896,6 +1896,14 @@ pub struct Model {
     pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accsplit` (`acc_splits`).
+    pub accsplit_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accnumeric`: a computed key
+    /// names no accessor under a numeric name (`acc_key_admits`).
+    pub accnumeric_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=hostlen`: the `length` of an
+    /// array the runtime makes is any primitive.
+    pub hostlen_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
     /// half takes a function for a value it does nothing with
     /// (`Model::this_acts_on`) and the method node lists none
@@ -3120,6 +3128,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=ownermeta`): a typed array
+    /// stays a proven owner whatever its own properties and prototype became.
+    pub owner_props_sabotage: bool,
     /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
     /// called through a value shares its argument's bytes, as before the
     /// rule (`builtins::constructors::new_builtin_ns`).
@@ -3175,6 +3186,12 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `viewspecies`): every
     /// species of a view is constructed with the view itself.
     pub view_species_sabotage: bool,
+    /// Rule R-TA-SOURCE-ONCE (`typed_array_methods::source`): the elements a
+    /// typed-array construct reads from its source, one per (call, source).
+    pub ta_sources: crate::pts::FxHashMap<(CallId, NodeId), NodeId>,
+    /// Control (`PERRY_FACTS_SABOTAGE=tasource`): each constructor a call
+    /// may run reads the source on its own. The facts are the same.
+    pub ta_source_off: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=tafrom`): `%TypedArray%.from`
     /// with the realm constructor calls no map function and converts no element.
     pub ta_from_sabotage: bool,
@@ -3459,9 +3476,6 @@ pub struct Model {
     /// (`builtin_token_created`).
     pub native_descriptor_uses: FxHashMap<Tok, Vec<(Key, [NodeId; 3])>>,
     pub own_copies: FxHashMap<Tok, Vec<NodeId>>,
-    /// An accessor was installed on `Object.prototype` while solving: every
-    /// lookup in the program may run it. Kills every fact (derive).
-    pub objproto_accessor: bool,
     /// R-FREEZE-OBJPROTO: a freeze, seal or preventExtensions may reach
     /// `Object.prototype` (the first such mark and its reason). It writes no
     /// value and adds or removes no key (SetIntegrityLevel, ECMA-262 7.3.15),

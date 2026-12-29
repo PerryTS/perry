@@ -70,7 +70,6 @@ fn pristine_method_tables(m: &crate::model::Model) -> bool {
     use crate::model::TokKind;
     m.native_writes.is_empty()
         && !m.unseen_builtin_writer()
-        && !m.objproto_accessor
         && !m.reshaped_any
         && m.reshaped_keys.is_empty()
         && !m.top_reshaped_any
