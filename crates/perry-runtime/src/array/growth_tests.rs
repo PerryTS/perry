@@ -1,6 +1,4 @@
-//! Growth in place (`push_pop/growth.rs::try_extend_in_place`) and the
-//! no-collect grow the inline push tier calls (`js_array_grow_for_push`).
-//! Every test holds `GrowInPlaceTestGuard` (unit tests copy by default).
+//! The no-collect grow the inline push tier calls (`js_array_grow_for_push`).
 use super::*;
 
 fn header_of(arr: *const ArrayHeader) -> *mut crate::gc::GcHeader {
@@ -21,7 +19,6 @@ fn fill_to_capacity(mut arr: *mut ArrayHeader, base: f64) -> *mut ArrayHeader {
 #[test]
 fn a_birth_with_a_later_neighbour_moves_and_its_alias_follows() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _in_place = GrowInPlaceTestGuard::on();
     let arr = fill_to_capacity(js_array_alloc(16), 0.0);
     let _neighbour = js_array_alloc(4);
     let grown = js_array_grow_for_push(arr);
@@ -43,7 +40,6 @@ fn a_birth_with_a_later_neighbour_moves_and_its_alias_follows() {
 #[test]
 fn grow_for_push_declines_what_the_inline_tier_did_not_admit() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _in_place = GrowInPlaceTestGuard::on();
     // Room left: nothing to do, so the inline tier never asks; decline.
     let roomy = js_array_alloc(16);
     js_array_push_f64(roomy, 1.0);
@@ -79,7 +75,6 @@ fn grow_for_push_declines_what_the_inline_tier_did_not_admit() {
 #[test]
 fn an_old_source_is_declined_by_the_no_collect_grow() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _in_place = GrowInPlaceTestGuard::on();
     let old = crate::arena::arena_alloc_gc_old_born_tenured(
         array_byte_size(4),
         8,
@@ -107,7 +102,7 @@ fn an_old_source_is_declined_by_the_no_collect_grow() {
 }
 
 #[test]
-fn without_the_test_opt_in_growth_copies_as_stub_fixtures_expect() {
+fn the_no_collect_grow_copies_and_leaves_a_stub() {
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let arr = fill_to_capacity(js_array_alloc(16), 0.0);
     let grown = js_array_grow_for_push(arr);

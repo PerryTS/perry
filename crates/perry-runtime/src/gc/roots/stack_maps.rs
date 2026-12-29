@@ -1712,8 +1712,6 @@ use fp_chain as fast_walk;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 use frame_walk as fast_walk;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-pub(in crate::gc) use frame_walk::{diag_frames, diag_function_slots};
-
 // The compact-map decoder. Its own file because this one is close to the
 // 2000-line cap; the re-export is named rather than a glob because a glob does
 // not propagate through the transitive re-exports this module sits behind.

@@ -152,13 +152,6 @@ ALLOWLIST: list[tuple[str, str, str]] = [
         "the image recogniser COMPARES a header's whole flag word against the "
         "immutable-image shape; it originates no pin.",
     ),
-    (
-        "crates/perry-runtime/src/gc/tests/copying/latch.rs",
-        "(*sabotage_plant_7645).gc_flags |= GC_FLAG_PINNED",
-        "the latch sabotage test deliberately plants a young pin WITHOUT "
-        "arming the latch, to prove the dynamic move_young guard catches an "
-        "incomplete latch. It must stay a raw write or it tests nothing.",
-    ),
 ]
 
 # Floor: the tree currently carries ~80 `GC_FLAG_PINNED` tokens. A regex that

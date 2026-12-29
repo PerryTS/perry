@@ -24,7 +24,7 @@ static OS_PAGE: AtomicUsize = AtomicUsize::new(0);
 
 /// The OS page size in bytes, read once per process.
 ///
-/// `PHEAP_OS_PAGE=<bytes>` (test word): this layer rounds as if the OS page
+/// `PHEAP_OS_PAGE=<bytes>` (unit tests only): this layer rounds as if the OS page
 /// had that size (a power of two, not below the real one), so the paths of a
 /// 16 KiB system run on a 4 KiB one. Nothing else changes.
 #[inline]
@@ -39,6 +39,9 @@ pub fn page() -> usize {
 #[inline(never)]
 fn read_page() -> usize {
     let real = sys::page_size();
+    #[cfg(not(test))]
+    let page = real;
+    #[cfg(test)]
     let page = match std::env::var("PHEAP_OS_PAGE") {
         Ok(word) => match word.parse::<usize>() {
             Ok(page) if page.is_power_of_two() && page >= real => page,
@@ -122,14 +125,13 @@ pub unsafe fn decommit(a: usize, len: usize) -> bool {
 
 /// Return the memory of the OS pages wholly inside `[a, a + len)`; the range
 /// stays readable and writable and its contents are undefined afterwards
-/// (zero on Linux). Returns the bytes handed to the system. `lazy`: the
-/// system may take the pages later (`PHEAP_RETURN=lazy`).
-pub unsafe fn discard(a: usize, len: usize, lazy: bool) -> usize {
+/// (zero on Linux). Returns the bytes handed to the system.
+pub unsafe fn discard(a: usize, len: usize) -> usize {
     let (start, bytes) = whole_pages(a, len);
     if !RETURNS || bytes == 0 {
         return 0;
     }
-    unsafe { sys::discard(start, bytes, lazy) };
+    unsafe { sys::discard(start, bytes) };
     bytes
 }
 
@@ -276,25 +278,15 @@ mod sys {
     /// The result is not read: a refusal leaves the pages resident, which is
     /// the state before the call.
     #[cfg(not(target_vendor = "apple"))]
-    pub unsafe fn discard(a: usize, len: usize, lazy: bool) {
-        let advice = if lazy {
-            libc::MADV_FREE
-        } else {
-            libc::MADV_DONTNEED
-        };
-        unsafe { libc::madvise(a as *mut _, len, advice) };
+    pub unsafe fn discard(a: usize, len: usize) {
+        unsafe { libc::madvise(a as *mut _, len, libc::MADV_DONTNEED) };
     }
 
     /// `MADV_FREE_REUSABLE` takes the pages out of the footprint at once
     /// (`MADV_DONTNEED` does not on XNU); [`reuse`] puts them back.
     #[cfg(target_vendor = "apple")]
-    pub unsafe fn discard(a: usize, len: usize, lazy: bool) {
-        let advice = if lazy {
-            libc::MADV_FREE
-        } else {
-            libc::MADV_FREE_REUSABLE
-        };
-        unsafe { libc::madvise(a as *mut _, len, advice) };
+    pub unsafe fn discard(a: usize, len: usize) {
+        unsafe { libc::madvise(a as *mut _, len, libc::MADV_FREE_REUSABLE) };
     }
 
     #[cfg(not(target_vendor = "apple"))]
@@ -453,11 +445,11 @@ mod sys {
         unsafe { VirtualFree(a as *mut _, len, MEM_DECOMMIT) != 0 }
     }
 
-    /// `MEM_RESET`, lazy or not: the pages stay committed and readable (a
+    /// `MEM_RESET`: the pages stay committed and readable (a
     /// helper thread may read them while this runs; decommitted pages fault
     /// on read), the working set falls, the commit charge stays until the
     /// region is decommitted by a full collection.
-    pub unsafe fn discard(a: usize, len: usize, _lazy: bool) {
+    pub unsafe fn discard(a: usize, len: usize) {
         unsafe { VirtualAlloc(a as *const _, len, MEM_RESET, PAGE_READWRITE) };
     }
 
@@ -557,18 +549,18 @@ mod sys {
 
     /// The range stays the heap's; its pages go to the host if it takes them.
     pub unsafe fn decommit(a: usize, len: usize) -> bool {
-        unsafe { discard(a, len, false) };
+        unsafe { discard(a, len) };
         true
     }
 
     #[cfg(wasm_discard)]
-    pub unsafe fn discard(a: usize, len: usize, _lazy: bool) {
+    pub unsafe fn discard(a: usize, len: usize) {
         use crate::wasm_discard::{Source, discard_interior};
         unsafe { discard_interior(a as *mut u8, len, Source::Pool) };
     }
 
     #[cfg(not(wasm_discard))]
-    pub unsafe fn discard(_a: usize, _len: usize, _lazy: bool) {}
+    pub unsafe fn discard(_a: usize, _len: usize) {}
 
     #[inline(always)]
     pub unsafe fn reuse(_a: usize, _len: usize) {}
@@ -654,7 +646,7 @@ mod tests {
             let os = page();
             let (start, whole) = whole_pages(a + PAGE, REGION - PAGE);
             assert_eq!((start, whole), (a + os.max(PAGE), REGION - os.max(PAGE)));
-            assert_eq!(discard(a + PAGE, REGION - PAGE, false), whole);
+            assert_eq!(discard(a + PAGE, REGION - PAGE), whole);
             // The header page and every heap page that shares its OS page keep their bytes.
             for at in (0..os.max(PAGE)).step_by(PAGE) {
                 assert_eq!(*bytes.add(at), 7);

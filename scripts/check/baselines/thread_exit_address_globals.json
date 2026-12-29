@@ -4200,17 +4200,6 @@
    "why": "Immutable group descriptors backed by compile-time data."
   },
   {
-   "file": "crates/perry-runtime/src/arena/layarea.rs",
-   "names": [
-    "MODE",
-    "MODE_CHAR",
-    "FIRST",
-    "MAX"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Allocation-area settings read from the environment once: a mode number, its letter and two sizes in bytes."
-  },
-  {
    "file": "crates/perry-runtime/src/arena/old_sweep_quarantine.rs",
    "names": [
     "CACHED"

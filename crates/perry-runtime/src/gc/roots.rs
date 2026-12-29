@@ -15,7 +15,6 @@ mod stack_maps;
 pub(crate) use stack_maps::image_has_stack_map_sections;
 pub(super) use stack_maps::install_verify_walker;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-pub(super) use stack_maps::{diag_frames, diag_function_slots};
 mod stack_roots;
 pub(crate) use stack_maps::census_rows::stack_map_index_census;
 mod temp_roots;

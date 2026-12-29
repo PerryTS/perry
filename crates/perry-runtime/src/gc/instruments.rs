@@ -593,20 +593,17 @@ impl Drop for FinalRemarkTimer {
 ///
 /// A binary built without the feature cannot run these instruments, and a
 /// run that sets one of them is always asking a question the instrument was
-/// supposed to answer (a stress schedule, a fault on stale from-space
-/// access, a census dump). Answering it with silence would let every gate
+/// supposed to answer (a stress schedule, a mark check,
+/// a census dump). Answering it with silence would let every gate
 /// built on the knob pass having exercised nothing, so the process aborts at
 /// startup instead — see CLAUDE.md "Four ways a gate can be unable to fail".
 // Read only by the feature-off startup check below.
 #[cfg(not(perry_gc_instruments))]
 pub(crate) const INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_CENSUS",
-    "PERRY_GC_PROTECT_FROMSPACE",
     "PERRY_GC_PROTECT_OLD_SWEEP",
     "PERRY_GC_BUDGETED_OLD_RECLAIM",
     "PERRY_GC_SCHEDULE_SEED",
-    "PERRY_GC_FROMSPACE_SCAN",
-    "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_ALLOC_SITE_SAMPLE",
     "PERRY_GC_VERIFY_MARK",
     "PERRY_STACK_SYMBOLS",

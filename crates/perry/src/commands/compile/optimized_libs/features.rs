@@ -89,12 +89,9 @@ fn needs_node_test(ctx: &CompilationContext) -> bool {
 /// (pinned by `gc_instrument_knobs_match_the_runtime`).
 pub(crate) const GC_INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_CENSUS",
-    "PERRY_GC_PROTECT_FROMSPACE",
     "PERRY_GC_PROTECT_OLD_SWEEP",
     "PERRY_GC_BUDGETED_OLD_RECLAIM",
     "PERRY_GC_SCHEDULE_SEED",
-    "PERRY_GC_FROMSPACE_SCAN",
-    "PERRY_GC_FROMSPACE_SCAN_ABORT",
     "PERRY_ALLOC_SITE_SAMPLE",
     "PERRY_GC_VERIFY_MARK",
     "PERRY_STACK_SYMBOLS",

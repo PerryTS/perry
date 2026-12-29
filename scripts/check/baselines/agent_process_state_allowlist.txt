@@ -40,9 +40,6 @@ crates/perry-runtime/src/wpfacts_check/life_regions.rs|std::env::var(name)|PERRY
 crates/perry-runtime/src/intl/full_data_cases.rs|std::env::var(|#[cfg(test)] module (declared in intl.rs)
 crates/perry-runtime/src/pheap/mod.rs|std::env::var("PHEAP_STRESS")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
 crates/perry-runtime/src/pheap/mod.rs|std::env::var("PHEAP_YOUNG")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
-crates/perry-runtime/src/pheap/mod.rs|std::env::var("PHEAP_RETURN")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
 crates/perry-runtime/src/pheap/os.rs|std::env::var("PHEAP_OS_PAGE")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
 crates/perry-runtime/src/pheap/scan.rs|std::env::var("PHEAP_ROOTS")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
 crates/perry-runtime/src/pheap/scan.rs|std::env::var("PHEAP_SABOTAGE")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
-crates/perry-runtime/src/pheap/scan.rs|std::env::var("PHEAP_KEEPS")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs
-crates/perry-runtime/src/pheap/scan.rs|std::env::var("PHEAP_WIPE")|PHEAP_* page-heap switch, process-wide like the PERRY_GC_* knobs

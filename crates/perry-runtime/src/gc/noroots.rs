@@ -16,12 +16,6 @@
 //! 4. the trace runs again; what it marked is counted (cells and bytes, young
 //!    or old after this collection). Those cells stay marked.
 //!
-//! With `PHEAP_KEEPS=class|rev|form` step 3 seeds one GROUP of words at a
-//! time (by where the word was, or by its form) and step 4 runs once per
-//! group, so each group's reach is counted alone. A cell or a reach that two
-//! groups share goes to the group seeded first: `class` and `rev` are the two
-//! orders, and a group's true share lies between its two figures.
-//!
 //! An old cell named in a young collection is left alone: it carries its mark,
 //! it is live until the next full, and its young children are on the
 //! remembered list. Nothing is pinned.
@@ -57,14 +51,6 @@ fn marked_now() -> Marked {
     m
 }
 
-/// Words of one place (or one form) and the cells they name: `(header, form)`.
-struct Group {
-    class: u8,
-    detail: usize,
-    words: u64,
-    cells: Vec<(usize, u8)>,
-}
-
 struct Pending {
     before: Marked,
     seeded: bool,
@@ -79,24 +65,14 @@ struct Pending {
     malloc_roots: u64,
     scan_ns: u64,
     maps_ns: u64,
-    /// `PHEAP_KEEPS` grouping: the groups not yet seeded (the next one last),
-    /// the group whose trace is running, and the marked counts before it.
-    grouped: bool,
-    groups: Vec<Group>,
-    current: Option<(u8, usize, u64)>,
-    last: Marked,
 }
 
 crate::perry_thread_local! {
     static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
     static ALLOC_POINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    // Diagnostic only (`PHEAP_KEEPS=who`): this collection's first stack scan was left to `after_trace`;
-    // the return-address words of that scan (address, word), ascending; the executable ranges of the process.
-    static WHO_DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static RETS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static CODE: std::cell::RefCell<Option<Vec<(usize, usize)>>> = const { std::cell::RefCell::new(None) };
-    // Diagnostic only (`PHEAP_KEEPS=class`): the root locations of a compiled function, decoded once.
-    static FUNCTION_SLOTS: std::cell::RefCell<std::collections::BTreeMap<usize, Vec<(u16, i32)>>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+    // Audit builds: this collection's first stack scan was left to `after_trace`.
+    #[cfg(feature = "pheap-audit")]
+    static SCAN_DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The root scan's decision about build 14's own stack scan. In compare mode
@@ -116,47 +92,6 @@ pub(super) fn scan_decision(
 /// image without them was compiled without roots.
 pub(crate) fn image_has_root_records() -> bool {
     roots::image_has_stack_map_sections()
-}
-
-/// `PHEAP_KEEPS=who`: is `word` a return address (it points into executable
-/// memory, behind a call instruction)?
-fn returns_into_code(word: u64) -> bool {
-    let w = word as usize;
-    CODE.with(|code| {
-        let mut code = code.borrow_mut();
-        let ranges = code.get_or_insert_with(|| {
-            let mut ranges = Vec::new();
-            if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
-                for line in maps.lines() {
-                    let mut parts = line.split_whitespace();
-                    let (Some(range), Some(perms)) = (parts.next(), parts.next()) else {
-                        continue;
-                    };
-                    if !perms.starts_with("r-x") {
-                        continue;
-                    }
-                    if let Some((lo, hi)) = range.split_once('-') {
-                        if let (Ok(lo), Ok(hi)) =
-                            (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
-                        {
-                            ranges.push((lo, hi));
-                        }
-                    }
-                }
-            }
-            ranges
-        });
-        if !ranges.iter().any(|r| w >= r.0 + 8 && w < r.1) {
-            return false;
-        }
-        unsafe {
-            let b = |k: usize| *((w - k) as *const u8);
-            b(5) == 0xE8
-                || [2usize, 3, 6, 7]
-                    .iter()
-                    .any(|&k| b(k) == 0xFF && (b(k - 1) >> 3) & 7 == 2)
-        }
-    })
 }
 
 /// The malloc object a word names: a tracked start (boxed or raw), or, raw
@@ -306,10 +241,11 @@ pub(super) fn held_word_starts(word: u64, f: &mut dyn FnMut(usize)) {
 /// (ConservativeStack subphase) of every collection.
 pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     let cells = crate::pheap::collecting();
-    // `PHEAP_KEEPS=who`: the first stack scan of a collection runs in
-    // `after_trace`, group by group; a later one (the final remark of a
-    // budgeted cycle) runs here as always.
-    if cells && scan::who() && !WHO_DEFERRED.with(|c| c.replace(true)) {
+    // An audit build may leave the first stack scan of a collection to
+    // `after_trace`; a later one (the final remark of a budgeted cycle) runs
+    // here as always.
+    #[cfg(feature = "pheap-audit")]
+    if cells && scan::deferred() && !SCAN_DEFERRED.with(|c| c.replace(true)) {
         return;
     }
     let young = crate::pheap::young_collecting();
@@ -378,34 +314,6 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
     }
 }
 
-/// `PHEAP_KEEPS=live`: the cells of the page heap after a collection, by generation.
-pub(super) fn live_line(kind: &str) {
-    WHO_DEFERRED.with(|c| c.set(false));
-    if scan::keeps() & scan::KEEPS_LIVE == 0 {
-        return;
-    }
-    let (mut cells, mut bytes) = ([0u64; 3], [0u64; 3]);
-    crate::pheap::for_each_cell(&mut |cell| {
-        let g = match cell.generation {
-            crate::pheap::Gen::New => 0,
-            crate::pheap::Gen::Survivor => 1,
-            crate::pheap::Gen::Old => 2,
-        };
-        cells[g] += 1;
-        bytes[g] += cell.bytes as u64;
-    });
-    eprintln!(
-        "[live] kind={kind} new_cells={} new_bytes={} survivor_cells={} survivor_bytes={} old_cells={} old_bytes={} committed={}",
-        cells[0],
-        bytes[0],
-        cells[1],
-        bytes[1],
-        cells[2],
-        bytes[2],
-        crate::pheap::committed_bytes()
-    );
-}
-
 #[cold]
 #[inline(never)]
 fn missed(cell: usize, value: u64, slot: usize, lo: usize, top: usize, words: u64) -> ! {
@@ -426,201 +334,18 @@ fn missed(cell: usize, value: u64, slot: usize, lo: usize, top: usize, words: u6
     std::process::abort();
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-fn frames_now(frames: &mut Vec<(usize, usize, usize, usize)>) -> bool {
-    roots::diag_frames(&mut |pc, sp, fp, function| frames.push((sp, pc, fp, function)))
-}
-
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-fn frames_now(_frames: &mut Vec<(usize, usize, usize, usize)>) -> bool {
-    false
-}
-
-#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-fn function_slots(function: usize) -> Vec<(u16, i32)> {
-    FUNCTION_SLOTS.with(|cache| {
-        cache
-            .borrow_mut()
-            .entry(function)
-            .or_insert_with(|| {
-                let mut slots = Vec::new();
-                roots::diag_function_slots(function, &mut |reg, offset| slots.push((reg, offset)));
-                slots.sort_unstable();
-                slots.dedup();
-                slots
-            })
-            .clone()
-    })
-}
-
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
-fn function_slots(_function: usize) -> Vec<(u16, i32)> {
-    Vec::new()
-}
-
-/// `PHEAP_KEEPS`: the hits `(header, where, form)` as groups in seeding order
-/// (the first group LAST, for `pop`). `lo` = the scan origin's rsp; `live` =
-/// the addresses of the stack-map root slots of this collection.
-fn build_groups(hits: &[(usize, usize, u8)], lo: usize, mut live: Vec<usize>) -> Vec<Group> {
-    if scan::who() {
-        // By owning frame and form. The frame of a word is the one whose call
-        // pushed the nearest return address BELOW the word; that address lies
-        // in the frame's function. Seeding order: registers, then the frames
-        // from the stack top inward, the entry frame last; within a frame
-        // boxed, start, header, interior, end, bias.
-        let rets = RETS.with(|r| std::mem::take(&mut *r.borrow_mut()));
-        let mut map: BTreeMap<(usize, u8), Group> = BTreeMap::new();
-        for &(header, at, form) in hits {
-            let (order, detail) = if at < scan::REGS {
-                (0, at)
-            } else {
-                let i = rets.partition_point(|r| r.0 < at);
-                if i == 0 {
-                    (usize::MAX, 6)
-                } else {
-                    (usize::MAX - rets[i - 1].0, rets[i - 1].1)
-                }
-            };
-            let g = map.entry((order, form)).or_insert_with(|| Group {
-                class: 8 + form,
-                detail,
-                words: 0,
-                cells: Vec::new(),
-            });
-            g.words += 1;
-            g.cells.push((header, form));
-        }
-        let mut groups: Vec<Group> = map.into_values().collect();
-        for g in &mut groups {
-            g.cells.sort_unstable();
-            g.cells.dedup_by_key(|e| e.0);
-        }
-        groups.reverse();
-        return groups;
-    }
-    let keeps = scan::keeps();
-    let mut map: std::collections::BTreeMap<(u8, usize, usize), Group> = BTreeMap::new();
-    let mut add = |class: u8, order: usize, detail: usize, header: usize, form: u8| {
-        let g = map.entry((class, order, detail)).or_insert_with(|| Group {
-            class,
-            detail,
-            words: 0,
-            cells: Vec::new(),
-        });
-        g.words += 1;
-        g.cells.push((header, form));
-    };
-    if keeps & scan::KEEPS_CLASS == 0 {
-        for &(header, _, form) in hits {
-            add(8 + form, 0, 0, header, form);
-        }
-    } else {
-        // Frames from here outward: (sp, pc, fp, function), ascending sp.
-        let mut frames: Vec<(usize, usize, usize, usize)> = Vec::new();
-        let complete = frames_now(&mut frames);
-        let first_js = frames.iter().position(|f| f.3 != 0).unwrap_or(frames.len());
-        live.sort_unstable();
-        // Every root location any record of a frame's function lists, as an address in that frame.
-        let mut map_slots: Vec<usize> = Vec::new();
-        for &(sp, _, fp, function) in &frames {
-            if function > 1 {
-                for (reg, offset) in function_slots(function) {
-                    let base = match reg {
-                        6 => fp,
-                        7 => sp,
-                        _ => continue,
-                    };
-                    map_slots.push(base.wrapping_add(offset as isize as usize));
-                }
-            }
-        }
-        map_slots.sort_unstable();
-        for &(header, at, form) in hits {
-            if at < scan::REGS {
-                add(0, at, at, header, form);
-                continue;
-            }
-            let i = frames.partition_point(|f| f.0 <= at);
-            if i == 0 || (!complete && i == frames.len()) {
-                add(7, 0, 0, header, form);
-                continue;
-            }
-            let (sp, pc, _, function) = frames[i - 1];
-            if function != 0 {
-                if live.binary_search(&at).is_ok() {
-                    add(1, 0, 0, header, form);
-                } else if map_slots.binary_search(&at).is_ok() {
-                    add(2, 0, 0, header, form);
-                } else {
-                    add(3, 0, 0, header, form);
-                }
-            } else if sp < lo {
-                add(6, i - 1, pc, header, form);
-            } else if i - 1 < first_js {
-                add(4, i - 1, pc, header, form);
-            } else {
-                add(5, i - 1, pc, header, form);
-            }
-        }
-    }
-    let mut groups: Vec<Group> = map.into_values().collect();
-    for g in &mut groups {
-        g.cells.sort_unstable();
-        g.cells.dedup_by_key(|e| e.0);
-    }
-    if keeps & scan::KEEPS_REV == 0 {
-        groups.reverse();
-    }
-    groups
-}
-
-/// Seed the next group that has an unmarked cell. False: no group is left.
-fn seed_next_group(p: &mut Pending) -> bool {
-    while let Some(group) = p.groups.pop() {
-        let mut roots = 0u64;
-        for &(h, form) in &group.cells {
-            match unsafe { seed_cell(h) } {
-                Seed::Seeded => {
-                    roots += 1;
-                    p.by_form[form as usize] += 1;
-                }
-                Seed::NoHeader => scan::stats().no_header += 1,
-                Seed::Marked => {}
-            }
-        }
-        scan::keep_row(group.class, group.detail).words += group.words;
-        if roots != 0 {
-            p.current = Some((group.class, group.detail, roots));
-            return true;
-        }
-    }
-    false
+/// The collection has ended: the next one may leave its first scan again.
+#[cfg(feature = "pheap-audit")]
+pub(super) fn collection_ended() {
+    SCAN_DEFERRED.with(|c| c.set(false));
 }
 
 /// Called when a trace has run to its end in compare mode. False: cells were
 /// seeded, the trace must run again. True: the comparison of this collection
 /// is finished.
 pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
-    if let Some(mut pending) = PENDING.with(|p| p.borrow_mut().take()) {
-        if !pending.grouped {
-            finish(pending, None);
-            return true;
-        }
-        let now = marked_now();
-        if let Some((class, detail, roots)) = pending.current.take() {
-            let row = scan::keep_row(class, detail);
-            row.roots += roots;
-            row.young_cells += now.young_cells.saturating_sub(pending.last.young_cells);
-            row.young_bytes += now.young_bytes.saturating_sub(pending.last.young_bytes);
-            row.old_cells += now.old_cells.saturating_sub(pending.last.old_cells);
-            row.old_bytes += now.old_bytes.saturating_sub(pending.last.old_bytes);
-        }
-        pending.last = now;
-        if seed_next_group(&mut pending) {
-            PENDING.with(|p| *p.borrow_mut() = Some(pending));
-            return false;
-        }
-        finish(pending, Some(now));
+    if let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) {
+        finish(pending);
         return true;
     }
     if !crate::pheap::collecting() {
@@ -635,25 +360,18 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
     let started = std::time::Instant::now();
     let handles = !young && full_trace::handle_trace_active();
     let extents = if young { Vec::new() } else { malloc_extents() };
-    // (header, where the word was, form)
-    let mut hits: Vec<(usize, usize, u8)> = Vec::new();
+    let mut named: Vec<(usize, u8)> = Vec::new(); // (header, form)
     let (mut words, mut cand, mut malloc_roots, mut malloc_interior) = (0u64, 0u64, 0u64, 0u64);
-    let who = scan::who();
-    let mut rets: Vec<(usize, usize)> = Vec::new();
-    let (lo, top) = scan::for_each_word(&mut |word, at| {
+    let (lo, top) = scan::for_each_word(&mut |word, _| {
         words += 1;
-        if who && at >= 6 && returns_into_code(word) {
-            rets.push((at, word as usize));
-            return;
-        }
         if handles && full_trace::observe_handle(word, valid_ptrs) {
             return;
         }
-        let had = hits.len();
+        let had = named.len();
         scan::named(word, &mut |cell, form| {
-            hits.push((cell.header as usize, at, form as u8))
+            named.push((cell.header as usize, form as u8))
         });
-        if hits.len() != had || seed_malloc(word, &mut malloc_roots) {
+        if named.len() != had || seed_malloc(word, &mut malloc_roots) {
             cand += 1;
             return;
         }
@@ -667,18 +385,15 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
     });
     let scan_ns = started.elapsed().as_nanos() as u64;
     // By (header, form): the first entry of a cell carries its preferred form.
-    let mut named: Vec<(usize, u8)> = hits.iter().map(|h| (h.0, h.2)).collect();
     named.sort_unstable();
     named.dedup_by_key(|e| e.0);
 
     // The precise side: every stack-map root's cell is among the named cells.
     let started = std::time::Instant::now();
     let (mut slots, mut cells, mut outside, mut no_cell) = (0u64, 0u64, 0u64, 0u64);
-    let mut live: Vec<usize> = Vec::new();
     roots::visit_shadow_stack_root_slots(|slot| {
         slots += 1;
         let at = slot.ptr as usize;
-        live.push(at);
         if at < lo || at >= top {
             outside += 1;
         }
@@ -703,8 +418,6 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
     s.precise_outside += outside;
     s.precise_no_cell += no_cell;
     s.malloc_interior += malloc_interior;
-    let grouped = who || scan::keeps() & (scan::KEEPS_CLASS | scan::KEEPS_FORM) != 0;
-    RETS.with(|r| *r.borrow_mut() = rets);
     let mut pending = Pending {
         before,
         seeded: malloc_roots != 0,
@@ -719,40 +432,26 @@ pub(super) fn after_trace(valid_ptrs: &ValidPointerSet) -> bool {
         malloc_roots,
         scan_ns,
         maps_ns,
-        grouped,
-        groups: Vec::new(),
-        current: None,
-        last: before,
     };
-    if grouped {
-        // What only the scan names, one group at a time.
-        pending.groups = build_groups(&hits, lo, live);
-        if seed_next_group(&mut pending) {
-            pending.seeded = true;
-        } else {
-            pending.grouped = false;
+    // What only the scan names: marked and seeded for the second trace.
+    for &(h, form) in &named {
+        match unsafe { seed_cell(h) } {
+            Seed::Seeded => pending.by_form[form as usize] += 1,
+            Seed::NoHeader => s.no_header += 1,
+            Seed::Marked => {}
         }
-    } else {
-        // What only the scan names: marked and seeded for the second trace.
-        for &(h, form) in &named {
-            match unsafe { seed_cell(h) } {
-                Seed::Seeded => pending.by_form[form as usize] += 1,
-                Seed::NoHeader => s.no_header += 1,
-                Seed::Marked => {}
-            }
-        }
-        pending.seeded = pending.by_form.iter().sum::<u64>() + malloc_roots != 0;
     }
+    pending.seeded = pending.by_form.iter().sum::<u64>() + malloc_roots != 0;
     if pending.seeded {
         PENDING.with(|p| *p.borrow_mut() = Some(pending));
         return false;
     }
-    finish(pending, None);
+    finish(pending);
     true
 }
 
-fn finish(p: Pending, after: Option<Marked>) {
-    let after = after.unwrap_or_else(|| if p.seeded { marked_now() } else { p.before });
+fn finish(p: Pending) {
+    let after = if p.seeded { marked_now() } else { p.before };
     let young_cells = after.young_cells.saturating_sub(p.before.young_cells);
     let young_bytes = after.young_bytes.saturating_sub(p.before.young_bytes);
     let old_cells = after.old_cells.saturating_sub(p.before.old_cells);

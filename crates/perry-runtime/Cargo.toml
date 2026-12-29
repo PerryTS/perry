@@ -119,9 +119,7 @@ keepalive-anchors = []
 alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 
 # GC diagnostic instruments (binary size): the heap census (`PERRY_GC_CENSUS`),
-# the from-space quarantine (`PERRY_GC_PROTECT_FROMSPACE`), the seeded
-# collection schedule (`PERRY_GC_SCHEDULE_SEED`), the from-space scan
-# (`PERRY_GC_FROMSPACE_SCAN`), allocation-site sampling
+# the seeded collection schedule (`PERRY_GC_SCHEDULE_SEED`), allocation-site sampling
 # (`PERRY_ALLOC_SITE_SAMPLE`), and the mark verifier
 # (`PERRY_GC_VERIFY_MARK`, #10572). ~210 KB that
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI

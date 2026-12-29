@@ -11,103 +11,16 @@ pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
     paged_raw(size)
 }
 
-/// No TLS arena borrow, collector, or reservation is reachable on success.
-/// Sampling retains the original runtime path so bytes are charged once and
-/// retain their runtime object type rather than being sampled as class births.
-#[inline(always)]
-#[allow(dead_code)] // the block bump is bypassed
-pub(super) fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
-    if size >= 16 * 1024 || align > 8 || !super::alloc_sample::runtime_bump_permitted() {
-        return std::ptr::null_mut();
-    }
-    unsafe {
-        let state = &mut *crate::arena::hot_inline_state();
-        if state.data.is_null() {
-            #[cfg(test)]
-            crate::test_support::bootstrap_test_thread();
-            return std::ptr::null_mut();
-        }
-        let Some(end) = state
-            .offset
-            .checked_add(size)
-            .and_then(|n| n.checked_add(7))
-        else {
-            return std::ptr::null_mut();
-        };
-        let next = end & !7;
-        if next > state.size {
-            return std::ptr::null_mut();
-        }
-        let raw = state.data.add(state.offset);
-        state.offset = next;
-        raw
-    }
-}
-
 /// R-ASSIST-QUANTUM: a slow-path entry is the open full's quantum trip when
 /// the request crossed the inline limit (`limit`, capped at `offset + q` by
 /// `allocation_limit`) while it still fits below the block's end: the block
 /// has room, so `arena_cell_alloc` would not reach its refill
 /// `gc_check_trigger`. A request past the block's end pays there instead.
 #[inline]
-#[allow(dead_code)] // the block bump is bypassed
+#[cfg(test)]
 pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end: usize) -> bool {
     let next = offset.saturating_add(size).saturating_add(7) & !7;
     limit < bump_end && next > limit && next <= bump_end
-}
-
-#[cold]
-#[inline(never)]
-#[allow(dead_code)] // the block bump is bypassed
-fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
-    #[cfg(test)]
-    crate::test_support::bootstrap_test_thread();
-    // #7469: both thread-locals come off the one cached hot-TLS base rather
-    // than two `_tlv_get_addr` calls. The comment above about "two extra TLS
-    // reads cost ~5-10ns" was measuring exactly that toll.
-    unsafe {
-        let inline_ptr = crate::arena::hot_inline_state();
-        let arena_ptr = crate::arena::hot_arena();
-        // Sync inline → block before allocating, if the inline
-        // state has been initialized. Borrows are deliberately
-        // short-lived: `arena_cell_alloc` runs the GC between two
-        // disjoint borrows, and the collector mutates BOTH the arena
-        // and `INLINE_STATE` (`Arena::resync_inline_to_current`). #7022.
-        if !(*inline_ptr).data.is_null() {
-            let offset = (*inline_ptr).offset;
-            let arena = &mut *arena_ptr;
-            let current = arena.current;
-            arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
-            super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
-            arena.blocks[current].offset = offset;
-            if quantum_tripped(
-                offset,
-                size,
-                super::alloc_sample::quantum_trip_limit(
-                    (*inline_ptr).data as usize,
-                    (*inline_ptr).size,
-                ),
-                arena.blocks[current].bump_end,
-            ) {
-                super::alloc_sample::quantum_trip_taken();
-                crate::gc::gc_assist_quantum_trip();
-            }
-        }
-        let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
-        // Initialize/resync the existing state even for runtime-only callers.
-        {
-            let (data, offset, bump_end) = {
-                let arena = &*arena_ptr;
-                let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.bump_end)
-            };
-            let inline = &mut *inline_ptr;
-            inline.data = data;
-            inline.offset = offset;
-            inline.size = super::inline::allocation_limit(data, offset, bump_end);
-        }
-        ptr
-    }
 }
 
 /// [`arena_alloc_gc`] with its **collection point removed**: the request is
@@ -162,59 +75,6 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
         return raw;
     }
     unsafe { init_young_header(raw, total, obj_type) }
-}
-
-/// [`arena_alloc`] minus its collection point: serve the request from the
-/// block that is already open, or return null.
-///
-/// The inline-state sync/resync mirrors `arena_alloc`'s, so a successful
-/// allocation is indistinguishable from one taken through it. A refusal
-/// leaves every offset exactly where it was, so the caller's fallback through
-/// `arena_alloc` behaves as if this had never been called.
-#[inline(always)]
-#[allow(dead_code)] // the block bump is bypassed
-fn arena_alloc_no_collect(size: usize, align: usize) -> *mut u8 {
-    let raw = try_inline_bump(size, align);
-    if !raw.is_null() {
-        return raw;
-    }
-    arena_alloc_no_collect_slow(size, align)
-}
-
-// Keep block synchronization and the non-inline current-block attempt out
-// of every no-collection caller's hot nursery bump. This retains the same
-// allocation contract, accounting and sampling behavior on a refusal.
-#[cold]
-#[inline(never)]
-#[allow(dead_code)] // the block bump is bypassed
-fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
-    unsafe {
-        let inline_ptr = crate::arena::hot_inline_state();
-        let arena_ptr = crate::arena::hot_arena();
-        if !(*inline_ptr).data.is_null() {
-            let offset = (*inline_ptr).offset;
-            let arena = &mut *arena_ptr;
-            let current = arena.current;
-            arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
-            super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
-            arena.blocks[current].offset = offset;
-        }
-        let Some(ptr) = crate::arena::arena_cell_try_alloc_current(arena_ptr, size, align) else {
-            return std::ptr::null_mut();
-        };
-        {
-            let (data, offset, bump_end) = {
-                let arena = &*arena_ptr;
-                let block = &arena.blocks[arena.current];
-                (block.data, block.offset, block.bump_end)
-            };
-            let inline = &mut *inline_ptr;
-            inline.data = data;
-            inline.offset = offset;
-            inline.size = super::inline::allocation_limit(data, offset, bump_end);
-        }
-        ptr
-    }
 }
 
 /// Allocate from the longlived arena (issue #179). Unlike `arena_alloc`,
@@ -277,56 +137,6 @@ pub fn arena_alloc_old(size: usize, align: usize) -> *mut u8 {
 /// next minor whenever its page happened not to be dirty already.
 pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
     paged_old_birth(size, align, obj_type)
-}
-
-#[inline(always)]
-#[allow(dead_code)] // the block bump is bypassed
-fn arena_alloc_gc_old_registered(
-    size: usize,
-    align: usize,
-    obj_type: u8,
-    take_hole: impl FnOnce(usize) -> Option<usize>,
-    register: impl FnOnce(usize, usize),
-) -> *mut u8 {
-    use crate::gc::{GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE, GcHeader};
-
-    // Same alignment-preservation rationale as `arena_alloc_gc`.
-    let pad = align.max(8);
-    let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    // #7437: reuse a swept same-size hole before bumping — otherwise a
-    // block with any live object never yields its dead bytes back and old
-    // capacity only ever grows. Exact fit keeps `GcHeader::size` equal to
-    // what per-object promotion accounting records for this allocation.
-    if let Some(user_ptr) = take_hole(total) {
-        OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
-        let raw = (user_ptr - GC_HEADER_SIZE) as *mut u8;
-        unsafe {
-            let header = raw as *mut GcHeader;
-            (*header).obj_type = obj_type;
-            (*header).gc_flags =
-                GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-            (*header)._reserved = 0;
-            (*header).size = crate::gc::gc_header_size_word(total);
-            crate::gc::gc_note_cycle_birth(header);
-        }
-        record_arena_object_start(raw as usize, obj_type);
-        register(raw as usize, total);
-        return user_ptr as *mut u8;
-    }
-    let raw = arena_alloc_old(total, align);
-
-    unsafe {
-        let header = raw as *mut GcHeader;
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = crate::gc::gc_header_size_word(total);
-        crate::gc::gc_note_cycle_birth(header);
-    }
-    record_arena_object_start(raw as usize, obj_type);
-    register(raw as usize, total);
-
-    unsafe { raw.add(GC_HEADER_SIZE) }
 }
 
 /// O1 collecting-holder class: old from birth, never selected for relocation.

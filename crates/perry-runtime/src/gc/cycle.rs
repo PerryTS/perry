@@ -1239,7 +1239,7 @@ impl GcCycleState {
         );
         // `PHEAP_ROOTS=compare`: the precise trace is complete;
         // scan, compare, and trace once more what only the scan names.
-        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::who()) {
+        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::deferred()) {
             traced = super::noroots::after_trace(valid_ptrs);
         }
         if traced {

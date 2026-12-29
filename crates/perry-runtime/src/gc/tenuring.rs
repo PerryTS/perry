@@ -174,7 +174,7 @@ const _: () = assert!(GC_TENURING_SURVIVALS_MAX <= GC_MAX_PROMOTION_AGE + 1);
 /// nothing about lifetime.
 ///
 /// Measured on the compiled claude-code TUI, 4 streamed turns in one process,
-/// both arms from one binary via `PERRY_GC_TENURING_SURVIVALS` (3300-char):
+/// both arms from one binary (3300-char):
 ///
 /// | | adaptive | pinned S=2 |
 /// |---|---|---|
@@ -534,8 +534,7 @@ impl Drop for TenuringSurvivalsTestGuard {
 /// `OCCUPANCY_MIN_SURVIVALS..=GC_TENURING_SURVIVALS_MAX` are clamped with one
 /// stderr warning; `=4` restores the previous 2 -> 3 -> 4 climb. It bounds the
 /// occupancy rule only: the survival-rate lock, the sweep seed and the unlock
-/// step are unaffected, and `PERRY_GC_TENURING_SURVIVALS` still pins S for
-/// every minor regardless of this ceiling.
+/// step are unaffected.
 fn occupancy_max_survivals() -> u8 {
     #[cfg(test)]
     if let Some(forced) = OCCUPANCY_MAX_TEST_OVERRIDE.with(Cell::get) {
@@ -1296,36 +1295,12 @@ pub(super) fn note_minor_fixed_cost(entry_cap: usize, full_eden_window: bool) {
         })
     });
     let Some((fixed_ns, minor_ns, mutator_ns)) = now.and_then(|now| clock.reading(now)) else {
-        YOUNG_TRACE_FIXED.with(|c| c.set((0, 0, 0)));
         return;
     };
-    YOUNG_TRACE_FIXED.with(|c| c.set((fixed_ns, minor_ns, mutator_ns)));
     if !full_eden_window {
         return;
     }
     retune_fixed_cost_scale(fixed_ns, minor_ns, mutator_ns, entry_cap);
-}
-
-crate::perry_thread_local! {
-    /// `PHEAP_YOUNG_TRACE`: the last fixed-cost reading (fixed, minor, mutator ns).
-    static YOUNG_TRACE_FIXED: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
-}
-
-/// `PHEAP_YOUNG_TRACE`: the inherited policy's state, as text.
-pub(super) fn young_trace_state() -> String {
-    let (fixed_ns, minor_ns, mutator_ns) = YOUNG_TRACE_FIXED.with(Cell::get);
-    format!(
-        "scale={} fixed_scale={} grow_streak={} shrink_streak={} mean_obj={} obj_permille={} cap={} survivals={} lock={} fixed_ns={fixed_ns} minor_ns={minor_ns} mutator_ns={mutator_ns}",
-        NURSERY_CAP_SCALE.with(TriggerInput::get),
-        FIXED_COST_SCALE.with(TriggerInput::get),
-        CAP_GROW_STREAK.with(Cell::get),
-        CAP_SHRINK_STREAK.with(Cell::get),
-        mean_surviving_object_bytes(),
-        nursery_cap_object_scale_permille(mean_surviving_object_bytes()),
-        scavenge_nursery_cap_effective_bytes(),
-        TENURING_SURVIVALS.with(Cell::get),
-        PROMOTE_LOCK.with(Cell::get),
-    )
 }
 
 /// Retune the ladder's fixed-cost floor from one copying minor: `fixed_ns` of

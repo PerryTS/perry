@@ -637,8 +637,7 @@ row: the test that reads one says what it does.
 | `PERRY_GC_MAJOR_PACING_FLOOR_MB` | megabytes | Sets the heap size below which no full collection starts. |
 | `PERRY_GC_MAJOR_PACING_GROWTH` | number (2) | Sets how much the heap grows before the next full collection. |
 | `PERRY_GC_SCAVENGE_NURSERY_MB` | megabytes | Sets the size of the area for new objects. |
-| `PERRY_GC_TENURING_SURVIVALS` | `0` to `3` (chosen while running) | Sets after how many collections an object counts as old. |
-| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits that number when the collector chooses it. |
+| `PERRY_GC_TENURING_SURVIVALS_MAX` | number | Limits after how many collections an object counts as old. |
 | `PERRY_EXPERIMENTAL_EXTERNAL_GC_FOUNDATION` | `1` | Lets a host program supply the heap; an experiment. |
 | `PERRY_ALLOC_CENSUS` | file | Writes the number of allocations by kind. |
 | `PERRY_ALLOC_SITE_SAMPLE` | bytes | Records which code allocates, once per this many bytes. |

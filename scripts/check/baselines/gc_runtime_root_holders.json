@@ -443,12 +443,6 @@
       "why": "#10169: a `Cell<bool>` scheduling flag — set when a document-sized JSON result was born old under young pressure, consumed by the next `gc_budgeted_due_trigger` decision. Holds no address of any kind."
     },
     {
-      "file": "crates/perry-runtime/src/gc/survival_diag.rs",
-      "name": "MINOR_SEQ",
-      "verdict": "not_a_gc_pointer",
-      "why": "#9794: monotonic per-minor sequence number used to label survival-origin records. A `Cell<u64>`."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/trigger_watermark.rs",
       "name": "FAST_PATH_HITS",
       "verdict": "test_only",
@@ -3166,24 +3160,6 @@
       "why": "Count of malloc-registry rebuilds."
     },
     {
-      "file": "crates/perry-runtime/src/gc/noroots.rs",
-      "name": "RETS",
-      "verdict": "not_a_gc_pointer",
-      "why": "PHEAP_KEEPS=who only: (stack slot address, return address) pairs of one scan. Neither names a heap cell."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/noroots.rs",
-      "name": "CODE",
-      "verdict": "not_a_gc_pointer",
-      "why": "PHEAP_KEEPS=who only: the executable address ranges of the process."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/noroots.rs",
-      "name": "FUNCTION_SLOTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "PHEAP_KEEPS=class only: code address of a compiled function to its (register, offset) slot list."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/policy/safepoint.rs",
       "name": "SERVING_OWED",
       "verdict": "not_a_gc_pointer",
@@ -3200,12 +3176,6 @@
       "name": "FFI_MUTABLE_ROOT_SCANNERS",
       "verdict": "not_a_gc_pointer",
       "why": "Function pointers of the root scanners native packages register. Code addresses, not heap cells."
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/tenuring.rs",
-      "name": "YOUNG_TRACE_FIXED",
-      "verdict": "not_a_gc_pointer",
-      "why": "Three durations in nanoseconds of the last young collection."
     },
     {
       "file": "crates/perry-runtime/src/object/shapes.rs",
@@ -3600,14 +3570,6 @@
       "name": "OVERRIDE"
     },
     {
-      "file": "crates/perry-runtime/src/gc/policy.rs",
-      "name": "SURVIVOR_HANDOFF_AWAITING_MINOR"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/policy.rs",
-      "name": "SURVIVOR_HANDOFF_SUPPRESSIONS"
-    },
-    {
       "file": "crates/perry-runtime/src/gc/policy/major_pacing.rs",
       "name": "TEST_PACING_ARENA_IN_USE"
     },
@@ -3636,10 +3598,6 @@
       "name": "SHADOW_BUFFER_GUARD"
     },
     {
-      "file": "crates/perry-runtime/src/gc/roots/stack_maps.rs",
-      "name": "LAST_REWRITE_WALK"
-    },
-    {
       "file": "crates/perry-runtime/src/gc/roots/stack_maps_walker_agreement.rs",
       "name": "PROBE"
     },
@@ -3650,14 +3608,6 @@
     {
       "file": "crates/perry-runtime/src/gc/scan_fallback.rs",
       "name": "SCAN_FALLBACKS"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/scanner_profile.rs",
-      "name": "PROFILE_ENABLED"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/scanner_profile.rs",
-      "name": "SCANNER_PROFILE"
     },
     {
       "file": "crates/perry-runtime/src/gc/schedule.rs",

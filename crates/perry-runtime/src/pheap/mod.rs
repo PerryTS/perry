@@ -160,7 +160,7 @@ struct Heap {
     old_at_begin: usize,
     /// Cells born while a collection ran; the sabotage switch of the
     /// birth rule (`PHEAP_SABOTAGE=births`); `madvise` calls and bytes of
-    /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
+    /// `return_surplus`.
     births_in_gc: u64,
     sabotage_births: bool,
     /// `PHEAP_SABOTAGE=dirtybit`: a store into a large run lists the run and
@@ -172,7 +172,6 @@ struct Heap {
     sabotage_edge: bool,
     madvise_calls: u64,
     madvise_bytes: u64,
-    madvise_off: bool,
     /// Which rule sizes the young window (`PHEAP_YOUNG`), and the rule's two state words:
     /// `new_live_cells` of the last young collection and of the one before it.
     young_rule: YoungRule,
@@ -191,12 +190,8 @@ struct Heap {
     sabotage_heldbound: bool,
     sabotage_committed: bool,
     /// Pages claimed from the pool (small pages and large runs)
-    /// since the last collection; test variants of `return_surplus`
-    /// (`PHEAP_RETURN=all`: every wholly free region; `lazy`:
-    /// `MADV_FREE`).
+    /// since the last collection.
     pool_taken: usize,
-    return_all: bool,
-    return_lazy: bool,
     /// `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
     /// handed out again (pheap/poison.rs); the zombie runs; counters for the exit line.
     poison: bool,
@@ -459,6 +454,7 @@ pub(crate) fn test_collections() -> (u64, u64) {
 }
 
 /// The two readings the rule holds (trace line).
+#[cfg(test)]
 pub fn young_reads() -> [usize; 2] {
     heap().young_reads
 }
@@ -526,7 +522,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
-    madvise_off: false,
     young_rule: if cfg!(test) {
         YoungRule::Inherited
     } else {
@@ -541,8 +536,6 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     sabotage_heldbound: false,
     sabotage_committed: false,
     pool_taken: 0,
-    return_all: false,
-    return_lazy: false,
     poison: false,
     stress_every_slow: false,
     stress_every_alloc: false,
@@ -588,7 +581,6 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
-            self.gaps_first |= crate::gc::env_flag_enabled("PHEAP_GAPS_FIRST");
             self.verify |= crate::gc::env_flag_enabled("PHEAP_VERIFY");
             let sabotage = scan::sabotage_words();
             self.sabotage_births |= sabotage.contains(&"births");
@@ -598,7 +590,6 @@ impl Heap {
             self.sabotage_fullread |= sabotage.contains(&"fullread");
             self.sabotage_heldbound |= sabotage.contains(&"heldbound");
             self.sabotage_committed |= sabotage.contains(&"committed");
-            self.madvise_off |= crate::gc::env_flag_enabled("PHEAP_NO_MADVISE");
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
                     ("trace", _) => YoungRule::Trace,
@@ -615,10 +606,6 @@ impl Heap {
                 let every_alloc = word == "everyalloc" && cfg!(not(feature = "pheap-audit"));
                 self.stress_every_alloc |= every_alloc;
                 self.stress_every_slow |= word == "everyslow";
-            }
-            if let Ok(v) = std::env::var("PHEAP_RETURN") {
-                self.return_all |= v.split(',').any(|n| n == "all");
-                self.return_lazy |= v.split(',').any(|n| n == "lazy");
             }
         }
     }
@@ -1239,7 +1226,8 @@ pub fn young_due() -> bool {
 }
 
 /// Refill order: free runs inside used pages before whole free pages
-/// (default: whole free pages first). Also set by `PHEAP_GAPS_FIRST`.
+/// (default: whole free pages first). A switch of the tests.
+#[cfg(test)]
 pub fn set_gaps_first(on: bool) {
     heap().gaps_first = on;
 }
