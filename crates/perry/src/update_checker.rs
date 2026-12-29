@@ -1272,19 +1272,21 @@ fn run_windows_update_helper(
     parent_pid: u32,
     journal_path: &std::path::Path,
 ) -> Result<()> {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, WaitForSingleObject};
     let process = unsafe { OpenProcess(SYNCHRONIZE, 0, parent_pid) };
     if process.is_null() {
-        bail!(
-            "cannot wait for Perry update parent: {}",
-            std::io::Error::last_os_error()
-        );
-    }
-    unsafe {
-        WaitForSingleObject(process, INFINITE);
-        CloseHandle(process);
+        // No process has this id: the parent has ended, so there is no wait.
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
+            bail!("cannot wait for Perry update parent: {error}");
+        }
+    } else {
+        unsafe {
+            WaitForSingleObject(process, INFINITE);
+            CloseHandle(process);
+        }
     }
     let raw = fs::read(journal_path)?;
     let journal: RecoveryJournal = serde_json::from_slice(&raw)?;
@@ -1300,12 +1302,14 @@ fn run_windows_update_helper(
         .and_then(|entry| entry.staged.parent())
         .and_then(|path| path.parent())
     {
-        let command = format!(
-            "ping 127.0.0.1 -n 2 >NUL & rmdir /S /Q \"{}\"",
-            staging.display()
-        );
+        use std::os::windows::process::CommandExt;
+        // `cmd` knows neither a verbatim path nor the escaped quotes of `arg`.
+        let staging = staging.to_string_lossy();
+        let staging = staging.strip_prefix(r"\\?\").unwrap_or(&staging);
         let _ = std::process::Command::new("cmd")
-            .args(["/C", &command])
+            .raw_arg(format!(
+                "/C ping 127.0.0.1 -n 2 >NUL & rmdir /S /Q \"{staging}\""
+            ))
             .spawn();
     }
     Ok(())
