@@ -28,6 +28,11 @@ unsafe fn receiver_record(receiver: f64) -> Option<(*mut ObjectHeader, shapes::S
         return None;
     }
     let obj = addr as *mut ObjectHeader;
+    // An overflow table is the authority on an object's own keys: a layout step
+    // adds no entry to it, and the field would be on no reader's list.
+    if crate::object::overflow::has_overflow(obj) {
+        return None;
+    }
     let record = shapes::shape_record_of_receiver((*obj).shape_word())?;
     if !record.kind_is(shapes::ShapeObjectKind::Ordinary) || record.summary() != 0 {
         return None;
@@ -242,6 +247,27 @@ mod tests {
                 try_define(different, a, 5.0),
                 "decline must leave membership untouched"
             );
+        }
+    }
+
+    #[test]
+    fn an_object_with_an_overflow_table_follows_no_edge() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let (a, b) = (key(b"tabled_a"), key(b"tabled_b"));
+            let first = birth();
+            crate::object::js_class_field_add(first, a, 1.0);
+            crate::object::js_class_field_add(first, b, 2.0);
+            let second = birth();
+            crate::object::js_class_field_add(second, a, 3.0);
+            let obj = (second.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+            crate::object::overflow::ensure(obj);
+            assert!(!try_define(second, b, 4.0));
+            crate::object::js_class_field_add(second, b, 4.0);
+            let name = (b.to_bits() & crate::value::POINTER_MASK) as *const crate::StringHeader;
+            let read = crate::object::js_object_get_field_by_name(obj, name);
+            assert_eq!(read.bits(), 4.0f64.to_bits());
         }
     }
 
