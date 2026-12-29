@@ -2,7 +2,8 @@
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
 use super::settings::{
-    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, user_options,
+    Getters, InspectSettingsGuard, break_length, break_length_option, inspect_settings,
+    max_array_length, max_array_length_option, user_options,
 };
 use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
@@ -37,11 +38,17 @@ fn new_object() -> f64 {
 
 /// `{ ...options, ...forced }`, or undefined when the program gave no options.
 pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
-    let scope = RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(user_options());
-    if !JSValue::from_bits(options.get_nanbox_u64()).is_reference() {
+    let options = user_options();
+    if !JSValue::from_bits(options.to_bits()).is_reference() {
         return undefined();
     }
+    copy_with(options, forced)
+}
+
+/// `{ ...options, ...forced }`.
+pub(super) fn copy_with(options: f64, forced: &[(&str, f64)]) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
     let merged = scope.root_nanbox_f64(new_object());
     // SAFETY: both are live values.
     unsafe {
@@ -52,6 +59,50 @@ pub(super) fn overlay_user_options(forced: &[(&str, f64)]) -> f64 {
     }
     merged.get_nanbox_f64()
 }
+
+/// Whether [`settled_options`] has something to copy.
+pub(super) fn is_unsettled(options: f64) -> bool {
+    let address = js_nanbox_get_pointer(options) as usize;
+    let is_object = JSValue::from_bits(options.to_bits()).is_reference()
+        // SAFETY: the reader refuses an address that is no cell.
+        && unsafe { crate::value::addr_class::try_read_gc_header(address) }
+            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type));
+    is_object
+        && (LENGTH_NAMES
+            .iter()
+            .any(|name| object_length(options, name).is_some())
+            || OPTION_NAMES.into_iter().any(|name| {
+                crate::object::get_accessor_descriptor(address, name).is_some()
+                    || crate::object::get_property_attrs(address, name)
+                        .is_some_and(|attrs| !attrs.enumerable())
+            }))
+}
+
+fn object_length(options: f64, name: &str) -> Option<f64> {
+    // SAFETY: the reader checks the kind of its object.
+    unsafe { crate::builtins::console::decode_dir_option(options, name) }
+        .filter(|length| JSValue::from_bits(length.to_bits()).is_reference())
+}
+
+/// `options` as Node copies them: the enumerable entries, each getter run once
+/// in their order, and a length that is an object as its number. Can move every
+/// object: root what is used after.
+pub(crate) fn settled_options(options: f64) -> f64 {
+    if !is_unsettled(options) {
+        return options;
+    }
+    let scope = RuntimeHandleScope::new();
+    let settled = scope.root_nanbox_f64(copy_with(options, &[]));
+    for name in LENGTH_NAMES {
+        if let Some(length) = object_length(settled.get_nanbox_f64(), name) {
+            let length = crate::builtins::js_number_coerce(length);
+            set(&settled, name, length);
+        }
+    }
+    settled.get_nanbox_f64()
+}
+
+const LENGTH_NAMES: [&str; 2] = ["maxArrayLength", "breakLength"];
 
 /// The primitive entries of `options`. `console.dir` keeps what it is given,
 /// so a hook must not get a program function or object through it.
@@ -132,11 +183,17 @@ pub(super) fn depth_and_options(level: usize) -> (f64, f64) {
     if !settings.compact {
         set(&options, "compact", boolean(false));
     }
-    if let Some(length) = settings.max_array_length {
-        set(&options, "maxArrayLength", length as f64);
+    // A default that names the length in force stays as the program wrote it.
+    // One not asked for is the default from before the program could change it.
+    let length = max_array_length();
+    let default = max_array_length_option(options.get_nanbox_f64());
+    if default.map(f64::to_bits) != Some(length.to_bits()) {
+        set(&options, "maxArrayLength", length);
     }
-    if settings.break_length == InspectSettings::ONE_LINE {
-        set(&options, "breakLength", f64::INFINITY);
+    let length = break_length();
+    let default = break_length_option(options.get_nanbox_f64());
+    if default.map(f64::to_bits) != Some(length.to_bits()) {
+        set(&options, "breakLength", length);
     }
     let own = scope.root_nanbox_f64(user_options());
     if JSValue::from_bits(own.get_nanbox_u64()).is_reference() {

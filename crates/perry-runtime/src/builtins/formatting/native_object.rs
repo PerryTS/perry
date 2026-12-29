@@ -136,7 +136,7 @@ pub(super) fn format_described(value: f64, depth: usize, native: NativeInspect) 
     }
     let parts: Vec<String> = entries.into_iter().map(|(_, line)| line).collect();
     // Node measures the fields as a plain object and puts the name before it.
-    format!("{name} {}", layout_object_parts(&parts, None, None))
+    format!("{name} {}", layout_object_parts(parts, None, None, 0))
 }
 
 /// The handle a `class X extends Response` or `WritableStream` instance keeps

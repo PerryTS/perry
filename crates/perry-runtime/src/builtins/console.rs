@@ -1744,6 +1744,15 @@ pub(crate) unsafe fn decode_dir_bool_option(options_value: f64, option_name: &st
 
 /// The value of an own option, as the program wrote it.
 pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) -> Option<f64> {
+    decode_option_near(options_value, option_name, 0)
+}
+
+/// [`decode_dir_option`], looking first at the entry `near`.
+pub(crate) unsafe fn decode_option_near(
+    options_value: f64,
+    option_name: &str,
+    near: usize,
+) -> Option<f64> {
     let jsval = JSValue::from_bits(options_value.to_bits());
     if !jsval.is_pointer() {
         return None;
@@ -1764,7 +1773,8 @@ pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) ->
     }
     let target = option_name.as_bytes();
     let key_count = keys_array_view.count() as usize;
-    for i in 0..key_count {
+    let near = near.min(key_count);
+    for i in (near..key_count).chain(0..near) {
         let key_val = crate::array::js_array_get(keys_array, i as u32);
         if !key_val.is_string() {
             continue;
@@ -1795,6 +1805,9 @@ pub(crate) unsafe fn decode_dir_option(options_value: f64, option_name: &str) ->
 /// Both args must be valid NaN-boxed JSValues.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let options_value = super::formatting::settled_options(options_value);
     let max_depth = decode_dir_depth_option(options_value).unwrap_or(2);
     let show_hidden = decode_dir_show_hidden_option(options_value).unwrap_or(false);
     // Node's `console.dir` defaults to `customInspect: false`, surfacing the
@@ -1807,7 +1820,10 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
     let sorted = decode_dir_bool_option(options_value, "sorted").unwrap_or(false);
     let compact = decode_dir_bool_option(options_value, "compact").unwrap_or(true);
     let colors = decode_dir_bool_option(options_value, "colors").unwrap_or(false);
+    let default = InspectSettings::DEFAULT;
     let settings = InspectSettings {
+        max_array_length: super::formatting::max_array_length_option(options_value),
+        break_length: super::formatting::break_length_option(options_value),
         depth: max_depth,
         colors,
         show_hidden,
@@ -1815,18 +1831,22 @@ pub unsafe extern "C" fn js_console_dir_with_options(value: f64, options_value: 
         getters,
         sorted,
         compact,
-        ..InspectSettings::DEFAULT
+        is_compact_true: super::formatting::is_compact_true(&[options_value]),
+        ..default
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
     let options = if custom_inspect {
         super::formatting::primitive_options(options_value)
     } else {
         f64::from_bits(crate::value::TAG_UNDEFINED)
     };
     let _settings = InspectSettingsGuard::with_options(settings, options);
-    let value = value.get_nanbox_f64();
-    println!("{}", format_jsvalue(value, 0));
+    let indent = console_group_prefix();
+    let text = format_jsvalue(value.get_nanbox_f64(), 0);
+    if indent.is_empty() {
+        println!("{text}");
+    } else {
+        println!("{indent}{}", text.replace('\n', &format!("\n{indent}")));
+    }
 }
 
 #[cfg(test)]
