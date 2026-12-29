@@ -933,8 +933,10 @@ fn process_stdio_property(property: &str) -> Option<f64> {
     Some(f(property))
 }
 
-pub fn process_metadata_property(property: &str) -> Option<f64> {
-    if cfg!(windows)
+/// The functions of `process` over POSIX user and group ids, which Node leaves
+/// undefined on Windows.
+pub(crate) fn is_undefined_posix_identity(property: &str) -> bool {
+    cfg!(windows)
         && matches!(
             property,
             "getuid"
@@ -949,7 +951,10 @@ pub fn process_metadata_property(property: &str) -> Option<f64> {
                 | "setgroups"
                 | "initgroups"
         )
-    {
+}
+
+pub fn process_metadata_property(property: &str) -> Option<f64> {
+    if is_undefined_posix_identity(property) {
         return Some(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
     Some(match property {
