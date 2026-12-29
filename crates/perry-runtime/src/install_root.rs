@@ -213,10 +213,7 @@ mod tests {
         let here = every_mark_becomes_the_directory_of_this_image as *const u8;
         assert_eq!(install_root(here), exe_dir);
         let baked = format!("file://{INSTALL_ROOT_MARK}/app/main.js {INSTALL_ROOT_MARK}");
-        assert_eq!(
-            resolve(&baked, here),
-            replace_marks(&baked, &exe_dir)
-        );
+        assert_eq!(resolve(&baked, here), replace_marks(&baked, &exe_dir));
     }
 
     #[test]

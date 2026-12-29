@@ -43,7 +43,7 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
             && line.contains("cargo build --release -p perry-ext-parcel-watcher")
     }));
 
-    let resolved = [Path::new("/archive").join(archive("perry_ext_parcel_watcher"))];
+    let resolved = [PathBuf::from("/archive").join(archive("perry_ext_parcel_watcher"))];
     let definitions = HashSet::from([
         "js_bun_tcp_nm_install".to_string(),
         "js_ext_http_nm_install".to_string(),
