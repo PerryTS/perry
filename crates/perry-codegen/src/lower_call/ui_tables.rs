@@ -47,14 +47,14 @@ pub(super) fn declared_runtime_symbol_lookup(symbol: &str) -> Option<&'static Ui
     ]
     .into_iter()
     .flatten()
-    .find(|row| row.runtime == symbol)
-    .filter(|row| {
-        !row.args.iter().any(|kind| {
-            matches!(
-                kind,
-                UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style
-            )
-        })
+    .find(|row| {
+        row.runtime == symbol
+            && !row.args.iter().any(|kind| {
+                matches!(
+                    kind,
+                    UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style
+                )
+            })
     })
 }
 
