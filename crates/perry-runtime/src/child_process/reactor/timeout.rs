@@ -3,23 +3,27 @@
 use super::*;
 use std::sync::mpsc::{self, RecvTimeoutError};
 
+/// Push the child's `Timeout` event after `timeout`. Using or dropping the
+/// sender returned cancels it and wakes the waiter.
+pub(super) fn cp_start_timeout(handle: u64, timeout: Duration, signal: i32) -> mpsc::Sender<()> {
+    let (cancel, cancelled) = mpsc::channel();
+    std::thread::spawn(move || {
+        if matches!(
+            cancelled.recv_timeout(timeout),
+            Err(RecvTimeoutError::Timeout)
+        ) {
+            cp_push_event(CpEvent::Timeout { handle, signal });
+        }
+    });
+    cancel
+}
+
 /// Spawn the process waiter and, when configured, a timeout waiter. The
 /// process waiter owns the sole cancellation sender, so a completed child
 /// wakes its timeout waiter instead of leaving an OS thread asleep until the
 /// original deadline.
 pub(super) fn cp_spawn_waiter(handle: u64, waiter: CpWaiter, timeout: Option<(Duration, i32)>) {
-    let timeout_cancel = timeout.map(|(timeout, signal)| {
-        let (cancel, cancelled) = mpsc::channel();
-        std::thread::spawn(move || {
-            if matches!(
-                cancelled.recv_timeout(timeout),
-                Err(RecvTimeoutError::Timeout)
-            ) {
-                cp_push_event(CpEvent::Timeout { handle, signal });
-            }
-        });
-        cancel
-    });
+    let timeout_cancel = timeout.map(|(timeout, signal)| cp_start_timeout(handle, timeout, signal));
 
     std::thread::spawn(move || {
         let (code, signal) = waiter();

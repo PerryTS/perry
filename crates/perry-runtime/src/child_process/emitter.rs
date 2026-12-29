@@ -203,13 +203,16 @@ pub(crate) extern "C" fn cp_method_kill(
     signal: f64,
 ) -> f64 {
     cp_validate_signal(signal);
-    let this = cp_this(_this, closure);
-    cp_set_field(this, b"killed", TAG_TRUE_F64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(cp_this(_this, closure));
+    let signal = scope.root_nanbox_f64(signal);
     // #1934: signal the live child if one is still running. `__cpHandle` is the
     // reactor registry key set by `spawn`. Returns true when the signal was
-    // delivered (Node's `kill()` returns a boolean).
-    if let Some(handle) = cp_handle_of(this) {
-        if reactor::cp_live_kill(handle, signal) {
+    // delivered (Node's `kill()` returns a boolean), and only then `killed` is
+    // set.
+    if let Some(handle) = cp_handle_of(this.get_nanbox_f64()) {
+        if reactor::cp_live_kill(handle, signal.get_nanbox_f64()) {
+            cp_set_field(this.get_nanbox_f64(), b"killed", TAG_TRUE_F64);
             return TAG_TRUE_F64;
         }
     }
