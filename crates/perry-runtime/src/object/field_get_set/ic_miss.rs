@@ -1481,7 +1481,9 @@ fn class_field_add_slow(receiver: f64, key: f64, value: f64) -> f64 {
             value.get_nanbox_f64(),
         )
     {
-        throw_private_type_error("Cannot define class field on receiver");
+        unsafe {
+            crate::object::object_ops::throw_definition_rejected(&scope, &receiver, &key);
+        }
     }
     if predecessor != LayoutWord(0) {
         unsafe {
