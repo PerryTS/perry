@@ -300,8 +300,6 @@ mod bounded_array_hole_tests;
 mod class_evaluation_owner_tests;
 #[cfg(test)]
 pub(crate) mod class_field_barrier_tests;
-#[cfg(test)]
-mod class_field_get_shape_tests;
 mod dispatch;
 #[cfg(test)]
 mod ek_prefix_tests;

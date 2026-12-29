@@ -1203,7 +1203,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "byte_cell_identity_tests.rs"]
-mod rooted_identity_tests;

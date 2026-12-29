@@ -3,25 +3,6 @@
 
 use super::*;
 
-const ROOTS: &str = r#"
-declare void @may_collect()
-declare i32 @personality(...)
-define i64 @probe(ptr addrspace(1) %a, ptr addrspace(1) %b) gc "statepoint-example" personality ptr @personality {
-entry:
-  call void @may_collect()
-  invoke void @may_collect() to label %ok unwind label %caught
-ok:
-  %x = ptrtoint ptr addrspace(1) %a to i64
-  %y = ptrtoint ptr addrspace(1) %b to i64
-  %s = xor i64 %x, %y
-  ret i64 %s
-caught:
-  %lp = landingpad token cleanup
-  %z = ptrtoint ptr addrspace(1) %a to i64
-  ret i64 %z
-}
-"#;
-
 /// The selector is a property of the machine the production path builds.
 /// AArch64's own `-O0` default is GlobalISel, so a machine without the switch
 /// selects different code for the same module.

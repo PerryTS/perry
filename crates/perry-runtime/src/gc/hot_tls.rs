@@ -25,7 +25,7 @@ use super::barrier::{
 };
 use super::malloc::{ARENA_FREE_LIST, ARENA_FREE_LIST_NONEMPTY};
 use super::mark::ValidPointerSet;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 // --- gc::barrier ------------------------------------------------------------
 
